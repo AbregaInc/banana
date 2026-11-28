@@ -187,6 +187,8 @@ final class PendingCalendarWriteStore: ObservableObject {
 
     func entry(_ id: UUID) -> PendingCalendarWrite? { pending.first { $0.id == id } }
 
+    var hasAwaitingReadBack: Bool { pending.contains { $0.state == .awaitingReadBack } }
+
     private func update(_ id: UUID, _ change: (inout PendingCalendarWrite) -> Void) {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         change(&pending[index])
@@ -204,16 +206,35 @@ final class PendingCalendarWriteStore: ObservableObject {
     ///
     /// Takes plain identifiers rather than occurrences so the rule is pure and can be tested
     /// without the timeline's dependency graph; the occurrence-shaped wrapper lives alongside it.
-    func reconcile(confirmedRemoteIDs: Set<String>, confirmedSignatures: Set<String>,
-                   now: Date = Date()) {
-        guard !pending.isEmpty else { return }
+    @discardableResult
+    func reconcile(confirmedRemoteIDs: Set<String>,
+                   confirmedSignatures: Set<String>,
+                   coveredRange: (start: Date, end: Date)? = nil,
+                   coveredCalendarIDs: Set<String>? = nil,
+                   readWasComplete: Bool = true,
+                   now: Date = Date()) -> Bool {
+        guard !pending.isEmpty else { return false }
         let before = pending.count
-        // Drop placeholders that have waited too long to be confirmed. The write was accepted, so
-        // there is nothing to recover; what is left is a block nobody can delete because it is not
-        // an event. Logged because it means a read-back never matched, which is worth knowing.
+        var expandedIDs = confirmedRemoteIDs
+        for id in confirmedRemoteIDs {
+            if let master = GoogleCalendarIDs.recurringMasterEventInfoID(from: id) {
+                expandedIDs.insert(master)
+            }
+        }
+        // Drop placeholders that have waited too long to be confirmed by a read that actually
+        // covered their calendar and date range. The write was accepted, so there is nothing to
+        // recover; what is left is a block nobody can delete because it is not an event. Logged
+        // because it means a read-back never matched, which is worth knowing.
         pending.removeAll { entry in
-            let expired = PendingCalendarWriteRules.hasOutlivedReadBack(
-                state: entry.state, createdAt: entry.createdAt, now: now)
+            let expired = PendingCalendarWriteRules.shouldExpire(
+                state: entry.state,
+                createdAt: entry.createdAt,
+                eventStart: entry.input.start,
+                calendarID: entry.calendarID,
+                coveredRange: coveredRange,
+                coveredCalendarIDs: coveredCalendarIDs,
+                readWasComplete: readWasComplete,
+                now: now)
             if expired {
                 log.notice("[pending-events] giving up on \(entry.input.title, privacy: .public): never seen on a calendar read")
             }
@@ -224,10 +245,14 @@ final class PendingCalendarWriteStore: ObservableObject {
                 state: entry.state,
                 remoteID: entry.remoteID,
                 signature: Self.signature(title: entry.input.title, start: entry.input.start),
-                confirmedRemoteIDs: confirmedRemoteIDs,
+                confirmedRemoteIDs: expandedIDs,
                 confirmedSignatures: confirmedSignatures)
         }
-        if pending.count != before { save() }
+        if pending.count != before {
+            save()
+            return true
+        }
+        return false
     }
 
     static func signature(title: String, start: Date) -> String {

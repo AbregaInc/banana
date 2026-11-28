@@ -138,6 +138,14 @@ struct GoogleWindowFetch {
     /// events for — read now, or from the last good copy. A calendar missing here is one the
     /// timeline knows nothing new about, and keeps showing what it had.
     var covered: Set<String> = []
+    /// Calendars actually read fresh just now (never fallback copies). Used by pending-write
+    /// expiry so a placeholder never expires when its destination calendar's read failed.
+    var freshlyCovered: Set<String> = []
+    /// All non-cancelled event info IDs (and recurring master info IDs) returned by this read,
+    /// before visibility or privacy filtering.
+    var confirmedEventIDs: Set<String> = []
+    /// Monotonic sequence number of the Google read that produced this fetch.
+    var readSequence: UInt64 = 0
 
     static let nothingConnected = GoogleWindowFetch(window: .empty, isComplete: true, problems: [], covered: [])
 }
@@ -311,7 +319,7 @@ final class GoogleCalendarService: ObservableObject {
 
     var writableCalendarInfos: [CalendarSourceInfo] {
         calendars
-            .filter(\.isWritable)
+            .filter { $0.isWritable && !$0.isDeleted && !$0.isHidden }
             .map { calendarInfo(for: $0) }
             .sorted(by: Self.calendarInfoSort)
     }
@@ -583,7 +591,7 @@ final class GoogleCalendarService: ObservableObject {
         calendars = []
         tokenCache = [:]
         eventCache = [:]
-        coreFetchedAt = nil
+        coreFreshness.reset()
         coreFailures = [:]
         accountsNeedingReconnect = []
         accountsNeedingServiceSignIn = []
@@ -696,6 +704,7 @@ final class GoogleCalendarService: ObservableObject {
         var fetched: [GoogleFetchedEvent] = []
         var problems: [String] = []
         var covered: Set<String> = []
+        var freshlyCovered: Set<String> = []
         var complete = !hasDegradedSources
         if !accountsNeedingReconnect.isEmpty {
             problems.append("signed out: \(PlaybackDiagnostics.personal(accountsNeedingReconnect.sorted().joined(separator: ", ")))")
@@ -705,10 +714,12 @@ final class GoogleCalendarService: ObservableObject {
         }
 
         let core = Self.coreWindow(now: Date())
+        let sequence: UInt64
         if core.start <= start && core.end >= end {
             // The routine case: one shared read of every calendar over the core window, reused by
             // every screen that asks within its lifetime and awaited by any that ask while it runs.
             await refreshCoreRead(readable, window: core)
+            sequence = coreReadSequence
             for calendar in included {
                 if let failure = coreFailures[calendar.id] {
                     complete = false
@@ -718,6 +729,7 @@ final class GoogleCalendarService: ObservableObject {
                 } else if let cached = eventCache[calendar.id] {
                     fetched += cached.events.map { GoogleFetchedEvent(calendarID: calendar.id, event: $0) }
                     covered.insert(Self.calendarInfoID(calendar.id))
+                    freshlyCovered.insert(Self.calendarInfoID(calendar.id))
                 } else {
                     complete = false
                     problems.append("\(PlaybackDiagnostics.personal(calendar.displayTitle)): missing from the shared read")
@@ -726,11 +738,14 @@ final class GoogleCalendarService: ObservableObject {
         } else {
             // Somewhere else in time (another week, six months of history): read just that.
             let results = await readCalendars(included, from: start, to: end)
+            readSequenceCounter &+= 1
+            sequence = readSequenceCounter
             for calendar in included {
                 switch results[calendar.id] {
                 case .success(let events):
                     fetched += events.map { GoogleFetchedEvent(calendarID: calendar.id, event: $0) }
                     covered.insert(Self.calendarInfoID(calendar.id))
+                    freshlyCovered.insert(Self.calendarInfoID(calendar.id))
                 case .failure(let error):
                     complete = false
                     problems.append("\(PlaybackDiagnostics.personal(calendar.displayTitle)): \(Self.friendlyMessage(for: error))")
@@ -774,18 +789,30 @@ final class GoogleCalendarService: ObservableObject {
         let blockingCalendarIDs = roles.blocking
         let ownedCalendarIDs = roles.owned
         let calendarOwners = roles.owners
-        let window = await Task.detached(priority: .userInitiated) {
+        let (window, confirmedEventIDs) = await Task.detached(priority: .userInitiated) {
             // Sliced to what was asked for (Google's own rule: overlap).
             let sliced = read.filter { item in
                 guard let span = GoogleCalendarDates.range(of: item.event) else { return false }
                 return span.end > start && span.start < end
             }
-            return GoogleEventWindowBuilder.window(from: sliced, allDayCalendarIDs: allDayIDs,
-                                                   allDayChoice: choice, ownedCalendarIDs: ownedCalendarIDs,
-                                                   calendarOwners: calendarOwners, blockingCalendarIDs: blockingCalendarIDs,
-                                                   hiddenSharedAvailabilityCalendarIDs: hiddenSharedAvailabilityCalendarIDs)
+            var confirmed: Set<String> = []
+            for item in read where item.event.status != "cancelled" {
+                if let id = item.event.id {
+                    confirmed.insert(GoogleCalendarIDs.eventInfoID(calendarID: item.calendarID, eventID: id))
+                }
+                if let masterID = item.event.recurringEventId {
+                    confirmed.insert(GoogleCalendarIDs.eventInfoID(calendarID: item.calendarID, eventID: masterID))
+                }
+            }
+            let built = GoogleEventWindowBuilder.window(from: sliced, allDayCalendarIDs: allDayIDs,
+                                                        allDayChoice: choice, ownedCalendarIDs: ownedCalendarIDs,
+                                                        calendarOwners: calendarOwners, blockingCalendarIDs: blockingCalendarIDs,
+                                                        hiddenSharedAvailabilityCalendarIDs: hiddenSharedAvailabilityCalendarIDs)
+            return (built, confirmed)
         }.value
-        return GoogleWindowFetch(window: window, isComplete: complete, problems: problems, covered: covered)
+        return GoogleWindowFetch(window: window, isComplete: complete, problems: problems,
+                                 covered: covered, freshlyCovered: freshlyCovered,
+                                 confirmedEventIDs: confirmedEventIDs, readSequence: sequence)
     }
 
     private var lastJournaledProblems = ""
@@ -793,21 +820,25 @@ final class GoogleCalendarService: ObservableObject {
 
     /// Why each calendar failed in the last core read, if it did.
     private var coreFailures: [String: String] = [:]
-    private var coreFetchedAt: Date?
-    private var coreCalendarIDs: Set<String> = []
+    private var coreFreshness = GoogleEventSync.CoreReadFreshness()
+    private var readSequenceCounter: UInt64 = 0
+    private var coreReadSequence: UInt64 = 0
     private var coreRead: Task<Void, Never>?
 
     /// Make the core read current: reuse it if it is fresh and covers these calendars, join it if
     /// one is already running — then check again, because the running read may have been started
     /// for a different set of calendars (say, before the calendar list had loaded) — otherwise
     /// start one. On return every calendar in `readable` is either read or has a recorded failure.
-    private func refreshCoreRead(_ readable: [GoogleCalendar], window: (start: Date, end: Date)) async {
+    private func refreshCoreRead(_ readable: [GoogleCalendar], window: (start: Date, end: Date),
+                                 force: Bool = false) async {
         while let running = coreRead {
             await running.value
         }
+        await ensureCloudCalendarAccess(for: readable.map(\.accountEmail))
         let ids = Set(readable.map(\.id))
-        if let coreFetchedAt, ids.isSubset(of: coreCalendarIDs),
-           Date().timeIntervalSince(coreFetchedAt) < Self.cacheLifetime,
+        let currentContext = FeatureAccessStore.shared.calendarReadContext
+        if !force,
+           coreFreshness.isFresh(for: ids, context: currentContext, now: Date(), lifetime: Self.cacheLifetime),
            readable.allSatisfy({ isAnswered($0.id, window: window) }) {
             return
         }
@@ -815,15 +846,18 @@ final class GoogleCalendarService: ObservableObject {
             guard let self else { return }
             let startedAt = Date()
             let readContext = FeatureAccessStore.shared.calendarReadContext
+            let freshnessToken = self.coreFreshness.beginRead(at: startedAt, context: readContext)
+            let dirtyIDs = self.coreFreshness.dirtyCalendarIDs
             await self.loadDiskSnapshots(for: readable.map(\.id))
-            let results = await self.syncCalendars(readable, window: window)
+            let results = await self.syncCalendars(readable, window: window, dirtyCalendarIDs: dirtyIDs)
             guard readContext == FeatureAccessStore.shared.calendarReadContext else {
                 self.coreFailures = Dictionary(uniqueKeysWithValues: readable.map { ($0.id, "Account changed during Calendar read") })
-                self.coreFetchedAt = nil
+                self.coreFreshness.invalidate()
                 self.coreRead = nil
                 return
             }
             var failures: [String: String] = [:]
+            var succeededIDs: Set<String> = []
             var toSave: [(String, GoogleEventSync.Snapshot)] = []
             var eventNews = false
             var copyNews = false
@@ -831,10 +865,16 @@ final class GoogleCalendarService: ObservableObject {
             for calendar in readable {
                 switch results[calendar.id] {
                 case .success(let outcome):
+                    succeededIDs.insert(calendar.id)
+                    let invalidatedDuringRead = self.coreFreshness.generation != freshnessToken.generation
+                        && self.coreFreshness.dirtyCalendarIDs.contains(calendar.id)
+                        && self.eventCache[calendar.id] != nil
                     let before = self.eventCache[calendar.id]?.events ?? []
-                    self.eventCache[calendar.id] = outcome.snapshot
-                    if !outcome.changedIDs.isEmpty || outcome.wasFullRead {
-                        toSave.append((calendar.id, outcome.snapshot))
+                    if !invalidatedDuringRead {
+                        self.eventCache[calendar.id] = outcome.snapshot
+                        if !outcome.changedIDs.isEmpty || outcome.wasFullRead {
+                            toSave.append((calendar.id, outcome.snapshot))
+                        }
                     }
                     let foreign = outcome.hadBaseline
                         ? GoogleEventSync.foreignIDs(outcome.changedIDs, ownWrites: ownWrites, now: startedAt) : []
@@ -868,9 +908,10 @@ final class GoogleCalendarService: ObservableObject {
                     for (id, snapshot) in toSave { GoogleEventDiskCache.save(snapshot, calendarID: id) }
                 }
             }
+            self.readSequenceCounter &+= 1
+            self.coreReadSequence = self.readSequenceCounter
             self.coreFailures = failures
-            self.coreCalendarIDs = ids
-            self.coreFetchedAt = startedAt
+            self.coreFreshness.finishRead(freshnessToken, covered: ids, succeeded: succeededIDs)
             // Cleared by the read itself, so a caller waiting on it never sees a finished read
             // still marked as running.
             self.coreRead = nil
@@ -963,7 +1004,7 @@ final class GoogleCalendarService: ObservableObject {
     func diagnoseReads(from start: Date, to end: Date) async -> [String] {
         let readable = calendars.filter { !$0.isDeleted && !$0.isHidden }
         let results = await readCalendars(readable, from: start, to: end)
-        var lines = ["direct read of \(readable.count) calendar(s), \(results.count) answer(s); shared read: fetched \(coreFetchedAt.map { "\(Int(-$0.timeIntervalSinceNow))s ago" } ?? "never"), covering \(coreCalendarIDs.count), failures \(coreFailures.count), cached \(eventCache.count)"]
+        var lines = ["direct read of \(readable.count) calendar(s), \(results.count) answer(s); shared read: fetched \(coreFreshness.fetchedAt.map { "\(Int(-$0.timeIntervalSinceNow))s ago" } ?? "never"), covering \(coreFreshness.coveredCalendarIDs.count), failures \(coreFailures.count), cached \(eventCache.count)"]
         for calendar in readable {
             switch results[calendar.id] {
             case .success(let events): lines.append("  \(calendar.displayTitle): \(events.count) event(s)")
@@ -1022,6 +1063,7 @@ final class GoogleCalendarService: ObservableObject {
     /// own; the others still read.
     private func readCalendars(_ calendars: [GoogleCalendar], from start: Date,
                                to end: Date) async -> [String: Result<[GoogleEvent], Error>] {
+        await ensureCloudCalendarAccess(for: calendars.map(\.accountEmail))
         var results: [String: Result<[GoogleEvent], Error>] = [:]
         let readContext = FeatureAccessStore.shared.calendarReadContext
         var requests: [(id: String, url: URL, authorization: GoogleCalendarReadAuthorization)] = []
@@ -1097,8 +1139,8 @@ final class GoogleCalendarService: ObservableObject {
 
     /// Forget cached reads, after Banana itself changed something on a calendar. The last good
     /// copies are kept for failure fallback; only their freshness is dropped.
-    func invalidateEventCache() {
-        coreFetchedAt = nil
+    func invalidateEventCache(calendarID: String? = nil) {
+        coreFreshness.invalidate(calendarID: calendarID)
     }
 
     /// Whether anything on the included calendars has changed since `date`, other than Banana's
@@ -1115,8 +1157,7 @@ final class GoogleCalendarService: ObservableObject {
         await loadCalendarsIfStale()
         let readable = calendars.filter { !$0.isDeleted && !$0.isHidden }
         let included = readable.filter { !excludedIDs.contains(Self.calendarInfoID($0.id)) }
-        coreFetchedAt = nil
-        await refreshCoreRead(readable, window: Self.coreWindow(now: Date()))
+        await refreshCoreRead(readable, window: Self.coreWindow(now: Date()), force: true)
         guard included.contains(where: { coreFailures[$0.id] == nil }) else { return nil }
         return newsSerial
     }
@@ -1128,8 +1169,7 @@ final class GoogleCalendarService: ObservableObject {
         await loadCalendarsIfStale()
         let readable = calendars.filter { !$0.isDeleted && !$0.isHidden }
         let included = readable.filter { !excludedIDs.contains(Self.calendarInfoID($0.id)) }
-        coreFetchedAt = nil
-        await refreshCoreRead(readable, window: Self.coreWindow(now: Date()))
+        await refreshCoreRead(readable, window: Self.coreWindow(now: Date()), force: true)
         guard included.contains(where: { coreFailures[$0.id] == nil }) else { return nil }
         return (lastNewsAt ?? .distantPast) > date
     }
@@ -1240,14 +1280,15 @@ final class GoogleCalendarService: ObservableObject {
     /// Bring each calendar's copy up to date: incrementally when it can be continued, in full
     /// otherwise (or when Google says the token has expired). All calendars run concurrently.
     private func syncCalendars(_ calendars: [GoogleCalendar],
-                               window: (start: Date, end: Date)) async -> [String: Result<SyncOutcome, Error>] {
+                               window: (start: Date, end: Date),
+                               dirtyCalendarIDs: Set<String> = []) async -> [String: Result<SyncOutcome, Error>] {
         var results: [String: Result<SyncOutcome, Error>] = [:]
         let readContext = FeatureAccessStore.shared.calendarReadContext
-        var requests: [(id: String, authorization: GoogleCalendarReadAuthorization, previous: GoogleEventSync.Snapshot?)] = []
+        var requests: [(id: String, authorization: GoogleCalendarReadAuthorization, previous: GoogleEventSync.Snapshot?, forceRead: Bool)] = []
         for calendar in calendars {
             do {
                 requests.append((calendar.id, try await readAuthorization(calendar: calendar),
-                                 eventCache[calendar.id]))
+                                 eventCache[calendar.id], dirtyCalendarIDs.contains(calendar.id)))
             } catch {
                 results[calendar.id] = .failure(error)
             }
@@ -1257,7 +1298,8 @@ final class GoogleCalendarService: ObservableObject {
             (request.id, Task.detached(priority: .userInitiated) { () -> Result<SyncOutcome, Error> in
                 do {
                     return .success(try await Self.sync(calendarID: request.id, authorization: request.authorization,
-                                                        previous: request.previous, window: window, now: now))
+                                                        previous: request.previous, window: window, now: now,
+                                                        forceRead: request.forceRead))
                 } catch {
                     return .failure(error)
                 }
@@ -1290,9 +1332,10 @@ final class GoogleCalendarService: ObservableObject {
 
     nonisolated private static func sync(calendarID: String, authorization: GoogleCalendarReadAuthorization,
                                          previous: GoogleEventSync.Snapshot?,
-                                         window: (start: Date, end: Date), now: Date) async throws -> SyncOutcome {
+                                         window: (start: Date, end: Date), now: Date,
+                                         forceRead: Bool = false) async throws -> SyncOutcome {
         var refused = false
-        switch GoogleEventSync.readPlan(previous, window: window, now: now) {
+        switch GoogleEventSync.readPlan(previous, window: window, now: now, forceRead: forceRead) {
         case .reuse:
             // A calendar that refuses its tokens, read in full moments ago: its copy answers.
             if let previous {
@@ -1447,6 +1490,7 @@ final class GoogleCalendarService: ObservableObject {
         }
         guard let eventID = response.id else { throw GoogleCalendarError.malformedResponse }
         noteOwnWrite(eventID)
+        var finalEvent = response
         if input.googleMeetRequestID != nil {
             let eventURL = URL(string: "https://www.googleapis.com/calendar/v3/calendars/\(escaped)/events/\(Self.pathComponent(eventID))")!
             func status(_ event: GoogleEvent) -> GoogleMeetCreation.State {
@@ -1459,12 +1503,22 @@ final class GoogleCalendarService: ObservableObject {
                 if !guests.isEmpty { patch.queryItems?.append(.init(name: "sendUpdates", value: "all")) }
                 let data = try JSONSerialization.data(withJSONObject: ["conferenceData": GoogleMeetCreation.conference(requestID: UUID())])
                 let updated: GoogleEvent = try await self.request(url: patch.url!, method: "PATCH", body: data)
+                finalEvent = updated
                 return status(updated)
             }, poll: {
                 let updated: GoogleEvent = try await self.request(url: eventURL)
+                finalEvent = updated
                 return status(updated)
             })
         }
+        if (finalEvent.recurrence?.isEmpty ?? true), finalEvent.recurringEventId == nil,
+           var cached = eventCache[rawCalendarID] {
+            cached.events = GoogleEventSync.apply([finalEvent], to: cached.events)
+            eventCache[rawCalendarID] = cached
+            let saved = cached
+            Task.detached(priority: .utility) { GoogleEventDiskCache.save(saved, calendarID: rawCalendarID) }
+        }
+        invalidateEventCache(calendarID: rawCalendarID)
         lastError = nil
         return Self.eventInfoID(calendarID: rawCalendarID, eventID: eventID)
     }
@@ -2402,6 +2456,7 @@ final class GoogleCalendarService: ObservableObject {
             Task.detached(priority: .utility) { GoogleEventDiskCache.prune(keeping: []) }
             return
         }
+        await ensureCloudCalendarAccess(for: accounts.map(\.id))
         let readContext = FeatureAccessStore.shared.calendarReadContext
         var merged: [GoogleCalendar] = []
         var failures: [String] = []
@@ -2645,20 +2700,39 @@ final class GoogleCalendarService: ObservableObject {
         _ = try await send(url: url, method: method, body: nil, account: account, ifMatch: ifMatch)
     }
 
+    private func ensureCloudCalendarAccess(for emails: [String]) async {
+        guard FeatureAccessStore.shared.calendarReadContext == nil, BananaAccount.shared.isSignedIn else { return }
+        for email in Set(emails.map { $0.lowercased() }.filter { !$0.isEmpty }) {
+            var onlyThroughService = accounts.first(where: { $0.id == email })?.cloudOnly == true
+            if !onlyThroughService {
+                onlyThroughService = (try? await BananaAccount.requiresCloudCalendar(email: email)) == true
+            }
+            if onlyThroughService {
+                await BananaAccount.shared.refreshShared()
+                return
+            }
+        }
+    }
+
+    private func invalidateCachesAfterMutation(for url: URL) {
+        invalidateEventCache(calendarID: GoogleRequestRouting.calendarID(fromRequestURL: url))
+        if url.path.hasSuffix("/move"),
+           let destination = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "destination" })?.value {
+            invalidateEventCache(calendarID: destination)
+        }
+    }
+
     /// One Calendar API call. A 401 means the cached access token was refused — revoked early, or
     /// minted for a grant that has since changed — so it is dropped and the call made once more
     /// with a fresh one before giving up.
     private func send(url: URL, method: String, body: Data?,
                       account: GoogleAccountCredential?, ifMatch: String? = nil) async throws -> Data {
-        // At launch the saved feature policy has usually expired, so the cloud path is closed
-        // until the service describes the account again. An account that only the service can read
-        // waits for that (one shared refresh) instead of failing: every Beta launch read no
-        // calendar list at first and had to read them all again.
-        if FeatureAccessStore.shared.calendarReadContext == nil, BananaAccount.shared.isSignedIn,
-           let owner = owner(of: url, account: account) {
-            var onlyThroughService = owner.cloudOnly == true
-            if !onlyThroughService { onlyThroughService = try await BananaAccount.requiresCloudCalendar(email: owner.id) }
-            if onlyThroughService { await BananaAccount.shared.refreshShared() }
+        // At launch (or after the 15-minute policy expires), the cloud path is closed until the
+        // service describes the account again. An account that only the service can read waits for
+        // that (one shared refresh) instead of failing.
+        if let owner = owner(of: url, account: account) {
+            await ensureCloudCalendarAccess(for: [owner.id])
         }
         if let context = FeatureAccessStore.shared.calendarReadContext {
             guard let email = owner(of: url, account: account)?.id else { throw GoogleCalendarError.notConnected }
@@ -2672,7 +2746,7 @@ final class GoogleCalendarService: ObservableObject {
                 let message = (try? JSONDecoder().decode(GoogleAPIErrorEnvelope.self, from: data))?.error.message
                 throw GoogleCalendarError.api(status: status, message: message)
             }
-            coreFetchedAt = nil
+            invalidateCachesAfterMutation(for: url)
             return data
         }
         if let owner = owner(of: url, account: account) {
@@ -2703,7 +2777,7 @@ final class GoogleCalendarService: ObservableObject {
                 throw GoogleCalendarError.api(status: http.statusCode, message: message)
             }
             // Anything Banana changes makes the cached reads stale.
-            if method != "GET" { coreFetchedAt = nil }
+            if method != "GET" { invalidateCachesAfterMutation(for: url) }
             return data
         }
     }

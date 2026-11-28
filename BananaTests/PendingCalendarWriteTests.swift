@@ -141,4 +141,52 @@ final class PendingCalendarWriteTests: XCTestCase {
         XCTAssertFalse(PendingCalendarWriteRules.hasOutlivedReadBack(
             state: .writing, createdAt: start, now: later))
     }
+
+    func testSyncIndicatorShowsOnlyWhileWriting() {
+        XCTAssertTrue(PendingCalendarWriteRules.showsSyncIndicator(state: .writing))
+        XCTAssertFalse(PendingCalendarWriteRules.showsSyncIndicator(state: .awaitingReadBack))
+        XCTAssertFalse(PendingCalendarWriteRules.showsSyncIndicator(state: .failed))
+    }
+
+    func testPlaceholderNeverExpiresWhenReadWasIncompleteOrUncovered() {
+        let later = start.addingTimeInterval(PendingCalendarWriteRules.readBackGraceInterval + 1)
+        let calA = GoogleCalendarIDs.calendarInfoID("primary@example.com")
+        let coveredRange = (start: start.addingTimeInterval(-3600), end: start.addingTimeInterval(3600))
+        let outOfRange = (start: start.addingTimeInterval(7200), end: start.addingTimeInterval(10_800))
+
+        // Failed destination calendar: never expires even past the grace interval.
+        XCTAssertFalse(PendingCalendarWriteRules.shouldExpire(
+            state: .awaitingReadBack, createdAt: start, eventStart: start, calendarID: calA,
+            coveredRange: coveredRange, coveredCalendarIDs: [], readWasComplete: false, now: later))
+
+        // Nil calendarID requires a complete read to expire.
+        XCTAssertFalse(PendingCalendarWriteRules.shouldExpire(
+            state: .awaitingReadBack, createdAt: start, eventStart: start, calendarID: nil,
+            coveredRange: coveredRange, coveredCalendarIDs: [calA], readWasComplete: false, now: later))
+
+        // Event outside the read's covered date range: never expires.
+        XCTAssertFalse(PendingCalendarWriteRules.shouldExpire(
+            state: .awaitingReadBack, createdAt: start, eventStart: start, calendarID: calA,
+            coveredRange: outOfRange, coveredCalendarIDs: [calA], readWasComplete: true, now: later))
+
+        // Covered calendar + covered range + past grace: expires.
+        XCTAssertTrue(PendingCalendarWriteRules.shouldExpire(
+            state: .awaitingReadBack, createdAt: start, eventStart: start, calendarID: calA,
+            coveredRange: coveredRange, coveredCalendarIDs: [calA], readWasComplete: true, now: later))
+    }
+
+    func testRecurringInstanceIDMatchesMasterEventID() {
+        let cal = "primary@example.com"
+        let masterID = GoogleCalendarIDs.eventInfoID(calendarID: cal, eventID: "abc123")
+        let timed = GoogleCalendarIDs.eventInfoID(calendarID: cal, eventID: "abc123_20261128T150000Z")
+        let allDay = GoogleCalendarIDs.eventInfoID(calendarID: cal, eventID: "abc123_20261128")
+        let split = GoogleCalendarIDs.eventInfoID(calendarID: cal, eventID: "abc123_R20261128T150000Z")
+        let nonInstance = GoogleCalendarIDs.eventInfoID(calendarID: cal, eventID: "custom_event_id")
+
+        XCTAssertEqual(GoogleCalendarIDs.recurringMasterEventInfoID(from: timed), masterID)
+        XCTAssertEqual(GoogleCalendarIDs.recurringMasterEventInfoID(from: allDay), masterID)
+        XCTAssertEqual(GoogleCalendarIDs.recurringMasterEventInfoID(from: split), masterID)
+        XCTAssertNil(GoogleCalendarIDs.recurringMasterEventInfoID(from: nonInstance))
+        XCTAssertNil(GoogleCalendarIDs.recurringMasterEventInfoID(from: "EK-123_20261128"))
+    }
 }

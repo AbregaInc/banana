@@ -262,10 +262,12 @@ final class SmartScheduleStore: ObservableObject {
                     recurrence: edit.recurrence,
                     fieldsChanged: edit.fieldsChanged,
                     guests: edit.guests)
+                occurrences.markEventEditWritten(edit.edited.id)
                 // The next read asks Google again: the guest list isn't Banana's to guess at.
                 if !edit.guests.isEmpty { GoogleCalendarService.shared.invalidateEventCache() }
                 await refreshAgenda()
                 await occurrences.recompute(reason: "calendar event edited")
+                await occurrences.refreshOverlappingPlanningWindows(from: edit.edited.start, to: edit.edited.end)
                 occurrences.endEventEdit(edit.edited.id)
                 await ToastCenter.shared.offerUndo(edit.message, undo: undo(edit, outcome: outcome))
             } catch {
@@ -1724,7 +1726,11 @@ final class SmartScheduleStore: ObservableObject {
         lastCalendarAsk = Date()
         guard let serial = await GoogleCalendarService.shared.newsSerialAfterRefreshing(
             excluding: settings.excludedCalendarIDs) else { return nil }
-        return seenCalendarNews.isNews(serial)
+        let isNews = seenCalendarNews.isNews(serial)
+        if !isNews && OccurrenceStore.shared.pendingWrites.hasAwaitingReadBack {
+            OccurrenceStore.shared.requestRecompute(reason: "pending calendar write read-back")
+        }
+        return isNews
     }
 
     /// In front of someone: the scene on a phone or iPad, the active app on a Mac.

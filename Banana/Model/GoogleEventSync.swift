@@ -98,6 +98,59 @@ enum GoogleEventSync {
         case reuse
     }
 
+    /// Freshness and in-flight invalidation tracking for the shared core read.
+    ///
+    /// A read that was already in flight when a write or cache invalidation happened must never
+    /// mark the cache fresh when it completes, nor clear per-calendar dirty flags added after it
+    /// began.
+    struct CoreReadFreshness: Equatable, Sendable {
+        struct Token: Equatable, Sendable {
+            let generation: UInt64
+            let startedAt: Date
+            let readContext: String?
+        }
+
+        private(set) var fetchedAt: Date?
+        private(set) var coveredCalendarIDs: Set<String> = []
+        private(set) var generation: UInt64 = 0
+        private(set) var dirtyCalendarIDs: Set<String> = []
+        private(set) var readContext: String?
+
+        mutating func invalidate(calendarID: String? = nil) {
+            generation &+= 1
+            fetchedAt = nil
+            if let calendarID { dirtyCalendarIDs.insert(calendarID) }
+        }
+
+        mutating func reset() {
+            generation &+= 1
+            fetchedAt = nil
+            coveredCalendarIDs = []
+            dirtyCalendarIDs = []
+            readContext = nil
+        }
+
+        func beginRead(at now: Date, context: String?) -> Token {
+            Token(generation: generation, startedAt: now, readContext: context)
+        }
+
+        func isFresh(for calendarIDs: Set<String>, context: String?, now: Date, lifetime: TimeInterval) -> Bool {
+            guard let fetchedAt, readContext == context,
+                  calendarIDs.isSubset(of: coveredCalendarIDs),
+                  dirtyCalendarIDs.isDisjoint(with: calendarIDs) else { return false }
+            let age = now.timeIntervalSince(fetchedAt)
+            return age >= 0 && age < lifetime
+        }
+
+        mutating func finishRead(_ token: Token, covered: Set<String>, succeeded: Set<String>) {
+            guard token.generation == generation else { return }
+            coveredCalendarIDs = covered
+            fetchedAt = token.startedAt
+            readContext = token.readContext
+            dirtyCalendarIDs.subtract(succeeded)
+        }
+    }
+
     /// Whether this calendar's tokens are refused, so it is read in full without one.
     static func refusesTokens(_ snapshot: Snapshot, now: Date) -> Bool {
         guard (snapshot.tokenRefusals ?? 0) >= refusalsBeforeFullReadsOnly,
@@ -106,9 +159,11 @@ enum GoogleEventSync {
         return age >= 0 && age < refusedTokenRetry
     }
 
-    static func readPlan(_ snapshot: Snapshot?, window: (start: Date, end: Date), now: Date) -> ReadPlan {
+    static func readPlan(_ snapshot: Snapshot?, window: (start: Date, end: Date), now: Date,
+                         forceRead: Bool = false) -> ReadPlan {
         guard let snapshot, snapshot.start == window.start, snapshot.end == window.end else { return .full }
         if refusesTokens(snapshot, now: now) {
+            if forceRead { return .full }
             let age = now.timeIntervalSince(snapshot.fullReadAt)
             return age >= 0 && age < refusedFullReadInterval ? .reuse : .full
         }

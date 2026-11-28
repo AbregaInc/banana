@@ -28,6 +28,38 @@ enum PendingCalendarWriteRules {
     /// case is that a real event is briefly drawn by whatever read finds it.
     static let readBackGraceInterval: TimeInterval = 5 * 60
 
+    /// Only writes still in flight show the syncing indicator. Once Google accepts a write
+    /// (`.awaitingReadBack`), it is already saved on the server while awaiting timeline read-back.
+    static func showsSyncIndicator(state: PendingWriteState) -> Bool {
+        state == .writing
+    }
+
+    /// Whether a placeholder has waited too long to be confirmed by a calendar read that actually
+    /// covered its date range and destination calendar, and should simply be dropped.
+    static func shouldExpire(state: PendingWriteState,
+                             createdAt: Date,
+                             eventStart: Date,
+                             calendarID: String?,
+                             coveredRange: (start: Date, end: Date)?,
+                             coveredCalendarIDs: Set<String>?,
+                             readWasComplete: Bool,
+                             now: Date) -> Bool {
+        guard hasOutlivedReadBack(state: state, createdAt: createdAt, now: now) else { return false }
+        if let coveredRange {
+            guard eventStart >= coveredRange.start && eventStart < coveredRange.end else { return false }
+        }
+        if let coveredCalendarIDs {
+            if let calendarID {
+                guard coveredCalendarIDs.contains(calendarID) else { return false }
+            } else {
+                guard readWasComplete else { return false }
+            }
+        } else {
+            guard readWasComplete else { return false }
+        }
+        return true
+    }
+
     /// Whether a placeholder has waited too long to be confirmed and should simply be dropped.
     static func hasOutlivedReadBack(state: PendingWriteState,
                                     createdAt: Date,

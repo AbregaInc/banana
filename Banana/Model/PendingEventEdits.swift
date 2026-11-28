@@ -8,6 +8,7 @@ struct PendingEventEdit: Equatable {
     var start: Date
     var end: Date
     var location: String
+    var isWritten: Bool = false
 }
 
 /// Edits drawn before Google confirms them.
@@ -21,11 +22,12 @@ final class PendingEventEditStore {
     private(set) var edits: [String: PendingEventEdit] = [:]
 
     func begin(_ edit: PendingEventEdit) { edits[edit.eventID] = edit }
+    func markWritten(_ eventID: String) { edits[eventID]?.isWritten = true }
     func end(_ eventID: String) { edits[eventID] = nil }
 
     /// Identity of the set, so a change in it republishes the timeline.
     var signature: String {
-        edits.keys.sorted().joined(separator: ",")
+        edits.keys.sorted().map { "\($0)|\(edits[$0]?.isWritten == true ? "1" : "0")" }.joined(separator: ",")
     }
 
     func applied(to occurrences: [Occurrence]) -> [Occurrence] {
@@ -40,7 +42,7 @@ final class PendingEventEditStore {
             edited.title = edit.title
             edited.start = edit.start
             edited.end = edit.end
-            edited.syncState = .syncing
+            if !edit.isWritten { edited.syncState = .syncing }
             if var meeting = edited.meeting {
                 meeting.title = edit.title
                 meeting.start = edit.start

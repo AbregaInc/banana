@@ -15,7 +15,7 @@ typealias SeriesID = String
 /// them. It exists so an event can be shown the instant it is created — before the write, the
 /// debounce and the recompute have finished — without pretending it is saved when it is not.
 enum OccurrenceSyncState: String, Codable, Hashable, Sendable {
-    /// On its way to a calendar, or written and awaiting read-back.
+    /// On its way to a calendar.
     case syncing
     /// The write did not succeed. Still shown, because what the user typed lives only in the
     /// pending store until it does; retryable, and never removed on its own.

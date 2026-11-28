@@ -279,6 +279,34 @@ enum GoogleCalendarIDs {
 
     static func isCalendarInfoID(_ id: String?) -> Bool { id?.hasPrefix(calendarPrefix) == true }
     static func isEventInfoID(_ id: String?) -> Bool { id?.hasPrefix(eventPrefix) == true }
+
+    /// The series master's `eventInfoID` when `eventInfoID` is an expanded Google recurring
+    /// instance (`<master>_YYYYMMDD`, `<master>_YYYYMMDDTHHMMSSZ`, or `<master>_R...`).
+    static func recurringMasterEventInfoID(from eventInfoID: String) -> String? {
+        guard let route = rawEventRoute(from: eventInfoID),
+              let separator = route.eventID.lastIndex(of: "_") else { return nil }
+        let master = route.eventID[..<separator]
+        let suffix = route.eventID[route.eventID.index(after: separator)...]
+        guard !master.isEmpty, isRecurrenceInstanceSuffix(suffix) else { return nil }
+        return Self.eventInfoID(calendarID: route.calendarID, eventID: String(master))
+    }
+
+    private static func isRecurrenceInstanceSuffix(_ suffix: Substring) -> Bool {
+        var remainder = suffix
+        if remainder.first == "R" { remainder = remainder.dropFirst() }
+        let bytes = Array(remainder.utf8)
+        let isDigit: (UInt8) -> Bool = { $0 >= 48 && $0 <= 57 }
+        if bytes.count == 8 {
+            return bytes.allSatisfy(isDigit)
+        }
+        if bytes.count == 16 {
+            return bytes[0..<8].allSatisfy(isDigit)
+                && bytes[8] == UInt8(ascii: "T")
+                && bytes[9..<15].allSatisfy(isDigit)
+                && bytes[15] == UInt8(ascii: "Z")
+        }
+        return false
+    }
 }
 
 // MARK: - Dates

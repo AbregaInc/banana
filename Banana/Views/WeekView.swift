@@ -1417,7 +1417,7 @@ struct MacWeekView: View {
             if CalendarEventDragFeedback.experimentalEnabled {
                 eventContent
                     .modifier(CalendarEventDragFeedback(
-                        enabled: placement.occurrence.behavior == .event && placement.occurrence.meeting != nil,
+                        enabled: placement.occurrence.behavior == .event && placement.occurrence.meeting != nil && placement.occurrence.pendingWriteID == nil,
                         columnWidth: width, showProgress: savingEventIDs.contains(placement.occurrence.id),
                         finish: { finishMoveGesture(for: placement.occurrence, on: day,
                             translation: $0, columnWidth: width) }))
@@ -5328,7 +5328,7 @@ struct WeekView: View {
                                   y: max(0, start) + (isDragging ? dragOffsetY : 0),
                                   width: laneWidth, height: blockHeight),
                     zIndex: isDragging ? 1 : 0, retainsActiveGesture: isDragging,
-                    move: occurrence.behavior == .event && occurrence.meeting != nil
+                    move: occurrence.behavior == .event && occurrence.meeting != nil && occurrence.pendingWriteID == nil
                         ? CalendarViewportMove(id: occurrence.id, columnWidth: width,
                             changed: { mobileMoveChanged(occurrence, translation: $0, columnWidth: width) },
                             ended: { translation in
@@ -5834,7 +5834,7 @@ struct WeekView: View {
         case .allDay:
             EmptyView()   // above the grid, in the day's all-day band
         case .event:
-            if occ.syncState != nil {
+            if occ.syncState != nil || occ.pendingWriteID != nil {
                 // Not yet on any calendar, so there is nothing to open — and wrapping it in a
                 // button would swallow the tap that offers to retry a failed write.
                 gridBlockContent(occ, height: height)

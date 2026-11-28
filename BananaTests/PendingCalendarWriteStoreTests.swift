@@ -123,4 +123,70 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
         evidence.lifetime = .keepAlways
         add(evidence)
     }
+
+    func testRecurringMasterRetiresWhenExpandedInstanceComesBack() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cal = "primary@example.com"
+        let calInfoID = GoogleCalendarIDs.calendarInfoID(cal)
+        let masterID = GoogleCalendarIDs.eventInfoID(calendarID: cal, eventID: "series123")
+        let instanceID = GoogleCalendarIDs.eventInfoID(calendarID: cal, eventID: "series123_20261128T150000Z")
+
+        let store = PendingCalendarWriteStore(directory: root, now: now)
+        let ticket = try store.enqueue(input: input, calendarID: calInfoID, now: now)
+        store.markWritten(ticket, remoteID: masterID)
+        let retired = store.reconcile(
+            confirmedRemoteIDs: [instanceID],
+            confirmedSignatures: [],
+            coveredRange: (start: now.addingTimeInterval(-60), end: now.addingTimeInterval(3600)),
+            coveredCalendarIDs: [calInfoID],
+            readWasComplete: true,
+            now: now)
+        XCTAssertTrue(retired)
+        XCTAssertNil(store.entry(ticket))
+    }
+
+    func testFailedOrOutOfRangeReadNeverExpiresAwaitingPlaceholder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let calInfoID = GoogleCalendarIDs.calendarInfoID("primary@example.com")
+        let remoteID = GoogleCalendarIDs.eventInfoID(calendarID: "primary@example.com", eventID: "ev1")
+
+        let store = PendingCalendarWriteStore(directory: root, now: now)
+        let ticket = try store.enqueue(input: input, calendarID: calInfoID, now: now)
+        store.markWritten(ticket, remoteID: remoteID)
+
+        let later = now.addingTimeInterval(PendingCalendarWriteRules.readBackGraceInterval + 60)
+        // Incomplete read that did not cover the destination calendar keeps the placeholder.
+        XCTAssertFalse(store.reconcile(
+            confirmedRemoteIDs: [],
+            confirmedSignatures: [],
+            coveredRange: (start: now.addingTimeInterval(-60), end: now.addingTimeInterval(3600)),
+            coveredCalendarIDs: [],
+            readWasComplete: false,
+            now: later))
+        XCTAssertNotNil(store.entry(ticket))
+
+        // Read whose range does not cover the event's start keeps the placeholder.
+        XCTAssertFalse(store.reconcile(
+            confirmedRemoteIDs: [],
+            confirmedSignatures: [],
+            coveredRange: (start: now.addingTimeInterval(3600), end: now.addingTimeInterval(7200)),
+            coveredCalendarIDs: [calInfoID],
+            readWasComplete: true,
+            now: later))
+        XCTAssertNotNil(store.entry(ticket))
+
+        // Covered calendar + range expires it cleanly.
+        XCTAssertTrue(store.reconcile(
+            confirmedRemoteIDs: [],
+            confirmedSignatures: [],
+            coveredRange: (start: now.addingTimeInterval(-60), end: now.addingTimeInterval(3600)),
+            coveredCalendarIDs: [calInfoID],
+            readWasComplete: true,
+            now: later))
+        XCTAssertNil(store.entry(ticket))
+    }
 }

@@ -89,6 +89,11 @@ final class OccurrenceStore: ObservableObject {
     /// Identity and state of the pending set at the last publish, so a change in it republishes
     /// even when the timeline itself is byte-identical.
     private var lastPendingSignature = ""
+    private var currentPendingSignature: String {
+        pendingWrites.pending
+            .map { "\($0.id.uuidString)|\($0.state.rawValue)" }
+            .joined(separator: ",") + "|" + pendingEdits.signature
+    }
     /// Edits sent to Google and not yet read back, drawn as edited (`PendingEventEditStore`).
     let pendingEdits = PendingEventEditStore()
     /// The occurrences an edit is drawn over, as read — what comes back if the save fails.
@@ -133,6 +138,13 @@ final class OccurrenceStore: ObservableObject {
         var googleAllDay: [MeetingInfo]?
         var localUpdatedAt: Date?
         var googleUpdatedAt: Date?
+        /// In-memory read sequence so an older main recompute never overwrites a fresher window read.
+        var googleReadSequence: UInt64 = 0
+
+        private enum CodingKeys: String, CodingKey {
+            case start, end, base, localMeetings, googleMeetings, localExtras, googleExtras, googleAllDay
+            case localUpdatedAt, googleUpdatedAt
+        }
 
         var mostRecentUpdate: Date {
             max(localUpdatedAt ?? .distantPast, googleUpdatedAt ?? .distantPast)
@@ -761,6 +773,8 @@ final class OccurrenceStore: ObservableObject {
         // External calendar meetings across the horizon. Banana's own blocks are recognised by
         // their Google ownership marker and never come back as meetings.
         let horizonStart = cal.startOfDay(for: now)
+        var mainFetch: GoogleWindowFetch?
+        var mainHorizon: (start: Date, end: Date)?
         if let horizonEnd = cal.date(byAdding: .day, value: horizonDays, to: horizonStart) {
             let fetch = await GoogleCalendarService.shared.windowFetch(
                 from: horizonStart,
@@ -769,9 +783,9 @@ final class OccurrenceStore: ObservableObject {
                 allDay: effectiveSmart.settings.allDayChoice
             )
             phases.mark("google")
+            mainFetch = fetch
+            mainHorizon = (horizonStart, horizonEnd)
             let window = fetch.window
-            // Before `publish` below retires the placeholder of an event this read found.
-            refreshPlanningWindows(withMainRead: fetch, from: horizonStart, to: horizonEnd)
             calendarSourcesHealthy = fetch.isComplete
             let meetings = window.meetings
             travelMeetings = meetings
@@ -818,7 +832,7 @@ final class OccurrenceStore: ObservableObject {
 
         // Publish the no-network result first. Existing synced travel remains in this base list,
         // so refreshing its route never opens a transient hole in either the UI or Re-plan.
-        var sorted = await publish(result, calendar: cal)
+        var sorted = await publish(result, mainFetch: mainFetch, mainHorizon: mainHorizon, calendar: cal)
         phases.mark("shown")
         refreshRecentPlanningWindows()
 
@@ -1019,6 +1033,7 @@ final class OccurrenceStore: ObservableObject {
         let real = occurrences.filter { $0.pendingWriteID == nil }
         let merged = pendingEdits.applied(to: (real + pendingWrites.optimisticOccurrences))
             .sorted { $0.start < $1.start }
+        lastPendingSignature = currentPendingSignature
         occurrences = merged
         byDay = Dictionary(grouping: merged) { calendar.startOfDay(for: $0.start) }
         planningWindowRevision &+= 1
@@ -1027,6 +1042,11 @@ final class OccurrenceStore: ObservableObject {
     /// An edit is drawn at once, before Google has it (`SmartScheduleStore.saveEventEdit`).
     func beginEventEdit(_ edit: PendingEventEdit) {
         pendingEdits.begin(edit)
+        eventEditsDidChange()
+    }
+
+    func markEventEditWritten(_ eventID: String) {
+        pendingEdits.markWritten(eventID)
         eventEditsDidChange()
     }
 
@@ -1041,6 +1061,7 @@ final class OccurrenceStore: ObservableObject {
         let restored = occurrences.map { editOriginals[$0.id] ?? $0 }
         rememberEditOriginals(in: restored)
         let overlaid = pendingEdits.applied(to: restored).sorted { $0.start < $1.start }
+        lastPendingSignature = currentPendingSignature
         occurrences = overlaid
         byDay = Dictionary(grouping: overlaid) { calendar.startOfDay(for: $0.start) }
         planningWindowRevision &+= 1
@@ -1055,11 +1076,22 @@ final class OccurrenceStore: ObservableObject {
         }
     }
 
-    private func publish(_ result: [Occurrence], calendar: Calendar) async -> [Occurrence] {
+    private func publish(_ result: [Occurrence], mainFetch: GoogleWindowFetch? = nil,
+                         mainHorizon: (start: Date, end: Date)? = nil,
+                         calendar: Calendar) async -> [Occurrence] {
         let sorted = result.sorted { $0.start < $1.start }
+        if let mainFetch, let mainHorizon {
+            refreshPlanningWindows(withMainRead: mainFetch, from: mainHorizon.start, to: mainHorizon.end)
+        }
         // Retire any placeholder whose real event has now been read back, BEFORE merging, so a
         // confirmed event is never drawn twice for a frame.
-        pendingWrites.reconcile(against: sorted)
+        let retiredAny = pendingWrites.reconcile(
+            against: sorted,
+            extraConfirmedIDs: mainFetch?.confirmedEventIDs ?? [],
+            coveredRange: mainFetch != nil ? mainHorizon : nil,
+            coveredCalendarIDs: mainFetch?.freshlyCovered,
+            readWasComplete: mainFetch?.isComplete ?? false
+        )
         scheduleEventAlerts(from: sorted)
         // What this read says of anything ticked a moment ago, whether or not it is republished
         // below: where the ticks go back to if they retire with the read still saying otherwise.
@@ -1072,10 +1104,9 @@ final class OccurrenceStore: ObservableObject {
         // second half is not an optimisation detail: on a launch where the timeline is unchanged,
         // the first branch never runs, and events restored from the pending store would be held in
         // memory and drawn nowhere — which is precisely the case they exist to survive.
-        let pendingSignature = pendingWrites.pending
-            .map { "\($0.id.uuidString)|\($0.state.rawValue)" }
-            .joined(separator: ",") + "|" + pendingEdits.signature
-        if encoded != lastSnapshotData || pendingSignature != lastPendingSignature {
+        let pendingSignature = currentPendingSignature
+        if retiredAny || encoded != lastSnapshotData || pendingSignature != lastPendingSignature {
+            let pendingChanged = retiredAny || pendingSignature != lastPendingSignature
             lastPendingSignature = pendingSignature
             // `sorted` (real only) is what gets snapshotted; placeholders are overlaid on top for
             // display. Baking one into the first-paint cache would bring it back on the next
@@ -1087,6 +1118,7 @@ final class OccurrenceStore: ObservableObject {
                 .sorted { $0.start < $1.start }
             occurrences = merged
             byDay = Dictionary(grouping: merged) { calendar.startOfDay(for: $0.start) }
+            if pendingChanged { planningWindowRevision &+= 1 }
             if let encoded, encoded != lastSnapshotData {
                 lastSnapshotData = encoded
                 #if DEBUG
@@ -1434,15 +1466,15 @@ final class OccurrenceStore: ObservableObject {
         input: CalendarEventInput,
         calendarID: String?
     ) async throws -> String {
-        let id = try await writeCalendarEvent(input: input, calendarID: calendarID)
+        let created = try await writeCalendarEventWithTarget(input: input, calendarID: calendarID)
         requestRecompute(reason: "calendar event created")
-        return id
+        return created.remoteID
     }
 
-    private func writeCalendarEvent(
+    private func writeCalendarEventWithTarget(
         input: CalendarEventInput,
         calendarID: String?
-    ) async throws -> String {
+    ) async throws -> (remoteID: String, calendarInfoID: String) {
         let google = GoogleCalendarService.shared
         // No calendar chosen means the default: the primary calendar of a connected account.
         guard let target = calendarID.flatMap({ GoogleCalendarService.isGoogleCalendarInfoID($0) ? $0 : nil })
@@ -1450,7 +1482,8 @@ final class OccurrenceStore: ObservableObject {
                 ?? google.writableCalendarInfos.first?.id else {
             throw CalendarEventCreationError.noDefaultCalendar
         }
-        return try await google.createEvent(input, calendarInfoID: target)
+        let remoteID = try await google.createEvent(input, calendarInfoID: target)
+        return (remoteID, target)
     }
 
     /// Create an event and show it straight away, rather than after the write, the debounce and a
@@ -1489,11 +1522,24 @@ final class OccurrenceStore: ObservableObject {
     private func performPendingWrite(_ ticket: UUID) async {
         guard let entry = pendingWrites.entry(ticket) else { return }
         do {
-            let remoteID = try await writeCalendarEvent(input: entry.input,
-                                                        calendarID: entry.calendarID)
-            pendingWrites.markWritten(ticket, remoteID: remoteID)
+            let created = try await writeCalendarEventWithTarget(input: entry.input,
+                                                                 calendarID: entry.calendarID)
+            pendingWrites.markWritten(ticket, remoteID: created.remoteID)
+            let excluded = (smart ?? SmartScheduleStore.shared).settings.excludedCalendarIDs
+            if excluded.contains(created.calendarInfoID) {
+                pendingWrites.reconcile(confirmedRemoteIDs: [created.remoteID],
+                                        confirmedSignatures: [],
+                                        readWasComplete: false)
+            }
             pendingWritesDidChange()
             requestRecompute(reason: "calendar event created")
+            if !excluded.contains(created.calendarInfoID) {
+                let start = entry.input.start
+                let end = entry.input.end
+                Task { @MainActor [weak self] in
+                    await self?.refreshOverlappingPlanningWindows(from: start, to: end)
+                }
+            }
         } catch {
             pendingWrites.markFailed(ticket, error: error)
             pendingWritesDidChange()
@@ -1579,7 +1625,7 @@ final class OccurrenceStore: ObservableObject {
     /// published immediately; local Calendar + Reminders and direct Google then run concurrently
     /// and replace only their own slices as each finishes. The cache is display-only and never
     /// drives alarm arming or calendar write-back.
-    func refreshPlanningWindow(from start: Date, to end: Date) async {
+    func refreshPlanningWindow(from start: Date, to end: Date, ensuringFreshRead: Bool = false) async {
         // Sample grids and the agenda share the fixture snapshot. Real provider caches
         // must not replace it with an empty result on launch or when navigating weeks.
         guard !AppSupport.isPiSampleWorkspace else { return }
@@ -1589,16 +1635,31 @@ final class OccurrenceStore: ObservableObject {
         recentPlanningRequests.removeAll { $0.key == key }
         recentPlanningRequests.append((key, startDay, end))
         if recentPlanningRequests.count > 3 { recentPlanningRequests.removeFirst() }
-        if let task = planningWindowTasks[key] {
-            await task.value
-            return
+        if let existing = planningWindowTasks[key] {
+            await existing.value
+            guard ensuringFreshRead else { return }
+            if let replacement = planningWindowTasks[key] {
+                await replacement.value
+                return
+            }
         }
-        let task = Task { @MainActor in
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.planningWindowTasks[key] = nil }
             await self.performPlanningWindowRefresh(from: startDay, to: end, key: key)
         }
         planningWindowTasks[key] = task
         await task.value
-        planningWindowTasks[key] = nil
+    }
+
+    /// Re-read any recently requested grid window overlapping `start..<end`, ensuring a fresh read
+    /// even if a pre-write refresh was already in flight when the write completed.
+    func refreshOverlappingPlanningWindows(from start: Date, to end: Date) async {
+        let effectiveEnd = max(end, start.addingTimeInterval(1))
+        let windows = recentPlanningRequests.filter { $0.start < effectiveEnd && $0.end > start }
+        for window in windows {
+            await refreshPlanningWindow(from: window.start, to: window.end, ensuringFreshRead: true)
+        }
     }
 
     /// Compatibility for callers that need the final array rather than observing window updates.
@@ -1627,7 +1688,8 @@ final class OccurrenceStore: ObservableObject {
             localExtras: existing?.localExtras ?? [],
             googleExtras: existing?.googleExtras ?? [],
             localUpdatedAt: existing?.localUpdatedAt,
-            googleUpdatedAt: existing?.googleUpdatedAt
+            googleUpdatedAt: existing?.googleUpdatedAt,
+            googleReadSequence: existing?.googleReadSequence ?? 0
         )
         publishPlanningWindow(initial, key: key)
 
@@ -1677,16 +1739,28 @@ final class OccurrenceStore: ObservableObject {
             // the week blank for as long as one account stays signed out. Display only — nothing
             // here feeds write-back.
             guard var entry = self.planningWindows[key] else { return }
-            // …and a calendar this read couldn't reach at all keeps what the window, or the
-            // timeline, already shows from it (`PlanningWindowSlice.keepingUncovered`).
-            entry.googleMeetings = self.keepingUncovered(fetch.window.meetings, in: entry.googleMeetings,
-                                                         allDay: false, fetch: fetch, from: startDay, to: end)
-            entry.googleAllDay = self.keepingUncovered(fetch.window.allDayEvents, in: entry.googleAllDay ?? [],
-                                                       allDay: true, fetch: fetch, from: startDay, to: end)
-            entry.googleExtras = OccurrenceProducers.syncedTravelBlocks(fetch.window.syncedTravelBlocks)
-            entry.googleUpdatedAt = Date()
+            let isCurrent = fetch.readSequence == 0 || fetch.readSequence >= entry.googleReadSequence
+            if isCurrent {
+                // …and a calendar this read couldn't reach at all keeps what the window, or the
+                // timeline, already shows from it (`PlanningWindowSlice.keepingUncovered`).
+                entry.googleMeetings = self.keepingUncovered(fetch.window.meetings, in: entry.googleMeetings,
+                                                             allDay: false, fetch: fetch, from: startDay, to: end)
+                entry.googleAllDay = self.keepingUncovered(fetch.window.allDayEvents, in: entry.googleAllDay ?? [],
+                                                           allDay: true, fetch: fetch, from: startDay, to: end)
+                entry.googleExtras = OccurrenceProducers.syncedTravelBlocks(fetch.window.syncedTravelBlocks)
+                entry.googleUpdatedAt = Date()
+                entry.googleReadSequence = max(entry.googleReadSequence, fetch.readSequence)
+            }
+            let retiredAny = isCurrent && self.pendingWrites.reconcile(
+                against: self.renderedPlanningWindow(entry),
+                extraConfirmedIDs: fetch.confirmedEventIDs,
+                coveredRange: (startDay, end),
+                coveredCalendarIDs: fetch.freshlyCovered,
+                readWasComplete: fetch.isComplete
+            )
             self.publishPlanningWindow(entry, key: key)
             self.savePlanningWindowCache()
+            if retiredAny { self.pendingWritesDidChange() }
         }
 
         await localTask.value
@@ -1775,6 +1849,7 @@ final class OccurrenceStore: ObservableObject {
         let travel = OccurrenceProducers.syncedTravelBlocks(window.syncedTravelBlocks)
         var changed = false
         for (key, entry) in planningWindows where entry.start < end && entry.end > start {
+            if fetch.readSequence > 0 && entry.googleReadSequence > fetch.readSequence { continue }
             // Only the days this read covered are replaced; the rest of the window stays as it was.
             let lo = max(entry.start, start)
             let hi = min(entry.end, end)
@@ -1794,6 +1869,7 @@ final class OccurrenceStore: ObservableObject {
                 entry.googleAllDay ?? [], with: allDay.filter { $0.start < entry.end }, from: lo, to: hi,
                 span: { ($0.start, $0.end) })
             next.googleUpdatedAt = Date()
+            next.googleReadSequence = max(entry.googleReadSequence, fetch.readSequence)
             publishPlanningWindow(next, key: key)
             changed = true
         }

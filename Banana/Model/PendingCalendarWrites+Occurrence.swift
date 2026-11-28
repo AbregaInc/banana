@@ -42,7 +42,9 @@ extension PendingCalendarWrite {
                 // event will have. Without it the colour lookup falls back to grey and every new
                 // event visibly changed colour a second after it was created.
                 calendarID: calendarID),
-            syncState: state == .failed ? .failed : .syncing,
+            // `.awaitingReadBack` has already been accepted by Google and shows no syncing badge
+            // while waiting for read-back to replace the placeholder with the full occurrence.
+            syncState: state == .failed ? .failed : (PendingCalendarWriteRules.showsSyncIndicator(state: state) ? .syncing : nil),
             pendingWriteID: id)
     }
 }
@@ -54,10 +56,18 @@ extension PendingCalendarWriteStore {
 
 extension PendingCalendarWriteStore {
     /// Retire placeholders confirmed by a timeline read.
-    func reconcile(against occurrences: [Occurrence]) {
-        let ids = Set(occurrences.compactMap(\.externalEventID))
+    @discardableResult
+    func reconcile(against occurrences: [Occurrence],
+                   extraConfirmedIDs: Set<String> = [],
+                   coveredRange: (start: Date, end: Date)? = nil,
+                   coveredCalendarIDs: Set<String>? = nil,
+                   readWasComplete: Bool = true,
+                   now: Date = Date()) -> Bool {
+        let ids = Set(occurrences.compactMap(\.externalEventID)).union(extraConfirmedIDs)
         let signatures = Set(occurrences.filter { $0.source == .external }
             .map { PendingCalendarWriteStore.signature(title: $0.title, start: $0.start) })
-        reconcile(confirmedRemoteIDs: ids, confirmedSignatures: signatures)
+        return reconcile(confirmedRemoteIDs: ids, confirmedSignatures: signatures,
+                         coveredRange: coveredRange, coveredCalendarIDs: coveredCalendarIDs,
+                         readWasComplete: readWasComplete, now: now)
     }
 }

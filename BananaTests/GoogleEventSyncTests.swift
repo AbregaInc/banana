@@ -238,6 +238,43 @@ final class GoogleEventSyncTests: XCTestCase {
         XCTAssertEqual(copy.iCalUID, "UID-1")
         XCTAssertEqual(copy.start?.timeZone, "America/New_York")
     }
+
+    func testCoreReadFreshnessDoesNotStampFreshWhenInvalidatedInFlight() {
+        let t0 = Date(timeIntervalSince1970: 2_000_000)
+        var freshness = GoogleEventSync.CoreReadFreshness()
+        let token1 = freshness.beginRead(at: t0, context: nil)
+
+        // A write or invalidation lands while the first read is still in flight.
+        freshness.invalidate(calendarID: "primary")
+        freshness.finishRead(token1, covered: ["primary", "secondary"], succeeded: ["primary", "secondary"])
+
+        XCTAssertFalse(freshness.isFresh(for: ["primary", "secondary"], context: nil, now: t0 + 1, lifetime: 45))
+        XCTAssertTrue(freshness.dirtyCalendarIDs.contains("primary"))
+
+        // A partial follow-up read keeps failed calendars dirty until they succeed.
+        let token2 = freshness.beginRead(at: t0 + 2, context: nil)
+        freshness.finishRead(token2, covered: ["primary", "secondary"], succeeded: ["secondary"])
+        XCTAssertFalse(freshness.isFresh(for: ["primary", "secondary"], context: nil, now: t0 + 3, lifetime: 45))
+        XCTAssertTrue(freshness.dirtyCalendarIDs.contains("primary"))
+
+        // Once the dirty calendar succeeds with no concurrent invalidation, the cache is fresh.
+        let token3 = freshness.beginRead(at: t0 + 4, context: nil)
+        freshness.finishRead(token3, covered: ["primary", "secondary"], succeeded: ["primary", "secondary"])
+        XCTAssertTrue(freshness.isFresh(for: ["primary", "secondary"], context: nil, now: t0 + 5, lifetime: 45))
+        XCTAssertTrue(freshness.dirtyCalendarIDs.isEmpty)
+
+        // Switching readContext invalidates freshness immediately.
+        XCTAssertFalse(freshness.isFresh(for: ["primary", "secondary"], context: "cloud-ctx", now: t0 + 5, lifetime: 45))
+    }
+
+    func testTokenRefusingCalendarForcesFullReadWhenDirty() {
+        let t0 = Date(timeIntervalSince1970: 2_000_000)
+        var copy = snapshot(fullReadAt: t0)
+        copy.tokenRefusals = GoogleEventSync.refusalsBeforeFullReadsOnly
+        copy.tokenRefusedAt = t0
+        XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 5, forceRead: false), .reuse)
+        XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 5, forceRead: true), .full)
+    }
 }
 
 /// Today's events vanished, then came back: after midnight the rolling window moved, the day's
