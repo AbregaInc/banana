@@ -144,7 +144,7 @@ final class DesktopAssistantLink: ObservableObject {
             listener = next
             status = "Starting desktop link…"
             next.start(queue: .main)
-            LocalModel.shared.start()
+            LocalModel.shared.refreshStatus()
         } catch {
             status = "Couldn’t start the desktop link."
         }

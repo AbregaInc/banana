@@ -456,6 +456,15 @@ final class MacLocalInference {
 
     func stop() { stop(immediate: false) }
 
+    /// Stops any running worker and clears cached model metadata when the local model is removed.
+    func clearConfiguration() {
+        stop(immediate: true)
+        configuration = nil
+        measuredWeights = nil
+        stoppedForMemory = false
+        retryAfter = nil
+    }
+
     private func stop(immediate: Bool) {
         stopGeneration &+= 1
         pressureEvents?.cancel()

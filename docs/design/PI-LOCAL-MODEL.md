@@ -17,9 +17,15 @@ Banana Pi on the Mac runs Qwen3.5 4B (4-bit, `mlx-community/Qwen3.5-4B-4bit` pin
 - **The worker is started by the app** (`MacLocalInference`) when Pi activates, on loopback, with
   the bundled Python in isolated mode; it stops when the app quits (and on a crash, via the
   worker's parent watch).
-- Until the files are ready, Pi uses Apple's on-device model. When they finish while the app is
-  open, Pi switches at its next activation. Nothing to press: Settings › Assistant shows one line
-  ("Getting Qwen3.5 4B · 1.2 of 3.0 GB", then "Qwen3.5 4B · on this Mac").
+- Until the files are ready, Pi uses Apple's on-device model. Downloads are always user-initiated
+  (never started silently at launch): `LocalModel.refreshStatus()` checks disk passively, while
+  `LocalModelDownloadBanner` (in Assistant and Mail's AI composer) and `LocalModelSettingsSection`
+  (in **Settings → Desktop Link**) let people **Download**, defer with **Not now**, **Cancel**
+  mid-flight, **Resume** across completed files, **Retry**, or **Remove** the model.
+- Before starting a download, Banana checks for the remaining weight size plus 2 GiB of free disk
+  headroom (`LocalModelDownloadPolicy`), and throttles progress updates to ~4 Hz off the main
+  actor so downloads do not starve the UI thread. When downloaded files complete or are removed,
+  `AssistantStore` switches idle sessions cleanly via `didBecomeReady` / `didRemoveModel`.
 - Never in fixture or UI-test runs (no 3 GB download in tests).
 
 ### Three tiers: Gemma 4 26B (32 GiB+), Nemotron 3.5 Bolt E4B (24 GiB), and Qwen3.5 4B (< 24 GiB)

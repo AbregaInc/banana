@@ -10,7 +10,7 @@ extension MailAIModel {
     @MainActor
     static func current() -> MailAIModel {
         #if os(macOS)
-        LocalModel.shared.start()
+        LocalModel.shared.refreshStatus()
         if let config = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(config) {
             return MailAIModel(provider: "mac-local", modelId: config.modelId, contextWindow: config.contextWindow,
                          maxTokens: config.maxTokens, generate: { try await MacLocalInference.shared.generate($0) })
