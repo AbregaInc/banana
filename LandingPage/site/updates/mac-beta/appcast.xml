@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.7 (199)</title>
-      <description>Faster local AI on Mac with a new 24 GB tier, grounded Mail reply drafts, unified search, and cleaner retry pausing.</description>
+      <title>Banana Beta 1.0.7 (200)</title>
+      <description>Calendar events clear their sync icon as soon as Google confirms the write and no longer disappear before read-back.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.7-199/Banana.dmg" length="386855130" type="application/octet-stream" sparkle:version="199" sparkle:shortVersionString="1.0.7" sparkle:edSignature="l1CsizJbtLefYmcOhWiGLp3MyeDKFZWT5zOAUqfKP9wE4BLGLrhCscaDq8BRbT6pp/rHSnrXWeuMSjr+gIMXAw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.7-200/Banana.dmg" length="386832262" type="application/octet-stream" sparkle:version="200" sparkle:shortVersionString="1.0.7" sparkle:edSignature="B7NblJBxWA7hRRIKOcgmzzR4PTtKK92e78A143lOWGxkxiv9ogq1STBd+4sjSPL1WIJIzQAkFZgz9HUMX9YgAw==" />
     </item>
   </channel>
 </rss>
