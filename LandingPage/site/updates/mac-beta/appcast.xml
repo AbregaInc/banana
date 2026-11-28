@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.7 (198)</title>
-      <description>Mail opens in well under a second, and the calendar stays smooth while other pages are in use.</description>
+      <title>Banana Beta 1.0.7 (199)</title>
+      <description>Faster local AI on Mac with a new 24 GB tier, grounded Mail reply drafts, unified search, and cleaner retry pausing.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.7-198/Banana.dmg" length="275176044" type="application/octet-stream" sparkle:version="198" sparkle:shortVersionString="1.0.7" sparkle:edSignature="VfsuBLh5zNBMr/efl3fbZE6cOzyNBWddOIuv71B/qgx+bTWEz/eriMlDuuU7fMDZCekG5TeNNJ67KF9LtY4VDA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.7-199/Banana.dmg" length="386855130" type="application/octet-stream" sparkle:version="199" sparkle:shortVersionString="1.0.7" sparkle:edSignature="l1CsizJbtLefYmcOhWiGLp3MyeDKFZWT5zOAUqfKP9wE4BLGLrhCscaDq8BRbT6pp/rHSnrXWeuMSjr+gIMXAw==" />
     </item>
   </channel>
 </rss>
