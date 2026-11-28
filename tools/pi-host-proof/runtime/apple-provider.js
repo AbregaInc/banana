@@ -40,7 +40,7 @@ export function nativeRequest(context, options = {}, allowReasoning = false) {
   if (!allowReasoning && options.reasoning !== undefined && options.reasoning !== 'off') throw new Error('Apple provider does not expose reasoning controls');
   if (options.thinkingBudgets !== undefined) throw new Error('Apple provider does not expose thinking budgets');
   if (options.deferred) throw new Error('Apple provider does not support deferred inference');
-  if (options.toolChoice !== undefined && !['auto', 'none'].includes(options.toolChoice)) throw new Error('Unsupported Apple tool choice');
+  if (options.toolChoice !== undefined && !['auto', 'none', 'required'].includes(options.toolChoice)) throw new Error('Unsupported Apple tool choice');
   if (options.maxTokens !== undefined && (!Number.isSafeInteger(options.maxTokens) || options.maxTokens < 1)) throw new Error('Invalid Apple maxTokens');
   if (options.temperature !== undefined && (!Number.isFinite(options.temperature) || options.temperature < 0)) throw new Error('Invalid Apple temperature');
   return {
@@ -48,16 +48,21 @@ export function nativeRequest(context, options = {}, allowReasoning = false) {
     tools: options.toolChoice === 'none' ? [] : getCurrentTools(context.messages),
     messages: context.messages.filter((message) => message.role !== 'system').map((message) => {
       if (message.role === 'assistant') {
-        return { role: 'assistant', content: message.content.map((part) => {
-          if (!allowReasoning && part.type === 'thinking') throw new Error('Apple provider cannot replay reasoning blocks');
-          return part;
-        }) };
+        // On a switch back to Apple, keep the other model's answer and tool calls.
+        // Its private reasoning is provider-specific and cannot enter Apple's transcript.
+        const content = !allowReasoning && message.provider === 'mac-local'
+          ? message.content.filter(part => part.type !== 'thinking') : message.content;
+        if (!allowReasoning && content.some(part => part.type === 'thinking'))
+          throw new Error('Apple provider cannot replay reasoning blocks');
+        return {role:'assistant',content};
       }
       if (message.role === 'user') return { role: 'user', text: textContent(message.content) };
       return { role: 'toolResult', toolCallId: message.toolCallId, toolName: message.toolName,
         text: textContent(message.content), isError: message.isError };
     }),
     ...(allowReasoning ? { reasoning: options.reasoning ?? 'off' } : {}),
+    // A task that always ends in a tool: the native model constrains every turn to a tool call.
+    ...(options.toolChoice === 'required' ? { toolChoice: 'required' } : {}),
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
     ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
   };
@@ -78,8 +83,10 @@ export function bananaFoundationProvider({generate = requestNativeGeneration, ..
 }
 
 // Public Pi provider adapter shared by Apple's model and the separate local Mac engine.
-export function nativeModelProvider({ model, generate = requestNativeGeneration, buildRequest, name }) {
-  const stream = (selected, context, options = {}) => {
+// toolChoice is a provider-level option: 'required' makes every generation from this provider a tool call.
+export function nativeModelProvider({ model, generate = requestNativeGeneration, buildRequest, name, toolChoice }) {
+  const stream = (selected, context, given = {}) => {
+    const options = toolChoice === undefined ? given : { ...given, toolChoice };
     const events = createAssistantMessageEventStream();
     const message = { role: 'assistant', content: [], api: selected.api, provider: selected.provider, model: selected.id,
       timestamp: Date.now(), stopReason: 'pending', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0,

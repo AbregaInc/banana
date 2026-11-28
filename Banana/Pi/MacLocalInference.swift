@@ -21,16 +21,35 @@ final class MacLocalInference {
         let contextWindow: Int
         let maxTokens: Int
         let thinkingLevel: String
+        let promptCacheGiB: Double?
+        /// Preserve the legacy 2 GiB worker cache for unqualified profiles.
+        var promptCacheArgument: String {
+            guard let promptCacheGiB, promptCacheGiB.isFinite, promptCacheGiB > 0,
+                  promptCacheGiB <= 2 else { return "2" }
+            return String(promptCacheGiB)
+        }
         let temperature: Double?
         let topP: Double?
         let topK: Int?
+        /// The bundled mlx-serve executable, for the `mlxserve` engine (32 GiB Macs); nil for the Python worker.
+        var server: String? = nil
         var engine: String { String(serverModel.split(separator: "/", maxSplits: 1).first ?? "") }
+        var usesMlxServe: Bool { engine == "mlxserve" }
         var agent: [String: Any] {
             ["modelId": modelId, "name": name, "contextWindow": contextWindow,
              "maxTokens": maxTokens, "thinkingLevel": thinkingLevel]
         }
     }
     static let shared = MacLocalInference()
+    private let currentMemory: () -> MacInferenceMemory?
+    private let now: () -> ContinuousClock.Instant
+    private var retryAfter: ContinuousClock.Instant?
+    static let memoryStopped = Notification.Name("BananaMacModelStoppedForMemory")
+    init(currentMemory: @escaping () -> MacInferenceMemory? = MacInferenceMemory.current,
+         now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        self.currentMemory = currentMemory
+        self.now = now
+    }
     static let directory = AppSupport.directory.appendingPathComponent("LocalInference", isDirectory: true)
     /// A verification run may name another profile to qualify (`--assistant-inference-configuration`).
     static var verificationConfigurationURL: URL? {
@@ -42,6 +61,44 @@ final class MacLocalInference {
         #endif
         return nil
     }
+    /// mlx-serve inside the app (Contents/Resources/MlxServe, tools/pi-mac-inference/embed-mlx-serve.sh).
+    static var mlxServeExecutable: URL? {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("MlxServe/mlx-serve"),
+              FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+        return url
+    }
+    /// macOS 26.2 or later (mlx-serve's minimum) and mlx-serve bundled in this build.
+    static var supportsMlxServe: Bool {
+        ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0))
+            && mlxServeExecutable != nil
+    }
+
+    /// Build launch arguments for mlx-serve with shared prefix cache, no-PLD, and general hybrid SSM strides.
+    static func mlxServeArguments(for config: Configuration, tokenEnv: String = "BANANA_WORKER_TOKEN") -> [String] {
+        var args = [
+            "--model", config.modelDirectory,
+            "--host", "127.0.0.1",
+            "--port", String(config.port),
+            "--no-vision",
+            "--ctx-size", String(config.contextWindow),
+            "--max-tokens", String(config.maxTokens),
+            "--prefix-cache-mem", "1GB",
+            "--no-pld",
+        ]
+        let configURL = URL(fileURLWithPath: config.modelDirectory).appendingPathComponent("config.json")
+        if let data = try? Data(contentsOf: configURL),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let modelType = (json["model_type"] as? String)?.lowercased() {
+            if modelType.hasPrefix("qwen3_5") {
+                args += ["--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
+            } else if modelType.hasPrefix("lfm2") {
+                args += ["--prefill-chunk", "256", "--ssm-checkpoint-stride", "256"]
+            }
+        }
+        args += ["--api-key-env", tokenEnv, "--api-key-strict"]
+        return args
+    }
+
     /// Python inside the app.
     static var runtimePython: URL? { Bundle.main.resourceURL?.appendingPathComponent("PiRuntime/bin/python3") }
 
@@ -52,14 +109,124 @@ final class MacLocalInference {
             return try? JSONDecoder().decode(Configuration.self, from: Data(contentsOf: url))
         }
         let store = LocalModel.shared
-        guard store.state == .ready, let manifest = store.manifest, let python = Self.runtimePython,
-              FileManager.default.isExecutableFile(atPath: python.path) else { return nil }
+        guard store.state == .ready, let manifest = store.manifest else { return nil }
         let profile = manifest.profile
-        return Configuration(python: python.path, modelDirectory: PinnedModelFiles.folder(for: manifest).path,
-                             modelId: profile.modelId, serverModel: profile.serverModel, name: profile.name,
+        var server: String?
+        let python: URL
+        var serverModel = profile.serverModel
+        if Self.supportsMlxServe, let executable = Self.mlxServeExecutable {
+            server = executable.path
+            python = executable
+            if let suffix = serverModel.split(separator: "/", maxSplits: 1).dropFirst().first {
+                serverModel = "mlxserve/\(suffix)"
+            }
+        } else {
+            guard store.tier == .compact,
+                  let runtime = Self.runtimePython,
+                  FileManager.default.isExecutableFile(atPath: runtime.path) else { return nil }
+            python = runtime
+        }
+        var configuration = Configuration(python: python.path, modelDirectory: PinnedModelFiles.folder(for: manifest).path,
+                             modelId: profile.modelId, serverModel: serverModel, name: profile.name,
                              revision: manifest.revision, port: profile.macWorkerPort, contextWindow: profile.contextWindow,
                              maxTokens: profile.maxTokens, thinkingLevel: profile.thinkingLevel,
-                             temperature: nil, topP: nil, topK: nil)
+                             promptCacheGiB: profile.promptCacheGiB, temperature: nil, topP: nil, topK: nil)
+        configuration.server = server
+        return configuration
+    }
+    struct MemoryUnavailable: LocalizedError, CustomStringConvertible {
+        var description: String { "The local model is paused because this Mac needs more available memory." }
+        var errorDescription: String? { description }
+    }
+    private var measuredWeights: (directory: String, revision: String, bytes: UInt64)?
+    private func weightBytes(_ config: Configuration) -> UInt64 {
+        if let cached = measuredWeights, cached.directory == config.modelDirectory,
+           cached.revision == config.revision { return cached.bytes }
+        // Normal builds already have a verified manifest, including the exact sizes of all shards.
+        let bytes: UInt64
+        if Self.verificationConfigurationURL == nil, let manifest = LocalModel.shared.manifest,
+           config.revision == manifest.revision {
+            bytes = manifest.files.filter { $0.key.hasSuffix(".safetensors") }
+                .reduce(0) { $0 + UInt64($1.value.bytes) }
+        } else {
+            let dir = URL(fileURLWithPath: config.modelDirectory)
+            guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+            var total: UInt64 = 0
+            for file in files where file.pathExtension == "safetensors" {
+                guard let size = PinnedModelFiles.size(of: file), size > 0 else { return 0 }
+                total += UInt64(size)
+            }
+            bytes = total
+        }
+        if bytes > 0 { measuredWeights = (config.modelDirectory, config.revision, bytes) }
+        return bytes
+    }
+    private var pressureEvents: DispatchSourceMemoryPressure?
+    private var memoryCheck: Task<Void, Never>?
+    private var swapWindow = MacInferenceMemory.SwapWindow()
+    private var activeGenerations = 0
+    private var stopping = false
+    private var stopGeneration: UInt64 = 0
+    private var stoppedForMemory = false
+
+    func memoryAllows(_ config: Configuration) -> Bool {
+        if let retryAfter, now() < retryAfter { return false }
+        let alive = process?.isRunning == true
+        guard !(alive && stopping), let state = currentMemory() else { return false }
+        return state.admits(weightBytes: alive ? 0 : weightBytes(config), resident: alive)
+    }
+
+    private func residentMemoryAllows(_ state: MacInferenceMemory?) -> Bool {
+        guard let state, state.admits(weightBytes: 0, resident: true) else { return false }
+        guard !ready || activeGenerations > 0 else { swapWindow.clear(); return true }
+        return !swapWindow.exceedsLimit(state.swapoutBytes, at: now())
+    }
+
+    private func checkMemory(_ config: Configuration) throws {
+        if stopping, process?.isRunning == true {
+            if stoppedForMemory { throw MemoryUnavailable() }
+            throw AssistantFailure(message: "The local inference worker is stopping. Try again.")
+        }
+        if process?.isRunning == true {
+            guard residentMemoryAllows(currentMemory()) else { stopForMemory(); throw MemoryUnavailable() }
+        } else if !memoryAllows(config) {
+            stopForMemory()
+            throw MemoryUnavailable()
+        }
+    }
+
+    private func monitorMemory(of child: Process) {
+        pressureEvents?.cancel()
+        memoryCheck?.cancel()
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self, weak child] in
+            MainActor.assumeIsolated {
+                guard let self, let child, self.process === child else { return }
+                self.stopForMemory()
+            }
+        }
+        pressureEvents = source
+        source.activate()
+        memoryCheck = Task { [weak self, weak child] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, let child, self.process === child, child.isRunning else { return }
+                guard self.residentMemoryAllows(self.currentMemory()) else {
+                    self.stopForMemory()
+                    return
+                }
+            }
+        }
+    }
+
+    private func stopForMemory() {
+        let shouldNotify = !stoppedForMemory
+        if !stopping, process?.isRunning == true {
+            retryAfter = now().advanced(by: .seconds(30))
+        }
+        stoppedForMemory = true
+        stop(immediate: true)
+        if shouldNotify { NotificationCenter.default.post(name: Self.memoryStopped, object: self) }
     }
     private(set) var configuration: Configuration?
     private var process: Process?
@@ -76,14 +243,22 @@ final class MacLocalInference {
         let mac = HMAC<SHA256>.authenticationCode(for: Data("banana-worker".utf8), using: SymmetricKey(data: Data(workerToken.utf8)))
         return mac.map { String(format: "%02x", $0) }.joined()
     }
-    /// A request to the worker: its address, with this launch's secret.
+    /// A request to the worker: its address, with this launch's secret. mlx-serve takes it as its
+    /// strict API key, so it serves no request without it.
     private func workerRequest(_ config: Configuration, _ path: String) -> URLRequest {
         var request = URLRequest(url: endpoint(config, path))
-        request.setValue(workerToken, forHTTPHeaderField: "X-Banana-Token")
+        if config.usesMlxServe {
+            request.setValue("Bearer \(workerToken)", forHTTPHeaderField: "Authorization")
+        } else {
+            request.setValue(workerToken, forHTTPHeaderField: "X-Banana-Token")
+        }
         return request
     }
-    /// The answer came from the worker Banana started.
+    /// The answer came from the worker Banana started. mlx-serve signs no answers: the port was
+    /// free before Banana started it (`portAnswers`), and it exits if it can't bind, which
+    /// `requireCurrent` sees.
     private func fromOwnWorker(_ response: URLResponse) -> Bool {
+        if configuration?.usesMlxServe == true { return response is HTTPURLResponse }
         guard let value = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Banana-Worker") else { return false }
         return value.utf8.count == workerProof.utf8.count && zip(value.utf8, workerProof.utf8).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
@@ -98,7 +273,7 @@ final class MacLocalInference {
         return URLSession(configuration: config)
     }()
     var status: [String: Any] {
-        ["available": ready, "reason": ready ? "\(configuration?.name ?? "Local model") · On this Mac" : "Local model unavailable. Try again.",
+        ["available": ready, "reason": ready ? "\(configuration?.name ?? "Local model") · On this Mac" : (stoppedForMemory ? MemoryUnavailable().localizedDescription : "Local model unavailable. Try again."),
          "contextWindow": configuration?.contextWindow ?? 32768, "modelName": configuration?.name ?? "Local Mac model"]
     }
 
@@ -108,58 +283,91 @@ final class MacLocalInference {
             guard (1024...65535).contains(candidate.port), candidate.contextWindow >= 4096,
                   candidate.maxTokens > 0, candidate.maxTokens < candidate.contextWindow,
                   ["off", "low", "medium", "high", "xhigh"].contains(candidate.thinkingLevel),
-                  ["locals", "mlx"].contains(candidate.engine), candidate.serverModel.split(separator: "/").count == 2,
+                  ["locals", "mlx", "mlxserve"].contains(candidate.engine), candidate.serverModel.split(separator: "/").count == 2,
                   !candidate.modelId.isEmpty,
                   (candidate.temperature ?? 0.6).isFinite, (candidate.temperature ?? 0.6) >= 0,
                   (candidate.topP ?? 0.95).isFinite, (0...1).contains(candidate.topP ?? 0.95), (candidate.topP ?? 0.95) > 0,
                   (candidate.topK ?? 20) >= 0,
-                  candidate.modelDirectory.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: candidate.python),
-                  FileManager.default.fileExists(atPath: candidate.modelDirectory + "/model.safetensors.index.json") else {
+                  candidate.modelDirectory.hasPrefix("/"),
+                  FileManager.default.isExecutableFile(atPath: candidate.usesMlxServe ? (candidate.server ?? "") : candidate.python),
+                  (FileManager.default.fileExists(atPath: candidate.modelDirectory + "/model.safetensors.index.json") ||
+                   FileManager.default.fileExists(atPath: candidate.modelDirectory + "/model.safetensors")) else {
                 throw AssistantFailure(message: "This Mac's model isn't complete. Banana will fetch it again.")
             }
             configuration = candidate
         }
         guard let config = configuration else { return }
-        if ready && (process == nil || process?.isRunning == true) { return }
-        // Only the worker this launch started is used: something already answering on the port that
-        // can't prove it is ours is another program, and nothing is sent to it.
-        if process?.isRunning == true, let ids = try? await models(config) {
-            guard ids.contains(config.serverModel) else { throw AssistantFailure(message: "Another model is using Banana's inference port.") }
-            ready = true
-            return
+        try checkMemory(config)
+        if ready && process?.isRunning == true { return }
+        if process?.isRunning != true {
+            if config.usesMlxServe { await Self.stopOrphanedServer(config) }
+            let generation = stopGeneration
+            let occupied = await portAnswers(config)
+            try Task.checkCancellation()
+            if stopGeneration != generation {
+                if stoppedForMemory { throw MemoryUnavailable() }
+                throw CancellationError()
+            }
+            // Another caller may have started our worker while the probe was suspended.
+            if occupied && process?.isRunning != true {
+                throw AssistantFailure(message: "Another program is using Banana's inference port. Quit it, or restart the Mac, and try again.")
+            }
         }
-        if process?.isRunning != true, await portAnswers(config) {
-            throw AssistantFailure(message: "Another program is using Banana's inference port. Quit it, or restart the Mac, and try again.")
-        }
+        try checkMemory(config)
         if process?.isRunning != true {
             try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
             let log = Self.directory.appendingPathComponent("engine.log")
             FileManager.default.createFile(atPath: log.path, contents: nil)
             let output = try FileHandle(forWritingTo: log)
-            guard let worker = Bundle.main.url(forResource: "pi-inference-worker", withExtension: "py") else {
-                throw AssistantFailure(message: "The local inference worker is missing from this build.")
-            }
+            defer { try? output.close() }
             let child = Process()
-            child.executableURL = URL(fileURLWithPath: config.python)
-            // -I: only the app's own Python and packages; -B: never write inside the app.
-            child.arguments = ["-I", "-B", worker.path, String(ProcessInfo.processInfo.processIdentifier), "--model", config.modelDirectory,
-                "--engines", config.engine, "--preload", config.engine, "--host", "127.0.0.1", "--port", String(config.port),
-                "--slots", "1", "--cache-gb", "2", "--max-context", String(config.contextWindow), "--max-tokens", String(config.maxTokens),
-                "--temp", String(config.temperature ?? 0.6), "--top-p", String(config.topP ?? 0.95), "--top-k", String(config.topK ?? 20)]
-            child.environment = ["BANANA_WORKER_TOKEN": workerToken,
-                "HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                "TMPDIR": NSTemporaryDirectory(), "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1"]
+            if config.usesMlxServe, let server = config.server {
+                // Its own HOME: mlx-serve otherwise keeps state in ~/.mlx-serve.
+                let home = Self.directory.appendingPathComponent("mlx-serve-home", isDirectory: true)
+                try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+                child.executableURL = URL(fileURLWithPath: server)
+                child.arguments = Self.mlxServeArguments(for: config)
+                child.environment = ["BANANA_WORKER_TOKEN": workerToken, "HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
+            } else {
+                guard let worker = Bundle.main.url(forResource: "pi-inference-worker", withExtension: "py") else {
+                    throw AssistantFailure(message: "The local inference worker is missing from this build.")
+                }
+                child.executableURL = URL(fileURLWithPath: config.python)
+                // -I: only the app's own Python and packages; -B: never write inside the app.
+                child.arguments = ["-I", "-B", worker.path, String(ProcessInfo.processInfo.processIdentifier), "--model", config.modelDirectory,
+                    "--engines", config.engine, "--preload", config.engine, "--host", "127.0.0.1", "--port", String(config.port),
+                    "--slots", "1", "--cache-gb", config.promptCacheArgument, "--max-context", String(config.contextWindow), "--max-tokens", String(config.maxTokens),
+                    "--temp", String(config.temperature ?? 0.6), "--top-p", String(config.topP ?? 0.95), "--top-k", String(config.topK ?? 20)]
+                child.environment = ["BANANA_WORKER_TOKEN": workerToken,
+                    "HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                    "TMPDIR": NSTemporaryDirectory(), "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1"]
+            }
             child.standardOutput = output; child.standardError = output
+            swapWindow.clear()
+            guard let sample = currentMemory(), sample.admits(weightBytes: weightBytes(config), resident: false) else {
+                stopForMemory(); throw MemoryUnavailable()
+            }
+            _ = swapWindow.exceedsLimit(sample.swapoutBytes, at: now())
             try child.run()
-            try output.close()
+            if config.usesMlxServe {
+                try? Data("\(child.processIdentifier)".utf8).write(to: Self.serverPIDFile, options: .atomic)
+            }
             process = child
+            ready = false
+            stopping = false
+            stoppedForMemory = false
+            monitorMemory(of: child)
         }
+        guard let child = process else { throw MemoryUnavailable() }
         let deadline = ContinuousClock.now.advanced(by: .seconds(240))
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
-            guard process?.isRunning == true else { throw AssistantFailure(message: "The local inference worker stopped. See LocalInference/engine.log in the app’s support folder.") }
+            try requireCurrent(child)
             if let ids = try? await models(config) {
-                guard ids.contains(config.serverModel) else {
+                try requireCurrent(child)
+                try checkMemory(config)
+                // mlx-serve serves the one folder it was given, under its own name for it.
+                guard config.usesMlxServe ? !ids.isEmpty : ids.contains(config.serverModel) else {
                     stop()
                     throw AssistantFailure(message: "The local worker loaded a different model than this build expects. Update Banana and try again.")
                 }
@@ -168,6 +376,7 @@ final class MacLocalInference {
             }
             try await Task.sleep(for: .milliseconds(250))
         }
+        try requireCurrent(child)
         stop()
         throw AssistantFailure(message: "The local model did not become ready within four minutes.")
     }
@@ -181,18 +390,27 @@ final class MacLocalInference {
             throw AssistantFailure(message: "Unsupported inference backend. No fallback was used.")
         }
         try await startIfConfigured()
-        guard ready, let config = configuration, input["modelId"] as? String == config.modelId else {
+        guard ready, let child = process, let config = configuration, input["modelId"] as? String == config.modelId else {
             throw AssistantFailure(message: "The requested local model is not configured on this Mac.")
         }
+        activeGenerations += 1
+        defer {
+            activeGenerations -= 1
+            if activeGenerations == 0 { swapWindow.clear() }
+        }
+        try checkMemory(config)
         var request = workerRequest(config, "/v1/chat/completions")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: LocalInferenceTransport.payload(input, serverModel: config.serverModel, maxTokens: config.maxTokens,
-            temperature: config.temperature ?? 0.6, topP: config.topP ?? 0.95, topK: config.topK ?? 20), options: .sortedKeys)
+            temperature: config.temperature ?? 0.6, topP: config.topP ?? 0.95, topK: config.topK ?? 20,
+            backend: config.usesMlxServe ? .mlxServe : .worker), options: .sortedKeys)
         let started = ContinuousClock.now
         do {
             let (data, response) = try await session.data(for: request)
             try Task.checkCancellation()
+            try requireCurrent(child)
+            try checkMemory(config)
             guard fromOwnWorker(response) else {
                 ready = false
                 throw AssistantFailure(message: "Something other than Banana's own worker answered on its inference port.")
@@ -222,15 +440,43 @@ final class MacLocalInference {
             #endif
             return try LocalInferenceTransport.content(json)
         } catch {
+            try Task.checkCancellation()
+            try requireCurrent(child)
             if let failure = error as? URLError, failure.code != .cancelled { ready = false }
             throw error
         }
     }
 
-    func stop() {
+    private func requireCurrent(_ child: Process) throws {
+        if stoppedForMemory { throw MemoryUnavailable() }
+        guard process === child, child.isRunning, !stopping else {
+            throw AssistantFailure(message: "The local inference worker stopped. Try again.")
+        }
+    }
+
+    func stop() { stop(immediate: false) }
+
+    private func stop(immediate: Bool) {
+        stopGeneration &+= 1
+        pressureEvents?.cancel()
+        pressureEvents = nil
+        memoryCheck?.cancel()
+        memoryCheck = nil
         ready = false
-        if process?.isRunning == true { process?.terminate() }
-        process = nil
+        guard let child = process, child.isRunning else { return }
+        stopping = true
+        // Keep the Process until it exits. No replacement can be started while this child
+        // holds the port. A memory stop must release a busy native inference kernel promptly.
+        if immediate {
+            kill(child.processIdentifier, SIGKILL)
+        } else {
+            child.terminate()
+            Task { [weak self, weak child] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, let child, self.process === child, self.stopping, child.isRunning else { return }
+                kill(child.processIdentifier, SIGKILL)
+            }
+        }
     }
     #if DEBUG
     func activeRequestCount() async throws -> Int {
@@ -243,6 +489,22 @@ final class MacLocalInference {
         return active.count
     }
     #endif
+    /// mlx-serve doesn't watch its parent like the Python worker does, so a crash would leave it
+    /// holding ~13.5 GB. The next start stops one left behind, only if it is this build's binary.
+    static let serverPIDFile = directory.appendingPathComponent("mlx-serve.pid")
+    private static func stopOrphanedServer(_ config: Configuration) async {
+        guard let server = config.server,
+              let text = try? String(contentsOf: serverPIDFile, encoding: .utf8),
+              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return }
+        try? FileManager.default.removeItem(at: serverPIDFile)
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return }
+        let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        guard URL(fileURLWithPath: path).resolvingSymlinksInPath().path == URL(fileURLWithPath: server).resolvingSymlinksInPath().path else { return }
+        kill(pid, SIGKILL)
+        // Let it release the port before the port check.
+        for _ in 0..<40 where kill(pid, 0) == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+    }
     private func endpoint(_ config: Configuration, _ path: String) -> URL { URL(string: "http://127.0.0.1:\(config.port)\(path)")! }
     /// Something answers on the port at all (without sending it anything of the person's).
     private func portAnswers(_ config: Configuration) async -> Bool {

@@ -27,10 +27,20 @@ final class LocalModel: ObservableObject {
     let manifest: Manifest?
     private var started = false
 
+    let tier: MacInferenceTier
+
     private init() {
-        manifest = Bundle.main.url(forResource: "pi-local-model", withExtension: "json")
+        tier = Self.currentTier
+        manifest = Bundle.main.url(forResource: tier.manifestResource, withExtension: "json")
             .flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
+    }
+
+    /// Selects the single resident model tier from installed RAM (32 GiB+ `.large`, 24 GiB `.medium`,
+    /// otherwise `.compact`) when macOS 26.2+ and the bundled `mlx-serve` support it.
+    static var currentTier: MacInferenceTier {
+        .select(physicalBytes: ProcessInfo.processInfo.physicalMemory,
+                supportsLargeEngine: MacLocalInference.supportsMlxServe)
     }
 
     /// Called at launch: if the files are here and checked, the model is ready; otherwise they
