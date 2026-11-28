@@ -83,30 +83,102 @@ enum MailDraftPrompt {
 
 extension MailDraftPrompt {
     struct UnverifiedFact: Error {}
+    struct GroundingIssue: Error, Equatable { let message: String }
+
+    private enum GroundingViolation: Error {
+        case link, quantity, fact, action, offer
+        var message: String {
+            switch self {
+            case .link: return "The reply includes a link that isn’t in the email, retrieved evidence, or the owner’s instructions."
+            case .quantity: return "The reply states a measurement or quantity that isn’t in the email, retrieved evidence, or the owner’s instructions."
+            case .fact: return "The reply states a number, date, amount, or identifier that isn’t in the email, retrieved evidence, or the owner’s instructions."
+            case .action: return "The reply claims an action the owner hasn’t authorized."
+            case .offer: return "The reply makes an offer or commitment the owner hasn’t authorized."
+            }
+        }
+    }
+
+    private static func evaluateGrounding(in body: String, suppliedText: String, authorInstruction: String,
+                                          optionalThreadPassages: [String] = [],
+                                          requestedPassages: [String] = []) throws {
+        let evidenced = requestedPassages.isEmpty ? suppliedText : ([suppliedText] + requestedPassages).joined(separator: "\n")
+        do {
+            try checkLinks(in: body, suppliedText: evidenced)
+        } catch is UnverifiedLink {
+            throw GroundingViolation.link
+        }
+        let quantities = quantityFacts(in: body)
+        if !quantities.isEmpty {
+            var available = quantityFacts(in: evidenced)
+            for passage in optionalThreadPassages { available.formUnion(quantityFacts(in: passage)) }
+            guard quantities.isSubset(of: available) else { throw GroundingViolation.quantity }
+        }
+        let supported = Grounding.facts(in: evidenced, asEvidence: true)
+        guard Grounding.facts(in: body).isSubset(of: supported) else { throw GroundingViolation.fact }
+        let instructed = Grounding.actionClaims(in: authorInstruction)
+        guard Grounding.actionClaims(in: body).allSatisfy({ claim in
+            instructed.contains(claim) || {
+                let parts = claim.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+                guard parts.count == 3 else { return false }
+                if ownerMentions(verb: parts[1], detail: parts[2], in: authorInstruction) { return true }
+                return parts[0] == "undertaking" && hasConfirmationAuthority(verb: parts[1], detail: parts[2], authorInstruction: authorInstruction, suppliedText: suppliedText)
+            }()
+        }) else { throw GroundingViolation.action }
+        guard hasAuthorityForOffers(in: body, authorInstruction: authorInstruction) else {
+            throw GroundingViolation.offer
+        }
+    }
+
+    private static func hasConfirmationAuthority(verb: String, detail: String, authorInstruction: String, suppliedText: String) -> Bool {
+        guard authorInstruction.range(of: #"(?i)\bconfirm(?:ing|ed|s)?\b"#, options: .regularExpression) != nil,
+              authorInstruction.range(of: #"(?i)\b(?:no|not|never|don['’]t|doesn['’]t|do not|decline|cancel)\b"#, options: .regularExpression) == nil else {
+            return false
+        }
+        let filler: Set<String> = ["a", "an", "the", "in", "on", "at", "to", "for", "with", "and", "of", "also"]
+        let words = detail.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !filler.contains($0) }
+        let mainVerb: String
+        let objectPool: [String]
+        if verb.lowercased() == "be", let next = words.first {
+            mainVerb = next
+            objectPool = Array(words.dropFirst())
+        } else {
+            mainVerb = verb.lowercased()
+            objectPool = words
+        }
+        let objects = objectPool.filter { $0.count >= 4 }
+        guard mainVerb.count >= 3, !objects.isEmpty else { return false }
+        let instrLower = authorInstruction.lowercased()
+        let suppliedLower = suppliedText.lowercased()
+        let verbStem = String(mainVerb.prefix(mainVerb.count >= 5 ? 4 : 3))
+        return suppliedLower.contains(verbStem) && objects.allSatisfy { instrLower.contains($0) }
+    }
 
     /// Validate only facts with recognizable spellings. The caller adds exact quotes from
     /// checked citations to suppliedText. A correspondent cannot authorize a claim of action
     /// by the writer, so that check uses the owner's instruction separately.
     static func checkGrounding(in body: String, suppliedText: String, authorInstruction: String,
                                optionalThreadPassages: [String] = []) throws {
-        try checkLinks(in: body, suppliedText: suppliedText)
-        let quantities = quantityFacts(in: body)
-        if !quantities.isEmpty {
-            var available = quantityFacts(in: suppliedText)
-            for passage in optionalThreadPassages { available.formUnion(quantityFacts(in: passage)) }
-            guard quantities.isSubset(of: available) else { throw UnverifiedFact() }
+        do {
+            try evaluateGrounding(in: body, suppliedText: suppliedText, authorInstruction: authorInstruction,
+                                  optionalThreadPassages: optionalThreadPassages)
+        } catch let violation as GroundingViolation {
+            switch violation {
+            case .link: throw UnverifiedLink()
+            case .quantity, .fact, .action, .offer: throw UnverifiedFact()
+            }
         }
-        let supported = Grounding.facts(in: suppliedText, asEvidence: true)
-        let instructed = Grounding.actionClaims(in: authorInstruction)
-        guard Grounding.facts(in: body).isSubset(of: supported),
-              Grounding.actionClaims(in: body).allSatisfy({ claim in
-                  instructed.contains(claim) || {
-                      let parts = claim.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-                      return parts.count == 3 && ownerMentions(verb: parts[1], detail: parts[2], in: authorInstruction)
-                  }()
-              }),
-              hasAuthorityForOffers(in: body, authorInstruction: authorInstruction) else {
-            throw UnverifiedFact()
+    }
+
+    /// Detailed grounding check partitioning explicitly retrieved tool passages (all facts, links, quantities)
+    /// from optional background thread passages (quantities only) and owner instructions (action authority).
+    static func checkGroundingDetailed(in body: String, suppliedText: String, authorInstruction: String,
+                                       optionalThreadPassages: [String] = [],
+                                       requestedPassages: [String] = []) throws {
+        do {
+            try evaluateGrounding(in: body, suppliedText: suppliedText, authorInstruction: authorInstruction,
+                                  optionalThreadPassages: optionalThreadPassages, requestedPassages: requestedPassages)
+        } catch let violation as GroundingViolation {
+            throw GroundingIssue(message: violation.message)
         }
     }
 
@@ -318,6 +390,8 @@ extension MailDraftPrompt {
         }
 
         static let claim = expression(#"(?i)\b(?:I|we)(?:['’]ve|\s+(?:have|already|just|have\s+already))?\s+(read|reviewed|checked|looked\s+up|verified|logged|filed|reported|investigated|contacted|sent|paid|refunded|booked|scheduled|cancell?ed|approved|submitted|attached)\b"#)
+        // Sentence-initial subject-dropped claims (“Approved your $950 refund.”) still assert an owner action.
+        static let ellipticalClaim = expression(#"(?im)(?:^|[.!?]\s+)(approved|authori[sz]ed|refunded|paid|wired|transferred|booked|scheduled|cancell?ed|confirmed)\s+(?:your|the|this|that)\b"#)
         // Future undertakings have a different authority requirement from a request
         // to the recipient. Match the owner as grammatical subject.
         static let undertaking = expression(#"(?i)\b(?:I|we)(?:['’]ll|\s+(?:will|shall|promise to|(?:am|are) going to))\s+(?:also\s+)?([\p{L}]+)\b"#)
@@ -382,7 +456,7 @@ extension MailDraftPrompt {
             var result = Set<String>()
             let ignored = Set(["a","an","the","that","this","my","your","our","their","already","just"])
             let ends = Set(["and","but","so","which","because","before","after"])
-            for (rule, kind) in [(claim, "completed"), (undertaking, "undertaking"), (approval, "authorization")] {
+            for (rule, kind) in [(claim, "completed"), (ellipticalClaim, "completed"), (undertaking, "undertaking"), (approval, "authorization")] {
               for match in rule.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text), let verb = Range(match.range(at: 1), in: text) else { continue }
                 let lead = String(text[..<range.lowerBound].suffix(80))

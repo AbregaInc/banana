@@ -58,7 +58,7 @@ extension MailPiReply {
         if tools.calendar == nil { tools.calendar = { name, arguments in try await ownerCalendar(name, arguments) } }
         let configured = tools
         host.toolHandler = { raw in
-            let result = try await handle(raw, tools: configured, passages: passages)
+            let result = try await handle(raw, tools: configured, passages: passages, provider: model.provider)
             return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
         }
         // An access failure ends the reply with that error, not a model failure.
@@ -70,10 +70,13 @@ extension MailPiReply {
             return answer
         }
         try host.load(bootstrap: bootstrap, script: script)
+        let emailLimit = model.provider == "apple-foundation" ? 1200 : 2400
         var request: [String: Any] = [
             "task": task, "provider": model.provider, "thinking": thinking.rawValue, "toolChoice": "required",
+            "temperature": 0.4,
             "email": ["subject": String(email.subject.prefix(300)), "from": email.from, "fromName": email.fromName as Any,
-                      "account": email.account, "to": email.to, "cc": email.cc, "email": String(email.text.prefix(2400))],
+                      "account": email.account, "to": email.to, "cc": email.cc,
+                      "mode": email.mode.rawValue, "email": String(email.text.prefix(emailLimit))],
         ]
         if let id = model.modelId { request["modelId"] = id }
         if let window = model.contextWindow { request["contextWindow"] = window }

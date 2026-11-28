@@ -459,9 +459,51 @@ enum MailDraftWorkflow {
     private static let negatedLead = try! NSRegularExpression(pattern: #"(?i)(?:do not|don't|don’t|never|avoid|without|whether|if)\b[^.!?;:\n]{0,65}$"#)
     private static let earlierReference = try! NSRegularExpression(pattern: #"(?i)\b(?:earlier|before|previously|last (?:week|time)|already sent you)\b"#)
 
+    private static let availabilityScheduleQuestion = try! NSRegularExpression(pattern: #"(?i)\b(?:when|which\s+(?:day|days|time|times|date|dates|slot|slots)|what\s+(?:day|time)|work(?:s)?|available|free|schedule|meeting|call|reconnect|connect)\b"#)
+    private static let availabilityTemporalHint = try! NSRegularExpression(pattern: #"(?i)\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|today|tomorrow|morning|afternoon|evening|next\s+week|this\s+week|[0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm|pst|pdt|est|edt|cst|cdt|mst|mdt|utc|gmt)?)\b"#)
+    private static let availabilityNegative = try! NSRegularExpression(pattern: #"(?i)\b(?:no|not|never|can['’]t|cannot|won['’]t|busy|unavailable|decline|doesn['’]t\s+work|does\s+not\s+work)\b"#)
+    private static let availabilityAffirmative = try! NSRegularExpression(pattern: #"(?i)\b(?:yes|yeah|sure|ok|okay|sounds\s+good|looks\s+good|works|good|fine|tell|say|confirm|propose|offer|accept)\b"#)
+    private static let availabilityCheckOnly = try! NSRegularExpression(pattern: #"(?i)\b(?:check\s+(?:if|whether|my|tomorrow|today|mon|tue|wed|thu|fri|sat|sun|\d)|see\s+(?:if|whether)|find\s+free)\b"#)
+    private static let verbSynonymFamilies: [Set<String>] = [
+        ["changed", "updated", "edited", "modified", "adjusted", "fixed", "corrected", "resolved", "set"],
+        ["sent", "emailed", "forwarded", "passed", "shared"],
+        ["booked", "scheduled", "arranged", "reserved"],
+        ["told", "informed", "notified", "messaged", "reached"],
+        ["added", "uploaded", "attached", "submitted"],
+    ]
+
+    private static func taskAuthorizesAvailability(_ task: String) -> Bool {
+        if has(availabilityClaim, task) { return true }
+        if let marker = task.range(of: "My answers: ") {
+            for pair in task[marker.upperBound...].components(separatedBy: "; ") {
+                let halves = pair.components(separatedBy: " → ")
+                guard halves.count == 2 else { continue }
+                let question = halves[0], answer = halves[1]
+                guard !has(availabilityNegative, answer) else { continue }
+                if has(availabilityScheduleQuestion, question) && (has(availabilityTemporalHint, answer) || has(availabilityAffirmative, answer)) {
+                    return true
+                }
+            }
+            return false
+        }
+        let trimmed = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !has(availabilityNegative, trimmed), !has(availabilityCheckOnly, trimmed) else { return false }
+        return has(availabilityTemporalHint, trimmed) && has(availabilityAffirmative, trimmed)
+    }
+
+    private static func taskMatchesClaimVerb(_ word: String, in task: String) -> Bool {
+        let lower = word.lowercased()
+        let taskWords = Set(task.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        if taskWords.contains(lower) || task.range(of: word, options: .caseInsensitive) != nil { return true }
+        for family in verbSynonymFamilies where family.contains(lower) {
+            if !family.isDisjoint(with: taskWords) { return true }
+        }
+        return false
+    }
+
     /// A recipient draft states something only the owner can know or do: their availability without a
     /// calendar check, or work they have not said they did or will do. The owner's own instruction
-    /// authorizes the claim when it names the same verb.
+    /// authorizes the claim when it states equivalent work, synonyms, or answered scheduling times.
     static func ownerOnlyClaim(in body: String, task: String) -> String? {
         func lastWord(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? text }
         for (expression, needsTask) in [(availabilityClaim, false), (completedClaim, true), (elidedUndertaking, true)] {
@@ -474,8 +516,8 @@ enum MailDraftWorkflow {
                     let after = String(body[range.upperBound...].prefix(80)).components(separatedBy: ".")[0]
                     if earlierReference.firstMatch(in: after, range: NSRange(after.startIndex..., in: after)) != nil { continue }
                 }
-                if needsTask, task.range(of: lastWord(phrase), options: .caseInsensitive) != nil { continue }
-                if !needsTask, availabilityClaim.firstMatch(in: task, range: NSRange(task.startIndex..., in: task)) != nil { continue }
+                if needsTask, taskMatchesClaimVerb(lastWord(phrase), in: task) { continue }
+                if !needsTask, taskAuthorizesAvailability(task) { continue }
                 return expression === availabilityClaim ? "availability" : sentenceContaining(range, in: body)
             }
         }

@@ -111,6 +111,11 @@ final class MailDraftWorkflowRulesTests: XCTestCase {
                                                       from: "sender@example.test", ownerTexts: ["My permit is in the dispatch office."]))
         XCTAssertTrue(MailDraftWorkflow.reversesRole(draft: "My permit is in the dispatch office.", selectedText: quote, from: "sender@example.test"))
         XCTAssertNil(MailDraftWorkflow.ownerOnlyClaim(in: "I am free for the pickup.", task: "Tell them I am free for the pickup."))
+        let slotAnswers = "Write my reply. My answers: Which days and times work to reconnect? → Thursday 6:30-7:30AM PST or Friday 5AM-8AM PST"
+        XCTAssertNil(MailDraftWorkflow.ownerOnlyClaim(in: "Thursday 6:30-7:30AM PST works for me.", task: slotAnswers))
+        XCTAssertNil(MailDraftWorkflow.ownerOnlyClaim(in: "I've updated the settings.", task: "Write my reply. My answers: Did you update or fix settings? → Yes, I changed the settings."))
+        XCTAssertEqual(MailDraftWorkflow.ownerOnlyClaim(in: "Thursday morning works for me.", task: "Check tomorrow at 10:00 and answer."), "availability")
+        XCTAssertNotNil(MailDraftWorkflow.ownerOnlyClaim(in: "I've updated the settings.", task: "Write my reply."))
     }
     // The owner's quick answers authorize claims about the same action on the same thing, nothing else.
     func testOwnerAnswersAuthorizeMatchingClaimsOnly() {

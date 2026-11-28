@@ -13,12 +13,25 @@ import vm from 'node:vm';
 const directory = dirname(fileURLToPath(import.meta.url));
 const root = resolve(directory, '../../..');
 const argumentsByName = new Map();
-for (let i = 2; i < process.argv.length; i += 2) {
+let noRouterFlag = false;
+for (let i = 2; i < process.argv.length; ) {
   const name = process.argv[i];
-  if (!['--app', '--out', '--limit', '--bundle', '--ids', '--composer-requests', '--mail-fixtures', '--apple-runner', '--local-url', '--local-model', '--local-revision', '--local-reasoning', '--workflow-cases'].includes(name) || !process.argv[i + 1]) {
-    throw Error('Usage: node run.mjs --out DIRECTORY [--app APP] [--limit NUMBER] [--bundle FILE] [--ids FILE] [--workflow-cases FILE] [--composer-requests FILE] [--mail-fixtures FILE] [--apple-runner EXECUTABLE | --local-url URL --local-model MODEL --local-revision REVISION [--local-reasoning none|low]]');
+  if (name === '--no-router') {
+    const next = process.argv[i + 1];
+    if (next && !next.startsWith('--') && ['0', '1', 'true', 'false'].includes(next)) {
+      noRouterFlag = ['1', 'true'].includes(next);
+      i += 2;
+    } else {
+      noRouterFlag = true;
+      i += 1;
+    }
+    continue;
+  }
+  if (!['--app', '--out', '--limit', '--bundle', '--ids', '--composer-requests', '--mail-fixtures', '--apple-runner', '--local-url', '--local-model', '--local-revision', '--local-reasoning', '--local-temp', '--workflow-cases'].includes(name) || !process.argv[i + 1]) {
+    throw Error('Usage: node run.mjs --out DIRECTORY [--app APP] [--limit NUMBER] [--bundle FILE] [--ids FILE] [--workflow-cases FILE] [--composer-requests FILE] [--mail-fixtures FILE] [--no-router] [--apple-runner EXECUTABLE | --local-url URL --local-model MODEL --local-revision REVISION [--local-reasoning none|low] [--local-temp NUMBER]]');
   }
   argumentsByName.set(name, process.argv[i + 1]);
+  i += 2;
 }
 const out = argumentsByName.get('--out');
 if (!out) throw Error('--out DIRECTORY is required');
@@ -30,7 +43,9 @@ const localURL = argumentsByName.has('--local-url') ? new URL(argumentsByName.ge
 const localModel = argumentsByName.get('--local-model');
 const localRevision = argumentsByName.get('--local-revision');
 const localReasoning = argumentsByName.get('--local-reasoning') ?? 'low';
+const localTemp = argumentsByName.has('--local-temp') ? Number(argumentsByName.get('--local-temp')) : 0.4;
 if (!['low','none'].includes(localReasoning)) throw Error('Trial reasoning must be low or none');
+if (!Number.isFinite(localTemp) || localTemp < 0) throw Error('Trial temperature must be a non-negative number');
 if (Boolean(localURL) !== Boolean(localModel && localRevision) || (localURL && appleRunner)) {
   throw Error('Choose exactly one backend and supply the local model and revision with the local URL');
 }
@@ -65,8 +80,9 @@ vm.runInContext(bundle.slice(0, close) + `
   };
 ` + bundle.slice(close), scope);
 const base = JSON.parse(JSON.stringify(await scope.firstUseRequest()));
-// FIRST_USE_NO_ROUTER=1 measures Pi without the hand-written router: every request goes to the model.
-const route = process.env.FIRST_USE_NO_ROUTER === '1' ? (request, generate, signal) => generate(request, signal) : scope.firstUseRoute;
+const noRouter = noRouterFlag || process.env.FIRST_USE_NO_ROUTER === '1';
+// FIRST_USE_NO_ROUTER=1 or --no-router measures Pi without the hand-written router: every request goes to the model.
+const route = noRouter ? (request, generate, signal) => generate(request, signal) : scope.firstUseRoute;
 const fixturesPath = argumentsByName.get('--mail-fixtures');
 const mailFixtures = fixturesPath ? readFileSync(fixturesPath, 'utf8') : undefined;
 const mailEvidenceByCase = mailFixtures ? JSON.parse(mailFixtures) : {};
@@ -155,8 +171,8 @@ const metadata = {
     macOSBuild: execFileSync('sw_vers', ['-buildVersion'], {encoding: 'utf8'}).trim(),
   } : localURL ? {
     backend: 'local-trial',
-    scope: 'Local trial model with Pi routing and isolated fictional tool results.',
-    model: localModel, revision: localRevision, reasoningEffort: localReasoning, chatMaxTokens: profile.maxTokens,
+    scope: noRouter ? 'Local trial model without hand-written router and isolated fictional tool results.' : 'Local trial model with Pi routing and isolated fictional tool results.',
+    model: localModel, revision: localRevision, reasoningEffort: localReasoning, localTemp, topK: 20, noRouter, chatMaxTokens: profile.maxTokens,
   } : {workerSHA256: digest(readFileSync(join(resources, 'pi-inference-worker.py')))}),
   corpusSHA256: digest(JSON.stringify(files)), selection: selected.map(c => c.id), ...(workflowData ? {workflowSHA256: digest(workflowData)} : {}), manifest, clock, tools: base.tools,
   ...(mailFixtures ? {mailFixtureSHA256: digest(mailFixtures)} : {}),
@@ -303,9 +319,11 @@ function payload(request) {
   })];
   return {
     model: profile.serverModel, messages, stream: false, max_tokens: request.maxTokens ?? profile.maxTokens,
-    temperature: request.temperature ?? 0.6, top_p: 0.95,
-    ...(localURL ? {reasoning_effort: localReasoning,
-      ...(localReasoning === 'none' ? {chat_template_kwargs:{enable_thinking:false}} : {})} : {
+    temperature: request.temperature ?? (localURL ? localTemp : 0.6), top_p: 0.95,
+    ...(localURL ? {
+      top_k: 20, reasoning_effort: localReasoning, enable_thinking: localReasoning !== 'none',
+      ...(localReasoning === 'none' ? {chat_template_kwargs: {enable_thinking: false}} : {}),
+    } : {
       top_k: 20, reasoning_effort: 'none', chat_template_kwargs: {enable_thinking: false, preserve_thinking: true},
     }),
     ...(request.tools.length ? {

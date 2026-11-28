@@ -57,6 +57,12 @@ enum MailPiReply {
         var selectedText: String
         /// The owner's calendar: check_time and find_free_time, each a JSON result. Nil when no calendar is available.
         var calendar: ((_ name: String, _ arguments: [String: Any]) async throws -> String)? = nil
+        /// Optional sanitizing validator that returns a normalized body or throws a specific Failure / GroundingIssue.
+        var sanitizeReply: ((_ body: String, _ passages: [String]) throws -> String)? = nil
+        /// Optional validator receiving both requested passages and explicitly tracked owner texts.
+        var sanitizeReplyWithOwnerTexts: ((_ body: String, _ passages: [String], _ ownerTexts: [String]) throws -> String)? = nil
+        /// Optional validator also receiving whether a native calendar lookup authorized availability claims.
+        var sanitizeReplyWithContext: ((_ body: String, _ passages: [String], _ ownerTexts: [String], _ calendarAuthorized: Bool) throws -> String)? = nil
     }
 
     static let calendarTools: Set<String> = ["check_time", "find_free_time"]
@@ -69,15 +75,79 @@ enum MailPiReply {
         var to: [String]
         var cc: [String]
         var text: String
+        var mode: MailDraftPrompt.Envelope.Mode = .reply
     }
 
     static let maxRecords = 8
 
-    /// Passages the model has read in this reply; check_reply accepts facts from them.
-    final class Passages { var texts: [String] = [] }
+    /// Passages the model has read in this reply; check_reply accepts facts from explicitly requested tools.
+    final class Passages {
+        var requested: [String] = []
+        var ownerTexts: [String] = []
+        var calendarAuthorized = false
+        var texts: [String] {
+            get { requested }
+            set { requested = newValue }
+        }
+    }
+
+    private static let trailingSignoffPattern = #"(?i)(?:\n+|(?<=[.!?]) +)(?:best regards|kind regards|warm regards|regards|sincerely|best wishes|best|thanks again|thank you|thanks)[,!]?\s*\n[ \t]*[\p{L}][\p{L} .’'-]{0,60}\s*$|(?:\n+|(?<=[.!?]) +)(?:best regards|kind regards|warm regards|regards|sincerely|best wishes),[ \t]+[\p{L}][\p{L} .’'-]{0,60}\s*$"#
+    private static let headerOrPlaceholderPattern = #"(?im)^\s*(?:subject|cc|bcc|to|from):|\[(?:your name|recipient name|insert [^\]]+)\]"#
+    private static let unfinishedTailPattern = #"(?i)\b(?:at|to|on|in|from|by|under|inside|beside|with|about|of|for|through|near|into|over|behind|between|across|around|along|before|after|above|below|against|within|without)\s+(?:the|an|a)$"#
+
+    /// Normalize and verify a proposed draft body before returning control to the model.
+    static func validateDraft(body: String, selectedText: String, from: String, fromName: String?,
+                              mode: MailDraftPrompt.Envelope.Mode, suppliedText: String,
+                              authorInstruction: String, requestedPassages: [String],
+                              outgoingAttachmentCount: Int?, ownerTexts: [String] = [],
+                              calendarAuthorized: Bool = false) throws -> String {
+        var cleaned = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            throw Failure(message: "The reply body cannot be empty.")
+        }
+        let strippedSignoff = cleaned.replacingOccurrences(of: trailingSignoffPattern, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !strippedSignoff.isEmpty else {
+            throw Failure(message: "Write the email body, not just a sign-off.")
+        }
+        cleaned = strippedSignoff
+        if mode != .new, !from.isEmpty {
+            let selectedMessage: [String: Any] = ["from": ["address": from, "name": fromName as Any]]
+            let trimmedOpening = MailDraftWorkflow.withoutEchoedOpening(cleaned, selectedText: selectedText, selectedMessage: selectedMessage)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedOpening.isEmpty {
+                throw Failure(message: "Do not repeat the sender’s message verbatim; write the reply body.")
+            }
+            cleaned = trimmedOpening
+        }
+        if cleaned.range(of: headerOrPlaceholderPattern, options: .regularExpression) != nil {
+            throw Failure(message: "Write only the email body; omit Subject, To, From, Cc lines and bracketed placeholders.")
+        }
+        if cleaned.range(of: unfinishedTailPattern, options: .regularExpression) != nil {
+            throw Failure(message: "The reply ends mid-phrase; complete the sentence.")
+        }
+        if (mode == .reply || mode == .replyAll), !from.isEmpty,
+           MailDraftWorkflow.reversesRole(draft: cleaned, selectedText: selectedText, from: from, ownerTexts: ownerTexts + [authorInstruction]) {
+            throw Failure(message: "Write from the owner’s perspective replying to the sender, not as the sender.")
+        }
+        if let claim = MailDraftWorkflow.ownerOnlyClaim(in: cleaned, task: authorInstruction),
+           !(claim == "availability" && calendarAuthorized) {
+            throw Failure(message: "Only the owner can confirm this (\(claim)). Ask the owner or leave it out.")
+        }
+        if MailOutgoingFileClaim.contradicts(body: cleaned, outgoingCount: outgoingAttachmentCount) {
+            throw Failure(message: "The reply refers to a file on this email, but none is attached. Don’t mention one.")
+        }
+        try MailDraftPrompt.checkGroundingDetailed(in: cleaned, suppliedText: suppliedText,
+                                                 authorInstruction: authorInstruction,
+                                                 requestedPassages: requestedPassages)
+        return cleaned
+    }
 
     /// One native tool call from pi-mail.js: {name, arguments} → result object.
-    static func handle(_ raw: String, tools: Tools, passages: Passages) async throws -> [String: Any] {
+    static func handle(_ raw: String, tools: Tools, passages: Passages, provider: String = "mac-local") async throws -> [String: Any] {
+        let apple = provider == "apple-foundation"
+        let recordCap = apple ? 3 : maxRecords
+        let charCap = apple ? 500 : 1500
         guard let request = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
               let name = request["name"] as? String else { return ["error": "bad request"] }
         let arguments = request["arguments"] as? [String: Any] ?? [:]
@@ -89,7 +159,10 @@ enum MailPiReply {
                     return ["error": "Banana couldn’t read the calendar."]
                 }
                 // The reply may state the times the calendar returned: they are grounded like mail passages.
-                passages.texts.append(raw)
+                passages.requested.append(raw)
+                if result["available"] as? Bool == true || !(result["windows"] as? [Any] ?? []).isEmpty {
+                    passages.calendarAuthorized = true
+                }
                 return result
             } catch is CancellationError {
                 throw CancellationError()
@@ -109,11 +182,26 @@ enum MailPiReply {
                 items = try await tools.search(query)
             case "read_attachments": items = try await tools.attachments()
             case "check_reply":
+                let draft = arguments["body"] as? String ?? ""
                 do {
-                    try tools.checkReply(arguments["body"] as? String ?? "", passages.texts)
-                    return ["ok": true]
+                    if let sanitizeWithContext = tools.sanitizeReplyWithContext {
+                        let cleaned = try sanitizeWithContext(draft, passages.requested, passages.ownerTexts, passages.calendarAuthorized)
+                        return ["ok": true, "body": cleaned]
+                    }
+                    if let sanitizeWithOwner = tools.sanitizeReplyWithOwnerTexts {
+                        let cleaned = try sanitizeWithOwner(draft, passages.requested, passages.ownerTexts)
+                        return ["ok": true, "body": cleaned]
+                    }
+                    if let sanitize = tools.sanitizeReply {
+                        let cleaned = try sanitize(draft, passages.requested)
+                        return ["ok": true, "body": cleaned]
+                    }
+                    try tools.checkReply(draft, passages.texts)
+                    return ["ok": true, "body": draft]
                 } catch let failure as Failure {
                     return ["ok": false, "problem": failure.message]
+                } catch let issue as MailDraftPrompt.GroundingIssue {
+                    return ["ok": false, "problem": issue.message]
                 } catch {
                     return ["ok": false, "problem": "The reply states a number, date, link, amount or commitment that is not in the email, the mail you read, or the owner's words."]
                 }
@@ -136,14 +224,15 @@ enum MailPiReply {
         } catch {
             return ["error": "Banana couldn’t read that mail."]
         }
-        let read = items.prefix(maxRecords)
-        passages.texts += read.map(\.text)
-        return ["records": read.map(record)]
+        let read = items.prefix(recordCap)
+        passages.requested += read.map { String($0.text.prefix(charCap)) }
+        passages.ownerTexts += read.filter { $0.source.hasPrefix("Outgoing") }.map { String($0.text.prefix(charCap)) }
+        return ["records": read.map { record($0, charLimit: charCap) }]
     }
 
-    static func record(_ item: MailDraftWorkflow.Evidence) -> [String: Any] {
+    static func record(_ item: MailDraftWorkflow.Evidence, charLimit: Int = 1500) -> [String: Any] {
         let outgoing = item.source.hasPrefix("Outgoing")
-        return ["kind": item.kind, "from": outgoing ? "owner" : "correspondent", "about": item.source, "text": String(item.text.prefix(1500))]
+        return ["kind": item.kind, "from": outgoing ? "owner" : "correspondent", "about": item.source, "text": String(item.text.prefix(charLimit))]
     }
 
     static func encode(_ picker: MailReplyPicker.Picker) -> [String: Any] {

@@ -185,3 +185,58 @@ test('outcome mapping', { skip: !available }, async () => {
   assert.deepEqual(mailResult({}), { error: 'The model finished without a reply.' });
   assert.deepEqual(mailResult({ clarification: 'Which day?' }), { note: 'Which day?' });
 });
+
+test('ask_owner accepts omitted options and normalizes them to [] before check_picker', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const model = scripted([
+    call('ask_owner', { questions: [{ question: 'Are you available?', control: 'yes_no', quote: 'Can you confirm the room is Oak?' }] }, 'a1'),
+  ]);
+  const tools = natives();
+  const result = await runMailReply({ email }, { native: tools.native, generate: model.generate });
+  assert.equal(result.reply, 'needed');
+  assert.deepEqual(tools.calls[0].args.questions[0].options, []);
+});
+
+test('mode new uses compose instructions, omits reply-only tools, adopts sanitized check.body, and forwards temperature 0.4', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const model = scripted([call('submit_reply', { body: 'Hi team, let us meet tomorrow.\n\nBest,\nNoor' }, 's1')]);
+  const tools = natives({
+    check_reply: () => ({ ok: true, body: 'Hi team, let us meet tomorrow.' }),
+  });
+  const result = await runMailReply({
+    task: 'Write an invite to the team.',
+    email: { subject: 'Sync', from: '', account: 'noor@plan.example', to: ['team@plan.example'], cc: [], mode: 'new', email: '' },
+    provider: 'mac-local',
+    modelId: 'test-model',
+    temperature: 0.4,
+  }, { native: tools.native, generate: model.generate });
+  assert.deepEqual(result, { body: 'Hi team, let us meet tomorrow.' });
+  assert.equal(model.requests[0].temperature, 0.4);
+  assert.match(model.requests[0].instructions, /writing a new email/);
+  assert.deepEqual(model.requests[0].tools.map(t => t.name).sort(), ['ask_owner', 'check_time', 'find_free_time', 'search_mail', 'submit_reply']);
+});
+
+test('repeated submit_reply past check limit terminates instead of spinning', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const model = scripted([call('submit_reply', { body: 'It costs $40.' }, 's1')]);
+  const tools = natives({ check_reply: () => ({ ok: false, problem: 'Unsupported amount.' }) });
+  const result = await runMailReply({ email }, { native: tools.native, generate: model.generate });
+  assert.equal(tools.calls.filter(c => c.name === 'check_reply').length, 4);
+  assert.equal(model.requests.length, 6);
+  assert.ok(result.error);
+});
+
+test('non-picker mail mode omits no_reply_needed mentions while picker mode uses picker instructions', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const nonPicker = scripted([call('submit_reply', { body: 'Yes.' }, 's1')]);
+  await runMailReply({ email, picker: false, task: 'Write my reply.' }, { native: natives().native, generate: nonPicker.generate });
+  assert.doesNotMatch(nonPicker.requests[0].instructions, /no_reply_needed/);
+  assert.match(nonPicker.requests[0].instructions, /use them directly without blocking on the calendar/);
+  assert.ok(!nonPicker.requests[0].tools.some(t => t.name === 'no_reply_needed'));
+
+  const pickerModel = scripted([call('no_reply_needed', { reason: 'Notice only.' }, 'n1')]);
+  await runMailReply({ email, picker: true }, { native: natives().native, generate: pickerModel.generate });
+  assert.match(pickerModel.requests[0].instructions, /quick controls/);
+  assert.doesNotMatch(pickerModel.requests[0].instructions, /merely for reassurance/);
+  assert.ok(pickerModel.requests[0].tools.some(t => t.name === 'no_reply_needed'));
+});

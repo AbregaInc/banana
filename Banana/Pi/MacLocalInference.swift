@@ -67,6 +67,38 @@ final class MacLocalInference {
               FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
         return url
     }
+    /// macOS 26.2 or later (mlx-serve's minimum) and mlx-serve bundled in this build.
+    static var supportsMlxServe: Bool {
+        ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0))
+            && mlxServeExecutable != nil
+    }
+
+    /// Build launch arguments for mlx-serve with shared prefix cache, no-PLD, and general hybrid SSM strides.
+    static func mlxServeArguments(for config: Configuration, tokenEnv: String = "BANANA_WORKER_TOKEN") -> [String] {
+        var args = [
+            "--model", config.modelDirectory,
+            "--host", "127.0.0.1",
+            "--port", String(config.port),
+            "--no-vision",
+            "--ctx-size", String(config.contextWindow),
+            "--max-tokens", String(config.maxTokens),
+            "--prefix-cache-mem", "1GB",
+            "--no-pld",
+        ]
+        let configURL = URL(fileURLWithPath: config.modelDirectory).appendingPathComponent("config.json")
+        if let data = try? Data(contentsOf: configURL),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let modelType = (json["model_type"] as? String)?.lowercased() {
+            if modelType.hasPrefix("qwen3_5") {
+                args += ["--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
+            } else if modelType.hasPrefix("lfm2") {
+                args += ["--prefill-chunk", "256", "--ssm-checkpoint-stride", "256"]
+            }
+        }
+        args += ["--api-key-env", tokenEnv, "--api-key-strict"]
+        return args
+    }
+
     /// Python inside the app.
     static var runtimePython: URL? { Bundle.main.resourceURL?.appendingPathComponent("PiRuntime/bin/python3") }
 
@@ -81,16 +113,21 @@ final class MacLocalInference {
         let profile = manifest.profile
         var server: String?
         let python: URL
-        if store.tier == .large {
-            guard let executable = Self.mlxServeExecutable else { return nil }
+        var serverModel = profile.serverModel
+        if Self.supportsMlxServe, let executable = Self.mlxServeExecutable {
             server = executable.path
             python = executable
+            if let suffix = serverModel.split(separator: "/", maxSplits: 1).dropFirst().first {
+                serverModel = "mlxserve/\(suffix)"
+            }
         } else {
-            guard let runtime = Self.runtimePython, FileManager.default.isExecutableFile(atPath: runtime.path) else { return nil }
+            guard store.tier == .compact,
+                  let runtime = Self.runtimePython,
+                  FileManager.default.isExecutableFile(atPath: runtime.path) else { return nil }
             python = runtime
         }
         var configuration = Configuration(python: python.path, modelDirectory: PinnedModelFiles.folder(for: manifest).path,
-                             modelId: profile.modelId, serverModel: profile.serverModel, name: profile.name,
+                             modelId: profile.modelId, serverModel: serverModel, name: profile.name,
                              revision: manifest.revision, port: profile.macWorkerPort, contextWindow: profile.contextWindow,
                              maxTokens: profile.maxTokens, thinkingLevel: profile.thinkingLevel,
                              promptCacheGiB: profile.promptCacheGiB, temperature: nil, topP: nil, topK: nil)
@@ -253,7 +290,8 @@ final class MacLocalInference {
                   (candidate.topK ?? 20) >= 0,
                   candidate.modelDirectory.hasPrefix("/"),
                   FileManager.default.isExecutableFile(atPath: candidate.usesMlxServe ? (candidate.server ?? "") : candidate.python),
-                  FileManager.default.fileExists(atPath: candidate.modelDirectory + "/model.safetensors.index.json") else {
+                  (FileManager.default.fileExists(atPath: candidate.modelDirectory + "/model.safetensors.index.json") ||
+                   FileManager.default.fileExists(atPath: candidate.modelDirectory + "/model.safetensors")) else {
                 throw AssistantFailure(message: "This Mac's model isn't complete. Banana will fetch it again.")
             }
             configuration = candidate
@@ -288,10 +326,7 @@ final class MacLocalInference {
                 let home = Self.directory.appendingPathComponent("mlx-serve-home", isDirectory: true)
                 try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
                 child.executableURL = URL(fileURLWithPath: server)
-                child.arguments = ["--model", config.modelDirectory, "--host", "127.0.0.1", "--port", String(config.port),
-                    "--no-vision", "--ctx-size", String(config.contextWindow), "--max-tokens", String(config.maxTokens),
-                    // The key from the environment, not argv: the process table is readable by others.
-                    "--api-key-env", "BANANA_WORKER_TOKEN", "--api-key-strict"]
+                child.arguments = Self.mlxServeArguments(for: config)
                 child.environment = ["BANANA_WORKER_TOKEN": workerToken, "HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
             } else {
                 guard let worker = Bundle.main.url(forResource: "pi-inference-worker", withExtension: "py") else {

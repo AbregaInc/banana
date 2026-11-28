@@ -116,7 +116,11 @@ enum LocalInferenceTransport {
             throw AssistantFailure(message: "The local model returned unsupported response content.")
         }
         var content: [[String: Any]] = []
-        if let thought = message["reasoning_content"] as? String, !thought.isEmpty { content.append(["type": "thinking", "thinking": thought]) }
+        if let thought = [message["reasoning_content"], message["reasoning"]]
+            .compactMap({ $0 as? String })
+            .first(where: { !$0.isEmpty }) {
+            content.append(["type": "thinking", "thinking": thought])
+        }
         if let text = message["content"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { content.append(["type": "text", "text": text]) }
         for call in message["tool_calls"] as? [[String: Any]] ?? [] {
             guard call["type"] as? String == "function", let function = call["function"] as? [String: Any], let raw = function["arguments"] as? String,

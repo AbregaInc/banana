@@ -38,9 +38,8 @@ final class LocalModel: ObservableObject {
 
     /// 32 GiB or more, macOS 26.2 or later (mlx-serve's minimum) and mlx-serve in this build.
     static var currentTier: MacInferenceTier {
-        let os = ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0))
-        return .select(physicalBytes: ProcessInfo.processInfo.physicalMemory,
-                       supportsLargeEngine: os && MacLocalInference.mlxServeExecutable != nil)
+        .select(physicalBytes: ProcessInfo.processInfo.physicalMemory,
+                supportsLargeEngine: MacLocalInference.supportsMlxServe)
     }
 
     /// Called at launch: if the files are here and checked, the model is ready; otherwise they

@@ -162,26 +162,81 @@ enum MailDraftAssistant {
             let empty: () async throws -> [MailDraftWorkflow.Evidence] = { [] }
             let tally = MailAIToolTally()
             let history = recentHistory ?? empty
+            let chosen = model ?? selectedProvider.map(MailAIModel.wrapping) ?? MailAIModel.current()
+            if #unavailable(iOS 27.0, macOS 27.0), chosen.provider == "apple-foundation" {
+                let fallbackRequest = try MailDraftPrompt.request(
+                    instruction: instruction, subject: context.subject, quotedEmail: quoted,
+                    workingDraft: body, envelope: envelope)
+                let fallbackRead: ((MailDraftWorkflow.Lookup) async throws -> [MailDraftWorkflow.Evidence])? = read.map { reader in
+                    { lookup in
+                        switch lookup {
+                        case .thread: tally.add("read_thread")
+                        case .related, .titledMail: tally.add("search_mail")
+                        case .attachments, .relatedAttachments, .titledMailAttachments, .earlierThreadAttachments: tally.add("read_attachments")
+                        }
+                        return try await reader(lookup)
+                    }
+                }
+                let draft = try await MailDraftWorkflow.write(
+                    request: fallbackRequest, suppliedText: suppliedText,
+                    read: fallbackRead, recentHistory: recentHistory,
+                    generate: { payload in
+                        if let source, let conversation = context.conversation {
+                            do { try source.checkComposerEvidenceAccess(for: conversation) }
+                            catch is CancellationError { throw CancellationError() }
+                            catch { throw NeedsInput(message: "Reconnect the email account before writing this reply.") }
+                        }
+                        let answer = try await chosen.generate(Self.encode(payload))
+                        if let source, let conversation = context.conversation {
+                            do { try source.checkComposerEvidenceAccess(for: conversation) }
+                            catch is CancellationError { throw CancellationError() }
+                            catch { throw NeedsInput(message: "Reconnect the email account before writing this reply.") }
+                        }
+                        return answer
+                    })
+                if MailOutgoingFileClaim.contradicts(body: draft, outgoingCount: context.outgoingAttachmentCount) {
+                    throw NeedsInput(message: "The generated reply refers to a file on this email. Attach it or ask for a reply without it.")
+                }
+                return MailAIRun(outcome: .draft(draft), model: chosen.modelId ?? chosen.provider,
+                                 thinking: thinking, tools: tally.snapshot)
+            }
+            let selected = envelope.selectedMessage
+            let validate: (String, [String], [String], Bool) throws -> String = { draft, passages, ownerTexts, calendarAuthorized in
+                try MailPiReply.validateDraft(
+                    body: draft,
+                    selectedText: quoted,
+                    from: selected?.from.address ?? "",
+                    fromName: selected?.from.name,
+                    mode: envelope.mode,
+                    suppliedText: suppliedText,
+                    authorInstruction: instruction,
+                    requestedPassages: passages,
+                    outgoingAttachmentCount: context.outgoingAttachmentCount,
+                    ownerTexts: ownerTexts,
+                    calendarAuthorized: calendarAuthorized)
+            }
             let tools = MailPiReply.Tools(
                 readThread: { tally.add("read_thread"); return try await history() },
                 search: { topic in tally.add("search_mail"); return try await read?(.related(topic)) ?? [] },
                 attachments: { tally.add("read_attachments"); return try await read?(.attachments) ?? [] },
                 checkReply: { draft, passages in
                     tally.add("check_reply")
-                    try MailDraftPrompt.checkGrounding(in: draft, suppliedText: suppliedText, authorInstruction: instruction,
-                                                       optionalThreadPassages: passages)
-                    if MailOutgoingFileClaim.contradicts(body: draft, outgoingCount: context.outgoingAttachmentCount) {
-                        throw MailPiReply.Failure(message: "The reply refers to a file on this email, but none is attached. Don't mention one.")
-                    }
+                    _ = try validate(draft, passages, [], false)
                 },
-                selectedText: quoted)
-            let selected = envelope.selectedMessage
+                selectedText: quoted,
+                calendar: { name, arguments in
+                    tally.add(name)
+                    return try await MailPiReply.ownerCalendar(name, arguments)
+                },
+                sanitizeReplyWithContext: { draft, passages, ownerTexts, calendarAuthorized in
+                    tally.add("check_reply")
+                    return try validate(draft, passages, ownerTexts, calendarAuthorized)
+                })
             let email = MailPiReply.Email(subject: context.subject, from: selected?.from.address ?? "",
                 fromName: selected?.from.name, account: context.conversation?.account ?? context.sender?.account ?? "",
-                to: envelope.to.map(\.address), cc: envelope.cc.map(\.address), text: quoted)
+                to: envelope.to.map(\.address), cc: envelope.cc.map(\.address), text: quoted, mode: envelope.mode)
             let task = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? instruction
                 : instruction + "\n\nMy draft so far (data):\n" + body
-            let chosen = model ?? selectedProvider.map(MailAIModel.wrapping) ?? MailAIModel.current()
             let outcome: MailAIOutcome
             do {
                 outcome = try await MailPiReply.run(task: task, email: email, tools: tools, model: chosen, thinking: thinking,

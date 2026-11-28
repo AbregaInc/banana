@@ -146,4 +146,21 @@ final class LocalInferenceTransportTests: XCTestCase {
         XCTAssertTrue(manifest.files.values.allSatisfy { $0.sha256.count == 64 && $0.bytes > 0 })
         XCTAssertLessThan(manifest.profile.maxTokens, manifest.profile.contextWindow)
     }
+
+    func testReasoningFieldFallbackAndPrecedence() throws {
+        let fallbackRaw = try LocalInferenceTransport.content(response(["reasoning": "Step A", "content": "Done"]))
+        let fallbackContent = (try JSONSerialization.jsonObject(with: Data(fallbackRaw.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        XCTAssertEqual(fallbackContent[0]["thinking"] as? String, "Step A")
+        XCTAssertEqual(fallbackContent[1]["text"] as? String, "Done")
+
+        let bothRaw = try LocalInferenceTransport.content(response(["reasoning_content": "Primary", "reasoning": "Secondary", "content": "Ok"]))
+        let bothContent = (try JSONSerialization.jsonObject(with: Data(bothRaw.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        XCTAssertEqual(bothContent[0]["thinking"] as? String, "Primary")
+
+        let emptyPrimaryRaw = try LocalInferenceTransport.content(response(["reasoning_content": "", "reasoning": "Fallback", "content": "Ok"]))
+        let emptyPrimaryContent = (try JSONSerialization.jsonObject(with: Data(emptyPrimaryRaw.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        XCTAssertEqual(emptyPrimaryContent[0]["thinking"] as? String, "Fallback")
+
+        XCTAssertThrowsError(try LocalInferenceTransport.content(response(["reasoning": "Only thinking"])))
+    }
 }

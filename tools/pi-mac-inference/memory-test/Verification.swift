@@ -14,6 +14,7 @@ enum AppleFoundationModel {
     enum State { case missing, ready }
     static let shared = LocalModel()
     let state = State.missing
+    let tier: MacInferenceTier = .compact
     let manifest: PinnedModelFiles.Manifest? = nil
 }
 
@@ -190,5 +191,30 @@ enum AppleFoundationModel {
         while kill(loadingPID, 0) == 0 && ContinuousClock.now < reapLoading { try await Task.sleep(for: .milliseconds(20)) }
         precondition(kill(loadingPID, 0) == -1 && errno == ESRCH)
         print("Passed pre-readiness swap burst stop without triggering inference")
+
+        // Verify mlx-serve launch arguments across Gemma, Qwen3.5 hybrid SSM, and LFM2 hybrid SSM,
+        // and verify single-file model.safetensors checkpoints pass weight-file validation.
+        let ssmRoot = directory.appendingPathComponent("ssm-args", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: ssmRoot) }
+        for (modelType, expectedChunk) in [("gemma4", nil as String?), ("qwen3_5", "512"), ("lfm2", "256")] {
+            let mdir = ssmRoot.appendingPathComponent(modelType, isDirectory: true)
+            try FileManager.default.createDirectory(at: mdir, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: ["model_type": modelType]).write(to: mdir.appendingPathComponent("config.json"))
+            let mcfg = MacLocalInference.Configuration(
+                python: "/usr/bin/true", modelDirectory: mdir.path, modelId: modelType,
+                serverModel: "mlxserve/\(modelType)", name: modelType, revision: "rev",
+                port: config.port, contextWindow: 32768, maxTokens: 2048, thinkingLevel: "off",
+                promptCacheGiB: nil, temperature: nil, topP: nil, topK: nil, server: "/usr/bin/true")
+            let mlxsArgs = MacLocalInference.mlxServeArguments(for: mcfg)
+            precondition(mlxsArgs.contains("--prefix-cache-mem") && mlxsArgs.contains("1GB") && mlxsArgs.contains("--no-pld"))
+            if let expectedChunk {
+                precondition(mlxsArgs.contains("--prefill-chunk") && mlxsArgs.contains("--ssm-checkpoint-stride") && mlxsArgs.filter { $0 == expectedChunk }.count >= 2)
+            } else {
+                precondition(!mlxsArgs.contains("--ssm-checkpoint-stride"))
+            }
+        }
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("model.safetensors.index.json"))
+        precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent("model.safetensors").path))
+        print("Passed mlx-serve argument generation and single-file checkpoint check")
     }
 }
