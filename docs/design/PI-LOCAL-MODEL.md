@@ -22,6 +22,49 @@ Banana Pi on the Mac runs Qwen3.5 4B (4-bit, `mlx-community/Qwen3.5-4B-4bit` pin
   ("Getting Qwen3.5 4B · 1.2 of 3.0 GB", then "Qwen3.5 4B · on this Mac").
 - Never in fixture or UI-test runs (no 3 GB download in tests).
 
+### Three tiers: Gemma 4 26B (32 GiB+), Nemotron 3.5 Bolt E4B (24 GiB), and Qwen3.5 4B (< 24 GiB)
+
+Each Mac downloads and keeps one resident model matched to installed RAM; Banana never swaps
+multiple models in and out per task:
+
+| Mac | Model | Engine | Download | Resident while serving |
+|---|---|---|---|---|
+| 32 GiB of memory or more, macOS 26.2 or later | Gemma 4 26B A4B, 4-bit (`mlx-community/gemma-4-26b-a4b-it-4bit` at `0d77464eeb23…`) | bundled mlx-serve 26.11.4 | 15.4 GB (14.3 GiB, three shards) | ≈13.5–17.9 GB |
+| 24 GiB of memory, macOS 26.2 or later | Nemotron 3.5 Bolt E4B, 4-bit text-only (`mlx-community/NVIDIA-Nemotron-3.5-Bolt-E4B-OptiQ-4bit` at `0c204a16b6b1…`, vision sidecar omitted) | bundled mlx-serve 26.11.4 | 6.56 GB (two shards + metadata) | ≈6.2–8.5 GB |
+| Under 24 GiB, or fallback when mlx-serve is unavailable | Qwen3.5 4B, 4-bit (`mlx-community/Qwen3.5-4B-4bit` at `0e7ffd5c629e…`) | bundled mlx-serve 26.11.4 (SSM stride 512) / Python `PiRuntime` fallback | 3.1 GB | ≈3.8–4.7 GB |
+
+- The rule is `MacInferenceTier.select` (`Banana/Pi/PinnedModelFiles.swift`): installed memory as
+  macOS reports it (`32 GiB+` → `.large`, `24 GiB` → `.medium`, otherwise `.compact`), plus
+  macOS 26.2 (mlx-serve's minimum) and mlx-serve present in the build. iPhone and iPad are
+  unchanged.
+- The medium pin (`Banana/Pi/Resources/pi-local-model-nemotron.json`) omits the 956 MB
+  `optiq_vision.safetensors` sidecar because `mlx-serve` launches with `--no-vision`. Each Mac's
+  `LocalModel` reads only the pin for its tier, so it fetches only its own single model.
+- **mlx-serve ships inside the app** (`Contents/Resources/MlxServe`: the binary, its `lib/` dylibs
+  and metallib, 289 MB). `tools/pi-mac-inference/embed-mlx-serve.sh` (run by `embed-runtime.sh`)
+  fetches the release tarball pinned by version and SHA-256 into `~/Library/Caches/Banana Pi
+  build/mlx-serve/`, copies it in and signs it like the Python runtime. It is never committed.
+- `MacLocalInference` starts it on loopback with `--no-vision`, the profile's context and token
+  limits, a private `HOME` (`Application Support/…/LocalInference/mlx-serve-home`; it otherwise
+  writes `~/.mlx-serve`) and this launch's random key through `--api-key-env` and
+  `--api-key-strict`, so only Banana can drive it. It stops with the app. It doesn't watch its
+  parent like the Python worker, so the next start stops one a crash left behind (by PID file,
+  only when that process is this build's binary).
+- mlx-serve reads thinking controls as top-level fields (`enable_thinking`, `reasoning_effort`,
+  `reasoning_budget_tokens` from a request's `reasoningBudget`); the Python worker keeps
+  `chat_template_kwargs`. Both honour `toolChoice: "required"` (`LocalInferenceTransport`).
+- Memory admission is the same as below, with Gemma's 14.3 GiB of weights.
+- Licence: mlx-serve is MIT; its `LICENSE`, `LICENSE-APACHE-2.0` and `NOTICE` ship beside the
+  binary and NOTICE.md lists it.
+
+### When the Mac needs memory
+
+Before loading weights, Banana checks current macOS memory pressure and estimates reclaimable memory. It budgets the actual weight files, the worker’s 2 GiB cache and 1 GiB of runtime overhead. It also reserves one sixteenth of installed memory for foreground work, bounded between 2 and 8 GiB. These admission margins are conservative estimates. The bundled 4B qualification measured a 5.8 GB peak GPU allocation on its test workload.
+
+A running worker needs the foreground reserve, so its resident weights are counted once. A pressure warning or a drop below the reserve stops that worker. During loading or generation, 128 MiB of system swapouts within ten seconds also stops it. Swapouts measure host activity and may come from another application. Banana rejects any interrupted answer and waits at least thirty seconds before another local load. An idle Mac conversation can continue with Apple’s on-device provider when it is available. A request addressed to a paired Mac reports the interruption to the caller.
+
+Run `python3 tools/pi-mac-inference/test-memory-guard.py` for the synthetic native worker lifecycle test and `python3 tools/pi-mac-inference/test-worker-lifetime.py` for the bundled worker’s parent-exit and authentication checks.
+
 ## Why Locals and not Apple's MLX Swift adapter
 
 Measured 1 November on Banana's evaluation (tools/pi-evaluation/RESULTS-SWIFT-MLX-2026-11-01.md):

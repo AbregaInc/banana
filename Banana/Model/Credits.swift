@@ -34,6 +34,7 @@ enum Credits {
             Entry("Abort Controller · MIT", "https://github.com/mysticatea/abort-controller"),
             Entry("Event Target Shim · MIT", "https://github.com/mysticatea/event-target-shim"),
             Entry("TypeBox · MIT", "https://github.com/sinclairzx81/typebox"),
+            Entry("mlx-serve · MIT", "https://github.com/ddalcu/mlx-serve"),
         ]),
         Group(title: "Transcription", entries: [
             Entry("Parakeet TDT v3 · NVIDIA · CC BY 4.0", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),

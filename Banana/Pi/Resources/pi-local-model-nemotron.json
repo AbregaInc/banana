@@ -1,0 +1,55 @@
+{
+  "repo": "mlx-community/NVIDIA-Nemotron-3.5-Bolt-E4B-OptiQ-4bit",
+  "revision": "0c204a16b6b186d1434e70f5fc2ca2e30984a006",
+  "files": {
+    "chat_template.jinja": {
+      "bytes": 20161,
+      "sha256": "35b7d0641b6fb4ee41c3bc623e85bdb7d583c40f6ae9f24514ae58a9d57119f3"
+    },
+    "config.json": {
+      "bytes": 76793,
+      "sha256": "0b7b05eeb05fce2142a1b854d4fd4c9ccd2ddc635d9b32ad1b41048d183cd69a"
+    },
+    "generation_config.json": {
+      "bytes": 208,
+      "sha256": "d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de"
+    },
+    "kv_config.json": {
+      "bytes": 1576,
+      "sha256": "413411c8193e8922e2f92f3fce2415d1fc19f97b315b9fab60e9026cb2dce2ba"
+    },
+    "model-00001-of-00002.safetensors": {
+      "bytes": 3505995882,
+      "sha256": "9b1c3769e582ab07bcb1319e1fd6a1f6ce1d5b2afed1b7b120efbd6381a67c95"
+    },
+    "model-00002-of-00002.safetensors": {
+      "bytes": 3023979920,
+      "sha256": "c816c356a2bbddef2b6e6e389f77055cf4cc11b586f9d91ac4e5804537d90f99"
+    },
+    "model.safetensors.index.json": {
+      "bytes": 259833,
+      "sha256": "e07e11372777639181da2c972e2bb6c759824d6f022897ad2b590ec9427e5ced"
+    },
+    "processor_config.json": {
+      "bytes": 1689,
+      "sha256": "32bdf45d2ad4cc29a0822ddd157a182de76644f0419a6228d151495256e9813c"
+    },
+    "tokenizer.json": {
+      "bytes": 32169626,
+      "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+    },
+    "tokenizer_config.json": {
+      "bytes": 3760,
+      "sha256": "8227f6f1d959e2ded8be6351bf863a77b781bfd93b82b01e6f65d5d91d5cecb8"
+    }
+  },
+  "profile": {
+    "modelId": "nemotron-3.5-bolt-e4b-optiq-4bit",
+    "serverModel": "mlxserve/nvidia-nemotron-3.5-bolt-e4b-optiq-4bit@0c204a16b6b1",
+    "name": "Nemotron 3.5 Bolt E4B",
+    "port": 41789,
+    "contextWindow": 32768,
+    "maxTokens": 3072,
+    "thinkingLevel": "off"
+  }
+}
