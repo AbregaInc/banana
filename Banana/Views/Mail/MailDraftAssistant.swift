@@ -237,10 +237,13 @@ enum MailDraftAssistant {
                 to: envelope.to.map(\.address), cc: envelope.cc.map(\.address), text: quoted, mode: envelope.mode)
             let task = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? instruction
                 : instruction + "\n\nMy draft so far (data):\n" + body
+            let isBareReply = envelope.mode != .new
+                && MailDraftWorkflow.isGeneralReply(instruction)
+                && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let outcome: MailAIOutcome
             do {
                 outcome = try await MailPiReply.run(task: task, email: email, tools: tools, model: chosen, thinking: thinking,
-                    reasoningBudget: thinking == .off ? nil : 1024, checkAccess: {
+                    reasoningBudget: thinking == .off ? nil : 1024, picker: isBareReply, checkAccess: {
                         guard let source, let conversation = context.conversation else { return }
                         do { try source.checkComposerEvidenceAccess(for: conversation) }
                         catch is CancellationError { throw CancellationError() }

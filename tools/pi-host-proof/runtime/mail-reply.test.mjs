@@ -240,3 +240,23 @@ test('non-picker mail mode omits no_reply_needed mentions while picker mode uses
   assert.doesNotMatch(pickerModel.requests[0].instructions, /merely for reassurance/);
   assert.ok(pickerModel.requests[0].tools.some(t => t.name === 'no_reply_needed'));
 });
+
+test('picker submit_reply failure hints ask_owner and repeated ask_owner failure terminates boundedly', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const rejectReply = scripted([
+    call('submit_reply', { body: 'Approved your refund.' }, 's1'),
+    call('no_reply_needed', { reason: 'Done.' }, 'n1'),
+  ]);
+  const replyTools = natives({ check_reply: () => ({ ok: false, problem: 'Only owner can confirm.' }) });
+  await runMailReply({ email, picker: true }, { native: replyTools.native, generate: rejectReply.generate });
+  const hintMsg = rejectReply.requests[1].messages.at(-1).text;
+  assert.match(hintMsg, /call ask_owner instead/);
+
+  const badPicker = scripted([call('ask_owner', { questions: [{ question: 'Too long', control: 'text', quote: 'Can you confirm the room is Oak?' }] }, 'a1')]);
+  const pickerTools = natives({ check_picker: () => ({ ok: false, problem: 'Keep each question concise (3-140 characters, under 12 words).' }) });
+  const res = await runMailReply({ email, picker: true }, { native: pickerTools.native, generate: badPicker.generate });
+  assert.equal(pickerTools.calls.filter(c => c.name === 'check_picker').length, 4);
+  assert.equal(badPicker.requests.length, 6);
+  assert.match(badPicker.requests[1].messages.at(-1).text, /140 characters/);
+  assert.ok(res.error);
+});

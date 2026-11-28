@@ -40,7 +40,7 @@ extension MailPiReply {
     /// Run one reply on a dedicated Pi runtime (own JavaScriptCore context, temporary database path).
     @MainActor
     static func run(task: String, email: Email, tools: Tools, model: MailAIModel, thinking: MailAIThinking = .off,
-                    reasoningBudget: Int? = nil, checkAccess: @escaping () throws -> Void = {}) async throws -> MailAIOutcome {
+                    reasoningBudget: Int? = nil, picker: Bool = true, checkAccess: @escaping () throws -> Void = {}) async throws -> MailAIOutcome {
         guard let bootstrap = Bundle.main.url(forResource: "pi-bootstrap", withExtension: "js"),
               let script = Bundle.main.url(forResource: "pi-mail", withExtension: "js") else {
             throw Failure(message: "The mail assistant is unavailable.")
@@ -73,7 +73,7 @@ extension MailPiReply {
         let emailLimit = model.provider == "apple-foundation" ? 1200 : 2400
         var request: [String: Any] = [
             "task": task, "provider": model.provider, "thinking": thinking.rawValue, "toolChoice": "required",
-            "temperature": 0.4,
+            "temperature": 0.4, "picker": picker,
             "email": ["subject": String(email.subject.prefix(300)), "from": email.from, "fromName": email.fromName as Any,
                       "account": email.account, "to": email.to, "cc": email.cc,
                       "mode": email.mode.rawValue, "email": String(email.text.prefix(emailLimit))],

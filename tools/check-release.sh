@@ -39,7 +39,7 @@ if [ "$ai_allowed" -ne 1 ]; then
 while IFS= read -r -d '' resource; do
   echo "Not for Apple: local-only feature resource in $resource"
   exit 1
-done < <(find "$target" \( -name 'PiRuntime' -o -name 'MlxServe' -o -name 'pi-local-model-gemma.json' -o -name 'pi-agent.js' -o -name 'pi-bootstrap.js' -o -name 'pi-local-model.json' -o -name 'pi-runtime-manifest.json' -o -name 'pi-inference-worker.py' \) -print0)
+done < <(find "$target" \( -name 'PiRuntime' -o -name 'MlxServe' -o -name 'pi-local-model-gemma.json' -o -name 'pi-local-model-nemotron.json' -o -name 'pi-agent.js' -o -name 'pi-bootstrap.js' -o -name 'pi-local-model.json' -o -name 'pi-runtime-manifest.json' -o -name 'pi-inference-worker.py' \) -print0)
 fi
 
 while IFS= read -r -d '' marker; do

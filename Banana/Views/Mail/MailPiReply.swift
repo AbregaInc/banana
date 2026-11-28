@@ -207,10 +207,15 @@ enum MailPiReply {
                 }
             case "check_picker":
                 // Banana's picker validator: quotes and options must come from the email; ungrounded ones are dropped.
-                let payload = try JSONSerialization.data(withJSONObject: ["reply": arguments["reply"] ?? "needed", "questions": arguments["questions"] ?? []])
+                let rawQuestions = arguments["questions"] as? [[String: Any]] ?? []
+                let reply = arguments["reply"] as? String ?? "needed"
+                let payload = try JSONSerialization.data(withJSONObject: ["reply": reply, "questions": rawQuestions])
                 let wrapped = try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": String(decoding: payload, as: UTF8.self)]]])
                 do {
                     let picker = try MailReplyPicker.parse(String(decoding: wrapped, as: UTF8.self), selectedText: tools.selectedText)
+                    if picker.reply == .needed && picker.questions.isEmpty {
+                        return ["ok": false, "problem": MailReplyPicker.rejectionReason(for: rawQuestions, selectedText: tools.selectedText)]
+                    }
                     return ["ok": true, "picker": encode(picker)]
                 } catch {
                     return ["ok": false, "problem": "Each question needs question, control, options and an exact quote from the email."]

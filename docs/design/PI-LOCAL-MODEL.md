@@ -22,22 +22,24 @@ Banana Pi on the Mac runs Qwen3.5 4B (4-bit, `mlx-community/Qwen3.5-4B-4bit` pin
   ("Getting Qwen3.5 4B · 1.2 of 3.0 GB", then "Qwen3.5 4B · on this Mac").
 - Never in fixture or UI-test runs (no 3 GB download in tests).
 
-### Two tiers: Gemma 4 26B on Macs with 32 GB or more
+### Three tiers: Gemma 4 26B (32 GiB+), Nemotron 3.5 Bolt E4B (24 GiB), and Qwen3.5 4B (< 24 GiB)
 
-27 November 2026, the owner's decision. Mail drafting on the Mac uses the larger model where the
-Mac can hold it:
+Each Mac downloads and keeps one resident model matched to installed RAM; Banana never swaps
+multiple models in and out per task:
 
 | Mac | Model | Engine | Download | Resident while serving |
 |---|---|---|---|---|
-| 32 GiB of memory or more, macOS 26.2 or later | Gemma 4 26B A4B, 4-bit (`mlx-community/gemma-4-26b-a4b-it-4bit` at `0d77464eeb23…`) | bundled mlx-serve 26.11.4 | 15.4 GB (14.3 GiB, three shards) | ≈13.5 GB |
-| Everything else | Qwen3.5 4B, 4-bit | bundled Python worker (Locals) | 3.1 GB | see below |
+| 32 GiB of memory or more, macOS 26.2 or later | Gemma 4 26B A4B, 4-bit (`mlx-community/gemma-4-26b-a4b-it-4bit` at `0d77464eeb23…`) | bundled mlx-serve 26.11.4 | 15.4 GB (14.3 GiB, three shards) | ≈13.5–17.9 GB |
+| 24 GiB of memory, macOS 26.2 or later | Nemotron 3.5 Bolt E4B, 4-bit text-only (`mlx-community/NVIDIA-Nemotron-3.5-Bolt-E4B-OptiQ-4bit` at `0c204a16b6b1…`, vision sidecar omitted) | bundled mlx-serve 26.11.4 | 6.56 GB (two shards + metadata) | ≈6.2–8.5 GB |
+| Under 24 GiB, or fallback when mlx-serve is unavailable | Qwen3.5 4B, 4-bit (`mlx-community/Qwen3.5-4B-4bit` at `0e7ffd5c629e…`) | bundled mlx-serve 26.11.4 (SSM stride 512) / Python `PiRuntime` fallback | 3.1 GB | ≈3.8–4.7 GB |
 
-- The rule is `MacInferenceTier.select` (Banana/Pi/PinnedModelFiles.swift): installed memory as
-  macOS reports it, at least 32 GiB, plus macOS 26.2 (mlx-serve's minimum) and mlx-serve present
-  in the build. iPhone and iPad are unchanged.
-- The pin is `Banana/Pi/Resources/pi-local-model-gemma.json`, checked like the 4B one. `LocalModel`
-  reads only the pin for its tier, so a 16 GB Mac never fetches Gemma and a 32 GB Mac never fetches
-  the 4B. Same flow and the same Settings line.
+- The rule is `MacInferenceTier.select` (`Banana/Pi/PinnedModelFiles.swift`): installed memory as
+  macOS reports it (`32 GiB+` → `.large`, `24 GiB` → `.medium`, otherwise `.compact`), plus
+  macOS 26.2 (mlx-serve's minimum) and mlx-serve present in the build. iPhone and iPad are
+  unchanged.
+- The medium pin (`Banana/Pi/Resources/pi-local-model-nemotron.json`) omits the 956 MB
+  `optiq_vision.safetensors` sidecar because `mlx-serve` launches with `--no-vision`. Each Mac's
+  `LocalModel` reads only the pin for its tier, so it fetches only its own single model.
 - **mlx-serve ships inside the app** (`Contents/Resources/MlxServe`: the binary, its `lib/` dylibs
   and metallib, 289 MB). `tools/pi-mac-inference/embed-mlx-serve.sh` (run by `embed-runtime.sh`)
   fetches the release tarball pinned by version and SHA-256 into `~/Library/Caches/Banana Pi

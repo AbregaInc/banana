@@ -36,7 +36,8 @@ final class LocalModel: ObservableObject {
             .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
     }
 
-    /// 32 GiB or more, macOS 26.2 or later (mlx-serve's minimum) and mlx-serve in this build.
+    /// Selects the single resident model tier from installed RAM (32 GiB+ `.large`, 24 GiB `.medium`,
+    /// otherwise `.compact`) when macOS 26.2+ and the bundled `mlx-serve` support it.
     static var currentTier: MacInferenceTier {
         .select(physicalBytes: ProcessInfo.processInfo.physicalMemory,
                 supportsLargeEngine: MacLocalInference.supportsMlxServe)

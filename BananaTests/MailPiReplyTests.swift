@@ -318,5 +318,27 @@ final class MailPiReplyTests: XCTestCase {
             outgoingAttachmentCount: 0
         ))
     }
+
+    func testCheckPickerReportsTruthfulRejectionReasonForLengthOrMissingQuote() async throws {
+        let statementEmail = "Hi Noor,\nThe payroll reset updated to $30 instead of $45 on the report.\nThanks,\nSam"
+        let customTools = MailPiReply.Tools(readThread: { [] }, search: { _ in [] }, attachments: { [] },
+                                            checkReply: { _, _ in }, selectedText: statementEmail)
+        let longQuestion = String(repeating: "a", count: 145)
+        let tooLong = try await MailPiReply.handle(try call("check_picker", [
+            "reply": "needed",
+            "questions": [["question": longQuestion, "control": "text", "options": [],
+                           "quote": "The payroll reset updated to $30 instead of $45 on the report."]],
+        ]), tools: customTools, passages: .init())
+        XCTAssertEqual(tooLong["ok"] as? Bool, false)
+        XCTAssertTrue((tooLong["problem"] as? String)?.contains("140") == true)
+
+        let badQuote = try await MailPiReply.handle(try call("check_picker", [
+            "reply": "needed",
+            "questions": [["question": "How should we adjust payroll?", "control": "text", "options": [],
+                           "quote": "Please approve the invoice now."]],
+        ]), tools: customTools, passages: .init())
+        XCTAssertEqual(badQuote["ok"] as? Bool, false)
+        XCTAssertTrue((badQuote["problem"] as? String)?.contains("verbatim") == true)
+    }
 }
 #endif

@@ -90,23 +90,30 @@ struct PinnedModelFailure: LocalizedError, Equatable {
     var errorDescription: String? { message }
 }
 
-/// Which model a Mac runs (docs/design/PI-LOCAL-MODEL.md). Macs with 32 GiB of memory or more,
-/// on a macOS that the bundled mlx-serve supports, run Gemma 4 26B A4B on mlx-serve; every other
-/// Mac keeps Qwen3.5 4B on the bundled Python worker. iPhone and iPad don't use it.
+/// Which single resident model a Mac runs (docs/design/PI-LOCAL-MODEL.md). On macOS that the
+/// bundled mlx-serve supports, Macs with 32 GiB or more run Gemma 4 26B A4B, 24 GiB Macs run
+/// Nemotron 3.5 Bolt E4B, and smaller Macs (or fallback builds) run Qwen3.5 4B. iPhone and iPad
+/// don't use it.
 enum MacInferenceTier: Equatable {
     case compact
+    case medium
     case large
 
+    static let mediumMemoryThreshold: UInt64 = 24 << 30
     static let largeMemoryThreshold: UInt64 = 32 << 30
 
     static func select(physicalBytes: UInt64, supportsLargeEngine: Bool) -> Self {
-        physicalBytes >= largeMemoryThreshold && supportsLargeEngine ? .large : .compact
+        guard supportsLargeEngine else { return .compact }
+        if physicalBytes >= largeMemoryThreshold { return .large }
+        if physicalBytes >= mediumMemoryThreshold { return .medium }
+        return .compact
     }
 
     /// The pinned manifest in the app's resources for this tier.
     var manifestResource: String {
         switch self {
         case .compact: "pi-local-model"
+        case .medium: "pi-local-model-nemotron"
         case .large: "pi-local-model-gemma"
         }
     }

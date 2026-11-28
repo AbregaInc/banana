@@ -129,12 +129,27 @@ final class LocalInferenceTransportTests: XCTestCase {
     }
     func testMacTierNeedsThirtyTwoGiBAndTheLargeEngine() {
         let gib: UInt64 = 1 << 30
+        XCTAssertEqual(MacInferenceTier.select(physicalBytes: 16 * gib, supportsLargeEngine: true), .compact)
+        XCTAssertEqual(MacInferenceTier.select(physicalBytes: 18 * gib, supportsLargeEngine: true), .compact)
+        XCTAssertEqual(MacInferenceTier.select(physicalBytes: 24 * gib, supportsLargeEngine: true), .medium)
+        XCTAssertEqual(MacInferenceTier.select(physicalBytes: 24 * gib, supportsLargeEngine: false), .compact)
         XCTAssertEqual(MacInferenceTier.select(physicalBytes: 32 * gib, supportsLargeEngine: true), .large)
         XCTAssertEqual(MacInferenceTier.select(physicalBytes: 64 * gib, supportsLargeEngine: true), .large)
-        XCTAssertEqual(MacInferenceTier.select(physicalBytes: 24 * gib, supportsLargeEngine: true), .compact)
         XCTAssertEqual(MacInferenceTier.select(physicalBytes: 64 * gib, supportsLargeEngine: false), .compact)
         XCTAssertEqual(MacInferenceTier.large.manifestResource, "pi-local-model-gemma")
+        XCTAssertEqual(MacInferenceTier.medium.manifestResource, "pi-local-model-nemotron")
         XCTAssertEqual(MacInferenceTier.compact.manifestResource, "pi-local-model")
+    }
+    func testNemotronPinDecodesWithShardedWeightsAndMlxServeEngine() throws {
+        let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/pi-local-model-nemotron.json")
+        let manifest = try JSONDecoder().decode(PinnedModelFiles.Manifest.self, from: Data(contentsOf: url))
+        XCTAssertEqual(manifest.revision, "0c204a16b6b186d1434e70f5fc2ca2e30984a006")
+        XCTAssertTrue(manifest.profile.serverModel.hasPrefix("mlxserve/"))
+        XCTAssertNotNil(manifest.files["model.safetensors.index.json"])
+        XCTAssertNil(manifest.files["optiq_vision.safetensors"])
+        XCTAssertEqual(manifest.files.keys.filter { $0.hasSuffix(".safetensors") }.count, 2)
+        XCTAssertTrue(manifest.files.values.allSatisfy { $0.sha256.count == 64 && $0.bytes > 0 })
+        XCTAssertLessThan(manifest.profile.maxTokens, manifest.profile.contextWindow)
     }
     func testGemmaPinDecodesWithShardedWeightsAndMlxServeEngine() throws {
         let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/pi-local-model-gemma.json")

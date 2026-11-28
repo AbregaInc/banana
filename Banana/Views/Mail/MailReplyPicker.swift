@@ -93,6 +93,27 @@ enum MailReplyPicker {
         return Picker(reply: .needed, questions: senderQuestions(in: selectedText))
     }
 
+    /// Explains why proposed picker questions were rejected when none survived validation.
+    static func rejectionReason(for rawQuestions: [[String: Any]], selectedText: String) -> String {
+        if rawQuestions.isEmpty {
+            return "Provide 1-3 concise questions with a verbatim quote from the email."
+        }
+        if rawQuestions.contains(where: {
+            let text = ($0["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !(3...140).contains(text.count)
+        }) {
+            return "Keep each question concise (3-140 characters, under 12 words)."
+        }
+        if rawQuestions.contains(where: {
+            guard let control = $0["control"] as? String else { return true }
+            return Control(rawValue: control) == nil
+        }) {
+            return "Use control: yes_no, pick_one, pick_many, date_time, amount, or text."
+        }
+        _ = selectedText
+        return "Copy an exact sentence or phrase verbatim from the email in quote."
+    }
+
     private static let yesNoOpening = try! NSRegularExpression(pattern: #"(?i)^(?:do|does|did|are|is|was|were|can|could|would|will|should|shall|have|has|may|might)\b"#)
 
     /// Question sentences the sender wrote (not quoted history), at most three, newest last.
