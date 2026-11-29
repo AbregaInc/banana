@@ -189,21 +189,20 @@ each section. Captions are enough, but a short voice-over helps.
 
 ### Prepare (before you hit record)
 
-- **The review build.** `/Users/Shared/Banana Review/Banana Beta.app` (any macOS user on this Mac can
-  copy it; rebuild with the one-off script if it's gone). It is the Beta
-  app with Mail, signed in with the **production** Google project and talking to the production
-  service, so the consent screen is the project under review. It has no update feed.
-- **A separate macOS user.** Create a user just for this (System Settings › Users & Groups, e.g.
-  "Review"), copy the app into that user's Applications folder, and record there. The review build
-  shares the Banana Beta bundle ID, so in your own user it would mix with your real Beta data and
-  your real accounts would show in the video.
-- **The demo Google account.** Fresh Gmail, 2-step verification off, added under **Audience › Test
-  users** in the production project.
-- **Enable Email for it** (once, off camera): open the review build, sign in with the demo account,
-  then tell Claude the address; Email gets enabled for that account on the production server
-  (`Service/tools/feature-access.py`). Then remove the account from Banana and remove Banana at
-  myaccount.google.com › Security › Third-party connections, so the recording starts from a clean
-  consent screen.
+- **The review build, on the iPad simulator.** The Beta app with Mail, signed in with the
+  **production** Google project and talking to the production service, so the consent screen is
+  the project under review. It runs in the iPad Air 13-inch simulator
+  (`ED467D48-8C7B-46CD-AF5B-3BA9E075E301`; not the shared test iPad, whose apps test runs reset), which has its own app storage and no iCloud sign-in:
+  your real Banana Beta, its accounts and your keychain stay out of it. Built by
+  `tools/release/google-review-sim.sh` (production values come from `~/.config/banana/Local.xcconfig`),
+  then `xcrun simctl install ED467D48-8C7B-46CD-AF5B-3BA9E075E301 <app>`.
+  Open it with **Simulator** (Xcode › Open Developer Tool › Simulator) and pick that iPad.
+- **The demo Google account.** The App Store review account (credentials in App Store Connect ›
+  App Review › Sign-In Information), added under **Audience › Test users** in the production
+  project. Email is already enabled for it on the production server. Don't change its password or
+  2-step setting: Apple reviews with it too.
+- **Clean consent screen.** If the account was ever signed in to Banana, remove Banana at
+  myaccount.google.com › Security › Third-party connections before recording.
 - **Seed mail** (send from a second account, so it arrives naturally):
   - 2 from **Alex Rivera**: add Alex to the demo account's Google Contacts with a loud, unmistakable
     photo (a solid orange square with "AR"). Use an address with no Gravatar or BIMI logo, so the
@@ -213,8 +212,8 @@ each section. Captions are enough, but a short voice-over helps.
   - 1 from an address that is in neither, so it shows initials (the contrast).
   - 1 with a PDF attachment, 1 newsletter, 1 receipt, 1 spammy one, and a few fillers.
   - A couple of events in the demo account's Google Calendar.
-- **Screen.** In the Review user: one Chrome profile signed in to the demo account, no bookmarks or
-  extensions showing. Do Not Disturb on. Banana on the left half, Chrome on the right. Tabs: Cloud
+- **Screen.** The iPad simulator on the left half, Chrome on the right: a Chrome profile signed in to
+  the demo account, no bookmarks or extensions showing. Do Not Disturb on. Tabs: Cloud
   Console (production project) › Data Access, Gmail, Google Contacts, Google Calendar, Google
   Account › Third-party connections. Record with macOS screen recording (⌘⇧5), 1080p or higher.
 - **Rehearse once** without recording; every action below takes one key or one click.
@@ -224,7 +223,7 @@ each section. Captions are enough, but a short voice-over helps.
 | # | Time | On screen | Do | Caption |
 |---|---|---|---|---|
 | 1 | 0:00 | Cloud Console | Show the **production** project id (the one in Google's email), **Google Auth Platform › Data Access** with the full scope list (scroll slowly), then **Clients** with the iOS client the app signs in with. | "Scopes configured for verification" |
-| 2 | 0:30 | Banana | Open the review build. Click **Continue with Google** and sign in with the demo account. Google shows "Google hasn't verified this app": hold 2 s, click **Advanced** › **Go to Banana**. | "Unverified until this review completes" |
+| 2 | 0:30 | Banana (iPad simulator) | Open Banana. Click **Continue with Google** and sign in with the demo account. Google shows "Google hasn't verified this app": hold 2 s, click **Advanced** › **Go to Banana**. | "Unverified until this review completes" |
 | 3 | 0:45 | Google consent | Hold 3 s on the app name and the developer email. Click each scope line, or **Show all** / the expander, so every one is fully readable: Gmail "Read, compose, send…", "See and download contact info…", "See and download contact info automatically saved…". Hold 2 s on each. Tick **Select all**; **Continue**. | "Consent screen: all requested scopes" |
 | 4 | 1:30 | Banana Mail + Gmail | Inbox loads. Open a conversation, open the PDF, run a search. Send a new mail from the second account (phone) and let it appear in Banana without touching it. | "gmail.modify: read, search, live updates" |
 | 5 | 2:15 | both | For each, act in Banana, then refresh Gmail and show the result in Gmail: **U** unread → bold in Gmail · **S** star → starred in Gmail · **L** "Receipts" → label in Gmail · **E** Done → gone from Gmail Inbox, present in All Mail · **H** snooze → `Banana/Snoozed/…` label in Gmail, out of Inbox · **!** spam → in Gmail Spam, then Not spam → back · **#** trash → in Gmail Trash, then Restore → back in Inbox · one **⌘Z** undo. | "gmail.modify: changes reflected in the user's Gmail" |
