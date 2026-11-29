@@ -266,7 +266,7 @@ enum MailDraftAssistant {
     @MainActor
     static func provider() -> ([String: Any]) async throws -> String {
         #if os(macOS)
-        LocalModel.shared.start()
+        LocalModel.shared.refreshStatus()
         if let config = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(config) {
             return { request in
                 var local = request

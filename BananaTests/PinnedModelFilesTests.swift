@@ -90,4 +90,62 @@ final class PinnedModelFilesTests: XCTestCase {
             XCTAssertEqual(failure.message, "weights.bin is incomplete")
         }
     }
+
+    func testVerifyStopsPromptlyWhenCancelledWithoutDeletingFiles() async throws {
+        let payload = Data(repeating: 9, count: 16 << 20)
+        let pin = try manifest(["weights.bin": payload])
+        let url = folder.appendingPathComponent("weights.bin")
+        try payload.write(to: url)
+        let task = Task { try await PinnedModelFiles.verify(pin, in: self.folder) }
+        task.cancel()
+        do {
+            try await task.value
+            XCTFail("cancelled verification should throw")
+        } catch is CancellationError {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "cancelling must keep already downloaded files")
+        }
+    }
+
+    func testDownloadPolicyTracksPartialCompletionAndHeadroom() throws {
+        let partA = Data(repeating: 1, count: 400)
+        let partB = Data(repeating: 2, count: 600)
+        let pin = try manifest(["a.bin": partA, "b.bin": partB])
+        try partA.write(to: folder.appendingPathComponent("a.bin"))
+
+        XCTAssertEqual(LocalModelDownloadPolicy.completedBytes(pin, in: folder), 400)
+        XCTAssertEqual(LocalModelDownloadPolicy.remainingBytes(pin, in: folder), 600)
+        XCTAssertEqual(
+            LocalModelDownloadPolicy.requiredFreeBytes(remainingBytes: 600),
+            600 + LocalModelDownloadPolicy.requiredHeadroomBytes
+        )
+        XCTAssertTrue(LocalModelDownloadPolicy.hasSufficientDiskSpace(availableBytes: nil, remainingBytes: 600))
+        XCTAssertFalse(LocalModelDownloadPolicy.hasSufficientDiskSpace(
+            availableBytes: LocalModelDownloadPolicy.requiredHeadroomBytes + 599,
+            remainingBytes: 600
+        ))
+        XCTAssertTrue(LocalModelDownloadPolicy.hasSufficientDiskSpace(
+            availableBytes: LocalModelDownloadPolicy.requiredHeadroomBytes + 600,
+            remainingBytes: 600
+        ))
+    }
+
+    func testDownloadPolicyDeferralAndInlineOfferVisibility() {
+        XCTAssertTrue(LocalModelDownloadPolicy.isDeferred(revision: "rev1", storedDeferredRevision: "rev1"))
+        XCTAssertFalse(LocalModelDownloadPolicy.isDeferred(revision: "rev2", storedDeferredRevision: "rev1"))
+        XCTAssertTrue(LocalModelDownloadPolicy.shouldShowInlineOffer(isReady: false, isActive: false, isFailed: false, isDeferred: false))
+        XCTAssertFalse(LocalModelDownloadPolicy.shouldShowInlineOffer(isReady: false, isActive: false, isFailed: false, isDeferred: true))
+        XCTAssertTrue(LocalModelDownloadPolicy.shouldShowInlineOffer(isReady: false, isActive: true, isFailed: false, isDeferred: true))
+        XCTAssertTrue(LocalModelDownloadPolicy.shouldShowInlineOffer(isReady: false, isActive: false, isFailed: true, isDeferred: true))
+        XCTAssertFalse(LocalModelDownloadPolicy.shouldShowInlineOffer(isReady: true, isActive: false, isFailed: false, isDeferred: false))
+    }
+
+    func testProgressThrottleSuppressesBurstAndEmitsIntervalAndCompletion() {
+        var throttle = LocalModelDownloadPolicy.ProgressThrottle(minInterval: .milliseconds(250))
+        let t0 = ContinuousClock.now
+        XCTAssertTrue(throttle.shouldEmit(bytesWritten: 100, totalExpected: 1000, at: t0))
+        XCTAssertFalse(throttle.shouldEmit(bytesWritten: 100, totalExpected: 1000, at: t0 + .seconds(1)), "duplicate count suppressed")
+        XCTAssertFalse(throttle.shouldEmit(bytesWritten: 200, totalExpected: 1000, at: t0 + .milliseconds(100)))
+        XCTAssertTrue(throttle.shouldEmit(bytesWritten: 300, totalExpected: 1000, at: t0 + .milliseconds(250)))
+        XCTAssertTrue(throttle.shouldEmit(bytesWritten: 1000, totalExpected: 1000, at: t0 + .milliseconds(260)), "completion bypasses interval")
+    }
 }

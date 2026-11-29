@@ -7,6 +7,18 @@ enum LocalInferenceTransport {
     /// `chat_template_kwargs`; mlx-serve reads them as top-level fields.
     enum Backend { case worker, mlxServe }
 
+    enum EmptyResponseError: LocalizedError, Equatable {
+        case empty
+        case reasoningOnly
+
+        var errorDescription: String? {
+            switch self {
+            case .empty: "The local model returned an empty response."
+            case .reasoningOnly: "The local model returned reasoning without an answer."
+            }
+        }
+    }
+
     /// Bind each request to the paired recipient chosen before generation. This also rejects
     /// a queued request if the pairing changes between model selection and the actual send.
     static func pairedPayload(_ raw: String, recipient: String) throws -> String {
@@ -20,7 +32,7 @@ enum LocalInferenceTransport {
 
     static func payload(_ request: [String: Any], serverModel: String, maxTokens: Int,
                         temperature: Double = 0.6, topP: Double = 0.95, topK: Int = 20,
-                        backend: Backend = .worker) throws -> [String: Any] {
+                        backend: Backend = .worker, schemaName: String = "composer_step") throws -> [String: Any] {
         let temperature = request["temperature"] as? Double ?? temperature
         guard temperature.isFinite, temperature >= 0, topP.isFinite, topP > 0, topP <= 1, topK >= 0 else {
             throw AssistantFailure(message: "Invalid local sampling settings.")
@@ -88,7 +100,7 @@ enum LocalInferenceTransport {
         }
         if let schema = request["responseSchema"] as? [String: Any] {
             guard tools.isEmpty else { throw AssistantFailure(message: "Structured responses cannot execute tools.") }
-            result["response_format"] = ["type": "json_schema", "json_schema": ["name": "composer_step", "schema": schema]]
+            result["response_format"] = ["type": "json_schema", "json_schema": ["name": schemaName, "schema": schema]]
         }
         if !tools.isEmpty {
             result["tools"] = try tools.map { tool -> [String: Any] in
@@ -103,12 +115,69 @@ enum LocalInferenceTransport {
         return result
     }
 
-    static func content(_ response: [String: Any]) throws -> String {
-        guard let choices = response["choices"] as? [[String: Any]], choices.count == 1,
-              let choice = choices.first, let message = choice["message"] as? [String: Any], message["role"] as? String == "assistant",
-              let finish = choice["finish_reason"] as? String, ["stop", "tool_calls"].contains(finish) else {
-            throw AssistantFailure(message: "The local model did not finish its answer. No tool intent was accepted.")
+    static func toolRecoveryPayload(_ request: [String: Any], serverModel: String, maxTokens: Int,
+                                    temperature: Double = 0.6, topP: Double = 0.95, topK: Int = 20,
+                                    backend: Backend = .worker) throws -> [String: Any]? {
+        if request["responseSchema"] != nil { return nil }
+        guard let instructions = request["instructions"] as? String,
+              let tools = request["tools"] as? [[String: Any]] else {
+            throw AssistantFailure(message: "Invalid local inference request.")
         }
+        guard !tools.isEmpty else { return nil }
+        let toolChoice = request["toolChoice"] as? String ?? "auto"
+        guard ["auto", "required"].contains(toolChoice) else {
+            throw AssistantFailure(message: "Unsupported local tool choice.")
+        }
+        var variants: [[String: Any]] = []
+        var descriptions: [String] = []
+        for tool in tools {
+            let name = try string(tool["name"])
+            let description = try string(tool["description"])
+            guard let parameters = tool["parameters"] as? [String: Any] else {
+                throw AssistantFailure(message: "Missing tool parameters.")
+            }
+            variants.append([
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "name", "arguments"],
+                "properties": [
+                    "type": ["const": "tool_call"],
+                    "name": ["const": name],
+                    "arguments": parameters,
+                ],
+            ])
+            descriptions.append("- \(name): \(description)")
+        }
+        if toolChoice == "auto" {
+            variants.append([
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "text"],
+                "properties": [
+                    "type": ["const": "text"],
+                    "text": ["type": "string", "minLength": 1],
+                ],
+            ])
+        }
+        let schema: [String: Any] = variants.count == 1 ? variants[0] : ["anyOf": variants]
+        let catalog = descriptions.joined(separator: "\n")
+        let guidance = toolChoice == "required"
+            ? "\n\nAvailable tools:\n\(catalog)\n\nRespond ONLY with a single JSON object calling one of these tools: {\"type\":\"tool_call\",\"name\":\"<tool>\",\"arguments\":{...}}."
+            : "\n\nAvailable tools:\n\(catalog)\n\nRespond ONLY with a single JSON object matching the response schema: either {\"type\":\"tool_call\",\"name\":\"<tool>\",\"arguments\":{...}} to call one of these tools, or {\"type\":\"text\",\"text\":\"...\"} to reply directly."
+        var recovered = request
+        recovered["instructions"] = instructions + guidance
+        recovered["tools"] = [[String: Any]]()
+        recovered.removeValue(forKey: "toolChoice")
+        recovered["reasoning"] = "off"
+        recovered.removeValue(forKey: "reasoningBudget")
+        recovered["responseSchema"] = schema
+        return try payload(recovered, serverModel: serverModel, maxTokens: maxTokens,
+                           temperature: temperature, topP: topP, topK: topK,
+                           backend: backend, schemaName: "tool_recovery")
+    }
+
+    static func content(_ response: [String: Any]) throws -> String {
+        let message = try validatedAssistantMessage(from: response, allowedFinishReasons: ["stop", "tool_calls"])
         if let calls = message["tool_calls"], !(calls is NSNull), !(calls is [[String: Any]]) {
             throw AssistantFailure(message: "The local model returned malformed tool calls.")
         }
@@ -116,11 +185,7 @@ enum LocalInferenceTransport {
             throw AssistantFailure(message: "The local model returned unsupported response content.")
         }
         var content: [[String: Any]] = []
-        if let thought = [message["reasoning_content"], message["reasoning"]]
-            .compactMap({ $0 as? String })
-            .first(where: { !$0.isEmpty }) {
-            content.append(["type": "thinking", "thinking": thought])
-        }
+        appendReasoning(from: message, to: &content)
         if let text = message["content"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { content.append(["type": "text", "text": text]) }
         for call in message["tool_calls"] as? [[String: Any]] ?? [] {
             guard call["type"] as? String == "function", let function = call["function"] as? [String: Any], let raw = function["arguments"] as? String,
@@ -130,9 +195,70 @@ enum LocalInferenceTransport {
             content.append(["type": "toolCall", "id": try string(call["id"]), "name": try string(function["name"]), "arguments": args])
         }
         guard content.contains(where: { $0["type"] as? String != "thinking" }) else {
-            throw AssistantFailure(message: "The local model returned reasoning without an answer.")
+            throw content.isEmpty ? EmptyResponseError.empty : EmptyResponseError.reasoningOnly
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: ["content": content]), as: UTF8.self)
+    }
+
+    static func recoveredContent(_ response: [String: Any], request: [String: Any],
+                                 makeID: () -> String = { "call_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24)) }) throws -> String {
+        let message = try validatedAssistantMessage(from: response, allowedFinishReasons: ["stop"])
+        if let text = message["content"], !(text is NSNull), !(text is String) {
+            throw AssistantFailure(message: "The local model returned unsupported response content.")
+        }
+        guard let tools = request["tools"] as? [[String: Any]] else {
+            throw AssistantFailure(message: "Invalid local inference request.")
+        }
+        let allowedTools = Set(tools.compactMap { $0["name"] as? String })
+        let toolChoice = request["toolChoice"] as? String ?? "auto"
+        var content: [[String: Any]] = []
+        appendReasoning(from: message, to: &content)
+        guard let raw = message["content"] as? String else {
+            throw AssistantFailure(message: "The local model returned an invalid tool response.")
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw content.isEmpty ? EmptyResponseError.empty : EmptyResponseError.reasoningOnly
+        }
+        guard let envelope = (try? JSONSerialization.jsonObject(with: Data(trimmed.utf8))) as? [String: Any],
+              let kind = envelope["type"] as? String else {
+            throw AssistantFailure(message: "The local model returned an invalid tool response.")
+        }
+        switch kind {
+        case "tool_call":
+            guard let name = envelope["name"] as? String, allowedTools.contains(name),
+                  let arguments = envelope["arguments"] as? [String: Any] else {
+                throw AssistantFailure(message: "The local model returned an invalid tool response.")
+            }
+            content.append(["type": "toolCall", "id": makeID(), "name": name, "arguments": arguments])
+        case "text":
+            guard toolChoice != "required",
+                  let text = envelope["text"] as? String,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw AssistantFailure(message: "The local model returned an invalid tool response.")
+            }
+            content.append(["type": "text", "text": text])
+        default:
+            throw AssistantFailure(message: "The local model returned an invalid tool response.")
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: ["content": content]), as: UTF8.self)
+    }
+
+    private static func validatedAssistantMessage(from response: [String: Any], allowedFinishReasons: Set<String>) throws -> [String: Any] {
+        guard let choices = response["choices"] as? [[String: Any]], choices.count == 1,
+              let choice = choices.first, let message = choice["message"] as? [String: Any], message["role"] as? String == "assistant",
+              let finish = choice["finish_reason"] as? String, allowedFinishReasons.contains(finish) else {
+            throw AssistantFailure(message: "The local model did not finish its answer. No tool intent was accepted.")
+        }
+        return message
+    }
+
+    private static func appendReasoning(from message: [String: Any], to content: inout [[String: Any]]) {
+        if let thought = [message["reasoning_content"], message["reasoning"]]
+            .compactMap({ $0 as? String })
+            .first(where: { !$0.isEmpty }) {
+            content.append(["type": "thinking", "thinking": thought])
+        }
     }
 
     private static func string(_ value: Any?) throws -> String {

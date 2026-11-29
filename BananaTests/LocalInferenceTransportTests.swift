@@ -178,4 +178,122 @@ final class LocalInferenceTransportTests: XCTestCase {
 
         XCTAssertThrowsError(try LocalInferenceTransport.content(response(["reasoning": "Only thinking"])))
     }
+
+    func testDistinguishesEmptyResponseFromReasoningOnlyResponse() {
+        do {
+            _ = try LocalInferenceTransport.content(response(["content": ""]))
+            XCTFail("Expected empty response error")
+        } catch let error as LocalInferenceTransport.EmptyResponseError {
+            XCTAssertEqual(error, .empty)
+            XCTAssertEqual(error.localizedDescription, "The local model returned an empty response.")
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        do {
+            _ = try LocalInferenceTransport.content(response(["reasoning_content": "Still thinking"]))
+            XCTFail("Expected reasoning-only response error")
+        } catch let error as LocalInferenceTransport.EmptyResponseError {
+            XCTAssertEqual(error, .reasoningOnly)
+            XCTAssertEqual(error.localizedDescription, "The local model returned reasoning without an answer.")
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testToolRecoveryPayloadBuildsGrammarSchemaAndDisablesThinking() throws {
+        XCTAssertNil(try LocalInferenceTransport.toolRecoveryPayload(input(), serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe))
+
+        var structured = input()
+        structured["tools"] = [[String: Any]]()
+        structured["responseSchema"] = ["type": "object", "properties": [:]]
+        XCTAssertNil(try LocalInferenceTransport.toolRecoveryPayload(structured, serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe))
+
+        var requiredRequest = input()
+        requiredRequest["tools"] = [tool]
+        requiredRequest["toolChoice"] = "required"
+        requiredRequest["reasoning"] = "low"
+        requiredRequest["reasoningBudget"] = 256
+        let requiredPayload = try XCTUnwrap(try LocalInferenceTransport.toolRecoveryPayload(
+            requiredRequest, serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe))
+        XCTAssertNil(requiredPayload["tools"])
+        XCTAssertNil(requiredPayload["tool_choice"])
+        XCTAssertNil(requiredPayload["parallel_tool_calls"])
+        XCTAssertEqual(requiredPayload["enable_thinking"] as? Bool, false)
+        XCTAssertEqual(requiredPayload["reasoning_effort"] as? String, "none")
+        XCTAssertNil(requiredPayload["reasoning_budget_tokens"])
+        let requiredFormat = try XCTUnwrap(requiredPayload["response_format"] as? [String: Any])
+        let requiredJSON = try XCTUnwrap(requiredFormat["json_schema"] as? [String: Any])
+        XCTAssertEqual(requiredJSON["name"] as? String, "tool_recovery")
+        let requiredSchema = try XCTUnwrap(requiredJSON["schema"] as? [String: Any])
+        XCTAssertNil(requiredSchema["anyOf"])
+        let requiredSystem = try XCTUnwrap((requiredPayload["messages"] as? [[String: Any]])?.first?["content"] as? String)
+        XCTAssertTrue(requiredSystem.contains("- write_reply: Write the reply"))
+
+        var autoRequest = input()
+        autoRequest["tools"] = [tool]
+        autoRequest["toolChoice"] = "auto"
+        let autoPayload = try XCTUnwrap(try LocalInferenceTransport.toolRecoveryPayload(
+            autoRequest, serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe))
+        let autoFormat = try XCTUnwrap(autoPayload["response_format"] as? [String: Any])
+        let autoJSON = try XCTUnwrap(autoFormat["json_schema"] as? [String: Any])
+        let autoSchema = try XCTUnwrap(autoJSON["schema"] as? [String: Any])
+        let variants = try XCTUnwrap(autoSchema["anyOf"] as? [[String: Any]])
+        XCTAssertEqual(variants.count, 2)
+        let textProps = try XCTUnwrap(variants[1]["properties"] as? [String: Any])
+        XCTAssertEqual((textProps["type"] as? [String: Any])?["const"] as? String, "text")
+        XCTAssertEqual((textProps["text"] as? [String: Any])?["minLength"] as? Int, 1)
+    }
+
+    func testRecoveredContentTranslatesToolCallAndTextAndFailsClosed() throws {
+        var req = input([["role": "user", "text": "Upcoming PT sessions with Noor on the 3rd, 8th, 10th, 15th, and 17th — confirm?"]])
+        let selectTool: [String: Any] = [
+            "name": "select_capability",
+            "description": "Classify outcome",
+            "parameters": ["type": "object", "properties": ["operation": ["type": "string"], "section": ["type": "string"]]],
+        ]
+        req["tools"] = [selectTool, tool]
+        req["toolChoice"] = "auto"
+
+        let callJSON = #"{"type":"tool_call","name":"select_capability","arguments":{"operation":"clarify","section":"plan"}}"#
+        let toolOut = try LocalInferenceTransport.recoveredContent(
+            response(["reasoning_content": "Brief thought", "content": callJSON]),
+            request: req,
+            makeID: { "fixed-id" })
+        let toolBlocks = (try JSONSerialization.jsonObject(with: Data(toolOut.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        XCTAssertEqual(toolBlocks.map { $0["type"] as! String }, ["thinking", "toolCall"])
+        XCTAssertEqual(toolBlocks[1]["id"] as? String, "fixed-id")
+        XCTAssertEqual(toolBlocks[1]["name"] as? String, "select_capability")
+        XCTAssertEqual((toolBlocks[1]["arguments"] as? [String: Any])?["operation"] as? String, "clarify")
+
+        let textOut = try LocalInferenceTransport.recoveredContent(
+            response(["content": #"{"type":"text","text":"Could you share which dates to check?"}"#]),
+            request: req)
+        let textBlocks = (try JSONSerialization.jsonObject(with: Data(textOut.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        XCTAssertEqual(textBlocks.map { $0["type"] as! String }, ["text"])
+        XCTAssertEqual(textBlocks[0]["text"] as? String, "Could you share which dates to check?")
+
+        var requiredReq = req
+        requiredReq["toolChoice"] = "required"
+        for bad in [
+            response(["content": #"{"type":"text","text":"Not allowed when required"}"#]),
+            response(["content": #"{"type":"tool_call","name":"unknown_tool","arguments":{}}"#]),
+            response(["content": #"{"type":"tool_call","name":"select_capability","arguments":[]}"#]),
+            response(["content": #"{"type":"text","text":"   "}"#]),
+            response(["content": "not json"]),
+            response(["content": callJSON], finish: "length"),
+        ] {
+            let targetReq = (bad["choices"] as? [[String: Any]])?.first?["finish_reason"] as? String == "stop"
+                && ((bad["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String == #"{"type":"text","text":"Not allowed when required"}"#
+                ? requiredReq : req
+            XCTAssertThrowsError(try LocalInferenceTransport.recoveredContent(bad, request: targetReq))
+        }
+    }
+
+    func testAssistantFailureMessageExtractsLocalizedDescription() {
+        let failure = AssistantFailure(message: "The local model returned an empty response.")
+        XCTAssertEqual(AssistantFailure.message(for: failure), "The local model returned an empty response.")
+        XCTAssertEqual(AssistantFailure.message(for: LocalInferenceTransport.EmptyResponseError.empty), "The local model returned an empty response.")
+        XCTAssertEqual(String(describing: failure), "The local model returned an empty response.")
+    }
 }

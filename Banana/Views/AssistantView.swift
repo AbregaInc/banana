@@ -221,6 +221,9 @@ struct AssistantView: View {
     /// same place. On phones and tablets, the status also identifies the selected model location.
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            #if os(macOS) && BANANA_AI
+            LocalModelDownloadBanner()
+            #endif
             if assistant.loadingLocalModel {
                 ProgressView("Loading local model on this Mac…")
                     .progressViewStyle(.linear)

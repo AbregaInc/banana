@@ -126,10 +126,10 @@ final class AssistantStore: ObservableObject {
     private var transitions: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var diagnostic = false
-    /// Whether the running Pi was started on the Mac's own model (vs Apple's, while it downloads).
+    /// Whether the running Pi was started on the Mac's own model (vs Apple's, while it isn't ready).
     private var hostUsesLocalModel = false
     #if os(macOS)
-    private var refreshAfterMemoryStop = false
+    private var refreshHostPending = false
     #endif
     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     private var desktopModel: DesktopAssistantLink.Model?
@@ -197,7 +197,23 @@ final class AssistantStore: ObservableObject {
                                                                 object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.active, self.hostUsesLocalModel else { return }
-                self.refreshAfterMemoryStop = true
+                self.refreshHostPending = true
+                self.refreshHostIfIdle()
+            }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: LocalModel.didBecomeReady,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.active, !self.diagnostic, !self.hostUsesLocalModel else { return }
+                self.refreshHostPending = true
+                self.refreshHostIfIdle()
+            }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: LocalModel.didRemoveModel,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.active, !self.diagnostic, self.hostUsesLocalModel else { return }
+                self.refreshHostPending = true
                 self.refreshHostIfIdle()
             }
         })
@@ -300,12 +316,11 @@ final class AssistantStore: ObservableObject {
         host.eventHandler = { [weak self] event in self?.receive(event) }
         var configuration: [String: Any] = ["testModel": diagnostic, "mailAvailable": ModuleStore.shared.includes(.email)]
         #if os(macOS)
-        // The Mac's own model, kept by the app: Qwen through the app's Locals once `LocalModel`
-        // has its files here and checked, Apple's on-device model until then. Never in
-        // fixture/UI-test runs (no 3 GB download there).
+        // The Mac's own model, once `LocalModel` has verified files on disk; Apple's on-device
+        // model until then. Downloads start only when the user asks, never silently at launch.
         hostUsesLocalModel = false
         if !diagnostic {
-            LocalModel.shared.start()
+            LocalModel.shared.refreshStatus()
             if let local = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(local) {
                 configuration["localModel"] = local.agent
                 hostUsesLocalModel = true
@@ -345,10 +360,10 @@ final class AssistantStore: ObservableObject {
 
     private func refreshHostIfIdle() {
         #if os(macOS)
-        guard refreshAfterMemoryStop, active, !busy, !sending, !retryingInput, host?.hasPendingRequests != true,
+        guard refreshHostPending, active, !busy, !sending, !retryingInput, host?.hasPendingRequests != true,
               !FileManager.default.fileExists(atPath: pendingURL.path) else { return }
-        refreshAfterMemoryStop = false
-        if hostUsesLocalModel { setActive(true) }
+        refreshHostPending = false
+        setActive(true)
         #endif
     }
 
@@ -375,7 +390,7 @@ final class AssistantStore: ObservableObject {
                     #endif
                     #if os(macOS)
                     if !self.diagnostic {
-                        LocalModel.shared.start()
+                        LocalModel.shared.refreshStatus()
                         let inference = MacLocalInference.shared
                         var local = inference.resolvedConfiguration().map(inference.memoryAllows) ?? false
                         if local {
@@ -388,9 +403,9 @@ final class AssistantStore: ObservableObject {
                         // Rebuild an idle host when eligibility changes, preserving an active turn.
                         if let host = self.host, local != self.hostUsesLocalModel {
                             if self.busy || self.sending || self.retryingInput || host.hasPendingRequests {
-                                if !local { self.refreshAfterMemoryStop = true }
+                                self.refreshHostPending = true
                             } else {
-                                self.refreshAfterMemoryStop = false
+                                self.refreshHostPending = false
                                 host.stop(); self.host = nil
                             }
                         }

@@ -60,23 +60,33 @@ enum PinnedModelFiles {
     }
 
     /// Each file's SHA-256 against the pin, read in 8 MB pieces off the caller's actor. A file that
-    /// doesn't match is deleted, so the next try fetches it again.
+    /// doesn't match is deleted, so the next try fetches it again. Cancellation stops without
+    /// deleting already downloaded files.
     static func verify(_ manifest: Manifest, in folder: URL) async throws {
-        try await Task.detached(priority: .utility) {
+        let worker = Task.detached(priority: .utility) {
             for (name, file) in manifest.files {
+                try Task.checkCancellation()
                 let url = folder.appendingPathComponent(name)
                 guard size(of: url) == file.bytes else { throw PinnedModelFailure("\(name) is incomplete") }
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
                 var hasher = SHA256()
-                while let chunk = try handle.read(upToCount: 8 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+                while let chunk = try handle.read(upToCount: 8 << 20), !chunk.isEmpty {
+                    try Task.checkCancellation()
+                    hasher.update(data: chunk)
+                }
                 let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
                 guard digest == file.sha256 else {
                     try? FileManager.default.removeItem(at: url)
                     throw PinnedModelFailure("\(name) didn’t match its checksum")
                 }
             }
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     static func size(of url: URL) -> Int64? {
@@ -115,6 +125,66 @@ enum MacInferenceTier: Equatable {
         case .compact: "pi-local-model"
         case .medium: "pi-local-model-nemotron"
         case .large: "pi-local-model-gemma"
+        }
+    }
+}
+
+/// Pure download sizing, disk-headroom, deferral, and progress-throttling rules for `LocalModel`.
+enum LocalModelDownloadPolicy {
+    static let requiredHeadroomBytes: Int64 = 2 << 30
+
+    static func completedBytes(_ manifest: PinnedModelFiles.Manifest, in folder: URL) -> Int64 {
+        manifest.files.reduce(0) { sum, entry in
+            PinnedModelFiles.size(of: folder.appendingPathComponent(entry.key)) == entry.value.bytes
+                ? sum + entry.value.bytes : sum
+        }
+    }
+
+    static func remainingBytes(_ manifest: PinnedModelFiles.Manifest, in folder: URL) -> Int64 {
+        max(0, manifest.totalBytes - completedBytes(manifest, in: folder))
+    }
+
+    static func requiredFreeBytes(remainingBytes: Int64) -> Int64 {
+        max(0, remainingBytes) + requiredHeadroomBytes
+    }
+
+    static func hasSufficientDiskSpace(availableBytes: Int64?, remainingBytes: Int64) -> Bool {
+        guard let availableBytes else { return true }
+        return availableBytes >= requiredFreeBytes(remainingBytes: remainingBytes)
+    }
+
+    static func isDeferred(revision: String, storedDeferredRevision: String?) -> Bool {
+        storedDeferredRevision == revision
+    }
+
+    static func shouldShowInlineOffer(isReady: Bool, isActive: Bool, isFailed: Bool, isDeferred: Bool) -> Bool {
+        if isReady { return false }
+        if isActive || isFailed { return true }
+        return !isDeferred
+    }
+
+    static func formatGigabytes(_ bytes: Int64) -> String {
+        String(format: "%.1f", Double(max(0, bytes)) / 1_000_000_000)
+    }
+
+    struct ProgressThrottle: Sendable {
+        let minInterval: Duration
+        private var lastEmit: ContinuousClock.Instant?
+        private var lastBytes: Int64 = -1
+
+        init(minInterval: Duration = .milliseconds(250)) {
+            self.minInterval = minInterval
+        }
+
+        mutating func shouldEmit(bytesWritten: Int64, totalExpected: Int64, at now: ContinuousClock.Instant) -> Bool {
+            guard bytesWritten != lastBytes else { return false }
+            let isCompletion = totalExpected > 0 && bytesWritten >= totalExpected
+            if !isCompletion, let lastEmit, lastEmit.duration(to: now) < minInterval {
+                return false
+            }
+            lastEmit = now
+            lastBytes = bytesWritten
+            return true
         }
     }
 }

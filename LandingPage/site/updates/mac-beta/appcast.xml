@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.7 (200)</title>
-      <description>Calendar events clear their sync icon as soon as Google confirms the write and no longer disappear before read-back.</description>
+      <title>Banana Beta 1.0.7 (201)</title>
+      <description>Opt-in Mac local model downloads with cancel/defer controls, and automatic recovery for empty local tool-call responses.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.7-200/Banana.dmg" length="386832262" type="application/octet-stream" sparkle:version="200" sparkle:shortVersionString="1.0.7" sparkle:edSignature="B7NblJBxWA7hRRIKOcgmzzR4PTtKK92e78A143lOWGxkxiv9ogq1STBd+4sjSPL1WIJIzQAkFZgz9HUMX9YgAw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.7-201/Banana.dmg" length="386871161" type="application/octet-stream" sparkle:version="201" sparkle:shortVersionString="1.0.7" sparkle:edSignature="SNucX/kfnq2/7HoWM5G58Bxkr/R2gqAnGd6wa1qeoOCFVxbrXE9B7DfUOr1NI+R9eZZj7EJzpv5i7RjODldFCA==" />
     </item>
   </channel>
 </rss>

@@ -226,7 +226,12 @@ struct MailComposerBox: View {
     @ViewBuilder private var footer: some View {
         Group {
             if asking {
-                assistantLine
+                VStack(spacing: DS.Space.xs) {
+                    #if os(macOS) && BANANA_AI
+                    LocalModelDownloadBanner()
+                    #endif
+                    assistantLine
+                }
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
