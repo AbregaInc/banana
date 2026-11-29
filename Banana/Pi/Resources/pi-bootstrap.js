@@ -1,3 +1,4 @@
+"use strict";
 (() => {
   var __create = Object.create;
   var __defProp = Object.defineProperty;
@@ -6990,7 +6991,7 @@
     }
   });
 
-  // tools/pi-host-proof/runtime/globals.js
+  // tools/pi-host-proof/runtime/globals.ts
   globalThis.self = globalThis;
   globalThis.console = Object.fromEntries(["log", "info", "warn", "error", "debug"].map((level) => [
     level,
@@ -6999,19 +7000,23 @@
   globalThis.console.assert = (condition, ...args) => {
     if (!condition) nativeLog(`Assertion failed: ${args.map(String).join(" ")}`);
   };
-  globalThis.reportError = (error) => nativeReportError(`${String(error)}${error?.stack ? `
-${error.stack}` : ""}`);
-  globalThis.setTimeout = (callback, delay = 0, ...args) => {
+  globalThis.reportError = (error) => {
+    const err = error;
+    nativeReportError(`${String(error)}${err?.stack ? `
+${err.stack}` : ""}`);
+  };
+  globalThis.setTimeout = ((callback, delay = 0, ...args) => {
     if (typeof callback !== "function") throw new TypeError("The Apple Pi host accepts function timers only");
     const milliseconds = Number(delay);
     return nativeSetTimeout(() => callback(...args), Number.isFinite(milliseconds) ? Math.max(0, Math.min(2147483647, milliseconds)) : 0);
-  };
-  globalThis.clearTimeout = (id) => nativeClearTimeout(Number(id));
+  });
+  globalThis.clearTimeout = ((id) => nativeClearTimeout(Number(id)));
   globalThis.performance = Object.freeze({ now: () => nativeMonotonicMilliseconds() });
   globalThis.crypto = Object.freeze({
     getRandomValues(array) {
       const integerViews = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array"];
-      const valid = ArrayBuffer.isView(array) && integerViews.some((name) => array instanceof globalThis[name]);
+      const ns3 = globalThis;
+      const valid = ArrayBuffer.isView(array) && integerViews.some((name) => array instanceof ns3[name]);
       if (!valid) throw new DOMException("Expected an integer typed array", "TypeMismatchError");
       if (array.byteLength > 65536) throw new DOMException("Random values exceed 65536 bytes", "QuotaExceededError");
       const bytes = JSON.parse(nativeRandom(array.byteLength));
@@ -7021,7 +7026,7 @@ ${error.stack}` : ""}`);
     }
   });
 
-  // tools/pi-host-proof/runtime/bootstrap.js
+  // tools/pi-host-proof/runtime/bootstrap.ts
   var import_dom_exception = __toESM(require_dom_exception2(), 1);
   var import_structured_clone = __toESM(require_structured_clone2(), 1);
   var import_url = __toESM(require_url3(), 1);
@@ -9119,14 +9124,17 @@ ${error.stack}` : ""}`);
     });
   }
 
-  // tools/pi-host-proof/runtime/abort.js
+  // tools/pi-host-proof/runtime/abort.ts
   var reasons = /* @__PURE__ */ new WeakMap();
   var owners = /* @__PURE__ */ new WeakMap();
-  var abortedGetter = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted").get;
-  Object.defineProperty(AbortSignal.prototype, "reason", { configurable: true, get() {
-    abortedGetter.call(this);
-    return reasons.get(this);
-  } });
+  var abortedGetter = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get;
+  Object.defineProperty(AbortSignal.prototype, "reason", {
+    configurable: true,
+    get() {
+      abortedGetter?.call(this);
+      return reasons.get(this);
+    }
+  });
   AbortSignal.prototype.throwIfAborted = function() {
     if (this.aborted) throw this.reason;
   };
@@ -9141,23 +9149,26 @@ ${error.stack}` : ""}`);
       super.abort();
     }
   };
-  AbortSignal.abort = (reason) => {
+  var SignalCtor = AbortSignal;
+  SignalCtor.abort = (reason) => {
     const controller = new AbortController2();
     controller.abort(reason);
     return controller.signal;
   };
-  AbortSignal.timeout = (milliseconds) => {
+  SignalCtor.timeout = (milliseconds) => {
     if (!Number.isSafeInteger(milliseconds) || milliseconds < 0) throw new RangeError("Invalid abort timeout");
     const controller = new AbortController2();
     setTimeout(() => controller.abort(new DOMException("The operation timed out", "TimeoutError")), milliseconds);
     return controller.signal;
   };
-  AbortSignal.any = (iterable) => {
-    if (iterable == null || typeof iterable[Symbol.iterator] !== "function") throw new TypeError("Expected iterable abort signals");
+  SignalCtor.any = (iterable) => {
+    if (iterable == null || typeof iterable[Symbol.iterator] !== "function") {
+      throw new TypeError("Expected iterable abort signals");
+    }
     const signals2 = Array.from(iterable);
-    for (const signal of signals2) abortedGetter.call(signal);
+    for (const signal of signals2) abortedGetter?.call(signal);
     const aborted = signals2.find((signal) => signal.aborted);
-    if (aborted) return AbortSignal.abort(aborted.reason);
+    if (aborted) return SignalCtor.abort(aborted.reason);
     const controller = new AbortController2();
     const weakController = new WeakRef(controller);
     const links = [];
@@ -9175,16 +9186,18 @@ ${error.stack}` : ""}`);
     }
     return controller.signal;
   };
-  globalThis.AbortController = AbortController2;
-  globalThis.AbortSignal = AbortSignal;
+  var ns = globalThis;
+  ns.AbortController = AbortController2;
+  ns.AbortSignal = AbortSignal;
 
-  // tools/pi-host-proof/runtime/bootstrap.js
-  globalThis.TextEncoder = class TextEncoder2 extends TextEncoder {
+  // tools/pi-host-proof/runtime/bootstrap.ts
+  var ns2 = globalThis;
+  ns2.TextEncoder = class TextEncoder2 extends TextEncoder {
     constructor() {
       super("utf-8");
     }
   };
-  globalThis.TextDecoder = TextDecoder;
+  ns2.TextDecoder = TextDecoder;
   var enqueue = globalThis.queueMicrotask;
   globalThis.queueMicrotask = function(callback) {
     if (typeof callback !== "function") throw new TypeError("Expected a microtask callback");

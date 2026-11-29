@@ -4,21 +4,21 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
-import {routeGeneration} from '../pi-host-proof/runtime/capability-routing.js';
+import {routeGeneration} from '../pi-host-proof/runtime/capability-routing.ts';
 const [fixturePath,reportPath,baselinePath,outputPath,commandsPath]=process.argv.slice(2);
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const fixture=JSON.parse(readFileSync(fixturePath)),old=JSON.parse(readFileSync(reportPath));
 const baseline=readFileSync(baselinePath,'utf8');
-const language=resolve('tools/pi-host-proof/runtime/request-language.js');
+const language=resolve('tools/pi-host-proof/runtime/request-language.ts');
 if(old.fixtureSha256!==hash(readFileSync(fixturePath)))throw Error('Fixture mismatch');
 if(old.routingSha256!==hash(baseline))throw Error('Baseline routing source mismatch');
 if(old.requestLanguageSha256!==hash(readFileSync(language)))throw Error('Baseline language helper changed');
-let source=baseline.replace("'./request-language.js'",JSON.stringify(pathToFileURL(language).href));
+let source=baseline.replace(/['"]\.\/request-language\.(?:js|ts)['"]/g,JSON.stringify(pathToFileURL(language).href));
 if(commandsPath){
  const commands=readFileSync(commandsPath,'utf8');
  if(old.commandContractsSha256!==hash(commands))throw Error('Baseline commands mismatch');
- const imported=commands.replace("'./request-language.js'",JSON.stringify(pathToFileURL(language).href));
- source=source.replace("'./command-contracts.js'",JSON.stringify('data:text/javascript;base64,'+Buffer.from(imported).toString('base64')));
+ const imported=commands.replace(/['"]\.\/request-language\.(?:js|ts)['"]/g,JSON.stringify(pathToFileURL(language).href));
+ source=source.replace(/['"]\.\/command-contracts\.(?:js|ts)['"]/g,JSON.stringify('data:text/javascript;base64,'+Buffer.from(imported).toString('base64')));
 }
 const {routeGeneration:original}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
@@ -48,6 +48,6 @@ for(const row of old.results){
  }catch(e){error=String(e);}
  results.push({case:c.id,repeat:0,replayed:true,consumedModelResponses:i,recordedModelResponses:trace.length,...(error?{error}:{raw:encode(result)})});
 }
-const report={complete:true,scope:'Recorded-response replay of deterministic host changes, NOT fresh model inference. Every consumed model request is compared with the hashed baseline policy before reusing its response. App tools do not execute.',fixtureSha256:old.fixtureSha256,baselineReport:reportPath,baselineRoutingSha256:old.routingSha256,routingSha256:hash(readFileSync('tools/pi-host-proof/runtime/capability-routing.js')),requestLanguageSha256:hash(readFileSync(language)),commandContractsSha256:hash(readFileSync('tools/pi-host-proof/runtime/command-contracts.js')),capabilityRouting:true,results};
+const report={complete:true,scope:'Recorded-response replay of deterministic host changes, NOT fresh model inference. Every consumed model request is compared with the hashed baseline policy before reusing its response. App tools do not execute.',fixtureSha256:old.fixtureSha256,baselineReport:reportPath,baselineRoutingSha256:old.routingSha256,routingSha256:hash(readFileSync('tools/pi-host-proof/runtime/capability-routing.ts')),requestLanguageSha256:hash(readFileSync(language)),commandContractsSha256:hash(readFileSync('tools/pi-host-proof/runtime/command-contracts.ts')),capabilityRouting:true,results};
 writeFileSync(outputPath,JSON.stringify(report,null,2)+'\n');
 console.log(JSON.stringify({queries:results.length,requireFreshInference:results.filter(r=>r.error).map(r=>r.case)},null,2));

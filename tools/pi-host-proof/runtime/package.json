@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "node --test *.test.ts",
+    "typecheck": "../../../../pi-upstream/node_modules/.bin/tsc -p tsconfig.json --noEmit"
+  },
   "dependencies": {
     "@kayahr/text-encoding": "2.2.0",
     "abort-controller": "3.0.0",

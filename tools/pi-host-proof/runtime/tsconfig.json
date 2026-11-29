@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2024", "DOM"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noUncheckedIndexedAccess": false,
+    "typeRoots": ["./node_modules/@types", "../../../../pi-upstream/node_modules/@types"],
+    "types": ["node"],
+    "paths": {
+      "@earendil-works/chord": ["../../../../pi-upstream/packages/chord/src/index.ts"],
+      "@earendil-works/chord/*": [
+        "../../../../pi-upstream/packages/chord/src/*/index.ts",
+        "../../../../pi-upstream/packages/chord/src/*.ts"
+      ],
+      "@earendil-works/pi-ai": ["../../../../pi-upstream/packages/ai/src/index.ts"],
+      "@earendil-works/pi-ai/*": [
+        "../../../../pi-upstream/packages/ai/src/*.ts",
+        "../../../../pi-upstream/packages/ai/src/providers/*.ts"
+      ],
+      "@earendil-works/pi-durable": ["../../../../pi-upstream/packages/durable/src/index.ts"],
+      "@earendil-works/pi-durable/*": [
+        "../../../../pi-upstream/packages/durable/src/*.ts",
+        "../../../../pi-upstream/packages/durable/src/*/index.ts"
+      ],
+      "@earendil-works/pi-telemetry": ["../../../../pi-upstream/packages/telemetry/src/index.ts"],
+      "typebox": ["../../../../pi-upstream/node_modules/typebox/build/index.d.mts"],
+      "chai": ["../../../../pi-upstream/node_modules/@types/chai/index.d.ts"]
+    }
+  },
+  "include": ["./**/*.ts", "./**/*.d.ts"],
+  "exclude": ["./node_modules/**"]
+}

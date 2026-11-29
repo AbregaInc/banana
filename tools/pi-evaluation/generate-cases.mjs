@@ -8,7 +8,7 @@ import vm from 'node:vm';
 const here=dirname(fileURLToPath(import.meta.url)), root=resolve(here,'../..');
 const upstream=resolve(process.argv[2]??resolve(root,'../pi-upstream')),runtime=resolve(here,'../pi-host-proof/runtime');
 const packages={'pi-ai':'ai','pi-telemetry':'telemetry','pi-durable':'durable',chord:'chord'};
-const result=await build({stdin:{contents:readFileSync(resolve(runtime,'app.js'),'utf8')+`
+const result=await build({stdin:{contents:readFileSync(resolve(runtime,'app.ts'),'utf8')+`
 globalThis.evaluationFixture = async active => {
  const read = { snapshot: async doc => doc.kind === NutritionDoc.kind && active ? {revision:2,surface:active} : null };
  const sections = [];
@@ -17,7 +17,7 @@ globalThis.evaluationFixture = async active => {
   if(text) sections.push(section.tag === false ? text : '<'+section.key+'>\\n'+text+'\\n</'+section.key+'>');
  }
  return {instructions,sections,tools:registry.snapshot().tools().map(({tool})=>({name:tool.name,description:tool.description,parameters:tool.parameters}))};
-};`,resolveDir:runtime},bundle:true,write:false,format:'iife',platform:'browser',conditions:['source'],nodePaths:[resolve(upstream,'node_modules')],plugins:[{name:'pinned-source',setup(b){
+};`,resolveDir:runtime,loader:'ts'},bundle:true,write:false,format:'iife',platform:'browser',conditions:['source'],nodePaths:[resolve(upstream,'node_modules')],plugins:[{name:'pinned-source',setup(b){
  b.onResolve({filter:/^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|chord)(\/.*)?$/},({path})=>{const [,name,suffix]=path.match(/^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|chord)(\/.*)?$/);const base=resolve(upstream,'packages',packages[name],'src',suffix?suffix.slice(1):'index');return {path:existsSync(base+'.ts')?base+'.ts':resolve(base,'index.ts')};});
  b.onResolve({filter:/^typebox$/},()=>({path:resolve(upstream,'node_modules/typebox/build/index.mjs')}));
 }}]});

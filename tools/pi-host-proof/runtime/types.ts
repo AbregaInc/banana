@@ -1,0 +1,156 @@
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
+export interface JsonObject {
+  [key: string]: JsonValue;
+}
+
+export interface NativeTextPart {
+  type: 'text';
+  text: string;
+}
+
+export interface NativeThinkingPart {
+  type: 'thinking';
+  thinking: string;
+}
+
+export interface NativeToolCallPart {
+  type: 'toolCall';
+  id: string;
+  name: string;
+  arguments: Record<string, any>;
+}
+
+export type NativeContentPart = NativeTextPart | NativeThinkingPart | NativeToolCallPart;
+
+export interface NativeUserMessage {
+  role: 'user';
+  text: string;
+}
+
+export interface NativeAssistantMessage {
+  role: 'assistant';
+  content: NativeContentPart[];
+}
+
+export interface NativeToolResultMessage {
+  role: 'toolResult';
+  toolCallId?: string;
+  toolName: string;
+  text: string;
+  isError?: boolean;
+}
+
+export type NativeMessage = NativeUserMessage | NativeAssistantMessage | NativeToolResultMessage;
+
+export interface NativeToolDefinition {
+  name: string;
+  description?: string;
+  parameters: {
+    type?: string;
+    properties?: Record<string, any>;
+    required?: string[];
+    additionalProperties?: boolean;
+    [key: string]: any;
+  };
+}
+
+export interface NativeModelRequest {
+  instructions: string;
+  tools: NativeToolDefinition[];
+  messages: NativeMessage[];
+  reasoning?: string;
+  reasoningBudget?: number;
+  toolChoice?: 'auto' | 'none' | 'required';
+  temperature?: number;
+  maxTokens?: number;
+  backend?: string;
+  modelId?: string;
+  sessionId?: string;
+  pairedRecipient?: string;
+}
+
+export interface NativeModelResult {
+  content: NativeContentPart[];
+}
+
+export type NativeGenerateFn = (request: NativeModelRequest, signal?: AbortSignal) => Promise<NativeModelResult>;
+
+export type NativeToolInvoker = (
+  request: { name: string; arguments: Record<string, any>; operationId?: string; deviceEvidenceOnly?: boolean },
+  signal?: AbortSignal,
+) => Promise<any>;
+
+export interface MailThreadChoice {
+  key: string;
+  detail: string;
+}
+
+export interface MailThreadMessage {
+  sender: string;
+  sent: string;
+  text: string;
+  coverage?: string;
+  attachments?: string[];
+}
+
+export interface MailThreadEvidence {
+  matches: string[];
+  choices?: MailThreadChoice[];
+  messages: MailThreadMessage[];
+  moreMessages?: boolean;
+  totalMessages?: number;
+  nextCursor?: string;
+  pagination?: string;
+  selectionKey?: string;
+  threads?: Array<{
+    subject: string;
+    selectionKey: string;
+    account?: string;
+    date?: string;
+    messages: MailThreadMessage[];
+    moreMessages?: boolean;
+    attachments?: string[];
+  }>;
+  totalMatchingThreads?: number;
+  hasMoreThreads?: boolean;
+}
+
+export interface MailAttachmentEvidence {
+  matches: string[];
+  choices?: MailThreadChoice[];
+  selectionKey?: string;
+  attachments: Array<{
+    filename: string;
+    mimeType: string;
+    sender?: string;
+    sent?: string;
+    text: string;
+    coverage: string;
+  }>;
+  unreadableAttachments?: Array<{
+    filename: string;
+    mimeType?: string;
+    reason: string;
+  }>;
+  coverageNote?: string;
+}
+
+export interface WorkspaceSearchResult {
+  id: string;
+  title: string;
+  detail: string;
+  section: string;
+}
+
+export interface WorkspaceAction {
+  id?: string;
+  kind: 'meal' | 'event' | 'note' | 'search' | 'navigation' | string;
+  title?: string;
+  section?: string;
+  query?: string;
+  results?: WorkspaceSearchResult[];
+  hasMoreResults?: boolean | null;
+  sourceRequest?: string;
+  [key: string]: any;
+}
