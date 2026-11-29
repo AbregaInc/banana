@@ -19,6 +19,36 @@ enum LocalInferenceTransport {
         }
     }
 
+    enum ToolRecoveryError: LocalizedError, Equatable {
+        case leakedToolMarkup(toolName: String?)
+        case malformedToolArguments(toolName: String?)
+
+        var errorDescription: String? {
+            switch self {
+            case .leakedToolMarkup: "The local model returned unparsed tool call markup."
+            case .malformedToolArguments: "The local model returned malformed tool arguments."
+            }
+        }
+    }
+
+    static func containsRawToolCallMarkup(_ text: String) -> Bool {
+        let markers = ["<|tool_call>", "<tool_call>", "<tool_call|>", "</tool_call>", "<|call:"]
+        return markers.contains { text.contains($0) }
+    }
+
+    static func extractMarkupToolName(from text: String) -> String? {
+        guard containsRawToolCallMarkup(text) else { return nil }
+        let patterns = [#"call:([A-Za-z0-9_]+)"#, #""name"\s*:\s*"([A-Za-z0-9_]+)""#]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+               let range = Range(match.range(at: 1), in: text) {
+                return String(text[range])
+            }
+        }
+        return nil
+    }
+
     /// Bind each request to the paired recipient chosen before generation. This also rejects
     /// a queued request if the pairing changes between model selection and the actual send.
     static func pairedPayload(_ raw: String, recipient: String) throws -> String {
@@ -121,20 +151,30 @@ enum LocalInferenceTransport {
 
     static func toolRecoveryPayload(_ request: [String: Any], serverModel: String, maxTokens: Int,
                                     temperature: Double = 0.6, topP: Double = 0.95, topK: Int = 20,
-                                    backend: Backend = .worker) throws -> [String: Any]? {
+                                    backend: Backend = .worker, preferredToolName: String? = nil) throws -> [String: Any]? {
         if request["responseSchema"] != nil { return nil }
         guard let instructions = request["instructions"] as? String,
-              let tools = request["tools"] as? [[String: Any]] else {
+              let allTools = request["tools"] as? [[String: Any]] else {
             throw AssistantFailure(message: "Invalid local inference request.")
         }
-        guard !tools.isEmpty else { return nil }
-        let toolChoice = request["toolChoice"] as? String ?? "auto"
+        guard !allTools.isEmpty else { return nil }
+        let matchedTools: [[String: Any]]
+        let requirePreferredTool: Bool
+        if let preferredToolName,
+           let exact = allTools.first(where: { ($0["name"] as? String) == preferredToolName }) {
+            matchedTools = [exact]
+            requirePreferredTool = true
+        } else {
+            matchedTools = allTools
+            requirePreferredTool = false
+        }
+        let toolChoice = requirePreferredTool ? "required" : (request["toolChoice"] as? String ?? "auto")
         guard ["auto", "required"].contains(toolChoice) else {
             throw AssistantFailure(message: "Unsupported local tool choice.")
         }
         var variants: [[String: Any]] = []
         var descriptions: [String] = []
-        for tool in tools {
+        for tool in matchedTools {
             let name = try string(tool["name"])
             let description = try string(tool["description"])
             guard let parameters = tool["parameters"] as? [String: Any] else {
@@ -180,7 +220,7 @@ enum LocalInferenceTransport {
                            backend: backend, schemaName: "tool_recovery")
     }
 
-    static func content(_ response: [String: Any]) throws -> String {
+    static func content(_ response: [String: Any], hasTools: Bool = false) throws -> String {
         let message = try validatedAssistantMessage(from: response, allowedFinishReasons: ["stop", "tool_calls"])
         if let calls = message["tool_calls"], !(calls is NSNull), !(calls is [[String: Any]]) {
             throw AssistantFailure(message: "The local model returned malformed tool calls.")
@@ -188,12 +228,22 @@ enum LocalInferenceTransport {
         if let text = message["content"], !(text is NSNull), !(text is String) {
             throw AssistantFailure(message: "The local model returned unsupported response content.")
         }
+        let rawCalls = message["tool_calls"] as? [[String: Any]] ?? []
         var content: [[String: Any]] = []
         appendReasoning(from: message, to: &content)
-        if let text = message["content"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { content.append(["type": "text", "text": text]) }
-        for call in message["tool_calls"] as? [[String: Any]] ?? [] {
+        if let text = message["content"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if rawCalls.isEmpty && hasTools && containsRawToolCallMarkup(text) {
+                throw ToolRecoveryError.leakedToolMarkup(toolName: extractMarkupToolName(from: text))
+            }
+            content.append(["type": "text", "text": text])
+        }
+        for call in rawCalls {
             guard call["type"] as? String == "function", let function = call["function"] as? [String: Any], let raw = function["arguments"] as? String,
-                  let args = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
+                  let args = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
+                let fnName = (call["function"] as? [String: Any])?["name"] as? String
+                if hasTools {
+                    throw ToolRecoveryError.malformedToolArguments(toolName: fnName)
+                }
                 throw AssistantFailure(message: "The local model returned malformed tool arguments.")
             }
             content.append(["type": "toolCall", "id": try string(call["id"]), "name": try string(function["name"]), "arguments": args])
@@ -238,7 +288,8 @@ enum LocalInferenceTransport {
         case "text":
             guard toolChoice != "required",
                   let text = envelope["text"] as? String,
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !containsRawToolCallMarkup(text) else {
                 throw AssistantFailure(message: "The local model returned an invalid tool response.")
             }
             content.append(["type": "text", "text": text])

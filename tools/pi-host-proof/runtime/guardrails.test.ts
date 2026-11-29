@@ -491,3 +491,44 @@ test('guardrailedGeneration gates prepare_task on user intent after untrusted re
   assert.equal(repeatedBadAttempts, 3);
   assert.match(textOf(repeatedBadOut), /Unable to validate weather/);
 });
+
+test('synthesizeWithoutTools rejects leaked raw tool markup and falls back cleanly', async () => {
+  let retryCalls = 0;
+  const recovered = await guardrailedGeneration(
+    req([{ role: 'user', text: 'Check my workouts' }], defaultTools),
+    async (next) => {
+      retryCalls += 1;
+      if (retryCalls <= 2) {
+        return {
+          content: [{ type: 'toolCall', id: `bad-${retryCalls}`, name: 'unknown_tool', arguments: {} }],
+        };
+      }
+      assert.deepEqual(next.tools, []);
+      if (retryCalls === 3) {
+        return { content: [{ type: 'text', text: '<|tool_call>call:unknown_tool{}<tool_call|>' }] };
+      }
+      assert.match(next.instructions, /Never emit <\|tool_call>/);
+      return { content: [{ type: 'text', text: 'Could not find a matching tool, please rephrase.' }] };
+    },
+  );
+  assert.equal(retryCalls, 4);
+  assert.equal(textOf(recovered), 'Could not find a matching tool, please rephrase.');
+
+  let repeatedLeakCalls = 0;
+  const fallbackOut = await guardrailedGeneration(
+    req([{ role: 'user', text: 'Check my workouts' }], defaultTools),
+    async (next) => {
+      repeatedLeakCalls += 1;
+      if (repeatedLeakCalls <= 2) {
+        return {
+          content: [{ type: 'toolCall', id: `bad-fb-${repeatedLeakCalls}`, name: 'unknown_tool', arguments: {} }],
+        };
+      }
+      assert.deepEqual(next.tools, []);
+      return { content: [{ type: 'text', text: '<|tool_call>call:unknown_tool{}<tool_call|>' }] };
+    },
+  );
+  assert.equal(repeatedLeakCalls, 4);
+  assert.doesNotMatch(textOf(fallbackOut), /<\|?tool_call>/);
+  assert.ok(textOf(fallbackOut).length > 0);
+});

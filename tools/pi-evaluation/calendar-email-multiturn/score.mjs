@@ -84,11 +84,14 @@ function checkExpectation(expect = {}, turnResult) {
 export function gradeRun(results, meta = {}) {
   const byCategory = {};
   const latencies = [];
+  const ttfts = [];
+  const tokRates = [];
   let passedScenarios = 0;
   let totalTurns = 0;
   let passedTurns = 0;
   let totalPromptTokens = 0;
   let totalCompletionTokens = 0;
+  let totalCachedTokens = 0;
   let totalRecoveries = 0;
   let totalModelErrors = 0;
 
@@ -97,8 +100,17 @@ export function gradeRun(results, meta = {}) {
     const turns = scenario.turns.map((turn, index) => {
       totalTurns++;
       if (Number.isFinite(turn.durationMs)) latencies.push(turn.durationMs);
+      if (Array.isArray(turn.usage?.ttftMs)) {
+        for (const v of turn.usage.ttftMs) if (Number.isFinite(v)) ttfts.push(v);
+      } else if (Number.isFinite(turn.usage?.ttftMs)) {
+        ttfts.push(turn.usage.ttftMs);
+      }
+      if (Array.isArray(turn.usage?.tokPerSec)) {
+        for (const v of turn.usage.tokPerSec) if (Number.isFinite(v) && v > 0) tokRates.push(v);
+      }
       totalPromptTokens += turn.usage?.promptTokens ?? 0;
       totalCompletionTokens += turn.usage?.completionTokens ?? 0;
+      totalCachedTokens += turn.usage?.cachedTokens ?? 0;
       totalModelErrors += turn.modelErrors ?? 0;
 
       const check = turn.error
@@ -135,6 +147,7 @@ export function gradeRun(results, meta = {}) {
     };
   });
 
+  const avg = (arr) => (arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : 0);
   const summary = {
     ...meta,
     totalScenarios: results.length,
@@ -148,9 +161,20 @@ export function gradeRun(results, meta = {}) {
       p95: Math.round(percentile(latencies, 95)),
       max: Math.round(latencies.length ? Math.max(...latencies) : 0),
     },
+    ...(ttfts.length
+      ? {
+          ttftMs: {
+            avg: Math.round(avg(ttfts)),
+            p50: Math.round(percentile(ttfts, 50)),
+            p95: Math.round(percentile(ttfts, 95)),
+          },
+        }
+      : {}),
+    ...(tokRates.length ? { avgTokPerSec: avg(tokRates) } : {}),
     tokens: {
       prompt: totalPromptTokens,
       completion: totalCompletionTokens,
+      ...(totalCachedTokens > 0 ? { cached: totalCachedTokens } : {}),
     },
     recoveries: totalRecoveries,
     modelErrors: totalModelErrors,
@@ -160,13 +184,21 @@ export function gradeRun(results, meta = {}) {
 }
 
 export function formatMarkdown(summary) {
+  const perfBits = [];
+  if (summary.ttftMs) perfBits.push(`TTFT avg=${summary.ttftMs.avg}ms p50=${summary.ttftMs.p50}ms`);
+  if (summary.avgTokPerSec) perfBits.push(`tok/s=${summary.avgTokPerSec}`);
+  if (summary.peakRssMB) perfBits.push(`peakRSS=${summary.peakRssMB}MB`);
+  if (summary.totalWallMs) perfBits.push(`wall=${(summary.totalWallMs / 1000).toFixed(1)}s`);
   const lines = [
     `# Eval Summary (${summary.model ?? 'model'} · mode=${summary.mode ?? '?'} · thinking=${summary.thinking ?? '?'})`,
     '',
     `- **Scenarios:** ${summary.passedScenarios}/${summary.totalScenarios} (${summary.passRate}%)`,
     `- **Turns:** ${summary.passedTurns}/${summary.totalTurns}`,
-    `- **Latency (turn ms):** p50=${summary.latencyMs.p50} ms, p95=${summary.latencyMs.p95} ms, max=${summary.latencyMs.max} ms`,
-    `- **Tokens:** prompt=${summary.tokens.prompt}, completion=${summary.tokens.completion} | toolRecoveries=${summary.recoveries} | modelErrors=${summary.modelErrors}`,
+    `- **Latency (turn ms):** p50=${summary.latencyMs.p50} ms, p95=${summary.latencyMs.p95} ms, max=${summary.latencyMs.max} ms` +
+      (perfBits.length ? ` | ${perfBits.join(' | ')}` : ''),
+    `- **Tokens:** prompt=${summary.tokens.prompt}, completion=${summary.tokens.completion}` +
+      (summary.tokens.cached ? `, cached=${summary.tokens.cached}` : '') +
+      ` | toolRecoveries=${summary.recoveries} | modelErrors=${summary.modelErrors}`,
     '',
     '| Category | Passed | Total |',
     '|---|---:|---:|',

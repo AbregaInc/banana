@@ -155,7 +155,7 @@ export function workspaceExtension(
       ),
       tool(
         'prepare_event',
-        'Open ONE new one-off calendar event draft (never saves). When drafting from an email range returned by read_mail_thread or check_calendar_interval, use prepare_event_from_email instead to keep UTC offsets. If time or AM/PM is missing, ask instead. Never for editing, cancelling, recurring events, alerts, or invites.',
+        'Open ONE new one-off calendar event draft directly requested by the person (never saves). If drafting from an email proposal (including after check_calendar_interval), call prepare_event_from_email instead to preserve exact UTC offsets. If time or AM/PM is missing, ask instead. Never for editing, cancelling, recurring events, alerts, or invites.',
         {
           title: Type.String({ description: 'Activity or quoted title verbatim.' }),
           day: Type.Optional(
@@ -175,8 +175,13 @@ export function workspaceExtension(
         ? [
             tool(
               'prepare_event_from_email',
-              'Draft ONE new calendar event from an email time range (including after check_calendar_interval). Copy sourceStart and sourceEnd verbatim with UTC offsets. Never saves.',
-              { title: Type.String(), sourceStart: Type.String(), sourceEnd: Type.String(), notes: Type.String() },
+              'Draft ONE new calendar event whenever the proposed time comes from an email (including after check_calendar_interval); prefer this over prepare_event for email-sourced times. Never saves.',
+              {
+                title: Type.String({ description: 'Event title verbatim.' }),
+                sourceStart: Type.String({ description: 'Exact ISO-8601 start timestamp with UTC offset from read_mail_thread or check_calendar_interval.' }),
+                sourceEnd: Type.String({ description: 'Exact ISO-8601 end timestamp with UTC offset from read_mail_thread or check_calendar_interval.' }),
+                notes: Type.String({ description: 'Short attribution note quoting email subject/sender.' }),
+              },
               'event',
             ),
           ]

@@ -352,4 +352,60 @@ final class LocalInferenceTransportTests: XCTestCase {
         XCTAssertThrowsError(try acc.ingest(sseLine: "data: {not json"))
         XCTAssertThrowsError(try acc.ingest(sseLine: #"data: {"error":{"message":"Engine overloaded"}}"#))
     }
+
+    func testDetectsLeakedToolCallMarkupAndNarrowsRecoverySchema() throws {
+        let leaked = "<|tool_call>call:read_mail_inbox()<tool_call|>"
+        XCTAssertTrue(LocalInferenceTransport.containsRawToolCallMarkup(leaked))
+        XCTAssertEqual(LocalInferenceTransport.extractMarkupToolName(from: leaked), "read_mail_inbox")
+        XCTAssertTrue(LocalInferenceTransport.containsRawToolCallMarkup("<tool_call>{\"name\":\"list_tasks\"}</tool_call>"))
+        XCTAssertEqual(LocalInferenceTransport.extractMarkupToolName(from: "<tool_call>{\"name\":\"list_tasks\"}</tool_call>"), "list_tasks")
+        XCTAssertFalse(LocalInferenceTransport.containsRawToolCallMarkup("Your inbox has no unread messages."))
+        XCTAssertNil(LocalInferenceTransport.extractMarkupToolName(from: "call:read_mail_inbox()"))
+
+        let markupResponse: [String: Any] = [
+            "choices": [[
+                "finish_reason": "stop",
+                "message": ["role": "assistant", "content": leaked],
+            ]],
+        ]
+        XCTAssertThrowsError(try LocalInferenceTransport.content(markupResponse, hasTools: true)) { error in
+            XCTAssertEqual(error as? LocalInferenceTransport.ToolRecoveryError, .leakedToolMarkup(toolName: "read_mail_inbox"))
+        }
+
+        let badArgsResponse: [String: Any] = [
+            "choices": [[
+                "finish_reason": "tool_calls",
+                "message": [
+                    "role": "assistant",
+                    "tool_calls": [["id": "c1", "type": "function", "function": ["name": "read_mail_inbox", "arguments": "{bad"]]],
+                ],
+            ]],
+        ]
+        XCTAssertThrowsError(try LocalInferenceTransport.content(badArgsResponse, hasTools: true)) { error in
+            XCTAssertEqual(error as? LocalInferenceTransport.ToolRecoveryError, .malformedToolArguments(toolName: "read_mail_inbox"))
+        }
+
+        let req: [String: Any] = [
+            "instructions": "Help the owner.",
+            "tools": [
+                ["name": "read_mail_inbox", "description": "Read inbox", "parameters": ["type": "object", "properties": [String: Any]()]],
+                ["name": "list_tasks", "description": "List tasks", "parameters": ["type": "object", "properties": [String: Any]()]],
+            ],
+            "messages": [["role": "user", "text": "Check inbox"]],
+        ]
+        let narrowed = try XCTUnwrap(LocalInferenceTransport.toolRecoveryPayload(req, serverModel: "gemma", maxTokens: 512, preferredToolName: "read_mail_inbox"))
+        let format = try XCTUnwrap(narrowed["response_format"] as? [String: Any])
+        let schema = try XCTUnwrap((format["json_schema"] as? [String: Any])?["schema"] as? [String: Any])
+        let props = try XCTUnwrap(schema["properties"] as? [String: Any])
+        XCTAssertNil(schema["anyOf"])
+        XCTAssertEqual((props["name"] as? [String: Any])?["const"] as? String, "read_mail_inbox")
+
+        let leakedEnvelope: [String: Any] = [
+            "choices": [[
+                "finish_reason": "stop",
+                "message": ["role": "assistant", "content": #"{"type":"text","text":"<|tool_call>call:read_mail_inbox()<tool_call|>"}"#],
+            ]],
+        ]
+        XCTAssertThrowsError(try LocalInferenceTransport.recoveredContent(leakedEnvelope, request: req))
+    }
 }

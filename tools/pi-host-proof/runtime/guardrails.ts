@@ -167,6 +167,10 @@ function writePermissions(latestUserText: string): WritePermissions {
   return { allowNote, allowEvent, allowMeal, allowTask };
 }
 
+function containsRawToolCallMarkup(text: string): boolean {
+  return /<\|?tool_call>|<tool_call\|>|<\/tool_call>|<\|call:/.test(text);
+}
+
 async function synthesizeWithoutTools(
   rawGenerate: NativeGenerateFn,
   baseRequest: NativeModelRequest,
@@ -174,17 +178,29 @@ async function synthesizeWithoutTools(
   fallbackText: string,
   signal?: AbortSignal,
 ): Promise<NativeModelResult> {
-  const result = await rawGenerate(
-    {
-      ...baseRequest,
-      tools: [],
-      temperature: 0,
-      instructions: baseRequest.instructions + '\n' + extraInstruction,
-    },
-    signal,
-  );
-  const text = combinedText(result);
-  return text ? { content: (result.content ?? []).filter((p) => p.type !== 'toolCall') } : textResult(fallbackText);
+  const request: NativeModelRequest = {
+    ...baseRequest,
+    tools: [],
+    temperature: 0,
+    instructions: baseRequest.instructions + '\n' + extraInstruction,
+  };
+  let result = await rawGenerate(request, signal);
+  let text = combinedText(result);
+  if (containsRawToolCallMarkup(text)) {
+    result = await rawGenerate(
+      {
+        ...request,
+        instructions:
+          request.instructions +
+          '\nOutput ONLY natural language prose for the user. Never emit <|tool_call>, call:, JSON, or function markup.',
+      },
+      signal,
+    );
+    text = combinedText(result);
+  }
+  return text && !containsRawToolCallMarkup(text)
+    ? { content: (result.content ?? []).filter((p) => p.type !== 'toolCall') }
+    : textResult(fallbackText);
 }
 
 /**

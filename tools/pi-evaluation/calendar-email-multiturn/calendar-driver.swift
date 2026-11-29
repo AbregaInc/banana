@@ -19,11 +19,122 @@ struct InputEvent: Decodable {
     let alsoOnCalendars: [String]?
 }
 
+struct InputWorkout: Decodable {
+    let id: String
+    let activity: String
+    let start: String
+    let durationMinutes: Int
+    let distanceMeters: Double?
+    let energyKcal: Double?
+    let avgHeartRate: Double?
+    let maxHeartRate: Double?
+    let source: String?
+}
+
+struct InputNight: Decodable {
+    let nightDate: String
+    let bedtime: String
+    let wake: String
+    let asleepMinutes: Double
+    let timesUp: Int
+    let wakeReasons: [String]?
+}
+
+struct InputMetricSample: Decodable {
+    let date: String
+    let value: Double
+}
+
+struct InputSleepHealth: Decodable {
+    let nights: [InputNight]?
+    let sleepHours: [InputMetricSample]?
+    let restingHR: [InputMetricSample]?
+    let hrv: [InputMetricSample]?
+    let steps: [InputMetricSample]?
+    let activeEnergyKcal: [InputMetricSample]?
+    let exerciseMinutes: [InputMetricSample]?
+}
+
+struct InputTask: Decodable {
+    let id: String
+    let title: String
+    let due: String?
+    let hasTime: Bool?
+    let completed: Bool
+    let overdue: Bool
+    let priority: Int?
+    let recurring: Bool?
+}
+
+struct InputRoutine: Decodable {
+    let name: String
+    let enabled: Bool
+    let triggerKind: String
+    let schedule: String
+    let source: String
+    let durationMinutes: Int
+    let statusToday: String?
+}
+
+struct InputWeatherHour: Decodable {
+    let date: String
+    let hour: Int
+    let tempF: Double
+    let feelsF: Double
+    let precipChance: Double
+    let windMph: Double
+    let humidity: Double
+    let condition: String
+    let symbol: String
+}
+
+struct InputWeatherDay: Decodable {
+    let date: String
+    let highF: Double
+    let lowF: Double
+    let sunrise: String?
+    let sunset: String?
+    let condition: String
+    let symbol: String
+    let timeZoneID: String
+    let hours: [InputWeatherHour]
+}
+
+struct InputWeather: Decodable {
+    let placeName: String?
+    let days: [InputWeatherDay]
+}
+
+struct InputPodcastEpisode: Decodable {
+    let title: String
+    let publishedAt: String?
+    let durationMinutes: Int?
+    let progressMinutes: Int?
+    let completed: Bool
+    let hasTranscript: Bool
+}
+
+struct InputPodcastShow: Decodable {
+    let title: String
+    let author: String?
+    let episodeCount: Int
+    let latestEpisodeDate: String?
+    let speed: Double
+    let inProgressEpisode: InputPodcastEpisode?
+    let latestEpisodes: [InputPodcastEpisode]
+}
+
 struct DriverInput: Decodable {
     let op: String
     let now: String
     let timeZone: String
     let events: [InputEvent]?
+    let workouts: [InputWorkout]?
+    let sleepHealth: InputSleepHealth?
+    let tasks: [InputTask]?
+    let routines: [InputRoutine]?
+    let weather: InputWeather?
+    let podcasts: [InputPodcastShow]?
     let argumentsRaw: String
     let mailTool: String?
 }
@@ -299,6 +410,112 @@ enum CalendarEmailDriverMain {
                     throw AssistantFailure(message: "Unsupported mail tool.")
                 }
                 print("{\"ok\":true}")
+
+            case "read_workouts":
+                let req = try AssistantHealthQuery.Workouts.Request.parse(args, now: now, calendar: cal)
+                let workouts = (input.workouts ?? []).map {
+                    AssistantHealthQuery.Workouts.Record(
+                        id: $0.id,
+                        activity: $0.activity,
+                        start: makeISO($0.start),
+                        durationMinutes: $0.durationMinutes,
+                        distanceMeters: $0.distanceMeters,
+                        energyKcal: $0.energyKcal,
+                        avgHeartRate: $0.avgHeartRate,
+                        maxHeartRate: $0.maxHeartRate,
+                        source: $0.source
+                    )
+                }
+                print(try AssistantHealthQuery.Workouts.buildJSON(records: workouts, request: req, calendar: cal))
+
+            case "read_sleep_health":
+                let req = try AssistantHealthQuery.SleepAndHealth.Request.parse(args, now: now, calendar: cal)
+                let s = input.sleepHealth
+                let snapshot = AssistantHealthQuery.SleepAndHealth.SnapshotInput(
+                    nights: (s?.nights ?? []).map {
+                        .init(nightDate: makeISO($0.nightDate), bedtime: makeISO($0.bedtime), wake: makeISO($0.wake), asleepMinutes: $0.asleepMinutes, timesUp: $0.timesUp, wakeReasons: $0.wakeReasons ?? [])
+                    },
+                    sleepHours: (s?.sleepHours ?? []).map { .init(date: makeISO($0.date), value: $0.value) },
+                    restingHR: (s?.restingHR ?? []).map { .init(date: makeISO($0.date), value: $0.value) },
+                    hrv: (s?.hrv ?? []).map { .init(date: makeISO($0.date), value: $0.value) },
+                    steps: (s?.steps ?? []).map { .init(date: makeISO($0.date), value: $0.value) },
+                    activeEnergyKcal: (s?.activeEnergyKcal ?? []).map { .init(date: makeISO($0.date), value: $0.value) },
+                    exerciseMinutes: (s?.exerciseMinutes ?? []).map { .init(date: makeISO($0.date), value: $0.value) }
+                )
+                print(try AssistantHealthQuery.SleepAndHealth.buildJSON(snapshot: snapshot, request: req, calendar: cal))
+
+            case "list_tasks":
+                let req = try AssistantDailyQuery.Tasks.Request.parse(args)
+                let tasks = (input.tasks ?? []).map {
+                    AssistantDailyQuery.Tasks.Record(
+                        id: $0.id,
+                        title: $0.title,
+                        due: $0.due.map(makeISO),
+                        hasTime: $0.hasTime ?? true,
+                        completed: $0.completed,
+                        overdue: $0.overdue,
+                        priority: $0.priority ?? 0,
+                        recurring: $0.recurring ?? false
+                    )
+                }
+                print(try AssistantDailyQuery.Tasks.buildJSON(records: tasks, request: req, now: now, calendar: cal))
+
+            case "read_routines":
+                let includeDisabled = args["includeDisabled"] as? Bool ?? true
+                let routines = (input.routines ?? []).map {
+                    AssistantDailyQuery.Routines.Record(
+                        name: $0.name,
+                        enabled: $0.enabled,
+                        triggerKind: $0.triggerKind,
+                        schedule: $0.schedule,
+                        source: $0.source,
+                        durationMinutes: $0.durationMinutes,
+                        statusToday: $0.statusToday
+                    )
+                }
+                print(try AssistantDailyQuery.Routines.buildJSON(records: routines, includeDisabled: includeDisabled))
+
+            case "read_weather":
+                let req = try AssistantDailyQuery.Weather.Request.parse(args, now: now, calendar: cal)
+                let w = input.weather
+                let days = (w?.days ?? []).map { day in
+                    AssistantDailyQuery.Weather.DayRecord(
+                        date: makeISO(day.date),
+                        highF: day.highF,
+                        lowF: day.lowF,
+                        sunrise: day.sunrise.map(makeISO),
+                        sunset: day.sunset.map(makeISO),
+                        condition: day.condition,
+                        symbol: day.symbol,
+                        timeZoneID: day.timeZoneID,
+                        hours: day.hours.map {
+                            .init(date: makeISO($0.date), hour: $0.hour, tempF: $0.tempF, feelsF: $0.feelsF, precipChance: $0.precipChance, windMph: $0.windMph, humidity: $0.humidity, condition: $0.condition, symbol: $0.symbol)
+                        }
+                    )
+                }
+                print(try AssistantDailyQuery.Weather.buildJSON(days: days, placeName: w?.placeName, request: req, calendar: cal))
+
+            case "read_podcasts":
+                let shows = (input.podcasts ?? []).map { show in
+                    func mapEp(_ ep: InputPodcastEpisode) -> AssistantDailyQuery.Podcasts.EpisodeSummary {
+                        .init(title: ep.title, publishedAt: ep.publishedAt.map(makeISO), durationMinutes: ep.durationMinutes, progressMinutes: ep.progressMinutes, completed: ep.completed, hasTranscript: ep.hasTranscript)
+                    }
+                    return AssistantDailyQuery.Podcasts.ShowRecord(
+                        title: show.title,
+                        author: show.author,
+                        episodeCount: show.episodeCount,
+                        latestEpisodeDate: show.latestEpisodeDate.map(makeISO),
+                        speed: show.speed,
+                        inProgressEpisode: show.inProgressEpisode.map(mapEp),
+                        latestEpisodes: show.latestEpisodes.map(mapEp)
+                    )
+                }
+                print(try AssistantDailyQuery.Podcasts.buildJSON(
+                    shows: shows,
+                    query: args["query"] as? String,
+                    filter: args["filter"] as? String,
+                    limit: args["limit"] as? Int
+                ))
 
             default:
                 throw AssistantFailure(message: "Unsupported driver op: \(input.op)")

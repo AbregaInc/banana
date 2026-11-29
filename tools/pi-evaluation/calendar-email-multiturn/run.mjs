@@ -15,8 +15,14 @@ const args = new Map();
 for (let i = 2; i < process.argv.length; ) {
   const k = process.argv[i];
   const v = process.argv[i + 1];
-  if (!['--model-path', '--port', '--mode', '--thinking', '--out', '--scenario', '--max-rounds'].includes(k) || !v) {
-    throw Error('Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget256 --out DIR [--scenario ID] [--max-rounds N]');
+  const validKeys = [
+    '--model-path', '--port', '--mode', '--thinking', '--out', '--scenario',
+    '--max-rounds', '--scenarios', '--kv-quant', '--pld', '--stream', '--temp', '--full-app',
+  ];
+  if (!validKeys.includes(k) || !v) {
+    throw Error(
+      'Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off]',
+    );
   }
   args.set(k, v);
   i += 2;
@@ -29,12 +35,24 @@ const thinking = args.get('--thinking');
 const outDir = args.get('--out');
 const filterScenario = args.get('--scenario') ?? null;
 const maxRounds = Number(args.get('--max-rounds') ?? 8);
+const scenariosArg = args.get('--scenarios') ?? 'scenarios.json';
+const scenariosPath = scenariosArg.startsWith('/') ? scenariosArg : join(HERE, scenariosArg);
+const kvQuant = args.get('--kv-quant') ?? 'off';
+const pld = args.get('--pld') ?? 'off';
+const streamMode = args.get('--stream') ?? 'off';
+const tempOverride = args.has('--temp') ? Number(args.get('--temp')) : null;
+const fullApp = args.get('--full-app') ?? 'off';
 if (!['guardrailed', 'routed', 'norouter'].includes(mode)) throw Error('--mode must be guardrailed, routed, or norouter');
-if (!['off', 'budget256'].includes(thinking)) throw Error('--thinking must be off or budget256');
+if (!['off', 'budget128', 'budget256'].includes(thinking)) throw Error('--thinking must be off, budget128, or budget256');
+if (!['off', '8', '4'].includes(kvQuant)) throw Error('--kv-quant must be off, 8, or 4');
+if (!['on', 'off'].includes(pld)) throw Error('--pld must be on or off');
+if (!['on', 'off'].includes(streamMode)) throw Error('--stream must be on or off');
+if (!['on', 'off'].includes(fullApp)) throw Error('--full-app must be on or off');
+if (tempOverride !== null && !Number.isFinite(tempOverride)) throw Error('--temp must be numeric');
 if (!Number.isInteger(port) || port < 1024) throw Error('--port must be an integer >= 1024');
 
 const fixtures = JSON.parse(readFileSync(join(HERE, 'fixtures.json'), 'utf8'));
-const scenarios = JSON.parse(readFileSync(join(HERE, 'scenarios.json'), 'utf8'))
+const scenarios = JSON.parse(readFileSync(scenariosPath, 'utf8'))
   .filter((s) => !filterScenario || s.id === filterScenario);
 
 function compileDriver() {
@@ -47,6 +65,8 @@ function compileDriver() {
     join(REPO, 'Banana/Pi/AssistantCalendarQuery.swift'),
     join(REPO, 'Banana/Pi/AssistantFreeTime.swift'),
     join(REPO, 'Banana/Pi/AssistantMailQuery.swift'),
+    join(REPO, 'Banana/Pi/AssistantHealthQuery.swift'),
+    join(REPO, 'Banana/Pi/AssistantDailyQuery.swift'),
     join(HERE, 'calendar-driver.swift'),
     '-o', bin,
   ], { stdio: 'inherit' });
@@ -71,7 +91,11 @@ function runSwiftDriver(bin, payload) {
 async function loadAgentRuntime() {
   const agentBundle = readFileSync(join(REPO, 'Banana/Pi/Resources/pi-agent.js'), 'utf8');
   const scope = vm.createContext({
-    nativeAgentConfiguration: JSON.stringify({ mailAvailable: true, mailEvidenceAvailable: true }),
+    nativeAgentConfiguration: JSON.stringify({
+      mailAvailable: true,
+      mailEvidenceAvailable: true,
+      ...(fullApp === 'on' ? { workoutsAvailable: true, podcastsAvailable: true } : {}),
+    }),
     nativeCurrentClock: () => JSON.stringify(fixtures.clock),
     crypto: globalThis.crypto,
     performance: globalThis.performance,
@@ -288,7 +312,19 @@ function createMailBridge() {
   };
 }
 
-function buildMlxPayload(req, serverModel, recovery, useBudgetThinking) {
+function containsRawToolCallMarkup(text) {
+  return typeof text === 'string' && /<\|?tool_call>|<tool_call\|>|<\/tool_call>|<\|call:/.test(text);
+}
+
+function extractMarkupToolName(text) {
+  if (!containsRawToolCallMarkup(text)) return null;
+  const callMatch = text.match(/call:([A-Za-z0-9_]+)/);
+  if (callMatch) return callMatch[1];
+  const jsonMatch = text.match(/"name"\s*:\s*"([A-Za-z0-9_]+)"/);
+  return jsonMatch ? jsonMatch[1] : null;
+}
+
+function buildMlxPayload(req, serverModel, recovery, useBudgetThinking, preferredToolName = null) {
   const messages = [{ role: 'system', content: req.instructions }];
   for (const m of req.messages) {
     if (m.role === 'user') {
@@ -313,17 +349,19 @@ function buildMlxPayload(req, serverModel, recovery, useBudgetThinking) {
       });
     }
   }
+  const reasoningBudget = thinking === 'budget128' ? 128 : 256;
   const body = {
     model: serverModel,
     messages,
-    stream: false,
+    stream: streamMode === 'on' && !recovery,
+    ...(streamMode === 'on' && !recovery ? { stream_options: { include_usage: true } } : {}),
     max_tokens: 3072,
-    temperature: req.temperature ?? 0.2,
+    temperature: recovery ? 0 : (tempOverride ?? req.temperature ?? 0.2),
     top_p: 0.95,
     top_k: 20,
     enable_thinking: Boolean(useBudgetThinking && !recovery),
     reasoning_effort: useBudgetThinking && !recovery ? 'low' : 'none',
-    ...(useBudgetThinking && !recovery ? { reasoning_budget_tokens: 256 } : {}),
+    ...(useBudgetThinking && !recovery ? { reasoning_budget_tokens: reasoningBudget } : {}),
   };
 
   if (!recovery && req.tools?.length) {
@@ -334,7 +372,10 @@ function buildMlxPayload(req, serverModel, recovery, useBudgetThinking) {
     body.tool_choice = req.toolChoice ?? 'auto';
     body.parallel_tool_calls = false;
   } else if (recovery && req.tools?.length) {
-    const variants = req.tools.map((t) => ({
+    const matched = preferredToolName ? req.tools.find((t) => t.name === preferredToolName) : null;
+    const recoveryTools = matched ? [matched] : req.tools;
+    const forceToolCall = Boolean(matched) || (req.toolChoice ?? 'auto') === 'required';
+    const variants = recoveryTools.map((t) => ({
       type: 'object',
       additionalProperties: false,
       required: ['type', 'name', 'arguments'],
@@ -344,7 +385,7 @@ function buildMlxPayload(req, serverModel, recovery, useBudgetThinking) {
         arguments: t.parameters,
       },
     }));
-    if ((req.toolChoice ?? 'auto') === 'auto') {
+    if (!forceToolCall) {
       variants.push({
         type: 'object',
         additionalProperties: false,
@@ -353,11 +394,13 @@ function buildMlxPayload(req, serverModel, recovery, useBudgetThinking) {
       });
     }
     const schema = variants.length === 1 ? variants[0] : { anyOf: variants };
-    const catalog = req.tools.map((t) => `- ${t.name}: ${t.description ?? ''}`).join('\n');
+    const catalog = recoveryTools.map((t) => `- ${t.name}: ${t.description ?? ''}`).join('\n');
     body.messages = [
       {
         role: 'system',
-        content: `${req.instructions}\n\nAvailable tools:\n${catalog}\n\nReply with ONE JSON object matching the required schema.`,
+        content: forceToolCall
+          ? `${req.instructions}\n\nAvailable tools:\n${catalog}\n\nReply with ONE JSON object calling the tool matching the required schema.`
+          : `${req.instructions}\n\nAvailable tools:\n${catalog}\n\nReply with ONE JSON object matching the required schema.`,
       },
       ...messages.slice(1),
     ];
@@ -372,9 +415,102 @@ function buildMlxPayload(req, serverModel, recovery, useBudgetThinking) {
 function makeModelInvoker(endpoint, serverModel) {
   let promptTokens = 0;
   let completionTokens = 0;
+  let cachedTokens = 0;
   let modelErrors = 0;
+  const ttftMs = [];
+  const tokPerSec = [];
+
+  async function postStream(payload) {
+    const t0 = performance.now();
+    const r = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      modelErrors++;
+      throw Error(`mlx-serve HTTP ${r.status}: ${(await r.text()).slice(0, 400)}`);
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let contentText = '';
+    const callsByIndex = new Map();
+    let firstTokenRecorded = false;
+    let finalUsage = null;
+    let finalTimings = null;
+
+    const handleLine = (rawLine) => {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) return;
+      const body = line.slice(5).trim();
+      if (!body || body === '[DONE]') return;
+      let chunk;
+      try { chunk = JSON.parse(body); } catch { return; }
+      if (chunk.usage) finalUsage = chunk.usage;
+      if (chunk.timings) finalTimings = chunk.timings;
+      const choice = chunk.choices?.[0];
+      const delta = choice?.delta;
+      if (!delta) return;
+      const hasToken =
+        (typeof delta.content === 'string' && delta.content.length > 0) ||
+        (typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0) ||
+        (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0);
+      if (hasToken && !firstTokenRecorded) {
+        firstTokenRecorded = true;
+        ttftMs.push(Math.round(performance.now() - t0));
+      }
+      if (typeof delta.content === 'string') contentText += delta.content;
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const idx = Number.isInteger(tc.index) ? tc.index : 0;
+          let entry = callsByIndex.get(idx);
+          if (!entry) {
+            entry = { id: '', type: 'function', function: { name: '', arguments: '' } };
+            callsByIndex.set(idx, entry);
+          }
+          if (tc.id) entry.id = tc.id;
+          if (tc.function?.name) entry.function.name += tc.function.name;
+          if (typeof tc.function?.arguments === 'string') entry.function.arguments += tc.function.arguments;
+        }
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) handleLine(line);
+    }
+    if (buffer.trim()) handleLine(buffer);
+
+    if (finalUsage) {
+      promptTokens += finalUsage.prompt_tokens ?? 0;
+      completionTokens += finalUsage.completion_tokens ?? 0;
+      cachedTokens += finalUsage.prompt_tokens_details?.cached_tokens ?? finalUsage.cached_tokens ?? 0;
+    }
+    if (finalTimings?.predicted_per_second > 0) {
+      tokPerSec.push(Number(finalTimings.predicted_per_second.toFixed(1)));
+    }
+    const toolCalls = [...callsByIndex.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, entry]) => entry);
+    return {
+      choices: [{
+        message: {
+          content: contentText,
+          ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+        },
+      }],
+      usage: finalUsage,
+      timings: finalTimings,
+    };
+  }
 
   async function post(payload) {
+    if (payload.stream) return postStream(payload);
     const r = await fetch(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -387,46 +523,63 @@ function makeModelInvoker(endpoint, serverModel) {
     const data = await r.json();
     promptTokens += data.usage?.prompt_tokens ?? 0;
     completionTokens += data.usage?.completion_tokens ?? 0;
+    cachedTokens += data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+    if (data.timings?.predicted_per_second > 0) {
+      tokPerSec.push(Number(data.timings.predicted_per_second.toFixed(1)));
+    }
     return data;
   }
 
   async function generate(req) {
     const isSynthesis = !req.tools?.length || req.messages.some((m) => m.role === 'toolResult');
-    const useBudgetThinking = thinking === 'budget256' && isSynthesis;
+    const useBudgetThinking = (thinking === 'budget256' || thinking === 'budget128') && isSynthesis;
     const first = await post(buildMlxPayload(req, serverModel, false, useBudgetThinking));
     const choice = first.choices?.[0]?.message;
     const content = [];
-    if (typeof choice?.content === 'string' && choice.content.trim()) {
-      content.push({ type: 'text', text: choice.content.trim() });
+    const rawText = typeof choice?.content === 'string' ? choice.content.trim() : '';
+    const rawCalls = choice?.tool_calls ?? [];
+    const leakedMarkup = !rawCalls.length && Boolean(req.tools?.length) && containsRawToolCallMarkup(rawText);
+    if (rawText && !leakedMarkup) {
+      content.push({ type: 'text', text: rawText });
     }
     let badToolArgs = false;
-    for (const call of choice?.tool_calls ?? []) {
+    let badToolName = null;
+    for (const call of rawCalls) {
       try {
+        const parsedArgs = JSON.parse(call.function.arguments);
+        if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) {
+          throw new Error('Tool arguments must be a JSON object');
+        }
         content.push({
           type: 'toolCall',
           id: call.id || `call_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
           name: call.function.name,
-          arguments: JSON.parse(call.function.arguments),
+          arguments: parsedArgs,
         });
       } catch {
         badToolArgs = true;
+        if (!badToolName && typeof call?.function?.name === 'string') badToolName = call.function.name;
       }
     }
     if (badToolArgs) modelErrors++;
-    if (content.length > 0 && !badToolArgs) return { content };
+    if (content.length > 0 && !badToolArgs && !leakedMarkup) return { content };
 
     if (!req.tools?.length) {
       modelErrors++;
       return { content: [{ type: 'text', text: 'The local model returned an empty response.' }] };
     }
+    const preferredToolName = leakedMarkup ? extractMarkupToolName(rawText) : badToolName;
     try {
-      const rec = await post(buildMlxPayload(req, serverModel, true, false));
+      const rec = await post(buildMlxPayload(req, serverModel, true, false, preferredToolName));
       const env = JSON.parse(rec.choices[0].message.content);
       if (env.type === 'tool_call') {
         return {
           content: [{ type: 'toolCall', id: `rec_${Date.now()}`, name: env.name, arguments: env.arguments }],
           recovered: true,
         };
+      }
+      if (containsRawToolCallMarkup(env.text)) {
+        throw new Error('Recovery returned leaked tool markup in text envelope');
       }
       return { content: [{ type: 'text', text: env.text ?? '' }], recovered: true };
     } catch {
@@ -437,7 +590,7 @@ function makeModelInvoker(endpoint, serverModel) {
 
   return {
     generate,
-    stats: () => ({ promptTokens, completionTokens, modelErrors }),
+    stats: () => ({ promptTokens, completionTokens, cachedTokens, modelErrors, ttftMs: [...ttftMs], tokPerSec: [...tokPerSec] }),
   };
 }
 
@@ -499,15 +652,16 @@ async function runComposerScenario(scenario, driverBin, endpoint, serverModel) {
   });
   vm.runInContext('globalThis.self = globalThis; globalThis.structuredClone = (v) => v === undefined ? undefined : JSON.parse(JSON.stringify(v));', mailScope);
   vm.runInContext(mailBundle, mailScope);
+  const useThinking = thinking === 'budget256' || thinking === 'budget128';
   const mailReq = {
     provider: 'mac-local',
     modelId: serverModel,
     contextWindow: 32768,
     maxTokens: 3072,
-    thinking: thinking === 'budget256' ? 'low' : 'off',
-    ...(thinking === 'budget256' ? { reasoningBudget: 256 } : {}),
+    thinking: useThinking ? 'low' : 'off',
+    ...(useThinking ? { reasoningBudget: thinking === 'budget128' ? 128 : 256 } : {}),
     toolChoice: 'required',
-    temperature: 0.4,
+    temperature: tempOverride ?? 0.4,
     picker: true,
     task: fixtures.composerScenario.task,
     email: fixtures.composerScenario.email,
@@ -539,7 +693,11 @@ async function runComposerScenario(scenario, driverBin, endpoint, serverModel) {
 async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoint, serverModel) {
   const messages = [];
   const turnReports = [];
-  const terminalTools = new Set(['day_plan', 'prepare_event', 'prepare_event_from_email', 'create_note', 'prepare_meal', 'open_page', 'search_app']);
+  const terminalTools = new Set([
+    'day_plan', 'prepare_event', 'prepare_event_from_email', 'create_note', 'prepare_meal', 'open_page', 'search_app',
+    ...(fullApp === 'on' ? ['prepare_task'] : []),
+  ]);
+  const fullAppReadTools = new Set(['read_workouts', 'read_sleep_health', 'list_tasks', 'read_routines', 'read_weather', 'read_podcasts']);
 
   for (const turn of scenario.turns) {
     messages.push({ role: 'user', text: turn.user });
@@ -557,7 +715,7 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
           instructions: runtime.base.instructions,
           tools: runtime.base.tools,
           messages: [...messages],
-          temperature: 0.2,
+          temperature: tempOverride ?? 0.2,
         },
         invoker.generate,
       );
@@ -582,16 +740,30 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
           argumentsRaw: JSON.stringify(call.arguments ?? {}),
         });
         result = res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
+      } else if (fullApp === 'on' && fullAppReadTools.has(call.name)) {
+        const res = runSwiftDriver(driverBin, {
+          op: call.name,
+          now: fixtures.clock.instant,
+          timeZone: fixtures.clock.timeZone,
+          workouts: fixtures.workouts,
+          sleepHealth: fixtures.sleepHealth,
+          tasks: fixtures.tasks,
+          routines: fixtures.routines,
+          weather: fixtures.weather,
+          podcasts: fixtures.podcasts,
+          argumentsRaw: JSON.stringify(call.arguments ?? {}),
+        });
+        result = res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
       } else if (['read_mail_inbox', 'read_mail_thread', 'read_mail_attachments', 'search_mail'].includes(call.name)) {
         result = mailBridge.execute(call.name, call.arguments, driverBin);
-      } else if (['prepare_event', 'prepare_event_from_email', 'create_note', 'open_page', 'search_app'].includes(call.name)) {
+      } else if (['prepare_event', 'prepare_event_from_email', 'create_note', 'open_page', 'search_app'].includes(call.name) || (fullApp === 'on' && call.name === 'prepare_task')) {
         result = { isError: false, text: JSON.stringify({ action: { kind: call.name, ...call.arguments }, saved: false }) };
       } else {
         result = { isError: true, text: `Unsupported tool ${call.name}` };
       }
 
       messages.push({ role: 'toolResult', toolCallId: call.id, toolName: call.name, text: result.text, isError: result.isError });
-      if (terminalTools.has(call.name)) {
+      if (terminalTools.has(call.name) && !(call.name === 'day_plan' && turnToolCalls.length > 1)) {
         terminalTool = call.name;
         if (call.name === 'day_plan' && !result.isError) {
           try {
@@ -617,7 +789,13 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
       finalText,
       durationMs: Date.now() - startedAt,
       rounds,
-      usage: { promptTokens: st.promptTokens, completionTokens: st.completionTokens },
+      usage: {
+        promptTokens: st.promptTokens,
+        completionTokens: st.completionTokens,
+        cachedTokens: st.cachedTokens,
+        ttftMs: st.ttftMs,
+        tokPerSec: st.tokPerSec,
+      },
       modelErrors: st.modelErrors,
       ...(finalText === null && terminalTool === null ? { error: `Exceeded maxRounds=${maxRounds}` } : {}),
     });
@@ -629,6 +807,17 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
     title: scenario.title,
     turns: turnReports,
   };
+}
+
+function sampleRssMB(pid) {
+  if (!pid) return 0;
+  try {
+    const out = execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+    const kb = Number(out.split(/\s+/)[0]);
+    return Number.isFinite(kb) && kb > 0 ? Math.round(kb / 1024) : 0;
+  } catch {
+    return 0;
+  }
 }
 
 async function waitForServer(child, getStderr) {
@@ -660,7 +849,19 @@ try {
   modelType = String(modelCfg.model_type ?? '').toLowerCase();
   if (modelType.startsWith('gemma4')) prefixCacheMem = '2GB';
 } catch {}
-const mlxArgs = ['--model', modelPath, '--host', '127.0.0.1', '--port', String(port), '--no-vision', '--ctx-size', '32768', '--max-tokens', '3072', '--prefix-cache-mem', prefixCacheMem, '--no-pld'];
+const mlxArgs = [
+  '--model', modelPath,
+  '--host', '127.0.0.1',
+  '--port', String(port),
+  '--no-vision',
+  '--ctx-size', '32768',
+  '--max-tokens', '3072',
+  '--prefix-cache-mem', prefixCacheMem,
+  pld === 'on' ? '--pld' : '--no-pld',
+];
+if (kvQuant !== 'off') {
+  mlxArgs.push('--kv-quant', kvQuant);
+}
 if (modelType.startsWith('qwen3_5')) {
   mlxArgs.push('--prefill-chunk', '512', '--ssm-checkpoint-stride', '512');
 } else if (modelType.startsWith('lfm2')) {
@@ -669,9 +870,12 @@ if (modelType.startsWith('qwen3_5')) {
 const child = spawn(MLX_SERVE, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
 let stderr = '';
 child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+const runStartedAt = Date.now();
+let peakRssMB = 0;
 
 try {
   await waitForServer(child, () => stderr);
+  peakRssMB = Math.max(peakRssMB, sampleRssMB(child.pid));
   const modelsJson = await (await fetch(`http://127.0.0.1:${port}/v1/models`)).json();
   const serverModel = modelsJson.data[0].id;
   const endpoint = `http://127.0.0.1:${port}/v1/chat/completions`;
@@ -682,6 +886,7 @@ try {
       ? await runComposerScenario(scenario, driverBin, endpoint, serverModel)
       : await runChatScenario(scenario, runtime, mailBridge, driverBin, endpoint, serverModel);
     results.push(res);
+    peakRssMB = Math.max(peakRssMB, sampleRssMB(child.pid));
     const ok = res.turns.every((t) => !t.error);
     console.error(`[${serverModel} ${mode}/${thinking}] ${res.id} -> ${res.turns.map((t) => `${t.rounds}r/${t.durationMs}ms`).join(', ')} (${ok ? 'ran' : 'err'})`);
   }
@@ -691,6 +896,14 @@ try {
     modelPath,
     mode,
     thinking,
+    kvQuant,
+    pld,
+    stream: streamMode,
+    temp: tempOverride,
+    fullApp,
+    scenariosFile: scenariosArg,
+    peakRssMB,
+    totalWallMs: Date.now() - runStartedAt,
     agentBundleSHA256: runtime.agentBundleSHA256,
     scenarioCount: scenarios.length,
     ranAt: new Date().toISOString(),
