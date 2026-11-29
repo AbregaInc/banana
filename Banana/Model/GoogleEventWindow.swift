@@ -92,11 +92,11 @@ enum GoogleEventWindowBuilder {
             isSharedCalendar && CalendarEventTitlePolicy.isPrivacyPlaceholder(title) && otherGuestCount == 0
         }
 
-        /// A privacy-style title ("Busy", "Private", untitled) on something that is not a real
-        /// meeting in its own right — another tool's copy, or a free/busy-only view of someone
-        /// else's calendar. An *invitation* you're on is a real meeting whatever its title: a
-        /// "Busy" invite dropped here once never reached the other calendars, and Calendly
-        /// booked straight over it.
+        /// A privacy-style title ("Busy", "Private", "Reserved", untitled) on a solo event on an
+        /// owned calendar (zero human guests). A non-empty standalone blocker is still a real
+        /// commitment on the user's timeline; marking it as a placeholder lets `dedupe` suppress a
+        /// same-slot third-party sync copy behind the detailed meeting while keeping standalone
+        /// blockers visible.
         var isPlaceholder: Bool {
             !isSharedCalendar && CalendarEventTitlePolicy.isPrivacyPlaceholder(title) && otherGuestCount == 0
         }
@@ -310,11 +310,12 @@ enum GoogleEventWindowBuilder {
     }
 
     /// Shown on the agenda as a meeting. Banana's own blocks never are — that is the loop where a
-    /// block reads back as a meeting and gets mirrored again — and neither are bare "Busy"
-    /// placeholders, which are coverage, not content.
+    /// block reads back as a meeting and gets mirrored again — and untitled solo entries on owned
+    /// calendars stay hidden coverage, while titled standalone blockers ("Busy", "Private",
+    /// "Reserved") qualify so they both show and mirror across the person's calendars.
     static func qualifiesAsMeeting(_ event: Normalized) -> Bool {
         guard !event.isAppWritten else { return false }
-        guard !event.isPlaceholder else { return false }
+        guard event.isSharedAvailability || !event.title.isEmpty || event.otherGuestCount > 0 else { return false }
         return occupiesTimeline(event)
     }
 
@@ -390,8 +391,10 @@ enum GoogleEventWindowBuilder {
         var result: [Normalized] = []
         for key in order {
             let group = groups[key] ?? []
-            let real = group.filter { !$0.isPlaceholder }
-            let candidates = real.isEmpty ? group : real
+            // Shared availability ("Busy" on someone else's calendar) must not suppress the
+            // viewer's own standalone blocker in the same slot; only a real detailed meeting does.
+            let hasDetailed = group.contains { !$0.isPlaceholder && !$0.isSharedAvailability }
+            let candidates = hasDetailed ? group.filter { !$0.isPlaceholder } : group
             if candidates.count == 1 { result.append(candidates[0]); continue }
             let hasMirrors = candidates.contains { $0.isSharedAvailability && $0.ownership?.appItemID.hasPrefix("mirror-") == true }
             var merged: [String: Normalized] = [:]
@@ -424,7 +427,9 @@ enum GoogleEventWindowBuilder {
             }
             for event in candidates where !event.isSharedAvailability {
                 let identity: String
-                if let flight = FlightParser.parse(title: event.title, location: event.location, notes: event.notes) {
+                if event.isPlaceholder {
+                    identity = "placeholder:\(normalizedTitle(event.title))"
+                } else if let flight = FlightParser.parse(title: event.title, location: event.location, notes: event.notes) {
                     identity = "✈\(flight.destination.code)"
                 } else if let copy = event.copyKey { identity = copy }
                 else {

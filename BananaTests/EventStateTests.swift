@@ -8,13 +8,14 @@ final class EventStateTests: XCTestCase {
         return calendar
     }()
 
-    private func event(id: String, summary: String = "Planning", attendees: [[String: Any]] = [],
+    private func event(id: String, summary: String? = "Planning", attendees: [[String: Any]] = [],
                        location: String? = nil) -> GoogleEvent {
         var json: [String: Any] = [
-            "id": id, "summary": summary, "status": "confirmed",
+            "id": id, "status": "confirmed",
             "start": ["dateTime": "2026-10-05T15:00:00Z"],
             "end": ["dateTime": "2026-10-05T16:00:00Z"],
         ]
+        if let summary { json["summary"] = summary }
         if !attendees.isEmpty { json["attendees"] = attendees }
         if let location { json["location"] = location }
         let data = try! JSONSerialization.data(withJSONObject: json)
@@ -93,13 +94,19 @@ final class EventStateTests: XCTestCase {
     }
 
     func testABusyCopyWithoutGuestsIsStillAPlaceholder() {
-        // Another tool's mirror, or a free/busy-only view of someone else's calendar.
-        XCTAssertTrue(meetings([("a", event(id: "1", summary: "Busy"))]).isEmpty)
-        XCTAssertTrue(meetings([("a", event(id: "1", summary: "Private", attendees: [me("accepted")]))]).isEmpty,
-                      "being the only guest is not an invitation")
-        XCTAssertTrue(meetings([("a", event(id: "1", summary: "Busy",
-            attendees: [me("accepted"), ["email": "room@resource.calendar.google.com"]]))]).isEmpty,
+        // Standalone non-empty privacy titles ("Busy", "Private") appear on the timeline when
+        // nothing else occupies the slot, while blank solo entries stay hidden coverage — and all
+        // of them remain subordinate placeholders that lose to a real meeting in the same slot.
+        let meeting = event(id: "real", summary: "Planning")
+        XCTAssertEqual(meetings([("a", event(id: "1", summary: "Busy"))]).map(\.title), ["Busy"])
+        XCTAssertTrue(meetings([("a", meeting), ("b", event(id: "1", summary: "Busy"))]).map(\.title) == ["Planning"])
+        XCTAssertTrue(meetings([("a", meeting), ("b", event(id: "1", summary: "Private", attendees: [me("accepted")]))]).map(\.title) == ["Planning"],
+                      "being the only guest is still subordinate to a real meeting")
+        XCTAssertTrue(meetings([("a", meeting), ("b", event(id: "1", summary: "Busy",
+            attendees: [me("accepted"), ["email": "room@resource.calendar.google.com"]]))]).map(\.title) == ["Planning"],
                       "a room is not a guest")
+        XCTAssertTrue(meetings([("a", event(id: "blank", summary: ""))]).isEmpty)
+        XCTAssertTrue(meetings([("a", event(id: "nil", summary: nil))]).isEmpty)
     }
 
     func testADeclinedBusyInvitationStaysHidden() {

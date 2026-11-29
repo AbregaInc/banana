@@ -32,6 +32,7 @@ private func googleEvent(
     attendees: Int = 0,
     ownedBy variant: String? = nil,
     itemID: String? = nil,
+    sources: [String] = [],
     creator: String? = nil,
     writer: String? = nil,
     iCalUID: String? = nil,
@@ -61,13 +62,17 @@ private func googleEvent(
     if declined { people.append(["email": "me@example.com", "self": true, "responseStatus": "declined"]) }
     if let myResponse { people.append(["email": "me@example.com", "self": true, "responseStatus": myResponse]) }
     if !people.isEmpty { json["attendees"] = people }
-    if let variant {
-        var properties = [
-            GoogleBusyBlocks.variantKey: variant,
-            GoogleBusyBlocks.itemIDKey: itemID ?? "item-\(id)",
-        ]
-        if let writer { properties[GoogleBusyBlocks.writerKey] = writer }
-        json["extendedProperties"] = ["private": properties]
+    if variant != nil || !sources.isEmpty {
+        var privateProperties: [String: String] = [:]
+        if let variant {
+            privateProperties[GoogleBusyBlocks.variantKey] = variant
+            privateProperties[GoogleBusyBlocks.itemIDKey] = itemID ?? "item-\(id)"
+        }
+        if let writer { privateProperties[GoogleBusyBlocks.writerKey] = writer }
+        if !sources.isEmpty { privateProperties[GoogleBusyBlocks.sourceKeyName] = sources.joined(separator: ",") }
+        var extended: [String: Any] = ["private": privateProperties]
+        if !sources.isEmpty { extended["shared"] = [GoogleBusyBlocks.sourceKeyName: sources.joined(separator: ",")] }
+        json["extendedProperties"] = extended
     }
     let data = try! JSONSerialization.data(withJSONObject: json)
     return try! JSONDecoder().decode(GoogleEvent.self, from: data)
@@ -442,10 +447,109 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertFalse(reusable[0].isAppWritten)
     }
 
-    func testAForeignBusyPlaceholderIsCoverageNotAMeeting() {
-        let result = window([("me@example.com", googleEvent(id: "p", summary: "Busy"))])
-        XCTAssertTrue(result.meetings.isEmpty)
-        XCTAssertEqual(result.busyIntervals.count, 1)
+    func testStandaloneOwnedBusyPrivateAndReservedBlockersShowAndMirrorWithoutLoops() {
+        let fetched = [
+            ("me@example.com", googleEvent(id: "b1", summary: "Busy",
+                                           start: "2026-10-05T15:00:00Z", end: "2026-10-05T16:00:00Z")),
+            ("me@example.com", googleEvent(id: "b2", summary: "Private",
+                                           start: "2026-10-05T16:00:00Z", end: "2026-10-05T17:00:00Z")),
+            ("me@example.com", googleEvent(id: "b3", summary: "Reserved",
+                                           start: "2026-10-05T17:00:00Z", end: "2026-10-05T18:00:00Z")),
+        ]
+        let result = GoogleEventWindowBuilder.window(
+            from: fetched.map { GoogleFetchedEvent(calendarID: $0.0, event: $0.1) },
+            calendar: utc,
+            ownedCalendarIDs: ["me@example.com"],
+            blockingCalendarIDs: ["me@example.com"])
+        XCTAssertEqual(result.meetings.map(\.title), ["Busy", "Private", "Reserved"])
+        XCTAssertTrue(result.meetings.allSatisfy { !$0.isAvailabilityOnly && $0.shouldMirrorBusyTime })
+        XCTAssertEqual(result.busyIntervals.count, 3)
+
+        let expectedMirrors = Set(fetched.map { pair in
+            let norm = GoogleEventWindowBuilder.normalize(.init(calendarID: pair.0, event: pair.1))!
+            return GoogleBusyBlocks.mirrorID(title: norm.title, start: norm.start, end: norm.end)
+        })
+        XCTAssertEqual(MirrorSources.qualifying(meetings: result.meetings, allDay: [], calendar: utc), expectedMirrors)
+
+        let busySource = result.meetings[0]
+        let mirrorCopy = googleEvent(
+            id: "mirror-1", summary: "Busy",
+            start: "2026-10-05T15:00:00Z", end: "2026-10-05T16:00:00Z",
+            ownedBy: "banana",
+            itemID: GoogleBusyBlocks.mirrorID(title: "Busy", start: busySource.start, end: busySource.end!),
+            sources: busySource.copySources)
+        let withMirror = GoogleEventWindowBuilder.window(
+            from: [
+                .init(calendarID: "me@example.com", event: fetched[0].1),
+                .init(calendarID: "work@example.com", event: mirrorCopy),
+            ],
+            calendar: utc,
+            ownedCalendarIDs: ["me@example.com", "work@example.com"],
+            blockingCalendarIDs: ["me@example.com", "work@example.com"])
+        XCTAssertEqual(withMirror.meetings.map(\.title), ["Busy"])
+        XCTAssertEqual(withMirror.meetings.first?.blockingCalendarIDs,
+                       [GoogleCalendarIDs.calendarInfoID("work@example.com")])
+        XCTAssertEqual(withMirror.busyIntervals.count, 2)
+    }
+
+    func testForeignBusyCopyCollapsesBehindSameSlotRealMeetingKeepingCoverage() {
+        let dinner = ("me@example.com", googleEvent(id: "real", summary: "Dinner", iCalUID: "dinner-uid"))
+        let reclaimCopy = ("work@example.com", googleEvent(id: "reclaim", summary: "Busy", iCalUID: "reclaim-uid"))
+        let result = GoogleEventWindowBuilder.window(
+            from: [dinner, reclaimCopy].map { GoogleFetchedEvent(calendarID: $0.0, event: $0.1) },
+            calendar: utc,
+            ownedCalendarIDs: ["me@example.com", "work@example.com"],
+            blockingCalendarIDs: ["me@example.com", "work@example.com"])
+        XCTAssertEqual(result.meetings.map(\.title), ["Dinner"])
+        XCTAssertEqual(result.busyIntervals.count, 2)
+    }
+
+    func testOwnedStandaloneBusyCoexistsWithSharedCalendarBusyInSameSlot() {
+        let ownBlocker = ("me@example.com", googleEvent(id: "own-busy", summary: "Busy"))
+        let sharedBusy = ("teammate@example.com", googleEvent(id: "shared-busy", summary: "Busy"))
+        let result = GoogleEventWindowBuilder.window(
+            from: [ownBlocker, sharedBusy].map { GoogleFetchedEvent(calendarID: $0.0, event: $0.1) },
+            calendar: utc,
+            ownedCalendarIDs: ["me@example.com"],
+            blockingCalendarIDs: ["me@example.com"])
+        XCTAssertEqual(result.meetings.count, 2)
+        XCTAssertEqual(result.meetings.filter { !$0.isAvailabilityOnly }.count, 1)
+        XCTAssertEqual(result.meetings.filter { $0.isAvailabilityOnly }.count, 1)
+    }
+
+    func testDuplicateOwnedBusyBlocksInSameSlotCollapseIntoOneKeepingBothCalendars() {
+        let primary = ("me@example.com", googleEvent(id: "b1", summary: "Busy", iCalUID: "uid-1"))
+        let secondary = ("work@example.com", googleEvent(id: "b2", summary: "Busy", iCalUID: "uid-2"))
+        let result = GoogleEventWindowBuilder.window(
+            from: [primary, secondary].map { GoogleFetchedEvent(calendarID: $0.0, event: $0.1) },
+            calendar: utc,
+            ownedCalendarIDs: ["me@example.com", "work@example.com"],
+            blockingCalendarIDs: ["me@example.com", "work@example.com"])
+        XCTAssertEqual(result.meetings.map(\.title), ["Busy"])
+        XCTAssertEqual(result.meetings.first?.alsoOnCalendarIDs, [GoogleCalendarIDs.calendarInfoID("work@example.com")])
+        XCTAssertEqual(result.busyIntervals.count, 2)
+    }
+
+    func testUntitledOwnedSoloEventStaysHiddenWhileGuestInviteShows() {
+        let soloNil = GoogleEventWindowBuilder.window(
+            from: [.init(calendarID: "me@example.com", event: googleEvent(id: "nil", summary: nil))],
+            calendar: utc,
+            ownedCalendarIDs: ["me@example.com"])
+        XCTAssertTrue(soloNil.meetings.isEmpty)
+        XCTAssertEqual(soloNil.busyIntervals.count, 1)
+
+        let soloEmpty = GoogleEventWindowBuilder.window(
+            from: [.init(calendarID: "me@example.com", event: googleEvent(id: "empty", summary: "  "))],
+            calendar: utc,
+            ownedCalendarIDs: ["me@example.com"])
+        XCTAssertTrue(soloEmpty.meetings.isEmpty)
+        XCTAssertEqual(soloEmpty.busyIntervals.count, 1)
+
+        let invitedEmpty = GoogleEventWindowBuilder.window(
+            from: [.init(calendarID: "me@example.com", event: googleEvent(id: "invite", summary: "", attendees: 1))],
+            calendar: utc,
+            ownedCalendarIDs: ["me@example.com"])
+        XCTAssertEqual(invitedEmpty.meetings.map(\.title), ["your meeting"])
     }
 
     func testDeclinedAndCancelledEventsDoNotCount() {
