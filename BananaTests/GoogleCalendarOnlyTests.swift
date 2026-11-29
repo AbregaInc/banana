@@ -36,7 +36,8 @@ private func googleEvent(
     creator: String? = nil,
     writer: String? = nil,
     iCalUID: String? = nil,
-    originalStart: String? = nil
+    originalStart: String? = nil,
+    privateProperties extraPrivateProperties: [String: String] = [:]
 ) -> GoogleEvent {
     var json: [String: Any] = ["id": id]
     if let summary { json["summary"] = summary }
@@ -62,8 +63,8 @@ private func googleEvent(
     if declined { people.append(["email": "me@example.com", "self": true, "responseStatus": "declined"]) }
     if let myResponse { people.append(["email": "me@example.com", "self": true, "responseStatus": myResponse]) }
     if !people.isEmpty { json["attendees"] = people }
-    if variant != nil || !sources.isEmpty {
-        var privateProperties: [String: String] = [:]
+    if variant != nil || !sources.isEmpty || !extraPrivateProperties.isEmpty {
+        var privateProperties = extraPrivateProperties
         if let variant {
             privateProperties[GoogleBusyBlocks.variantKey] = variant
             privateProperties[GoogleBusyBlocks.itemIDKey] = itemID ?? "item-\(id)"
@@ -550,6 +551,122 @@ final class GoogleEventWindowTests: XCTestCase {
             calendar: utc,
             ownedCalendarIDs: ["me@example.com"])
         XCTAssertEqual(invitedEmpty.meetings.map(\.title), ["your meeting"])
+    }
+
+    func testReclaimSyncCopyWithConnectedSourceFoldsIntoSourceAndKeepsReusableCoverage() {
+        let source = ("personal@plan.example", googleEvent(id: "dentist-1", summary: "Dentist"))
+        let copyProperties = [
+            "reclaim_entry_source": "RECLAIM_SYNC",
+            "reclaim.personalSync": "true",
+            "reclaim.personalSync.calendarId": "personal@plan.example",
+            "reclaim.personalSync.eventId": "dentist-1",
+            "reclaim.personalSync.reclaimCalendarId": "2773209",
+        ]
+        for (title, end) in [("Busy", "2026-10-05T16:00:00Z"), ("Personal Commitment", "2026-10-05T16:05:00Z")] {
+            let syncCopy = ("work@plan.example", googleEvent(
+                id: "reclaim-copy-\(title)", summary: title,
+                end: end,
+                privateProperties: copyProperties))
+            let result = GoogleEventWindowBuilder.window(
+                from: [source, syncCopy].map { GoogleFetchedEvent(calendarID: $0.0, event: $0.1) },
+                calendar: utc,
+                ownedCalendarIDs: ["personal@plan.example", "work@plan.example"],
+                blockingCalendarIDs: ["personal@plan.example", "work@plan.example"])
+            XCTAssertEqual(result.meetings.map(\.title), ["Dentist"])
+            XCTAssertEqual(result.meetings.first?.blockingCalendarIDs,
+                           [GoogleCalendarIDs.calendarInfoID("work@plan.example")])
+            XCTAssertEqual(result.busyIntervals.count, 2)
+            XCTAssertTrue(result.busyIntervals.allSatisfy { !$0.isAppWritten })
+        }
+    }
+
+    func testReclaimSyncPlaceholderFromUnconnectedCalendarStaysHiddenCoverage() {
+        let copyProperties = [
+            "reclaim_entry_source": "RECLAIM_SYNC",
+            "reclaim.personalSync": "true",
+            "reclaim.personalSync.calendarId": "unconnected@plan.example",
+            "reclaim.personalSync.eventId": "source-1",
+        ]
+        let timedBusy = ("work@plan.example", googleEvent(
+            id: "reclaim-timed", summary: "Busy", location: "Hidden office",
+            privateProperties: copyProperties))
+        let allDayBusy = ("work@plan.example", googleEvent(
+            id: "reclaim-allday", summary: "Busy", allDay: ("2026-10-05", "2026-10-06"),
+            location: "Hidden city",
+            privateProperties: copyProperties))
+        let hiddenResult = GoogleEventWindowBuilder.window(
+            from: [timedBusy, allDayBusy].map { GoogleFetchedEvent(calendarID: $0.0, event: $0.1) },
+            calendar: utc,
+            allDayCalendarIDs: ["work@plan.example"],
+            ownedCalendarIDs: ["work@plan.example"],
+            blockingCalendarIDs: ["work@plan.example"])
+        XCTAssertTrue(hiddenResult.meetings.isEmpty)
+        XCTAssertTrue(hiddenResult.allDayEvents.isEmpty)
+        XCTAssertTrue(hiddenResult.travelEvents.isEmpty)
+        XCTAssertEqual(hiddenResult.busyIntervals.count, 2)
+        XCTAssertTrue(hiddenResult.busyIntervals.allSatisfy {
+            !$0.isAppWritten && CalendarWriteBackVariant.production.reusesCoverage(
+                markerScheme: $0.appMarkerScheme, appItemID: $0.appItemID)
+        })
+
+        let titledSyncCopy = ("work@plan.example", googleEvent(
+            id: "reclaim-titled", summary: "Client Review",
+            privateProperties: copyProperties))
+        let titledResult = GoogleEventWindowBuilder.window(
+            from: [.init(calendarID: titledSyncCopy.0, event: titledSyncCopy.1)],
+            calendar: utc,
+            ownedCalendarIDs: ["work@plan.example"],
+            blockingCalendarIDs: ["work@plan.example"])
+        XCTAssertEqual(titledResult.meetings.map(\.title), ["Client Review"])
+    }
+
+    func testReclaimConnectedCalendarRealEventsAreNotTreatedAsSyncCopies() {
+        let lunch = googleEvent(
+            id: "reclaim-lunch", summary: "Lunch",
+            privateProperties: [
+                "reclaim_entry_source": "CONNECTED_CALENDAR",
+                "reclaim.ce.lineageId": "lineage-1",
+            ])
+        let soloBusy = googleEvent(
+            id: "reclaim-connected-busy", summary: "Busy",
+            start: "2026-10-05T17:00:00Z", end: "2026-10-05T18:00:00Z",
+            privateProperties: [
+                "reclaim_entry_source": "CONNECTED_CALENDAR",
+                "reclaim.personalSync": "false",
+                "reclaim.ce.lineageId": "lineage-2",
+            ])
+        XCTAssertNil(GoogleEventWindowBuilder.externalSyncCopy(of: lunch))
+        XCTAssertNil(GoogleEventWindowBuilder.externalSyncCopy(of: soloBusy))
+        let result = GoogleEventWindowBuilder.window(
+            from: [
+                .init(calendarID: "personal@plan.example", event: lunch),
+                .init(calendarID: "personal@plan.example", event: soloBusy),
+            ],
+            calendar: utc,
+            ownedCalendarIDs: ["personal@plan.example"],
+            blockingCalendarIDs: ["personal@plan.example"])
+        XCTAssertEqual(result.meetings.map(\.title), ["Lunch", "Busy"])
+        XCTAssertTrue(result.meetings.allSatisfy(\.shouldMirrorBusyTime))
+    }
+
+    func testReclaimSyncCopyOnSharedCalendarStaysVisibleAsSharedAvailability() {
+        let sharedReclaimBusy = googleEvent(
+            id: "shared-reclaim", summary: "Busy",
+            privateProperties: [
+                "reclaim_entry_source": "RECLAIM_SYNC",
+                "reclaim.personalSync": "true",
+                "reclaim.personalSync.calendarId": "unconnected@plan.example",
+                "reclaim.personalSync.eventId": "source-1",
+            ])
+        let result = GoogleEventWindowBuilder.window(
+            from: [.init(calendarID: "partner@plan.example", event: sharedReclaimBusy)],
+            calendar: utc,
+            ownedCalendarIDs: ["me@plan.example"],
+            blockingCalendarIDs: ["me@plan.example", "partner@plan.example"])
+        XCTAssertEqual(result.meetings.map(\.title), ["Busy"])
+        XCTAssertEqual(result.meetings.first?.isAvailabilityOnly, true)
+        XCTAssertEqual(result.meetings.first?.shouldMirrorBusyTime, false)
+        XCTAssertEqual(result.busyIntervals.count, 1)
     }
 
     func testDeclinedAndCancelledEventsDoNotCount() {
