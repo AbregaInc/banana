@@ -33,11 +33,16 @@ final class MacLocalInference {
         let topK: Int?
         /// The bundled mlx-serve executable, for the `mlxserve` engine (32 GiB Macs); nil for the Python worker.
         var server: String? = nil
+        var directToolUse: Bool? = nil
         var engine: String { String(serverModel.split(separator: "/", maxSplits: 1).first ?? "") }
         var usesMlxServe: Bool { engine == "mlxserve" }
         var agent: [String: Any] {
-            ["modelId": modelId, "name": name, "contextWindow": contextWindow,
-             "maxTokens": maxTokens, "thinkingLevel": thinkingLevel]
+            var dict: [String: Any] = [
+                "modelId": modelId, "name": name, "contextWindow": contextWindow,
+                "maxTokens": maxTokens, "thinkingLevel": thinkingLevel,
+            ]
+            if directToolUse == true { dict["directToolUse"] = true }
+            return dict
         }
     }
     static let shared = MacLocalInference()
@@ -132,6 +137,7 @@ final class MacLocalInference {
                              maxTokens: profile.maxTokens, thinkingLevel: profile.thinkingLevel,
                              promptCacheGiB: profile.promptCacheGiB, temperature: nil, topP: nil, topK: nil)
         configuration.server = server
+        configuration.directToolUse = profile.directToolUse
         return configuration
     }
     struct MemoryUnavailable: LocalizedError, CustomStringConvertible {

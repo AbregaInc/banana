@@ -36,6 +36,20 @@ final class PinnedModelFilesTests: XCTestCase {
         // the revision suffix. A developer alias is not advertised by the bundled worker.
         XCTAssertEqual(pin.profile.serverModel, "locals/" + PinnedModelFiles.folder(for: pin).lastPathComponent.lowercased())
         XCTAssertLessThan(pin.profile.maxTokens, pin.profile.contextWindow)
+        XCTAssertNil(pin.profile.directToolUse)
+    }
+
+    func testGemmaPinEnablesDirectToolUseWhileMediumAndCompactUseRouting() throws {
+        let decode = { (filename: String) throws -> PinnedModelFiles.Manifest in
+            let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/\(filename)")
+            return try JSONDecoder().decode(PinnedModelFiles.Manifest.self, from: Data(contentsOf: url))
+        }
+        let gemma = try decode("pi-local-model-gemma.json")
+        let nemotron = try decode("pi-local-model-nemotron.json")
+        let qwen = try decode("pi-local-model.json")
+        XCTAssertEqual(gemma.profile.directToolUse, true)
+        XCTAssertNil(nemotron.profile.directToolUse)
+        XCTAssertNil(qwen.profile.directToolUse)
     }
 
     func testTheFolderIsNamedByRevisionSoANewPinNeverOverwritesTheOld() throws {

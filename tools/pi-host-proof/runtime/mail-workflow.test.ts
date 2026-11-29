@@ -275,6 +275,33 @@ test('a missing email subject is requested once and the reply continues the same
   assert.equal(callPart(await routeGeneration(r, model())).name, 'prepare_event_from_email');
 });
 
+for (const [label, excerpt, subject, claim] of [
+  [
+    'polite reply offer phrasing ("reply if you can make <range>")',
+    'Hi Noor, please reply if you can make ' + range + ' for your filling.',
+    'Dentist Follow-up Slot',
+    { event: 'filling', status: 'current', sourceQuote: 'please reply if you can make ' + range + ' for your filling.' },
+  ],
+  [
+    'concrete provider opening ("has an opening from <range>")',
+    'Dr. Lee has an opening from ' + range + ' for your mobility check.',
+    'Physio Assessment Slot',
+    { event: 'mobility check', status: 'current', sourceQuote: 'Dr. Lee has an opening from ' + range + ' for your mobility check.' },
+  ],
+] as Array<[string, string, string, Record<string, unknown>]>) {
+  test('email interpretation accepts ' + label, async () => {
+    const r = request(eventRequest);
+    appendResult(r, await read(r), evidence([excerpt], [subject]));
+    const out = await routeGeneration(r, async (input) => {
+      assert.deepEqual(input.tools.map((t) => t.name), ['interpret_email_interval']);
+      return { content: [{ type: 'toolCall', id: 'review-offer', name: 'interpret_email_interval', arguments: claim }] };
+    });
+    assert.equal(callPart(out).name, 'prepare_event_from_email');
+    assert.equal(callPart(out).arguments.sourceStart, start);
+    assert.equal(callPart(out).arguments.sourceEnd, end);
+  });
+}
+
 for (const [label, excerpt, claim, shouldDraft] of [
   ['grounded event and interval', 'Thanks for following up. The flight is confirmed for ' + range + '.', { event: 'flight', status: 'current', sourceQuote: 'The flight is confirmed for ' + range + '.' }, true],
   [

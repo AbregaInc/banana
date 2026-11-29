@@ -594,6 +594,13 @@ import GRDB
         return try await assistantListMail(request)
     }
 
+    nonisolated static func displayPerson(for row: IndexRow, mailbox: AssistantMailQuery.Mailbox?) -> String {
+        let person: SummaryPerson? = (mailbox == .sent || mailbox == .drafts)
+            ? (row.recipients.first ?? row.people.first)
+            : (row.people.first(where: { !$0.isMe }) ?? row.people.first ?? row.recipients.first)
+        return String(((person?.n?.isEmpty == false ? person?.n : person?.a) ?? "").prefix(100))
+    }
+
     func assistantListMail(_ request: AssistantMailQuery.ListRequest) async throws -> AssistantInboxEvidence {
         let accounts = readAccounts
         guard !accounts.isEmpty else { throw MailAccessError.notGranted }
@@ -613,10 +620,7 @@ import GRDB
         guard accounts == readAccounts else { throw MailAccessError.notGranted }
         let box = normalized.mailbox ?? .inbox
         let mapped = result.rows.map { row in
-            let person: SummaryPerson? = (box == .sent || box == .drafts)
-                ? (row.recipients.first ?? row.people.first)
-                : (row.people.first(where: { !$0.isMe }) ?? row.people.first ?? row.recipients.first)
-            let displayPerson = String(((person?.n?.isEmpty == false ? person?.n : person?.a) ?? "").prefix(100))
+            let displayPerson = Self.displayPerson(for: row, mailbox: box)
             return AssistantInboxEvidence.Thread(
                 subject: String(row.subject.prefix(160)),
                 snippet: String(row.snippet.prefix(240)),

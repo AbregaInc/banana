@@ -200,9 +200,11 @@ enum AssistantWorkspace {
             throw AssistantFailure(message: "Email access changed. Try the search again.")
         }
         let results = response.rows.map { row in
-            AssistantAction.Result(id: "mail:" + MailConversationID(account: row.account, thread: row.thread).text,
+            let displayPerson = MailLiveSource.displayPerson(for: row, mailbox: request.mailbox)
+            let formattedDate = Date(timeIntervalSince1970: Double(row.lastDate) / 1000).formatted(date: .abbreviated, time: .omitted)
+            return AssistantAction.Result(id: "mail:" + MailConversationID(account: row.account, thread: row.thread).text,
                 title: row.subject.isEmpty ? "(No subject)" : row.subject,
-                detail: Date(timeIntervalSince1970: Double(row.lastDate) / 1000).formatted(date: .abbreviated, time: .omitted),
+                detail: displayPerson.isEmpty ? formattedDate : "\(displayPerson) · \(formattedDate)",
                 section: AppSection.mail.rawValue)
         }
         var action = AssistantAction(id: operation, kind: .search, title: "Email results on this device",

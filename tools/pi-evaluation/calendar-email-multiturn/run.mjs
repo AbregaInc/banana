@@ -16,7 +16,7 @@ for (let i = 2; i < process.argv.length; ) {
   const k = process.argv[i];
   const v = process.argv[i + 1];
   if (!['--model-path', '--port', '--mode', '--thinking', '--out', '--scenario', '--max-rounds'].includes(k) || !v) {
-    throw Error('Usage: node run.mjs --model-path DIR --port PORT --mode routed|norouter --thinking off|budget256 --out DIR [--scenario ID] [--max-rounds N]');
+    throw Error('Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget256 --out DIR [--scenario ID] [--max-rounds N]');
   }
   args.set(k, v);
   i += 2;
@@ -29,7 +29,7 @@ const thinking = args.get('--thinking');
 const outDir = args.get('--out');
 const filterScenario = args.get('--scenario') ?? null;
 const maxRounds = Number(args.get('--max-rounds') ?? 8);
-if (!['routed', 'norouter'].includes(mode)) throw Error('--mode must be routed or norouter');
+if (!['guardrailed', 'routed', 'norouter'].includes(mode)) throw Error('--mode must be guardrailed, routed, or norouter');
 if (!['off', 'budget256'].includes(thinking)) throw Error('--thinking must be off or budget256');
 if (!Number.isInteger(port) || port < 1024) throw Error('--port must be an integer >= 1024');
 
@@ -85,6 +85,7 @@ async function loadAgentRuntime() {
   vm.runInContext(
     agentBundle.slice(0, close) + `
       globalThis.evalRoute = routeGeneration;
+      globalThis.evalGuardrailed = guardrailedGeneration;
       globalThis.evalRequestSpec = async () => {
         const sections = [];
         for (const { section } of registry.snapshot().sections()) {
@@ -106,7 +107,7 @@ async function loadAgentRuntime() {
   const base = JSON.parse(JSON.stringify(await scope.evalRequestSpec()));
   return {
     base,
-    route: mode === 'routed' ? scope.evalRoute : (req, generate, signal) => generate(req, signal),
+    route: mode === 'guardrailed' ? scope.evalGuardrailed : mode === 'routed' ? scope.evalRoute : (req, generate, signal) => generate(req, signal),
     agentBundleSHA256: createHash('sha256').update(agentBundle).digest('hex'),
   };
 }
@@ -193,7 +194,7 @@ function createMailBridge() {
               matchCount: slice.length,
               ...(hasMore ? { hasMoreResults: true, nextCursor: `k:${offset + slice.length}:0` } : {}),
             },
-            matchesPreview: slice.map((t) => ({ subject: t.subject, date: t.lastDate })),
+            matchesPreview: slice.map((t) => ({ subject: t.subject, sender: t.sender, date: t.lastDate, selectionKey: t.selectionKey })),
             saved: false,
           }),
         };

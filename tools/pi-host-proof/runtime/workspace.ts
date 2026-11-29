@@ -155,7 +155,7 @@ export function workspaceExtension(
       ),
       tool(
         'prepare_event',
-        'Open a draft of ONE new one-off calendar event for the person to review; it never saves. Call it when the person gives an activity and a clock time (or says all day). If no clock time was given, or a bare hour like 7 or 12 without AM/PM, call no tool and ask what time. Not for changing, cancelling or repeating events, inviting people or setting alerts.',
+        'Open a draft of ONE new one-off calendar event for the person to review; it never saves. Call it when the person gives an activity and a clock time (or says all day). When drafting an event from an email time range returned by read_mail_thread (or checked with check_calendar_interval), use prepare_event_from_email instead so exact UTC offsets are preserved. If no clock time was given, or a bare hour like 7 or 12 without AM/PM, call no tool and ask what time. Not for changing, cancelling or repeating events, inviting people or setting alerts.',
         {
           title: Type.String({ description: 'The activity as the person said it, or the quoted title exactly; no command words.' }),
           day: Type.Optional(
@@ -176,7 +176,7 @@ export function workspaceExtension(
         ? [
             tool(
               'prepare_event_from_email',
-              'After read_mail_thread returned an event time range, open a calendar draft for it. sourceStart and sourceEnd: copied exactly from the email result, with their UTC offsets; notes: what the email says about it. Never saves.',
+              'Required whenever drafting a calendar event from an email time range (including after check_calendar_interval confirms availability). sourceStart and sourceEnd: copied exactly from read_mail_thread or check_calendar_interval with UTC offsets; notes: what the email says about it. Never saves.',
               { title: Type.String(), sourceStart: Type.String(), sourceEnd: Type.String(), notes: Type.String() },
               'event',
             ),
@@ -192,7 +192,7 @@ export function workspaceExtension(
         ? [
             tool(
               'search_mail',
-              'Show a list of cached emails as a results card when the request is to find or list emails by keywords, sender, unread state, mailbox, hasAttachment, label, or period with pagination. Never for a question about mail contents, replies, or summaries: use read_mail_thread.',
+              'Only for showing a visual results card to find or list cached emails by keywords, sender, unread state, mailbox, hasAttachment, label, or period. Never use search_mail to summarize or read an email (use read_mail_thread), and never call it for Spam or Trash (refuse directly with "I can’t").',
               {
                 query: Type.Optional(Type.String()),
                 sender: Type.Optional(Type.String()),

@@ -87,8 +87,11 @@ const intervalReviewTool = {
 function affirmativelyScheduled(message: string, raw: string, event: string, subject: string): boolean {
   const clauses = message.split(/[.!?\n]+/);
   const clause = clauses.find((part) => part.includes(raw))?.toLowerCase() ?? '';
-  if (/\b(?:if|unless|might|maybe|possibly|perhaps|could|would|pending|whether|depending|assuming|provided|subject to|not|never|yet to|alternatives?|either|choose between)\b|n['’]t\b/.test(clause)) return false;
-  if (!/\b(?:confirm(?:ed)?|booked|scheduled|reserve[ds]?|will (?:meet|run|take place|see you)|going ahead|as planned|(?:runs|meets|starts|takes place) (?:at|from|on))\b/.test(clause)) return false;
+  const sanitized = clause.replace(/\b(?:please\s+)?(?:reply|let (?:me|us) know)\s+if\s+you\s+can\s+(?:make|do)\b/g, 'can you make');
+  if (/\b(?:if|unless|might|maybe|possibly|perhaps|could|would|pending|whether|depending|assuming|provided|subject to|not|never|yet to|alternatives?|either|choose between)\b|n['’]t\b/.test(sanitized)) return false;
+  const confirmed = /\b(?:confirm(?:ed)?|booked|scheduled|reserve[ds]?|will (?:meet|run|take place|see you)|going ahead|as planned|(?:runs|meets|starts|takes place) (?:at|from|on))\b/.test(sanitized);
+  const concreteOffer = /\b(?:(?:has|have)\s+an?\s+(?:opening|slot|appointment|time)|can\s+(?:you\s+)?(?:make|do)|can\s+(?:we\s+)?(?:book|see|fit)\s+you|available\s+(?:at|from|on)|propos(?:e|ed|ing)\s+(?:a\s+)?(?:slot|time)?|offer(?:ed|ing)?)\b/.test(sanitized);
+  if (!confirmed && !concreteOffer) return false;
   const significant = (value: string) => (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) =>
     !['a', 'an', 'the', 're', 'fw', 'for', 'to', 'on', 'of', 'your', 'our', 'my', 'update', 'confirmation'].includes(word));
   const target = new Set(significant(subject));
@@ -99,7 +102,15 @@ function affirmativelyScheduled(message: string, raw: string, event: string, sub
   // "ceramics workshop"). A different named event must not borrow that title.
   const head = clause.match(/^\s*(?:the|your|our)\s+([\p{L}\p{N}-]+)\s+(?:will|is|has|starts|runs|takes)\b/u)?.[1];
   if (head && target.has(head) && named.some((word) => target.has(word))) return true;
-  return named.every(refersTo) && named.filter((word) => target.has(word)).length >= Math.min(2, target.size);
+  if (confirmed) {
+    return named.every(refersTo) && named.filter((word) => target.has(word)).length >= Math.min(2, target.size);
+  }
+  const hasExplicitClauseMatch = named.some(refersTo);
+  const subjectMatchCount = named.filter((word) => target.has(word)).length;
+  return (
+    (hasExplicitClauseMatch && named.some((word) => target.has(word) || refersTo(word))) ||
+    (!/\b(?:desk|office|support|store|hours)\b/i.test(sanitized) && subjectMatchCount >= Math.min(2, target.size))
+  );
 }
 
 export async function currentInterval(

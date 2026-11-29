@@ -30,6 +30,7 @@ enum PinnedModelFiles {
             let maxTokens: Int
             let thinkingLevel: String
             let promptCacheGiB: Double?
+            let directToolUse: Bool?
         }
         let repo: String
         let revision: String

@@ -1,6 +1,7 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { nativeModelProvider, nativeRequest, requestNativeGeneration } from './apple-provider.ts';
 import { deviceOnlyMailTools, routeGeneration } from './capability-routing.ts';
+import { guardrailedGeneration } from './guardrails.ts';
 import type { NativeGenerateFn, NativeModelRequest } from './types.ts';
 
 export interface LocalModelConfiguration {
@@ -8,6 +9,7 @@ export interface LocalModelConfiguration {
   name: string;
   contextWindow: number;
   maxTokens: number;
+  directToolUse?: boolean;
 }
 
 // Inference only. Application capabilities continue to run as Pi extension tasks.
@@ -16,6 +18,7 @@ export function macLocalProvider(
   generate?: NativeGenerateFn,
   pairedRecipient?: (sessionId: string | undefined) => Promise<string | undefined>,
 ) {
+  const runGeneration = configuration.directToolUse === true ? guardrailedGeneration : routeGeneration;
   const model: Model<Api> = {
     id: configuration.modelId,
     name: configuration.name,
@@ -32,7 +35,7 @@ export function macLocalProvider(
     model,
     name: 'Local Mac inference',
     generate: async (request, signal) => {
-      if (!pairedRecipient) return routeGeneration(request, generate ?? requestNativeGeneration, signal);
+      if (!pairedRecipient) return runGeneration(request, generate ?? requestNativeGeneration, signal);
       const { sessionId, ...input } = request;
       const recipient = await pairedRecipient(sessionId);
       if (!recipient) {
@@ -51,7 +54,7 @@ export function macLocalProvider(
         return routeGeneration(device, generate ?? requestNativeGeneration, signal);
       }
       input.tools = input.tools.filter((tool) => !deviceOnlyMailTools.includes(tool.name));
-      return routeGeneration(
+      return runGeneration(
         input,
         async (step: NativeModelRequest, abort?: AbortSignal) => {
           // Check again at the actual transport boundary, including compaction and resumed tasks.

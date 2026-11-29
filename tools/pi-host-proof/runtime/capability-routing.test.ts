@@ -1220,3 +1220,83 @@ test('read_mail_attachments routes safely, disambiguates, guards against injecti
   assert.ok(!offeredOps.includes('read_mail_thread'));
   assert.equal(peerResult.content.some((p) => p.type === 'toolCall'), false);
 });
+
+test('routeGeneration preserves same-turn mail pagination and handles search_mail & calendar-to-mail continuations', async () => {
+  // 1. Same-turn inbox page 1 survives during page 2 synthesis while prior-turn mail is scrubbed.
+  const inboxReq = request('List all unread emails across pages', ['read_mail_inbox']);
+  inboxReq.messages.unshift(
+    { role: 'user', text: 'Old turn question' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'old1', name: 'read_mail_inbox', arguments: {} }] },
+    { role: 'toolResult', toolCallId: 'old1', toolName: 'read_mail_inbox', text: 'OLD_TURN_MAIL_EXCERPT' },
+    { role: 'assistant', content: [{ type: 'text', text: 'Old reply.' }] },
+  );
+  inboxReq.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'p1', name: 'read_mail_inbox', arguments: { unread: true } }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'p1',
+      toolName: 'read_mail_inbox',
+      text: JSON.stringify({ mailbox: 'inbox', threads: [{ subject: 'PAGE_1_EMAIL', snippet: 'First page' }], hasMore: true, nextCursor: 'k:12:0' }),
+    },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'p2', name: 'read_mail_inbox', arguments: { unread: true, cursor: 'k:12:0' } }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'p2',
+      toolName: 'read_mail_inbox',
+      text: JSON.stringify({ mailbox: 'inbox', threads: [{ subject: 'PAGE_2_EMAIL', snippet: 'Second page' }], hasMore: false }),
+    },
+  );
+  let seenMessages = '';
+  const pagedAnswer = await routeGeneration(inboxReq, async (input) => {
+    seenMessages = JSON.stringify(input.messages);
+    return { content: [{ type: 'text', text: 'PAGE_1_EMAIL and PAGE_2_EMAIL.' }] };
+  });
+  assert.doesNotMatch(seenMessages, /OLD_TURN_MAIL_EXCERPT/);
+  assert.match(seenMessages, /PAGE_1_EMAIL/);
+  assert.match(seenMessages, /PAGE_2_EMAIL/);
+  assert.match(textPart(pagedAnswer).text, /PAGE_1_EMAIL/);
+
+  // 2. search_mail continuation handles pagination & final synthesis directly.
+  const searchReq = request('Find emails labeled Travel', ['search_mail', 'read_note']);
+  searchReq.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'sm1', name: 'search_mail', arguments: { label: 'Travel' } }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'sm1',
+      toolName: 'search_mail',
+      text: JSON.stringify({ action: { kind: 'search', section: 'mail', matchCount: 1, hasMoreResults: false } }),
+    },
+  );
+  const searchOut = await routeGeneration(searchReq, async (input) => {
+    assert.deepEqual(input.tools, []);
+    return { content: [{ type: 'text', text: 'Shown 1 matching Travel email.' }] };
+  });
+  assert.match(textPart(searchOut).text, /1 matching/);
+
+  // 3. list_calendar_events -> read_mail_thread continuation allowed when prompt references mail.
+  const crossReq = request('Compare my December calendar against Kyle email', ['list_calendar_events', 'read_mail_thread', 'read_note']);
+  crossReq.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'lc1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-31' } }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'lc1',
+      toolName: 'list_calendar_events',
+      text: JSON.stringify({ totalCount: 1, hasMore: false, items: [{ title: 'PT with Kyle', start: '2026-12-03' }] }),
+    },
+  );
+  const nextCross = await routeGeneration(crossReq, async (input) => {
+    assert.ok(input.tools.some((t) => t.name === 'read_mail_thread'));
+    return response('read_mail_thread', { query: 'Kyle' });
+  });
+  assert.equal(callPart(nextCross).name, 'read_mail_thread');
+
+  // 4. Mail operation selected with section 'notes' normalizes to 'mail' instead of tripping mailLimit.
+  let normStep = 0;
+  const promoReq = request('What coupon code is in the Partner Promo Note email?', ['read_mail_thread', 'read_note']);
+  const promoCall = await routeGeneration(promoReq, async () =>
+    normStep++ === 0
+      ? pick('read_mail_thread', { section: 'notes' })
+      : response('read_mail_thread', { query: 'Partner Promo Note' }),
+  );
+  assert.equal(callPart(promoCall).name, 'read_mail_thread');
+});

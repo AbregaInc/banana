@@ -50,6 +50,7 @@
     "port": 41789,
     "contextWindow": 32768,
     "maxTokens": 3072,
-    "thinkingLevel": "off"
+    "thinkingLevel": "off",
+    "directToolUse": true
   }
 }

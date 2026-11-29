@@ -73,7 +73,7 @@ function currentInstructions(): string {
   const clock = JSON.parse(nativeCurrentClock()) as NativeClockSnapshot;
   const mail =
     configuration.mailAvailable === true
-      ? '\nEmail: read_mail_thread is the default for any particular email or thread, including what mail says, asks or confirms, older message pagination (cursor), drafts (includeDrafts), attachment filenames, or comparing up to 4 threads (maxThreads). read_mail_inbox browses or triages inbox, sent, drafts, starred, important, or all mail with pagination (cursor). read_mail_attachments reads extracted text from cached .txt, .csv, .md, and .pdf email attachments. search_mail shows a list of matching emails (keywords, sender, unread, period, mailbox, hasAttachment, label, cursor). Spam, Trash, exact whole-phrase search, downloading uncached attachments, and sending/modifying email are not available. Mail is cached on this device; never claim the whole mailbox was read.'
+      ? '\nEmail: read_mail_thread is the default for summarizing, reading, answering questions about, or disambiguating any email or thread, including older message pagination (cursor), drafts (includeDrafts), attachment filenames, or comparing up to 4 threads (maxThreads). read_mail_inbox browses or triages inbox, sent, drafts, starred, important, or all mail with pagination (cursor). read_mail_attachments reads extracted text from cached .txt, .csv, .md, and .pdf attachments. search_mail only shows a visual list card of matching emails. Spam and Trash are never available—refuse directly with "I can’t" without calling any mail tool. Sending/modifying email, exact whole-phrase search, and downloading uncached attachments are unavailable. Mail is cached on this device; never claim the whole mailbox was read.'
       : '';
   return instructions + '\n' + clockInstructions(clock) + mail;
 }
@@ -245,13 +245,13 @@ registry.install(
       ),
       tool(
         'list_calendar_events',
-        'List or verify calendar events across one or more days, a week, a month, upcoming dates, or a date range, optionally filtered by keyword or calendar name, with automatic overlap detection, RSVP status, recurring flags, join links, and cursor pagination. Read-only. For a plain single-day agenda card use day_plan; for free openings use find_free_time.',
+        'List or verify calendar events across one or more days, a week, a month, upcoming dates, or a date range, optionally filtered by keyword or calendar name, with overlap detection, RSVP status, recurring flags, join links, and cursor pagination. Read-only. When verifying "upcoming" dates, checking for extras/misplaced events, or given bare day-of-month numbers without a month name (such as "the 3rd, 8th, 15th"), ALWAYS pass period: "upcoming" and omit startDate and endDate (never restrict to only the current calendar month). For a plain single-day agenda card use day_plan; for free openings use find_free_time.',
         Type.Object(
           {
             period: Type.Optional(
               Type.String({
                 enum: ['thisWeek', 'nextWeek', 'lastWeek', 'next7days', 'next14days', 'next30days', 'thisMonth', 'nextMonth', 'lastMonth', 'upcoming'],
-                description: 'Named multi-day window. Use upcoming for general upcoming dates or verifying dates without a month/year.',
+                description: 'Named multi-day window. Always use upcoming for "upcoming", extra/misplaced checks, or bare day numbers without a month/year.',
               }),
             ),
             startDate: Type.Optional(Type.String({ description: 'Inclusive start day: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD.' })),
@@ -269,7 +269,7 @@ registry.install(
         ? [
             tool(
               'read_mail_inbox',
-              'Read cached email threads (subjects and snippets) to triage inbox or browse sent, drafts, starred, important, or all mail with pagination. unread: true when unread requested.',
+              'Read cached email threads (subjects and snippets) to triage inbox or browse sent, drafts, starred, important, or all mail with pagination. When hasMore is true, call again with cursor (nextCursor) if older pages are needed and combine all fetched pages in the answer. Spam and Trash are not supported. unread: true when unread requested.',
               Type.Object(
                 {
                   mailbox: Type.Optional(Type.String({ enum: ['inbox', 'sent', 'drafts', 'starred', 'important', 'all'] })),
@@ -282,7 +282,7 @@ registry.install(
             ),
             tool(
               'read_mail_thread',
-              'The default mail tool. Read what one cached email thread (or up to 4 threads with maxThreads) says: answers, dates, deadlines, drafts (includeDrafts), older messages (cursor), attachment filenames, or before a calendar check, event draft, or note from that email.',
+              'The default email tool for summarizing, reading, answering questions about, or disambiguating any email or thread (returns sender/date/selectionKey choices when multiple threads match; do not use search_mail to summarize email). Reads older messages (cursor), drafts (includeDrafts), attachment filenames, or compares up to 4 threads (maxThreads), and supplies exact times before a calendar check, draft, or note.',
               Type.Object(
                 {
                   query: Type.Optional(Type.String({ description: '2-3 specific topic words from the request (omit when browsing by mailbox, sender, label, or selectionKey alone).' })),
