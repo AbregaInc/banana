@@ -137,7 +137,7 @@ registry.install(defineExtension({ name: 'banana', tools: [
       longestFirst:Type.Optional(Type.Boolean()), weekdaysOnly:Type.Optional(Type.Boolean())}, {additionalProperties:false})),
 ] }));
 
-function report(error) { lastError = String(error); void publish(); }
+function report(error) { lastError = error instanceof Error && error.message ? error.message : String(error); void publish(); }
 async function open(options = {}) {
   if (!session) {
     const availability = JSON.parse(nativeModelStatus());
@@ -277,7 +277,7 @@ async function publish() {
         availability: faux ? { available: true, reason: 'diagnostic', contextWindow: 4096 } : availability, error: lastError ?? null }));
     } while (publishAgain);
   } catch (error) {
-    if (harness === current) nativeAgentEvent(JSON.stringify({ error: 'Unable to read the conversation. ' + String(error) }));
+    if (harness === current) nativeAgentEvent(JSON.stringify({ error: 'Unable to read the conversation. ' + (error instanceof Error && error.message ? error.message : String(error)) }));
   } finally { publishing = false; }
 }
 

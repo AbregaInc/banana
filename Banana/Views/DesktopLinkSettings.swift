@@ -21,16 +21,15 @@ struct DesktopLinkSettings: View {
     @State private var showingQRCode = false
     @State private var qrImage: CGImage?
     @State private var detectedAddress: String?
-    @ObservedObject private var model = LocalModel.shared
     #endif
 
     var body: some View {
         Form {
             #if os(macOS)
+            LocalModelSettingsSection()
             Section("Share this Mac’s model") {
                 if let code = link.pairingCode {
                     LabeledContent("Status", value: link.status)
-                    LabeledContent("Model", value: model.statusLine)
                     if let pairing = DesktopPeerLink.Pairing(code: code) {
                         DisclosureGroup("Pairing QR code", isExpanded: $showingQRCode) {
                             if let qrImage {
