@@ -137,7 +137,7 @@ export function nativeModelProvider({ model, generate = requestNativeGeneration,
         events.end(message);
       } catch (error) {
         message.stopReason = options.signal?.aborted ? 'aborted' : 'error';
-        message.errorMessage = String(error);
+        message.errorMessage = error instanceof Error && error.message ? error.message : String(error);
         events.push({ type: 'error', reason: message.stopReason, error: message });
         events.end(message);
       }

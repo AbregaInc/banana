@@ -260,3 +260,18 @@ test('picker submit_reply failure hints ask_owner and repeated ask_owner failure
   assert.match(badPicker.requests[1].messages.at(-1).text, /140 characters/);
   assert.ok(res.error);
 });
+
+test('provider error messages preserve Error.message without a leading Error prefix', { skip: !available }, async () => {
+  const { mailProvider } = await load();
+  const { model, provider } = mailProvider(
+    { provider: 'mac-local', modelId: 'test-model' },
+    async () => { throw new Error('The local model returned an empty response.'); }
+  );
+  const events = provider.streamSimple(model, {
+    messages: [{ role: 'user', content: 'Hi', timestamp: 1 }],
+    tools: [{ name: 'submit_reply', description: 'Submit', parameters: { type: 'object', properties: {} } }],
+  });
+  const result = await events.result();
+  assert.equal(result.stopReason, 'error');
+  assert.equal(result.errorMessage, 'The local model returned an empty response.');
+});

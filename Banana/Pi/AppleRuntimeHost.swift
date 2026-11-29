@@ -163,11 +163,16 @@ final class AppleRuntimeHost {
         install(databasePath: databasePath)
     }
 
+    /// Extract a human-readable error message across the Swift/JS bridge without exposing type names.
+    nonisolated static func errorMessage(_ error: Error) -> String {
+        AssistantFailure.message(for: error)
+    }
+
     private func envelope(_ operation: () throws -> Any) -> String {
         let result: [String: Any]
         do { result = ["ok": true, "value": try operation()] }
         catch let error as DatabaseFailure { result = ["ok": false, "error": ["code": error.code, "message": error.message]] }
-        catch { result = ["ok": false, "error": ["code": 0, "message": String(describing: error)]] }
+        catch { result = ["ok": false, "error": ["code": 0, "message": Self.errorMessage(error)]] }
         do { return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self) }
         catch { return "{\"ok\":false,\"error\":{\"code\":0,\"message\":\"Host JSON encoding failed\"}}" }
     }
@@ -265,7 +270,7 @@ final class AppleRuntimeHost {
                     result = "{\"ok\":true,\"value\":" + generated + "}"
                 }
                 catch {
-                    let error: [String: Any] = ["ok": false, "error": ["code": "native-model", "message": String(describing: error)]]
+                    let error: [String: Any] = ["ok": false, "error": ["code": "native-model", "message": Self.errorMessage(error)]]
                     result = String(decoding: (try? JSONSerialization.data(withJSONObject: error)) ?? Data("{}".utf8), as: UTF8.self)
                 }
                 guard let self else { return }

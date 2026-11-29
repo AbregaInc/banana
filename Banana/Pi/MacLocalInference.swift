@@ -398,30 +398,28 @@ final class MacLocalInference {
             activeGenerations -= 1
             if activeGenerations == 0 { swapWindow.clear() }
         }
-        try checkMemory(config)
-        var request = workerRequest(config, "/v1/chat/completions")
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: LocalInferenceTransport.payload(input, serverModel: config.serverModel, maxTokens: config.maxTokens,
-            temperature: config.temperature ?? 0.6, topP: config.topP ?? 0.95, topK: config.topK ?? 20,
-            backend: config.usesMlxServe ? .mlxServe : .worker), options: .sortedKeys)
+        let temperature = config.temperature ?? 0.6
+        let topP = config.topP ?? 0.95
+        let topK = config.topK ?? 20
+        let backend: LocalInferenceTransport.Backend = config.usesMlxServe ? .mlxServe : .worker
+        let primaryPayload = try LocalInferenceTransport.payload(input, serverModel: config.serverModel,
+            maxTokens: config.maxTokens, temperature: temperature, topP: topP, topK: topK, backend: backend)
         let started = ContinuousClock.now
         do {
-            let (data, response) = try await session.data(for: request)
-            try Task.checkCancellation()
-            try requireCurrent(child)
-            try checkMemory(config)
-            guard fromOwnWorker(response) else {
-                ready = false
-                throw AssistantFailure(message: "Something other than Banana's own worker answered on its inference port.")
-            }
-            guard let http = response as? HTTPURLResponse,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw AssistantFailure(message: "Invalid response from the local inference worker.")
-            }
-            guard http.statusCode == 200 else {
-                let error = json["error"] as? [String: Any]
-                throw AssistantFailure(message: "Local inference (\(http.statusCode)): \(error?["message"] as? String ?? "Request failed")")
+            var (json, requestBytes) = try await sendCompletion(payload: primaryPayload, config: config, child: child)
+            let output: String
+            do {
+                output = try LocalInferenceTransport.content(json)
+            } catch let emptyError as LocalInferenceTransport.EmptyResponseError {
+                guard let recoveryPayload = try LocalInferenceTransport.toolRecoveryPayload(input,
+                    serverModel: config.serverModel, maxTokens: config.maxTokens,
+                    temperature: temperature, topP: topP, topK: topK, backend: backend) else {
+                    throw emptyError
+                }
+                let recovery = try await sendCompletion(payload: recoveryPayload, config: config, child: child)
+                json = recovery.json
+                requestBytes += recovery.requestBytes
+                output = try LocalInferenceTransport.recoveredContent(json, request: input)
             }
             #if DEBUG
             if AppSupport.isPiVerification {
@@ -430,7 +428,7 @@ final class MacLocalInference {
                 let record: [String: Any] = ["request": input, "response": json,
                     "verificationRun": AssistantVerification.runIdentifier,
                     "transportMilliseconds": Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15,
-                    "requestBytes": request.httpBody?.count ?? 0]
+                    "requestBytes": requestBytes]
                 var line = try JSONSerialization.data(withJSONObject: record, options: .sortedKeys)
                 line.append(10)
                 if !FileManager.default.fileExists(atPath: trace.path) { FileManager.default.createFile(atPath: trace.path, contents: nil) }
@@ -438,13 +436,39 @@ final class MacLocalInference {
                 try file.seekToEnd(); try file.write(contentsOf: line); try file.close()
             }
             #endif
-            return try LocalInferenceTransport.content(json)
+            return output
         } catch {
             try Task.checkCancellation()
             try requireCurrent(child)
             if let failure = error as? URLError, failure.code != .cancelled { ready = false }
             throw error
         }
+    }
+
+    private func sendCompletion(payload: [String: Any], config: Configuration, child: Process) async throws -> (json: [String: Any], requestBytes: Int) {
+        try checkMemory(config)
+        var request = workerRequest(config, "/v1/chat/completions")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
+        request.httpBody = body
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        try requireCurrent(child)
+        try checkMemory(config)
+        guard fromOwnWorker(response) else {
+            ready = false
+            throw AssistantFailure(message: "Something other than Banana's own worker answered on its inference port.")
+        }
+        guard let http = response as? HTTPURLResponse,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AssistantFailure(message: "Invalid response from the local inference worker.")
+        }
+        guard http.statusCode == 200 else {
+            let error = json["error"] as? [String: Any]
+            throw AssistantFailure(message: "Local inference (\(http.statusCode)): \(error?["message"] as? String ?? "Request failed")")
+        }
+        return (json, body.count)
     }
 
     private func requireCurrent(_ child: Process) throws {

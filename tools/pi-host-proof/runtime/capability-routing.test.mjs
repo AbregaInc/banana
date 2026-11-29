@@ -31,7 +31,10 @@ test('wrong second-stage tool is rejected',async()=>{
 });
 test('malformed or multiple classifications fail closed',async()=>{
  for(const selection of [{content:[]},{content:[...pick('create_note').content,...pick('open_page').content]},pick('nonexistent')]){
- const out=await routeGeneration(request('do it'),async()=>selection);assert.equal(out.content[0].type,'text');
+ const out=await routeGeneration(request('do it'),async r=>{
+  assert.equal(r.toolChoice,'required');
+  return selection;
+ });assert.equal(out.content[0].type,'text');
  }
 });
 test('general conversation has no app tools',async()=>{
@@ -118,7 +121,8 @@ test('model prose cannot claim a native effect before its tool runs',async()=>{
 test('an omitted clarification field is repaired without exposing app capabilities',async()=>{
  let calls=0;
  const out=await routeGeneration(request('I ate rice; ask how much first',['prepare_meal']),async next=>{
-  if(calls++===0)return pick('clarify',{section:'nutrition'});
+  if(calls++===0){assert.equal(next.toolChoice,'required');return pick('clarify',{section:'nutrition'});}
+  assert.equal(next.toolChoice,'required');
   assert.deepEqual(next.tools.map(t=>t.name),['clarify_input']);
   assert.deepEqual(next.tools[0].parameters.required,['missing']);
   return response('clarify_input',{missing:'amount'});
@@ -379,6 +383,7 @@ test('inbox triage only reads explicitly requested recent inbox evidence', async
   ]})});
   const result = await routeGeneration(r, async input => {
     assert.deepEqual(input.tools.map(t => t.name), ['categorize_inbox']);
+    assert.equal(input.toolChoice, 'required');
     assert.doesNotMatch(input.messages.at(-1).text, /Monthly newsletter|Proof approval/);
     return response('categorize_inbox',{threads:[{index:1,category:'unclear'}]});
   });

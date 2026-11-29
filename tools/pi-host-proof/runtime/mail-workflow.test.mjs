@@ -256,6 +256,7 @@ for (const [label,excerpt,claim,shouldDraft] of [
     appendResult(r,await read(r),evidence([excerpt]));
     const out = await routeGeneration(r,async input => {
       assert.deepEqual(input.tools.map(tool => tool.name),['interpret_email_interval']);
+      assert.equal(input.toolChoice,'required');
       return {content:[{type:'toolCall',id:'review',name:'interpret_email_interval',arguments:claim}]};
     });
     if (shouldDraft) {

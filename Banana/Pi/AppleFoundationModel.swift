@@ -2,8 +2,9 @@
 import Foundation
 import FoundationModels
 
-private struct AppleProviderFailure: Error, CustomStringConvertible {
+private struct AppleProviderFailure: LocalizedError, CustomStringConvertible {
     let description: String
+    var errorDescription: String? { description }
     init(_ message: String) { description = message }
 }
 
