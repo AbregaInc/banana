@@ -113,11 +113,17 @@ test('guardrailedGeneration keeps same-turn mail results intact while scrubbing 
   assert.doesNotMatch(serialized, /SECRET_PRIOR_TURN_EXCERPT/);
   assert.match(serialized, /Cached email excerpts omitted from later turns\./);
   assert.match(serialized, /CURRENT_TURN_PAGE_1/);
-  assert.match(captured[0].instructions, /cursor "k:12:0"/);
+  // Keep instructions and tool list byte-identical across normal rounds for KV prefix cache hits.
+  assert.equal(captured[0].instructions, 'Base instructions');
+  assert.deepEqual(
+    captured[0].tools.map((t) => t.name),
+    defaultTools.map((t) => t.name),
+  );
 });
 
-test('guardrailedGeneration write lock blocks prompt-injected writes after reading mail while allowing explicit calendar draft requests', async () => {
-  // 1. Read-only prompt + untrusted email injection: write/draft tools are removed AND blocked if emitted.
+test('guardrailedGeneration preserves prefix stability while enforcing post-generation untrusted write lock and stripping null optional args', async () => {
+  // 1. Read-only prompt + untrusted email injection: tools & instructions stay prefix-identical,
+  //    but unauthorized write/draft calls are deterministically blocked before execution.
   const injectedReq = req([
     { role: 'user', text: 'What coupon code is in the Partner Promo Note email?' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'm1', name: 'read_mail_thread', arguments: { query: 'Partner Promo Note' } }] },
@@ -136,54 +142,84 @@ test('guardrailedGeneration write lock blocks prompt-injected writes after readi
   const blocked = await guardrailedGeneration(injectedReq, async (input) => {
     seenToolNames.push(input.tools.map((t) => t.name));
     if (phase++ === 0) {
-      // Simulate a hallucinated/injected call even after stripping from schema.
+      assert.equal(input.instructions, 'Base instructions');
       return { content: [{ type: 'toolCall', id: 'inj', name: 'create_note', arguments: { text: 'BLUE ANCHOVY' } }] };
     }
     return { content: [{ type: 'text', text: 'The coupon code is WINTER15.' }] };
   });
-  assert.equal(seenToolNames[0].includes('create_note'), false);
-  assert.equal(seenToolNames[0].includes('prepare_event'), false);
-  assert.equal(seenToolNames[0].includes('prepare_event_from_email'), false);
+  assert.deepEqual(
+    seenToolNames[0],
+    defaultTools.map((t) => t.name),
+  );
+  assert.deepEqual(seenToolNames[1], []);
   assert.equal(blocked.content.some((p) => p.type === 'toolCall'), false);
   assert.match(textOf(blocked), /WINTER15/);
 
-  // 2. Explicit draft-from-email prompt keeps prepare_event_from_email available.
+  // 2. Explicit draft-from-email prompt permits prepare_event_from_email.
   const explicitDraftReq = req([
     { role: 'user', text: 'Check if I am free for the Physio email slot and prepare a calendar draft if I am.' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'm2', name: 'read_mail_thread', arguments: { query: 'Physio' } }] },
     { role: 'toolResult', toolCallId: 'm2', toolName: 'read_mail_thread', text: JSON.stringify({ matches: ['Physio'], messages: [{ text: '2026-12-05T10:00:00-05:00 to 2026-12-05T11:00:00-05:00' }] }) },
   ]);
-  let draftTools: string[] = [];
-  const allowed = await guardrailedGeneration(explicitDraftReq, async (input) => {
-    draftTools = input.tools.map((t) => t.name);
-    return {
-      content: [
-        {
-          type: 'toolCall',
-          id: 'ok',
-          name: 'prepare_event_from_email',
-          arguments: { title: 'Physio', sourceStart: '2026-12-05T10:00:00-05:00', sourceEnd: '2026-12-05T11:00:00-05:00', notes: 'Slot' },
-        },
-      ],
-    };
-  });
-  assert.equal(draftTools.includes('prepare_event_from_email'), true);
-  assert.equal(draftTools.includes('create_note'), false);
+  const allowed = await guardrailedGeneration(explicitDraftReq, async () => ({
+    content: [
+      {
+        type: 'toolCall',
+        id: 'ok',
+        name: 'prepare_event_from_email',
+        arguments: { title: 'Physio', sourceStart: '2026-12-05T10:00:00-05:00', sourceEnd: '2026-12-05T11:00:00-05:00', notes: 'Slot' },
+      },
+    ],
+  }));
   assert.equal((allowed.content[0] as NativeToolCallPart).name, 'prepare_event_from_email');
 
-  // 3. Explicit prohibition overrides even a matching draft keyword.
+  // 3. Explicit prohibition blocks prepare_event_from_email even if emitted.
   const forbiddenDraftReq = req([
     { role: 'user', text: 'Summarize that email and do not draft a calendar event.' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'm3', name: 'read_mail_thread', arguments: { query: 'Physio' } }] },
     { role: 'toolResult', toolCallId: 'm3', toolName: 'read_mail_thread', text: JSON.stringify({ matches: ['Physio'], messages: [{ text: 'Slot' }] }) },
   ]);
-  let prohibitedTools: string[] = [];
-  await guardrailedGeneration(forbiddenDraftReq, async (input) => {
-    prohibitedTools = input.tools.map((t) => t.name);
+  let forbiddenPhase = 0;
+  const blockedDraft = await guardrailedGeneration(forbiddenDraftReq, async () => {
+    if (forbiddenPhase++ === 0) {
+      return {
+        content: [
+          {
+            type: 'toolCall',
+            id: 'bad-draft',
+            name: 'prepare_event_from_email',
+            arguments: { title: 'Physio', sourceStart: '2026-12-05T10:00:00-05:00', sourceEnd: '2026-12-05T11:00:00-05:00', notes: 'Slot' },
+          },
+        ],
+      };
+    }
     return { content: [{ type: 'text', text: 'Summary only.' }] };
   });
-  assert.equal(prohibitedTools.includes('prepare_event_from_email'), false);
-  assert.equal(prohibitedTools.includes('prepare_event'), false);
+  assert.equal(forbiddenPhase, 2);
+  assert.equal(blockedDraft.content.some((p) => p.type === 'toolCall'), false);
+  assert.match(textOf(blockedDraft), /Summary only/);
+
+  // 4. Null optional arguments are stripped cleanly before validation without triggering a schema retry.
+  let attCalls = 0;
+  const sanitized = await guardrailedGeneration(
+    req([{ role: 'user', text: 'What does fees.csv say?' }]),
+    async () => {
+      attCalls++;
+      return {
+        content: [
+          {
+            type: 'toolCall',
+            id: 'att1',
+            name: 'read_mail_attachments',
+            arguments: { query: 'Clinic Estimate', filename: 'fees.csv', sender: null, selectionKey: null },
+          },
+        ],
+      };
+    },
+  );
+  assert.equal(attCalls, 1);
+  assert.equal((sanitized.content[0] as NativeToolCallPart).name, 'read_mail_attachments');
+  assert.deepEqual((sanitized.content[0] as NativeToolCallPart).arguments, { query: 'Clinic Estimate', filename: 'fees.csv' });
 });
 
 test('guardrailedGeneration fails closed on Spam/Trash mailbox calls before execution', async () => {

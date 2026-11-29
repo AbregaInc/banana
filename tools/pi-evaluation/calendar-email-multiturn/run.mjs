@@ -653,16 +653,19 @@ const { temp, bin: driverBin } = compileDriver();
 const runtime = await loadAgentRuntime();
 const mailBridge = createMailBridge();
 
-const mlxArgs = ['--model', modelPath, '--host', '127.0.0.1', '--port', String(port), '--no-vision', '--ctx-size', '32768', '--max-tokens', '3072', '--prefix-cache-mem', '1GB', '--no-pld'];
+let prefixCacheMem = '1GB';
+let modelType = '';
 try {
   const modelCfg = JSON.parse(readFileSync(join(modelPath, 'config.json'), 'utf8'));
-  const modelType = String(modelCfg.model_type ?? '').toLowerCase();
-  if (modelType.startsWith('qwen3_5')) {
-    mlxArgs.push('--prefill-chunk', '512', '--ssm-checkpoint-stride', '512');
-  } else if (modelType.startsWith('lfm2')) {
-    mlxArgs.push('--prefill-chunk', '256', '--ssm-checkpoint-stride', '256');
-  }
+  modelType = String(modelCfg.model_type ?? '').toLowerCase();
+  if (modelType.startsWith('gemma4')) prefixCacheMem = '2GB';
 } catch {}
+const mlxArgs = ['--model', modelPath, '--host', '127.0.0.1', '--port', String(port), '--no-vision', '--ctx-size', '32768', '--max-tokens', '3072', '--prefix-cache-mem', prefixCacheMem, '--no-pld'];
+if (modelType.startsWith('qwen3_5')) {
+  mlxArgs.push('--prefill-chunk', '512', '--ssm-checkpoint-stride', '512');
+} else if (modelType.startsWith('lfm2')) {
+  mlxArgs.push('--prefill-chunk', '256', '--ssm-checkpoint-stride', '256');
+}
 const child = spawn(MLX_SERVE, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
 let stderr = '';
 child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });

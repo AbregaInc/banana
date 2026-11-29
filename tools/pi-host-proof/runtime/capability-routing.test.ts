@@ -1299,4 +1299,36 @@ test('routeGeneration preserves same-turn mail pagination and handles search_mai
       : response('read_mail_thread', { query: 'Partner Promo Note' }),
   );
   assert.equal(callPart(promoCall).name, 'read_mail_thread');
+
+  // 5. Plural "emails" in comparison requests goes through select_capability and passes maxThreads cleanly.
+  let pluralCalls = 0;
+  const pluralReq = request('Compare the two Roof Quote emails I received.', ['read_mail_thread', 'list_notes']);
+  const pluralCall = await routeGeneration(pluralReq, async () =>
+    pluralCalls++ === 0
+      ? pick('read_mail_thread', { section: 'mail' })
+      : response('read_mail_thread', { query: 'Roof Quote', maxThreads: 2 }),
+  );
+  assert.equal(pluralCalls, 2);
+  assert.equal(callPart(pluralCall).name, 'read_mail_thread');
+  assert.deepEqual(callPart(pluralCall).arguments, { query: 'Roof Quote', maxThreads: 2 });
+
+  // 6. Plain-text response on a follow-up over prior non-error read tool results synthesizes instead of failing closed.
+  const followUpReq = request('When is my PT?', ['list_calendar_events', 'day_plan']);
+  followUpReq.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'fcal1', name: 'list_calendar_events', arguments: { startDate: '2026-12-03' } }] },
+    { role: 'toolResult', toolCallId: 'fcal1', toolName: 'list_calendar_events', text: JSON.stringify({ items: [{ title: 'PT with Kyle', location: 'Harbor Rehab' }] }) },
+    { role: 'assistant', content: [{ type: 'text', text: 'Your PT is at 3:45 PM.' }] },
+    { role: 'user', text: 'Where is that appointment located?' },
+  );
+  let followPhase = 0;
+  const followOut = await routeGeneration(followUpReq, async (input) => {
+    if (followPhase++ === 0) {
+      assert.match(input.instructions, /Always call select_capability/);
+      return { content: [{ type: 'text', text: 'Harbor Rehab' }] };
+    }
+    assert.deepEqual(input.tools, []);
+    return { content: [{ type: 'text', text: 'It is at Harbor Rehab.' }] };
+  });
+  assert.equal(followPhase, 2);
+  assert.match(textPart(followOut).text, /Harbor Rehab/);
 });

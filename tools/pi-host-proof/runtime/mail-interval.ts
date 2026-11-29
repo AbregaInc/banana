@@ -84,7 +84,7 @@ const intervalReviewTool = {
 
 // Check the entire clause containing the range, even if the model quotes only
 // its affirmative half. A hypothesis or a conditional commitment needs review.
-function affirmativelyScheduled(message: string, raw: string, event: string, subject: string): boolean {
+function affirmativelyScheduled(message: string, raw: string, event: string, subject: string, sender = ''): boolean {
   const clauses = message.split(/[.!?\n]+/);
   const clause = clauses.find((part) => part.includes(raw))?.toLowerCase() ?? '';
   const sanitized = clause.replace(/\b(?:please\s+)?(?:reply|let (?:me|us) know)\s+if\s+you\s+can\s+(?:make|do)\b/g, 'can you make');
@@ -107,9 +107,12 @@ function affirmativelyScheduled(message: string, raw: string, event: string, sub
   }
   const hasExplicitClauseMatch = named.some(refersTo);
   const subjectMatchCount = named.filter((word) => target.has(word)).length;
+  const senderTarget = new Set(significant(sender.replace(/<[^>]*>/g, ' ')));
+  const notGenericHours = !/\b(?:desk|office|support|store|hours)\b/i.test(sanitized);
   return (
     (hasExplicitClauseMatch && named.some((word) => target.has(word) || refersTo(word))) ||
-    (!/\b(?:desk|office|support|store|hours)\b/i.test(sanitized) && subjectMatchCount >= Math.min(2, target.size))
+    (notGenericHours && subjectMatchCount >= Math.min(2, target.size)) ||
+    (notGenericHours && senderTarget.size > 0 && named.some((word) => senderTarget.has(word)))
   );
 }
 
@@ -149,7 +152,7 @@ export async function currentInterval(
         request: request.messages.filter((m) => m.role === 'user').slice(-2).map((m) => (m as { text: string }).text),
         thread: evidence.matches[0],
         range: raw,
-        excerpts: evidence.messages.map((m) => ({ sent: m.sent, text: m.text })),
+        excerpts: evidence.messages.map((m) => ({ sender: m.sender, sent: m.sent, text: m.text })),
       }),
     }],
   }, signal);
@@ -162,7 +165,7 @@ export async function currentInterval(
   if (status === 'different_event') return { answer: 'The times in the email refer to another event. I couldn’t verify the requested event’s start and end time.' };
   if (status !== 'current' || !message.text.includes(sourceQuote) || !sourceQuote.includes(raw) ||
       !sourceQuote.replace(raw, '').match(/[\p{L}]{2,}/u) || typeof event !== 'string' || !event.trim() ||
-      !(sourceQuote.toLowerCase().includes(event.toLowerCase()) || evidence.matches[0].toLowerCase().includes(event.toLowerCase())) ||
-      !affirmativelyScheduled(message.text, raw, event, evidence.matches[0])) return {};
+      !(sourceQuote.toLowerCase().includes(event.toLowerCase()) || evidence.matches[0].toLowerCase().includes(event.toLowerCase()) || message.sender.toLowerCase().includes(event.toLowerCase())) ||
+      !affirmativelyScheduled(message.text, raw, event, evidence.matches[0], message.sender)) return {};
   return { interval };
 }

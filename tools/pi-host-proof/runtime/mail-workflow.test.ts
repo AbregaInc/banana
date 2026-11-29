@@ -275,23 +275,34 @@ test('a missing email subject is requested once and the reply continues the same
   assert.equal(callPart(await routeGeneration(r, model())).name, 'prepare_event_from_email');
 });
 
-for (const [label, excerpt, subject, claim] of [
+for (const [label, excerpt, subject, sender, claim] of [
   [
     'polite reply offer phrasing ("reply if you can make <range>")',
     'Hi Noor, please reply if you can make ' + range + ' for your filling.',
     'Dentist Follow-up Slot',
+    'Midtown Dental <desk@dental.example>',
     { event: 'filling', status: 'current', sourceQuote: 'please reply if you can make ' + range + ' for your filling.' },
+  ],
+  [
+    'polite reply offer with sender name in event field',
+    'Hi Noor, please reply if you can make ' + range + ' for your filling.',
+    'Dentist Follow-up Slot',
+    'Midtown Dental <desk@dental.example>',
+    { event: 'Midtown Dental', status: 'current', sourceQuote: 'please reply if you can make ' + range + ' for your filling.' },
   ],
   [
     'concrete provider opening ("has an opening from <range>")',
     'Dr. Lee has an opening from ' + range + ' for your mobility check.',
     'Physio Assessment Slot',
+    'Dr. Lee Office <frontdesk@lee.example>',
     { event: 'mobility check', status: 'current', sourceQuote: 'Dr. Lee has an opening from ' + range + ' for your mobility check.' },
   ],
-] as Array<[string, string, string, Record<string, unknown>]>) {
+] as Array<[string, string, string, string, Record<string, unknown>]>) {
   test('email interpretation accepts ' + label, async () => {
     const r = request(eventRequest);
-    appendResult(r, await read(r), evidence([excerpt], [subject]));
+    const ev = evidence([excerpt], [subject]);
+    ev.messages[0].sender = sender;
+    appendResult(r, await read(r), ev);
     const out = await routeGeneration(r, async (input) => {
       assert.deepEqual(input.tools.map((t) => t.name), ['interpret_email_interval']);
       return { content: [{ type: 'toolCall', id: 'review-offer', name: 'interpret_email_interval', arguments: claim }] };

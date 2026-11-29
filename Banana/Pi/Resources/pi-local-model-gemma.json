@@ -51,6 +51,7 @@
     "contextWindow": 32768,
     "maxTokens": 3072,
     "thinkingLevel": "off",
+    "promptCacheGiB": 2,
     "directToolUse": true
   }
 }

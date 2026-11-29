@@ -155,17 +155,16 @@ export function workspaceExtension(
       ),
       tool(
         'prepare_event',
-        'Open a draft of ONE new one-off calendar event for the person to review; it never saves. Call it when the person gives an activity and a clock time (or says all day). When drafting an event from an email time range returned by read_mail_thread (or checked with check_calendar_interval), use prepare_event_from_email instead so exact UTC offsets are preserved. If no clock time was given, or a bare hour like 7 or 12 without AM/PM, call no tool and ask what time. Not for changing, cancelling or repeating events, inviting people or setting alerts.',
+        'Open ONE new one-off calendar event draft (never saves). When drafting from an email range returned by read_mail_thread or check_calendar_interval, use prepare_event_from_email instead to keep UTC offsets. If time or AM/PM is missing, ask instead. Never for editing, cancelling, recurring events, alerts, or invites.',
         {
-          title: Type.String({ description: 'The activity as the person said it, or the quoted title exactly; no command words.' }),
+          title: Type.String({ description: 'Activity or quoted title verbatim.' }),
           day: Type.Optional(
             Type.String({
-              description:
-                'The day word the person said, copied exactly: today, tomorrow, a weekday, or YYYY-MM-DD. Always include it when the person named a day: "X tomorrow at 10:30" is day: "tomorrow", time: "10:30"; "an all-day X tomorrow" is day: "tomorrow", isAllDay: true. Omit only for a time with no day (native code then picks the next occurrence).',
+              description: 'Day word copied verbatim: today, tomorrow, weekday, or YYYY-MM-DD; omit only when no day given.',
             }),
           ),
-          time: Type.Optional(Type.String({ description: 'Start as 24-hour HH:mm; omit only for all-day.' })),
-          durationMinutes: Type.Optional(Type.Integer({ description: 'Only a length the person gave. Default 60.' })),
+          time: Type.Optional(Type.String({ description: 'Start in 24h HH:mm; omit only for all-day.' })),
+          durationMinutes: Type.Optional(Type.Integer({ description: 'Requested duration in minutes (default 60).' })),
           isAllDay: Type.Optional(Type.Boolean()),
           location: Type.Optional(Type.String()),
           notes: Type.Optional(Type.String()),
@@ -176,7 +175,7 @@ export function workspaceExtension(
         ? [
             tool(
               'prepare_event_from_email',
-              'Required whenever drafting a calendar event from an email time range (including after check_calendar_interval confirms availability). sourceStart and sourceEnd: copied exactly from read_mail_thread or check_calendar_interval with UTC offsets; notes: what the email says about it. Never saves.',
+              'Draft ONE new calendar event from an email time range (including after check_calendar_interval). Copy sourceStart and sourceEnd verbatim with UTC offsets. Never saves.',
               { title: Type.String(), sourceStart: Type.String(), sourceEnd: Type.String(), notes: Type.String() },
               'event',
             ),

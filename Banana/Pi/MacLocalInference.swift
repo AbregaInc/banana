@@ -80,6 +80,12 @@ final class MacLocalInference {
 
     /// Build launch arguments for mlx-serve with shared prefix cache, no-PLD, and general hybrid SSM strides.
     static func mlxServeArguments(for config: Configuration, tokenEnv: String = "BANANA_WORKER_TOKEN") -> [String] {
+        let prefixCacheMem: String = {
+            if let gib = config.promptCacheGiB, gib.isFinite, gib >= 1, gib <= 2 {
+                return "\(Int(gib.rounded()))GB"
+            }
+            return "1GB"
+        }()
         var args = [
             "--model", config.modelDirectory,
             "--host", "127.0.0.1",
@@ -87,7 +93,7 @@ final class MacLocalInference {
             "--no-vision",
             "--ctx-size", String(config.contextWindow),
             "--max-tokens", String(config.maxTokens),
-            "--prefix-cache-mem", "1GB",
+            "--prefix-cache-mem", prefixCacheMem,
             "--no-pld",
         ]
         let configURL = URL(fileURLWithPath: config.modelDirectory).appendingPathComponent("config.json")

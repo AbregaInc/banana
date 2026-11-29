@@ -48,6 +48,7 @@ final class PinnedModelFilesTests: XCTestCase {
         let nemotron = try decode("pi-local-model-nemotron.json")
         let qwen = try decode("pi-local-model.json")
         XCTAssertEqual(gemma.profile.directToolUse, true)
+        XCTAssertEqual(gemma.profile.promptCacheGiB, 2)
         XCTAssertNil(nemotron.profile.directToolUse)
         XCTAssertNil(qwen.profile.directToolUse)
     }
