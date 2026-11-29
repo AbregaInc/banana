@@ -168,6 +168,145 @@ enum AssistantCapabilities {
         }
     }
 
+    static func listCalendarEvents(_ args: [String: Any], now: Date = Date()) async throws -> String {
+        let calendar = Calendar.app
+        let store = OccurrenceStore.shared
+        let google = GoogleCalendarService.shared
+        let settings = SmartScheduleStore.shared.settings
+        let request = try AssistantCalendarQuery.Request.parse(
+            args,
+            now: now,
+            horizonDays: store.horizonDays,
+            calendar: calendar
+        )
+
+        var calendarTitles: [String: String] = [:]
+        for item in SmartScheduleStore.shared.availableCalendars {
+            calendarTitles[item.id] = item.title
+        }
+        for item in google.calendars {
+            let infoID = GoogleCalendarService.calendarInfoID(item.id)
+            if calendarTitles[infoID] == nil {
+                calendarTitles[infoID] = item.displayTitle
+            }
+        }
+
+        func mapOccurrences(_ items: [Occurrence]) -> [AssistantCalendarQuery.EventRecord] {
+            items.compactMap { occurrence in
+                guard occurrence.behavior == .event || occurrence.behavior == .allDay,
+                      occurrence.meeting?.isAvailabilityOnly != true else {
+                    return nil
+                }
+                let isAllDay = occurrence.behavior == .allDay || occurrence.meeting?.isAllDay == true
+                return AssistantCalendarQuery.EventRecord(
+                    id: occurrence.meeting?.eventID ?? occurrence.id,
+                    title: occurrence.title,
+                    start: occurrence.start,
+                    end: occurrence.end ?? occurrence.resolvedEnd,
+                    isAllDay: isAllDay,
+                    calendarTitle: occurrence.meeting?.calendarID.flatMap { calendarTitles[$0] },
+                    location: occurrence.meeting?.address,
+                    details: occurrence.meeting?.searchDetails,
+                    skipped: occurrence.skipped,
+                    syncState: occurrence.syncState?.rawValue
+                )
+            }
+        }
+
+        func mapMeeting(_ meeting: MeetingInfo, isAllDay: Bool) -> AssistantCalendarQuery.EventRecord? {
+            guard !meeting.isAvailabilityOnly else { return nil }
+            return AssistantCalendarQuery.EventRecord(
+                id: meeting.eventID,
+                title: meeting.title,
+                start: meeting.start,
+                end: meeting.end,
+                isAllDay: isAllDay || meeting.isAllDay,
+                calendarTitle: meeting.calendarID.flatMap { calendarTitles[$0] },
+                location: meeting.address,
+                details: meeting.searchDetails
+            )
+        }
+
+        let today = calendar.startOfDay(for: now)
+        guard let horizonEnd = calendar.date(byAdding: .day, value: store.horizonDays, to: today) else {
+            throw AssistantFailure(message: "The calendar date couldn’t be resolved.")
+        }
+        let inLocalHorizon = request.window.start >= today && request.window.endExclusive <= horizonEnd
+
+        let records: [AssistantCalendarQuery.EventRecord]
+        let source: AssistantCalendarQuery.Source
+        let isComplete: Bool
+        let coverageNote: String?
+
+        if AppSupport.isPiSampleWorkspace {
+            records = mapOccurrences(store.planningWindow(from: request.window.start, to: request.window.endExclusive))
+            source = .localHorizon
+            isComplete = true
+            coverageNote = nil
+        } else {
+            if inLocalHorizon {
+                await store.recomputeIfStale(reason: "assistant calendar query")
+                try Task.checkCancellation()
+            }
+
+            if inLocalHorizon && store.lastComputed != nil {
+                records = mapOccurrences(store.planningWindow(from: request.window.start, to: request.window.endExclusive))
+                source = .localHorizon
+                if google.isConnected && (google.hasDegradedSources || google.lastError != nil) {
+                    isComplete = false
+                    coverageNote = "Some Google calendars couldn’t be refreshed; results may be incomplete."
+                } else if !google.isConnected {
+                    isComplete = true
+                    coverageNote = "Google Calendar is not connected; only on-device events are shown."
+                } else {
+                    isComplete = true
+                    coverageNote = nil
+                }
+            } else if google.isConnected {
+                let fetch = await google.windowFetch(
+                    from: request.window.start,
+                    to: request.window.endExclusive,
+                    excluding: settings.excludedCalendarIDs,
+                    allDay: settings.allDayChoice
+                )
+                try Task.checkCancellation()
+                let remoteRecords = fetch.window.meetings.compactMap { mapMeeting($0, isAllDay: false) }
+                    + fetch.window.allDayEvents.compactMap { mapMeeting($0, isAllDay: true) }
+                let pending = store.pendingWrites.optimisticOccurrences.filter { occurrence in
+                    occurrence.start < request.window.endExclusive && occurrence.resolvedEnd > request.window.start
+                }
+                let pendingRecords = mapOccurrences(pending)
+                records = remoteRecords + pendingRecords
+                source = pendingRecords.isEmpty ? .googleLive : .localAndGoogle
+                let includedCount = google.calendars.filter { calendarItem in
+                    !calendarItem.isDeleted && !calendarItem.isHidden
+                        && !settings.excludedCalendarIDs.contains(GoogleCalendarService.calendarInfoID(calendarItem.id))
+                }.count
+                let complete = fetch.isComplete && (includedCount == 0 || !fetch.covered.isEmpty)
+                isComplete = complete
+                coverageNote = complete
+                    ? nil
+                    : "Some included Google calendars couldn’t be fetched for this range; results may be incomplete."
+            } else if inLocalHorizon {
+                throw AssistantFailure(message: "The calendar has not loaded yet. Open Plan and try again.")
+            } else {
+                records = mapOccurrences(store.planningWindow(from: request.window.start, to: request.window.endExclusive))
+                source = .localHorizon
+                isComplete = false
+                coverageNote = "Google Calendar is not connected; events outside the local horizon couldn’t be checked."
+            }
+        }
+
+        return try AssistantCalendarQuery.buildJSON(
+            events: records,
+            request: request,
+            source: source,
+            isComplete: isComplete,
+            coverageNote: coverageNote,
+            calendar: calendar
+        )
+    }
+
     static func execute(_ request: String) async throws -> String {
         guard let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
               let name = value["name"] as? String, let arguments = value["arguments"] as? [String: Any] else {
@@ -178,11 +317,35 @@ enum AssistantCapabilities {
         case "list_notes":
             let limit = arguments["limit"] as? Int ?? 5
             guard (1...10).contains(limit) else { throw AssistantFailure(message: "Request between one and ten notes.") }
-            let notes = await VoiceNoteStore.shared.searchResults("", limit: limit + 1)
-            result = ["notes": notes.prefix(limit).map { note in
-                ["id": note.id.uuidString, "text": String((note.transcript ?? "").prefix(160)),
-                 "createdAt": note.createdAt.ISO8601Format()]
-            }, "hasMore": notes.count > limit] as [String: Any]
+            let offset = try AssistantCalendarQuery.parseCursor(arguments["cursor"])
+            let rows: [VoiceNote]
+            let totalCount: Int
+            if let page = try? await VoiceNoteStore.shared.page(search: "", archived: false, offset: offset, limit: limit) {
+                rows = page.rows
+                totalCount = page.total
+            } else {
+                let fetched = await VoiceNoteStore.shared.searchResults("", limit: offset + limit + 1)
+                let slice = offset < fetched.count ? Array(fetched.dropFirst(offset).prefix(limit)) : []
+                rows = slice
+                totalCount = offset + slice.count + (fetched.count > offset + limit ? 1 : 0)
+            }
+            let paging = AssistantCalendarQuery.notesPagination(
+                totalCount: totalCount,
+                offset: offset,
+                returnedCount: rows.count
+            )
+            var payload: [String: Any] = [
+                "notes": rows.map { note in
+                    ["id": note.id.uuidString, "text": String((note.transcript ?? "").prefix(160)),
+                     "createdAt": note.createdAt.ISO8601Format()]
+                },
+                "totalCount": totalCount,
+                "returnedCount": rows.count,
+                "hasMore": paging.hasMore,
+            ]
+            if let nextCursor = paging.nextCursor { payload["nextCursor"] = nextCursor }
+            if let pagination = paging.pagination { payload["pagination"] = pagination }
+            result = payload
         case "read_note":
             guard let raw = arguments["id"] as? String, let id = UUID(uuidString: raw),
                   let note = VoiceNoteStore.shared.note(id) else {

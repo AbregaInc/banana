@@ -46,14 +46,14 @@ final class VoiceNoteStore: ObservableObject {
         return value
     }
     func allNoteIDs() -> [UUID] { previewNotes?.map(\.id) ?? ((try? repository?.ids()) ?? []) }
-    func page(search: String, archived: Bool, offset: Int = 0, filter: LiveFilter? = nil) async throws -> NoteRepository.Page {
+    func page(search: String, archived: Bool, offset: Int = 0, limit: Int = 100, filter: LiveFilter? = nil) async throws -> NoteRepository.Page {
         if let previewNotes {
             let matches = queryCache.matching(previewNotes, search: search, archived: archived, filter: filter)
-            return NoteRepository.Page(rows: Array(matches.dropFirst(offset).prefix(100)), total: matches.count)
+            return NoteRepository.Page(rows: Array(matches.dropFirst(offset).prefix(limit)), total: matches.count)
         }
         guard let repository else { throw NoteRepository.MigrationError.unreadableRecords }
         return try await Task.detached(priority: .userInitiated) {
-            try repository.page(search: search, archived: archived, offset: offset, filter: filter)
+            try repository.page(search: search, archived: archived, offset: offset, limit: limit, filter: filter)
         }.value
     }
     @Published private(set) var capturing: VoiceNote.Kind?
