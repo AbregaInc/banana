@@ -296,4 +296,60 @@ final class LocalInferenceTransportTests: XCTestCase {
         XCTAssertEqual(AssistantFailure.message(for: LocalInferenceTransport.EmptyResponseError.empty), "The local model returned an empty response.")
         XCTAssertEqual(String(describing: failure), "The local model returned an empty response.")
     }
+
+    func testStreamingPayloadIncludesStreamOptionsOnlyWhenStreaming() throws {
+        let off = try LocalInferenceTransport.payload(input(), serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe)
+        XCTAssertEqual(off["stream"] as? Bool, false)
+        XCTAssertNil(off["stream_options"])
+
+        let on = try LocalInferenceTransport.payload(input(), serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe, stream: true)
+        XCTAssertEqual(on["stream"] as? Bool, true)
+        XCTAssertEqual((on["stream_options"] as? [String: Any])?["include_usage"] as? Bool, true)
+    }
+
+    func testStreamAccumulatorAssemblesTextReasoningUsageAndTimings() throws {
+        var acc = LocalInferenceTransport.StreamAccumulator()
+        XCTAssertNil(try acc.ingest(sseLine: ""))
+        XCTAssertNil(try acc.ingest(sseLine: ": keepalive"))
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}"#))
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"reasoning_content":"Plan"},"finish_reason":null}]}"#))
+        XCTAssertEqual(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}"#), "Hello")
+        XCTAssertEqual(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"content":" world"},"finish_reason":null}]}"#), " world")
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#))
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":96}},"timings":{"predicted_per_second":84.5,"prompt_ms":112.4,"cached_n":96}}"#))
+        XCTAssertNil(try acc.ingest(sseLine: "data: [DONE]"))
+        XCTAssertTrue(acc.sawDone)
+        XCTAssertFalse(acc.hasToolCalls)
+        XCTAssertEqual(acc.text, "Hello world")
+        XCTAssertEqual(acc.completionTokens, 2)
+        XCTAssertEqual(acc.cachedTokens, 96)
+        XCTAssertEqual(acc.predictedTokensPerSecond, 84.5)
+
+        let raw = try LocalInferenceTransport.content(acc.buildResponse())
+        let blocks = (try JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        XCTAssertEqual(blocks.map { $0["type"] as! String }, ["thinking", "text"])
+        XCTAssertEqual(blocks[0]["thinking"] as? String, "Plan")
+        XCTAssertEqual(blocks[1]["text"] as? String, "Hello world")
+    }
+
+    func testStreamAccumulatorAssemblesChunkedToolCallsAndSuppressesTextPreview() throws {
+        var acc = LocalInferenceTransport.StreamAccumulator()
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_","arguments":"{\"id\":"}}]},"finish_reason":null}]}"#))
+        XCTAssertTrue(acc.hasToolCalls)
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"note","arguments":"\"abc\"}"}}],"content":"Trailing"},"finish_reason":null}]}"#))
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#))
+
+        let raw = try LocalInferenceTransport.content(acc.buildResponse())
+        let blocks = (try JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        let call = try XCTUnwrap(blocks.first { ($0["type"] as? String) == "toolCall" })
+        XCTAssertEqual(call["id"] as? String, "call_1")
+        XCTAssertEqual(call["name"] as? String, "read_note")
+        XCTAssertEqual((call["arguments"] as? [String: Any])?["id"] as? String, "abc")
+    }
+
+    func testStreamAccumulatorRejectsMalformedOrErrorPayloads() {
+        var acc = LocalInferenceTransport.StreamAccumulator()
+        XCTAssertThrowsError(try acc.ingest(sseLine: "data: {not json"))
+        XCTAssertThrowsError(try acc.ingest(sseLine: #"data: {"error":{"message":"Engine overloaded"}}"#))
+    }
 }

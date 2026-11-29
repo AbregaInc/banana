@@ -16,6 +16,15 @@ final class LocalModel: ObservableObject {
 
     static let didBecomeReady = Notification.Name("BananaLocalModelDidBecomeReady")
     static let didRemoveModel = Notification.Name("BananaLocalModelDidRemoveModel")
+    static let didChangeSelection = Notification.Name("BananaLocalModelDidChangeSelection")
+
+    struct ModelOption: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let tier: MacInferenceTier?
+        let totalBytes: Int64?
+        let isDownloaded: Bool
+    }
 
     enum State: Equatable {
         case missing
@@ -32,11 +41,12 @@ final class LocalModel: ObservableObject {
     @Published private(set) var state: State = .missing
     @Published private(set) var completedBytes: Int64 = 0
     @Published private(set) var isDeferred: Bool = false
-
-    let tier: MacInferenceTier
-    let manifest: Manifest?
+    @Published private(set) var preferredChoiceID: String = LocalModelSelectionPolicy.automaticChoiceID
+    @Published private(set) var tier: MacInferenceTier
+    @Published private(set) var manifest: Manifest?
 
     private static let deferredRevisionKey = "localModel.deferredRevision"
+    private static let preferredTierKey = "localModel.preferredTier"
 
     private let defaults: UserDefaults
     private let baseDirectory: URL
@@ -49,12 +59,16 @@ final class LocalModel: ObservableObject {
     private var downloadGeneration: UInt64 = 0
 
     private convenience init() {
-        let tier = Self.currentTier
-        let manifest = Bundle.main.url(forResource: tier.manifestResource, withExtension: "json")
-            .flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
+        let storedChoice = UserDefaults.standard.string(forKey: Self.preferredTierKey) ?? LocalModelSelectionPolicy.automaticChoiceID
+        let hardwareTier = Self.currentTier
+        let selectedTier = LocalModelSelectionPolicy.resolve(
+            choiceID: storedChoice,
+            physicalBytes: ProcessInfo.processInfo.physicalMemory,
+            supportsLargeEngine: MacLocalInference.supportsMlxServe
+        )
+        let manifest = selectedTier.flatMap { Self.loadManifest(for: $0) }
         self.init(
-            tier: tier,
+            tier: selectedTier ?? hardwareTier,
             manifest: manifest,
             defaults: .standard,
             baseDirectory: Self.defaultBaseDirectory,
@@ -62,6 +76,12 @@ final class LocalModel: ObservableObject {
             availableCapacity: Self.defaultAvailableCapacity,
             onRemoveBeforeDelete: { MacLocalInference.shared.clearConfiguration() }
         )
+    }
+
+    private static func loadManifest(for tier: MacInferenceTier) -> Manifest? {
+        Bundle.main.url(forResource: tier.manifestResource, withExtension: "json")
+            .flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
     }
 
     init(
@@ -80,6 +100,9 @@ final class LocalModel: ObservableObject {
         self.downloadFile = downloadFile
         self.availableCapacity = availableCapacity
         self.onRemoveBeforeDelete = onRemoveBeforeDelete
+        let storedChoice = defaults.string(forKey: Self.preferredTierKey) ?? LocalModelSelectionPolicy.automaticChoiceID
+        let normalizedChoice = storedChoice.isEmpty ? LocalModelSelectionPolicy.automaticChoiceID : storedChoice
+        self.preferredChoiceID = normalizedChoice
         if let manifest {
             self.isDeferred = LocalModelDownloadPolicy.isDeferred(
                 revision: manifest.revision,
@@ -151,9 +174,73 @@ final class LocalModel: ObservableObject {
         )
     }
 
+    var availableOptions: [ModelOption] {
+        let hardware = Self.currentTier
+        let eligible = MacInferenceTier.eligibleTiers(
+            physicalBytes: ProcessInfo.processInfo.physicalMemory,
+            supportsLargeEngine: MacLocalInference.supportsMlxServe
+        )
+        var options: [ModelOption] = [
+            ModelOption(
+                id: LocalModelSelectionPolicy.automaticChoiceID,
+                title: "Automatic (\(hardware.title))",
+                tier: hardware,
+                totalBytes: nil,
+                isDownloaded: false
+            ),
+        ]
+        for candidate in eligible {
+            let loaded = Self.loadManifest(for: candidate)
+            let downloaded = loaded.map { PinnedModelFiles.isChecked($0, in: PinnedModelFiles.folder(for: $0, base: baseDirectory)) } ?? false
+            options.append(ModelOption(
+                id: candidate.rawValue,
+                title: candidate.title,
+                tier: candidate,
+                totalBytes: loaded?.totalBytes,
+                isDownloaded: downloaded
+            ))
+        }
+        options.append(ModelOption(
+            id: LocalModelSelectionPolicy.appleChoiceID,
+            title: "Apple Intelligence",
+            tier: nil,
+            totalBytes: nil,
+            isDownloaded: true
+        ))
+        return options
+    }
+
+    func selectChoice(_ choiceID: String) {
+        let normalized = choiceID.isEmpty ? LocalModelSelectionPolicy.automaticChoiceID : choiceID
+        guard normalized != preferredChoiceID else { return }
+        cancelDownload()
+        onRemoveBeforeDelete()
+        defaults.set(normalized, forKey: Self.preferredTierKey)
+        preferredChoiceID = normalized
+        let resolvedTier = LocalModelSelectionPolicy.resolve(
+            choiceID: normalized,
+            physicalBytes: ProcessInfo.processInfo.physicalMemory,
+            supportsLargeEngine: MacLocalInference.supportsMlxServe
+        )
+        tier = resolvedTier ?? Self.currentTier
+        manifest = resolvedTier.flatMap { Self.loadManifest(for: $0) }
+        isDeferred = manifest.map {
+            LocalModelDownloadPolicy.isDeferred(revision: $0.revision, storedDeferredRevision: defaults.string(forKey: Self.deferredRevisionKey))
+        } ?? false
+        completedBytes = 0
+        state = .missing
+        refreshStatus()
+        NotificationCenter.default.post(name: Self.didChangeSelection, object: self)
+    }
+
     /// Checks whether the pinned files are already present and stamped on disk without starting any download.
     func refreshStatus() {
-        guard let manifest, !isActive else { return }
+        guard let manifest else {
+            completedBytes = 0
+            if state != .missing { state = .missing }
+            return
+        }
+        guard !isActive else { return }
         if removalTask != nil {
             completedBytes = 0
             if state != .missing { state = .missing }

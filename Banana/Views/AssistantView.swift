@@ -432,9 +432,7 @@ struct AssistantView: View {
         }
         ForEach(assistant.messages) { message in messageView(message).id(message.id) }
         if assistant.busy {
-            Label { Text("Working…") } icon: { ProgressView().controlSize(.small) }
-                .font(.callout).foregroundStyle(.secondary)
-                .accessibilityIdentifier("assistant.working")
+            StreamingAssistantRow(conversationID: assistant.selected)
         }
     }
 
@@ -532,6 +530,34 @@ struct AssistantView: View {
                 draft = ""
                 composerFocused = false
             }
+        }
+    }
+}
+
+/// Isolated leaf row so streaming token updates never invalidate the outer transcript or composer.
+private struct StreamingAssistantRow: View {
+    let conversationID: String?
+    @ObservedObject private var stream = AssistantStreamingState.shared
+
+    var body: some View {
+        let preview = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.text : ""
+        if !preview.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text("Assistant")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ProgressView().controlSize(.mini)
+                }
+                Text((try? AttributedString(markdown: preview,
+                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(preview))
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("assistant.streaming")
+        } else {
+            Label { Text("Working…") } icon: { ProgressView().controlSize(.small) }
+                .font(.callout).foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.working")
         }
     }
 }

@@ -92,6 +92,26 @@ private struct AssistantSnapshot: Decodable {
     var workspace: AssistantWorkspaceState?
 }
 
+/// Live token preview isolated from `AssistantStore` so per-token updates only invalidate the leaf preview row.
+@MainActor
+final class AssistantStreamingState: ObservableObject {
+    static let shared = AssistantStreamingState()
+    @Published private(set) var text = ""
+    @Published private(set) var conversationID: String?
+
+    func update(text: String, for conversationID: String?) {
+        if self.text == text && self.conversationID == conversationID { return }
+        self.text = text
+        self.conversationID = conversationID
+    }
+
+    func clear() {
+        if text.isEmpty && conversationID == nil { return }
+        text = ""
+        conversationID = nil
+    }
+}
+
 /// SwiftUI state is a view of Pi's durable records. Pi owns conversations and execution.
 @MainActor
 final class AssistantStore: ObservableObject {
@@ -130,6 +150,7 @@ final class AssistantStore: ObservableObject {
     private var diagnostic = false
     /// Whether the running Pi was started on the Mac's own model (vs Apple's, while it isn't ready).
     private var hostUsesLocalModel = false
+    private var hostLocalModelId: String? = nil
     #if os(macOS)
     private var refreshHostPending = false
     #endif
@@ -215,6 +236,14 @@ final class AssistantStore: ObservableObject {
                                                                 object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.active, !self.diagnostic, self.hostUsesLocalModel else { return }
+                self.refreshHostPending = true
+                self.refreshHostIfIdle()
+            }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: LocalModel.didChangeSelection,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.active, !self.diagnostic else { return }
                 self.refreshHostPending = true
                 self.refreshHostIfIdle()
             }
@@ -313,6 +342,7 @@ final class AssistantStore: ObservableObject {
         // The calls and what they returned, for a 👎 on an answer (Report a problem).
         if let tools = host.toolHandler {
             host.toolHandler = { [weak self] request in
+                AssistantStreamingState.shared.clear()
                 do {
                     let result = try await tools(request)
                     self?.noteToolCall(request, result: result)
@@ -325,18 +355,31 @@ final class AssistantStore: ObservableObject {
         }
         host.eventHandler = { [weak self] event in self?.receive(event) }
         var configuration: [String: Any] = ["testModel": diagnostic, "mailAvailable": ModuleStore.shared.includes(.email)]
+        let emitDelta: @MainActor (String) -> Void = { [weak self] text in
+            AssistantStreamingState.shared.update(text: text, for: self?.selected)
+        }
         #if os(macOS)
         // The Mac's own model, once `LocalModel` has verified files on disk; Apple's on-device
         // model until then. Downloads start only when the user asks, never silently at launch.
         hostUsesLocalModel = false
+        hostLocalModelId = nil
         if !diagnostic {
             LocalModel.shared.refreshStatus()
             if let local = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(local) {
                 configuration["localModel"] = local.agent
                 hostUsesLocalModel = true
+                hostLocalModelId = local.modelId
                 if AppSupport.isPiVerification { configuration["compactionKeepRecentTokens"] = 0 }
-                host.modelHandler = { try await MacLocalInference.shared.generate($0) }
+                host.modelHandler = { raw in
+                    defer { AssistantStreamingState.shared.clear() }
+                    return try await MacLocalInference.shared.generate(raw, onTextDelta: emitDelta)
+                }
                 host.modelStatusHandler = { MacLocalInference.shared.status }
+            } else {
+                host.modelHandler = { raw in
+                    defer { AssistantStreamingState.shared.clear() }
+                    return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+                }
             }
         }
         #endif
@@ -347,15 +390,21 @@ final class AssistantStore: ObservableObject {
             configuration["pairedRecipient"] = desktopRecipient
             configuration["deviceModelStatus"] = AppleFoundationModel.availability()
             host.modelHandler = { raw in
+                defer { AssistantStreamingState.shared.clear() }
                 if let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
                    input["backend"] as? String == "mac-local" {
                     do { return try await DesktopAssistantLink.shared.generate(raw) }
                     catch is CancellationError { throw CancellationError() }
                     catch { throw AssistantFailure(message: error.localizedDescription) }
                 }
-                return try await AppleFoundationModel.generate(raw)
+                return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
             }
             host.modelStatusHandler = { desktopModel.status }
+        } else if !diagnostic {
+            host.modelHandler = { raw in
+                defer { AssistantStreamingState.shared.clear() }
+                return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+            }
         }
         #endif
         let config = String(decoding: try JSONSerialization.data(withJSONObject: configuration), as: UTF8.self)
@@ -402,7 +451,8 @@ final class AssistantStore: ObservableObject {
                     if !self.diagnostic {
                         LocalModel.shared.refreshStatus()
                         let inference = MacLocalInference.shared
-                        var local = inference.resolvedConfiguration().map(inference.memoryAllows) ?? false
+                        let resolved = inference.resolvedConfiguration()
+                        var local = resolved.map(inference.memoryAllows) ?? false
                         if local {
                             self.loadingLocalModel = true
                             self.availabilityReason = "Loading local model on this Mac…"
@@ -410,8 +460,9 @@ final class AssistantStore: ObservableObject {
                             do { try await inference.startIfConfigured() }
                             catch is MacLocalInference.MemoryUnavailable { local = false }
                         }
-                        // Rebuild an idle host when eligibility changes, preserving an active turn.
-                        if let host = self.host, local != self.hostUsesLocalModel {
+                        let targetModelId = local ? resolved?.modelId : nil
+                        // Rebuild an idle host when eligibility or selected model changes, preserving an active turn.
+                        if let host = self.host, local != self.hostUsesLocalModel || targetModelId != self.hostLocalModelId {
                             if self.busy || self.sending || self.retryingInput || host.hasPendingRequests {
                                 self.refreshHostPending = true
                             } else {
@@ -459,6 +510,7 @@ final class AssistantStore: ObservableObject {
     private func receive(_ raw: String) {
         guard let data = raw.data(using: .utf8) else { return }
         if let state = try? JSONDecoder().decode(AssistantSnapshot.self, from: data) {
+            if !state.busy { AssistantStreamingState.shared.clear() }
             conversations = state.conversations; messages = state.messages; selected = state.selected
             surface = state.surface; workspace = state.workspace
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -611,9 +663,9 @@ final class AssistantStore: ObservableObject {
         return list[list.count - 1 - index]
     }
 
-    func newConversation() async { await perform("new") }
-    func select(_ id: String) async { await perform("select", ["id": id]) }
-    func stop() async { await perform("stop") }
+    func newConversation() async { AssistantStreamingState.shared.clear(); await perform("new") }
+    func select(_ id: String) async { AssistantStreamingState.shared.clear(); await perform("select", ["id": id]) }
+    func stop() async { AssistantStreamingState.shared.clear(); await perform("stop") }
     func loadEarlier() async { await perform("earlier") }
     func loadMoreConversations() async { await perform("moreConversations") }
     func compact() async { await perform("compact") }

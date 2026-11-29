@@ -163,4 +163,20 @@ final class PinnedModelFilesTests: XCTestCase {
         XCTAssertTrue(throttle.shouldEmit(bytesWritten: 300, totalExpected: 1000, at: t0 + .milliseconds(250)))
         XCTAssertTrue(throttle.shouldEmit(bytesWritten: 1000, totalExpected: 1000, at: t0 + .milliseconds(260)), "completion bypasses interval")
     }
+
+    func testEligibleTiersAndSelectionPolicyRespectHardwareRAM() {
+        let gib: UInt64 = 1 << 30
+        XCTAssertEqual(MacInferenceTier.eligibleTiers(physicalBytes: 64 * gib, supportsLargeEngine: true), [.large, .medium, .compact])
+        XCTAssertEqual(MacInferenceTier.eligibleTiers(physicalBytes: 24 * gib, supportsLargeEngine: true), [.medium, .compact])
+        XCTAssertEqual(MacInferenceTier.eligibleTiers(physicalBytes: 16 * gib, supportsLargeEngine: true), [.compact])
+        XCTAssertEqual(MacInferenceTier.eligibleTiers(physicalBytes: 64 * gib, supportsLargeEngine: false), [.compact])
+
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: nil, physicalBytes: 64 * gib, supportsLargeEngine: true), .large)
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "auto", physicalBytes: 64 * gib, supportsLargeEngine: true), .large)
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "medium", physicalBytes: 64 * gib, supportsLargeEngine: true), .medium)
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "compact", physicalBytes: 24 * gib, supportsLargeEngine: true), .compact)
+        XCTAssertNil(LocalModelSelectionPolicy.resolve(choiceID: "apple", physicalBytes: 64 * gib, supportsLargeEngine: true))
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "large", physicalBytes: 16 * gib, supportsLargeEngine: true), .compact)
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "unknown", physicalBytes: 24 * gib, supportsLargeEngine: true), .medium)
+    }
 }

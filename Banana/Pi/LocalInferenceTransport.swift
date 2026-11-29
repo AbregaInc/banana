@@ -32,7 +32,8 @@ enum LocalInferenceTransport {
 
     static func payload(_ request: [String: Any], serverModel: String, maxTokens: Int,
                         temperature: Double = 0.6, topP: Double = 0.95, topK: Int = 20,
-                        backend: Backend = .worker, schemaName: String = "composer_step") throws -> [String: Any] {
+                        backend: Backend = .worker, schemaName: String = "composer_step",
+                        stream: Bool = false) throws -> [String: Any] {
         let temperature = request["temperature"] as? Double ?? temperature
         guard temperature.isFinite, temperature >= 0, topP.isFinite, topP > 0, topP <= 1, topK >= 0 else {
             throw AssistantFailure(message: "Invalid local sampling settings.")
@@ -83,9 +84,12 @@ enum LocalInferenceTransport {
         guard ["auto", "required"].contains(toolChoice), toolChoice == "auto" || !tools.isEmpty else {
             throw AssistantFailure(message: "Unsupported local tool choice.")
         }
-        var result: [String: Any] = ["model": serverModel, "messages": messages, "stream": false,
+        var result: [String: Any] = ["model": serverModel, "messages": messages, "stream": stream,
             "max_tokens": min(budget, maxTokens), "temperature": temperature,
             "top_p": topP, "top_k": topK, "reasoning_effort": reasoning == "off" ? "none" : reasoning]
+        if stream {
+            result["stream_options"] = ["include_usage": true]
+        }
         switch backend {
         case .worker:
             result["chat_template_kwargs"] = ["enable_thinking": reasoning != "off", "preserve_thinking": true]
@@ -264,6 +268,141 @@ enum LocalInferenceTransport {
     private static func string(_ value: Any?) throws -> String {
         guard let text = value as? String else { throw AssistantFailure(message: "Missing local model text field.") }
         return text
+    }
+
+    /// Assembles OpenAI-compatible SSE chunks (`mlx-serve --stream`) into a completion dictionary,
+    /// exposing incremental text only until any tool call begins.
+    struct StreamAccumulator {
+        private struct PartialToolCall {
+            var id: String?
+            var type: String?
+            var name: String?
+            var arguments = ""
+        }
+
+        private(set) var text = ""
+        private var reasoning = ""
+        private var toolCalls: [Int: PartialToolCall] = [:]
+        private(set) var finishReason: String?
+        private(set) var completionTokens: Int?
+        private(set) var promptTokens: Int?
+        private(set) var cachedTokens: Int?
+        private(set) var predictedTokensPerSecond: Double?
+        private(set) var promptMs: Double?
+        private(set) var predictedMs: Double?
+        private var rawUsage: [String: Any]?
+        private var rawTimings: [String: Any]?
+        private(set) var sawDone = false
+
+        var hasToolCalls: Bool { !toolCalls.isEmpty }
+        var hasContentOrTools: Bool { !text.isEmpty || !reasoning.isEmpty || !toolCalls.isEmpty }
+
+        mutating func ingest(sseLine rawLine: String) throws -> String? {
+            let line = rawLine.trimmingCharacters(in: CharacterSet.newlines)
+            if line.isEmpty || line.hasPrefix(":") || !line.hasPrefix("data:") {
+                return nil
+            }
+            let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+            if payload.isEmpty { return nil }
+            if payload == "[DONE]" {
+                sawDone = true
+                return nil
+            }
+            guard let json = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any] else {
+                throw AssistantFailure(message: "Invalid response from the local inference worker.")
+            }
+            if let error = json["error"] as? [String: Any] {
+                let message = (error["message"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Local inference stream failed."
+                throw AssistantFailure(message: message)
+            }
+            if let usage = json["usage"] as? [String: Any] {
+                rawUsage = usage
+                if let value = Self.intValue(usage["completion_tokens"]) { completionTokens = value }
+                if let value = Self.intValue(usage["prompt_tokens"]) { promptTokens = value }
+                if let details = usage["prompt_tokens_details"] as? [String: Any],
+                   let cached = Self.intValue(details["cached_tokens"]) {
+                    cachedTokens = cached
+                }
+            }
+            if let timings = json["timings"] as? [String: Any] {
+                rawTimings = timings
+                if let value = Self.doubleValue(timings["predicted_per_second"]) { predictedTokensPerSecond = value }
+                if let value = Self.doubleValue(timings["prompt_ms"]) { promptMs = value }
+                if let value = Self.doubleValue(timings["predicted_ms"]) { predictedMs = value }
+                if cachedTokens == nil, let cached = Self.intValue(timings["cached_n"]) {
+                    cachedTokens = cached
+                }
+            }
+            guard let choices = json["choices"] as? [[String: Any]], let choice = choices.first else {
+                return nil
+            }
+            if let reason = choice["finish_reason"] as? String, !reason.isEmpty {
+                finishReason = reason
+            }
+            guard let delta = choice["delta"] as? [String: Any] else { return nil }
+            if let deltaCalls = delta["tool_calls"] as? [[String: Any]] {
+                for call in deltaCalls {
+                    let index = call["index"] as? Int ?? 0
+                    var entry = toolCalls[index] ?? PartialToolCall()
+                    if let id = call["id"] as? String, !id.isEmpty { entry.id = (entry.id ?? "") + id }
+                    if let type = call["type"] as? String, !type.isEmpty { entry.type = type }
+                    if let fn = call["function"] as? [String: Any] {
+                        if let name = fn["name"] as? String, !name.isEmpty {
+                            entry.name = (entry.name ?? "") + name
+                        }
+                        if let args = fn["arguments"] as? String {
+                            entry.arguments += args
+                        }
+                    }
+                    toolCalls[index] = entry
+                }
+            }
+            if let thought = delta["reasoning_content"] as? String ?? delta["reasoning"] as? String, !thought.isEmpty {
+                reasoning += thought
+            }
+            if let chunk = delta["content"] as? String, !chunk.isEmpty {
+                text += chunk
+                if !hasToolCalls { return chunk }
+            }
+            return nil
+        }
+
+        func buildResponse() -> [String: Any] {
+            var message: [String: Any] = ["role": "assistant", "content": text]
+            if !reasoning.isEmpty { message["reasoning_content"] = reasoning }
+            if !toolCalls.isEmpty {
+                let ordered = toolCalls.keys.sorted().compactMap { index -> [String: Any]? in
+                    guard let entry = toolCalls[index] else { return nil }
+                    var fn: [String: Any] = ["arguments": entry.arguments]
+                    if let name = entry.name { fn["name"] = name }
+                    var call: [String: Any] = ["type": entry.type ?? "function", "function": fn]
+                    if let id = entry.id { call["id"] = id }
+                    return call
+                }
+                message["tool_calls"] = ordered
+            }
+            var choice: [String: Any] = ["index": 0, "message": message]
+            choice["finish_reason"] = finishReason ?? NSNull()
+            var response: [String: Any] = ["choices": [choice]]
+            if let rawUsage { response["usage"] = rawUsage }
+            if let rawTimings { response["timings"] = rawTimings }
+            return response
+        }
+
+        private static func intValue(_ raw: Any?) -> Int? {
+            if let value = raw as? Int { return value }
+            if let value = raw as? NSNumber { return value.intValue }
+            return nil
+        }
+
+        private static func doubleValue(_ raw: Any?) -> Double? {
+            if let value = raw as? Double { return value.isFinite ? value : nil }
+            if let value = raw as? NSNumber {
+                let d = value.doubleValue
+                return d.isFinite ? d : nil
+            }
+            return nil
+        }
     }
 }
 
