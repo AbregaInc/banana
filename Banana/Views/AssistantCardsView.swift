@@ -1,0 +1,490 @@
+#if BANANA_AI
+import SwiftUI
+
+struct AssistantCard: Decodable, Equatable {
+    struct EventItem: Decodable, Equatable {
+        var title: String
+        var date: String
+        var weekday: String?
+        var time: String?
+        var isAllDay: Bool?
+        var calendar: String?
+        var location: String?
+        var conflict: Bool?
+        var hasJoinURL: Bool?
+    }
+
+    struct FreeSlot: Decodable, Equatable {
+        var date: String
+        var weekday: String?
+        var start: String
+        var end: String
+        var durationMinutes: Int
+    }
+
+    struct TaskItem: Decodable, Equatable {
+        var title: String
+        var due: String?
+        var overdue: Bool
+        var completed: Bool
+        var priority: String?
+        var recurring: Bool?
+    }
+
+    struct WorkoutItem: Decodable, Equatable {
+        var activity: String
+        var date: String
+        var weekday: String?
+        var time: String?
+        var durationMinutes: Int
+        var distanceKm: Double?
+        var energyKcal: Int?
+        var avgHeartRate: Int?
+    }
+
+    struct HealthMetric: Decodable, Equatable {
+        var key: String
+        var label: String
+        var latest: Double
+        var average: Double?
+        var unit: String
+    }
+
+    struct NightSummary: Decodable, Equatable {
+        var date: String
+        var bedtime: String
+        var wake: String
+        var asleepHours: Double
+        var timesUp: Int
+    }
+
+    struct WeatherDay: Decodable, Equatable {
+        var date: String
+        var weekday: String
+        var condition: String
+        var symbol: String
+        var highF: Int
+        var lowF: Int
+        var peakPrecipPercent: Int
+        var maxWindMph: Int?
+        var rainWindow: String?
+    }
+
+    struct RoutineItem: Decodable, Equatable {
+        var name: String
+        var triggerKind: String?
+        var schedule: String
+        var durationMinutes: Int
+        var enabled: Bool
+        var statusToday: String?
+    }
+
+    struct InboxThread: Decodable, Equatable {
+        var subject: String
+        var sender: String
+        var date: String
+        var unread: Bool
+        var hasAttachment: Bool
+    }
+
+    var kind: String
+    var title: String
+    var windowLabel: String?
+    var totalCount: Int?
+    var returnedCount: Int?
+    var hasMore: Bool?
+    var overlapsCount: Int?
+    var minimumMinutes: Int?
+    var openCount: Int?
+    var overdueCount: Int?
+    var completedCount: Int?
+    var totalWorkouts: Int?
+    var totalDurationMinutes: Int?
+    var totalDistanceKm: Double?
+    var totalEnergyKcal: Int?
+    var placeName: String?
+    var enabledCount: Int?
+    var mailbox: String?
+    var items: [EventItem]?
+    var slots: [FreeSlot]?
+    var tasks: [TaskItem]?
+    var workouts: [WorkoutItem]?
+    var metrics: [HealthMetric]?
+    var latestNight: NightSummary?
+    var days: [WeatherDay]?
+    var routines: [RoutineItem]?
+    var threads: [InboxThread]?
+}
+
+struct AssistantCardView: View, Equatable {
+    let card: AssistantCard
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.card == rhs.card
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            header
+            content
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .textSelection(.enabled)
+        .accessibilityIdentifier("assistant.card.\(card.kind)")
+    }
+
+    private var header: some View {
+        HStack(spacing: DS.Space.s) {
+            Image(systemName: symbolName)
+                .foregroundStyle(DS.Palette.accent)
+            Text(card.title)
+                .font(.headline)
+                .lineLimit(1)
+            Spacer(minLength: DS.Space.s)
+            if let summaryBadge {
+                Text(summaryBadge)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if let section = targetSection {
+                Button {
+                    AssistantWorkspace.open(section)
+                } label: {
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Open \(section.title)")
+                .accessibilityIdentifier("assistant.card.\(card.kind).open")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch card.kind {
+        case "events":
+            eventsContent
+        case "free_slots":
+            freeSlotsContent
+        case "tasks":
+            tasksContent
+        case "workouts":
+            workoutsContent
+        case "health":
+            healthContent
+        case "weather":
+            weatherContent
+        case "routines":
+            routinesContent
+        case "inbox":
+            inboxContent
+        default:
+            EmptyView()
+        }
+    }
+
+    private var symbolName: String {
+        switch card.kind {
+        case "events": "calendar"
+        case "free_slots": "clock"
+        case "tasks": "checklist"
+        case "workouts": "figure.run"
+        case "health": "heart.text.square"
+        case "weather": card.days?.first?.symbol ?? "cloud.sun.fill"
+        case "routines": "repeat"
+        case "inbox": "tray.fill"
+        default: "square.grid.2x2"
+        }
+    }
+
+    private var summaryBadge: String? {
+        switch card.kind {
+        case "events":
+            guard let total = card.totalCount else { return nil }
+            return card.hasMore == true ? "\(total)+" : "\(total)"
+        case "free_slots":
+            guard let count = card.slots?.count else { return nil }
+            return "\(count)"
+        case "tasks":
+            let open = card.openCount ?? 0
+            let overdue = card.overdueCount ?? 0
+            return overdue > 0 ? "\(open) · \(overdue) overdue" : "\(open) open"
+        case "workouts":
+            guard let total = card.totalWorkouts else { return nil }
+            return "\(total)"
+        case "routines":
+            guard let enabled = card.enabledCount, let total = card.totalCount else { return nil }
+            return "\(enabled)/\(total)"
+        case "inbox":
+            guard let count = card.returnedCount else { return nil }
+            return card.hasMore == true ? "\(count)+" : "\(count)"
+        default:
+            return nil
+        }
+    }
+
+    private var targetSection: AppSection? {
+        switch card.kind {
+        case "events", "free_slots", "tasks", "weather": return .plan
+        case "workouts": return .workouts
+        case "health": return .review
+        case "routines": return .routines
+        case "inbox": return ModuleStore.shared.includes(.email) ? .mail : nil
+        default: return nil
+        }
+    }
+
+    @ViewBuilder
+    private var eventsContent: some View {
+        let items = card.items ?? []
+        ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+            if index > 0 { Divider() }
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.subheadline.weight(.medium))
+                    HStack(spacing: DS.Space.s) {
+                        Text(dateTimeLabel(date: item.date, weekday: item.weekday, time: item.time))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        if let calendar = item.calendar {
+                            Text(calendar)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Spacer(minLength: DS.Space.s)
+                if item.conflict == true {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(DS.Palette.warning)
+                        .accessibilityLabel("Conflict")
+                } else if item.hasJoinURL == true {
+                    Image(systemName: "video.fill")
+                        .font(.caption)
+                        .foregroundStyle(DS.Palette.accent)
+                        .accessibilityLabel("Video link")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var freeSlotsContent: some View {
+        let slots = card.slots ?? []
+        ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
+            if index > 0 { Divider() }
+            HStack(spacing: DS.Space.s) {
+                Text(dateTimeLabel(date: slot.date, weekday: slot.weekday, time: "\(slot.start)–\(slot.end)"))
+                    .font(.subheadline.monospacedDigit())
+                Spacer(minLength: DS.Space.s)
+                Text("\(slot.durationMinutes) min")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tasksContent: some View {
+        let tasks = card.tasks ?? []
+        ForEach(Array(tasks.enumerated()), id: \.offset) { index, task in
+            if index > 0 { Divider() }
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
+                    .font(.subheadline)
+                    .foregroundStyle(task.overdue ? DS.Palette.danger : .secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title)
+                        .font(.subheadline.weight(.medium))
+                        .strikethrough(task.completed)
+                    if let due = task.due {
+                        Text(due)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(task.overdue ? DS.Palette.danger : .secondary)
+                    }
+                }
+                Spacer(minLength: DS.Space.s)
+                if let priority = task.priority {
+                    Text(priority.capitalized)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var workoutsContent: some View {
+        HStack(spacing: DS.Space.m) {
+            if let minutes = card.totalDurationMinutes {
+                metricCell(label: "Duration", value: "\(minutes) min")
+            }
+            if let km = card.totalDistanceKm {
+                metricCell(label: "Distance", value: String(format: "%.1f km", km))
+            }
+            if let kcal = card.totalEnergyKcal {
+                metricCell(label: "Energy", value: "\(kcal) kcal")
+            }
+        }
+        let workouts = card.workouts ?? []
+        ForEach(Array(workouts.enumerated()), id: \.offset) { index, w in
+            Divider()
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(w.activity)
+                        .font(.subheadline.weight(.medium))
+                    Text(dateTimeLabel(date: w.date, weekday: w.weekday, time: w.time))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: DS.Space.s)
+                Text(workoutTrailing(w))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var healthContent: some View {
+        let metrics = card.metrics ?? []
+        if !metrics.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), alignment: .leading)], alignment: .leading, spacing: DS.Space.s) {
+                ForEach(metrics, id: \.key) { metric in
+                    metricCell(
+                        label: metric.label,
+                        value: formattedMetric(metric.latest, unit: metric.unit)
+                    )
+                }
+            }
+        }
+        if let night = card.latestNight {
+            if !metrics.isEmpty { Divider() }
+            HStack(spacing: DS.Space.s) {
+                Text(night.date)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text("\(night.bedtime)–\(night.wake)")
+                    .font(.subheadline.monospacedDigit())
+                Spacer(minLength: DS.Space.s)
+                Text(String(format: "%.1fh asleep", night.asleepHours))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var weatherContent: some View {
+        let days = card.days ?? []
+        ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+            if index > 0 { Divider() }
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: day.symbol)
+                    .frame(width: 20)
+                    .foregroundStyle(DS.Palette.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(day.weekday) · \(day.condition)")
+                        .font(.subheadline.weight(.medium))
+                    if let window = day.rainWindow {
+                        Text("\(day.peakPrecipPercent)% precip · \(window)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    } else if day.peakPrecipPercent > 0 {
+                        Text("\(day.peakPrecipPercent)% precip")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: DS.Space.s)
+                Text("\(day.highF)° / \(day.lowF)°")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var routinesContent: some View {
+        let routines = card.routines ?? []
+        ForEach(Array(routines.enumerated()), id: \.offset) { index, routine in
+            if index > 0 { Divider() }
+            HStack(spacing: DS.Space.s) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(routine.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(routine.enabled ? .primary : .secondary)
+                    Text("\(routine.schedule) · \(routine.durationMinutes) min")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: DS.Space.s)
+                Text(routine.statusToday ?? (routine.enabled ? "Enabled" : "Off"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var inboxContent: some View {
+        let threads = card.threads ?? []
+        ForEach(Array(threads.enumerated()), id: \.offset) { index, thread in
+            if index > 0 { Divider() }
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                Circle()
+                    .fill(thread.unread ? DS.Palette.accent : .clear)
+                    .frame(width: 6, height: 6)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(thread.subject)
+                        .font(.subheadline.weight(thread.unread ? .semibold : .regular))
+                        .lineLimit(1)
+                    Text("\(thread.sender) · \(thread.date)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: DS.Space.s)
+                if thread.hasAttachment {
+                    Image(systemName: "paperclip")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func metricCell(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+        }
+    }
+
+    private func dateTimeLabel(date: String, weekday: String?, time: String?) -> String {
+        let dayPart = weekday.map { "\($0) \(date)" } ?? date
+        if let time, !time.isEmpty { return "\(dayPart) · \(time)" }
+        return dayPart
+    }
+
+    private func workoutTrailing(_ workout: AssistantCard.WorkoutItem) -> String {
+        var parts = ["\(workout.durationMinutes)m"]
+        if let km = workout.distanceKm { parts.append(String(format: "%.1f km", km)) }
+        if let hr = workout.avgHeartRate { parts.append("\(hr) bpm") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func formattedMetric(_ value: Double, unit: String) -> String {
+        let numberText = value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
+        return unit.isEmpty ? numberText : "\(numberText) \(unit)"
+    }
+}
+#endif

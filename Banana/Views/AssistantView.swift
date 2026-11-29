@@ -297,11 +297,22 @@ struct AssistantView: View {
         let title: String, symbol: String, prefill: String?
         var id: String { title }
     }
-    private let starters = [
-        Starter(title: "Log a meal", symbol: "fork.knife", prefill: "Log "),
-        Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "),
-        Starter(title: "Find a note or meal", symbol: "magnifyingglass", prefill: "Find "),
-    ]
+    private var starters: [Starter] {
+        var list = [
+            Starter(title: "Plan my day", symbol: "calendar", prefill: "What’s on my schedule and reminders today?"),
+            Starter(title: "Find free time", symbol: "clock", prefill: "When am I free "),
+            Starter(title: "Log a meal", symbol: "fork.knife", prefill: "Log "),
+            Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "),
+            Starter(title: "Add a reminder", symbol: "checklist", prefill: "Remind me to "),
+        ]
+        #if BANANA_MODULE_WORKOUTS
+        list.append(Starter(title: "Workouts & sleep", symbol: "figure.run", prefill: "How were my workouts and sleep this week?"))
+        #else
+        list.append(Starter(title: "Sleep & health", symbol: "bed.double", prefill: "How did I sleep this week?"))
+        #endif
+        list.append(Starter(title: "Find a note or meal", symbol: "magnifyingglass", prefill: "Find "))
+        return list
+    }
 
     @ViewBuilder private var emptyWorkspace: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -332,10 +343,18 @@ struct AssistantView: View {
         activity.components(separatedBy: " · ").map { step in
             [
                 "Reading nutrition records": "Read nutrition records",
+                "Reading nutrient records": "Read nutrient records",
                 "Looking up notes": "Looked up notes", "Reading a note": "Read a note", "Saving a note": "Saved a note",
                 "Preparing a note": "Prepared a note draft", "Reading the day plan": "Read the day plan",
                 "Reading calendar events": "Read calendar events", "Updating nutrition view": "Updated the nutrition view",
                 "Preparing meal draft": "Prepared a meal draft", "Preparing event draft": "Prepared an event draft",
+                "Preparing reminder draft": "Prepared a reminder draft",
+                "Reading workouts": "Read workouts",
+                "Reading sleep and health trends": "Read sleep and health trends",
+                "Reading reminders": "Read reminders",
+                "Reading routines": "Read routines",
+                "Checking weather forecast": "Checked weather forecast",
+                "Reading podcasts": "Read podcasts",
                 "Searching Banana": "Searched Banana", "Searching Email": "Searched Email",
                 "Reading a thread": "Read a thread", "Checking the inbox": "Checked the inbox",
                 "Reading email attachments": "Read email attachments",
@@ -470,6 +489,9 @@ struct AssistantView: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
             .textSelection(.enabled)
             .accessibilityIdentifier("assistant.agenda")
+        } else if let card = message.card {
+            AssistantCardView(card: card)
+                .equatable()
         } else if message.role == "activity" {
             let inFlight = assistant.busy && message.id == assistant.messages.last?.id
             if !inFlight, message.text.contains("Saving a note"), let note = savedNote(for: message) {

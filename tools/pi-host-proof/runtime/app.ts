@@ -19,6 +19,7 @@ import { Type } from 'typebox';
 import { bananaFoundationProvider } from './apple-provider.ts';
 import { ApplePiSession } from './apple-session.ts';
 import { deviceOnlyMailTools } from './capability-routing.ts';
+import { buildToolCard, type AssistantCardPayload } from './cards.ts';
 import { clockInstructions, type NativeClockSnapshot } from './clock-context.ts';
 import { macLocalProvider, type LocalModelConfiguration } from './local-provider.ts';
 import { NutritionDoc, nutritionExtension, updateNutrition } from './nutrition.ts';
@@ -544,6 +545,7 @@ interface DisplayMessage {
   role: string;
   text: string;
   agenda?: unknown;
+  card?: AssistantCardPayload;
 }
 
 const toolActivityLabels: Record<string, string> = {
@@ -624,6 +626,16 @@ function displayMessages(entries: ReadonlyArray<EntryRecord>): DisplayMessage[] 
               }
             } catch {
               /* An invalid historical result must not break the conversation. */
+            }
+          }
+          if (message.role === 'toolResult' && !message.isError) {
+            const raw = message.content
+              .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+              .map((part) => part.text)
+              .join('\n');
+            const card = buildToolCard(message.toolName, raw);
+            if (card) {
+              return [{ id, role: 'card', text: '', card }];
             }
           }
           if (message.role === 'toolResult' && message.isError) {

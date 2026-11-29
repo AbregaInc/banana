@@ -13,6 +13,7 @@ struct AssistantMessage: Decodable, Identifiable, Equatable {
     var role: String
     var text: String
     var agenda: AssistantAgenda? = nil
+    var card: AssistantCard? = nil
 }
 
 /// Schedule presentation uses native dates, never model-generated clock conversions.
