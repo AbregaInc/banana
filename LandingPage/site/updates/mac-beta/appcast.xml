@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (203)</title>
-      <description>Multi-day calendar queries, schedule audits, bounded pagination, and honest search truncation notices in Ask or add.</description>
+      <title>Banana Beta 1.0.8 (204)</title>
+      <description>Recognize Reclaim Calendar Sync copies from their Google extended properties: copies whose source calendar is connected fold into the original event (recording blocking coverage), and privacy-placeholder copies from unconnected calendars stay hidden coverage without cluttering the timeline or triggering duplicate mirrors.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-203/Banana.dmg" length="387025279" type="application/octet-stream" sparkle:version="203" sparkle:shortVersionString="1.0.8" sparkle:edSignature="aR262iL3DUly6/dmFgOXzTLeWOD5BEbilMj0m577SQ7S/STpWqyA7OpfHC0Hh/IBwSNgPH4+qkA6YQNk08NqDg==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-204/Banana.dmg" length="387027118" type="application/octet-stream" sparkle:version="204" sparkle:shortVersionString="1.0.8" sparkle:edSignature="dUKgqTd3Lz79jfQpo4y9e1YmWXnN/TNEsAZBrtJBgCFUA+rH6gusjAGzYVe9hfJ+wQs9tKbHM4pivKLx+MmmBQ==" />
     </item>
   </channel>
 </rss>
