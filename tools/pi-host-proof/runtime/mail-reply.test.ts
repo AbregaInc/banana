@@ -115,7 +115,7 @@ test('a checked reply becomes the body; required tool choice and reasoning budge
   }
   assert.deepEqual(
     model.requests[0].tools.map((t: NativeToolDefinition) => t.name).sort(),
-    ['ask_owner', 'check_time', 'find_free_time', 'no_reply_needed', 'read_attachments', 'read_thread', 'search_mail', 'submit_reply'],
+    ['ask_owner', 'check_time', 'find_free_time', 'list_calendar_events', 'no_reply_needed', 'read_attachments', 'read_thread', 'search_mail', 'submit_reply'],
   );
 });
 
@@ -270,7 +270,7 @@ test('mode new uses compose instructions, omits reply-only tools, adopts sanitiz
   assert.deepEqual(result, { body: 'Hi team, let us meet tomorrow.' });
   assert.equal(model.requests[0].temperature, 0.4);
   assert.match(model.requests[0].instructions, /writing a new email/);
-  assert.deepEqual(model.requests[0].tools.map((t: NativeToolDefinition) => t.name).sort(), ['ask_owner', 'check_time', 'find_free_time', 'search_mail', 'submit_reply']);
+  assert.deepEqual(model.requests[0].tools.map((t: NativeToolDefinition) => t.name).sort(), ['ask_owner', 'check_time', 'find_free_time', 'list_calendar_events', 'search_mail', 'submit_reply']);
 });
 
 test('repeated submit_reply past check limit terminates instead of spinning', { skip: !available }, async () => {
@@ -365,6 +365,24 @@ test('default native bridge sends { name, arguments } packets matching MailPiRep
     globalThis.nativeToolStart = originalStart;
     globalThis.nativeToolCancel = originalCancel;
   }
+});
+
+test('mail composer exposes list_calendar_events inside the calendar read budget', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const model = scripted([
+    call('list_calendar_events', { startDate: '2026-12-03', endDate: '2026-12-10', query: 'PT', calendar: 'Health' }, 'l1'),
+    (request) => {
+      assert.match((request.messages.at(-1) as { text: string }).text, /"items"/);
+      return call('submit_reply', { body: 'Your PT sessions on Dec 3 and Dec 10 are still on.' }, 's1');
+    },
+  ]);
+  const tools = natives({
+    list_calendar_events: () => ({ totalCount: 2, items: [{ title: 'PT', date: '2026-12-03' }, { title: 'PT', date: '2026-12-10' }] }),
+  });
+  const result = await runMailReply({ email }, { native: tools.native, generate: model.generate });
+  assert.equal(result.body, 'Your PT sessions on Dec 3 and Dec 10 are still on.');
+  assert.deepEqual(tools.calls.map((c) => c.name), ['list_calendar_events', 'check_reply']);
+  assert.deepEqual(tools.calls[0].args, { startDate: '2026-12-03', endDate: '2026-12-10', query: 'PT', calendar: 'Health' });
 });
 
 // Unused type helper import keepalive check

@@ -7,7 +7,7 @@ enum AssistantCapabilities {
     static func freeTime(_ args: [String: Any], now: Date = Date()) async throws -> String {
         let calendar = Calendar.app
         let today = calendar.startOfDay(for: now)
-        guard let horizon = calendar.date(byAdding: .day, value: 30, to: today) else {
+        guard let horizon = calendar.date(byAdding: .day, value: 366, to: today) else {
             throw AssistantFailure(message: "The calendar date couldn’t be resolved.")
         }
         let date = try (args["date"] as? String).map { requested in
@@ -55,7 +55,7 @@ enum AssistantCapabilities {
         guard let from = args["start"] as? String, let to = args["end"] as? String,
               let start = AssistantFreeTime.absoluteTime(from), let end = AssistantFreeTime.absoluteTime(to),
               validInterval(start, end, now: now) else {
-            throw AssistantFailure(message: "Choose a future time range of up to 12 hours within the next 30 days.")
+            throw AssistantFailure(message: "Choose a future time range of up to 12 hours within the next 365 days.")
         }
         return try await intervalAnswer(start: start, end: end, from: from, to: to)
     }
@@ -84,7 +84,7 @@ enum AssistantCapabilities {
             end = start.addingTimeInterval(TimeInterval(minutes * 60))
         }
         guard validInterval(start, end, now: now) else {
-            throw AssistantFailure(message: "That time has passed or is more than 30 days away; ask the owner instead.")
+            throw AssistantFailure(message: "That time has passed or is more than 365 days away; ask the owner instead.")
         }
         let iso = ISO8601DateFormatter()
         iso.timeZone = calendar.timeZone
@@ -123,7 +123,7 @@ enum AssistantCapabilities {
     }
 
     private static func validInterval(_ start: Date, _ end: Date, now: Date) -> Bool {
-        start >= now && start.timeIntervalSince(now) < 30 * 86_400 &&
+        start >= now && start.timeIntervalSince(now) < 366 * 86_400 &&
             end > start && end.timeIntervalSince(start) <= 12 * 3_600
     }
 
@@ -168,6 +168,213 @@ enum AssistantCapabilities {
         }
     }
 
+    static func execute(_ request: String) async throws -> String {
+        guard let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+              let name = value["name"] as? String, let arguments = value["arguments"] as? [String: Any] else {
+            throw AssistantFailure(message: "The assistant sent an invalid app action.")
+        }
+        let result: Any
+        switch name {
+        case "list_notes":
+            let limit = arguments["limit"] as? Int ?? 5
+            guard (1...10).contains(limit) else { throw AssistantFailure(message: "Request between one and ten notes.") }
+            let offset = try AssistantCalendarQuery.parseCursor(arguments["cursor"])
+            let rows: [VoiceNote]
+            let totalCount: Int
+            if let page = try? await VoiceNoteStore.shared.page(search: "", archived: false, offset: offset, limit: limit) {
+                rows = page.rows
+                totalCount = page.total
+            } else {
+                let fetched = await VoiceNoteStore.shared.searchResults("", limit: offset + limit + 1)
+                let slice = offset < fetched.count ? Array(fetched.dropFirst(offset).prefix(limit)) : []
+                rows = slice
+                totalCount = offset + slice.count + (fetched.count > offset + limit ? 1 : 0)
+            }
+            let paging = AssistantCalendarQuery.notesPagination(
+                totalCount: totalCount,
+                offset: offset,
+                returnedCount: rows.count
+            )
+            var payload: [String: Any] = [
+                "notes": rows.map { note in
+                    ["id": note.id.uuidString, "text": String((note.transcript ?? "").prefix(160)),
+                     "createdAt": note.createdAt.ISO8601Format()]
+                },
+                "totalCount": totalCount,
+                "returnedCount": rows.count,
+                "hasMore": paging.hasMore,
+            ]
+            if let nextCursor = paging.nextCursor { payload["nextCursor"] = nextCursor }
+            if let pagination = paging.pagination { payload["pagination"] = pagination }
+            result = payload
+        case "read_note":
+            guard let raw = arguments["id"] as? String, let id = UUID(uuidString: raw),
+                  let note = VoiceNoteStore.shared.note(id) else {
+                throw AssistantFailure(message: "That note could not be found.")
+            }
+            let text = note.transcript ?? ""
+            result = ["id": id.uuidString, "text": String(text.prefix(2400)), "truncated": text.count > 2400] as [String: Any]
+        case "create_note":
+            guard let text = arguments["text"] as? String, let operation = value["operationId"] as? String,
+                  let id = UUID(uuidString: operation) else { throw AssistantFailure(message: "The note action is invalid.") }
+            try VoiceNoteStore.shared.addAssistantNote(id: id, text: text)
+            result = ["id": id.uuidString, "saved": true] as [String: Any]
+        case "day_plan":
+            let calendar = Calendar.app
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = calendar.timeZone
+            formatter.dateFormat = "yyyy-MM-dd"
+            formatter.isLenient = false
+            let requested = arguments["date"] as? String ?? "today"
+            let text = AssistantLocalDay.key(requested, calendar: calendar)
+            guard let day = formatter.date(from: text), formatter.string(from: day) == text else {
+                throw AssistantFailure(message: "Use a date in YYYY-MM-DD format.")
+            }
+            let store = OccurrenceStore.shared
+            let today = calendar.startOfDay(for: Date())
+            guard let daysFromToday = calendar.dateComponents([.day], from: today, to: day).day,
+                  abs(daysFromToday) <= 366,
+                  let end = calendar.date(byAdding: .day, value: store.horizonDays, to: today),
+                  let dayEnd = calendar.date(byAdding: .day, value: 1, to: day) else {
+                throw AssistantFailure(message: "I can check daily plans within a year of today.")
+            }
+            let inLocalHorizon = day >= today && day < end
+            if inLocalHorizon || AppSupport.isPiSampleWorkspace {
+                guard let computed = store.lastComputed else {
+                    throw AssistantFailure(message: "The day plan has not loaded yet. Open Plan and try again.")
+                }
+                // Include events that started yesterday and continue into this day (overnight
+                // flights, shifts), using the same interval rules as the calendar grid.
+                let items = store.planningWindow(from: day, to: dayEnd)
+                var payload: [String: Any] = [
+                    "date": text,
+                    "timeZone": calendar.timeZone.identifier,
+                    "items": items.prefix(20).map { item in
+                        ["title": item.title, "start": item.start.ISO8601Format(), "end": item.end?.ISO8601Format() ?? "",
+                         "kind": item.behavior.rawValue, "hasScheduledTime": item.hasScheduledTime,
+                         "startTimeZone": item.meeting?.startTimeZone ?? "", "endTimeZone": item.meeting?.endTimeZone ?? ""] as [String: Any]
+                    },
+                    "hasMore": items.count > 20,
+                    "updatedAt": computed.ISO8601Format(),
+                    "sampleData": AppSupport.isPiSampleWorkspace,
+                    "isComplete": inLocalHorizon || AppSupport.isPiSampleWorkspace,
+                ]
+                if !inLocalHorizon && !AppSupport.isPiSampleWorkspace {
+                    payload["coverageNote"] = "Google Calendar is not connected; events outside the local horizon couldn’t be checked."
+                }
+                result = payload
+            } else {
+                let google = GoogleCalendarService.shared
+                let settings = SmartScheduleStore.shared.settings
+                if google.isConnected {
+                    let fetch = await google.windowFetch(from: day, to: dayEnd, excluding: settings.excludedCalendarIDs, allDay: settings.allDayChoice)
+                    try Task.checkCancellation()
+                    let includedCount = google.calendars.filter { calendarItem in
+                        !calendarItem.isDeleted && !calendarItem.isHidden
+                            && !settings.excludedCalendarIDs.contains(GoogleCalendarService.calendarInfoID(calendarItem.id))
+                    }.count
+                    let complete = fetch.isComplete && (includedCount == 0 || !fetch.covered.isEmpty)
+                    var entries: [(id: String?, start: Date, isAllDay: Bool, dict: [String: Any])] = []
+                    for meeting in fetch.window.allDayEvents where !meeting.isAvailabilityOnly {
+                        entries.append((
+                            id: meeting.eventID,
+                            start: meeting.start,
+                            isAllDay: true,
+                            dict: [
+                                "title": meeting.title,
+                                "start": meeting.start.ISO8601Format(),
+                                "end": meeting.end?.ISO8601Format() ?? "",
+                                "kind": OccurrenceBehavior.allDay.rawValue,
+                                "hasScheduledTime": false,
+                                "startTimeZone": meeting.startTimeZone ?? "",
+                                "endTimeZone": meeting.endTimeZone ?? "",
+                            ]
+                        ))
+                    }
+                    for meeting in fetch.window.meetings where !meeting.isAvailabilityOnly {
+                        let isAllDay = meeting.isAllDay
+                        entries.append((
+                            id: meeting.eventID,
+                            start: meeting.start,
+                            isAllDay: isAllDay,
+                            dict: [
+                                "title": meeting.title,
+                                "start": meeting.start.ISO8601Format(),
+                                "end": meeting.end?.ISO8601Format() ?? "",
+                                "kind": (isAllDay ? OccurrenceBehavior.allDay : .event).rawValue,
+                                "hasScheduledTime": !isAllDay,
+                                "startTimeZone": meeting.startTimeZone ?? "",
+                                "endTimeZone": meeting.endTimeZone ?? "",
+                            ]
+                        ))
+                    }
+                    if day >= today {
+                        for item in store.pendingWrites.optimisticOccurrences where item.start < dayEnd && item.resolvedEnd > day {
+                            guard item.behavior == .event || item.behavior == .allDay,
+                                  item.meeting?.isAvailabilityOnly != true else { continue }
+                            let itemID = item.meeting?.eventID ?? item.id
+                            if let id = item.meeting?.eventID, entries.contains(where: { $0.id == id }) { continue }
+                            entries.append((
+                                id: itemID,
+                                start: item.start,
+                                isAllDay: item.behavior == .allDay,
+                                dict: [
+                                    "title": item.title,
+                                    "start": item.start.ISO8601Format(),
+                                    "end": (item.end ?? item.resolvedEnd).ISO8601Format(),
+                                    "kind": item.behavior.rawValue,
+                                    "hasScheduledTime": item.hasScheduledTime,
+                                    "startTimeZone": item.meeting?.startTimeZone ?? "",
+                                    "endTimeZone": item.meeting?.endTimeZone ?? "",
+                                ]
+                            ))
+                        }
+                    }
+                    let sorted = entries.sorted { lhs, rhs in
+                        if lhs.start != rhs.start { return lhs.start < rhs.start }
+                        if lhs.isAllDay != rhs.isAllDay { return lhs.isAllDay && !rhs.isAllDay }
+                        let lTitle = (lhs.dict["title"] as? String) ?? ""
+                        let rTitle = (rhs.dict["title"] as? String) ?? ""
+                        return lTitle.localizedCaseInsensitiveCompare(rTitle) == .orderedAscending
+                    }
+                    var payload: [String: Any] = [
+                        "date": text,
+                        "timeZone": calendar.timeZone.identifier,
+                        "items": Array(sorted.prefix(20).map(\.dict)),
+                        "hasMore": sorted.count > 20,
+                        "updatedAt": Date().ISO8601Format(),
+                        "sampleData": false,
+                        "isComplete": complete,
+                    ]
+                    if !complete {
+                        payload["coverageNote"] = "Some included Google calendars couldn’t be fetched for this day; results may be incomplete."
+                    }
+                    result = payload
+                } else {
+                    let items = store.planningWindow(from: day, to: dayEnd)
+                    result = [
+                        "date": text,
+                        "timeZone": calendar.timeZone.identifier,
+                        "items": items.prefix(20).map { item in
+                            ["title": item.title, "start": item.start.ISO8601Format(), "end": item.end?.ISO8601Format() ?? "",
+                             "kind": item.behavior.rawValue, "hasScheduledTime": item.hasScheduledTime,
+                             "startTimeZone": item.meeting?.startTimeZone ?? "", "endTimeZone": item.meeting?.endTimeZone ?? ""] as [String: Any]
+                        },
+                        "hasMore": items.count > 20,
+                        "updatedAt": (store.lastComputed ?? Date()).ISO8601Format(),
+                        "sampleData": false,
+                        "isComplete": false,
+                        "coverageNote": "Google Calendar is not connected; events outside the local horizon couldn’t be checked.",
+                    ] as [String: Any]
+                }
+            }
+        default: throw AssistantFailure(message: "That app action is not supported.")
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self)
+    }
+
     static func listCalendarEvents(_ args: [String: Any], now: Date = Date()) async throws -> String {
         let calendar = Calendar.app
         let store = OccurrenceStore.shared
@@ -189,6 +396,22 @@ enum AssistantCapabilities {
             if calendarTitles[infoID] == nil {
                 calendarTitles[infoID] = item.displayTitle
             }
+            if calendarTitles[item.id] == nil {
+                calendarTitles[item.id] = item.displayTitle
+            }
+        }
+
+        func resolveAlsoOn(_ ids: [String], primaryID: String?) -> [String] {
+            var seen: Set<String> = []
+            if let primaryID, let primaryTitle = calendarTitles[primaryID] {
+                seen.insert(primaryTitle)
+            }
+            var result: [String] = []
+            for id in ids where id != primaryID {
+                guard let title = calendarTitles[id], !title.isEmpty, seen.insert(title).inserted else { continue }
+                result.append(title)
+            }
+            return result
         }
 
         func mapOccurrences(_ items: [Occurrence]) -> [AssistantCalendarQuery.EventRecord] {
@@ -197,18 +420,25 @@ enum AssistantCapabilities {
                       occurrence.meeting?.isAvailabilityOnly != true else {
                     return nil
                 }
-                let isAllDay = occurrence.behavior == .allDay || occurrence.meeting?.isAllDay == true
+                let meeting = occurrence.meeting
+                let isAllDay = occurrence.behavior == .allDay || meeting?.isAllDay == true
                 return AssistantCalendarQuery.EventRecord(
-                    id: occurrence.meeting?.eventID ?? occurrence.id,
+                    id: meeting?.eventID ?? occurrence.id,
                     title: occurrence.title,
                     start: occurrence.start,
                     end: occurrence.end ?? occurrence.resolvedEnd,
                     isAllDay: isAllDay,
-                    calendarTitle: occurrence.meeting?.calendarID.flatMap { calendarTitles[$0] },
-                    location: occurrence.meeting?.address,
-                    details: occurrence.meeting?.searchDetails,
+                    calendarTitle: meeting?.calendarID.flatMap { calendarTitles[$0] },
+                    location: meeting?.address,
+                    details: meeting?.searchDetails,
                     skipped: occurrence.skipped,
-                    syncState: occurrence.syncState?.rawValue
+                    syncState: occurrence.syncState?.rawValue,
+                    isRecurring: meeting?.isRecurring ?? false,
+                    myResponse: meeting?.myResponse?.rawValue,
+                    othersAllDeclined: meeting?.othersAllDeclined ?? false,
+                    showsAsFree: meeting?.showsAsFree ?? false,
+                    joinURL: meeting?.joinURL?.absoluteString,
+                    alsoOnCalendars: meeting.map { resolveAlsoOn($0.alsoOnCalendarIDs, primaryID: $0.calendarID) } ?? []
                 )
             }
         }
@@ -223,7 +453,13 @@ enum AssistantCapabilities {
                 isAllDay: isAllDay || meeting.isAllDay,
                 calendarTitle: meeting.calendarID.flatMap { calendarTitles[$0] },
                 location: meeting.address,
-                details: meeting.searchDetails
+                details: meeting.searchDetails,
+                isRecurring: meeting.isRecurring,
+                myResponse: meeting.myResponse?.rawValue,
+                othersAllDeclined: meeting.othersAllDeclined,
+                showsAsFree: meeting.showsAsFree,
+                joinURL: meeting.joinURL?.absoluteString,
+                alsoOnCalendars: resolveAlsoOn(meeting.alsoOnCalendarIDs, primaryID: meeting.calendarID)
             )
         }
 
@@ -305,91 +541,6 @@ enum AssistantCapabilities {
             coverageNote: coverageNote,
             calendar: calendar
         )
-    }
-
-    static func execute(_ request: String) async throws -> String {
-        guard let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-              let name = value["name"] as? String, let arguments = value["arguments"] as? [String: Any] else {
-            throw AssistantFailure(message: "The assistant sent an invalid app action.")
-        }
-        let result: Any
-        switch name {
-        case "list_notes":
-            let limit = arguments["limit"] as? Int ?? 5
-            guard (1...10).contains(limit) else { throw AssistantFailure(message: "Request between one and ten notes.") }
-            let offset = try AssistantCalendarQuery.parseCursor(arguments["cursor"])
-            let rows: [VoiceNote]
-            let totalCount: Int
-            if let page = try? await VoiceNoteStore.shared.page(search: "", archived: false, offset: offset, limit: limit) {
-                rows = page.rows
-                totalCount = page.total
-            } else {
-                let fetched = await VoiceNoteStore.shared.searchResults("", limit: offset + limit + 1)
-                let slice = offset < fetched.count ? Array(fetched.dropFirst(offset).prefix(limit)) : []
-                rows = slice
-                totalCount = offset + slice.count + (fetched.count > offset + limit ? 1 : 0)
-            }
-            let paging = AssistantCalendarQuery.notesPagination(
-                totalCount: totalCount,
-                offset: offset,
-                returnedCount: rows.count
-            )
-            var payload: [String: Any] = [
-                "notes": rows.map { note in
-                    ["id": note.id.uuidString, "text": String((note.transcript ?? "").prefix(160)),
-                     "createdAt": note.createdAt.ISO8601Format()]
-                },
-                "totalCount": totalCount,
-                "returnedCount": rows.count,
-                "hasMore": paging.hasMore,
-            ]
-            if let nextCursor = paging.nextCursor { payload["nextCursor"] = nextCursor }
-            if let pagination = paging.pagination { payload["pagination"] = pagination }
-            result = payload
-        case "read_note":
-            guard let raw = arguments["id"] as? String, let id = UUID(uuidString: raw),
-                  let note = VoiceNoteStore.shared.note(id) else {
-                throw AssistantFailure(message: "That note could not be found.")
-            }
-            let text = note.transcript ?? ""
-            result = ["id": id.uuidString, "text": String(text.prefix(2400)), "truncated": text.count > 2400] as [String: Any]
-        case "create_note":
-            guard let text = arguments["text"] as? String, let operation = value["operationId"] as? String,
-                  let id = UUID(uuidString: operation) else { throw AssistantFailure(message: "The note action is invalid.") }
-            try VoiceNoteStore.shared.addAssistantNote(id: id, text: text)
-            result = ["id": id.uuidString, "saved": true] as [String: Any]
-        case "day_plan":
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = .current
-            formatter.dateFormat = "yyyy-MM-dd"
-            formatter.isLenient = false
-            let requested = arguments["date"] as? String ?? "today"
-            let text = AssistantLocalDay.key(requested)
-            guard let day = formatter.date(from: text), formatter.string(from: day) == text else {
-                throw AssistantFailure(message: "Use a date in YYYY-MM-DD format.")
-            }
-            let store = OccurrenceStore.shared
-            guard let computed = store.lastComputed else {
-                throw AssistantFailure(message: "The day plan has not loaded yet. Open Plan and try again.")
-            }
-            let today = Calendar.current.startOfDay(for: Date())
-            guard let end = Calendar.current.date(byAdding: .day, value: store.horizonDays, to: today), day >= today, day < end else {
-                throw AssistantFailure(message: "The available day plan covers today and the next \(store.horizonDays - 1) days.")
-            }
-            let dayEnd = Calendar.current.date(byAdding: .day, value: 1, to: day)!
-            // Include events that started yesterday and continue into this day (overnight
-            // flights, shifts), using the same interval rules as the calendar grid.
-            let items = store.planningWindow(from: day, to: dayEnd)
-            result = ["date": text, "timeZone": TimeZone.current.identifier, "items": items.prefix(20).map { item in
-                ["title": item.title, "start": item.start.ISO8601Format(), "end": item.end?.ISO8601Format() ?? "",
-                 "kind": item.behavior.rawValue, "hasScheduledTime": item.hasScheduledTime,
-                 "startTimeZone": item.meeting?.startTimeZone ?? "", "endTimeZone": item.meeting?.endTimeZone ?? ""] as [String: Any]
-            }, "hasMore": items.count > 20, "updatedAt": computed.ISO8601Format(),
-                "sampleData": AppSupport.isPiSampleWorkspace] as [String: Any]
-        default: throw AssistantFailure(message: "That app action is not supported.")
-        }
-        return String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]), as: UTF8.self)
     }
 }
 

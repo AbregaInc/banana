@@ -977,3 +977,37 @@ test('wide zero-match multi-word query deterministically narrows to first conten
     return { content: [{ type: 'text', text: 'No matching events.' }] };
   });
 });
+
+test('single-day analytical calendar queries preserve startDate and calendar filter and broaden zero calendar matches', async () => {
+  let calls = 0;
+  const singleDay = await routeGeneration(
+    request('Do any meetings overlap today on my Work calendar?', ['list_calendar_events', 'day_plan']),
+    async () =>
+      calls++ === 0
+        ? pick('list_calendar_events', { section: 'plan' })
+        : response('list_calendar_events', { period: 'next7days', calendar: '  Work  ' }),
+  );
+  assert.equal(callPart(singleDay).name, 'list_calendar_events');
+  assert.deepEqual(callPart(singleDay).arguments, { startDate: 'today', calendar: 'Work' });
+
+  const missed = request('What is on my Work calendar today?', ['list_calendar_events', 'prepare_event']);
+  missed.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'c-cal', name: 'list_calendar_events', arguments: { startDate: '2026-12-03', endDate: '2026-12-03', calendar: 'Work' } }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'c-cal',
+      toolName: 'list_calendar_events',
+      text: JSON.stringify({
+        totalCount: 0,
+        returnedCount: 0,
+        hasMore: false,
+        calendar: 'Work',
+        window: { start: '2026-12-03', end: '2026-12-03' },
+        items: [],
+      }),
+    },
+  );
+  const retried = await routeGeneration(missed, async () => assert.fail('Narrow zero calendar match should broaden deterministically'));
+  assert.equal(callPart(retried).name, 'list_calendar_events');
+  assert.deepEqual(callPart(retried).arguments, { startDate: '2026-12-03', endDate: '2026-12-03' });
+});

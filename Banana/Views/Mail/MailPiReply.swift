@@ -65,7 +65,7 @@ enum MailPiReply {
         var sanitizeReplyWithContext: ((_ body: String, _ passages: [String], _ ownerTexts: [String], _ calendarAuthorized: Bool) throws -> String)? = nil
     }
 
-    static let calendarTools: Set<String> = ["check_time", "find_free_time"]
+    static let calendarTools: Set<String> = ["check_time", "find_free_time", "list_calendar_events"]
 
     struct Email {
         var subject: String

@@ -458,6 +458,9 @@ struct AssistantView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
+                if let coverageNote = agenda.coverageNote, !coverageNote.isEmpty {
+                    Text(coverageNote).font(.caption).foregroundStyle(.secondary)
+                }
                 if agenda.hasMore { Text("More items are available in Plan.").font(.caption).foregroundStyle(.secondary) }
                 Button("Open Plan") { AssistantWorkspace.open(.plan) }
             }

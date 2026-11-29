@@ -31,6 +31,8 @@ struct AssistantAgenda: Decodable, Equatable {
     var items: [Item]
     var hasMore: Bool
     var sampleData: Bool?
+    var isComplete: Bool? = nil
+    var coverageNote: String? = nil
 
     var zone: TimeZone { TimeZone(identifier: timeZone) ?? .current }
     var zoneLabel: String { zone.localizedName(for: .generic, locale: .current) ?? timeZone }

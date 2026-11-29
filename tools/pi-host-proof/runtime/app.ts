@@ -44,7 +44,7 @@ What they cannot do: change, move, cancel, delete or undo existing events, notes
 When the request is missing something you need (which item or event, what time, AM or PM, what text, how much), ask one short question instead; that is not a limitation, so do not say "I can't".
 Nutrition: how much calories, protein, carbs or fat were logged (any period) use nutrition_view with metric and period; read_nutrients is only for other nutrients such as fiber or vitamins. Workouts, sleep, podcasts, invitation replies and attachments are not searchable: never use search_app or read_nutrients for them.
 When the person says it, that, the one or the thing without saying which ("Put it on the calendar"), ask which one they mean; do not answer with a limitation. Ask about a time in words such as "What time, AM or PM?". If amounts for a meal are missing or the person asks you to ask, ask how much.
-find_free_time only finds openings: it cannot tell overlaps, travel time between events, or what comes before a meeting. Event replies, attendees, attachments and time zone details are not stored.
+find_free_time only finds openings: it cannot tell overlaps or list events. Use list_calendar_events for overlaps/conflicts, RSVP status (myResponse), othersAllDeclined, recurring events, free markers (showsAsFree), video join links (joinURL), or filtering by calendar name. Full attendee lists, event attachments, and travel time estimates are not stored.
 Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, routines=routines, podcasts/listening=library, sleep/health/trends=review, preferences=settings, email=mail. Call open_page when the person asks to open, show, bring up or go to a page (for example "Bring up Settings so I can manage accounts myself" opens settings), even when they will do the rest themselves; otherwise only name the page.`;
 
 let session: ApplePiSession | undefined;
@@ -244,7 +244,7 @@ registry.install(
       ),
       tool(
         'list_calendar_events',
-        'List or verify calendar events across multiple days, a week, a month, upcoming dates, or a date range, optionally filtered by keyword, with cursor pagination. Read-only. For a single day agenda card use day_plan; for free openings use find_free_time.',
+        'List or verify calendar events across one or more days, a week, a month, upcoming dates, or a date range, optionally filtered by keyword or calendar name, with automatic overlap detection, RSVP status, recurring flags, join links, and cursor pagination. Read-only. For a plain single-day agenda card use day_plan; for free openings use find_free_time.',
         Type.Object(
           {
             period: Type.Optional(
@@ -256,6 +256,7 @@ registry.install(
             startDate: Type.Optional(Type.String({ description: 'Inclusive start day: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD.' })),
             endDate: Type.Optional(Type.String({ description: 'Inclusive end day: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD.' })),
             query: Type.Optional(Type.String({ description: 'Optional short keyword filter matched against title, location, details, or calendar name. Omit to inspect all events in the window.' })),
+            calendar: Type.Optional(Type.String({ description: 'Optional calendar name filter (for example Work or Family).' })),
             includeAllDay: Type.Optional(Type.Boolean({ description: 'Include all-day events (default true).' })),
             limit: Type.Optional(Type.Integer({ description: 'Events per page, 1 to 50 (default 20).' })),
             cursor: Type.Optional(Type.String({ description: 'Pagination cursor from a previous nextCursor value. Omit on the first call.' })),

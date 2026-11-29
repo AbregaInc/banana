@@ -22492,8 +22492,8 @@ First summarize the requested outcome. This is a personal organizer: asking what
 Check needsUnavailableData for the WHOLE requested answer: food logs cannot establish calories burned, health measurements, or workout performance. Do not substitute a partial chart for a comparison that also needs unavailable measurements. Opening a page needs no such requirements. Do not classify content inside a requested note/search as effects. Then choose the operation. Logging a NEW record for a past day is still creation, not existing_record_change. That requirement applies only when the person requests changing an already stored record. A plain request to OPEN a named page is always open_page, including Notes; list_notes is for retrieving actual recent notes, not opening the page.
 Supported outcomes:
 - open_page: open/show a module, dashboard, library, history or settings screen. Showing workout history or the latest workout means opening Workouts. Showing sleep trends or activity trends means opening Review; those are screens, not nutrition charts. Choose the page by subject: calendar=plan; exercise/workout=workouts; food=nutrition; notes=notes; routine=routines; podcasts/playback/listening=library; sleep/health/activity trends=review; account/preferences=settings; assistant=assistant.
-- day_plan: show the agenda card for ONE particular day, including today/tomorrow. Not multi-day ranges, edits, cancellation, routine changes or reminders.
-- list_calendar_events: list or verify calendar events across multiple days, a week, a month, upcoming dates, or a date range, optionally filtered by keyword; use when checking or confirming expected dates and times or finding missing or extra events across several days. Read-only.
+- day_plan: show the plain agenda card for ONE particular day, including today/tomorrow ("what's on my calendar today"). Never use day_plan for multi-day ranges, or for analytical questions (conflicts/overlaps, RSVP status, video join links, recurring events, calendar filtering, or event counts) even on a single day \u2014 use list_calendar_events for those.
+- list_calendar_events: list or analyze calendar events across a day, multiple days, a week, a month, upcoming dates, or a date range, optionally filtered by keyword or calendar name; returns overlaps[], myResponse (accepted/tentative/needsAction), othersAllDeclined, isRecurring, showsAsFree, joinURL, and alsoOnCalendars. Use for multi-day audits, schedule verification, overlaps, RSVPs, join links, recurring events, or calendar filtering even within a single day. Read-only.
 - find_free_time: the person's own availability for one day, this week, next week, or the next seven days in their included Google calendars, optionally with a duration or daily time window. Not travel feasibility or availability for other people.
 - list_notes: recent or paginated notes. read_note: a known note ID from prior tool results. search_app: find a single named calendar event, local title/text, or notes containing a phrase; use list_calendar_events instead for multi-day lists, schedule checks, or summaries of unavailable records. Search text is not a command to edit it.
 - create_note: explicitly create a NEW written note with supplied text. Never replace an existing note or use notes to log workouts, supplements, completed routines, reminders, or chat memory.
@@ -23022,7 +23022,7 @@ Excerpt: \u201C${excerpt}\u201D` },
       return { tools: readNote, pagingGuidance: "" };
     }
     const hasNextCursor = data.hasMore === true && typeof data.nextCursor === "string" && data.nextCursor.length > 0;
-    const emptyFilteredCalendar = last.toolName === "list_calendar_events" && count === 1 && data.totalCount === 0 && typeof data.query === "string" && data.query.trim().length > 0;
+    const emptyFilteredCalendar = last.toolName === "list_calendar_events" && count === 1 && data.totalCount === 0 && (typeof data.query === "string" && data.query.trim().length > 0 || typeof data.calendar === "string" && data.calendar.trim().length > 0);
     if (!hasNextCursor && !emptyFilteredCalendar) {
       return { tools: readNote, pagingGuidance: "" };
     }
@@ -23033,12 +23033,14 @@ Excerpt: \u201C${excerpt}\u201D` },
       continuationTool = JSON.parse(JSON.stringify(activeTool));
       if (continuationTool.parameters?.properties) {
         delete continuationTool.parameters.properties.query;
+        delete continuationTool.parameters.properties.calendar;
       }
     }
     const tools = last.toolName === "list_notes" ? [continuationTool, ...readNote.filter((t) => t.name !== continuationTool.name)] : [continuationTool];
+    const filterReason = [data.query ? `query "${data.query}"` : "", data.calendar ? `calendar "${data.calendar}"` : ""].filter(Boolean).join(" and ");
     const pagingGuidance = hasNextCursor ? `
 The previous ${last.toolName} result is incomplete (hasMore: true, nextCursor: "${data.nextCursor}"). If remaining items are needed to answer completely or verify every requested date, call ${last.toolName} again with the same parameters and cursor "${data.nextCursor}" before answering.` : `
-The previous list_calendar_events call with query "${data.query}" returned 0 matches. Call list_calendar_events once more WITHOUT query, covering the full date span from earliest to latest requested date (both startDate and endDate, or period: "upcoming"), to inspect all events in that window.`;
+The previous list_calendar_events call with ${filterReason || "filters"} returned 0 matches. Call list_calendar_events once more WITHOUT query or calendar filters, covering the full date span from earliest to latest requested date (both startDate and endDate, or period: "upcoming"), to inspect all events in that window.`;
     return { tools, pagingGuidance };
   }
   async function routeGeneration(request2, rawGenerate, signal) {
@@ -23104,7 +23106,9 @@ The previous list_calendar_events call with query "${data.query}" returned 0 mat
       } catch {
         data = null;
       }
-      if (count === 1 && data?.totalCount === 0 && typeof data?.query === "string" && data.query.trim().length > 0) {
+      const hasQuery = typeof data?.query === "string" && data.query.trim().length > 0;
+      const hasCalendar = typeof data?.calendar === "string" && data.calendar.trim().length > 0;
+      if (count === 1 && data?.totalCount === 0 && (hasQuery || hasCalendar)) {
         const span = windowSpanDays(data.window);
         const original = calendarCallFor(request2.messages, last);
         const args = {
@@ -23113,9 +23117,10 @@ The previous list_calendar_events call with query "${data.query}" returned 0 mat
         delete args.cursor;
         if (span <= 35) {
           delete args.query;
+          delete args.calendar;
           return call("list_calendar_events", args, "calendar-broaden-" + Date.now() + "-" + ++navigationSequence);
         }
-        if (span <= 95) {
+        if (span <= 95 && hasQuery) {
           const stopwords = /* @__PURE__ */ new Set(["with", "at", "on", "for", "the", "a", "an", "to", "in", "of", "by", "w"]);
           const contentTokens = (data.query.match(/[\p{L}\p{N}]+/gu) ?? []).filter((token) => !stopwords.has(token.toLowerCase()));
           if (contentTokens.length >= 2) {
@@ -23302,7 +23307,7 @@ The previous list_calendar_events call with query "${data.query}" returned 0 mat
     const stepInstructions = {
       search_mail: "Search now with the supplied keywords or filters. A single keyword such as a topic is enough. Archived mail is included in the retained index. The native results determine whether more detail is needed.",
       read_mail_thread: "Identify the thread to read. Return only its identifying topic phrase, plus a sender only if explicitly identified. Leave out the question the user wants answered after reading the thread, and leave out later actions such as drafting an event. A topic is enough. Banana reads the results and handles later actions such as a calendar draft. If there is no identifiable subject or topic, ask for the subject.",
-      list_calendar_events: 'Read calendar events for the requested window without modifying anything. Make ONE call spanning ALL requested dates (never emit separate calls per day). Whenever the user asks about "upcoming" events, asks whether there are extra or misplaced events, or gives day numbers without naming a month or year (such as "the 3rd, 8th, 15th"), ALWAYS use period: "upcoming" and omit startDate and endDate so extra events before or after the mentioned days are not cut off. Only set startDate/endDate when the user names concrete dates or a month (such as "December", "Dec 3 to Dec 8", or YYYY-MM-DD). Omit cursor on the first call.',
+      list_calendar_events: 'Read calendar events for the requested window without modifying anything. Make ONE call spanning ALL requested dates (never emit separate calls per day). For a single-day question (today, tomorrow, or one date), set startDate to that day word and omit endDate. Whenever the user asks about "upcoming" events, asks whether there are extra or misplaced events, or gives day numbers without naming a month or year (such as "the 3rd, 8th, 15th"), ALWAYS use period: "upcoming" and omit startDate and endDate so extra events before or after the mentioned days are not cut off. Only set startDate/endDate when the user names concrete dates or a month (such as "December", "Dec 3 to Dec 8", or YYYY-MM-DD). Use calendar only when the user names a specific calendar (e.g. Work or Family). Omit cursor on the first call.',
       prepare_event: "The activity is its title. Quote the supplied day phrase in dayEvidence or leave it empty for a time-only request. Native code resolves the next occurrence.",
       prepare_meal: "Extract only foods with user-supplied amounts. Ask for the missing amount rather than assuming a serving.",
       create_note: "Preserve the supplied note text, including quoted content.",
@@ -23457,12 +23462,22 @@ The previous list_calendar_events call with query "${data.query}" returned 0 mat
           } else {
             delete action.arguments.startDate;
             delete action.arguments.endDate;
+            const day = relativeDay(latest);
+            if (day && !/\b(?:week|month|upcoming|days?)\b/i.test(unquoted)) {
+              delete action.arguments.period;
+              action.arguments.startDate = day;
+            }
           }
         }
         if (typeof action.arguments.query === "string") {
           const trimmed = action.arguments.query.trim();
           if (trimmed) action.arguments.query = trimmed;
           else delete action.arguments.query;
+        }
+        if (typeof action.arguments.calendar === "string") {
+          const trimmed = action.arguments.calendar.trim();
+          if (trimmed) action.arguments.calendar = trimmed;
+          else delete action.arguments.calendar;
         }
       }
     }
@@ -25327,7 +25342,7 @@ What they cannot do: change, move, cancel, delete or undo existing events, notes
 When the request is missing something you need (which item or event, what time, AM or PM, what text, how much), ask one short question instead; that is not a limitation, so do not say "I can't".
 Nutrition: how much calories, protein, carbs or fat were logged (any period) use nutrition_view with metric and period; read_nutrients is only for other nutrients such as fiber or vitamins. Workouts, sleep, podcasts, invitation replies and attachments are not searchable: never use search_app or read_nutrients for them.
 When the person says it, that, the one or the thing without saying which ("Put it on the calendar"), ask which one they mean; do not answer with a limitation. Ask about a time in words such as "What time, AM or PM?". If amounts for a meal are missing or the person asks you to ask, ask how much.
-find_free_time only finds openings: it cannot tell overlaps, travel time between events, or what comes before a meeting. Event replies, attendees, attachments and time zone details are not stored.
+find_free_time only finds openings: it cannot tell overlaps or list events. Use list_calendar_events for overlaps/conflicts, RSVP status (myResponse), othersAllDeclined, recurring events, free markers (showsAsFree), video join links (joinURL), or filtering by calendar name. Full attendee lists, event attachments, and travel time estimates are not stored.
 Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, routines=routines, podcasts/listening=library, sleep/health/trends=review, preferences=settings, email=mail. Call open_page when the person asks to open, show, bring up or go to a page (for example "Bring up Settings so I can manage accounts myself" opens settings), even when they will do the rest themselves; otherwise only name the page.`;
   var session;
   var harness;
@@ -25509,7 +25524,7 @@ Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, rou
         ),
         tool(
           "list_calendar_events",
-          "List or verify calendar events across multiple days, a week, a month, upcoming dates, or a date range, optionally filtered by keyword, with cursor pagination. Read-only. For a single day agenda card use day_plan; for free openings use find_free_time.",
+          "List or verify calendar events across one or more days, a week, a month, upcoming dates, or a date range, optionally filtered by keyword or calendar name, with automatic overlap detection, RSVP status, recurring flags, join links, and cursor pagination. Read-only. For a plain single-day agenda card use day_plan; for free openings use find_free_time.",
           typebox_exports.Object(
             {
               period: typebox_exports.Optional(
@@ -25521,6 +25536,7 @@ Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, rou
               startDate: typebox_exports.Optional(typebox_exports.String({ description: "Inclusive start day: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD." })),
               endDate: typebox_exports.Optional(typebox_exports.String({ description: "Inclusive end day: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD." })),
               query: typebox_exports.Optional(typebox_exports.String({ description: "Optional short keyword filter matched against title, location, details, or calendar name. Omit to inspect all events in the window." })),
+              calendar: typebox_exports.Optional(typebox_exports.String({ description: "Optional calendar name filter (for example Work or Family)." })),
               includeAllDay: typebox_exports.Optional(typebox_exports.Boolean({ description: "Include all-day events (default true)." })),
               limit: typebox_exports.Optional(typebox_exports.Integer({ description: "Events per page, 1 to 50 (default 20)." })),
               cursor: typebox_exports.Optional(typebox_exports.String({ description: "Pagination cursor from a previous nextCursor value. Omit on the first call." }))
