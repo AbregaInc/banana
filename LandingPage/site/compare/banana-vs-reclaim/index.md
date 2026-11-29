@@ -13,6 +13,8 @@ Choose Banana if you want to plan around fixed commitments and keep personal tim
 | Routines | Set wake and wind-down routines around your calendar. | Habits finds time for recurring activities around other commitments. |
 | Booking | Share a personal booking link or send specific available times. | Scheduling Links offer times using Reclaim’s scheduling controls. |
 
+Switching from Reclaim Calendar Sync? Follow the [step-by-step guide to migrate from Reclaim to Banana](https://bananatheapp.com/guides/migrate-from-reclaim/index.md) to hand off your calendars across iPhone, iPad, Mac, the web app, notifications and booking links without duplicate Busy blocks.
+
 Checked November 24, 2026. [Reclaim features](https://reclaim.ai/) · [Reclaim plans and limits](https://reclaim.ai/pricing) · [Banana Calendar features](https://apps.apple.com/us/app/banana-daily-planner/id6792318022).
 
 ## A day in Banana
