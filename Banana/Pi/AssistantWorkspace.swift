@@ -23,6 +23,7 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var section: String?
     var query: String?
     var results: [Result]?
+    var hasMoreResults: Bool? = nil
     var sourceRequest: String?
     var mailAccessFingerprint: String?
 }
@@ -113,9 +114,13 @@ enum AssistantWorkspace {
             guard !query.isEmpty, query.count <= 120 else { throw AssistantFailure(message: "Enter a short search phrase.") }
             action.query = query; action.title = "Results for “\(query)”"
             if action.section == AppSection.plan.rawValue {
-                action.results = calendarSearch(query)
+                let found = calendarSearch(query)
+                action.results = found.results
+                action.hasMoreResults = found.hasMore ? true : nil
             } else {
-                action.results = await search(query)
+                let found = await search(query)
+                action.results = found.results
+                action.hasMoreResults = found.hasMore ? true : nil
             }
         }
         return action
@@ -272,26 +277,34 @@ enum AssistantWorkspace {
         NotificationCenter.default.post(name: .assistantOpenSection, object: section.rawValue)
     }
 
-    private static func calendarSearch(_ query: String) -> [AssistantAction.Result] {
-        ShellSearch.matchingPlanOccurrences(query, limit: 6).map { occurrence in
+    private static func calendarSearch(_ query: String) -> (results: [AssistantAction.Result], hasMore: Bool) {
+        let matches = ShellSearch.matchingPlanOccurrences(query, limit: 7)
+        let results = matches.prefix(6).map { occurrence in
             let date = occurrence.hasScheduledTime && occurrence.behavior != .allDay
                 ? occurrence.start.formatted(date: .abbreviated, time: .shortened)
                 : occurrence.start.formatted(date: .abbreviated, time: .omitted)
             return AssistantAction.Result(id: "plan:\(occurrence.id)", title: occurrence.title,
                                           detail: date, section: AppSection.plan.rawValue)
         }
+        return (Array(results), matches.count > 6)
     }
 
-    private static func search(_ query: String) async -> [AssistantAction.Result] {
+    private static func search(_ query: String) async -> (results: [AssistantAction.Result], hasMore: Bool) {
         var results: [AssistantAction.Result] = []
         var counts: [AppSection: Int] = [:]
+        var hasMore = false
         func add(_ id: String, _ title: String, _ detail: String, _ section: AppSection, matched: Bool = false) {
-            guard results.count < 30, counts[section, default: 0] < 6,
-                  matched || (title + " " + detail).localizedStandardContains(query) else { return }
+            guard matched || (title + " " + detail).localizedStandardContains(query) else { return }
+            guard results.count < 30, counts[section, default: 0] < 6 else {
+                hasMore = true
+                return
+            }
             counts[section, default: 0] += 1
             results.append(.init(id: id, title: title, detail: String(detail.prefix(240)), section: section.rawValue))
         }
-        for note in await VoiceNoteStore.shared.searchResults(query, limit: 6) {
+        let matchingNotes = await VoiceNoteStore.shared.searchResults(query, limit: 7)
+        if matchingNotes.count > 6 { hasMore = true }
+        for note in matchingNotes.prefix(6) {
             let text = note.transcript ?? ""; add("note:\(note.id)", note.displayTitle, text, .notes, matched: true)
         }
         for meal in WellnessStore.shared.meals.sorted(by: { $0.date > $1.date }) {
@@ -308,7 +321,7 @@ enum AssistantWorkspace {
         for podcast in WakeCoordinator.shared.library.podcasts { add("podcast:\(podcast.id)", podcast.title, "Podcast", .library) }
         for occurrence in OccurrenceStore.shared.occurrences { add("plan:\(occurrence.id)", occurrence.title, occurrence.start.formatted(), .plan) }
         for section in AppSection.macSidebar { add("page:\(section.id)", section.title, "Banana page", section) }
-        return results
+        return (results, hasMore)
     }
 }
 
