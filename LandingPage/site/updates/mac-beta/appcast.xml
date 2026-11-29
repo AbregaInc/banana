@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (202)</title>
-      <description>Standalone Busy, Private, and Reserved blockers on your own calendars now appear in Banana and mirror to your other calendars.</description>
+      <title>Banana Beta 1.0.8 (203)</title>
+      <description>Multi-day calendar queries, schedule audits, bounded pagination, and honest search truncation notices in Ask or add.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-202/Banana.dmg" length="386870062" type="application/octet-stream" sparkle:version="202" sparkle:shortVersionString="1.0.8" sparkle:edSignature="FlLil/Rgy1JkTAQFB0Qv5tadt2X9odGRPkponXmGWpB4kM/afK3zpuqD5LclcmfZWLbZL70gwPJxo9qvT6WgDw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-203/Banana.dmg" length="387025279" type="application/octet-stream" sparkle:version="203" sparkle:shortVersionString="1.0.8" sparkle:edSignature="aR262iL3DUly6/dmFgOXzTLeWOD5BEbilMj0m577SQ7S/STpWqyA7OpfHC0Hh/IBwSNgPH4+qkA6YQNk08NqDg==" />
     </item>
   </channel>
 </rss>
