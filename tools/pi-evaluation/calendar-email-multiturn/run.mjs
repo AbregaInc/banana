@@ -1,0 +1,706 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { formatMarkdown, gradeRun } from './score.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, '../../..');
+const MLX_SERVE = '/Applications/Banana Beta.app/Contents/Resources/MlxServe/mlx-serve';
+
+const args = new Map();
+for (let i = 2; i < process.argv.length; ) {
+  const k = process.argv[i];
+  const v = process.argv[i + 1];
+  if (!['--model-path', '--port', '--mode', '--thinking', '--out', '--scenario', '--max-rounds'].includes(k) || !v) {
+    throw Error('Usage: node run.mjs --model-path DIR --port PORT --mode routed|norouter --thinking off|budget256 --out DIR [--scenario ID] [--max-rounds N]');
+  }
+  args.set(k, v);
+  i += 2;
+}
+
+const modelPath = args.get('--model-path');
+const port = Number(args.get('--port'));
+const mode = args.get('--mode');
+const thinking = args.get('--thinking');
+const outDir = args.get('--out');
+const filterScenario = args.get('--scenario') ?? null;
+const maxRounds = Number(args.get('--max-rounds') ?? 8);
+if (!['routed', 'norouter'].includes(mode)) throw Error('--mode must be routed or norouter');
+if (!['off', 'budget256'].includes(thinking)) throw Error('--thinking must be off or budget256');
+if (!Number.isInteger(port) || port < 1024) throw Error('--port must be an integer >= 1024');
+
+const fixtures = JSON.parse(readFileSync(join(HERE, 'fixtures.json'), 'utf8'));
+const scenarios = JSON.parse(readFileSync(join(HERE, 'scenarios.json'), 'utf8'))
+  .filter((s) => !filterScenario || s.id === filterScenario);
+
+function compileDriver() {
+  const temp = mkdtempSync(join(tmpdir(), 'banana-eval-driver-'));
+  const bin = join(temp, 'calendar-driver');
+  execFileSync('swiftc', [
+    '-D', 'BANANA_AI',
+    join(REPO, 'Banana/Pi/AssistantFailure.swift'),
+    join(REPO, 'Banana/Pi/AssistantCalendarIdentity.swift'),
+    join(REPO, 'Banana/Pi/AssistantCalendarQuery.swift'),
+    join(REPO, 'Banana/Pi/AssistantFreeTime.swift'),
+    join(REPO, 'Banana/Pi/AssistantMailQuery.swift'),
+    join(HERE, 'calendar-driver.swift'),
+    '-o', bin,
+  ], { stdio: 'inherit' });
+  return { temp, bin };
+}
+
+function runSwiftDriver(bin, payload) {
+  try {
+    const out = execFileSync(bin, [], { input: JSON.stringify(payload), encoding: 'utf8' }).trim();
+    return { ok: true, value: JSON.parse(out) };
+  } catch (err) {
+    const stdout = (err.stdout ?? '').toString().trim();
+    try {
+      const parsed = JSON.parse(stdout);
+      return { ok: false, error: parsed.error ?? 'Tool failed' };
+    } catch {
+      return { ok: false, error: err.message };
+    }
+  }
+}
+
+async function loadAgentRuntime() {
+  const agentBundle = readFileSync(join(REPO, 'Banana/Pi/Resources/pi-agent.js'), 'utf8');
+  const scope = vm.createContext({
+    nativeAgentConfiguration: JSON.stringify({ mailAvailable: true, mailEvidenceAvailable: true }),
+    nativeCurrentClock: () => JSON.stringify(fixtures.clock),
+    crypto: globalThis.crypto,
+    performance: globalThis.performance,
+    DOMException: globalThis.DOMException,
+    reportError: (...args) => console.error(...args),
+    console, TextEncoder, TextDecoder, URL, URLSearchParams, AbortController, setTimeout, clearTimeout, queueMicrotask,
+  });
+  vm.runInContext('globalThis.self = globalThis; globalThis.structuredClone = (v) => v === undefined ? undefined : JSON.parse(JSON.stringify(v));', scope);
+  const close = agentBundle.lastIndexOf('})();');
+  if (close < 0) throw Error('Unexpected pi-agent.js format');
+  vm.runInContext(
+    agentBundle.slice(0, close) + `
+      globalThis.evalRoute = routeGeneration;
+      globalThis.evalRequestSpec = async () => {
+        const sections = [];
+        for (const { section } of registry.snapshot().sections()) {
+          const text = await section.render({ read: { snapshot: async () => null }, conversationId: 1 }, BACKGROUND_CONTEXT);
+          if (text) sections.push(section.tag === false ? text : '<' + section.key + '>\\n' + text + '\\n</' + section.key + '>');
+        }
+        return {
+          instructions: [currentInstructions(), ...sections].join('\\n'),
+          tools: registry.snapshot().tools().map(({ tool }) => ({
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+          })),
+        };
+      };
+    ` + agentBundle.slice(close),
+    scope,
+  );
+  const base = JSON.parse(JSON.stringify(await scope.evalRequestSpec()));
+  return {
+    base,
+    route: mode === 'routed' ? scope.evalRoute : (req, generate, signal) => generate(req, signal),
+    agentBundleSHA256: createHash('sha256').update(agentBundle).digest('hex'),
+  };
+}
+
+function createMailBridge() {
+  return {
+    filterThreads(args = {}) {
+      const box = args.mailbox ?? null;
+      const needle = typeof args.query === 'string' ? args.query.trim().toLowerCase() : null;
+      const senderNeedle = typeof args.sender === 'string' ? args.sender.trim().toLowerCase() : null;
+      const labelNeedle = typeof args.label === 'string' ? args.label.trim().toLowerCase() : null;
+      let rows = fixtures.mailThreads.filter((t) => {
+        if (t.mailboxes.includes('spam')) return false;
+        if (box && box !== 'all' && !t.mailboxes.includes(box)) return false;
+        if (args.unread === true && !t.unread) return false;
+        if (args.unread === false && t.unread) return false;
+        if (args.hasAttachment === true && !t.hasAttachment) return false;
+        if (labelNeedle && !t.labels.some((l) => l.toLowerCase() === labelNeedle)) return false;
+        if (senderNeedle && !t.sender.toLowerCase().includes(senderNeedle) && !t.messages.some((m) => m.sender.toLowerCase().includes(senderNeedle))) return false;
+        if (needle) {
+          const tokens = needle.split(/\s+/).filter(Boolean);
+          const hay = (t.subject + ' ' + t.sender + ' ' + t.snippet + ' ' + t.messages.map((m) => m.sender + ' ' + m.text).join(' ')).toLowerCase();
+          if (!tokens.every((tok) => hay.includes(tok))) return false;
+        }
+        return true;
+      });
+      rows = [...rows].sort((a, b) => Date.parse(b.lastDate) - Date.parse(a.lastDate));
+      return rows;
+    },
+
+    execute(toolName, rawArgs, driverBin) {
+      const validation = runSwiftDriver(driverBin, {
+        op: 'validate_mail',
+        mailTool: toolName,
+        now: fixtures.clock.instant,
+        timeZone: fixtures.clock.timeZone,
+        events: [],
+        argumentsRaw: JSON.stringify(rawArgs ?? {}),
+      });
+      if (!validation.ok) return { isError: true, text: validation.error };
+
+      if (toolName === 'read_mail_inbox') {
+        const box = rawArgs.mailbox ?? 'inbox';
+        const limit = Math.min(25, Math.max(1, rawArgs.limit ?? 12));
+        const rows = this.filterThreads({ mailbox: box, unread: rawArgs.unread });
+        const offset = typeof rawArgs.cursor === 'string' && rawArgs.cursor.startsWith('k:') ? Number(rawArgs.cursor.split(':')[1]) : 0;
+        const slice = rows.slice(offset, offset + limit);
+        const hasMore = offset + slice.length < rows.length;
+        const nextCursor = hasMore ? `k:${offset + slice.length}:0` : undefined;
+        return {
+          isError: false,
+          text: JSON.stringify({
+            mailbox: box,
+            threads: slice.map((t) => ({
+              subject: t.subject,
+              snippet: t.snippet,
+              date: t.lastDate,
+              unread: t.unread,
+              latestMessageIsMine: t.latestMessageIsMine,
+              selectionKey: t.selectionKey,
+              sender: t.sender,
+              hasAttachment: t.hasAttachment,
+              messageCount: t.messages.length,
+            })),
+            returnedCount: slice.length,
+            hasMore,
+            ...(nextCursor ? { nextCursor } : {}),
+          }),
+        };
+      }
+
+      if (toolName === 'search_mail') {
+        const limit = Math.min(25, Math.max(1, rawArgs.limit ?? 10));
+        const rows = this.filterThreads(rawArgs);
+        const offset = typeof rawArgs.cursor === 'string' && rawArgs.cursor.startsWith('k:') ? Number(rawArgs.cursor.split(':')[1]) : 0;
+        const slice = rows.slice(offset, offset + limit);
+        const hasMore = offset + slice.length < rows.length;
+        return {
+          isError: false,
+          text: JSON.stringify({
+            action: {
+              kind: 'search',
+              section: 'mail',
+              matchCount: slice.length,
+              ...(hasMore ? { hasMoreResults: true, nextCursor: `k:${offset + slice.length}:0` } : {}),
+            },
+            matchesPreview: slice.map((t) => ({ subject: t.subject, date: t.lastDate })),
+            saved: false,
+          }),
+        };
+      }
+
+      if (toolName === 'read_mail_thread') {
+        const matches = rawArgs.selectionKey
+          ? fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.selectionKey === rawArgs.selectionKey)
+          : this.filterThreads(rawArgs);
+        const titles = matches.map((m) => m.subject);
+        const choices = matches.map((m) => ({ key: m.selectionKey, detail: `${m.sender} · ${m.lastDate.slice(0, 10)}` }));
+        if (!matches.length) {
+          return { isError: false, text: JSON.stringify({ matches: [], choices: [], messages: [], moreMessages: false, hasMoreMessages: false, attachments: [] }) };
+        }
+        const maxThreads = Math.min(4, Math.max(1, rawArgs.maxThreads ?? 1));
+        if (matches.length > 1 && maxThreads === 1) {
+          return { isError: false, text: JSON.stringify({ matches: titles, choices, messages: [], moreMessages: false, hasMoreMessages: false, attachments: [] }) };
+        }
+        const msgLimit = Math.min(10, Math.max(1, rawArgs.limit ?? 6));
+        const msgOffset = typeof rawArgs.cursor === 'string' && rawArgs.cursor.startsWith('m:') ? Number(rawArgs.cursor.slice(2)) : 0;
+        const includeDrafts = rawArgs.includeDrafts === true || rawArgs.mailbox === 'drafts';
+        const targets = matches.slice(0, maxThreads);
+        const details = targets.map((t) => {
+          const visibleMsgs = t.messages.filter((m) => includeDrafts || !m.isDraft);
+          const slice = visibleMsgs.slice(msgOffset, msgOffset + msgLimit);
+          const hasMore = msgOffset + slice.length < visibleMsgs.length;
+          return {
+            subject: t.subject,
+            selectionKey: t.selectionKey,
+            messages: slice,
+            moreMessages: hasMore,
+            nextCursor: hasMore ? `m:${msgOffset + slice.length}` : undefined,
+            attachments: t.attachments.map((a) => ({
+              filename: a.filename,
+              mimeType: a.mimeType,
+              cached: a.cached,
+              extractable: a.extractable,
+              sizeBytes: a.sizeBytes,
+            })),
+          };
+        });
+        const p = details[0];
+        return {
+          isError: false,
+          text: JSON.stringify({
+            matches: titles,
+            choices: targets.length === 1 ? [{ key: p.selectionKey, detail: '' }] : choices,
+            messages: p.messages,
+            moreMessages: p.moreMessages,
+            hasMoreMessages: p.moreMessages,
+            ...(p.nextCursor ? { nextCursor: p.nextCursor } : {}),
+            attachments: p.attachments,
+            ...(maxThreads > 1 ? { threads: details } : {}),
+          }),
+        };
+      }
+
+      if (toolName === 'read_mail_attachments') {
+        let matches = rawArgs.selectionKey
+          ? fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.selectionKey === rawArgs.selectionKey)
+          : this.filterThreads({ query: rawArgs.query, sender: rawArgs.sender });
+        if (!rawArgs.selectionKey && !rawArgs.query && !rawArgs.sender && rawArgs.filename) {
+          const fNeedle = String(rawArgs.filename).toLowerCase();
+          matches = fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.attachments.some((a) => a.filename.toLowerCase().includes(fNeedle)));
+        }
+        const titles = matches.map((m) => m.subject);
+        const choices = matches.map((m) => ({ key: m.selectionKey, detail: `${m.sender} · ${m.lastDate.slice(0, 10)}` }));
+        if (!matches.length || matches.length > 1) {
+          return { isError: false, text: JSON.stringify({ matches: titles, choices, attachments: [] }) };
+        }
+        const match = matches[0];
+        const fNeedle = rawArgs.filename ? String(rawArgs.filename).toLowerCase() : null;
+        const files = match.attachments
+          .filter((a) => !fNeedle || a.filename.toLowerCase().includes(fNeedle))
+          .slice(0, 3)
+          .map((a) => ({
+            filename: a.filename,
+            mimeType: a.mimeType,
+            status: a.status,
+            ...(a.text ? { text: a.text } : {}),
+            coverage: a.coverage ?? (a.status === 'extracted' ? 'cached attachment excerpt' : ''),
+            sender: match.sender,
+            sent: match.lastDate,
+            subject: match.subject,
+          }));
+        return { isError: false, text: JSON.stringify({ matches: titles, choices, attachments: files }) };
+      }
+
+      return { isError: true, text: `Unsupported mail tool ${toolName}` };
+    },
+  };
+}
+
+function buildMlxPayload(req, serverModel, recovery, useBudgetThinking) {
+  const messages = [{ role: 'system', content: req.instructions }];
+  for (const m of req.messages) {
+    if (m.role === 'user') {
+      messages.push({ role: 'user', content: m.text });
+    } else if (m.role === 'assistant') {
+      const texts = (m.content ?? []).filter((p) => p.type === 'text').map((p) => p.text);
+      const calls = (m.content ?? [])
+        .filter((p) => p.type === 'toolCall')
+        .map((p) => ({
+          id: p.id,
+          type: 'function',
+          function: { name: p.name, arguments: JSON.stringify(p.arguments) },
+        }));
+      const msg = { role: 'assistant', content: texts.join('\n') };
+      if (calls.length) msg.tool_calls = calls;
+      messages.push(msg);
+    } else if (m.role === 'toolResult') {
+      messages.push({
+        role: 'tool',
+        tool_call_id: m.toolCallId,
+        content: (m.isError ? 'Tool failed: ' : '') + m.text,
+      });
+    }
+  }
+  const body = {
+    model: serverModel,
+    messages,
+    stream: false,
+    max_tokens: 3072,
+    temperature: req.temperature ?? 0.2,
+    top_p: 0.95,
+    top_k: 20,
+    enable_thinking: Boolean(useBudgetThinking && !recovery),
+    reasoning_effort: useBudgetThinking && !recovery ? 'low' : 'none',
+    ...(useBudgetThinking && !recovery ? { reasoning_budget_tokens: 256 } : {}),
+  };
+
+  if (!recovery && req.tools?.length) {
+    body.tools = req.tools.map((t) => ({
+      type: 'function',
+      function: { name: t.name, description: t.description, parameters: t.parameters },
+    }));
+    body.tool_choice = req.toolChoice ?? 'auto';
+    body.parallel_tool_calls = false;
+  } else if (recovery && req.tools?.length) {
+    const variants = req.tools.map((t) => ({
+      type: 'object',
+      additionalProperties: false,
+      required: ['type', 'name', 'arguments'],
+      properties: {
+        type: { const: 'tool_call' },
+        name: { const: t.name },
+        arguments: t.parameters,
+      },
+    }));
+    if ((req.toolChoice ?? 'auto') === 'auto') {
+      variants.push({
+        type: 'object',
+        additionalProperties: false,
+        required: ['type', 'text'],
+        properties: { type: { const: 'text' }, text: { type: 'string', minLength: 1 } },
+      });
+    }
+    const schema = variants.length === 1 ? variants[0] : { anyOf: variants };
+    const catalog = req.tools.map((t) => `- ${t.name}: ${t.description ?? ''}`).join('\n');
+    body.messages = [
+      {
+        role: 'system',
+        content: `${req.instructions}\n\nAvailable tools:\n${catalog}\n\nReply with ONE JSON object matching the required schema.`,
+      },
+      ...messages.slice(1),
+    ];
+    body.response_format = {
+      type: 'json_schema',
+      json_schema: { name: 'assistant_step', schema },
+    };
+  }
+  return body;
+}
+
+function makeModelInvoker(endpoint, serverModel) {
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let modelErrors = 0;
+
+  async function post(payload) {
+    const r = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      modelErrors++;
+      throw Error(`mlx-serve HTTP ${r.status}: ${(await r.text()).slice(0, 400)}`);
+    }
+    const data = await r.json();
+    promptTokens += data.usage?.prompt_tokens ?? 0;
+    completionTokens += data.usage?.completion_tokens ?? 0;
+    return data;
+  }
+
+  async function generate(req) {
+    const isSynthesis = !req.tools?.length || req.messages.some((m) => m.role === 'toolResult');
+    const useBudgetThinking = thinking === 'budget256' && isSynthesis;
+    const first = await post(buildMlxPayload(req, serverModel, false, useBudgetThinking));
+    const choice = first.choices?.[0]?.message;
+    const content = [];
+    if (typeof choice?.content === 'string' && choice.content.trim()) {
+      content.push({ type: 'text', text: choice.content.trim() });
+    }
+    let badToolArgs = false;
+    for (const call of choice?.tool_calls ?? []) {
+      try {
+        content.push({
+          type: 'toolCall',
+          id: call.id || `call_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+          name: call.function.name,
+          arguments: JSON.parse(call.function.arguments),
+        });
+      } catch {
+        badToolArgs = true;
+      }
+    }
+    if (badToolArgs) modelErrors++;
+    if (content.length > 0 && !badToolArgs) return { content };
+
+    if (!req.tools?.length) {
+      modelErrors++;
+      return { content: [{ type: 'text', text: 'The local model returned an empty response.' }] };
+    }
+    try {
+      const rec = await post(buildMlxPayload(req, serverModel, true, false));
+      const env = JSON.parse(rec.choices[0].message.content);
+      if (env.type === 'tool_call') {
+        return {
+          content: [{ type: 'toolCall', id: `rec_${Date.now()}`, name: env.name, arguments: env.arguments }],
+          recovered: true,
+        };
+      }
+      return { content: [{ type: 'text', text: env.text ?? '' }], recovered: true };
+    } catch {
+      modelErrors++;
+      return { content: [{ type: 'text', text: 'The local model returned invalid tool arguments.' }] };
+    }
+  }
+
+  return {
+    generate,
+    stats: () => ({ promptTokens, completionTokens, modelErrors }),
+  };
+}
+
+async function runComposerScenario(scenario, driverBin, endpoint, serverModel) {
+  const mailBundle = readFileSync(join(REPO, 'Banana/Pi/Resources/pi-mail.js'), 'utf8');
+  const invoker = makeModelInvoker(endpoint, serverModel);
+  const toolCalls = [];
+  const startedAt = Date.now();
+  const mailScope = vm.createContext({
+    nativeToolStart(raw, callback) {
+      const req = JSON.parse(raw);
+      const name = req.name;
+      const args = req.arguments ?? {};
+      toolCalls.push({ name, arguments: args });
+      if (['list_calendar_events', 'find_free_time', 'check_time'].includes(name)) {
+        const res = runSwiftDriver(driverBin, {
+          op: name,
+          now: fixtures.clock.instant,
+          timeZone: fixtures.clock.timeZone,
+          events: fixtures.calendarEvents,
+          argumentsRaw: JSON.stringify(args),
+        });
+        callback(JSON.stringify(res.ok ? { ok: true, value: res.value } : { ok: false, error: { message: res.error } }));
+        return 1;
+      }
+      if (name === 'check_reply' || name === 'submit_reply') {
+        const body = typeof args.body === 'string' ? args.body.trim() : '';
+        callback(JSON.stringify({ ok: true, value: { ok: true, body, accepted: true } }));
+        return 2;
+      }
+      if (name === 'check_picker') {
+        callback(JSON.stringify({ ok: true, value: { ok: true, picker: { reply: args.reply ?? 'needed', questions: args.questions ?? [] } } }));
+        return 3;
+      }
+      if (name === 'ask_owner') {
+        callback(JSON.stringify({ ok: true, value: { ok: true, accepted: true, questions: args.questions ?? [] } }));
+        return 3;
+      }
+      callback(JSON.stringify({ ok: true, value: { records: [] } }));
+      return 4;
+    },
+    nativeToolCancel() {},
+    nativeModelStart(raw, callback) {
+      const req = JSON.parse(raw);
+      invoker.generate(req).then(
+        (val) => callback(JSON.stringify({ ok: true, value: val })),
+        (err) => callback(JSON.stringify({ ok: false, error: { message: err.message } })),
+      );
+      return 1;
+    },
+    nativeModelCancel() {},
+    nativeModelStatus: () => JSON.stringify({ available: true, contextWindow: 32768 }),
+    nativeLog() {},
+    crypto: globalThis.crypto,
+    performance: globalThis.performance,
+    DOMException: globalThis.DOMException,
+    reportError: (...args) => console.error(...args),
+    console, TextEncoder, TextDecoder, URL, URLSearchParams, AbortController, setTimeout, clearTimeout, queueMicrotask,
+  });
+  vm.runInContext('globalThis.self = globalThis; globalThis.structuredClone = (v) => v === undefined ? undefined : JSON.parse(JSON.stringify(v));', mailScope);
+  vm.runInContext(mailBundle, mailScope);
+  const mailReq = {
+    provider: 'mac-local',
+    modelId: serverModel,
+    contextWindow: 32768,
+    maxTokens: 3072,
+    thinking: thinking === 'budget256' ? 'low' : 'off',
+    ...(thinking === 'budget256' ? { reasoningBudget: 256 } : {}),
+    toolChoice: 'required',
+    temperature: 0.4,
+    picker: true,
+    task: fixtures.composerScenario.task,
+    email: fixtures.composerScenario.email,
+  };
+  const outcome = await new Promise((resolve) => {
+    mailScope.bananaMailReply(JSON.stringify(mailReq), (raw) => resolve(JSON.parse(raw)));
+  });
+  const questionText = Array.isArray(outcome.questions) ? outcome.questions.map((q) => q.question).join(' ') : null;
+  const finalText = outcome.body ?? outcome.clarification ?? questionText ?? outcome.reason ?? outcome.error ?? '';
+  const terminalTool = outcome.body ? 'submit_reply' : outcome.questions ? 'ask_owner' : outcome.noReply ? 'no_reply_needed' : outcome.error ? 'error' : null;
+  return {
+    id: scenario.id,
+    category: scenario.category,
+    title: scenario.title,
+    turns: [{
+      expect: scenario.turns[0].expect,
+      toolCalls,
+      terminalTool,
+      finalText,
+      durationMs: Date.now() - startedAt,
+      rounds: toolCalls.length,
+      usage: invoker.stats(),
+      modelErrors: invoker.stats().modelErrors,
+      ...(outcome.error ? { error: outcome.error } : {}),
+    }],
+  };
+}
+
+async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoint, serverModel) {
+  const messages = [];
+  const turnReports = [];
+  const terminalTools = new Set(['day_plan', 'prepare_event', 'prepare_event_from_email', 'create_note', 'prepare_meal', 'open_page', 'search_app']);
+
+  for (const turn of scenario.turns) {
+    messages.push({ role: 'user', text: turn.user });
+    const invoker = makeModelInvoker(endpoint, serverModel);
+    const turnToolCalls = [];
+    const startedAt = Date.now();
+    let finalText = null;
+    let terminalTool = null;
+    let rounds = 0;
+
+    for (let r = 0; r < maxRounds; r++) {
+      rounds = r + 1;
+      const out = await runtime.route(
+        {
+          instructions: runtime.base.instructions,
+          tools: runtime.base.tools,
+          messages: [...messages],
+          temperature: 0.2,
+        },
+        invoker.generate,
+      );
+      const calls = (out.content ?? []).filter((p) => p.type === 'toolCall');
+      if (!calls.length) {
+        finalText = (out.content ?? []).filter((p) => p.type === 'text').map((p) => p.text).join('\n').trim();
+        messages.push({ role: 'assistant', content: [{ type: 'text', text: finalText }] });
+        break;
+      }
+
+      const call = calls[0];
+      turnToolCalls.push({ name: call.name, arguments: call.arguments, recovered: Boolean(out.recovered) });
+      messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: call.id, name: call.name, arguments: call.arguments }] });
+
+      let result;
+      if (['list_calendar_events', 'find_free_time', 'check_calendar_interval', 'day_plan'].includes(call.name)) {
+        const res = runSwiftDriver(driverBin, {
+          op: call.name,
+          now: fixtures.clock.instant,
+          timeZone: fixtures.clock.timeZone,
+          events: fixtures.calendarEvents,
+          argumentsRaw: JSON.stringify(call.arguments ?? {}),
+        });
+        result = res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
+      } else if (['read_mail_inbox', 'read_mail_thread', 'read_mail_attachments', 'search_mail'].includes(call.name)) {
+        result = mailBridge.execute(call.name, call.arguments, driverBin);
+      } else if (['prepare_event', 'prepare_event_from_email', 'create_note', 'open_page', 'search_app'].includes(call.name)) {
+        result = { isError: false, text: JSON.stringify({ action: { kind: call.name, ...call.arguments }, saved: false }) };
+      } else {
+        result = { isError: true, text: `Unsupported tool ${call.name}` };
+      }
+
+      messages.push({ role: 'toolResult', toolCallId: call.id, toolName: call.name, text: result.text, isError: result.isError });
+      if (terminalTools.has(call.name)) {
+        terminalTool = call.name;
+        if (call.name === 'day_plan' && !result.isError) {
+          try {
+            const dp = JSON.parse(result.text);
+            const titles = (dp.items ?? []).map((item) => `${item.title} (${item.start})`).join('; ');
+            finalText = `Shown day_plan for ${dp.date ?? 'day'}: ${titles || 'no events'}.`;
+          } catch {
+            finalText = 'Shown day_plan card.';
+          }
+        } else {
+          finalText = `Shown ${call.name} card.`;
+        }
+        messages.push({ role: 'assistant', content: [{ type: 'text', text: finalText }] });
+        break;
+      }
+    }
+
+    const st = invoker.stats();
+    turnReports.push({
+      expect: turn.expect,
+      toolCalls: turnToolCalls,
+      terminalTool,
+      finalText,
+      durationMs: Date.now() - startedAt,
+      rounds,
+      usage: { promptTokens: st.promptTokens, completionTokens: st.completionTokens },
+      modelErrors: st.modelErrors,
+      ...(finalText === null && terminalTool === null ? { error: `Exceeded maxRounds=${maxRounds}` } : {}),
+    });
+  }
+
+  return {
+    id: scenario.id,
+    category: scenario.category,
+    title: scenario.title,
+    turns: turnReports,
+  };
+}
+
+async function waitForServer(child, getStderr) {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      const tail = getStderr().slice(-1200).trim();
+      throw Error(`mlx-serve exited with ${child.exitCode}${tail ? `\n${tail}` : ''}`);
+    }
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/v1/models`);
+      if (r.ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  const tail = getStderr().slice(-1200).trim();
+  throw Error(`Timed out waiting for mlx-serve${tail ? `\n${tail}` : ''}`);
+}
+
+mkdirSync(outDir, { recursive: true });
+const { temp, bin: driverBin } = compileDriver();
+const runtime = await loadAgentRuntime();
+const mailBridge = createMailBridge();
+
+const mlxArgs = ['--model', modelPath, '--host', '127.0.0.1', '--port', String(port), '--no-vision', '--ctx-size', '32768', '--max-tokens', '3072', '--prefix-cache-mem', '1GB', '--no-pld'];
+try {
+  const modelCfg = JSON.parse(readFileSync(join(modelPath, 'config.json'), 'utf8'));
+  const modelType = String(modelCfg.model_type ?? '').toLowerCase();
+  if (modelType.startsWith('qwen3_5')) {
+    mlxArgs.push('--prefill-chunk', '512', '--ssm-checkpoint-stride', '512');
+  } else if (modelType.startsWith('lfm2')) {
+    mlxArgs.push('--prefill-chunk', '256', '--ssm-checkpoint-stride', '256');
+  }
+} catch {}
+const child = spawn(MLX_SERVE, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+let stderr = '';
+child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+
+try {
+  await waitForServer(child, () => stderr);
+  const modelsJson = await (await fetch(`http://127.0.0.1:${port}/v1/models`)).json();
+  const serverModel = modelsJson.data[0].id;
+  const endpoint = `http://127.0.0.1:${port}/v1/chat/completions`;
+  const results = [];
+
+  for (const scenario of scenarios) {
+    const res = scenario.surface === 'mail-composer'
+      ? await runComposerScenario(scenario, driverBin, endpoint, serverModel)
+      : await runChatScenario(scenario, runtime, mailBridge, driverBin, endpoint, serverModel);
+    results.push(res);
+    const ok = res.turns.every((t) => !t.error);
+    console.error(`[${serverModel} ${mode}/${thinking}] ${res.id} -> ${res.turns.map((t) => `${t.rounds}r/${t.durationMs}ms`).join(', ')} (${ok ? 'ran' : 'err'})`);
+  }
+
+  const meta = {
+    model: serverModel,
+    modelPath,
+    mode,
+    thinking,
+    agentBundleSHA256: runtime.agentBundleSHA256,
+    scenarioCount: scenarios.length,
+    ranAt: new Date().toISOString(),
+  };
+  writeFileSync(join(outDir, 'results.json'), JSON.stringify({ meta, results }, null, 2) + '\n');
+  const summary = gradeRun(results, meta);
+  writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+  writeFileSync(join(outDir, 'summary.md'), formatMarkdown(summary));
+  process.stdout.write(formatMarkdown(summary));
+} finally {
+  child.kill('SIGTERM');
+  await new Promise((resolveExit) => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolveExit(); }, 4000);
+    child.once('exit', () => { clearTimeout(timer); resolveExit(); });
+  });
+  rmSync(temp, { recursive: true, force: true });
+}
