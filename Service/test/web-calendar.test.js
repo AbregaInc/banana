@@ -8,17 +8,29 @@ const event=(id='one',overrides={})=>({id,summary:'Design review',start:{dateTim
 const fetched=(e,calendar=cal())=>({event:e,calendar,email:'me@example.com'});
 const build=(events,settings)=>calendarAgenda(events,settings);
 
-test('native agenda parity: every Banana variant’s titled block and foreign bare Busy are excluded',()=>{
+test('native agenda parity: every Banana variant’s titled block is excluded; standalone owned Busy/Private/Reserved show while untitled stays hidden',()=>{
   const a=['banana','banana-beta','quarters'].map(v=>fetched(event(v,{summary:'Travel home',extendedProperties:{private:{bananaVariant:v,bananaItemID:'travel-42'}}})));
-  a.push(fetched(event('busy',{summary:'Busy'})));
   assert.deepEqual(build(a),[]);
   assert.equal(build([fetched(event('other',{extendedProperties:{private:{bananaVariant:'another-app',bananaItemID:'x'}}}))]).length,1);
   assert.equal(build([fetched(event('incomplete',{extendedProperties:{private:{bananaVariant:'banana'}}}))]).length,1);
+  for(const summary of ['Busy','Private','Reserved']){
+    const rows=build([fetched(event(`own-${summary}`,{summary}))]);
+    assert.equal(rows.length,1,summary);
+    assert.equal(rows[0].title,summary);
+  }
+  assert.equal(build([fetched(event('coexists-own',{summary:'Busy'})),fetched(event('coexists-shared',{summary:'Busy'}),cal('partner@example.com',{accessRole:'reader',dataOwner:'partner@example.com'}))]).length,2);
+  const collapsed=build([fetched(event('b1',{summary:'Busy',iCalUID:'uid-1'}),cal('personal')),fetched(event('b2',{summary:'Busy',iCalUID:'uid-2'}),cal('work'))]);
+  assert.equal(collapsed.length,1);
+  assert.equal(collapsed[0].title,'Busy');
+  assert.deepEqual(collapsed[0].alsoOn.map(c=>c.calendarID),['work']);
+  const shadowed=build([fetched(event('real',{summary:'Dentist',iCalUID:'dentist-uid'}),cal('personal')),fetched(event('dup-busy',{summary:'Busy',iCalUID:'dup-uid'}),cal('work'))]);
+  assert.deepEqual(shadowed.map(r=>r.title),['Dentist']);
 });
-test('native agenda parity: privacy placeholders are coverage, but a Busy invitation with human guests shows',()=>{
-  for(const summary of ['', 'Busy','Private','Reserved','No title','(no title)'])assert.equal(build([fetched(event('p',{summary}))]).length,0,summary);
+test('native agenda parity: untitled solo owned events stay hidden while untitled with human guests shows',()=>{
+  for(const summary of ['', '   ', undefined])assert.equal(build([fetched(event('p',{summary}))]).length,0,String(summary));
   assert.equal(build([fetched(event('invite',{summary:'Busy',attendees:[{self:true,responseStatus:'accepted'},{email:'friend@example.com'}]}))]).length,1);
-  assert.equal(build([fetched(event('room',{summary:'Busy',attendees:[{email:'room@resource.calendar.google.com'}]}))]).length,0);
+  assert.equal(build([fetched(event('guest-untitled',{summary:'',attendees:[{email:'friend@example.com'}]}))])[0].title,'your meeting');
+  assert.equal(build([fetched(event('room',{summary:'',attendees:[{email:'room@resource.calendar.google.com'}]}))]).length,0);
 });
 test('native agenda parity: declined, cancelled and invalid times are hidden; free events still show',()=>{
   const declined=event('declined',{attendees:[{self:true,responseStatus:'declined'}]});
@@ -102,7 +114,7 @@ test('shared calendars retain another person’s private Busy mirrors; ownership
     assert.equal(rows.length,1,`${role} ${marker}`);assert.equal(rows[0].title,'Busy');assert.equal(rows[0].showsAsFree,false);
     assert.equal(rows[0].calendarID,'person-one@gmail.com');assert.equal(rows[0].location,'');assert.equal(rows[0].description,'');assert.equal(rows[0].joinURL,'');
     assert.deepEqual(rows[0].attachments,[]);assert.equal(rows[0].organizer,null);
-    assert.equal(build([{event:e,calendar:cal('person-one@gmail.com',{accessRole:'owner',primary:true,dataOwner:undefined}),email:'person-one@gmail.com'}]).length,0,'the owner’s mirror remains hidden');
+    assert.equal(build([{event:e,calendar:cal('person-one@gmail.com',{accessRole:'owner',primary:true,dataOwner:undefined}),email:'person-one@gmail.com'}]).length,marker?0:1,marker?'the owner’s mirror remains hidden':'an unmarked standalone Busy blocker stays visible');
   }
 });
 test('shared privacy availability stays separate from unrelated simultaneous meetings and other people’s availability',()=>{
@@ -201,4 +213,35 @@ test('two people: copies of a blocking calendar’s event are hidden wherever th
 });
 test('source keys match the native writer’s',()=>{
   assert.equal(sourceKey('household@group.calendar.google.com','walk'),'src-c7561de64aec65e9');
+});
+
+test('Reclaim sync copies fold into connected sources and stay hidden for unconnected placeholders without affecting real events or shared availability',()=>{
+  const copyProps=(calID='personal',evID='dentist-1')=>({
+    reclaim_entry_source:'RECLAIM_SYNC',
+    'reclaim.personalSync':'true',
+    'reclaim.personalSync.calendarId':calID,
+    'reclaim.personalSync.eventId':evID,
+    'reclaim.personalSync.reclaimCalendarId':'2773209',
+  });
+  const dentist=event('dentist-1',{summary:'Dentist'});
+  for(const [summary,end] of [['Busy','2026-10-05T16:00:00Z'],['Personal Commitment','2026-10-05T16:05:00Z']]){
+    const copy=event(`reclaim-${summary}`,{summary,end:{dateTime:end},extendedProperties:{private:copyProps()}});
+    const rows=build([fetched(dentist,cal('personal')),fetched(copy,cal('work'))]);
+    assert.deepEqual(rows.map(r=>r.title),['Dentist']);
+    assert.deepEqual(rows[0].blocksOn.map(b=>b.calendarID),['work']);
+  }
+  const timedHidden=event('reclaim-timed',{summary:'Busy',extendedProperties:{private:copyProps('unconnected','src-1')}});
+  const allDayHidden=event('reclaim-allday',{summary:'Busy',start:{date:'2026-10-05'},end:{date:'2026-10-06'},extendedProperties:{private:copyProps('unconnected','src-2')}});
+  const titledVisible=event('reclaim-titled',{summary:'Client Review',extendedProperties:{private:copyProps('unconnected','src-3')}});
+  assert.deepEqual(build([fetched(timedHidden,cal('work')),fetched(allDayHidden,cal('work')),fetched(titledVisible,cal('work'))]).map(r=>r.title),['Client Review']);
+
+  const connectedLunch=event('lunch',{summary:'Lunch',extendedProperties:{private:{reclaim_entry_source:'CONNECTED_CALENDAR','reclaim.ce.lineageId':'lin-1'}}});
+  const connectedBusy=event('conn-busy',{summary:'Busy',start:{dateTime:'2026-10-05T17:00:00Z'},end:{dateTime:'2026-10-05T18:00:00Z'},extendedProperties:{private:{reclaim_entry_source:'CONNECTED_CALENDAR','reclaim.personalSync':'false'}}});
+  assert.deepEqual(build([fetched(connectedLunch),fetched(connectedBusy)]).map(r=>r.title),['Lunch','Busy']);
+
+  const sharedReclaim=event('shared-r',{summary:'Busy',extendedProperties:{private:copyProps('unconnected','src-4')}});
+  const sharedRows=calendarAgenda([fetched(sharedReclaim,cal('partner@plan.example',{accessRole:'reader',dataOwner:'partner@plan.example'}))],null);
+  assert.deepEqual(sharedRows.map(r=>r.title),['Busy']);
+  const webShareRows=calendarAgenda([fetched(sharedReclaim,cal('partner@plan.example',{accessRole:'reader',dataOwner:'partner@plan.example'}))],null,{includeBusy:true,allDay:true,ownedCalendarIDs:new Set(),details:true});
+  assert.deepEqual(webShareRows.map(r=>r.title),['Busy']);
 });

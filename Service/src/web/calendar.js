@@ -2,9 +2,9 @@
 // Keep these decisions aligned with Banana/Model; web-calendar.test.js mirrors their native cases.
 import { calendarSettings, isAccountOwnedCalendar } from '../calendar-preferences.js';
 export { calendarSettings } from '../calendar-preferences.js';
+import { externalSyncCopy, isBananaWritten, isPrivacyPlaceholder, sourceKey } from '../external-sync-copy.js';
+export { sourceKey };
 import flightData from './flight-data.json' with { type:'json' };
-const markers=new Set(['banana','banana-beta','quarters']);
-const placeholders=new Set(['','busy','private','reserved','no title','(no title)']);
 const trim=(v)=>String(v??'').trim();
 export const normalizedTitle=(raw)=>{
   let s=trim(raw).toLowerCase(),before;
@@ -67,13 +67,12 @@ export function mirrorID(title,start,end){
   return `mirror-${hash.toString(16)}`;
 }
 const calendarOwner=cal=>trim(cal.dataOwner).toLowerCase()||(String(cal.id).includes('@')&&!String(cal.id).endsWith('.calendar.google.com')?String(cal.id).toLowerCase():null);
-// A source event's key, as a Busy copy records it (GoogleBusyBlocks.sourceKey): FNV-1a over the calendar and event ids.
-export function sourceKey(calendarID,eventID){
-  let hash=14695981039346656037n;
-  for(const byte of new TextEncoder().encode(`${calendarID}\u001f${eventID}`))hash=BigInt.asUintN(64,(hash^BigInt(byte))*1099511628211n);
-  return `src-${hash.toString(16)}`;
-}
-const copySources=e=>new Set(String(e.extendedProperties?.shared?.bananaSource??e.extendedProperties?.private?.bananaSource??'').split(',').map(x=>x.trim()).filter(x=>x.startsWith('src-')));
+const copySources=e=>{
+  const out=new Set(String(e.extendedProperties?.shared?.bananaSource??e.extendedProperties?.private?.bananaSource??'').split(',').map(x=>x.trim()).filter(x=>x.startsWith('src-')));
+  const external=externalSyncCopy(e);
+  if(external)for(const key of external.sources)out.add(key);
+  return out;
+};
 export function calendarAgenda(fetched,record,options={}){
   const {settings}=calendarSettings(record),events=[];
   // Only the original is listed: a Busy copy whose source is in this read is hidden, whoever wrote
@@ -93,13 +92,17 @@ export function calendarAgenda(fetched,record,options={}){
     if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)continue;
     const me=e.attendees?.find(a=>a.self===true);if(!options.includeDeclined&&me?.responseStatus==='declined')continue;
     const p=e.extendedProperties?.private, ownCalendar=options.ownedCalendarIDs ? options.ownedCalendarIDs.has(cal.id) : isViewerOwnedCalendar(cal,email);
-    if(!options.mirrors&&ownCalendar&&markers.has(p?.bananaVariant)&&trim(p?.bananaItemID))continue;
+    if(!options.mirrors&&ownCalendar&&isBananaWritten(e))continue;
     const title=trim(e.summary),others=(e.attendees??[]).filter(a=>!a.self&&!String(a.email??'').endsWith('resource.calendar.google.com'));
-    const sharedAvailability=!ownCalendar&&placeholders.has(title.toLowerCase())&&others.length===0;
+    const isPlaceholderTitle=isPrivacyPlaceholder(title);
+    const sharedAvailability=!ownCalendar&&isPlaceholderTitle&&others.length===0;
+    const ownPlaceholder=ownCalendar&&isPlaceholderTitle&&others.length===0;
+    const externalSyncPlaceholder=ownPlaceholder&&externalSyncCopy(e)!==null;
     if(allDay){
+      if(!options.includeBusy&&externalSyncPlaceholder)continue;
       const shows=!(settings.allDayHiddenCalendarIDs??[]).includes(cal.id);
       if(!options.allDay&&(!shows||e.eventType==='workingLocation'||(settings.allDayHiddenTitles??[]).includes(title.toLowerCase())||(settings.showsBirthdays===false&&e.eventType==='birthday')))continue;
-    }else if(!options.includeBusy&&ownCalendar&&placeholders.has(title.toLowerCase())&&others.length===0)continue;
+    }else if(!options.includeBusy&&(externalSyncPlaceholder||(ownCalendar&&!title&&others.length===0)))continue;
     events.push({id:e.id,calendarID:cal.id,title:sharedAvailability?'Busy':title||(allDay?'All day':'your meeting'),start:e.start,end:e.end,
       location:sharedAvailability?'':trim(e.location),description:sharedAvailability?'':trim(e.description),url:e.htmlLink||'',joinURL:sharedAvailability?'':e.hangoutLink||e.conferenceData?.entryPoints?.find(p=>p.entryPointType==='video')?.uri||'',
       meeting:others.length>0,calendar:cal.summaryOverride||cal.summary||'Calendar',email,allDay,showsAsFree:e.transparency==='transparent',response:me?.responseStatus??null,
@@ -107,14 +110,15 @@ export function calendarAgenda(fetched,record,options={}){
       ...(options.details?{attendees:(sharedAvailability?[]:e.attendees??[]).map(a=>({email:a.email??'',name:a.displayName??'',response:a.responseStatus??'',organizer:Boolean(a.organizer),self:Boolean(a.self)})),
         organizer:!sharedAvailability&&e.organizer?{email:e.organizer.email??'',name:e.organizer.displayName??''}:null,
         attachments:(sharedAvailability?[]:e.attachments??[]).map(a=>({title:a.title??'Attachment',url:a.fileUrl??''}))}:{}),
-      alsoOn:[],blocksOn:[...(blocksOn.get(sourceKey(cal.id,e.id))?.values()??[])],_ownCalendar:ownCalendar,_uid:e.iCalUID?`uid:${e.iCalUID}\u001f${e.originalStartTime?Date.parse(e.originalStartTime.dateTime??e.originalStartTime.date):''}`:null,_owner:calendarOwner(cal),_mirror:markers.has(p?.bananaVariant)?p?.bananaItemID:null,_start:start,_end:end,_attendees:e.attendees?.length??0,_sharedAvailability:sharedAvailability,_placeholder:ownCalendar&&placeholders.has(title.toLowerCase())&&others.length===0});
+      alsoOn:[],blocksOn:[...(blocksOn.get(sourceKey(cal.id,e.id))?.values()??[])],_ownCalendar:ownCalendar,_uid:e.iCalUID?`uid:${e.iCalUID}\u001f${e.originalStartTime?Date.parse(e.originalStartTime.dateTime??e.originalStartTime.date):''}`:null,_owner:calendarOwner(cal),_mirror:isBananaWritten(e)?trim(p.bananaItemID):null,_start:start,_end:end,_attendees:e.attendees?.length??0,_sharedAvailability:sharedAvailability,_placeholder:ownPlaceholder});
   }
   events.sort((a,b)=>a._start-b._start||(a.calendarID<b.calendarID?-1:a.calendarID>b.calendarID?1:a.id<b.id?-1:a.id>b.id?1:0));
   const groups=new Map();for(const e of events){const key=`${e._start}-${e._end}-${e.allDay}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(e);}
   const result=[];
   const richness=e=>(e.location?2:0)+(e.description?1:0)+(e._attendees>0?1:0);
   for(const group of groups.values()){
-    const real=group.filter(e=>!e._placeholder),candidates=real.length?real:group,merged=new Map(),sources=new Map();
+    const hasDetailed=group.some(e=>!e._placeholder&&!e._sharedAvailability);
+    const candidates=hasDetailed?group.filter(e=>!e._placeholder):group,merged=new Map(),sources=new Map();
     if(candidates.length===1){result.push(candidates[0]);continue;}
     const hasMirrors=candidates.some(e=>e._sharedAvailability&&e._mirror?.startsWith('mirror-'));
     const add=(key,e)=>{
@@ -127,7 +131,7 @@ export function calendarAgenda(fetched,record,options={}){
     };
     for(const e of candidates.filter(e=>!e._sharedAvailability)){
       const flight=flightDestination(e.title,e.location,e.description),scope=e._owner||e.calendarID;
-      const key=flight?`✈${flight}`:e._uid?e._uid:`title:${e._ownCalendar?'':scope}:${normalizedTitle(e.title)}`;
+      const key=e._placeholder?`placeholder:${normalizedTitle(e.title)}`:flight?`✈${flight}`:e._uid?e._uid:`title:${e._ownCalendar?'':scope}:${normalizedTitle(e.title)}`;
       add(key,e);
       if(hasMirrors&&!e.showsAsFree){
         // A writer copies what it can see, a calendar shared with it included: register under the owner and under anyone.

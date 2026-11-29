@@ -5,6 +5,8 @@
 // Shared ids: `calendarId|eventId|lead`, lead being the minutes ahead (5, 0) or a word (now,
 // invite, changed, cancelled). The devices name their own local alerts the same way.
 
+import { externalSyncCopy, isPrivacyPlaceholder } from "./external-sync-copy.js";
+
 export const DEFAULT_LEADS = [5, 0];
 const MINUTE = 60 * 1000;
 /** A title kept only as a hash in `event_state`: enough to tell a rename from a reply. */
@@ -24,6 +26,7 @@ export function readEvent(event, selfEmail) {
   const self = lower(selfEmail);
   const attendees = Array.isArray(event.attendees) ? event.attendees : [];
   const me = attendees.find((a) => a.self === true) ?? attendees.find((a) => lower(a.email) === self) ?? null;
+  const others = attendees.filter((a) => a.self !== true && (!self || lower(a.email) !== self) && !String(a.email ?? "").endsWith("resource.calendar.google.com"));
   const creator = event.creator ?? null;
   const organizer = event.organizer ?? null;
   const isSelf = (who) => who && (who.self === true || (self && lower(who.email) === self));
@@ -39,6 +42,7 @@ export function readEvent(event, selfEmail) {
     start, end,
     title: typeof event.summary === "string" && event.summary.trim() ? event.summary.trim() : "(No title)",
     banana: Boolean(event.extendedProperties?.private?.[BANANA_MARKER]),
+    externalSyncPlaceholder: Boolean(externalSyncCopy(event)) && isPrivacyPlaceholder(event.summary) && others.length === 0,
     response: me?.responseStatus ?? null,
     invited: me?.responseStatus === "needsAction",
     attends: me ? me.responseStatus !== "declined" : true,
@@ -113,7 +117,7 @@ export function decide({ event, calendarId, selfEmail, now, leads = DEFAULT_LEAD
   const tz = timeZone ?? e.timeZone;
   const title = e.title;
   const none = { alerts: [], state: null, dropPending: true };
-  if (!e.id || e.banana) return none;
+  if (!e.id || e.banana || e.externalSyncPlaceholder) return none;
 
   const state = {
     start_at: e.start, end_at: e.end, status: e.cancelled ? "cancelled" : "confirmed",
