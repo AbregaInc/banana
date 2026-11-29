@@ -651,7 +651,7 @@ struct SettingsView: View {
     }
 
     private var accountTitle: String {
-        guard let first = googleCalendar.accounts.first else { return "Connect Google Calendar" }
+        guard let first = googleCalendar.accounts.first else { return GoogleScopes.connectTitle }
         let others = googleCalendar.accounts.count - 1
         return others > 0 ? "\(first.email) + \(others) more" : first.email
     }
@@ -1155,7 +1155,7 @@ struct SettingsView: View {
                         if let email = googleCalendar.suggestedAccountEmail {
                             Text("Continue as \(email)")
                         } else {
-                            Text("Connect Google Calendar")
+                            Text(GoogleScopes.connectTitle)
                         }
                     }
                 }
@@ -1180,7 +1180,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.google.accountError")
                 }
             } header: {
-                // Not over a lone "Connect Google Calendar", which already names it.
+                // Not over a lone Connect button, which already names it.
                 if googleCalendar.isConnected { Text("Google Calendar") }
             }
     }

@@ -20,7 +20,7 @@ struct SmartScheduleView: View {
                         Button {
                             Task { await store.requestCalendarAccess() }
                         } label: {
-                            Label("Connect Google Calendar", systemImage: "calendar")
+                            Label(GoogleScopes.connectTitle, systemImage: "calendar")
                         }
                         .tint(DS.Palette.accent)
                     }

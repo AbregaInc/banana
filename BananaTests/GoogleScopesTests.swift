@@ -25,6 +25,10 @@ final class GoogleScopesMissingTests: XCTestCase {
         XCTAssertEqual(Set(GoogleScopes.permissions.flatMap(\.scopes)), Set(GoogleScopes.all))
         XCTAssertEqual(GoogleScopes.permissions, [.calendar, .gmail, .contacts])
     }
+    func testTheConnectButtonNamesEverythingTheConsentAsksFor() {
+        // This build asks for Calendar, Gmail and Contacts on one screen: the button can't say "Calendar".
+        XCTAssertEqual(GoogleScopes.connectTitle, "Connect Google")
+    }
     func testAFullGrantMissesNothing() {
         XCTAssertEqual(GoogleScopes.missing(granted: Set(GoogleScopes.all) .union(["openid", "email"])), [])
     }
@@ -35,5 +39,16 @@ final class GoogleScopesMissingTests: XCTestCase {
                        "half of the calendar is the calendar missing")
         XCTAssertEqual(GoogleScopes.missing(granted: all.subtracting(MailScopes.senderPhotos + [MailScopes.gmailModify])), [.gmail, .contacts])
         XCTAssertEqual(GoogleScopes.missing(granted: []), [.calendar, .gmail, .contacts])
+    }
+}
+
+/// Disconnecting a grant the service already revoked is a success, not an error.
+final class GoogleRevokeTests: XCTestCase {
+    func testAnAlreadyRevokedGrantIsGone() {
+        XCTAssertTrue(GoogleScopes.revokeFoundGrantGone(NSError(domain: "com.google.HTTPStatus", code: 400)))
+    }
+    func testOtherFailuresStillReport() {
+        XCTAssertFalse(GoogleScopes.revokeFoundGrantGone(NSError(domain: "com.google.HTTPStatus", code: 503)))
+        XCTAssertFalse(GoogleScopes.revokeFoundGrantGone(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)))
     }
 }
