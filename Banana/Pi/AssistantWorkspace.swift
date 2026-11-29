@@ -5,7 +5,7 @@ import CryptoKit
 
 /// Native descriptors persisted by the Pi extension. Models propose fields; native code validates them.
 struct AssistantAction: Codable, Equatable, Identifiable {
-    enum Kind: String, Codable { case meal, event, note, search, navigation }
+    enum Kind: String, Codable { case meal, event, note, task, search, navigation }
     struct Food: Codable, Equatable { var name: String; var quantity: String }
     struct Result: Codable, Equatable, Identifiable {
         var id: String; var title: String; var detail: String; var section: String
@@ -27,6 +27,8 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var nextCursor: String? = nil
     var sourceRequest: String?
     var mailAccessFingerprint: String?
+    var priority: Int? = nil
+    var hasTime: Bool? = nil
 }
 
 struct AssistantWorkspaceState: Decodable {
@@ -104,6 +106,39 @@ enum AssistantWorkspace {
             guard !text.isEmpty, text.count <= 4000 else { throw AssistantFailure(message: "A note needs between 1 and 4,000 characters.") }
             action.notes = text
             action.title = "New note"
+        case .task:
+            guard !action.title.isEmpty else { throw AssistantFailure(message: "Give the reminder a title.") }
+            guard (action.notes?.count ?? 0) <= 2000 else { throw AssistantFailure(message: "Use shorter notes.") }
+            let priority = fields["priority"] as? Int ?? 0
+            guard [0, 1, 5, 9].contains(priority) else {
+                throw AssistantFailure(message: "Choose priority 0 (none), 1 (high), 5 (medium), or 9 (low).")
+            }
+            action.priority = priority == 0 ? nil : priority
+            let explicitDay = (fields["day"] as? String ?? fields["relativeDay"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let time = fields["time"] as? String {
+                let dayKey = try day(fields, now: now)
+                let base = try AssistantNutrition.date(dayKey)
+                let pieces = time.split(separator: ":", omittingEmptySubsequences: false)
+                guard pieces.count == 2, pieces[0].count == 2, pieces[1].count == 2,
+                      let hour = Int(pieces[0]), let minute = Int(pieces[1]),
+                      (0...23).contains(hour), (0...59).contains(minute),
+                      let date = AssistantNutrition.calendar().date(bySettingHour: hour, minute: minute, second: 0, of: base) else {
+                    throw AssistantFailure(message: "Use a valid local time in HH:mm format.")
+                }
+                action.day = dayKey
+                action.start = date.ISO8601Format()
+                action.hasTime = true
+            } else if let explicitDay, !explicitDay.isEmpty {
+                let dayKey = try day(fields, now: now)
+                let base = try AssistantNutrition.date(dayKey)
+                action.day = dayKey
+                action.start = base.ISO8601Format()
+                action.hasTime = false
+            } else {
+                action.day = nil
+                action.start = nil
+                action.hasTime = false
+            }
         case .navigation:
             guard let raw = action.section, let section = AppSection(rawValue: raw) else { throw AssistantFailure(message: "Choose a Banana page to open.") }
             if section == .mail, !ModuleStore.shared.includes(.email) {

@@ -17,7 +17,7 @@ import type {
 const MAX_TOOL_RESULTS_PER_TURN = 6;
 
 const untrustedReadTools = new Set(['read_mail_thread', 'read_mail_inbox', 'read_mail_attachments', 'read_note']);
-const writeDraftTools = new Set(['create_note', 'prepare_event', 'prepare_event_from_email', 'prepare_meal', 'prepare_meal_copy']);
+const writeDraftTools = new Set(['create_note', 'prepare_event', 'prepare_event_from_email', 'prepare_meal', 'prepare_meal_copy', 'prepare_task']);
 const mailFolderTools = new Set(['search_mail', 'read_mail_inbox', 'read_mail_thread']);
 const unsupportedMailFolders = new Set(['spam', 'junk', 'trash', 'bin', 'deleted']);
 
@@ -139,12 +139,13 @@ interface WritePermissions {
   allowNote: boolean;
   allowEvent: boolean;
   allowMeal: boolean;
+  allowTask: boolean;
 }
 
 function writePermissions(latestUserText: string): WritePermissions {
   const unquoted = hideQuotedData(latestUserText);
   const prohibitsWrite =
-    /\b(?:without (?:a |an? )?(?:draft|note|event|meal)|no (?:draft|note|event)|don['’]t (?:create|make|save|prepare|draft|add|log)|do not (?:create|make|save|prepare|draft|add|log)|never (?:create|make|save|prepare|draft|add|log))\b/i.test(
+    /\b(?:without (?:a |an? )?(?:draft|note|event|meal|task|reminder)|no (?:draft|note|event|task|reminder)|don['’]t (?:create|make|save|prepare|draft|add|log|set)|do not (?:create|make|save|prepare|draft|add|log|set)|never (?:create|make|save|prepare|draft|add|log|set))\b/i.test(
       unquoted,
     );
   const allowNote =
@@ -159,7 +160,11 @@ function writePermissions(latestUserText: string): WritePermissions {
   const allowMeal =
     !prohibitsWrite &&
     /\b(?:log|prepare|create|add|record)\b[^.!?\n]{0,40}\b(?:meal|food|breakfast|lunch|dinner|snack)\b/i.test(unquoted);
-  return { allowNote, allowEvent, allowMeal };
+  const allowTask =
+    !prohibitsWrite &&
+    (/\bremind me\b/i.test(unquoted) ||
+      /\b(?:add|create|make|prepare|draft|put|set)\b[^.!?\n]{0,40}\b(?:tasks?|reminders?|to-?dos?)\b/i.test(unquoted));
+  return { allowNote, allowEvent, allowMeal, allowTask };
 }
 
 async function synthesizeWithoutTools(
@@ -229,6 +234,9 @@ export async function guardrailedGeneration(
   if (!hasUntrustedReadInTurn || perms.allowMeal) {
     allowedWriteTools.add('prepare_meal');
     allowedWriteTools.add('prepare_meal_copy');
+  }
+  if (!hasUntrustedReadInTurn || perms.allowTask) {
+    allowedWriteTools.add('prepare_task');
   }
 
   const effectiveRequest: NativeModelRequest = {

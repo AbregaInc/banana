@@ -542,6 +542,274 @@ enum AssistantCapabilities {
             calendar: calendar
         )
     }
+
+    static func readWorkouts(_ args: [String: Any], now: Date = Date()) async throws -> String {
+        #if BANANA_MODULE_WORKOUTS
+        let calendar = Calendar.app
+        let request = try AssistantHealthQuery.Workouts.Request.parse(args, now: now, calendar: calendar)
+        await FitnessStore.shared.whenLoaded()
+        try Task.checkCancellation()
+        let summaries = FitnessStore.shared.summaries
+        let health = OccurrenceStore.shared.health
+        let healthWorkouts = health?.workouts ?? []
+        let hiddenIDs = health?.hiddenWorkoutIDs ?? []
+        let merged = WorkoutEntry.merge(summaries: summaries, health: healthWorkouts, hiddenHealthIDs: hiddenIDs)
+        let records = merged.map { entry in
+            AssistantHealthQuery.Workouts.Record(
+                id: entry.id,
+                activity: entry.activity,
+                start: entry.start,
+                durationMinutes: max(0, Int((entry.duration / 60.0).rounded())),
+                distanceMeters: entry.distanceMeters,
+                energyKcal: entry.health?.energyKcal ?? entry.summary?.totalEnergy,
+                avgHeartRate: entry.health?.avgHeartRate ?? entry.summary?.avgHeartRate,
+                maxHeartRate: entry.health?.maxHeartRate,
+                source: entry.health?.source.isEmpty == false ? entry.health?.source : (entry.summary != nil ? "Banana" : nil)
+            )
+        }
+        let coverageNote: String? = (health == nil && summaries.isEmpty)
+            ? "Apple Health workouts aren’t connected or synced to this device yet. Open Workouts to check Health access."
+            : nil
+        return try AssistantHealthQuery.Workouts.buildJSON(
+            records: records,
+            request: request,
+            coverageNote: coverageNote,
+            calendar: calendar
+        )
+        #else
+        throw AssistantFailure(message: "Workouts are not enabled in this build.")
+        #endif
+    }
+
+    static func readSleepHealth(_ args: [String: Any], now: Date = Date()) async throws -> String {
+        #if BANANA_MODULE_WORKOUTS
+        let calendar = Calendar.app
+        let request = try AssistantHealthQuery.SleepAndHealth.Request.parse(args, now: now, calendar: calendar)
+        let health = OccurrenceStore.shared.health
+        let trends = health?.trends ?? HealthTrends()
+        let settings = SmartScheduleStore.shared
+        let classified = SleepNights.classified(
+            trends.nights,
+            labels: settings.nightWakeLabelKinds,
+            babyDuty: settings.settings.babyDutyAtNight
+        )
+        let toSamples: ([MetricPoint]) -> [AssistantHealthQuery.SleepAndHealth.MetricSample] = { points in
+            points.map { AssistantHealthQuery.SleepAndHealth.MetricSample(date: $0.date, value: $0.value) }
+        }
+        let nights = classified.map { night in
+            var seen: Set<String> = []
+            var reasons: [String] = []
+            for wake in night.wakes where wake.kind.gotUp {
+                let label = wake.kind.label
+                if seen.insert(label).inserted { reasons.append(label) }
+            }
+            return AssistantHealthQuery.SleepAndHealth.NightRecord(
+                nightDate: night.night,
+                bedtime: night.bedtime,
+                wake: night.wake,
+                asleepMinutes: night.asleepMinutes,
+                timesUp: night.timesUp,
+                wakeReasons: reasons
+            )
+        }
+        let snapshot = AssistantHealthQuery.SleepAndHealth.SnapshotInput(
+            nights: nights,
+            sleepHours: toSamples(trends.sleepHours),
+            restingHR: toSamples(trends.restingHR),
+            hrv: toSamples(trends.hrv),
+            respiratory: toSamples(trends.respiratory),
+            vo2Max: toSamples(trends.vo2Max),
+            steps: toSamples(trends.steps),
+            activeEnergyKcal: toSamples(trends.activeEnergyKcal),
+            exerciseMinutes: toSamples(trends.exerciseMinutes),
+            bodyMassKg: toSamples(trends.bodyMassKg),
+            bodyFatPercentage: toSamples(trends.bodyFatPercentage),
+            walkingHeartRate: toSamples(trends.walkingHeartRate)
+        )
+        let coverageNote: String? = health == nil
+            ? "Health metrics are unavailable until Apple Health is connected on iPhone. Open Review to inspect Health sync."
+            : nil
+        return try AssistantHealthQuery.SleepAndHealth.buildJSON(
+            snapshot: snapshot,
+            request: request,
+            coverageNote: coverageNote,
+            calendar: calendar
+        )
+        #else
+        throw AssistantFailure(message: "Sleep and health metrics are not enabled in this build.")
+        #endif
+    }
+
+    static func listTasks(_ args: [String: Any], now: Date = Date()) async throws -> String {
+        let calendar = Calendar.app
+        let request = try AssistantDailyQuery.Tasks.Request.parse(args)
+        let store = OccurrenceStore.shared
+        await store.recomputeIfStale(reason: "assistant tasks")
+        try Task.checkCancellation()
+        let records = store.occurrences
+            .filter { $0.behavior == .task }
+            .map { occ in
+                AssistantDailyQuery.Tasks.Record(
+                    id: occ.id,
+                    title: occ.title,
+                    due: occ.instanceDue ?? (occ.overdue ? occ.start : (occ.hasScheduledTime || occ.behavior == .task ? occ.start : nil)),
+                    hasTime: occ.hasScheduledTime,
+                    completed: occ.completed,
+                    overdue: occ.overdue,
+                    priority: 0,
+                    recurring: occ.isRepeatingTask
+                )
+            }
+        let coverageNote: String? = (!store.remindersAuthorized && !AppSupport.isPiSampleWorkspace && records.isEmpty)
+            ? "Apple Reminders access is not granted. Open Plan or Settings to allow Reminders."
+            : nil
+        return try AssistantDailyQuery.Tasks.buildJSON(
+            records: records,
+            request: request,
+            now: now,
+            coverageNote: coverageNote,
+            calendar: calendar
+        )
+    }
+
+    static func readRoutines(_ args: [String: Any], now: Date = Date()) throws -> String {
+        let includeDisabled = args["includeDisabled"] as? Bool ?? true
+        let store = RoutineStore.shared
+        let activePodcastID: UUID? = nil
+        let moments = store.moments(now: now, wakeTime: nil, activePodcastID: activePodcastID)
+        var statusByID: [UUID: String] = [:]
+        var timeByID: [UUID: String] = [:]
+        let timeFormatter = DateFormatter()
+        timeFormatter.locale = Locale(identifier: "en_US_POSIX")
+        timeFormatter.timeZone = Calendar.app.timeZone
+        timeFormatter.dateFormat = "h:mm a"
+        for moment in moments {
+            let status: String
+            switch moment.status {
+            case .active: status = "active"
+            case .done: status = "done"
+            case .upcoming: status = "upcoming"
+            case .manual: status = "manual"
+            }
+            statusByID[moment.routine.id] = status
+            if let time = moment.time { timeByID[moment.routine.id] = timeFormatter.string(from: time) }
+        }
+        let records = store.routines.map { routine in
+            AssistantDailyQuery.Routines.Record(
+                name: routine.name,
+                enabled: routine.enabled,
+                triggerKind: routine.triggerKind.rawValue,
+                schedule: timeByID[routine.id] ?? routine.triggerDescription,
+                source: routine.sourceLabel,
+                durationMinutes: routine.durationMinutes,
+                statusToday: statusByID[routine.id]
+            )
+        }
+        return try AssistantDailyQuery.Routines.buildJSON(records: records, includeDisabled: includeDisabled)
+    }
+
+    static func readWeather(_ args: [String: Any], now: Date = Date()) throws -> String {
+        let calendar = Calendar.app
+        let request = try AssistantDailyQuery.Weather.Request.parse(args, now: now, calendar: calendar)
+        let weather = WeatherStore.shared
+        let (locatedDays, locatedPlace) = weather.located(at: now)
+        let dayRecords = locatedDays.map { day in
+            AssistantDailyQuery.Weather.DayRecord(
+                date: day.date,
+                highF: day.highF,
+                lowF: day.lowF,
+                sunrise: day.sunrise,
+                sunset: day.sunset,
+                condition: day.condition,
+                symbol: day.symbol,
+                timeZoneID: day.timeZone.identifier,
+                hours: day.hours.map { hour in
+                    AssistantDailyQuery.Weather.HourRecord(
+                        date: hour.date,
+                        hour: hour.hour,
+                        tempF: hour.tempF,
+                        feelsF: hour.feelsF,
+                        precipChance: hour.precip,
+                        windMph: hour.windMph,
+                        humidity: hour.humidity,
+                        condition: hour.condition,
+                        symbol: hour.symbol
+                    )
+                }
+            )
+        }
+        return try AssistantDailyQuery.Weather.buildJSON(
+            days: dayRecords,
+            placeName: locatedPlace ?? weather.placeName,
+            request: request,
+            calendar: calendar
+        )
+    }
+
+    static func readPodcasts(_ args: [String: Any]) async throws -> String {
+        #if BANANA_MODULE_PODCASTS
+        let library = WakeCoordinator.shared.library
+        await library.whenLoaded()
+        try Task.checkCancellation()
+        let query = args["query"] as? String
+        let filter = args["filter"] as? String
+        let limit = args["limit"] as? Int
+        let shows = library.podcasts.map { podcast -> AssistantDailyQuery.Podcasts.ShowRecord in
+            let page = (try? podcast.episodePage(offset: 0, limit: 3)) ?? []
+            var inProgress: AssistantDailyQuery.Podcasts.EpisodeSummary? = nil
+            let latest: [AssistantDailyQuery.Podcasts.EpisodeSummary] = page.map { episode in
+                let progress = library.progressValue(episodeID: episode.id)
+                let durationMinutes = episode.duration.map { max(1, Int(($0 / 60.0).rounded())) }
+                let progressMinutes = progress.map { max(0, Int(($0.position / 60.0).rounded())) }
+                let completed = progress?.completed ?? podcast.completed.contains(episode.id)
+                let summary = AssistantDailyQuery.Podcasts.EpisodeSummary(
+                    title: episode.title,
+                    publishedAt: episode.pubDate,
+                    durationMinutes: durationMinutes,
+                    progressMinutes: progressMinutes,
+                    completed: completed,
+                    hasTranscript: !episode.availableTranscriptSources.isEmpty
+                )
+                if inProgress == nil && !completed && (progress?.position ?? 0) > 5 {
+                    inProgress = summary
+                }
+                return summary
+            }
+            if inProgress == nil {
+                for (episodeID, pos) in podcast.positions where pos > 5 && !podcast.completed.contains(episodeID) {
+                    if let episode = podcast.episode(episodeID) {
+                        inProgress = AssistantDailyQuery.Podcasts.EpisodeSummary(
+                            title: episode.title,
+                            publishedAt: episode.pubDate,
+                            durationMinutes: episode.duration.map { max(1, Int(($0 / 60.0).rounded())) },
+                            progressMinutes: max(0, Int((pos / 60.0).rounded())),
+                            completed: false,
+                            hasTranscript: !episode.availableTranscriptSources.isEmpty
+                        )
+                        break
+                    }
+                }
+            }
+            return AssistantDailyQuery.Podcasts.ShowRecord(
+                title: podcast.title,
+                author: podcast.author,
+                episodeCount: podcast.episodeCount,
+                latestEpisodeDate: podcast.latestEpisodeDate,
+                speed: podcast.speed,
+                inProgressEpisode: inProgress,
+                latestEpisodes: latest
+            )
+        }
+        return try AssistantDailyQuery.Podcasts.buildJSON(
+            shows: shows,
+            query: query,
+            filter: filter,
+            limit: limit
+        )
+        #else
+        throw AssistantFailure(message: "Podcasts are not enabled in this build.")
+        #endif
+    }
 }
 
 #endif

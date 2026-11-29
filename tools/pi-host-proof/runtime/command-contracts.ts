@@ -194,5 +194,5 @@ export function requestsUnsupportedAction(value: string): boolean {
   const content = c.tail.filter((w) => !['my', 'our', 'the', 'this', 'that', 'a', 'an', 'latest', 'last', 'recent', 'saved', 'existing', 'all', 'every'].includes(w));
   // Editing prose supplied in chat is not an app-record mutation.
   if (['word', 'phrase', 'sentence', 'paragraph', 'string', 'spelling', 'grammar'].includes(content[0] ?? '')) return false;
-  return c.tail.some((w) => ['note', 'notes', 'entry', 'entries', 'event', 'events', 'appointment', 'appointments', 'calendar', 'routine', 'routines', 'workout', 'workouts', 'meal', 'meals', 'record', 'records', 'account', 'accounts', 'history', 'settings', 'goal', 'target', 'conversation', 'conversations'].includes(w));
+  return c.tail.some((w) => ['note', 'notes', 'entry', 'entries', 'event', 'events', 'appointment', 'appointments', 'calendar', 'task', 'tasks', 'reminder', 'reminders', 'routine', 'routines', 'workout', 'workouts', 'sleep', 'podcast', 'podcasts', 'meal', 'meals', 'record', 'records', 'account', 'accounts', 'history', 'settings', 'goal', 'target', 'conversation', 'conversations'].includes(w));
 }

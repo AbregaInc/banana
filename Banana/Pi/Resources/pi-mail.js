@@ -22228,7 +22228,14 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     "read_nutrients",
     "nutrition_view",
     "filter_nutrition",
-    "prepare_meal_copy"
+    "prepare_meal_copy",
+    "read_workouts",
+    "read_sleep_health",
+    "list_tasks",
+    "prepare_task",
+    "read_routines",
+    "read_weather",
+    "read_podcasts"
   ];
   var operationsWithoutEmailEvidence = operations.filter(
     (operation) => !mailWorkflows.includes(operation) && !deviceOnlyMailTools.includes(operation)

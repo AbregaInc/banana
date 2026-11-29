@@ -1332,3 +1332,88 @@ test('routeGeneration preserves same-turn mail pagination and handles search_mai
   assert.equal(followPhase, 2);
   assert.match(textPart(followOut).text, /Harbor Rehab/);
 });
+
+test('new daily, health, task, routine, weather and podcast capabilities route cleanly and fail closed when absent', async () => {
+  const fullTools = [
+    'prepare_event', 'create_note', 'open_page',
+    'read_workouts', 'read_sleep_health', 'list_tasks', 'prepare_task', 'read_routines', 'read_weather', 'read_podcasts',
+  ];
+
+  // 1. All 7 new operations route cleanly to their section and tool.
+  const cases: Array<{ prompt: string; op: string; section: string; pickSection?: string; args: Record<string, any> }> = [
+    { prompt: 'How many workouts did I do this week?', op: 'read_workouts', section: 'workouts', args: { period: 'this_week' } },
+    { prompt: 'How did I sleep last night and what is my HRV?', op: 'read_sleep_health', section: 'review', pickSection: 'workouts', args: { period: 'last_night', focus: 'all' } },
+    { prompt: 'What reminders do I have today?', op: 'list_tasks', section: 'plan', args: { status: 'open', period: 'today' } },
+    { prompt: 'Remind me to stretch tonight at 8pm', op: 'prepare_task', section: 'plan', args: { title: 'Stretch', day: 'today', time: '20:00' } },
+    { prompt: 'What routines do I have?', op: 'read_routines', section: 'routines', args: { includeDisabled: true } },
+    { prompt: 'Will it rain tomorrow?', op: 'read_weather', section: 'plan', args: { period: 'tomorrow' } },
+    { prompt: 'What podcasts am I listening to right now?', op: 'read_podcasts', section: 'library', args: { filter: 'in_progress' } },
+  ];
+  for (const item of cases) {
+    let calls = 0;
+    const out = await routeGeneration(request(item.prompt, fullTools), async (next) => {
+      if (calls++ === 0) {
+        return pick(item.op, { section: item.pickSection ?? item.section });
+      }
+      assert.deepEqual(next.tools.map((t) => t.name), [item.op]);
+      return response(item.op, item.args);
+    });
+    assert.equal(calls, 2, item.op);
+    assert.equal(callPart(out).name, item.op);
+  }
+
+  // 2. Module-off fallback: omitting read_workouts & read_podcasts hides them from select_capability.
+  let selectOps: string[] = [];
+  let hiddenCalls = 0;
+  const hiddenOut = await routeGeneration(
+    request('Show my workouts this week', ['list_tasks', 'prepare_task', 'read_weather']),
+    async (next) => {
+      hiddenCalls++;
+      selectOps = (next.tools[0].parameters.properties?.operation?.enum ?? []) as string[];
+      return pick('read_workouts', { section: 'workouts' });
+    },
+  );
+  assert.equal(hiddenCalls, 1);
+  assert.equal(selectOps.includes('read_workouts'), false);
+  assert.equal(selectOps.includes('read_podcasts'), false);
+  assert.equal(textPart(hiddenOut).type, 'text');
+
+  // 3. Unsupported mutations on new domains remain refused without invoking a second inference.
+  for (const blocked of [
+    'Complete my morning routine',
+    'Delete my dentist reminder',
+    'Mark that task done',
+    'Edit yesterday’s workout',
+  ]) {
+    let calls = 0;
+    const out = await routeGeneration(request(blocked, fullTools), async () => {
+      calls++;
+      return pick('unavailable', { section: 'plan' });
+    });
+    assert.equal(calls, 1, blocked);
+    assert.equal(textPart(out).type, 'text');
+    assert.match(textPart(out).text, /can’t/);
+  }
+
+  // 4. Follow-up synthesis over prior non-error new-domain tool results succeeds cleanly.
+  const followUp = request('How far did I run this week?', fullTools);
+  followUp.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'wk1', name: 'read_workouts', arguments: { period: 'this_week' } }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'wk1',
+      toolName: 'read_workouts',
+      text: JSON.stringify({ totals: { totalWorkouts: 2, totalDistanceKm: 13.0 }, workouts: [{ activity: 'Running', distanceKm: 8.0 }] }),
+    },
+    { role: 'assistant', content: [{ type: 'text', text: 'You ran 13 km across two runs.' }] },
+    { role: 'user', text: 'How many km was that total?' },
+  );
+  let followCalls = 0;
+  const followRes = await routeGeneration(followUp, async (next) => {
+    if (followCalls++ === 0) return { content: [{ type: 'text', text: '13 km total.' }] };
+    assert.deepEqual(next.tools, []);
+    return { content: [{ type: 'text', text: 'That came to 13 km in total.' }] };
+  });
+  assert.equal(followCalls, 2);
+  assert.match(textPart(followRes).text, /13 km/);
+});

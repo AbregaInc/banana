@@ -91,7 +91,7 @@ export function workspaceExtension(
   requestText: (api: ToolExecutionApi, ctx: Context) => Promise<string | undefined> = async () => undefined,
   mailAvailable = false,
 ) {
-  const names = new Set(['prepare_meal', 'prepare_event', 'prepare_event_from_email', 'search_app', 'search_mail', 'open_page']);
+  const names = new Set(['prepare_meal', 'prepare_event', 'prepare_event_from_email', 'prepare_task', 'search_app', 'search_mail', 'open_page']);
   const day = { day: Type.Optional(Type.String({ description: 'The day word as the person said it: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD. Default today.' })) };
   const tool = <T extends TProperties>(name: string, description: string, fields: T, kind: string, sectionName?: string) =>
     defineTool({
@@ -181,6 +181,18 @@ export function workspaceExtension(
             ),
           ]
         : []),
+      tool(
+        'prepare_task',
+        'Open ONE new reminder/task draft in Plan for the person to review (never saves). Use when asked to create or add a reminder or to-do; never for editing, completing, or deleting existing tasks. Omit unused optional parameters.',
+        {
+          title: Type.String({ description: 'Reminder title verbatim.' }),
+          day: Type.Optional(Type.String({ description: 'Due day word: today, tomorrow, weekday, or YYYY-MM-DD.' })),
+          time: Type.Optional(Type.String({ description: 'Optional 24h HH:mm time; omit for an unscheduled/day-only reminder.' })),
+          priority: Type.Optional(Type.Integer({ description: 'Optional priority: 1 (high), 5 (medium), or 9 (low).' })),
+          notes: Type.Optional(Type.String()),
+        },
+        'task',
+      ),
       tool(
         'search_app',
         'Find records by name or quoted text across Banana; set section to plan for a named calendar event. query: only the words inside the quotes; never include quote marks. For an event, appointment or calendar entry always set section to plan. Only when the person asks to find or look something up, never as a first step toward editing, moving or setting an alert.',

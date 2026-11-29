@@ -296,6 +296,30 @@ final class AssistantStore: ObservableObject {
                 return try await AssistantCapabilities.listCalendarEvents(args)
             }
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_workouts", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readWorkouts(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_sleep_health", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readSleepHealth(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "list_tasks", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.listTasks(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_routines", let args = value["arguments"] as? [String: Any] {
+                return try AssistantCapabilities.readRoutines(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_weather", let args = value["arguments"] as? [String: Any] {
+                return try AssistantCapabilities.readWeather(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_podcasts", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readPodcasts(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "read_nutrients", let args = value["arguments"] as? [String: Any] {
                 await WellnessStore.shared.whenLoaded()
                 return try await AssistantNutrition.readNutrients(args)
@@ -354,7 +378,26 @@ final class AssistantStore: ObservableObject {
             }
         }
         host.eventHandler = { [weak self] event in self?.receive(event) }
-        var configuration: [String: Any] = ["testModel": diagnostic, "mailAvailable": ModuleStore.shared.includes(.email)]
+        let workoutsAvailable: Bool = {
+            #if BANANA_MODULE_WORKOUTS
+            return ModuleStore.shared.includes(.workouts)
+            #else
+            return false
+            #endif
+        }()
+        let podcastsAvailable: Bool = {
+            #if BANANA_MODULE_PODCASTS
+            return ModuleStore.shared.includes(.podcasts)
+            #else
+            return false
+            #endif
+        }()
+        var configuration: [String: Any] = [
+            "testModel": diagnostic,
+            "mailAvailable": ModuleStore.shared.includes(.email),
+            "workoutsAvailable": workoutsAvailable,
+            "podcastsAvailable": podcastsAvailable,
+        ]
         let emitDelta: @MainActor (String) -> Void = { [weak self] text in
             AssistantStreamingState.shared.update(text: text, for: self?.selected)
         }
