@@ -253,6 +253,18 @@ struct AssistantWorkspaceView: View {
                 ForEach(sections[section.rawValue] ?? []) { result in resultRow(result) }
             }
         }
+        if action.hasMoreResults == true {
+            Text(action.section == AppSection.plan.rawValue
+                 ? "More matches are available in Plan."
+                 : "More matches are available.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.workspace.moreResults")
+            if action.section == AppSection.plan.rawValue {
+                Button("Open Plan") { open(AppSection.plan.rawValue) }
+                    .accessibilityIdentifier("assistant.workspace.openPlanSearch")
+            }
+        }
         if action.section == AppSection.mail.rawValue {
             Button("Search in Email") { open(AppSection.mail.rawValue) }
                 .accessibilityIdentifier("assistant.workspace.openMailSearch")

@@ -257,6 +257,10 @@ final class AssistantStore: ObservableObject {
                 return try await AssistantCapabilities.freeTime(args)
             }
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "list_calendar_events", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.listCalendarEvents(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "read_nutrients", let args = value["arguments"] as? [String: Any] {
                 await WellnessStore.shared.whenLoaded()
                 return try await AssistantNutrition.readNutrients(args)

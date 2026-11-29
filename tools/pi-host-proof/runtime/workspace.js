@@ -1,6 +1,9 @@
 import { defineDoc, defineExtension, defineTool, section, hook, GenerationTask } from '@earendil-works/pi-durable';
 import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript';
 import { Type } from 'typebox';
+import { brief } from './workspace-brief.js';
+
+export { brief };
 
 export const WorkspaceDoc = defineDoc({ kind: 'banana.workspace', version: 1, scope: 'conversation', history: 'latest', fork: 'current',
   initial: () => ({ revision: 0, action: null, operation: null }), checkpointWhen: () => true });
@@ -56,7 +59,7 @@ export function workspaceExtension(nativeTool, uuid, requestText = async () => u
     }
   })],sections:[section('app-workspace',async({read,conversationId},ctx)=>{
     const doc=await read.snapshot(WorkspaceDoc,conversationId,ctx);
-    return `Revision ${doc?.revision??0}\n`+'Draft tools open native review and never save; never claim a draft is saved. prepare_meal is for a NEW food entry from foods the person listed; prepare_meal_copy repeats an existing logged meal. prepare_event: copy the exact day word into day whenever a day was named (today, tomorrow, weekday, YYYY-MM-DD) including all-day events; omit day only when no day was mentioned. Example: {"title":"Writing retreat","day":"tomorrow","isAllDay":true}. Use nutrition_view with foodName for logged meals or a food, even when the person says find or search. search_app finds a named event or quoted text, not a meal. Recent notes: list_notes. One day\'s schedule: day_plan. Current workspace: '+JSON.stringify(brief(doc?.action??null));
+    return `Revision ${doc?.revision??0}\n`+'Draft tools open native review and never save; never claim a draft is saved. prepare_meal is for a NEW food entry from foods the person listed; prepare_meal_copy repeats an existing logged meal. prepare_event: copy the exact day word into day whenever a day was named (today, tomorrow, weekday, YYYY-MM-DD) including all-day events; omit day only when no day was mentioned. Example: {"title":"Writing retreat","day":"tomorrow","isAllDay":true}. Use nutrition_view with foodName for logged meals or a food, even when the person says find or search. search_app finds a named event or quoted text, not a meal. Recent notes: list_notes. One day\'s schedule: day_plan. Multi-day calendar events: list_calendar_events. Current workspace: '+JSON.stringify(brief(doc?.action??null));
   })],tools:[
     tool('prepare_meal','Prepare a NEW meal for native review from foods and amounts the user supplied. Do not estimate nutrition or call this to copy an existing meal.',
       {title:Type.Optional(Type.String()),foods:Type.Array(Type.Object({name:Type.String(),quantity:Type.String()},{additionalProperties:false})),...day},'meal'),
@@ -70,15 +73,4 @@ export function workspaceExtension(nativeTool, uuid, requestText = async () => u
         period:Type.Optional(Type.String({enum:['today','yesterday','thisWeek','lastWeek','thisMonth','lastMonth','7days','30days']}))},'search','mail')] : []),
     tool('open_page','Open a Banana page, only when the person asks to open, show or go to it.',{section:Type.String({enum:['plan','workouts','nutrition','notes','routines','library','review','assistant','settings',...(mailAvailable ? ['mail'] : [])]})},'navigation')
   ]});
-}
-
-// The native card retains all matches; model context needs only a bounded preview.
-function brief(action) {
-  if (!action) return action;
-  const {sourceRequest, ...descriptor} = action;
-  if (descriptor.kind==='search' && descriptor.section==='mail')
-    return {kind:'search', section:'mail', matchCount:descriptor.results?.length ?? 0};
-  if (descriptor.kind !== 'search') return descriptor;
-  const results = descriptor.results ?? [];
-  return { ...descriptor, results: results.slice(0, 5), hasMoreResults: results.length > 5 };
 }

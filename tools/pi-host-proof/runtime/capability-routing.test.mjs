@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeGeneration} from './capability-routing.js';
+import {brief} from './workspace-brief.js';
 const tool=name=>({name,parameters:{type:'object',properties:{day:{type:'string'},time:{type:'string'}},additionalProperties:false}});
 const request=(text,tools=['prepare_event','create_note','open_page'])=>({instructions:'Context',messages:[{role:'user',text}],tools:tools.map(tool)});
 const response=(name,args)=>({content:[{type:'toolCall',id:'test',name,arguments:args}]});
@@ -487,4 +488,302 @@ test('a quoted Calendar lookup asking which calendar preserves the scope', async
   r.tools.push(search);
   const result = await routeGeneration(r, async () => assert.fail('The quoted Calendar lookup should resolve directly'));
   assert.deepEqual(result.content[0].arguments, {query:'Design critique',section:'plan'});
+});
+
+test('multi-day calendar audit routes to list_calendar_events and sanitizes arguments', async () => {
+  const tools = ['list_calendar_events', 'day_plan', 'search_app', 'prepare_event'];
+  let calls = 0;
+  const upcomingOut = await routeGeneration(
+    request('upcoming PT with Sam should be the 3rd at 3:45p, 8th, 10th, 15th, and 17th at 11:10AM please confirm and let me know if any are missing or extras', tools),
+    async r => {
+      if (calls++ === 0) return pick('list_calendar_events', {section: 'plan'});
+      assert.deepEqual(r.tools.map(t => t.name), ['list_calendar_events']);
+      return response('list_calendar_events', {
+        startDate: '2026-12-03',
+        endDate: '2026-12-17',
+        query: '  PT  ',
+        cursor: '99',
+      });
+    }
+  );
+  assert.equal(calls, 2);
+  assert.equal(upcomingOut.content[0].name, 'list_calendar_events');
+  assert.deepEqual(upcomingOut.content[0].arguments, {
+    period: 'upcoming',
+    query: 'PT',
+  });
+
+  let datedCalls = 0;
+  const datedOut = await routeGeneration(
+    request('Confirm PT with Sam on Dec 3 and Dec 8 please', tools),
+    async () => datedCalls++ === 0
+      ? pick('list_calendar_events', {section: 'plan'})
+      : response('list_calendar_events', {
+        period: 'upcoming',
+        startDate: '2026-12-03',
+        endDate: '2026-12-08',
+        query: '  PT  ',
+        cursor: '99',
+      })
+  );
+  assert.deepEqual(datedOut.content[0].arguments, {
+    startDate: '2026-12-03',
+    endDate: '2026-12-08',
+    query: 'PT',
+  });
+
+  let periodCalls = 0;
+  const periodOut = await routeGeneration(
+    request('What events are on my calendar next week?', tools),
+    async () => periodCalls++ === 0
+      ? pick('list_calendar_events', {section: 'plan'})
+      : response('list_calendar_events', {period: 'nextWeek', query: '   ', cursor: '5'})
+  );
+  assert.deepEqual(periodOut.content[0].arguments, {period: 'nextWeek'});
+});
+
+test('list_calendar_events read continuation paginates while hasMore is true and enforces cap without exposing writes', async () => {
+  const tools = ['list_calendar_events', 'prepare_event', 'create_note', 'search_app'];
+  const r = request('List all my events in December', tools);
+  r.messages.push({
+    role: 'toolResult',
+    toolName: 'list_calendar_events',
+    text: JSON.stringify({totalCount: 28, returnedCount: 20, hasMore: true, nextCursor: '20', items: []}),
+  });
+  const page2 = await routeGeneration(r, async next => {
+    assert.deepEqual(next.tools.map(t => t.name), ['list_calendar_events']);
+    assert.match(next.instructions, /nextCursor: "20"/);
+    return response('list_calendar_events', {startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20'});
+  });
+  assert.equal(page2.content[0].name, 'list_calendar_events');
+  assert.equal(page2.content[0].arguments.cursor, '20');
+
+  r.messages.push({
+    role: 'toolResult',
+    toolName: 'list_calendar_events',
+    text: JSON.stringify({totalCount: 28, returnedCount: 8, hasMore: false, items: []}),
+  });
+  const done = await routeGeneration(r, async next => {
+    assert.deepEqual(next.tools, []);
+    return {content: [{type: 'text', text: 'Here are all 28 December events.'}]};
+  });
+  assert.equal(done.content[0].type, 'text');
+
+  // Hard cap at 4 paginated calls even if hasMore remains true.
+  const capped = request('List all events', tools);
+  for (let i = 1; i <= 4; i++) {
+    capped.messages.push({
+      role: 'toolResult',
+      toolName: 'list_calendar_events',
+      text: JSON.stringify({totalCount: 100, returnedCount: 20, hasMore: true, nextCursor: String(i * 20), items: []}),
+    });
+  }
+  await routeGeneration(capped, async next => {
+    assert.deepEqual(next.tools, []);
+    return {content: [{type: 'text', text: 'Reached page cap.'}]};
+  });
+});
+
+test('list_calendar_events allows one broadened retry on zero keyword matches then stops', async () => {
+  const r = request('Check upcoming PT with Sam', ['list_calendar_events', 'prepare_event']);
+  r.messages.push({
+    role: 'toolResult',
+    toolName: 'list_calendar_events',
+    text: JSON.stringify({totalCount: 0, returnedCount: 0, hasMore: false, query: 'PT with Sam', items: []}),
+  });
+  const retried = await routeGeneration(r, async next => {
+    assert.deepEqual(next.tools.map(t => t.name), ['list_calendar_events']);
+    assert.equal(next.tools[0].parameters.properties.query, undefined);
+    assert.match(next.instructions, /returned 0 matches/);
+    return response('list_calendar_events', {period: 'upcoming'});
+  });
+  assert.equal(retried.content[0].name, 'list_calendar_events');
+
+  r.messages.push({
+    role: 'toolResult',
+    toolName: 'list_calendar_events',
+    text: JSON.stringify({totalCount: 0, returnedCount: 0, hasMore: false, query: 'PT', items: []}),
+  });
+  await routeGeneration(r, async next => {
+    assert.deepEqual(next.tools, []);
+    return {content: [{type: 'text', text: 'No matching events found.'}]};
+  });
+});
+
+test('list_notes read continuation exposes list_notes and read_note only while hasMore is true', async () => {
+  const r = request('List all my notes', ['list_notes', 'read_note', 'create_note', 'prepare_event']);
+  r.messages.push({
+    role: 'toolResult',
+    toolName: 'list_notes',
+    text: JSON.stringify({notes: [], totalCount: 12, returnedCount: 5, hasMore: true, nextCursor: '5'}),
+  });
+  const nextPage = await routeGeneration(r, async next => {
+    assert.deepEqual(next.tools.map(t => t.name), ['list_notes', 'read_note']);
+    return response('list_notes', {limit: 5, cursor: '5'});
+  });
+  assert.equal(nextPage.content[0].name, 'list_notes');
+
+  r.messages.push({
+    role: 'toolResult',
+    toolName: 'list_notes',
+    text: JSON.stringify({notes: [], totalCount: 12, returnedCount: 2, hasMore: false}),
+    isError: false,
+  });
+  await routeGeneration(r, async next => {
+    assert.deepEqual(next.tools.map(t => t.name), ['read_note']);
+    return {content: [{type: 'text', text: 'Done.'}]};
+  });
+
+  // Errors never enable retry pagination.
+  r.messages.push({
+    role: 'toolResult',
+    toolName: 'list_notes',
+    text: 'Database unavailable',
+    isError: true,
+  });
+  await routeGeneration(r, async next => {
+    assert.deepEqual(next.tools.map(t => t.name), ['read_note']);
+    return {content: [{type: 'text', text: 'Unavailable.'}]};
+  });
+});
+
+test('list_calendar_events enforces plan domain and rejects mail queries', async () => {
+  let wrongDomainCalls = 0;
+  const wrongDomain = await routeGeneration(
+    request('Show workouts this week', ['list_calendar_events']),
+    async () => { wrongDomainCalls++; return pick('list_calendar_events', {section: 'workouts'}); }
+  );
+  assert.equal(wrongDomainCalls, 1);
+  assert.match(wrongDomain.content[0].text, /can’t/);
+
+  let mailCalls = 0;
+  const mailReq = request('Find the email about my calendar next week', ['list_calendar_events', 'search_mail', 'open_page']);
+  mailReq.tools.at(-1).parameters.properties.section = {type: 'string', enum: ['plan', 'mail']};
+  const mailAttempt = await routeGeneration(
+    mailReq,
+    async () => { mailCalls++; return pick('list_calendar_events', {section: 'plan'}); }
+  );
+  assert.equal(mailCalls, 1);
+  assert.match(mailAttempt.content[0].text, /can’t read full messages/);
+});
+
+test('workspace brief preserves native hasMoreResults even when results length is small', () => {
+  const truncated = brief({
+    kind: 'search',
+    section: 'plan',
+    results: [{id: '1', title: 'Event', detail: 'Dec 3', section: 'plan'}],
+    hasMoreResults: true,
+    sourceRequest: 'Find Event',
+  });
+  assert.equal(truncated.hasMoreResults, true);
+  assert.equal(truncated.results.length, 1);
+  assert.equal(truncated.sourceRequest, undefined);
+
+  const exact = brief({
+    kind: 'search',
+    section: 'plan',
+    results: [{id: '1', title: 'Event', detail: 'Dec 3', section: 'plan'}],
+  });
+  assert.equal(exact.hasMoreResults, false);
+});
+
+test('narrow zero-match list_calendar_events triggers deterministic query-free retry without calling model', async () => {
+  const r = request('Confirm PT on Dec 3 and Dec 8', ['list_calendar_events', 'prepare_event']);
+  r.messages.push(
+    {role: 'assistant', content: [{type: 'toolCall', id: 'c-1', name: 'list_calendar_events', arguments: {startDate: '2026-12-03', endDate: '2026-12-08', query: 'PT with Sam'}}]},
+    {role: 'toolResult', toolCallId: 'c-1', toolName: 'list_calendar_events', text: JSON.stringify({
+      totalCount: 0, returnedCount: 0, hasMore: false, query: 'PT with Sam',
+      window: {start: '2026-12-03', end: '2026-12-08'}, items: [],
+    })}
+  );
+  const retried = await routeGeneration(r, async () => assert.fail('Narrow zero-match retry should be deterministic'));
+  assert.equal(retried.content[0].name, 'list_calendar_events');
+  assert.deepEqual(retried.content[0].arguments, {startDate: '2026-12-03', endDate: '2026-12-08'});
+
+  // Second empty result does not trigger infinite deterministic retries.
+  r.messages.push(
+    {role: 'assistant', content: [{type: 'toolCall', id: 'c-2', name: 'list_calendar_events', arguments: {startDate: '2026-12-03', endDate: '2026-12-08'}}]},
+    {role: 'toolResult', toolCallId: 'c-2', toolName: 'list_calendar_events', text: JSON.stringify({
+      totalCount: 0, returnedCount: 0, hasMore: false,
+      window: {start: '2026-12-03', end: '2026-12-08'}, items: [],
+    })}
+  );
+  await routeGeneration(r, async next => {
+    assert.deepEqual(next.tools, []);
+    return {content: [{type: 'text', text: 'No events found.'}]};
+  });
+});
+
+test('unavailable plan edit keeps limitations message even when classifier marks needsUnavailableData', async () => {
+  let calls = 0;
+  const out = await routeGeneration(
+    request('Move my PT on 2026-12-15 to 11:10 AM.', ['list_calendar_events', 'prepare_event']),
+    async () => {
+      calls++;
+      return pick('unavailable', {
+        section: 'plan',
+        requirements: ['existing_record_change'],
+        needsUnavailableData: true,
+      });
+    }
+  );
+  assert.equal(calls, 1);
+  assert.equal(out.content[0].type, 'text');
+  assert.match(out.content[0].text, /can’t make that calendar change/);
+});
+
+test('incomplete single-day list_calendar_events extraction widens multi-date requests', async () => {
+  const tools = ['list_calendar_events', 'prepare_event'];
+  let isoCalls = 0;
+  const isoOut = await routeGeneration(
+    request('Confirm PT on 2026-12-03 and 2026-12-08 please', tools),
+    async () => isoCalls++ === 0
+      ? pick('list_calendar_events', {section: 'plan'})
+      : response('list_calendar_events', {startDate: '2026-12-03', query: 'PT'})
+  );
+  assert.deepEqual(isoOut.content[0].arguments, {
+    startDate: '2026-12-03',
+    endDate: '2026-12-08',
+    query: 'PT',
+  });
+
+  let monthCalls = 0;
+  const monthOut = await routeGeneration(
+    request('Confirm my upcoming PT with Sam appointments on Dec 3 and Dec 8.', tools),
+    async () => monthCalls++ === 0
+      ? pick('list_calendar_events', {section: 'plan'})
+      : response('list_calendar_events', {startDate: '2026-12-03', query: 'PT with Sam'})
+  );
+  assert.deepEqual(monthOut.content[0].arguments, {
+    period: 'upcoming',
+    query: 'PT with Sam',
+  });
+});
+
+test('wide zero-match multi-word query deterministically narrows to first content token while single-word wide misses do not', async () => {
+  const r = request('Confirm my upcoming PT with Sam appointments on Dec 3 and Dec 8.', ['list_calendar_events', 'prepare_event']);
+  r.messages.push(
+    {role: 'assistant', content: [{type: 'toolCall', id: 'c-w1', name: 'list_calendar_events', arguments: {period: 'upcoming', query: 'PT with Sam'}}]},
+    {role: 'toolResult', toolCallId: 'c-w1', toolName: 'list_calendar_events', text: JSON.stringify({
+      totalCount: 0, returnedCount: 0, hasMore: false, query: 'PT with Sam',
+      window: {start: '2026-11-28', end: '2027-02-25'}, items: [],
+    })}
+  );
+  const retried = await routeGeneration(r, async () => assert.fail('Multi-word wide zero-match retry should be deterministic'));
+  assert.equal(retried.content[0].name, 'list_calendar_events');
+  assert.deepEqual(retried.content[0].arguments, {period: 'upcoming', query: 'PT'});
+
+  // Single-word wide zero-match falls through cleanly without dropping query.
+  const single = request('Find upcoming Dentist appointments.', ['list_calendar_events', 'prepare_event']);
+  single.messages.push(
+    {role: 'assistant', content: [{type: 'toolCall', id: 'c-w2', name: 'list_calendar_events', arguments: {period: 'upcoming', query: 'Dentist'}}]},
+    {role: 'toolResult', toolCallId: 'c-w2', toolName: 'list_calendar_events', text: JSON.stringify({
+      totalCount: 0, returnedCount: 0, hasMore: false, query: 'Dentist',
+      window: {start: '2026-11-28', end: '2027-02-25'}, items: [],
+    })}
+  );
+  await routeGeneration(single, async next => {
+    assert.deepEqual(next.tools.map(t => t.name), ['list_calendar_events']);
+    return {content: [{type: 'text', text: 'No matching events.'}]};
+  });
 });
