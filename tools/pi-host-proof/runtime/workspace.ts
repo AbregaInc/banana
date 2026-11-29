@@ -192,12 +192,17 @@ export function workspaceExtension(
         ? [
             tool(
               'search_mail',
-              'Show a list of cached emails as a results card, only when the whole request is to find or list emails by keywords or a named sender, with no question about them. query: subject or content keywords; sender, unread and period only when the person said them. Never for a question about mail (contents, replies, status, tasks, summaries): use read_mail_thread.',
+              'Show a list of cached emails as a results card when the request is to find or list emails by keywords, sender, unread state, mailbox, hasAttachment, label, or period with pagination. Never for a question about mail contents, replies, or summaries: use read_mail_thread.',
               {
                 query: Type.Optional(Type.String()),
                 sender: Type.Optional(Type.String()),
                 unread: Type.Optional(Type.Boolean()),
                 period: Type.Optional(Type.String({ enum: ['today', 'yesterday', 'thisWeek', 'lastWeek', 'thisMonth', 'lastMonth', '7days', '30days'] })),
+                mailbox: Type.Optional(Type.String({ enum: ['inbox', 'sent', 'drafts', 'starred', 'important', 'all'] })),
+                hasAttachment: Type.Optional(Type.Boolean()),
+                label: Type.Optional(Type.String()),
+                limit: Type.Optional(Type.Integer({ description: 'Threads per page, 1 to 25 (default 10).' })),
+                cursor: Type.Optional(Type.String({ description: 'Pagination cursor from a previous nextCursor value. Omit on the first call.' })),
               },
               'search',
               'mail',

@@ -5,7 +5,13 @@ export function brief(action: WorkspaceAction | null | undefined): Record<string
   if (!action) return action;
   const { sourceRequest, ...descriptor } = action;
   if (descriptor.kind === 'search' && descriptor.section === 'mail') {
-    return { kind: 'search', section: 'mail', matchCount: descriptor.results?.length ?? 0 };
+    return {
+      kind: 'search',
+      section: 'mail',
+      matchCount: descriptor.results?.length ?? 0,
+      ...(descriptor.hasMoreResults ? { hasMoreResults: true } : {}),
+      ...(descriptor.nextCursor ? { nextCursor: descriptor.nextCursor } : {}),
+    };
   }
   if (descriptor.kind !== 'search') return descriptor;
   const results = descriptor.results ?? [];

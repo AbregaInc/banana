@@ -237,17 +237,21 @@ final class AssistantStore: ObservableObject {
             guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
             #if !BANANA_PUBLIC
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox"].contains(name),
+               let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"].contains(name),
                let args = value["arguments"] as? [String: Any] {
                 #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
                 guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true else {
                     throw AssistantFailure(message: "Select the on-device model to read an email thread.")
                 }
                 #endif
-                if name == "read_mail_inbox" {
-                    return try await AssistantWorkspace.readMailInbox(unread: args["unread"] as? Bool == true)
+                switch name {
+                case "read_mail_inbox":
+                    return try await AssistantWorkspace.readMailInbox(args)
+                case "read_mail_attachments":
+                    return try await AssistantWorkspace.readMailAttachments(args)
+                default:
+                    return try await AssistantWorkspace.readMailThread(args)
                 }
-                return try await AssistantWorkspace.readMailThread(args)
             }
             #endif
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
@@ -547,7 +551,7 @@ final class AssistantStore: ObservableObject {
     private func noteToolCall(_ request: String, result: String) {
         guard let conversation = selected else { return }
         if let envelope = try? JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any] {
-            if let name = envelope["name"] as? String, ["read_mail_thread", "read_mail_inbox", "check_calendar_interval"].contains(name) {
+            if let name = envelope["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments", "check_calendar_interval"].contains(name) {
                 return
             }
             if let fields = envelope["arguments"] as? [String: Any] {

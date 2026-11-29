@@ -22204,6 +22204,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   );
 
   // tools/pi-host-proof/runtime/capability-routing.ts
+  var deviceOnlyMailTools = ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"];
   var mailWorkflows = ["draft_event_from_mail", "check_time_from_mail", "draft_if_free_from_mail", "note_date_from_mail"];
   var operations = [
     ...mailWorkflows,
@@ -22221,6 +22222,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     "search_mail",
     "read_mail_thread",
     "read_mail_inbox",
+    "read_mail_attachments",
     "prepare_event",
     "prepare_meal",
     "read_nutrients",
@@ -22228,7 +22230,9 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     "filter_nutrition",
     "prepare_meal_copy"
   ];
-  var operationsWithoutEmailEvidence = operations.filter((operation) => !mailWorkflows.includes(operation) && operation !== "read_mail_thread");
+  var operationsWithoutEmailEvidence = operations.filter(
+    (operation) => !mailWorkflows.includes(operation) && !deviceOnlyMailTools.includes(operation)
+  );
 
   // tools/pi-host-proof/runtime/apple-provider.ts
   function requestNativeGeneration(request2, signal) {

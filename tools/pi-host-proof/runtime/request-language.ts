@@ -54,14 +54,17 @@ export function namedCalendarLookup(value: string): string | null {
 }
 
 export function referencesMailbox(value: string): boolean {
-  return /\b(?:inbox|outbox|spam folder|email thread|unread messages|my (?:gmail|mail|emails|messages)|(?:in|from|to|read|open|find|forward|archive|delete|search) (?:the |an? |my |this |your |each |most recent )?(?:email|mailbox|mail thread)\b)/i.test(hideQuotedData(value));
+  const words = hideQuotedData(value);
+  return /\b(?:inbox|outbox|spam folder|email thread|unread messages|sent (?:mail|emails?|messages?)|(?:email|mail|gmail|my) drafts?|starred (?:mail|emails?|messages?|threads?)|important (?:mail|emails?|messages?|threads?)|(?:email|mail) attachments?|my (?:gmail|mail|emails|messages)|(?:in|from|to|read|open|find|forward|archive|delete|search) (?:the |an? |my |this |your |each |most recent )?(?:email|mailbox|mail thread)\b)/i.test(
+    words,
+  );
 }
 
 export function asksToFindMail(value: string): boolean {
   const words = hideQuotedData(value).trim();
-  // Finding a thread is distinct from reading it to answer a question or carrying out an action.
+  // Finding/listing threads is distinct from reading them to answer a question or carrying out an action.
   return /^(?:(?:please|can you|could you)\s+)?(?:find|search|pull up|locate|look (?:for|up)|show|list|do i have)\b/i.test(words)
-    && !/\b(?:exact phrase|attachments?|summari[sz]e|extract|forward|send|reply|delete|delete duplicates|spam|scheduled|drafts?)\b|[<>$]/i.test(words);
+    && !/\b(?:exact phrase|summari[sz]e|extract|forward|send|reply|delete|delete duplicates|spam|scheduled)\b|[<>$]/i.test(words);
 }
 
 export function explicitOneOffCalendarDraft(value: string): boolean {

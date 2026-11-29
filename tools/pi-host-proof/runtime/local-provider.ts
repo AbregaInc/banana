@@ -1,6 +1,6 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { nativeModelProvider, nativeRequest, requestNativeGeneration } from './apple-provider.ts';
-import { routeGeneration } from './capability-routing.ts';
+import { deviceOnlyMailTools, routeGeneration } from './capability-routing.ts';
 import type { NativeGenerateFn, NativeModelRequest } from './types.ts';
 
 export interface LocalModelConfiguration {
@@ -50,7 +50,7 @@ export function macLocalProvider(
         );
         return routeGeneration(device, generate ?? requestNativeGeneration, signal);
       }
-      input.tools = input.tools.filter((tool) => !['read_mail_thread', 'read_mail_inbox'].includes(tool.name));
+      input.tools = input.tools.filter((tool) => !deviceOnlyMailTools.includes(tool.name));
       return routeGeneration(
         input,
         async (step: NativeModelRequest, abort?: AbortSignal) => {

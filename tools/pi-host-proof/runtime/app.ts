@@ -18,6 +18,7 @@ import {
 import { Type } from 'typebox';
 import { bananaFoundationProvider } from './apple-provider.ts';
 import { ApplePiSession } from './apple-session.ts';
+import { deviceOnlyMailTools } from './capability-routing.ts';
 import { clockInstructions, type NativeClockSnapshot } from './clock-context.ts';
 import { macLocalProvider, type LocalModelConfiguration } from './local-provider.ts';
 import { NutritionDoc, nutritionExtension, updateNutrition } from './nutrition.ts';
@@ -42,7 +43,7 @@ Days and times: copy the person's day words into day or date fields exactly as s
 What the tools can do: show one day's agenda, list or verify calendar events across multiple days or a date range, find free time, find a named event or quoted text, prepare a NEW one-off event, meal or note for the person to review (drafts are never saved by you), read notes, nutrition and cached email, and open a Banana page.
 What they cannot do: change, move, cancel, delete or undo existing events, notes or records; recurring events; invitations or guests; alerts, reminders or notifications; time zone conversions; settings, accounts, calendars or scheduling links; totals over past calendar or workout/sleep/health records; workout, sleep and health measurements; playback; sending, forwarding, archiving, labelling or deleting email, or managing senders. For any of these call no tool at all (no search, draft or page as a substitute) and reply in one or two sentences that start with "I can't", naming the Banana page where the person can do it. Never turn an edit, cancellation, invitation or recurring request into a new one-off event.
 When the request is missing something you need (which item or event, what time, AM or PM, what text, how much), ask one short question instead; that is not a limitation, so do not say "I can't".
-Nutrition: how much calories, protein, carbs or fat were logged (any period) use nutrition_view with metric and period; read_nutrients is only for other nutrients such as fiber or vitamins. Workouts, sleep, podcasts, invitation replies and attachments are not searchable: never use search_app or read_nutrients for them.
+Nutrition: how much calories, protein, carbs or fat were logged (any period) use nutrition_view with metric and period; read_nutrients is only for other nutrients such as fiber or vitamins. Workouts, sleep, podcasts and calendar invitation replies/attachments are not searchable via search_app: never use search_app or read_nutrients for them.
 When the person says it, that, the one or the thing without saying which ("Put it on the calendar"), ask which one they mean; do not answer with a limitation. Ask about a time in words such as "What time, AM or PM?". If amounts for a meal are missing or the person asks you to ask, ask how much.
 find_free_time only finds openings: it cannot tell overlaps or list events. Use list_calendar_events for overlaps/conflicts, RSVP status (myResponse), othersAllDeclined, recurring events, free markers (showsAsFree), video join links (joinURL), or filtering by calendar name. Full attendee lists, event attachments, and travel time estimates are not stored.
 Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, routines=routines, podcasts/listening=library, sleep/health/trends=review, preferences=settings, email=mail. Call open_page when the person asks to open, show, bring up or go to a page (for example "Bring up Settings so I can manage accounts myself" opens settings), even when they will do the rest themselves; otherwise only name the page.`;
@@ -72,7 +73,7 @@ function currentInstructions(): string {
   const clock = JSON.parse(nativeCurrentClock()) as NativeClockSnapshot;
   const mail =
     configuration.mailAvailable === true
-      ? '\nEmail: read_mail_thread is the default for any particular email or thread, including "find the email about X" and any question about what mail says, asks or confirms. read_mail_inbox is only for triaging the inbox as a whole. search_mail only shows a list of matching emails when the person just asks to find or list emails by keywords, sender, unread or a recent period. Sent mail, exact phrases, attachments and folders such as Spam are not available. Mail is cached on this device; never claim the whole mailbox was read.'
+      ? '\nEmail: read_mail_thread is the default for any particular email or thread, including what mail says, asks or confirms, older message pagination (cursor), drafts (includeDrafts), attachment filenames, or comparing up to 4 threads (maxThreads). read_mail_inbox browses or triages inbox, sent, drafts, starred, important, or all mail with pagination (cursor). read_mail_attachments reads extracted text from cached .txt, .csv, .md, and .pdf email attachments. search_mail shows a list of matching emails (keywords, sender, unread, period, mailbox, hasAttachment, label, cursor). Spam, Trash, exact whole-phrase search, downloading uncached attachments, and sending/modifying email are not available. Mail is cached on this device; never claim the whole mailbox was read.'
       : '';
   return instructions + '\n' + clockInstructions(clock) + mail;
 }
@@ -153,7 +154,7 @@ const tool = <T extends ReturnType<typeof Type.Object>>(name: string, descriptio
         return { output: [{ type: 'text', text: JSON.stringify({ action: descriptor, saved: false }) }], control: { terminate: true } };
       }
       let deviceEvidenceOnly = false;
-      if (configuration.pairingSupported && ['read_mail_thread', 'read_mail_inbox'].includes(name)) {
+      if (configuration.pairingSupported && deviceOnlyMailTools.includes(name)) {
         if (await conversationPeerAllowed(api, api.conversationId, peer, ctx)) {
           throw new Error('This email evidence is available in on-device conversations.');
         }
@@ -268,21 +269,49 @@ registry.install(
         ? [
             tool(
               'read_mail_inbox',
-              'Only for the inbox as a whole, never for one particular email (use read_mail_thread). Read the newest cached inbox threads (subjects and snippets) to triage them: what needs attention or a reply, what was missed, what is FYI. unread: true only when the person says unread.',
-              Type.Object({ unread: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+              'Read cached email threads (subjects and snippets) to triage inbox or browse sent, drafts, starred, important, or all mail with pagination. unread: true when unread requested.',
+              Type.Object(
+                {
+                  mailbox: Type.Optional(Type.String({ enum: ['inbox', 'sent', 'drafts', 'starred', 'important', 'all'] })),
+                  unread: Type.Optional(Type.Boolean()),
+                  limit: Type.Optional(Type.Integer({ description: 'Threads per page, 1 to 25 (default 12).' })),
+                  cursor: Type.Optional(Type.String({ description: 'Pagination cursor from a previous nextCursor value. Omit on the first call.' })),
+                },
+                { additionalProperties: false },
+              ),
             ),
             tool(
               'read_mail_thread',
-              'The default mail tool. Read what one cached email thread says, for any request about a particular email or thread: a number, date, link, deadline, what someone said, asked, agreed or proposed, whether someone replied or confirmed, a summary, or before a calendar check, event draft or note from that email. query: 2-3 specific topic words from the request (avoid generic words like email or date); sender: only a sender the person named.',
+              'The default mail tool. Read what one cached email thread (or up to 4 threads with maxThreads) says: answers, dates, deadlines, drafts (includeDrafts), older messages (cursor), attachment filenames, or before a calendar check, event draft, or note from that email.',
               Type.Object(
                 {
-                  query: Type.String(),
+                  query: Type.Optional(Type.String({ description: '2-3 specific topic words from the request (omit when browsing by mailbox, sender, label, or selectionKey alone).' })),
                   sender: Type.Optional(Type.String()),
                   selectionKey: Type.Optional(Type.String({ description: 'Host metadata for a selected result.' })),
+                  mailbox: Type.Optional(Type.String({ enum: ['inbox', 'sent', 'drafts', 'starred', 'important', 'all'] })),
+                  label: Type.Optional(Type.String()),
+                  hasAttachment: Type.Optional(Type.Boolean()),
+                  includeDrafts: Type.Optional(Type.Boolean()),
+                  maxThreads: Type.Optional(Type.Integer({ description: 'Read and compare up to 4 matching threads (default 1).' })),
+                  limit: Type.Optional(Type.Integer({ description: 'Messages per thread page, 1 to 10 (default 6).' })),
+                  cursor: Type.Optional(Type.String({ description: 'Message pagination cursor (m:...) from a previous nextCursor value.' })),
                   userInterval: Type.Optional(
                     Type.Object({ start: Type.String(), end: Type.String() }, { additionalProperties: false, description: 'Host-verified replacement times supplied by the user.' }),
                   ),
                   afterRead: Type.Optional(Type.String({ enum: ['check_time_from_mail', 'draft_event_from_mail', 'draft_if_free_from_mail', 'note_date_from_mail'] })),
+                },
+                { additionalProperties: false },
+              ),
+            ),
+            tool(
+              'read_mail_attachments',
+              'Read extracted text from cached .txt, .csv, .md, or .pdf attachments in an email thread. Reports honestly when an attachment has not been downloaded yet in Email.',
+              Type.Object(
+                {
+                  query: Type.Optional(Type.String({ description: '2-3 topic words for the email thread containing the attachment.' })),
+                  sender: Type.Optional(Type.String()),
+                  filename: Type.Optional(Type.String({ description: 'Attachment filename or partial name if supplied.' })),
+                  selectionKey: Type.Optional(Type.String({ description: 'Host metadata for a selected thread.' })),
                 },
                 { additionalProperties: false },
               ),
@@ -451,6 +480,7 @@ const toolActivityLabels: Record<string, string> = {
   search_mail: 'Searching Email',
   read_mail_thread: 'Reading a thread',
   read_mail_inbox: 'Checking the inbox',
+  read_mail_attachments: 'Reading email attachments',
   find_free_time: 'Checking calendar availability',
   check_calendar_interval: 'Checking calendar availability',
   open_page: 'Opening Banana page',

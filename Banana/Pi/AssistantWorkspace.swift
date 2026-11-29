@@ -24,6 +24,7 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var query: String?
     var results: [Result]?
     var hasMoreResults: Bool? = nil
+    var nextCursor: String? = nil
     var sourceRequest: String?
     var mailAccessFingerprint: String?
 }
@@ -183,61 +184,63 @@ enum AssistantWorkspace {
         return source
     }
 
-    private static func mailSearchContext(_ fields: [String: Any]) async throws
-        -> (source: MailLiveSource, filter: LiveFilter, scope: String, fingerprint: String) {
+    private static func readyMailSession() async throws -> (source: MailLiveSource, scope: String, fingerprint: String) {
         guard let scope = FeatureAccessStore.shared.mailContext, let fingerprint = mailAccessFingerprint else {
-            throw AssistantFailure(message: "Connect Email before searching the mailbox.")
+            throw AssistantFailure(message: "Connect Email before reading the mailbox.")
         }
-        var filter = LiveFilter(scope: "mail")
-        for (field, key) in [("text", "query"), ("person", "sender"), ("date", "period")] {
-            guard let value = (fields[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !value.isEmpty else { continue }
-            guard value.count <= 120 else { throw AssistantFailure(message: "Use a shorter email search.") }
-            filter.terms.append(.init(field: field, op: field == "date" ? "in" : "contains", value: value))
-        }
-        if let unread = fields["unread"] as? Bool {
-            filter.terms.append(.init(field: "unread", op: "is", value: String(unread)))
-        }
-        guard filter.canRun, !filter.isEmpty,
-              filter.terms.allSatisfy({ !["text", "person"].contains($0.field) || $0.value.contains(where: { $0.isLetter || $0.isNumber }) }) else {
-            throw AssistantFailure(message: "Give me a sender, a few keywords, or a date range.")
-        }
-        return (try await readyMail(scope), filter, scope, fingerprint)
+        return (try await readyMail(scope), scope, fingerprint)
     }
 
     static func searchMail(_ fields: [String: Any], operation: String) async throws -> AssistantAction {
         guard UUID(uuidString: operation) != nil else { throw AssistantFailure(message: "Email search couldn’t start.") }
-        let (source, filter, scope, fingerprint) = try await mailSearchContext(fields)
-        let matches = try await source.assistantSearch(filter)
+        let request = try AssistantMailQuery.ListRequest.parseSearch(fields)
+        let (source, scope, fingerprint) = try await readyMailSession()
+        let response = try await source.assistantSearchMail(request)
         guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email access changed. Try the search again.")
         }
-        let results = matches.map { row in
+        let results = response.rows.map { row in
             AssistantAction.Result(id: "mail:" + MailConversationID(account: row.account, thread: row.thread).text,
                 title: row.subject.isEmpty ? "(No subject)" : row.subject,
                 detail: Date(timeIntervalSince1970: Double(row.lastDate) / 1000).formatted(date: .abbreviated, time: .omitted),
                 section: AppSection.mail.rawValue)
         }
-        return AssistantAction(id: operation, kind: .search, title: "Email results on this device",
-            section: AppSection.mail.rawValue, query: filter.searchExpression, results: results, mailAccessFingerprint: fingerprint)
+        var action = AssistantAction(id: operation, kind: .search, title: "Email results on this device",
+            section: AppSection.mail.rawValue, query: request.summaryDescription, results: results,
+            mailAccessFingerprint: fingerprint)
+        action.hasMoreResults = response.hasMore
+        action.nextCursor = response.nextCursor
+        return action
     }
+
     static func readMailThread(_ fields: [String: Any]) async throws -> String {
-        let (source, filter, scope, _) = try await mailSearchContext(fields)
-        guard !filter.text.isEmpty else {
-            throw AssistantFailure(message: "Tell me a thread subject or a few words from the email.")
-        }
-        let evidence = try await source.assistantThreadEvidence(filter, selectionKey: fields["selectionKey"] as? String)
+        let request = try AssistantMailQuery.ThreadRequest.parse(fields)
+        let (source, scope, _) = try await readyMailSession()
+        let evidence = try await source.assistantThreadEvidence(request)
         guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email access changed. Try the search again.")
         }
         return String(decoding: try JSONEncoder().encode(evidence), as: UTF8.self)
     }
-    static func readMailInbox(unread: Bool) async throws -> String {
-        guard ModuleStore.shared.includes(.email), let scope = FeatureAccessStore.shared.mailContext else {
-            throw AssistantFailure(message: "Connect Email before checking the inbox.")
+
+    static func readMailInbox(_ fields: [String: Any]) async throws -> String {
+        let request = try AssistantMailQuery.ListRequest.parseInbox(fields)
+        let (source, scope, _) = try await readyMailSession()
+        let evidence = try await source.assistantListMail(request)
+        guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
+            throw AssistantFailure(message: "Email access changed. Try again.")
         }
-        let source = try await readyMail(scope)
-        let evidence = try await source.assistantInbox(unread: unread)
+        return String(decoding: try JSONEncoder().encode(evidence), as: UTF8.self)
+    }
+
+    static func readMailInbox(unread: Bool) async throws -> String {
+        try await readMailInbox(unread ? ["unread": true] : [:])
+    }
+
+    static func readMailAttachments(_ fields: [String: Any]) async throws -> String {
+        let request = try AssistantMailQuery.AttachmentRequest.parse(fields)
+        let (source, scope, _) = try await readyMailSession()
+        let evidence = try await source.assistantAttachmentEvidence(request)
         guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email access changed. Try again.")
         }

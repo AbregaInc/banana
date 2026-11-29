@@ -336,7 +336,11 @@ struct AssistantView: View {
                 "Preparing a note": "Prepared a note draft", "Reading the day plan": "Read the day plan",
                 "Reading calendar events": "Read calendar events", "Updating nutrition view": "Updated the nutrition view",
                 "Preparing meal draft": "Prepared a meal draft", "Preparing event draft": "Prepared an event draft",
-                "Searching Banana": "Searched Banana", "Opening Banana page": "Opened a Banana page",
+                "Searching Banana": "Searched Banana", "Searching Email": "Searched Email",
+                "Reading a thread": "Read a thread", "Checking the inbox": "Checked the inbox",
+                "Reading email attachments": "Read email attachments",
+                "Checking calendar availability": "Checked calendar availability",
+                "Opening Banana page": "Opened a Banana page",
             ][step] ?? step
         }.joined(separator: " · ")
     }

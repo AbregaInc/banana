@@ -94,15 +94,25 @@ export interface MailThreadMessage {
   attachments?: string[];
 }
 
+export interface MailThreadAttachmentSummary {
+  filename: string;
+  mimeType: string;
+  cached: boolean;
+  extractable: boolean;
+  sizeBytes?: number;
+}
+
 export interface MailThreadEvidence {
   matches: string[];
   choices?: MailThreadChoice[];
   messages: MailThreadMessage[];
   moreMessages?: boolean;
+  hasMoreMessages?: boolean;
   totalMessages?: number;
   nextCursor?: string;
   pagination?: string;
   selectionKey?: string;
+  attachments?: MailThreadAttachmentSummary[];
   threads?: Array<{
     subject: string;
     selectionKey: string;
@@ -110,7 +120,8 @@ export interface MailThreadEvidence {
     date?: string;
     messages: MailThreadMessage[];
     moreMessages?: boolean;
-    attachments?: string[];
+    nextCursor?: string;
+    attachments?: MailThreadAttachmentSummary[];
   }>;
   totalMatchingThreads?: number;
   hasMoreThreads?: boolean;
@@ -123,15 +134,12 @@ export interface MailAttachmentEvidence {
   attachments: Array<{
     filename: string;
     mimeType: string;
-    sender?: string;
-    sent?: string;
-    text: string;
+    status: string;
+    text?: string;
     coverage: string;
-  }>;
-  unreadableAttachments?: Array<{
-    filename: string;
-    mimeType?: string;
-    reason: string;
+    sender: string;
+    sent: string;
+    subject: string;
   }>;
   coverageNote?: string;
 }
@@ -151,6 +159,7 @@ export interface WorkspaceAction {
   query?: string;
   results?: WorkspaceSearchResult[];
   hasMoreResults?: boolean | null;
+  nextCursor?: string | null;
   sourceRequest?: string;
   [key: string]: any;
 }
