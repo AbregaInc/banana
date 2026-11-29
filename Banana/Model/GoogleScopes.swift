@@ -72,8 +72,21 @@ extension GoogleScopes {
     /// The permissions this build asks for, in the order Google's screen lists them.
     static var permissions: [Permission] { Permission.allCases.filter { !$0.scopes.isEmpty } }
 
+    /// What a button that starts the consent says: it names everything that one screen asks for,
+    /// so a build with Mail never offers "Calendar" and then asks for Gmail and Contacts too.
+    static var connectTitle: String { permissions == [.calendar] ? "Connect Google Calendar" : "Connect Google" }
+
     /// The permissions a grant lacks: any scope of one missing counts it as missing.
     static func missing(granted: Set<String>) -> [Permission] {
         permissions.filter { !Set($0.scopes).isSubset(of: granted) }
+    }
+}
+
+extension GoogleScopes {
+    /// Google's token revocation answers HTTP 400 (`invalid_token`) when the token is already
+    /// revoked or expired: the grant no longer exists, so a disconnect has done what was asked.
+    static func revokeFoundGrantGone(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == "com.google.HTTPStatus" && ns.code == 400
     }
 }

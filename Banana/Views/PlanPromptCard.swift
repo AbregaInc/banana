@@ -163,7 +163,7 @@ struct PlanPromptCard: View {
                 }
                 .buttonStyle(.primary)
                 .disabled(connectingCalendar)
-                .accessibilityLabel(connectingCalendar ? "Connecting" : "Connect Google Calendar")
+                .accessibilityLabel(connectingCalendar ? "Connecting" : GoogleScopes.connectTitle)
                 .accessibilityIdentifier("plan.calendar.connect")
             }
             // A sign-in that failed says why. It said nothing: the button went back to "Connect".

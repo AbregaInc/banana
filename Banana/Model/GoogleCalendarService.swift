@@ -581,9 +581,11 @@ final class GoogleCalendarService: ObservableObject {
             }
         } catch {
             // Signing out locally still makes the requested disconnect effective on this device;
-            // retain the revoke error so the user knows the remote grant may still exist.
+            // retain the revoke error so the user knows the remote grant may still exist. Google's
+            // revoke answers 400 for a token that is already invalid (the service revokes the
+            // shared grant first): the grant is gone, which is what was asked, so it is no error.
             GIDSignIn.sharedInstance.signOut()
-            lastError = Self.friendlyMessage(for: error)
+            if !GoogleScopes.revokeFoundGrantGone(error) { lastError = Self.friendlyMessage(for: error) }
         }
         #endif
         GoogleAccountStore.removeAll()

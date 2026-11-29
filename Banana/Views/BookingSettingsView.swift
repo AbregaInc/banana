@@ -73,7 +73,7 @@ struct BookingSettingsView: View {
     @ViewBuilder private var linkSection: some View {
         Section {
             if !center.isAvailable {
-                Button("Connect Google Calendar") { Task { await GoogleCalendarService.shared.connect() } }
+                Button(GoogleScopes.connectTitle) { Task { await GoogleCalendarService.shared.connect() } }
                     .accessibilityIdentifier("booking.connect")
             } else {
                 handleRow
