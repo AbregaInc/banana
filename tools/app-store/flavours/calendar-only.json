@@ -455,7 +455,42 @@
       "accent": "yellow"
     },
     {
-      "id": "02-routines",
+      "id": "02-assistant",
+      "section": "plan",
+      "route": [
+        "-planMode",
+        "week",
+        "-macWeekSpan",
+        "5",
+        "--assistant-canned"
+      ],
+      "headline": "Ask it about\nyour day.",
+      "subhead": "Answers come from your own calendar, from a model on your Mac.",
+      "eyebrow": "ASSISTANT",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue"
+    },
+    {
+      "id": "03-search",
+      "section": "plan",
+      "route": [
+        "-planMode",
+        "week",
+        "-macWeekSpan",
+        "5",
+        "--search-text",
+        "review"
+      ],
+      "headline": "Find it.\nOr ask for it.",
+      "subhead": "Search every calendar, or ask Banana, from the same field.",
+      "eyebrow": "SEARCH",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple"
+    },
+    {
+      "id": "04-routines",
       "section": "routines",
       "headline": "Make room for\nyour routines.",
       "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",

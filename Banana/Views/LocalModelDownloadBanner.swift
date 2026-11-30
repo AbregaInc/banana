@@ -8,9 +8,20 @@ import SwiftUI
 struct LocalModelDownloadBanner: View {
     @ObservedObject private var model = LocalModel.shared
 
+    /// A marketing capture of the Assistant (`AssistantStore.injectStoreCaptureConversation`) shows
+    /// the conversation, not a prompt to download a model.
+    private static var isStoreCapture: Bool {
+        #if DEBUG
+        AssistantStore.isStoreCapture
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         if !AppSupport.isPiVerification,
            !AppSupport.isDesignCapture,
+           !Self.isStoreCapture,
            !AssistantStore.shared.isDiagnostic,
            let manifest = model.manifest,
            model.showsInlineBanner {

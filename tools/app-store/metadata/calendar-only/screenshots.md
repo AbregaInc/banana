@@ -10,8 +10,9 @@ and crops are in `tools/app-store/flavours/calendar-only.json`.
 | # | iPhone 6.9" | iPad 13" (landscape) | Mac | Headline |
 |---|---|---|---|---|
 | 1 | Plan, Day | Plan, Week | Plan, 5-day week | Every calendar in one day. / Many calendars. One you. |
-| 2 | Plan, Week | Plan, Day with the event beside it | Routines | Your week at a glance. / Every detail, beside your day. |
-| 3 | New event, "Lunch with Sam Friday at 1" | New event over the day | | Add it the way you'd say it. |
+| 2 | Plan, Week | Plan, Day with the event beside it | Assistant, in the panel beside the week | Your week at a glance. / Every detail, beside your day. / Ask it about your day. |
+| 3 | New event, "Lunch with Sam Friday at 1" | New event over the day | Search or ask: "review" | Add it the way you'd say it. / Find it. Or ask for it. |
+| 4 (Mac) | | | Routines | Make room for your routines. |
 | 4 | Assistant: "What's on tomorrow?", "When am I free?" (written-out answers) | Same, "On your Mac" beside the composer | | Ask it about your day. |
 | 5 | Search or ask: "review" | Same, results under the toolbar field | | Find it. Or ask for it. |
 | 6 | Routines | Routines | | Make room for your routines. |
