@@ -295,6 +295,33 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellSearchRules.joinPlan(joined, adding: [], now: now, calendar: calendar), joined, "joining nothing changes nothing")
     }
 
+    func testAnEventOnSeveralCalendarsIsListedOnceAsPlanShowsIt() {
+        typealias Found = ShellSearchRules.PlanFound<String>
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = now - 20 * 86_400, end = start + 3_600
+        func found(_ calendarID: String, _ id: String, _ title: String, start: Date = start, end: Date = end,
+                   copyOf: Set<String> = []) -> Found {
+            Found(start: start, key: ShellSearchRules.planKey(calendarID: calendarID, eventID: id), hit: calendarID + ":" + title,
+                  sameEvent: ShellSearchRules.sameEvent(start: start, end: end, title: title),
+                  source: "src-" + calendarID + id, copyOf: copyOf)
+        }
+        // An invitation that reached two accounts: the same time and title, written a little differently.
+        let joined = ShellSearchRules.joinPlan([found("work", "a1", "Dinner with Sam")], adding: [
+            found("home", "b7", "dinner with sam!"),
+            found("home", "b8", "Dinner with Sam", start: start + 1_800, end: end + 1_800), // another time
+            found("home", "b9", "Board meeting"),                                           // another event
+            found("family", "c1", "Busy", copyOf: ["src-worka1"]),                           // Banana's copy of it
+            found("family", "c2", "Busy", start: start - 86_400, end: start - 82_800, copyOf: ["src-elsewhere"]),
+        ], now: now)
+        XCTAssertEqual(Set(joined.map(\.hit)), ["work:Dinner with Sam", "home:Dinner with Sam", "home:Board meeting", "family:Busy"])
+        XCTAssertEqual(joined.filter { $0.hit == "family:Busy" }.map(\.key), [ShellSearchRules.planKey(calendarID: "family", eventID: "c2")],
+                       "a Busy copy whose original isn't listed stays, as in Day and Week")
+        // The copy arriving before its original goes once the original arrives.
+        let copyFirst = ShellSearchRules.joinPlan([found("family", "c1", "Busy", copyOf: ["src-worka1"])],
+                                                  adding: [found("work", "a1", "Dinner with Sam")], now: now)
+        XCTAssertEqual(copyFirst.map(\.hit), ["work:Dinner with Sam"])
+    }
+
     func testAFoundEmailSaysWhereItsWordsAreWhenItsSubjectDoesnt() {
         XCTAssertEqual(ShellSearchRules.mailDetail(subject: "Retainer for December", snippet: "Hi Noor, the retainer is",
                                                    people: "Jane Park", date: "Mon Nov 23", searched: "retainer"),

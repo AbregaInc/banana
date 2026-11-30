@@ -267,18 +267,41 @@ enum ShellSearchRules {
         let start: Date
         let key: String
         let hit: Hit
+        /// What makes two copies the same event to Plan (`sameEvent`): one on each of two calendars
+        /// is listed once, as the timeline lists it.
+        var sameEvent: String? = nil
+        /// This event's key as the original of a Busy copy (`GoogleBusyBlocks.sourceKey`).
+        var source: String? = nil
+        /// A Busy copy Banana wrote: the originals it copies. Empty for anything else.
+        var copyOf: Set<String> = []
     }
 
     /// The same event, found on the device or by Google: its calendar and its event.
     static func planKey(calendarID: String, eventID: String) -> String { calendarID + "\u{0}" + eventID }
 
-    /// More events joined to those found: each event once, then upcoming first, soonest first,
-    /// and the past after, latest first (the field's plan order).
+    /// Two copies are one event when they start and end together under the same title, letters
+    /// and digits compared without case or accents (`MeetingInfo.merging`, the timeline's rule
+    /// for an invitation that reached two of your calendars).
+    static func sameEvent(start: Date, end: Date, title: String) -> String {
+        let folded = title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .lowercased().filter { $0.isLetter || $0.isNumber }
+        return "\(Int(start.timeIntervalSince1970))-\(Int(end.timeIntervalSince1970))-\(folded)"
+    }
+
+    /// More events joined to those found: each event once (one copy per `sameEvent`, and no Busy
+    /// copy of an event that is listed), then upcoming first, soonest first, and the past after,
+    /// latest first (the field's plan order).
     static func joinPlan<Hit>(_ found: [PlanFound<Hit>], adding more: [PlanFound<Hit>], now: Date,
                               calendar: Calendar = .current) -> [PlanFound<Hit>] {
-        var joined = found
-        var known = Set(found.map(\.key))
-        for item in more where known.insert(item.key).inserted { joined.append(item) }
+        var joined: [PlanFound<Hit>] = []
+        var keys = Set<String>(), same = Set<String>()
+        for item in found + more {
+            guard keys.insert(item.key).inserted else { continue }
+            if let identity = item.sameEvent, !same.insert(identity).inserted { continue }
+            joined.append(item)
+        }
+        let originals = Set(joined.compactMap(\.source))
+        joined.removeAll { !$0.copyOf.isEmpty && !$0.copyOf.isDisjoint(with: originals) }
         let today = calendar.startOfDay(for: now)
         joined.sort { lhs, rhs in
             if (lhs.start >= today) != (rhs.start >= today) { return lhs.start >= today }

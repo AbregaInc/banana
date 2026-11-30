@@ -1436,7 +1436,7 @@ final class CalendarWriteBack: ObservableObject {
     /// Launch arguments that run a headless probe and exit. The app around the probe still starts
     /// up, so without this a probe launch would reconcile the real calendars as a side effect.
     nonisolated static let diagnosticArguments: Set<String> = ["--google-roundtrip", "--google-window", "--google-dump", "--google-sharing", "--snapshot-app-store",
-                                                   "--adopt-legacy-blocks", "--google-sync", "--google-repeat",
+                                                   "--adopt-legacy-blocks", "--google-sync", "--google-repeat", "--google-search",
                                                    // The offscreen key driver (MailKeyDriver.swift): no write, no hot key, no menu-bar item.
                                                    "--mail-key-script", "--assistant-test", "--assistant-test-navigation", "--assistant-real-test"]
     nonisolated static var isDiagnosticLaunch: Bool {

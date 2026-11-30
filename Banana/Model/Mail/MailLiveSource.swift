@@ -288,12 +288,13 @@ import GRDB
             pageTasks.removeAll(); cancelDownloads(); access.cancelMailTokenRequests()
             gmailSearch.cancelAll(); searchIndexer.stop()
             screenWork?.cancel(); screenWork = nil
-            if pushCatchUp == 0 {
+            active = false
+            // The cloud pull stays where the device may work unseen (a Mac: MailWorkPace).
+            if !worksUnseen {
                 cloudTask?.cancel(); cloudTask = nil
                 cloudWake?.cancel(); cloudWake = nil
-                reprepareTask?.cancel(); reprepareTask = nil
             }
-            active = false
+            if pushCatchUp == 0 { reprepareTask?.cancel(); reprepareTask = nil }
             draftReadTask?.cancel()
             for task in labelTasks.values { task.cancel() }
             labelTasks.removeAll(); labelReadTask?.cancel()
@@ -992,15 +993,21 @@ import GRDB
     /// When something waits on a retry time (an account after a failure, an arrival not here yet),
     /// the pull comes back then, for as long as Mail is in use: new mail is not left until the next
     /// push or the next time Mail is opened.
+    /// Background pulls may run now: Mail in use, a push's window open, or a device whose pace lets
+    /// it work with Mail off screen (`MailWorkPace`: a Mac, unless warm or in Low Power Mode). Old
+    /// mail fills in on a Mac whether or not Mail is showing; a phone or iPad works only with Mail
+    /// on screen or in a push's window, as before.
+    private var worksUnseen: Bool { active || pushCatchUp > 0 || paceGauge.pace() != .stopped }
+
     private func kickCloud() {
-        guard let pull = cloudPull, cloudTask == nil, active || pushCatchUp > 0 else { return }
+        guard let pull = cloudPull, cloudTask == nil, worksUnseen else { return }
         let token = UUID()
         cloudToken = token
         cloudTask = Task(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 let step: MailCloudPull.Step
-                do { step = try await pull.step(fill: self.active || self.pushCatchUp > 0) }
+                do { step = try await pull.step(fill: self.worksUnseen) }
                 catch {
                     if !Task.isCancelled { self.reportReadFailure("cloud pull " + Self.failureDetail(error)) }
                     break
@@ -1016,7 +1023,7 @@ import GRDB
         }
     }
     private func wakeCloud(at: Int64) {
-        guard active || pushCatchUp > 0 else { return }
+        guard worksUnseen else { return }
         cloudWake?.cancel()
         let delay = max(0.1, Double(at - Int64(Date().timeIntervalSince1970 * 1000)) / 1000)
         cloudWake = Task { [weak self] in
@@ -1059,6 +1066,9 @@ import GRDB
         paceGauge.enterWindow()
         defer { pushCatchUp -= 1; paceGauge.leaveWindow() }
         defer { publishAccounts() }
+        // However the window ends, what it left goes on where the device may work unseen (a Mac);
+        // elsewhere the pull stops with the window (`worksUnseen`).
+        defer { kickCloud() }
         var ok = false
         let connected = accounts.filter { $0.state == .connected }
         let split = lastPushAccount.flatMap { last in connected.firstIndex { $0.id == last } }.map { $0 + 1 } ?? 0
