@@ -252,6 +252,118 @@ function synthesisPrefix(request: NativeModelRequest): string {
   );
 }
 
+const MONTH_INDEX: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+function isValidIsoDate(year: number, month: number, day: number): string | undefined {
+  if (!Number.isInteger(year) || month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() + 1 !== month || dt.getUTCDate() !== day) return undefined;
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function resolveSingleNamedDate(unquoted: string, clockText: string): string | undefined {
+  const clockMatch = clockText.match(/"date":\s*"(\d{4})-(\d{2})-(\d{2})"/);
+  const clockYear = clockMatch ? Number(clockMatch[1]) : undefined;
+  const clockMonth = clockMatch ? Number(clockMatch[2]) : undefined;
+  const pastHint = /\b(?:last|past|earlier|ago|was|were|had|did)\b/i.test(unquoted);
+  const resolved = new Set<string>();
+
+  for (const match of unquoted.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    const iso = isValidIsoDate(Number(match[1]), Number(match[2]), Number(match[3]));
+    if (!iso) return undefined;
+    resolved.add(iso);
+  }
+
+  const addNamedMatch = (monthName: string, rawDay: string, rawYear?: string): boolean => {
+    const month = MONTH_INDEX[monthName.toLowerCase()];
+    const day = Number(rawDay);
+    let year = rawYear ? Number(rawYear) : clockYear;
+    if (!month || !year) return false;
+    if (!rawYear && clockMonth !== undefined && !pastHint && month < clockMonth - 6) year += 1;
+    const iso = isValidIsoDate(year, month, day);
+    if (!iso) return false;
+    resolved.add(iso);
+    return true;
+  };
+
+  for (const match of unquoted.matchAll(
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(20\d{2}))?\b/gi,
+  )) {
+    if (!addNamedMatch(match[1], match[2], match[3])) return undefined;
+  }
+
+  for (const match of unquoted.matchAll(
+    /\b(\d{1,2})(?:st|nd|rd|th)(?:\s+of)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s*,?\s*(20\d{2}))?\b/gi,
+  )) {
+    if (!addNamedMatch(match[2], match[1], match[3])) return undefined;
+  }
+
+  if (resolved.size !== 1) return undefined;
+  const ordinals = new Set((unquoted.match(/\b(?:[12]?\d|3[01])(?:st|nd|rd|th)\b/gi) ?? []).map((o) => o.toLowerCase()));
+  if (ordinals.size >= 2) return undefined;
+  return [...resolved][0];
+}
+
+function synthesisRulesForTools(turnToolNames: ReadonlySet<string>, rawLatest = ''): string {
+  const parts = [
+    'Answer only from the tool results for the current question. Never claim to have edited, moved, added, or deleted any record, and do not prepare new records or perform unrelated actions during a read continuation.',
+  ];
+  if (turnToolNames.has('find_free_time')) {
+    parts.push(
+      'For free time, use only the returned windows and state the date, time zone and calendars covered. If the read failed or no windows match, say so. Do not claim any time was booked.',
+    );
+  }
+  if (turnToolNames.has('list_calendar_events') || turnToolNames.has('day_plan')) {
+    const unquoted = hideQuotedData(rawLatest);
+    const conflictOnlyQuery =
+      /\b(?:conflicts?|overlaps?|double[- ]?books?)\b/i.test(unquoted) &&
+      !/\b(?:compar(?:e|ing)|against|confirm(?:ed|ing)?|verif(?:y|ying)|match(?:es|ing)?|missing|wrong|extra|misplaced|expect(?:ed)?)\b/i.test(
+        unquoted,
+      );
+    parts.push(
+      'For calendar events, state the checked date range and time zone. Report any overlapping events from overlaps[] explicitly (titles, date, and overlapping time window) when checking for conflicts or double-bookings.' +
+        (conflictOnlyQuery
+          ? ' If overlaps[] is non-empty, summarize each conflict clearly and do not claim the day has no conflicts.'
+          : ' When verifying expected dates and times, check BOTH directions: (1) check each requested date and start time against items[] (Confirmed ONLY if both date and start time match, Wrong time if the date exists at a different time, Missing if absent), AND (2) check EVERY item in items[] — any returned event on an unrequested date or duplicate slot MUST be listed under Extra.') +
+        ' Never claim an event is missing if hasMore is true or window.isComplete is false.',
+    );
+  }
+  if (turnToolNames.has('list_tasks')) {
+    parts.push('For reminders and tasks, report only items from the returned list, including due times and completion status when relevant.');
+  }
+  if (turnToolNames.has('read_nutrients') || turnToolNames.has('nutrition_view')) {
+    parts.push(
+      'For nutrients, report the requested nutrient, units, date range, coverage gaps, and source links. Missing data is not zero; do not infer age, sex, pregnancy, deficiency or a personal goal.',
+    );
+  }
+  return parts.join(' ');
+}
+
 function parseClock24(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const s = raw.trim().toLowerCase().replace(/\./g, '');
@@ -1368,20 +1480,18 @@ export async function routeGeneration(
   const endMessage = request.messages.at(-1);
   if (!endMessage || !isUser(endMessage)) {
     const { tools: contTools, pagingGuidance } = continuationState(request);
+    const turnResults = (lastUserIndex >= 0 ? request.messages.slice(lastUserIndex + 1) : request.messages).filter(isToolResult);
+    const rawLatest = lastUserIndex >= 0 && isUser(request.messages[lastUserIndex]) ? request.messages[lastUserIndex].text : '';
     if (!pagingGuidance) {
-      const turnResults = (lastUserIndex >= 0 ? request.messages.slice(lastUserIndex + 1) : request.messages).filter(isToolResult);
-      const rawLatest = lastUserIndex >= 0 && isUser(request.messages[lastUserIndex]) ? request.messages[lastUserIndex].text : '';
       const secondary = nextSecondaryReadRequest(request, rawLatest, turnResults);
       if (secondary) return generate(secondary.request, signal);
     }
+    const turnToolNames = new Set(turnResults.map((result) => result.toolName));
     return generate(
       {
         ...request,
         tools: contTools,
-        instructions:
-          synthesisPrefix(request) +
-          '\nAnswer only from the tool results for the current question. For free time, use only the returned windows and state the date, time zone and calendars covered. If the read failed or no windows match, say so. Do not claim any time was booked. For calendar events, state the checked date range and time zone. When verifying expected dates and times, check BOTH directions: (1) check each requested date and start time against items[] (Confirmed ONLY if both date and start time match, Wrong time if the date exists at a different time, Missing if absent), AND (2) check EVERY item in items[] — any returned event on an unrequested date or duplicate slot MUST be listed under Extra. Never claim an event is missing if hasMore is true or window.isComplete is false, and never claim to have edited, moved, added, or deleted any event. For nutrients, report the requested nutrient, units, date range, coverage gaps, and source links. Missing data is not zero; do not infer age, sex, pregnancy, deficiency or a personal goal. Do not prepare new records or perform unrelated actions during a read continuation.' +
-          pagingGuidance,
+        instructions: synthesisPrefix(request) + '\n' + synthesisRulesForTools(turnToolNames, rawLatest) + pagingGuidance,
       },
       signal,
     );
@@ -1903,9 +2013,17 @@ export async function routeGeneration(
           delete action.arguments.startDate;
           delete action.arguments.endDate;
           const day = relativeDay(latest);
+          const singleDate = !day ? resolveSingleNamedDate(unquoted, requestClock(request)) : undefined;
           if (day && !/\b(?:week|month|upcoming|days?)\b/i.test(unquoted)) {
             delete action.arguments.period;
             action.arguments.startDate = day;
+          } else if (
+            singleDate &&
+            !asksUpcomingOrExtras &&
+            !/\b(?:today|tomorrow|tmrw|yesterday|week|month|upcoming|days?|through|thru|between|onward)\b/i.test(unquoted)
+          ) {
+            delete action.arguments.period;
+            action.arguments.startDate = singleDate;
           }
         }
       }
@@ -1916,8 +2034,13 @@ export async function routeGeneration(
       }
       if (typeof action.arguments.calendar === 'string') {
         const trimmed = action.arguments.calendar.trim();
-        if (trimmed) action.arguments.calendar = trimmed;
-        else delete action.arguments.calendar;
+        const calTerms = trimmed.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+        const lowerLatest = latest.toLowerCase();
+        if (trimmed && calTerms.length > 0 && calTerms.every((term) => lowerLatest.includes(term))) {
+          action.arguments.calendar = trimmed;
+        } else {
+          delete action.arguments.calendar;
+        }
       }
     }
   }

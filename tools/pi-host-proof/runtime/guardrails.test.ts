@@ -962,3 +962,158 @@ test('uncheckedDomainNegation catches found-no phrasings and suggests tool_searc
   assert.deepEqual(retryReqs[1].tools.map((t) => t.name), ['tool_search']);
   assert.equal((searchOut.content[0] as NativeToolCallPart).name, 'tool_search');
 });
+
+test('Round 6 general guardrails sanitize pagination-only reads, resolve find_free_time conflicts, force deferred narrations, allow multi-guard recovery, and catch unfetched disambiguation follow-ups', async () => {
+  const richTools: NativeToolDefinition[] = [
+    ...defaultTools,
+    tool('list_notes', { limit: { type: 'integer' }, cursor: { type: 'string' } }),
+    tool('find_free_time', { date: { type: 'string' }, period: { type: 'string', enum: ['thisWeek', 'nextWeek', 'next7days'] }, after: { type: 'string' } }),
+  ];
+
+  // 1. Pagination-only read tool drops unknown extra filter keys (`query`) instead of failing validation.
+  const notesCall = await guardrailedGeneration(
+    req([{ role: 'user', text: 'Check my voice notes for Product Review prep.' }], richTools),
+    async () => ({
+      content: [{ type: 'toolCall', id: 'ln1', name: 'list_notes', arguments: { query: 'Product Review', limit: 5 } }],
+    }),
+  );
+  assert.equal((notesCall.content[0] as NativeToolCallPart).name, 'list_notes');
+  assert.deepEqual((notesCall.content[0] as NativeToolCallPart).arguments, { limit: 5 });
+
+  // 2. find_free_time keeps date and strips conflicting period.
+  const freeCall = await guardrailedGeneration(
+    req([{ role: 'user', text: 'Find free openings on 2026-12-04.' }], richTools),
+    async () => ({
+      content: [{ type: 'toolCall', id: 'ff1', name: 'find_free_time', arguments: { date: '2026-12-04', period: 'next7days', after: '12:00' } }],
+    }),
+  );
+  assert.deepEqual((freeCall.content[0] as NativeToolCallPart).arguments, { date: '2026-12-04', after: '12:00' });
+
+  // 3. Deferred narration narrows tools to the unchecked domain and forces toolChoice: 'required'.
+  const narReqs: NativeModelRequest[] = [];
+  const narOut = await guardrailedGeneration(
+    req(
+      [
+        { role: 'user', text: 'Look at Dec 1 to Dec 5 on my calendar and my inbox bills due before Dec 6.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'lc1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-05' } }] },
+        { role: 'toolResult', toolCallId: 'lc1', toolName: 'list_calendar_events', text: '{"items":[]}' },
+      ],
+      richTools,
+    ),
+    async (next) => {
+      narReqs.push(next);
+      if (narReqs.length === 1) {
+        return { content: [{ type: 'text', text: "There is one overlap on Dec 4.\n\nRegarding your inbox, I'll check for bills due before Dec 6." }] };
+      }
+      return { content: [{ type: 'toolCall', id: 'mi1', name: 'read_mail_inbox', arguments: { mailbox: 'inbox' } }] };
+    },
+  );
+  assert.equal(narReqs.length, 2);
+  assert.equal(narReqs[1].toolChoice, 'required');
+  assert.deepEqual(narReqs[1].tools.map((t) => t.name), ['read_mail_thread', 'read_mail_inbox', 'search_mail']);
+  assert.equal((narOut.content[0] as NativeToolCallPart).name, 'read_mail_inbox');
+
+  // 4. Bounded retriesLeft=2 recovers an unchecked domain refusal plus a subsequent schema error (without repeating a guard).
+  let multiCalls = 0;
+  const multiOut = await guardrailedGeneration(
+    req([{ role: 'user', text: 'Check my sent Caterer Menu email.' }], richTools),
+    async () => {
+      multiCalls++;
+      if (multiCalls === 1) return { content: [{ type: 'text', text: "I can't access your sent emails." }] };
+      if (multiCalls === 2) return { content: [{ type: 'toolCall', id: 'bad1', name: 'search_mail', arguments: { bogusFilter: 'x' } }] };
+      return { content: [{ type: 'toolCall', id: 'good1', name: 'read_mail_thread', arguments: { query: 'Caterer Menu', mailbox: 'sent' } }] };
+    },
+  );
+  assert.equal(multiCalls, 3);
+  assert.equal((multiOut.content[0] as NativeToolCallPart).name, 'read_mail_thread');
+
+  // 5. Turn 3 disambiguation selection ("the second one") refuses prose fabrication and forces read_mail_thread.
+  const disambigReqs: NativeModelRequest[] = [];
+  const disambigOut = await guardrailedGeneration(
+    req(
+      [
+        { role: 'user', text: 'Summarize the Project Update email.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'rm1', name: 'read_mail_thread', arguments: { query: 'Project Update' } }] },
+        { role: 'toolResult', toolCallId: 'rm1', toolName: 'read_mail_thread', text: '{"matches":["Project Update","Project Update"],"messages":[]}' },
+        {
+          role: 'assistant',
+          content: [{
+            type: 'text',
+            text: 'I found two emails with that subject. Which one would you like me to summarize?\n\n* Project Update from Sam (2026-11-22)\n* Project Update from Maya (2026-11-21)',
+          }],
+        },
+        { role: 'user', text: 'the second one' },
+      ],
+      richTools,
+    ),
+    async (next) => {
+      disambigReqs.push(next);
+      if (disambigReqs.length === 1) {
+        return { content: [{ type: 'text', text: 'The email from Maya covers initial engineering milestones.' }] };
+      }
+      return { content: [{ type: 'toolCall', id: 'rm2', name: 'read_mail_thread', arguments: { query: 'Project Update', selectionKey: 'key_proj_b' } }] };
+    },
+  );
+  assert.equal(disambigReqs.length, 2);
+  assert.equal(disambigReqs[1].toolChoice, 'required');
+  assert.deepEqual(disambigReqs[1].tools.map((t) => t.name), ['read_mail_thread', 'read_mail_attachments']);
+  assert.equal((disambigOut.content[0] as NativeToolCallPart).name, 'read_mail_thread');
+});
+
+test('uncheckedDomainNegation retries with search_mail/read_mail_thread after inbox-only not-found claims while allowing complete empty inbox', () => {
+  const inboxOnlyResult = [
+    { role: 'toolResult' as const, toolCallId: 'i1', toolName: 'read_mail_inbox', text: '{"mailbox":"all","threads":[],"hasMore":true}' },
+  ];
+  assert.deepEqual(
+    uncheckedDomainNegation(
+      'I couldn\'t find an email with the subject "Project Update" in your inbox.',
+      'Actually summarize the second one from Maya.',
+      defaultTools,
+      inboxOnlyResult,
+    ),
+    {
+      label: 'your full cached mailbox by keyword or subject (read_mail_inbox only shows one newest page)',
+      suggested: 'search_mail or read_mail_thread',
+      tools: ['search_mail', 'read_mail_thread'],
+    },
+  );
+  assert.deepEqual(
+    uncheckedDomainNegation(
+      'I couldn\'t find the Project Update email in your inbox.',
+      'Actually summarize the second one from Maya.',
+      defaultTools,
+      inboxOnlyResult,
+    ),
+    {
+      label: 'your full cached mailbox by keyword or subject (read_mail_inbox only shows one newest page)',
+      suggested: 'search_mail or read_mail_thread',
+      tools: ['search_mail', 'read_mail_thread'],
+    },
+  );
+  assert.deepEqual(
+    uncheckedDomainNegation(
+      "I can't find an email with the subject",
+      'Read my Harbor Gym locker email.',
+      defaultTools,
+      inboxOnlyResult,
+    ),
+    {
+      label: 'your full cached mailbox by keyword or subject (read_mail_inbox only shows one newest page)',
+      suggested: 'search_mail or read_mail_thread',
+      tools: ['search_mail', 'read_mail_thread'],
+    },
+  );
+
+  const completeEmptyInbox = [
+    { role: 'toolResult' as const, toolCallId: 'i2', toolName: 'read_mail_inbox', text: '{"threads":[],"hasMore":false}' },
+  ];
+  assert.equal(
+    uncheckedDomainNegation(
+      'There are no unread emails in your inbox.',
+      'Check my unread emails.',
+      defaultTools,
+      completeEmptyInbox,
+    ),
+    null,
+  );
+});

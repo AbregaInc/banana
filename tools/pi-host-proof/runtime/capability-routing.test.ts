@@ -1010,6 +1010,121 @@ test('single-day analytical calendar queries preserve startDate and calendar fil
   const retried = await routeGeneration(missed, async () => assert.fail('Narrow zero calendar match should broaden deterministically'));
   assert.equal(callPart(retried).name, 'list_calendar_events');
   assert.deepEqual(callPart(retried).arguments, { startDate: '2026-12-03', endDate: '2026-12-03' });
+
+  let ungroundedCalls = 0;
+  const ungrounded = await routeGeneration(
+    request('Check if I have any conflicts on Dec 4.', ['list_calendar_events', 'day_plan']),
+    async () =>
+      ungroundedCalls++ === 0
+        ? pick('list_calendar_events', { section: 'plan' })
+        : response('list_calendar_events', { startDate: '2026-12-04', endDate: '2026-12-04', calendar: 'Work' }),
+  );
+  assert.equal(callPart(ungrounded).name, 'list_calendar_events');
+  assert.deepEqual(callPart(ungrounded).arguments, { startDate: '2026-12-04', endDate: '2026-12-04' });
+
+  let singleDateCalls = 0;
+  const singleDateReq: NativeModelRequest = {
+    ...request('Check if I have any conflicts on Dec 4.', ['list_calendar_events', 'day_plan']),
+    instructions: 'Context\n<current-clock>{"date":"2026-11-28","timeZone":"America/Toronto","utcOffsetSeconds":-18000}</current-clock>',
+  };
+  const singleDateOut = await routeGeneration(singleDateReq, async () =>
+    singleDateCalls++ === 0
+      ? pick('list_calendar_events', { section: 'plan' })
+      : response('list_calendar_events', { calendar: 'Work', period: 'upcoming' }),
+  );
+  assert.equal(callPart(singleDateOut).name, 'list_calendar_events');
+  assert.deepEqual(callPart(singleDateOut).arguments, { startDate: '2026-12-04' });
+
+  let twoDateCalls = 0;
+  const twoDateReq: NativeModelRequest = {
+    ...request('Check conflicts on Dec 4 and Dec 5.', ['list_calendar_events', 'day_plan']),
+    instructions: 'Context\n<current-clock>{"date":"2026-11-28","timeZone":"America/Toronto","utcOffsetSeconds":-18000}</current-clock>',
+  };
+  const twoDateOut = await routeGeneration(twoDateReq, async () =>
+    twoDateCalls++ === 0
+      ? pick('list_calendar_events', { section: 'plan' })
+      : response('list_calendar_events', { period: 'upcoming' }),
+  );
+  assert.deepEqual(callPart(twoDateOut).arguments, { period: 'upcoming' });
+});
+
+test('continuation synthesis scopes domain rules to the tools actually executed in the turn', async () => {
+  let seenCalendarInstructions = '';
+  const calendarCont: NativeModelRequest = {
+    instructions: 'Context',
+    messages: [
+      { role: 'user', text: 'Check if I have any conflicts on Dec 4.' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'list_calendar_events', arguments: { startDate: '2026-12-04' } }] },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'list_calendar_events', text: '{"items":[],"overlaps":[]}' },
+    ],
+    tools: ['list_calendar_events', 'find_free_time', 'read_nutrients', 'list_tasks'].map(tool),
+  };
+  await routeGeneration(calendarCont, async (r) => {
+    seenCalendarInstructions = r.instructions;
+    return { content: [{ type: 'text', text: 'No conflicts.' }] };
+  });
+  assert.match(seenCalendarInstructions, /overlaps\[\]/);
+  assert.doesNotMatch(seenCalendarInstructions, /Confirmed ONLY/);
+  assert.doesNotMatch(seenCalendarInstructions, /For free time/);
+  assert.doesNotMatch(seenCalendarInstructions, /For nutrients/);
+
+  let seenVerifyInstructions = '';
+  const verifyCont: NativeModelRequest = {
+    ...calendarCont,
+    messages: [
+      { role: 'user', text: 'Compare PT dates against my December calendar: any missing?' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01' } }] },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'list_calendar_events', text: '{"items":[],"overlaps":[]}' },
+    ],
+  };
+  await routeGeneration(verifyCont, async (r) => {
+    seenVerifyInstructions = r.instructions;
+    return { content: [{ type: 'text', text: 'None missing.' }] };
+  });
+  assert.match(seenVerifyInstructions, /Confirmed ONLY/);
+
+  let seenFreeTimeInstructions = '';
+  const freeTimeCont: NativeModelRequest = {
+    instructions: 'Context',
+    messages: [
+      { role: 'user', text: 'When am I free tomorrow?' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'find_free_time', arguments: { date: 'tomorrow' } }] },
+      { role: 'toolResult', toolCallId: 'c2', toolName: 'find_free_time', text: '{"windows":[]}' },
+    ],
+    tools: ['list_calendar_events', 'find_free_time', 'read_nutrients', 'list_tasks'].map(tool),
+  };
+  await routeGeneration(freeTimeCont, async (r) => {
+    seenFreeTimeInstructions = r.instructions;
+    return { content: [{ type: 'text', text: 'You are free all day.' }] };
+  });
+  assert.match(seenFreeTimeInstructions, /For free time/);
+  assert.doesNotMatch(seenFreeTimeInstructions, /overlaps\[\]/);
+  assert.doesNotMatch(seenFreeTimeInstructions, /For nutrients/);
+
+  let seenCombinedInstructions = '';
+  const combinedCont: NativeModelRequest = {
+    instructions: 'Context',
+    messages: [
+      { role: 'user', text: "What's my plan today?" },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 'c3', name: 'list_calendar_events', arguments: { startDate: 'today' } },
+          { type: 'toolCall', id: 'c4', name: 'list_tasks', arguments: { filter: 'pending' } },
+        ],
+      },
+      { role: 'toolResult', toolCallId: 'c3', toolName: 'list_calendar_events', text: '{"items":[],"overlaps":[]}' },
+      { role: 'toolResult', toolCallId: 'c4', toolName: 'list_tasks', text: '{"items":[]}' },
+    ],
+    tools: ['list_calendar_events', 'find_free_time', 'read_nutrients', 'list_tasks'].map(tool),
+  };
+  await routeGeneration(combinedCont, async (r) => {
+    seenCombinedInstructions = r.instructions;
+    return { content: [{ type: 'text', text: 'Nothing scheduled today.' }] };
+  });
+  assert.match(seenCombinedInstructions, /overlaps\[\]/);
+  assert.match(seenCombinedInstructions, /For reminders and tasks/);
+  assert.doesNotMatch(seenCombinedInstructions, /For free time/);
 });
 
 test('search_mail grounds mailbox, hasAttachment, and label filters while blocking ungrounded mailbox filters', async () => {

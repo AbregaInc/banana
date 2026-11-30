@@ -73,12 +73,29 @@ function sanitizeToolArguments(call: NativeToolCallPart, tools: ReadonlyArray<Na
     return name === call.name ? call : { ...call, name };
   }
   const def = tools.find((tool) => tool.name === name);
+  const props = def?.parameters?.properties ?? {};
+  const propKeys = Object.keys(props);
+  const paginationOnlyRead =
+    !WRITE_DRAFT_TOOLS.has(name) &&
+    def?.parameters?.additionalProperties === false &&
+    propKeys.length > 0 &&
+    propKeys.every((key) => key === 'limit' || key === 'cursor');
   const required = new Set(Array.isArray(def?.parameters?.required) ? def.parameters.required : []);
   const cleaned: Record<string, any> = {};
   for (const [key, value] of Object.entries(call.arguments)) {
     if (value === undefined) continue;
     if (value === null && !required.has(key)) continue;
+    if (paginationOnlyRead && !Object.hasOwn(props, key)) continue;
     cleaned[key] = value;
+  }
+  if (
+    name === 'find_free_time' &&
+    typeof cleaned.date === 'string' &&
+    cleaned.date.trim().length > 0 &&
+    typeof cleaned.period === 'string' &&
+    cleaned.period.trim().length > 0
+  ) {
+    delete cleaned.period;
   }
   return { ...call, name, arguments: cleaned };
 }
@@ -350,6 +367,91 @@ const READ_DOMAINS: ReadonlyArray<{
   },
 ];
 
+export function deferredNarrationTarget(
+  text: string,
+  tools: ReadonlyArray<NativeToolDefinition>,
+  turnToolResults: ReadonlyArray<NativeToolResultMessage>,
+): { label: string; suggested: string; tools: ReadonlyArray<string> } | null {
+  const offeredNames = new Set(tools.map((t) => t.name));
+  const calledNames = new Set(turnToolResults.map((r) => r.toolName));
+  const segments = text.split(/(?<=[.!?])\s+|\n+/);
+  const narSegments: string[] = [];
+  for (const rawSegment of segments) {
+    const segment = rawSegment.trim();
+    if (segment && isDeferredReadNarration(segment)) narSegments.push(segment);
+  }
+  if (!narSegments.length) return null;
+
+  for (const segment of narSegments) {
+    for (const domain of READ_DOMAINS) {
+      if (!domain.noun.test(segment)) continue;
+      const hasOffered = domain.tools.some((name) => offeredNames.has(name));
+      const hasCalled = domain.tools.some((name) => calledNames.has(name));
+      if (hasOffered && !hasCalled) {
+        return { label: domain.label, suggested: domain.suggested, tools: domain.retryTools };
+      }
+      if (!hasOffered && !hasCalled && offeredNames.has('tool_search')) {
+        return { label: domain.label, suggested: 'tool_search', tools: ['tool_search'] };
+      }
+    }
+  }
+  const readTools = tools.filter((t) => !WRITE_DRAFT_TOOLS.has(t.name)).map((t) => t.name);
+  if (!readTools.length) return null;
+  return { label: 'the requested records', suggested: 'the needed read tool', tools: readTools };
+}
+
+function isUnfetchedDisambiguationFollowUp(
+  messages: ReadonlyArray<NativeMessage>,
+  lastUserIndex: number,
+  latestUserText: string,
+  tools: ReadonlyArray<NativeToolDefinition>,
+  turnToolResults: ReadonlyArray<NativeToolResultMessage>,
+): boolean {
+  if (turnToolResults.length > 0 || lastUserIndex <= 0) return false;
+  const trimmed = latestUserText.trim();
+  if (!trimmed || trimmed.length > 80) return false;
+  const hasMailRead = tools.some((t) => t.name === 'read_mail_thread' || t.name === 'read_mail_attachments');
+  if (!hasMailRead) return false;
+
+  const prev = messages[lastUserIndex - 1];
+  if (!prev || !isAssistant(prev)) return false;
+  const prevText = (prev.content ?? [])
+    .filter((p): p is NativeTextPart => p.type === 'text' && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n')
+    .trim();
+  if (!prevText) return false;
+
+  const asksChoice =
+    /(?:which (?:one|email|thread|message|attachment)|several matching|found (?:two|\d+|multiple|several) (?:emails?|threads?|matches))/i.test(
+      prevText,
+    );
+  const hasOptions = /(?:^|\n)\s*(?:\d+\.|[*•-])\s+/m.test(prevText) || /\bfrom\b/i.test(prevText);
+  if (!asksChoice || !hasOptions) return false;
+
+  const hadPriorMailDisambigTool = messages.slice(0, lastUserIndex).some(
+    (m) =>
+      (isToolResult(m) && (m.toolName === 'read_mail_thread' || m.toolName === 'read_mail_attachments')) ||
+      (isAssistant(m) &&
+        (m.content ?? []).some(
+          (p) => p.type === 'toolCall' && (p.name === 'read_mail_thread' || p.name === 'read_mail_attachments'),
+        )),
+  );
+  if (!hadPriorMailDisambigTool) return false;
+
+  if (
+    /\b(?:first|second|third|fourth|last|1st|2nd|3rd|4th|both|either)\b|^\s*#?\d+\s*$|^(?:the )?(?:one|email|thread) (?:from|by|about)\b/i.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+  const stopwords = new Set(['the', 'one', 'email', 'thread', 'mail', 'please', 'about', 'for', 'from', 'with', 'summarize', 'read', 'open']);
+  const tokens = (trimmed.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3 && !stopwords.has(w));
+  const lowerPrev = prevText.toLowerCase();
+  return tokens.some((tok) => lowerPrev.includes(tok));
+}
+
 export function uncheckedDomainNegation(
   text: string,
   latestUserText: string,
@@ -363,12 +465,20 @@ export function uncheckedDomainNegation(
   const calledNames = new Set(turnToolResults.map((r) => r.toolName));
   const segments = text.split(/(?<=[.!?])\s+|\n+/);
   const emptyClaim =
-    /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|(?:have |['’]ve )?found no|there (?:is|are) no|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
+    /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|don['’]t see|do not see|(?:have |['’]ve )?found no|there (?:is|are) no|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
 
   for (const rawSegment of segments) {
     const segment = rawSegment.trim();
     if (!segment || !emptyClaim.test(segment)) continue;
-    if (/\b(?:spam|junk|trash|bin|deleted folder)\b/i.test(segment) || UNSUPPORTED_ACTION_REFUSAL_SEGMENT.test(segment)) {
+    const unquotedSegment = hideQuotedData(segment);
+    const isFindFailure =
+      /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|don['’]t see|do not see)\b/i.test(
+        segment,
+      );
+    if (
+      /\b(?:spam|junk|trash|bin|deleted folder)\b/i.test(unquotedSegment) ||
+      (!isFindFailure && UNSUPPORTED_ACTION_REFUSAL_SEGMENT.test(unquotedSegment))
+    ) {
       continue;
     }
     for (const domain of READ_DOMAINS) {
@@ -380,6 +490,27 @@ export function uncheckedDomainNegation(
       }
       if (!hasOffered && !hasCalled && offeredNames.has('tool_search')) {
         return { label: domain.label, suggested: 'tool_search', tools: ['tool_search'] };
+      }
+      if (
+        domain.tools.includes('read_mail_inbox') &&
+        calledNames.has('read_mail_inbox') &&
+        !calledNames.has('search_mail') &&
+        !calledNames.has('read_mail_thread')
+      ) {
+        const targetedMailTools = ['search_mail', 'read_mail_thread'].filter((name) => offeredNames.has(name));
+        const inboxIncomplete = turnToolResults.some(
+          (result) =>
+            result.toolName === 'read_mail_inbox' &&
+            (/"hasMore"\s*:\s*true\b/i.test(result.text) ||
+              (/"threads"\s*:\s*\[\s*\{/i.test(result.text) && !/"mailbox"\s*:\s*"all"/i.test(result.text))),
+        );
+        if (targetedMailTools.length > 0 && inboxIncomplete) {
+          return {
+            label: 'your full cached mailbox by keyword or subject (read_mail_inbox only shows one newest page)',
+            suggested: 'search_mail or read_mail_thread',
+            tools: targetedMailTools,
+          };
+        }
       }
     }
   }
@@ -437,13 +568,22 @@ export async function guardrailedGeneration(
     }
   }
 
-  const acceptOrFallback = async (candidate: NativeModelResult, allowRetry: boolean): Promise<NativeModelResult> => {
+  const acceptOrFallback = async (
+    candidate: NativeModelResult,
+    retriesLeft: number,
+    firedGuards: ReadonlySet<string>,
+  ): Promise<NativeModelResult> => {
+    const canRetry = (tag: string) => retriesLeft > 0 && !firedGuards.has(tag);
+    const nextGuards = (tag: string) => new Set([...firedGuards, tag]);
     const calls = (candidate.content ?? []).filter((part): part is NativeToolCallPart => part.type === 'toolCall');
     if (!calls.length) {
       const text = combinedText(candidate);
       if (text) {
-        if (allowRetry && effectiveRequest.tools.length > 0) {
-          if (isUncheckedAttachmentRefusal(text, latestUserText, effectiveRequest.tools, turnToolResults)) {
+        if (effectiveRequest.tools.length > 0) {
+          if (
+            canRetry('attachmentRefusal') &&
+            isUncheckedAttachmentRefusal(text, latestUserText, effectiveRequest.tools, turnToolResults)
+          ) {
             const attachmentTools = effectiveRequest.tools.filter((tool) => tool.name === 'read_mail_attachments');
             if (attachmentTools.length > 0) {
               const retry = await rawGenerate(
@@ -458,45 +598,78 @@ export async function guardrailedGeneration(
                 },
                 signal,
               );
-              return acceptOrFallback(retry, false);
+              return acceptOrFallback(retry, retriesLeft - 1, nextGuards('attachmentRefusal'));
             }
           }
-          if (isDeferredReadNarration(text)) {
-            const retry = await rawGenerate(
-              {
-                ...effectiveRequest,
-                temperature: 0,
-                instructions:
-                  effectiveRequest.instructions +
-                  '\nDo not narrate or promise a future tool call—invoke the needed read tool right now so you can answer with complete results.',
-              },
-              signal,
-            );
-            return acceptOrFallback(retry, false);
+          if (canRetry('deferredNarration')) {
+            const target = deferredNarrationTarget(text, effectiveRequest.tools, turnToolResults);
+            if (target) {
+              const retryTools = effectiveRequest.tools.filter((tool) => target.tools.includes(tool.name));
+              if (retryTools.length > 0) {
+                const retry = await rawGenerate(
+                  {
+                    ...effectiveRequest,
+                    tools: retryTools,
+                    temperature: 0,
+                    toolChoice: 'required',
+                    instructions:
+                      effectiveRequest.instructions +
+                      `\nDo not narrate or promise a future tool call—invoke ${target.suggested} right now so you can answer with complete results.`,
+                  },
+                  signal,
+                );
+                return acceptOrFallback(retry, retriesLeft - 1, nextGuards('deferredNarration'));
+              }
+            }
           }
-          const uncheckedDomain = uncheckedDomainNegation(text, latestUserText, effectiveRequest.tools, turnToolResults);
-          if (uncheckedDomain) {
-            const retryTools = effectiveRequest.tools.filter((tool) => uncheckedDomain.tools.includes(tool.name));
-            if (retryTools.length > 0) {
+          if (canRetry('uncheckedDomain')) {
+            const uncheckedDomain = uncheckedDomainNegation(text, latestUserText, effectiveRequest.tools, turnToolResults);
+            if (uncheckedDomain) {
+              const retryTools = effectiveRequest.tools.filter((tool) => uncheckedDomain.tools.includes(tool.name));
+              if (retryTools.length > 0) {
+                const retry = await rawGenerate(
+                  {
+                    ...effectiveRequest,
+                    tools: retryTools,
+                    temperature: 0,
+                    toolChoice: 'required',
+                    instructions:
+                      effectiveRequest.instructions +
+                      `\nYou have not checked ${uncheckedDomain.label} yet in this turn. Never claim nothing was found without calling a tool first—invoke ${uncheckedDomain.suggested} right now and then combine all results.`,
+                  },
+                  signal,
+                );
+                return acceptOrFallback(retry, retriesLeft - 1, nextGuards('uncheckedDomain'));
+              }
+            }
+          }
+          if (
+            canRetry('disambigFollowUp') &&
+            isUnfetchedDisambiguationFollowUp(messages, lastUserIndex, latestUserText, effectiveRequest.tools, turnToolResults)
+          ) {
+            const mailReadTools = effectiveRequest.tools.filter(
+              (tool) => tool.name === 'read_mail_thread' || tool.name === 'read_mail_attachments',
+            );
+            if (mailReadTools.length > 0) {
               const retry = await rawGenerate(
                 {
                   ...effectiveRequest,
-                  tools: retryTools,
+                  tools: mailReadTools,
                   temperature: 0,
                   toolChoice: 'required',
                   instructions:
                     effectiveRequest.instructions +
-                    `\nYou have not checked ${uncheckedDomain.label} yet in this turn. Never claim nothing was found without calling a tool first—invoke ${uncheckedDomain.suggested} right now and then combine all results.`,
+                    '\nThe user just selected one of the previously listed email threads, and its messages have NOT been read yet in this turn. Never guess or fabricate the email body—call read_mail_thread (or read_mail_attachments) now using the chosen subject and sender.',
                 },
                 signal,
               );
-              return acceptOrFallback(retry, false);
+              return acceptOrFallback(retry, retriesLeft - 1, nextGuards('disambigFollowUp'));
             }
           }
         }
         return candidate;
       }
-      if (!allowRetry) {
+      if (!canRetry('emptyResponse')) {
         return synthesizeWithoutTools(
           rawGenerate,
           effectiveRequest,
@@ -515,7 +688,7 @@ export async function guardrailedGeneration(
         },
         signal,
       );
-      return acceptOrFallback(retry, false);
+      return acceptOrFallback(retry, retriesLeft - 1, nextGuards('emptyResponse'));
     }
 
     const chosen = sanitizeToolArguments(calls[0], request.tools);
@@ -534,7 +707,7 @@ export async function guardrailedGeneration(
 
     const schemaError = validateToolCall(chosen, request.tools);
     if (schemaError) {
-      if (!allowRetry) {
+      if (!canRetry('schemaError')) {
         return synthesizeWithoutTools(
           rawGenerate,
           effectiveRequest,
@@ -553,11 +726,11 @@ export async function guardrailedGeneration(
         },
         signal,
       );
-      return acceptOrFallback(retry, false);
+      return acceptOrFallback(retry, retriesLeft - 1, nextGuards('schemaError'));
     }
 
     if (executedKeys.has(canonicalToolKey(chosen.name, chosen.arguments))) {
-      if (!allowRetry) {
+      if (!canRetry('duplicateCall')) {
         return synthesizeWithoutTools(
           rawGenerate,
           effectiveRequest,
@@ -576,12 +749,12 @@ export async function guardrailedGeneration(
         },
         signal,
       );
-      return acceptOrFallback(retry, false);
+      return acceptOrFallback(retry, retriesLeft - 1, nextGuards('duplicateCall'));
     }
 
     return toolResultWith(chosen, candidate.content);
   };
 
   const initial = await rawGenerate(effectiveRequest, signal);
-  return acceptOrFallback(initial, true);
+  return acceptOrFallback(initial, 2, new Set());
 }

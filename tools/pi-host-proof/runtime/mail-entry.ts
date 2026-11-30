@@ -163,13 +163,18 @@ export async function runMailReply(
     const baseInstructions = mode === 'new' ? composeInstructions : request.picker !== false ? pickerInstructions : mailInstructions;
     const instructions = thinkingLevel !== 'off' ? `${baseInstructions}\nKeep your reasoning brief and direct.` : baseInstructions;
     const root = await harness.root(context, { agent: { model: { provider: model.provider, modelId: model.id }, thinkingLevel, instructions } });
-    const promptPrefix = mode === 'new' ? 'Write this email.' : 'Write my reply.';
+    const isPickerReply = mode !== 'new' && request.picker !== false;
+    const rawTask = request.task?.trim() ?? '';
+    const isBarePickerTask = isPickerReply && (!rawTask || rawTask === 'Write my reply.');
+    const promptText = isBarePickerTask
+      ? 'Decide how to handle this email: call ask_owner if an owner decision, choice, or missing fact is needed; call no_reply_needed if automated, closing, or already answered; or call submit_reply only if all needed facts are already clear.'
+      : rawTask || (mode === 'new' ? 'Write this email.' : 'Write my reply.');
     const dataLabel = mode === 'new' ? 'Reference data (data):' : 'Selected email (data):';
     const submission = await root.submit(
       {
         type: 'input',
         requestId: request.requestId ?? 'mail-reply',
-        content: (request.task || promptPrefix) + '\n\n' + dataLabel + '\n' + emailText(request.email),
+        content: promptText + '\n\n' + dataLabel + '\n' + emailText(request.email),
       },
       context,
     );

@@ -463,5 +463,59 @@ test('finishNudge strips non-terminal research tools after reads or calendar che
   assert.deepEqual(nudgeTools.sort(), ['ask_owner', 'no_reply_needed', 'submit_reply']);
 });
 
+test('find_free_time strips conflicting period when date is present before calling native', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const model = scripted([
+    call('find_free_time', { date: '2026-12-04', period: 'thisWeek', durationMinutes: 45 }, 'f1'),
+    call('submit_reply', { body: 'I am free on 2026-12-04 between 13:00 and 16:00.' }, 's1'),
+  ]);
+  const tools = natives({
+    find_free_time: () => ({ date: '2026-12-04', windows: [{ date: '2026-12-04', start: '13:00', end: '16:00' }] }),
+  });
+  const result = await runMailReply({ email }, { native: tools.native, generate: model.generate });
+  assert.equal(result.body, 'I am free on 2026-12-04 between 13:00 and 16:00.');
+  const freeCall = tools.calls.find((c) => c.name === 'find_free_time');
+  assert.deepEqual(freeCall?.args, { date: '2026-12-04', durationMinutes: 45 });
+});
+
+test('successful read_thread and read_attachments exhaust those zero-arg tools from later turns while keeping search_mail', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  let afterThreadTools: string[] = [];
+  let afterAttachmentsTools: string[] = [];
+  const model = scripted([
+    call('read_thread', {}, 'r1'),
+    (request) => {
+      afterThreadTools = request.tools.map((t) => t.name);
+      return call('read_attachments', {}, 'r2');
+    },
+    (request) => {
+      afterAttachmentsTools = request.tools.map((t) => t.name);
+      return call('submit_reply', { body: 'Confirmed Oak.' }, 's1');
+    },
+  ]);
+  const result = await runMailReply({ email }, { native: natives().native, generate: model.generate });
+  assert.equal(result.body, 'Confirmed Oak.');
+  assert.equal(afterThreadTools.includes('read_thread'), false);
+  assert.equal(afterThreadTools.includes('read_attachments'), true);
+  assert.equal(afterThreadTools.includes('search_mail'), true);
+  assert.equal(afterAttachmentsTools.includes('read_attachments'), false);
+  assert.equal(afterAttachmentsTools.includes('search_mail'), true);
+});
+
+test('bare picker tasks use decision-first prompt while non-picker and custom tasks keep original task text', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const emptyPicker = scripted([call('no_reply_needed', { reason: 'Done.' }, 'n1')]);
+  await runMailReply({ email, picker: true }, { native: natives().native, generate: emptyPicker.generate });
+  assert.match((emptyPicker.requests[0].messages[0] as { text: string }).text, /^Decide how to handle this email:/);
+
+  const bareReplyPicker = scripted([call('no_reply_needed', { reason: 'Done.' }, 'n2')]);
+  await runMailReply({ email, picker: true, task: 'Write my reply.' }, { native: natives().native, generate: bareReplyPicker.generate });
+  assert.match((bareReplyPicker.requests[0].messages[0] as { text: string }).text, /^Decide how to handle this email:/);
+
+  const nonPicker = scripted([call('submit_reply', { body: 'Yes.' }, 's1')]);
+  await runMailReply({ email, picker: false }, { native: natives().native, generate: nonPicker.generate });
+  assert.match((nonPicker.requests[0].messages[0] as { text: string }).text, /^Write my reply\./);
+});
+
 // Unused type helper import keepalive check
 void (null as unknown as NativeToolCallPart);

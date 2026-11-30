@@ -849,8 +849,8 @@ async function runComposerScenario(scenario, mailBridge, driverBin, endpoint, se
     mailScope.bananaMailReply(JSON.stringify(mailReq), (raw) => resolve(JSON.parse(raw)));
   });
   const questionText = Array.isArray(outcome.questions) ? outcome.questions.map((q) => q.question).join(' ') : null;
-  const finalText = outcome.body ?? outcome.clarification ?? questionText ?? outcome.reason ?? outcome.error ?? '';
-  const terminalTool = outcome.body ? 'submit_reply' : outcome.questions ? 'ask_owner' : outcome.noReply ? 'no_reply_needed' : outcome.error ? 'error' : null;
+  const finalText = outcome.body ?? outcome.note ?? outcome.clarification ?? questionText ?? outcome.reason ?? outcome.error ?? '';
+  const terminalTool = outcome.body ? 'submit_reply' : (outcome.questions || outcome.note) ? 'ask_owner' : outcome.noReply ? 'no_reply_needed' : outcome.error ? 'error' : null;
   return {
     id: scenario.id,
     category: scenario.category,
