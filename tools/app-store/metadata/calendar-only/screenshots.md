@@ -7,19 +7,27 @@ three dummy accounts (`me@plan.test`, `me@work.test`, `me@home.test`; in the lef
 Settings on iPhone) and Noor Haddad's booking link. No Apple Watch set: this app has no Watch app. Scenes, captions
 and crops are in `tools/app-store/flavours/calendar-only.json`.
 
-| # | iPhone 6.9" | iPad 13" (landscape) | Mac | Headline |
-|---|---|---|---|---|
-| 1 | Plan, Day | Plan, Week | Plan, 5-day week | Every calendar in one day. / Many calendars. One you. |
-| 2 | Plan, Week | Plan, Day with the event beside it | Assistant, in the panel beside the week | Your week at a glance. / Every detail, beside your day. / Ask it about your day. |
-| 3 | New event, "Lunch with Sam Friday at 1" | New event over the day | Search or ask: "review" | Add it the way you'd say it. / Find it. Or ask for it. |
-| 4 (Mac) | | | Routines | Make room for your routines. |
-| 4 | Assistant: "What's on tomorrow?", "When am I free?" (written-out answers) | Same, "On your Mac" beside the composer | | Ask it about your day. |
-| 5 | Search or ask: "review" | Same, results under the toolbar field | | Find it. Or ask for it. |
-| 6 | Routines | Routines | | Make room for your routines. |
-| 7 | Forecast opened from Plan, scrolled to Apple Weather's mark | Forecast over the week | | The weather for your plans. |
-| 8 | Settings › Accounts & calendars, three accounts | | | Every account. One plan. |
-| 9 | Settings › Desktop Link, a Mac linked | | | Linked to your Mac. |
-| 10 | Settings › Booking | | | Let people book you. |
+The story, in the order a reader meets it. One promise per frame, a verb or a benefit first:
+
+1. **All your calendars, one clear day.** Every account, reminders, routines and travel time in one plan.
+2. **No more double-booking.** Busy on one calendar shows as busy on the rest.
+3. **Just say when.** Type an event the way you'd say it.
+4. **Ask your calendar.** Private AI that answers from your own schedule.
+5. **Find anything in every calendar.** Search, or ask, from one field.
+6. Then the supporting frames: the week, routines, the Mac that runs the model, weather, booking.
+
+| # | iPhone 6.9" | iPad 13" (landscape) | Mac |
+|---|---|---|---|
+| 1 | Plan, Day | Plan, Week | Plan, 5-day week |
+| 2 | Copy busy time sheet | Copy busy time sheet | Assistant beside the week |
+| 3 | New event, "Lunch with Sam Friday at 1" | New event over the day | Search or ask: "review" |
+| 4 | Assistant: "What's on tomorrow?", "When am I free?" | Same, "On your Mac" beside the composer | Routines |
+| 5 | Search or ask: "review" | Same | |
+| 6 | Plan, Week | Day with the event beside it | |
+| 7 | Routines | Routines | |
+| 8 | Settings › Desktop Link, a Mac linked | Forecast over the week | |
+| 9 | Forecast, scrolled to Apple Weather's mark | | |
+| 10 | Settings › Booking | | |
 
 Notes
 - The Assistant scene is a written-out conversation (`AssistantStore.injectStoreCaptureConversation`,

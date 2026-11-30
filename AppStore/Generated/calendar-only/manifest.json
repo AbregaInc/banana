@@ -63,9 +63,9 @@
         "-planMode",
         "day"
       ],
-      "headline": "Every calendar\nin one day.",
-      "subhead": "Google calendars, reminders, routines and travel time in one plan.",
-      "eyebrow": "YOUR DAY",
+      "headline": "All your calendars,\none clear day.",
+      "subhead": "Every Google account, plus reminders, routines and travel time.",
+      "eyebrow": "ONE PLAN",
       "mode": "feature",
       "crop": [
         0.0,
@@ -79,29 +79,32 @@
       "align": "right"
     },
     {
-      "id": "02-week",
+      "id": "02-busy",
       "route": [
         "--ui-preview",
         "--tab",
         "plan",
         "--plan",
         "-planMode",
-        "week"
+        "day",
+        "--busy-question-preview",
+        "--busy-setup-preview"
       ],
-      "headline": "Your week\nat a glance.",
-      "subhead": "Every account on one timeline. Switch between day and week.",
-      "eyebrow": "THE WEEK",
+      "headline": "No more\ndouble-booking.",
+      "subhead": "Busy on one calendar shows as busy on the rest.",
+      "eyebrow": "NO CONFLICTS",
       "mode": "feature",
       "crop": [
         0.0,
-        0.06,
+        0.065,
         1.0,
-        0.795
+        0.86
       ],
       "background": "ivory",
       "foreground": "ink",
-      "accent": "blue",
-      "align": "right"
+      "accent": "coral",
+      "align": "right",
+      "settle_seconds": 10
     },
     {
       "id": "03-new-event",
@@ -117,8 +120,8 @@
         "Lunch with Sam Friday at 1",
         "--new-calendar-event-fill"
       ],
-      "headline": "Add it the way\nyou'd say it.",
-      "subhead": "Type a sentence. Banana fills in the day, the time and who's coming.",
+      "headline": "Just say\nwhen.",
+      "subhead": "Type it the way you'd say it. Banana sets the day, the time and who's coming.",
       "eyebrow": "QUICK ADD",
       "mode": "feature",
       "crop": [
@@ -144,8 +147,8 @@
         "day",
         "--assistant-canned"
       ],
-      "headline": "Ask it about\nyour day.",
-      "subhead": "Answers come from your own calendar. Banana uses the model on your Mac.",
+      "headline": "Ask your\ncalendar.",
+      "subhead": "Private AI that answers from your own schedule.",
       "eyebrow": "ASSISTANT",
       "mode": "feature",
       "crop": [
@@ -172,8 +175,8 @@
         "--search-text",
         "review"
       ],
-      "headline": "Find it.\nOr ask for it.",
-      "subhead": "Search every calendar, or ask Banana, from the same field.",
+      "headline": "Find anything\nin every calendar.",
+      "subhead": "Search, or ask Banana, from one field.",
       "eyebrow": "SEARCH",
       "mode": "feature",
       "crop": [
@@ -189,11 +192,36 @@
       "settle_seconds": 10
     },
     {
-      "id": "06-routines",
+      "id": "06-week",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week"
+      ],
+      "headline": "Your week,\nat a glance.",
+      "subhead": "Every account on one timeline. Switch between day and week.",
+      "eyebrow": "THE WEEK",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.795
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue",
+      "align": "right"
+    },
+    {
+      "id": "07-routines",
       "route": [
         "--routines"
       ],
-      "headline": "Make room for\nyour routines.",
+      "headline": "A day that\nmakes room for you.",
       "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
       "eyebrow": "ROUTINES",
       "mode": "feature",
@@ -209,7 +237,28 @@
       "align": "left"
     },
     {
-      "id": "07-weather",
+      "id": "08-desktop-link",
+      "route": [
+        "--settings",
+        "--settings-desktop-link"
+      ],
+      "headline": "Your Mac runs\nthe model.",
+      "subhead": "Your iPhone and iPad use it for the Assistant.",
+      "eyebrow": "DESKTOP LINK",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.595
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "green",
+      "align": "left"
+    },
+    {
+      "id": "09-weather",
       "route": [
         "--ui-preview",
         "--tab",
@@ -220,7 +269,7 @@
         "--open-weather",
         "--scroll-bottom"
       ],
-      "headline": "The weather\nfor your plans.",
+      "headline": "Plan around\nthe weather.",
       "subhead": "Hour by hour and the week ahead, from Apple Weather.",
       "eyebrow": "WEATHER",
       "mode": "feature",
@@ -236,48 +285,6 @@
       "accent": "purple",
       "align": "right",
       "settle_seconds": 7
-    },
-    {
-      "id": "08-accounts",
-      "route": [
-        "--settings",
-        "--settings-accounts"
-      ],
-      "headline": "Every account.\nOne plan.",
-      "subhead": "Connect as many Google accounts as you use. Each calendar keeps its colour.",
-      "eyebrow": "ACCOUNTS",
-      "mode": "feature",
-      "crop": [
-        0.0,
-        0.06,
-        1.0,
-        0.595
-      ],
-      "background": "ivory",
-      "foreground": "ink",
-      "accent": "green",
-      "align": "left"
-    },
-    {
-      "id": "09-desktop-link",
-      "route": [
-        "--settings",
-        "--settings-desktop-link"
-      ],
-      "headline": "Linked to\nyour Mac.",
-      "subhead": "Your iPhone and iPad use the model on your Mac for the Assistant.",
-      "eyebrow": "DESKTOP LINK",
-      "mode": "feature",
-      "crop": [
-        0.0,
-        0.06,
-        1.0,
-        0.595
-      ],
-      "background": "ivory",
-      "foreground": "ink",
-      "accent": "green",
-      "align": "left"
     },
     {
       "id": "10-booking",
@@ -312,9 +319,9 @@
         "-planMode",
         "week"
       ],
-      "headline": "Many calendars.\nOne you.",
-      "subhead": "Google calendars, reminders, routines and travel time in one plan.",
-      "eyebrow": "BANANA FOR iPAD",
+      "headline": "All your calendars,\none clear day.",
+      "subhead": "Every Google account, plus reminders, routines and travel time.",
+      "eyebrow": "ONE PLAN",
       "crop": [
         0.0,
         0.021,
@@ -326,19 +333,20 @@
       "accent": "yellow"
     },
     {
-      "id": "02-event",
+      "id": "02-busy",
       "route": [
         "--ui-preview",
         "--tab",
         "plan",
         "--plan",
         "-planMode",
-        "day",
-        "--open-event"
+        "week",
+        "--busy-question-preview",
+        "--busy-setup-preview"
       ],
-      "headline": "Every detail,\nbeside your day.",
-      "subhead": "Join the call, see where it is and answer, without leaving the plan.",
-      "eyebrow": "EVENTS",
+      "headline": "No more\ndouble-booking.",
+      "subhead": "Busy on one calendar shows as busy on the rest.",
+      "eyebrow": "NO CONFLICTS",
       "crop": [
         0.0,
         0.021,
@@ -347,7 +355,9 @@
       ],
       "background": "ivory",
       "foreground": "ink",
-      "accent": "blue"
+      "accent": "coral",
+      "align": "left",
+      "settle_seconds": 10
     },
     {
       "id": "03-new-event",
@@ -363,8 +373,8 @@
         "Lunch with Sam Friday at 1",
         "--new-calendar-event-fill"
       ],
-      "headline": "Add it the way\nyou'd say it.",
-      "subhead": "Type a sentence. Banana fills in the day, the time and who's coming.",
+      "headline": "Just say\nwhen.",
+      "subhead": "Type it the way you'd say it. Banana sets the day, the time and who's coming.",
       "eyebrow": "QUICK ADD",
       "crop": [
         0.0,
@@ -388,8 +398,8 @@
         "week",
         "--assistant-canned"
       ],
-      "headline": "Ask it about\nyour day.",
-      "subhead": "Answers come from your own calendar. Banana uses the model on your Mac.",
+      "headline": "Ask your\ncalendar.",
+      "subhead": "Private AI that answers from your own schedule.",
       "eyebrow": "ASSISTANT",
       "mode": "feature",
       "crop": [
@@ -416,8 +426,8 @@
         "--search-text",
         "review"
       ],
-      "headline": "Find it.\nOr ask for it.",
-      "subhead": "Search every calendar, or ask Banana, from the same field.",
+      "headline": "Find anything\nin every calendar.",
+      "subhead": "Search, or ask Banana, from one field.",
       "eyebrow": "SEARCH",
       "mode": "feature",
       "crop": [
@@ -433,14 +443,38 @@
       "settle_seconds": 10
     },
     {
-      "id": "06-routines",
+      "id": "06-event",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--open-event"
+      ],
+      "headline": "Every detail,\nbeside your day.",
+      "subhead": "Join the call, see where it is and answer, without leaving the plan.",
+      "eyebrow": "EVENTS",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue"
+    },
+    {
+      "id": "07-routines",
       "route": [
         "--ui-preview",
         "--tab",
         "routines",
         "--routines"
       ],
-      "headline": "Make room for\nyour routines.",
+      "headline": "A day that\nmakes room for you.",
       "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
       "eyebrow": "ROUTINES",
       "crop": [
@@ -454,7 +488,7 @@
       "accent": "coral"
     },
     {
-      "id": "07-weather",
+      "id": "08-weather",
       "route": [
         "--ui-preview",
         "--tab",
@@ -465,7 +499,7 @@
         "--open-weather",
         "--scroll-bottom"
       ],
-      "headline": "The weather\nfor your plans.",
+      "headline": "Plan around\nthe weather.",
       "subhead": "Hour by hour and the week ahead, from Apple Weather.",
       "eyebrow": "WEATHER",
       "crop": [
@@ -490,8 +524,8 @@
         "-macWeekSpan",
         "5"
       ],
-      "headline": "Many calendars.\nOne you.",
-      "subhead": "Google calendars, reminders, routines and travel time in one plan.",
+      "headline": "All your calendars,\none clear day.",
+      "subhead": "Every Google account, plus reminders, routines and travel time.",
       "eyebrow": "BANANA FOR MAC",
       "background": "ivory",
       "foreground": "ink",
@@ -507,8 +541,8 @@
         "5",
         "--assistant-canned"
       ],
-      "headline": "Ask it about\nyour day.",
-      "subhead": "Answers come from your own calendar, from a model on your Mac.",
+      "headline": "Ask your\ncalendar.",
+      "subhead": "Private AI that answers from your own schedule, on your Mac.",
       "eyebrow": "ASSISTANT",
       "background": "ivory",
       "foreground": "ink",
@@ -525,8 +559,8 @@
         "--search-text",
         "review"
       ],
-      "headline": "Find it.\nOr ask for it.",
-      "subhead": "Search every calendar, or ask Banana, from the same field.",
+      "headline": "Find anything\nin every calendar.",
+      "subhead": "Search, or ask Banana, from one field.",
       "eyebrow": "SEARCH",
       "background": "ivory",
       "foreground": "ink",
@@ -535,7 +569,7 @@
     {
       "id": "04-routines",
       "section": "routines",
-      "headline": "Make room for\nyour routines.",
+      "headline": "A day that\nmakes room for you.",
       "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
       "eyebrow": "ROUTINES",
       "background": "ivory",

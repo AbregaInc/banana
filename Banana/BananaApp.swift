@@ -450,6 +450,38 @@ struct BananaApp: App {
         #endif
     }
 
+    #if DEBUG
+    /// A marketing capture's extras (`tools/app-store/generate.py`), on iPhone, iPad and Mac:
+    /// `--search-text <words>` opens "Search or ask" on those words; `--assistant-canned` opens the
+    /// Assistant on its written-out conversation (`AssistantStore.injectStoreCaptureConversation`);
+    /// with `--settings-desktop-link` an iPhone or iPad shows as linked to a Mac.
+    @MainActor
+    private func applyStoreCaptureExtras(_ arguments: [String]) {
+        guard SmartScheduleStore.isStoreCapture else { return }
+        #if BANANA_AI && os(iOS)
+        if arguments.contains("--assistant-canned") || arguments.contains("--settings-desktop-link") {
+            DesktopAssistantLink.shared.injectStoreCapturePairing()
+        }
+        #endif
+        if let index = arguments.firstIndex(of: "--search-text"), index + 1 < arguments.count {
+            let words = arguments[index + 1]
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                ShellSearch.shared.text = words
+                ShellSearch.shared.textChanged()
+            }
+        }
+        #if BANANA_AI
+        if arguments.contains("--assistant-canned") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                ShellAssistant.open()
+            }
+        }
+        #endif
+    }
+    #endif
+
     #if DEBUG && os(macOS)
     private static var appStoreSnapshotScheduled = false
 
@@ -584,37 +616,6 @@ struct BananaApp: App {
         return URL(fileURLWithPath: arguments[flag + 1])
     }
 
-    #if DEBUG
-    /// A marketing capture's extras (`tools/app-store/generate.py`), on iPhone, iPad and Mac:
-    /// `--search-text <words>` opens "Search or ask" on those words; `--assistant-canned` opens the
-    /// Assistant on its written-out conversation (`AssistantStore.injectStoreCaptureConversation`);
-    /// with `--settings-desktop-link` an iPhone or iPad shows as linked to a Mac.
-    @MainActor
-    private func applyStoreCaptureExtras(_ arguments: [String]) {
-        guard SmartScheduleStore.isStoreCapture else { return }
-        #if BANANA_AI && os(iOS)
-        if arguments.contains("--assistant-canned") || arguments.contains("--settings-desktop-link") {
-            DesktopAssistantLink.shared.injectStoreCapturePairing()
-        }
-        #endif
-        if let index = arguments.firstIndex(of: "--search-text"), index + 1 < arguments.count {
-            let words = arguments[index + 1]
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2))
-                ShellSearch.shared.text = words
-                ShellSearch.shared.textChanged()
-            }
-        }
-        #if BANANA_AI
-        if arguments.contains("--assistant-canned") {
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2))
-                ShellAssistant.open()
-            }
-        }
-        #endif
-    }
-    #endif
 
     /// Render the shipping Mac views without starting services that can present permission alerts.
     /// Seed only the stores needed to make the selected App Store surfaces legible.
