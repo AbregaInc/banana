@@ -13,22 +13,33 @@
 #      applied: before the Worker, which may read their columns;
 #   4. wrangler deploy with SOURCE_REVISION and SOURCE_ARCHIVE_URL for this commit;
 #   5. smoke test: /v1/health, /v2/sync answers signed_out, /v1/source names this commit.
-# `prod` refuses to run without --yes-prod, and refuses a commit that does not contain the live
-# revision (production is a curated baseline; --replace-baseline overrides). A dry run checks
-# the migrations changed since the last release tag instead of asking D1 which are pending.
+# The rules (tools/release/deploy_guard.py, docs/release/RELEASE-PROCESS.md):
+#   * every deploy contains the live revision, or it drops what the service serves
+#     (--replace-baseline is the deliberate exception);
+#   * `prod` deploys a commit that is on origin/main (--hotfix: broken production only, a commit
+#     that contains the live revision, merged into main straight after);
+#   * `prod` needs --yes-prod AND the owner's recorded approval for this commit:
+#       python3 tools/release/approval.py approve deploy prod --quote "<their words>"
+#   * one deploy per target at a time (tools/agents/xcode-lock.sh), and each one is recorded:
+#       python3 tools/release/deploy_log.py recent
+# A dry run checks the migrations changed since the last release tag instead of asking D1 which
+# are pending, and takes no lock and records nothing.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 . tools/release/lib.sh
 . tools/release/live-baseline.sh
 
+all_args=("$@")
 target=${1:-}; shift || true
 yes_prod=0
 replace_baseline=0
+hotfix=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes-prod) yes_prod=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --replace-baseline) replace_baseline=1; shift ;;
+    --hotfix) hotfix=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -38,13 +49,29 @@ case "$target" in
         [ "$yes_prod" = 1 ] || die "production deploys need --yes-prod" ;;
   *) sed -n '2,21p' "$0"; exit 2 ;;
 esac
+# One deploy per target at a time: a second one waits, then sees what the first put live.
+if [ "$DRY_RUN" != 1 ] && [ -z "${BANANA_DEPLOY_LOCKED:-}" ]; then
+  export BANANA_DEPLOY_LOCKED=1
+  exec tools/agents/xcode-lock.sh -l "deploy-$target" "$0" "${all_args[@]}"
+fi
 WRANGLER=(npx --yes "wrangler@${WRANGLER_VERSION:-4.158.0}")
 rev=$(git rev-parse HEAD)
+branch=$(git rev-parse --abbrev-ref HEAD)
+deploy_recorded=0
+finish_deploy() {
+  local rc=$?
+  if [ "$deploy_recorded" = 1 ]; then
+    python3 tools/release/deploy_log.py record "$target" "$rev" "$([ "$rc" = 0 ] && echo ok || echo failed)" --branch "$branch" || true
+  fi
+  summary
+}
 archive="https://github.com/$REPO_SLUG/archive/$rev.tar.gz"
 if [ "$DRY_RUN" = 1 ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/deploy-service-$target.XXXXXX"); else OUT=private/releases/service-$target-$(date +%Y%m%d-%H%M%S); fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd -P)
-trap 'summary' EXIT
-say "Deploy service to $target ($host) from ${rev:0:12}$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
+trap 'finish_deploy' EXIT
+say "Deploy service to $target ($host) from ${rev:0:12} on $branch$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
+say "Recent deploys (python3 tools/release/deploy_log.py recent):"
+python3 tools/release/deploy_log.py recent 3
 
 step source
 if [ "$DRY_RUN" = 1 ]; then
@@ -55,17 +82,25 @@ else
   git branch -r --contains "$rev" | grep -q . || die "push ${rev:0:12} first: the source offer must be downloadable"
   curl -fsIL -o /dev/null "$archive" || die "the source archive is not downloadable: $archive"
 fi
-if [ "$target" = prod ]; then
-  live=$(live_revision "$host")
-  if why=$(contains_live_revision "$live"); then
-    say "  contains the live revision ${live:0:12}"
-  elif [ "$replace_baseline" = 1 ]; then
-    say "  replacing the live baseline: $why"
-  elif [ "$DRY_RUN" = 1 ]; then
-    say "  (a real deploy refuses this commit: $why)"
-  else
-    die "$why (or pass --replace-baseline)"
-  fi
+live=$(live_revision "$host")
+guard_flags=()
+[ "$hotfix" = 1 ] && guard_flags+=(--hotfix)
+[ "$replace_baseline" = 1 ] && guard_flags+=(--replace-baseline)
+if why=$(python3 tools/release/deploy_guard.py check "$target" --head "$rev" --live "$live" --main origin/main ${guard_flags[@]+"${guard_flags[@]}"}); then
+  [ -n "$why" ] && say "  $why"
+  [ "$replace_baseline" = 1 ] || say "  contains the live revision ${live:0:12}"
+elif [ "$DRY_RUN" = 1 ]; then
+  say "  (a real deploy refuses this commit: $why)"
+else
+  die "$why"
+fi
+if [ "$target" = prod ] && [ "$DRY_RUN" != 1 ]; then
+  # The owner's word, for this commit, recorded (tools/release/approval.py): before any work is done.
+  python3 tools/release/approval.py require deploy prod --bind-revision || exit 3
+fi
+if [ "$DRY_RUN" != 1 ]; then
+  python3 tools/release/deploy_log.py record "$target" "$rev" started --branch "$branch" || true
+  deploy_recorded=1
 fi
 say "  SOURCE_ARCHIVE_URL=$archive"
 step_done
@@ -111,4 +146,7 @@ else
   say "  health ok, sync 401, source ${rev:0:12}"
 fi
 step_done
-if [ "$DRY_RUN" = 1 ]; then say "Dry run complete: nothing was deployed."; else say "Service $target is at ${rev:0:12}."; fi
+if [ "$DRY_RUN" = 1 ]; then say "Dry run complete: nothing was deployed."; else
+  [ "$target" != prod ] || python3 tools/release/approval.py consume deploy prod
+  say "Service $target is at ${rev:0:12}."
+fi

@@ -12,8 +12,9 @@ covers and the owner's own words; it expires, and the action that uses it spends
     approval.py revoke  ACTION SCOPE                               withdraw it
     approval.py status                                             what is approved right now
 
-    ACTION   upload | submit | listing | beta
-    SCOPE    what it covers:  ios:192  mac:192 (an upload)  192 (a submission)  1.0.2 (a listing)
+    ACTION   upload | submit | listing | beta | deploy
+    SCOPE    what it covers:  ios:192  mac:192 (an upload)  192 (a submission)  text|screens (a listing)
+             prod (a production service deploy, for the commit checked out)
 
 WHO RECORDS ONE: only the person acting for the owner, after the owner's message that names this
 action and build. `--quote` is that message, word for word, and the record keeps it. An agent
@@ -35,7 +36,7 @@ import sys
 import time
 from pathlib import Path
 
-ACTIONS = ("upload", "submit", "listing", "beta")
+ACTIONS = ("upload", "submit", "listing", "beta", "deploy")
 HOURS = float(os.environ.get("BANANA_APPROVAL_HOURS", "4"))
 
 

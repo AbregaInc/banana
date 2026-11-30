@@ -65,12 +65,18 @@ class ApprovalTests(unittest.TestCase):
                        env={**os.environ}, capture_output=True)
         self.assertIsNotNone(approval.problem("beta", "192"))
 
+    def test_a_production_service_deploy_needs_its_own_word_for_the_commit(self):
+        approval.approve("deploy", "prod", "yes deploy production from main")
+        self.assertIsNone(approval.problem("deploy", "prod", bind_revision=True))
+        self.assertIsNotNone(approval.problem("deploy", "beta"), "only production asks")
+        self.assertIsNotNone(approval.problem("upload", "prod"), "a deploy is not an upload")
+
     def test_the_record_keeps_the_owners_words(self):
         approval.approve("upload", "ios:192", WORDS)
         self.assertEqual(json.loads(approval.path_for("upload", "ios:192").read_text())["quote"], WORDS)
 
     def test_odd_actions_and_scopes_are_refused(self):
-        for action, scope in (("deploy", "x"), ("upload", "../x"), ("upload", ""), ("upload", "a b")):
+        for action, scope in (("ship", "x"), ("upload", "../x"), ("upload", ""), ("upload", "a b")):
             with self.assertRaises(SystemExit):
                 approval.path_for(action, scope)
 
