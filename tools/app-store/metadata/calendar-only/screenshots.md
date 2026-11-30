@@ -7,14 +7,17 @@ three dummy accounts (`me@plan.test`, `me@work.test`, `me@home.test`; in the lef
 Settings on iPhone) and Noor Haddad's booking link. No Apple Watch set: this app has no Watch app. Scenes, captions
 and crops are in `tools/app-store/flavours/calendar-only.json`.
 
-The story, in the order a reader meets it. One promise per frame, a verb or a benefit first:
+A frame is one phrase and a picture, nothing else: no brand line, eyebrow or subtext
+(`capture.headline_only` in the flavour). The phrase is the whole statement, set at one size
+across a platform, and every picture on a platform is the same box (`compose.py`;
+`test_store_compose_layout.py`). In the order a reader meets them:
 
-1. **All your calendars, one clear day.** Every account, reminders, routines and travel time in one plan.
-2. **No more double-booking.** Busy on one calendar shows as busy on the rest.
-3. **Just say when.** Type an event the way you'd say it.
-4. **Ask your calendar.** Private AI that answers from your own schedule.
-5. **Find anything in every calendar.** Search, or ask, from one field.
-6. Then the supporting frames: the week, routines, the Mac that runs the model, weather, booking.
+1. See every calendar in one place.
+2. Avoid double booking across all calendars.
+3. Add events by typing a sentence.
+4. Talk to your calendar with private AI.
+5. Search every calendar from one field.
+6. Then the supporting frames: the week, routines, "Use your Mac's AI on your iPhone", weather, booking.
 
 | # | iPhone 6.9" | iPad 13" (landscape) | Mac |
 |---|---|---|---|
