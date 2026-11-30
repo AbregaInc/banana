@@ -295,13 +295,28 @@ struct AssistantView: View {
     /// starts the sentence in the input; the protein view opens at once, with no model turn.
     private struct Starter: Identifiable {
         let title: String, symbol: String, prefill: String?
+        var sendsImmediately: Bool = false
         var id: String { title }
     }
-    private let starters = [
-        Starter(title: "Log a meal", symbol: "fork.knife", prefill: "Log "),
-        Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "),
-        Starter(title: "Find a note or meal", symbol: "magnifyingglass", prefill: "Find "),
-    ]
+    private var starters: [Starter] {
+        var list = [
+            Starter(title: "Plan my day", symbol: "calendar", prefill: "What’s on my schedule and reminders today?", sendsImmediately: true),
+            Starter(title: "Find free time", symbol: "clock", prefill: "When am I free "),
+            Starter(title: "Log a meal", symbol: "fork.knife", prefill: "Log "),
+            Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "),
+            Starter(title: "Add a reminder", symbol: "checklist", prefill: "Remind me to "),
+        ]
+        if ModuleStore.shared.includes(.email) {
+            list.insert(Starter(title: "Triage my inbox", symbol: "envelope", prefill: "What emails need my reply or attention today?", sendsImmediately: true), at: 1)
+        }
+        #if BANANA_MODULE_WORKOUTS
+        list.append(Starter(title: "Workouts & sleep", symbol: "figure.run", prefill: "How were my workouts and sleep this week?", sendsImmediately: true))
+        #else
+        list.append(Starter(title: "Sleep & health", symbol: "bed.double", prefill: "How did I sleep this week?", sendsImmediately: true))
+        #endif
+        list.append(Starter(title: "Find a note or meal", symbol: "magnifyingglass", prefill: "Find "))
+        return list
+    }
 
     @ViewBuilder private var emptyWorkspace: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -309,7 +324,13 @@ struct AssistantView: View {
             ForEach(starters) { starter in
                 Button {
                     draft = starter.prefill ?? ""
-                    composerFocused = true
+                    if starter.sendsImmediately && assistant.available && !assistant.busy && !assistant.sending {
+                        send()
+                    } else if starter.sendsImmediately && !assistant.available && !assistant.busy {
+                        sendWhenReady = true
+                    } else {
+                        composerFocused = true
+                    }
                 } label: {
                     Label(starter.title, systemImage: starter.symbol).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
@@ -332,13 +353,43 @@ struct AssistantView: View {
         activity.components(separatedBy: " · ").map { step in
             [
                 "Reading nutrition records": "Read nutrition records",
+                "Reading nutrient records": "Read nutrient records",
                 "Looking up notes": "Looked up notes", "Reading a note": "Read a note", "Saving a note": "Saved a note",
                 "Preparing a note": "Prepared a note draft", "Reading the day plan": "Read the day plan",
                 "Reading calendar events": "Read calendar events", "Updating nutrition view": "Updated the nutrition view",
                 "Preparing meal draft": "Prepared a meal draft", "Preparing event draft": "Prepared an event draft",
-                "Searching Banana": "Searched Banana", "Opening Banana page": "Opened a Banana page",
+                "Preparing reminder draft": "Prepared a reminder draft",
+                "Reading workouts": "Read workouts",
+                "Reading sleep and health trends": "Read sleep and health trends",
+                "Reading reminders": "Read reminders",
+                "Reading routines": "Read routines",
+                "Checking weather forecast": "Checked weather forecast",
+                "Reading podcasts": "Read podcasts",
+                "Searching Banana": "Searched Banana", "Searching Email": "Searched Email",
+                "Reading a thread": "Read a thread", "Checking the inbox": "Checked the inbox",
+                "Reading email attachments": "Read email attachments",
+                "Checking calendar availability": "Checked calendar availability",
+                "Finding tools": "Found tools",
+                "Opening Banana page": "Opened a Banana page",
             ][step] ?? step
         }.joined(separator: " · ")
+    }
+
+    static func activitySymbol(for activity: String) -> String {
+        let lower = activity.lowercased()
+        if lower.contains("calendar") || lower.contains("day plan") || lower.contains("event") { return "calendar" }
+        if lower.contains("inbox") || lower.contains("email") || lower.contains("thread") || lower.contains("attachment") { return "envelope" }
+        if lower.contains("reminder") { return "checklist" }
+        if lower.contains("weather") { return "cloud.sun" }
+        if lower.contains("note") { return "doc.text" }
+        if lower.contains("availability") || lower.contains("free time") { return "clock" }
+        if lower.contains("workout") { return "figure.run" }
+        if lower.contains("sleep") || lower.contains("health") { return "heart" }
+        if lower.contains("routine") { return "repeat" }
+        if lower.contains("podcast") { return "headphones" }
+        if lower.contains("tool") { return "wrench.and.screwdriver" }
+        if lower.contains("search") { return "magnifyingglass" }
+        return "checkmark"
     }
 
     private var currentReply: AssistantMessage? {
@@ -428,9 +479,10 @@ struct AssistantView: View {
         }
         ForEach(assistant.messages) { message in messageView(message).id(message.id) }
         if assistant.busy {
-            Label { Text("Working…") } icon: { ProgressView().controlSize(.small) }
-                .font(.callout).foregroundStyle(.secondary)
-                .accessibilityIdentifier("assistant.working")
+            StreamingAssistantRow(
+                conversationID: assistant.selected,
+                hasInFlightActivity: assistant.messages.last?.role == "activity",
+            )
         }
     }
 
@@ -458,6 +510,9 @@ struct AssistantView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
+                if let coverageNote = agenda.coverageNote, !coverageNote.isEmpty {
+                    Text(coverageNote).font(.caption).foregroundStyle(.secondary)
+                }
                 if agenda.hasMore { Text("More items are available in Plan.").font(.caption).foregroundStyle(.secondary) }
                 Button("Open Plan") { AssistantWorkspace.open(.plan) }
             }
@@ -465,13 +520,26 @@ struct AssistantView: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
             .textSelection(.enabled)
             .accessibilityIdentifier("assistant.agenda")
+        } else if let card = message.card {
+            AssistantCardView(card: card) { promptText in
+                draft = promptText
+                composerFocused = true
+            }
+            .equatable()
         } else if message.role == "activity" {
             let inFlight = assistant.busy && message.id == assistant.messages.last?.id
             if !inFlight, message.text.contains("Saving a note"), let note = savedNote(for: message) {
                 // What Pi wrote, as the note it is: its words and the way to it.
                 SavedNoteRow(note: note)
+            } else if inFlight {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(message.text)
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.working")
             } else {
-                Label(inFlight ? message.text : Self.settled(message.text), systemImage: inFlight ? "ellipsis" : "checkmark")
+                Label(Self.settled(message.text), systemImage: Self.activitySymbol(for: message.text))
                     .font(.caption).foregroundStyle(.secondary)
             }
         } else {
@@ -525,6 +593,35 @@ struct AssistantView: View {
                 draft = ""
                 composerFocused = false
             }
+        }
+    }
+}
+
+/// Isolated leaf row so streaming token updates never invalidate the outer transcript or composer.
+private struct StreamingAssistantRow: View {
+    let conversationID: String?
+    let hasInFlightActivity: Bool
+    @ObservedObject private var stream = AssistantStreamingState.shared
+
+    var body: some View {
+        let preview = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.text : ""
+        if !preview.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text("Assistant")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ProgressView().controlSize(.mini)
+                }
+                Text((try? AttributedString(markdown: preview,
+                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(preview))
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("assistant.streaming")
+        } else if !hasInFlightActivity {
+            Label { Text("Working…") } icon: { ProgressView().controlSize(.small) }
+                .font(.callout).foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.working")
         }
     }
 }

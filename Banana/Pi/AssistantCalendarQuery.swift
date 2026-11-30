@@ -21,6 +21,12 @@ enum AssistantCalendarQuery {
         let details: String?
         let skipped: Bool
         let syncState: String?
+        let isRecurring: Bool
+        let myResponse: String?
+        let othersAllDeclined: Bool
+        let showsAsFree: Bool
+        let joinURL: String?
+        let alsoOnCalendars: [String]
 
         init(
             id: String? = nil,
@@ -32,7 +38,13 @@ enum AssistantCalendarQuery {
             location: String? = nil,
             details: String? = nil,
             skipped: Bool = false,
-            syncState: String? = nil
+            syncState: String? = nil,
+            isRecurring: Bool = false,
+            myResponse: String? = nil,
+            othersAllDeclined: Bool = false,
+            showsAsFree: Bool = false,
+            joinURL: String? = nil,
+            alsoOnCalendars: [String] = []
         ) {
             self.id = id
             self.title = title
@@ -44,6 +56,12 @@ enum AssistantCalendarQuery {
             self.details = details
             self.skipped = skipped
             self.syncState = syncState
+            self.isRecurring = isRecurring
+            self.myResponse = myResponse
+            self.othersAllDeclined = othersAllDeclined
+            self.showsAsFree = showsAsFree
+            self.joinURL = joinURL
+            self.alsoOnCalendars = alsoOnCalendars
         }
     }
 
@@ -57,6 +75,7 @@ enum AssistantCalendarQuery {
     struct Request: Equatable {
         let window: ResolvedWindow
         let query: String?
+        let calendar: String?
         let includeAllDay: Bool
         let limit: Int
         let offset: Int
@@ -78,6 +97,12 @@ enum AssistantCalendarQuery {
             let query = (rawQuery?.isEmpty == false) ? rawQuery : nil
             if let query, query.count > 120 {
                 throw AssistantFailure(message: "Use a shorter calendar search phrase.")
+            }
+
+            let rawCalendar = (args["calendar"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let calendarFilter = (rawCalendar?.isEmpty == false) ? rawCalendar : nil
+            if let calendarFilter, calendarFilter.count > 120 {
+                throw AssistantFailure(message: "Use a shorter calendar name.")
             }
 
             let rawStart = (args["startDate"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,10 +228,31 @@ enum AssistantCalendarQuery {
             return Request(
                 window: window,
                 query: query,
+                calendar: calendarFilter,
                 includeAllDay: includeAllDay,
                 limit: limit,
                 offset: offset
             )
+        }
+    }
+
+    struct Overlap: Equatable {
+        let firstTitle: String
+        let secondTitle: String
+        let date: String
+        let start: String
+        let end: String
+        let durationMinutes: Int
+
+        var dictionary: [String: Any] {
+            [
+                "firstTitle": firstTitle,
+                "secondTitle": secondTitle,
+                "date": date,
+                "start": start,
+                "end": end,
+                "durationMinutes": durationMinutes,
+            ]
         }
     }
 
@@ -223,6 +269,12 @@ enum AssistantCalendarQuery {
         let location: String?
         let skipped: Bool
         let syncState: String?
+        let isRecurring: Bool
+        let myResponse: String?
+        let othersAllDeclined: Bool
+        let showsAsFree: Bool
+        let joinURL: String?
+        let alsoOnCalendars: [String]
 
         var dictionary: [String: Any] {
             var dict: [String: Any] = [
@@ -239,6 +291,12 @@ enum AssistantCalendarQuery {
             if let location, !location.isEmpty { dict["location"] = location }
             if skipped { dict["skipped"] = true }
             if let syncState, !syncState.isEmpty { dict["syncState"] = syncState }
+            if isRecurring { dict["isRecurring"] = true }
+            if let myResponse, !myResponse.isEmpty { dict["myResponse"] = myResponse }
+            if othersAllDeclined { dict["othersAllDeclined"] = true }
+            if showsAsFree { dict["showsAsFree"] = true }
+            if let joinURL, !joinURL.isEmpty { dict["joinURL"] = joinURL }
+            if !alsoOnCalendars.isEmpty { dict["alsoOnCalendars"] = alsoOnCalendars }
             return dict
         }
     }
@@ -249,7 +307,10 @@ enum AssistantCalendarQuery {
         let isComplete: Bool
         let coverageNote: String?
         let query: String?
+        let calendar: String?
         let items: [FormattedItem]
+        let overlaps: [Overlap]
+        let hasMoreOverlaps: Bool
         let totalCount: Int
         let returnedCount: Int
         let hasMore: Bool
@@ -307,11 +368,20 @@ enum AssistantCalendarQuery {
         let contentTokens = rawTokens.filter { !stopwords.contains($0) }
         let wanted = contentTokens.isEmpty ? rawTokens : contentTokens
 
-        let haystackTokens = [event.title, event.location, event.details, event.calendarTitle]
-            .compactMap { $0 }
+        let haystackTokens = ([event.title, event.location, event.details, event.calendarTitle].compactMap { $0 } + event.alsoOnCalendars)
             .flatMap { foldedTokens($0) }
         return wanted.allSatisfy { token in
             haystackTokens.contains { $0.hasPrefix(token) }
+        }
+    }
+
+    static func matchesCalendar(_ event: EventRecord, calendar calendarFilter: String) -> Bool {
+        let wanted = foldedTokens(calendarFilter)
+        guard !wanted.isEmpty else { return true }
+        let names = [event.calendarTitle].compactMap { $0 } + event.alsoOnCalendars
+        let nameTokens = names.flatMap { foldedTokens($0) }
+        return wanted.allSatisfy { token in
+            nameTokens.contains { $0.hasPrefix(token) }
         }
     }
 
@@ -334,6 +404,17 @@ enum AssistantCalendarQuery {
         case fallback(FallbackDedupKey)
     }
 
+    private static func compareEvents(_ lhs: EventRecord, _ rhs: EventRecord) -> Bool {
+        if lhs.start != rhs.start { return lhs.start < rhs.start }
+        if lhs.isAllDay != rhs.isAllDay { return lhs.isAllDay && !rhs.isAllDay }
+        let lhsEnd = lhs.end ?? lhs.start
+        let rhsEnd = rhs.end ?? rhs.start
+        if lhsEnd != rhsEnd { return lhsEnd < rhsEnd }
+        let titleOrder = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+        if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+        return (lhs.calendarTitle ?? "").localizedCaseInsensitiveCompare(rhs.calendarTitle ?? "") == .orderedAscending
+    }
+
     static func buildPage(
         events: [EventRecord],
         request: Request,
@@ -343,7 +424,7 @@ enum AssistantCalendarQuery {
         calendar: Calendar = .autoupdatingCurrent
     ) -> PageResult {
         var seen = Set<DedupKey>()
-        var filtered: [EventRecord] = []
+        var windowDeduped: [(key: DedupKey, event: EventRecord)] = []
 
         for event in events {
             let effectiveEnd: Date
@@ -355,8 +436,6 @@ enum AssistantCalendarQuery {
             guard event.start < request.window.endExclusive && effectiveEnd > request.window.start else {
                 continue
             }
-            if !request.includeAllDay && event.isAllDay { continue }
-            if let query = request.query, !matchesQuery(event, query: query) { continue }
 
             let key: DedupKey
             if let id = event.id?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
@@ -371,20 +450,22 @@ enum AssistantCalendarQuery {
                 ))
             }
             if seen.insert(key).inserted {
-                filtered.append(event)
+                windowDeduped.append((key: key, event: event))
             }
         }
 
-        let sorted = filtered.sorted { lhs, rhs in
-            if lhs.start != rhs.start { return lhs.start < rhs.start }
-            if lhs.isAllDay != rhs.isAllDay { return lhs.isAllDay && !rhs.isAllDay }
-            let lhsEnd = lhs.end ?? lhs.start
-            let rhsEnd = rhs.end ?? rhs.start
-            if lhsEnd != rhsEnd { return lhsEnd < rhsEnd }
-            let titleOrder = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
-            if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
-            return (lhs.calendarTitle ?? "").localizedCaseInsensitiveCompare(rhs.calendarTitle ?? "") == .orderedAscending
+        var filtered: [EventRecord] = []
+        var matchedKeys = Set<DedupKey>()
+        for entry in windowDeduped {
+            let event = entry.event
+            if !request.includeAllDay && event.isAllDay { continue }
+            if let calendarFilter = request.calendar, !matchesCalendar(event, calendar: calendarFilter) { continue }
+            if let query = request.query, !matchesQuery(event, query: query) { continue }
+            filtered.append(event)
+            matchedKeys.insert(entry.key)
         }
+
+        let sorted = filtered.sorted(by: compareEvents)
 
         let totalCount = sorted.count
         let slice: [EventRecord] = request.offset < totalCount
@@ -400,8 +481,8 @@ enum AssistantCalendarQuery {
             pagination = nil
         }
 
-        let hint: String? = (totalCount == 0 && request.query != nil)
-            ? "No events matched that filter in this window. Retry list_calendar_events with a shorter keyword or omit query to inspect all events in the window."
+        let hint: String? = (totalCount == 0 && (request.query != nil || request.calendar != nil))
+            ? "No events matched that filter in this window. Retry list_calendar_events with a shorter keyword or omit query and calendar filters to inspect all events in the window."
             : nil
 
         let weekdayFormatter = DateFormatter()
@@ -421,6 +502,42 @@ enum AssistantCalendarQuery {
         displayTimeFormatter.calendar = Calendar(identifier: .gregorian)
         displayTimeFormatter.timeZone = calendar.timeZone
         displayTimeFormatter.dateFormat = "h:mm a"
+
+        // Evaluate overlaps across all busy timed events in the window so filtered views
+        // (query/calendar) still surface conflicts between matched events and other events.
+        let windowBusyTimed = windowDeduped.filter { entry in
+            let event = entry.event
+            guard !event.isAllDay, !event.showsAsFree, !event.skipped,
+                  let end = event.end, end > event.start else {
+                return false
+            }
+            return true
+        }.sorted { compareEvents($0.event, $1.event) }
+        var allOverlaps: [Overlap] = []
+        for i in windowBusyTimed.indices {
+            let a = windowBusyTimed[i]
+            let aEnd = a.event.end!
+            for j in (i + 1)..<windowBusyTimed.count {
+                let b = windowBusyTimed[j]
+                if b.event.start >= aEnd { break }
+                guard matchedKeys.contains(a.key) || matchedKeys.contains(b.key) else { continue }
+                let bEnd = b.event.end!
+                let overlapStart = max(a.event.start, b.event.start)
+                let overlapEnd = min(aEnd, bEnd)
+                guard overlapEnd > overlapStart else { continue }
+                let minutes = max(1, Int(round(overlapEnd.timeIntervalSince(overlapStart) / 60)))
+                allOverlaps.append(Overlap(
+                    firstTitle: a.event.title,
+                    secondTitle: b.event.title,
+                    date: dayKey(overlapStart, calendar: calendar),
+                    start: timeFormatter.string(from: overlapStart),
+                    end: timeFormatter.string(from: overlapEnd),
+                    durationMinutes: minutes
+                ))
+            }
+        }
+        let overlaps = Array(allOverlaps.prefix(20))
+        let hasMoreOverlaps = allOverlaps.count > 20
 
         let formattedItems = slice.map { event -> FormattedItem in
             let dateKey = dayKey(event.start, calendar: calendar)
@@ -446,7 +563,13 @@ enum AssistantCalendarQuery {
                     calendar: event.calendarTitle,
                     location: event.location,
                     skipped: event.skipped,
-                    syncState: event.syncState
+                    syncState: event.syncState,
+                    isRecurring: event.isRecurring,
+                    myResponse: event.myResponse,
+                    othersAllDeclined: event.othersAllDeclined,
+                    showsAsFree: event.showsAsFree,
+                    joinURL: event.joinURL,
+                    alsoOnCalendars: event.alsoOnCalendars
                 )
             } else {
                 let startClock = timeFormatter.string(from: event.start)
@@ -472,7 +595,13 @@ enum AssistantCalendarQuery {
                     calendar: event.calendarTitle,
                     location: event.location,
                     skipped: event.skipped,
-                    syncState: event.syncState
+                    syncState: event.syncState,
+                    isRecurring: event.isRecurring,
+                    myResponse: event.myResponse,
+                    othersAllDeclined: event.othersAllDeclined,
+                    showsAsFree: event.showsAsFree,
+                    joinURL: event.joinURL,
+                    alsoOnCalendars: event.alsoOnCalendars
                 )
             }
         }
@@ -483,7 +612,10 @@ enum AssistantCalendarQuery {
             isComplete: isComplete,
             coverageNote: coverageNote,
             query: request.query,
+            calendar: request.calendar,
             items: formattedItems,
+            overlaps: overlaps,
+            hasMoreOverlaps: hasMoreOverlaps,
             totalCount: totalCount,
             returnedCount: formattedItems.count,
             hasMore: hasMore,
@@ -523,11 +655,14 @@ enum AssistantCalendarQuery {
         var payload: [String: Any] = [
             "window": windowPayload,
             "items": page.items.map(\.dictionary),
+            "overlaps": page.overlaps.map(\.dictionary),
             "totalCount": page.totalCount,
             "returnedCount": page.returnedCount,
             "hasMore": page.hasMore,
         ]
+        if page.hasMoreOverlaps { payload["hasMoreOverlaps"] = true }
         if let query = page.query { payload["query"] = query }
+        if let calendarFilter = page.calendar { payload["calendar"] = calendarFilter }
         if let nextCursor = page.nextCursor { payload["nextCursor"] = nextCursor }
         if let pagination = page.pagination { payload["pagination"] = pagination }
         if let hint = page.hint { payload["hint"] = hint }

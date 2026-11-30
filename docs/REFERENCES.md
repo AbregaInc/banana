@@ -48,3 +48,26 @@ different way. Worth reading before we extend our own fixture seeding.
 
 *Not a template:* it's React Native and cloud-backed by default; Banana is native SwiftUI and
 on-device first. Borrow the data model and the demo-mode idea, not the architecture.
+
+## Voice
+
+### moonshine-ai/moonshine
+<https://github.com/moonshine-ai/moonshine>
+
+On-device real-time streaming ASR and voice-agent toolkit built around a portable C++ / ONNX
+Runtime core with sliding-window streaming encoders (avoiding Whisper's fixed-window lag),
+embedded VAD, and optional intent and TTS components, with native iOS/macOS Swift Package
+Manager bindings (`MoonshineVoice` via <https://github.com/moonshine-ai/moonshine-swift>).
+
+*Why it's interesting here:* Banana currently uses Apple's built-in `SpeechAnalyzer` and opt-in
+Parakeet v3 via `FluidAudio` (`Banana/Model/TranscriptionService.swift`) for batch podcast and
+voice-note transcription, and has no live conversational voice loop for Assistant yet. Moonshine's
+streaming ASR, embedded VAD, and Swift package are worth evaluating later for low-latency live
+voice input to Assistant (and potentially lighter on-device voice capture), benchmarked against our
+memory, latency, and battery budgets before adopting.
+
+**Licence, carefully:** core code, all streaming STT models, and all English STT models are MIT.
+Legacy non-streaming non-English STT checkpoints (Arabic, Japanese, Korean, Mandarin, Spanish,
+Ukrainian, Vietnamese) remain under the non-commercial Moonshine Community License, and TTS / G2P
+models carry separate third-party licences — verify exact model-card licences before bundling any
+weights.

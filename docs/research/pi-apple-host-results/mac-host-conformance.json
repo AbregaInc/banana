@@ -2,8 +2,8 @@
   "mode": "host-conformance",
   "passed": true,
   "hostCases": 15,
-  "storageCases": 26,
-  "total": 41,
+  "storageCases": 33,
+  "total": 48,
   "failed": [],
   "results": [
     {
@@ -71,7 +71,7 @@
       "passed": true
     },
     {
-      "name": "upstream storage: adopts a durable commit once before resolving, and never a failed one",
+      "name": "upstream storage: receives a durable commit once before resolving, and never a refused one",
       "passed": true
     },
     {
@@ -123,11 +123,19 @@
       "passed": true
     },
     {
+      "name": "upstream storage: round-trips sleeps on signals, any waits, and wakes",
+      "passed": true
+    },
+    {
       "name": "upstream storage: indexes request IDs per conversation and replaces complete submission records",
       "passed": true
     },
     {
       "name": "upstream storage: stores passive write submissions without input-only lifecycle states",
+      "passed": true
+    },
+    {
+      "name": "upstream storage: stores continue submissions, which have no entry and are never queued",
       "passed": true
     },
     {
@@ -155,6 +163,10 @@
       "passed": true
     },
     {
+      "name": "upstream storage: refuses a creation and a change of one document in one commit, in either order",
+      "passed": true
+    },
+    {
       "name": "upstream storage: rolls back record tables and secondary indexes when a document command fails",
       "passed": true
     },
@@ -164,6 +176,22 @@
     },
     {
       "name": "upstream storage: keeps one global record ID namespace and rejects exhausted ID minting",
+      "passed": true
+    },
+    {
+      "name": "upstream storage: commits batches in order, each with its seq, checked against the earlier ones",
+      "passed": true
+    },
+    {
+      "name": "upstream storage: stores the batches before the first one refused, and none after it",
+      "passed": true
+    },
+    {
+      "name": "upstream storage: refuses a later batch its own malformed actions fail, keeping the batches before it",
+      "passed": true
+    },
+    {
+      "name": "upstream storage: resolves a batched copy against the state the earlier batches left",
       "passed": true
     },
     {

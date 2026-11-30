@@ -238,4 +238,120 @@ final class AssistantCalendarQueryTests: XCTestCase {
         XCTAssertNil(notesLast.nextCursor)
         XCTAssertNil(notesLast.pagination)
     }
+
+    func testOverlapsCalendarFilterAndEnrichedMetadata() throws {
+        let now = try date(2026, 12, 3, 8, 0)
+        let events: [AssistantCalendarQuery.EventRecord] = [
+            .init(
+                id: "ev-standup",
+                title: "Morning Standup",
+                start: try date(2026, 12, 3, 9, 0),
+                end: try date(2026, 12, 3, 9, 45),
+                calendarTitle: "Work",
+                isRecurring: true,
+                myResponse: "accepted",
+                joinURL: "https://meet.example.com/standup",
+                alsoOnCalendars: ["Engineering"]
+            ),
+            .init(
+                id: "ev-dentist",
+                title: "Dentist",
+                start: try date(2026, 12, 3, 9, 30),
+                end: try date(2026, 12, 3, 10, 15),
+                calendarTitle: "Family",
+                myResponse: "tentative",
+                othersAllDeclined: true
+            ),
+            // Transparent "free" event and all-day event must never count as timed busy overlaps.
+            .init(
+                id: "ev-hold",
+                title: "Flight Hold",
+                start: try date(2026, 12, 3, 9, 0),
+                end: try date(2026, 12, 3, 11, 0),
+                calendarTitle: "Work",
+                showsAsFree: true
+            ),
+            .init(
+                id: "ev-allday",
+                title: "Offsite Day",
+                start: try date(2026, 12, 3, 0, 0),
+                end: try date(2026, 12, 4, 0, 0),
+                isAllDay: true,
+                calendarTitle: "Work"
+            ),
+            .init(
+                id: "ev-skipped",
+                title: "Skipped Checkin",
+                start: try date(2026, 12, 3, 9, 15),
+                end: try date(2026, 12, 3, 10, 0),
+                calendarTitle: "Work",
+                skipped: true
+            ),
+        ]
+
+        let allReq = try AssistantCalendarQuery.Request.parse(
+            ["startDate": "2026-12-03", "endDate": "2026-12-03"],
+            now: now,
+            calendar: calendar
+        )
+        let pageAll = AssistantCalendarQuery.buildPage(events: events, request: allReq, source: .googleLive, isComplete: true, calendar: calendar)
+        XCTAssertEqual(pageAll.overlaps.count, 1)
+        XCTAssertEqual(pageAll.overlaps[0].firstTitle, "Morning Standup")
+        XCTAssertEqual(pageAll.overlaps[0].secondTitle, "Dentist")
+        XCTAssertEqual(pageAll.overlaps[0].date, "2026-12-03")
+        XCTAssertEqual(pageAll.overlaps[0].start, "09:30")
+        XCTAssertEqual(pageAll.overlaps[0].end, "09:45")
+        XCTAssertEqual(pageAll.overlaps[0].durationMinutes, 15)
+        XCTAssertFalse(pageAll.hasMoreOverlaps)
+
+        let rawJSON = try AssistantCalendarQuery.buildJSON(events: events, request: allReq, source: .googleLive, isComplete: true, calendar: calendar)
+        let decoded = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(rawJSON.utf8)) as? [String: Any])
+        let items = try XCTUnwrap(decoded["items"] as? [[String: Any]])
+        let standup = try XCTUnwrap(items.first { ($0["title"] as? String) == "Morning Standup" })
+        XCTAssertEqual(standup["isRecurring"] as? Bool, true)
+        XCTAssertEqual(standup["myResponse"] as? String, "accepted")
+        XCTAssertEqual(standup["joinURL"] as? String, "https://meet.example.com/standup")
+        XCTAssertEqual(standup["alsoOnCalendars"] as? [String], ["Engineering"])
+        let dentist = try XCTUnwrap(items.first { ($0["title"] as? String) == "Dentist" })
+        XCTAssertEqual(dentist["othersAllDeclined"] as? Bool, true)
+        XCTAssertEqual(dentist["myResponse"] as? String, "tentative")
+
+        // Filtering by calendar name matches primary calendar AND alsoOnCalendars, and still surfaces overlaps with non-matching events.
+        let engReq = try AssistantCalendarQuery.Request.parse(
+            ["startDate": "2026-12-03", "endDate": "2026-12-03", "calendar": "Engineering"],
+            now: now,
+            calendar: calendar
+        )
+        let engPage = AssistantCalendarQuery.buildPage(events: events, request: engReq, source: .googleLive, isComplete: true, calendar: calendar)
+        XCTAssertEqual(engPage.totalCount, 1)
+        XCTAssertEqual(engPage.items.first?.title, "Morning Standup")
+        XCTAssertEqual(engPage.calendar, "Engineering")
+        XCTAssertEqual(engPage.overlaps.count, 1)
+        XCTAssertEqual(engPage.overlaps.first?.firstTitle, "Morning Standup")
+        XCTAssertEqual(engPage.overlaps.first?.secondTitle, "Dentist")
+        XCTAssertEqual(engPage.overlaps.first?.start, "09:30")
+        XCTAssertEqual(engPage.overlaps.first?.end, "09:45")
+
+        // Filtering by query narrows items while surfacing overlaps with other busy timed events in the same window.
+        let queryReq = try AssistantCalendarQuery.Request.parse(
+            ["startDate": "2026-12-03", "endDate": "2026-12-03", "query": "Morning Standup"],
+            now: now,
+            calendar: calendar
+        )
+        let queryPage = AssistantCalendarQuery.buildPage(events: events, request: queryReq, source: .googleLive, isComplete: true, calendar: calendar)
+        XCTAssertEqual(queryPage.totalCount, 1)
+        XCTAssertEqual(queryPage.items.map(\.title), ["Morning Standup"])
+        XCTAssertEqual(queryPage.overlaps.count, 1)
+        XCTAssertEqual(queryPage.overlaps.first?.firstTitle, "Morning Standup")
+        XCTAssertEqual(queryPage.overlaps.first?.secondTitle, "Dentist")
+
+        let missReq = try AssistantCalendarQuery.Request.parse(
+            ["startDate": "2026-12-03", "endDate": "2026-12-03", "query": "Nonexistent"],
+            now: now,
+            calendar: calendar
+        )
+        let missPage = AssistantCalendarQuery.buildPage(events: events, request: missReq, source: .googleLive, isComplete: true, calendar: calendar)
+        XCTAssertEqual(missPage.totalCount, 0)
+        XCTAssertTrue(missPage.overlaps.isEmpty)
+    }
 }

@@ -8,7 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const upstream = resolve(process.argv[2]);
 const runtime = resolve(here, '../pi-host-proof/runtime');
 const packages = { 'pi-ai': 'ai', 'pi-telemetry': 'telemetry', 'pi-durable': 'durable', chord: 'chord' };
-const result = await build({stdin: {contents: readFileSync(resolve(runtime,'app.js'),'utf8') + `\nglobalThis.fixture = { instructions, tools: registry.snapshot().tools().map(({tool}) => ({ name:tool.name, description:tool.description, parameters:tool.parameters })) };`, resolveDir:runtime}, bundle:true,write:false,format:'iife',platform:'browser',conditions:['source'],nodePaths:[resolve(upstream,'node_modules')],plugins:[{name:'pinned-source',setup(b){
+const result = await build({stdin: {contents: readFileSync(resolve(runtime,'app.ts'),'utf8') + `\nglobalThis.fixture = { instructions, tools: registry.snapshot().tools().map(({tool}) => ({ name:tool.name, description:tool.description, parameters:tool.parameters })) };`, resolveDir:runtime, loader:'ts'}, bundle:true,write:false,format:'iife',platform:'browser',conditions:['source'],nodePaths:[resolve(upstream,'node_modules')],plugins:[{name:'pinned-source',setup(b){
  b.onResolve({filter:/^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|chord)(\/.*)?$/},({path})=>{const [,name,suffix]=path.match(/^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|chord)(\/.*)?$/);const base=resolve(upstream,'packages',packages[name],'src',suffix?suffix.slice(1):'index');return {path:existsSync(base+'.ts')?base+'.ts':resolve(base,'index.ts')};});
  b.onResolve({filter:/^typebox$/},()=>({path:resolve(upstream,'node_modules/typebox/build/index.mjs')}));
 }}]});

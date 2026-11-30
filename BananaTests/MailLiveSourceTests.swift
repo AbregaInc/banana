@@ -1837,4 +1837,359 @@ import CoreText
         await fulfillment(of: [arrived], timeout: 5)
         observation.cancel()
     }
+
+    func testAssistantListMailSentDraftsStarredAndKeysetPagination() async throws {
+        let stores = try await stores()
+        let writer = MailWriter(stores: stores, sink: nil)
+        let access = Access()
+        let owner = try XCTUnwrap(access.connectedAccountIDs.first)
+        var messages: [GmailMessage] = []
+        for idx in 1...4 {
+            messages.append(GmailMessage(
+                id: "sent-\(idx)",
+                threadId: "sent-thread-\(idx)",
+                labelIds: ["SENT"],
+                snippet: "Sent body \(idx)",
+                historyId: UInt64(idx),
+                internalDate: Int64(10_000 + idx * 1_000),
+                payload: GmailPart(headers: [
+                    GmailHeader(name: "Subject", value: "Sent subject \(idx)"),
+                    GmailHeader(name: "From", value: owner),
+                    GmailHeader(name: "To", value: "Sam <sam@plan.example>"),
+                ])
+            ))
+        }
+        messages.append(GmailMessage(
+            id: "draft-1",
+            threadId: "draft-thread-1",
+            labelIds: ["DRAFT"],
+            snippet: "Draft working notes",
+            historyId: 10,
+            internalDate: 20_000,
+            payload: GmailPart(headers: [
+                GmailHeader(name: "Subject", value: "Draft agenda"),
+                GmailHeader(name: "From", value: owner),
+                GmailHeader(name: "To", value: "Noor <noor@plan.example>"),
+            ])
+        ))
+        messages.append(GmailMessage(
+            id: "star-1",
+            threadId: "star-thread-1",
+            labelIds: ["INBOX", "STARRED"],
+            snippet: "Starred update",
+            historyId: 11,
+            internalDate: 25_000,
+            payload: GmailPart(headers: [
+                GmailHeader(name: "Subject", value: "Starred flight"),
+                GmailHeader(name: "From", value: "Noor <noor@plan.example>"),
+            ])
+        ))
+        _ = try await writer.transact { db in
+            var change = MailStoreChange()
+            for wire in messages {
+                change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: wire, floor: 1,
+                    headers: MessageHeaders(payload: wire.payload), structure: nil),
+                    account: owner, myAddresses: [owner], in: db))
+            }
+            return change
+        }
+        let source = MailLiveSource(stores: stores, access: access, api: GmailPageLoaderTests.Provider(count: 0))
+
+        let page1Req = try AssistantMailQuery.ListRequest.parseInbox(["mailbox": "sent", "limit": 2])
+        let page1 = try await source.assistantListMail(page1Req)
+        XCTAssertEqual(page1.mailbox, "sent")
+        XCTAssertEqual(page1.threads.map(\.subject), ["Sent subject 4", "Sent subject 3"])
+        XCTAssertTrue(page1.hasMore)
+        let cursor1 = try XCTUnwrap(page1.nextCursor)
+
+        let page2Req = try AssistantMailQuery.ListRequest.parseInbox(["mailbox": "sent", "limit": 2, "cursor": cursor1])
+        let page2 = try await source.assistantListMail(page2Req)
+        XCTAssertEqual(page2.threads.map(\.subject), ["Sent subject 2", "Sent subject 1"])
+        XCTAssertFalse(page2.hasMore)
+        XCTAssertNil(page2.nextCursor)
+
+        let drafts = try await source.assistantListMail(try AssistantMailQuery.ListRequest.parseInbox(["mailbox": "drafts"]))
+        XCTAssertEqual(drafts.mailbox, "drafts")
+        XCTAssertEqual(drafts.threads.map(\.subject), ["Draft agenda"])
+
+        let starred = try await source.assistantListMail(try AssistantMailQuery.ListRequest.parseInbox(["mailbox": "starred"]))
+        XCTAssertEqual(starred.threads.map(\.subject), ["Starred flight"])
+    }
+
+    func testAssistantSearchMailWithAttachmentLabelAndPagination() async throws {
+        let stores = try await stores()
+        let writer = MailWriter(stores: stores, sink: nil)
+        let access = Access()
+        let owner = try XCTUnwrap(access.connectedAccountIDs.first)
+        let attPayload = GmailPart(mimeType: "multipart/mixed", headers: [
+            GmailHeader(name: "Subject", value: "Kyoto Trip"),
+            GmailHeader(name: "From", value: "Noor <noor@plan.example>"),
+        ], parts: [
+            GmailPart(partId: "0", mimeType: "text/plain", body: GmailPartBody(data: "VHJpcCBpdGluZXJhcnk=")),
+            GmailPart(partId: "1", mimeType: "application/pdf", filename: "itinerary.pdf", body: GmailPartBody(attachmentId: "att-1", size: 1024)),
+        ])
+        let attachmentStructure = MIMEStructure.extract(attPayload).structure
+        let msgWithAttachmentAndLabel = GmailMessage(
+            id: "tr-1", threadId: "tr-1", labelIds: ["INBOX", "Travel"],
+            snippet: "Trip itinerary", historyId: 1, internalDate: 30_000,
+            payload: attPayload
+        )
+        let msgPlain = GmailMessage(
+            id: "pl-1", threadId: "pl-1", labelIds: ["INBOX"],
+            snippet: "Just a text note", historyId: 2, internalDate: 20_000,
+            payload: GmailPart(headers: [GmailHeader(name: "Subject", value: "Lunch"), GmailHeader(name: "From", value: "Sam <sam@plan.example>")])
+        )
+        let sentMsg = GmailMessage(
+            id: "s-1", threadId: "s-1", labelIds: ["SENT"],
+            snippet: "Sent contract notes", historyId: 3, internalDate: 10_000,
+            payload: GmailPart(headers: [GmailHeader(name: "Subject", value: "Contract"), GmailHeader(name: "From", value: owner), GmailHeader(name: "To", value: "Noor <noor@plan.example>")])
+        )
+        _ = try await writer.transact { db in
+            var change = MailStoreChange()
+            change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: msgWithAttachmentAndLabel, floor: 1,
+                headers: MessageHeaders(payload: msgWithAttachmentAndLabel.payload), structure: attachmentStructure),
+                account: owner, myAddresses: [owner], in: db))
+            change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: msgPlain, floor: 1,
+                headers: MessageHeaders(payload: msgPlain.payload), structure: nil),
+                account: owner, myAddresses: [owner], in: db))
+            change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: sentMsg, floor: 1,
+                headers: MessageHeaders(payload: sentMsg.payload), structure: nil),
+                account: owner, myAddresses: [owner], in: db))
+            return change
+        }
+        let source = MailLiveSource(stores: stores, access: access, api: GmailPageLoaderTests.Provider(count: 0))
+
+        let attOnly = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch(["hasAttachment": true]))
+        XCTAssertEqual(attOnly.rows.map(\.subject), ["Kyoto Trip"])
+
+        let labelOnly = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch(["label": "Travel"]))
+        XCTAssertEqual(labelOnly.rows.map(\.subject), ["Kyoto Trip"])
+
+        let sentOnly = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch(["mailbox": "sent"]))
+        XCTAssertEqual(sentOnly.rows.map(\.subject), ["Contract"])
+
+        let paged1 = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch(["mailbox": "all", "limit": 2]))
+        XCTAssertEqual(paged1.rows.map(\.subject), ["Kyoto Trip", "Lunch"])
+        XCTAssertTrue(paged1.hasMore)
+        let paged2 = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch([
+            "mailbox": "all", "limit": 2, "cursor": try XCTUnwrap(paged1.nextCursor),
+        ]))
+        XCTAssertEqual(paged2.rows.map(\.subject), ["Contract"])
+        XCTAssertFalse(paged2.hasMore)
+    }
+
+    func testAssistantThreadEvidenceSelectionKeyComparePaginationDraftsAndAttachments() async throws {
+        let stores = try await stores()
+        let writer = MailWriter(stores: stores, sink: nil)
+        let access = Access()
+        let owner = try XCTUnwrap(access.connectedAccountIDs.first)
+
+        // Long thread (5 messages + 1 draft + 1 cached attachment metadata) + 2 quote threads for maxThreads comparison.
+        var wires: [GmailMessage] = []
+        for idx in 1...5 {
+            wires.append(GmailMessage(
+                id: "long-\(idx)",
+                threadId: "long-thread",
+                labelIds: ["INBOX"],
+                snippet: "Turn \(idx) details (code L\(idx))",
+                historyId: UInt64(idx),
+                internalDate: Int64(10_000 + idx * 1_000),
+                payload: GmailPart(headers: [
+                    GmailHeader(name: "Subject", value: "Annual Review"),
+                    GmailHeader(name: "From", value: "Noor <noor@plan.example>"),
+                ])
+            ))
+        }
+        wires.append(GmailMessage(
+            id: "long-draft",
+            threadId: "long-thread",
+            labelIds: ["INBOX", "DRAFT"],
+            snippet: "Draft response: tentative Thursday",
+            historyId: 6,
+            internalDate: 20_000,
+            payload: GmailPart(headers: [
+                GmailHeader(name: "Subject", value: "Annual Review"),
+                GmailHeader(name: "From", value: owner),
+            ])
+        ))
+        wires.append(GmailMessage(
+            id: "q-1", threadId: "q-thread-1", labelIds: ["INBOX"],
+            snippet: "Vendor A quote: $1,200", historyId: 7, internalDate: 30_000,
+            payload: GmailPart(headers: [GmailHeader(name: "Subject", value: "Roof Quote A"), GmailHeader(name: "From", value: "Vendor A <a@vendor.example>")])
+        ))
+        wires.append(GmailMessage(
+            id: "q-2", threadId: "q-thread-2", labelIds: ["INBOX"],
+            snippet: "Vendor B quote: $950", historyId: 8, internalDate: 40_000,
+            payload: GmailPart(headers: [GmailHeader(name: "Subject", value: "Roof Quote B"), GmailHeader(name: "From", value: "Vendor B <b@vendor.example>")])
+        ))
+        _ = try await writer.transact { db in
+            var change = MailStoreChange()
+            for wire in wires {
+                change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: wire, floor: 1,
+                    headers: MessageHeaders(payload: wire.payload), structure: nil),
+                    account: owner, myAddresses: [owner], in: db))
+            }
+            return change
+        }
+        try await stores.blobs.write { db in
+            try db.execute(sql: """
+                INSERT INTO attachment(account, gmail_id, part_id, filename, declared_mime, state, path, bytes)
+                VALUES (?, 'long-1', 'part-1', 'notes.md', 'text/markdown', 1, 'x/y/z/notes.md', 40)
+                """, arguments: [owner])
+        }
+
+        let source = MailLiveSource(stores: stores, access: access, api: GmailPageLoaderTests.Provider(count: 0))
+
+        let page1 = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse(["query": "Annual Review", "limit": 2]))
+        XCTAssertEqual(page1.messages.count, 2)
+        XCTAssertFalse(page1.messages.contains { $0.isDraft })
+        XCTAssertTrue(page1.hasMoreMessages)
+        XCTAssertEqual(page1.nextCursor, "m:2")
+        XCTAssertEqual(page1.attachments.map(\.filename), ["notes.md"])
+        let longKey = try XCTUnwrap(page1.choices.first?.key)
+
+        // SelectionKey-only lookup + message pagination backward.
+        let page2 = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
+            "selectionKey": longKey, "limit": 2, "cursor": try XCTUnwrap(page1.nextCursor),
+        ]))
+        XCTAssertEqual(page2.messages.map(\.text), ["Turn 3 details (code L3)", "Turn 2 details (code L2)"])
+        XCTAssertTrue(page2.hasMoreMessages)
+        XCTAssertEqual(page2.nextCursor, "m:4")
+
+        // includeDrafts includes the draft message.
+        let withDraft = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
+            "selectionKey": longKey, "includeDrafts": true, "limit": 2,
+        ]))
+        XCTAssertTrue(withDraft.messages.contains { $0.isDraft && $0.text.contains("Draft response") })
+
+        // maxThreads comparison across 2 threads.
+        let compared = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
+            "query": "Roof Quote", "maxThreads": 2,
+        ]))
+        XCTAssertEqual(compared.threads?.count, 2)
+        XCTAssertEqual(compared.threads?.map(\.subject), ["Roof Quote B", "Roof Quote A"])
+    }
+
+    func testAssistantAttachmentEvidenceExtractsCachedFilesReportsUncachedAndRespectsAccounts() async throws {
+        let stores = try await stores()
+        let writer = MailWriter(stores: stores, sink: nil)
+        let access = Access()
+        let owner = try XCTUnwrap(access.connectedAccountIDs.first)
+        let unlinked = "other@plan.example"
+
+        let ownerPayload = GmailPart(mimeType: "multipart/mixed", headers: [
+            GmailHeader(name: "Subject", value: "Clinic Estimate"),
+            GmailHeader(name: "From", value: "Clinic <clinic@plan.example>"),
+        ], parts: [
+            GmailPart(partId: "0", mimeType: "text/plain", body: GmailPartBody(data: "U2VlIGF0dGFjaGVk")),
+            GmailPart(partId: "part-1", mimeType: "text/markdown", filename: "notes.md", body: GmailPartBody(attachmentId: "a1", size: 40)),
+        ])
+        let ownerStructure = MIMEStructure.extract(ownerPayload).structure
+        let msgOwner = GmailMessage(
+            id: "att-msg-1", threadId: "att-thread-1", labelIds: ["INBOX"],
+            snippet: "See attached estimate and notes", historyId: 1, internalDate: 50_000,
+            payload: ownerPayload
+        )
+        let msgOther = GmailMessage(
+            id: "att-msg-other", threadId: "att-thread-other", labelIds: ["INBOX"],
+            snippet: "Private file", historyId: 2, internalDate: 60_000,
+            payload: GmailPart(headers: [GmailHeader(name: "Subject", value: "Private Estimate"), GmailHeader(name: "From", value: "Other <other@plan.example>")])
+        )
+        _ = try await writer.transact { db in
+            var change = MailStoreChange()
+            change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: msgOwner, floor: 1,
+                headers: MessageHeaders(payload: msgOwner.payload), structure: ownerStructure),
+                account: owner, myAddresses: [owner], in: db))
+            change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: msgOther, floor: 1,
+                headers: MessageHeaders(payload: msgOther.payload), structure: nil),
+                account: unlinked, myAddresses: [unlinked], in: db))
+            return change
+        }
+
+        let ownerHash = SHA256.hash(data: Data(owner.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let baseRel = "\(ownerHash)/att-msg-1/part-1"
+        let folder = stores.directories.attachments.appendingPathComponent(baseRel)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        try Data("# Clinic Notes\nBring running shoes.".utf8).write(to: folder.appendingPathComponent("notes.md"))
+        try Data("session,copay\nInitial,45".utf8).write(to: folder.appendingPathComponent("fees.csv"))
+        let pdfURL = folder.appendingPathComponent("plan.pdf")
+        var bounds = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let context = try XCTUnwrap(CGContext(pdfURL as CFURL, mediaBox: &bounds, nil))
+        context.beginPDFPage(nil)
+        context.textPosition = CGPoint(x: 12, y: 100)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Rehab Plan Week 1", attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 12, nil)
+        ]))
+        CTLineDraw(line, context); context.endPDFPage(); context.closePDF()
+
+        let mdSize = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("notes.md").path)[.size] as? Int ?? 0
+        let csvSize = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("fees.csv").path)[.size] as? Int ?? 0
+        let pdfSize = try FileManager.default.attributesOfItem(atPath: pdfURL.path)[.size] as? Int ?? 0
+
+        try await stores.blobs.write { db in
+            try db.execute(sql: """
+                INSERT INTO attachment(account, gmail_id, part_id, filename, declared_mime, state, path, bytes)
+                VALUES (?, 'att-msg-1', 'part-1', 'notes.md', 'text/markdown', 1, ?, ?)
+                """, arguments: [owner, baseRel + "/notes.md", mdSize])
+            try db.execute(sql: """
+                INSERT INTO attachment(account, gmail_id, part_id, filename, declared_mime, state, path, bytes)
+                VALUES (?, 'att-msg-1', 'part-2', 'fees.csv', 'text/csv', 1, ?, ?)
+                """, arguments: [owner, baseRel + "/fees.csv", csvSize])
+            try db.execute(sql: """
+                INSERT INTO attachment(account, gmail_id, part_id, filename, declared_mime, state, path, bytes)
+                VALUES (?, 'att-msg-1', 'part-3', 'plan.pdf', 'application/pdf', 1, ?, ?)
+                """, arguments: [owner, baseRel + "/plan.pdf", pdfSize])
+            try db.execute(sql: """
+                INSERT INTO attachment(account, gmail_id, part_id, filename, declared_mime, state, path, bytes)
+                VALUES (?, 'att-msg-1', 'part-4', 'remote-only.pdf', 'application/pdf', 0, NULL, 9000)
+                """, arguments: [owner])
+            try db.execute(sql: """
+                INSERT INTO attachment(account, gmail_id, part_id, filename, declared_mime, state, path, bytes)
+                VALUES (?, 'att-msg-other', 'part-1', 'fees.csv', 'text/csv', 1, 'unlinked/part-1/fees.csv', 100)
+                """, arguments: [unlinked])
+        }
+
+        // Put fees.csv in its own folder under part-2 and plan.pdf under part-3 matching MailComposerEvidenceReader's path structure.
+        let folder2 = stores.directories.attachments.appendingPathComponent("\(ownerHash)/att-msg-1/part-2")
+        let folder3 = stores.directories.attachments.appendingPathComponent("\(ownerHash)/att-msg-1/part-3")
+        try FileManager.default.createDirectory(at: folder2, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder3, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("fees.csv"), to: folder2.appendingPathComponent("fees.csv"))
+        try FileManager.default.moveItem(at: pdfURL, to: folder3.appendingPathComponent("plan.pdf"))
+        try await stores.blobs.write { db in
+            try db.execute(sql: "UPDATE attachment SET path=? WHERE account=? AND gmail_id='att-msg-1' AND part_id='part-2'",
+                           arguments: ["\(ownerHash)/att-msg-1/part-2/fees.csv", owner])
+            try db.execute(sql: "UPDATE attachment SET path=? WHERE account=? AND gmail_id='att-msg-1' AND part_id='part-3'",
+                           arguments: ["\(ownerHash)/att-msg-1/part-3/plan.pdf", owner])
+        }
+
+        let source = MailLiveSource(stores: stores, access: access, api: GmailPageLoaderTests.Provider(count: 0))
+
+        // Lookup by filename alone across authorized accounts only.
+        let csvOnly = try await source.assistantAttachmentEvidence(try AssistantMailQuery.AttachmentRequest.parse(["filename": "fees.csv"]))
+        XCTAssertEqual(csvOnly.matches, ["Clinic Estimate"])
+        XCTAssertEqual(csvOnly.attachments.count, 1)
+        XCTAssertEqual(csvOnly.attachments.first?.status, "extracted")
+        XCTAssertEqual(csvOnly.attachments.first?.text, "session,copay\nInitial,45")
+
+        let allCached = try await source.assistantAttachmentEvidence(try AssistantMailQuery.AttachmentRequest.parse(["query": "Clinic Estimate"]))
+        XCTAssertEqual(allCached.attachments.count, 3)
+        XCTAssertEqual(allCached.attachments.map(\.filename), ["notes.md", "fees.csv", "plan.pdf"])
+        XCTAssertTrue(allCached.attachments[0].text?.contains("Bring running shoes") == true)
+        XCTAssertTrue(allCached.attachments[2].text?.contains("Rehab Plan Week 1") == true)
+
+        let uncached = try await source.assistantAttachmentEvidence(try AssistantMailQuery.AttachmentRequest.parse([
+            "query": "Clinic Estimate", "filename": "remote-only.pdf",
+        ]))
+        XCTAssertEqual(uncached.attachments.count, 1)
+        XCTAssertEqual(uncached.attachments.first?.status, "not_downloaded")
+        XCTAssertNil(uncached.attachments.first?.text)
+
+        access.connectedAccountIDs = []
+        do {
+            _ = try await source.assistantAttachmentEvidence(try AssistantMailQuery.AttachmentRequest.parse(["filename": "fees.csv"]))
+            XCTFail("Disconnected account must not read cached attachments")
+        } catch MailAccessError.notGranted {}
+    }
 }

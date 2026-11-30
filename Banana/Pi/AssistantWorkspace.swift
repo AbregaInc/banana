@@ -5,7 +5,7 @@ import CryptoKit
 
 /// Native descriptors persisted by the Pi extension. Models propose fields; native code validates them.
 struct AssistantAction: Codable, Equatable, Identifiable {
-    enum Kind: String, Codable { case meal, event, note, search, navigation }
+    enum Kind: String, Codable { case meal, event, note, task, search, navigation }
     struct Food: Codable, Equatable { var name: String; var quantity: String }
     struct Result: Codable, Equatable, Identifiable {
         var id: String; var title: String; var detail: String; var section: String
@@ -24,8 +24,11 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var query: String?
     var results: [Result]?
     var hasMoreResults: Bool? = nil
+    var nextCursor: String? = nil
     var sourceRequest: String?
     var mailAccessFingerprint: String?
+    var priority: Int? = nil
+    var hasTime: Bool? = nil
 }
 
 struct AssistantWorkspaceState: Decodable {
@@ -103,6 +106,39 @@ enum AssistantWorkspace {
             guard !text.isEmpty, text.count <= 4000 else { throw AssistantFailure(message: "A note needs between 1 and 4,000 characters.") }
             action.notes = text
             action.title = "New note"
+        case .task:
+            guard !action.title.isEmpty else { throw AssistantFailure(message: "Give the reminder a title.") }
+            guard (action.notes?.count ?? 0) <= 2000 else { throw AssistantFailure(message: "Use shorter notes.") }
+            let priority = fields["priority"] as? Int ?? 0
+            guard [0, 1, 5, 9].contains(priority) else {
+                throw AssistantFailure(message: "Choose priority 0 (none), 1 (high), 5 (medium), or 9 (low).")
+            }
+            action.priority = priority == 0 ? nil : priority
+            let explicitDay = (fields["day"] as? String ?? fields["relativeDay"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let time = fields["time"] as? String {
+                let dayKey = try day(fields, now: now)
+                let base = try AssistantNutrition.date(dayKey)
+                let pieces = time.split(separator: ":", omittingEmptySubsequences: false)
+                guard pieces.count == 2, pieces[0].count == 2, pieces[1].count == 2,
+                      let hour = Int(pieces[0]), let minute = Int(pieces[1]),
+                      (0...23).contains(hour), (0...59).contains(minute),
+                      let date = AssistantNutrition.calendar().date(bySettingHour: hour, minute: minute, second: 0, of: base) else {
+                    throw AssistantFailure(message: "Use a valid local time in HH:mm format.")
+                }
+                action.day = dayKey
+                action.start = date.ISO8601Format()
+                action.hasTime = true
+            } else if let explicitDay, !explicitDay.isEmpty {
+                let dayKey = try day(fields, now: now)
+                let base = try AssistantNutrition.date(dayKey)
+                action.day = dayKey
+                action.start = base.ISO8601Format()
+                action.hasTime = false
+            } else {
+                action.day = nil
+                action.start = nil
+                action.hasTime = false
+            }
         case .navigation:
             guard let raw = action.section, let section = AppSection(rawValue: raw) else { throw AssistantFailure(message: "Choose a Banana page to open.") }
             if section == .mail, !ModuleStore.shared.includes(.email) {
@@ -183,61 +219,65 @@ enum AssistantWorkspace {
         return source
     }
 
-    private static func mailSearchContext(_ fields: [String: Any]) async throws
-        -> (source: MailLiveSource, filter: LiveFilter, scope: String, fingerprint: String) {
+    private static func readyMailSession() async throws -> (source: MailLiveSource, scope: String, fingerprint: String) {
         guard let scope = FeatureAccessStore.shared.mailContext, let fingerprint = mailAccessFingerprint else {
-            throw AssistantFailure(message: "Connect Email before searching the mailbox.")
+            throw AssistantFailure(message: "Connect Email before reading the mailbox.")
         }
-        var filter = LiveFilter(scope: "mail")
-        for (field, key) in [("text", "query"), ("person", "sender"), ("date", "period")] {
-            guard let value = (fields[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !value.isEmpty else { continue }
-            guard value.count <= 120 else { throw AssistantFailure(message: "Use a shorter email search.") }
-            filter.terms.append(.init(field: field, op: field == "date" ? "in" : "contains", value: value))
-        }
-        if let unread = fields["unread"] as? Bool {
-            filter.terms.append(.init(field: "unread", op: "is", value: String(unread)))
-        }
-        guard filter.canRun, !filter.isEmpty,
-              filter.terms.allSatisfy({ !["text", "person"].contains($0.field) || $0.value.contains(where: { $0.isLetter || $0.isNumber }) }) else {
-            throw AssistantFailure(message: "Give me a sender, a few keywords, or a date range.")
-        }
-        return (try await readyMail(scope), filter, scope, fingerprint)
+        return (try await readyMail(scope), scope, fingerprint)
     }
 
     static func searchMail(_ fields: [String: Any], operation: String) async throws -> AssistantAction {
         guard UUID(uuidString: operation) != nil else { throw AssistantFailure(message: "Email search couldn’t start.") }
-        let (source, filter, scope, fingerprint) = try await mailSearchContext(fields)
-        let matches = try await source.assistantSearch(filter)
+        let request = try AssistantMailQuery.ListRequest.parseSearch(fields)
+        let (source, scope, fingerprint) = try await readyMailSession()
+        let response = try await source.assistantSearchMail(request)
         guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email access changed. Try the search again.")
         }
-        let results = matches.map { row in
-            AssistantAction.Result(id: "mail:" + MailConversationID(account: row.account, thread: row.thread).text,
+        let results = response.rows.map { row in
+            let displayPerson = MailLiveSource.displayPerson(for: row, mailbox: request.mailbox)
+            let formattedDate = Date(timeIntervalSince1970: Double(row.lastDate) / 1000).formatted(date: .abbreviated, time: .omitted)
+            return AssistantAction.Result(id: "mail:" + MailConversationID(account: row.account, thread: row.thread).text,
                 title: row.subject.isEmpty ? "(No subject)" : row.subject,
-                detail: Date(timeIntervalSince1970: Double(row.lastDate) / 1000).formatted(date: .abbreviated, time: .omitted),
+                detail: displayPerson.isEmpty ? formattedDate : "\(displayPerson) · \(formattedDate)",
                 section: AppSection.mail.rawValue)
         }
-        return AssistantAction(id: operation, kind: .search, title: "Email results on this device",
-            section: AppSection.mail.rawValue, query: filter.searchExpression, results: results, mailAccessFingerprint: fingerprint)
+        var action = AssistantAction(id: operation, kind: .search, title: "Email results on this device",
+            section: AppSection.mail.rawValue, query: request.summaryDescription, results: results,
+            mailAccessFingerprint: fingerprint)
+        action.hasMoreResults = response.hasMore
+        action.nextCursor = response.nextCursor
+        return action
     }
+
     static func readMailThread(_ fields: [String: Any]) async throws -> String {
-        let (source, filter, scope, _) = try await mailSearchContext(fields)
-        guard !filter.text.isEmpty else {
-            throw AssistantFailure(message: "Tell me a thread subject or a few words from the email.")
-        }
-        let evidence = try await source.assistantThreadEvidence(filter, selectionKey: fields["selectionKey"] as? String)
+        let request = try AssistantMailQuery.ThreadRequest.parse(fields)
+        let (source, scope, _) = try await readyMailSession()
+        let evidence = try await source.assistantThreadEvidence(request)
         guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email access changed. Try the search again.")
         }
         return String(decoding: try JSONEncoder().encode(evidence), as: UTF8.self)
     }
-    static func readMailInbox(unread: Bool) async throws -> String {
-        guard ModuleStore.shared.includes(.email), let scope = FeatureAccessStore.shared.mailContext else {
-            throw AssistantFailure(message: "Connect Email before checking the inbox.")
+
+    static func readMailInbox(_ fields: [String: Any]) async throws -> String {
+        let request = try AssistantMailQuery.ListRequest.parseInbox(fields)
+        let (source, scope, _) = try await readyMailSession()
+        let evidence = try await source.assistantListMail(request)
+        guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
+            throw AssistantFailure(message: "Email access changed. Try again.")
         }
-        let source = try await readyMail(scope)
-        let evidence = try await source.assistantInbox(unread: unread)
+        return String(decoding: try JSONEncoder().encode(evidence), as: UTF8.self)
+    }
+
+    static func readMailInbox(unread: Bool) async throws -> String {
+        try await readMailInbox(unread ? ["unread": true] : [:])
+    }
+
+    static func readMailAttachments(_ fields: [String: Any]) async throws -> String {
+        let request = try AssistantMailQuery.AttachmentRequest.parse(fields)
+        let (source, scope, _) = try await readyMailSession()
+        let evidence = try await source.assistantAttachmentEvidence(request)
         guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email access changed. Try again.")
         }

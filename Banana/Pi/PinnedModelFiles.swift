@@ -30,6 +30,7 @@ enum PinnedModelFiles {
             let maxTokens: Int
             let thinkingLevel: String
             let promptCacheGiB: Double?
+            let directToolUse: Bool?
         }
         let repo: String
         let revision: String
@@ -104,7 +105,7 @@ struct PinnedModelFailure: LocalizedError, Equatable {
 /// bundled mlx-serve supports, Macs with 32 GiB or more run Gemma 4 26B A4B, 24 GiB Macs run
 /// Nemotron 3.5 Bolt E4B, and smaller Macs (or fallback builds) run Qwen3.5 4B. iPhone and iPad
 /// don't use it.
-enum MacInferenceTier: Equatable {
+enum MacInferenceTier: String, Equatable, CaseIterable, Sendable {
     case compact
     case medium
     case large
@@ -119,6 +120,22 @@ enum MacInferenceTier: Equatable {
         return .compact
     }
 
+    static func eligibleTiers(physicalBytes: UInt64, supportsLargeEngine: Bool) -> [MacInferenceTier] {
+        switch select(physicalBytes: physicalBytes, supportsLargeEngine: supportsLargeEngine) {
+        case .large: [.large, .medium, .compact]
+        case .medium: [.medium, .compact]
+        case .compact: [.compact]
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .compact: "Qwen3.5 4B"
+        case .medium: "Nemotron 3.5 Bolt E4B"
+        case .large: "Gemma 4 26B"
+        }
+    }
+
     /// The pinned manifest in the app's resources for this tier.
     var manifestResource: String {
         switch self {
@@ -126,6 +143,24 @@ enum MacInferenceTier: Equatable {
         case .medium: "pi-local-model-nemotron"
         case .large: "pi-local-model-gemma"
         }
+    }
+}
+
+/// Pure tier-selection policy (Auto, explicit RAM-eligible local tier, or Apple Intelligence fallback).
+enum LocalModelSelectionPolicy {
+    static let automaticChoiceID = "auto"
+    static let appleChoiceID = "apple"
+
+    static func resolve(choiceID: String?, physicalBytes: UInt64, supportsLargeEngine: Bool) -> MacInferenceTier? {
+        let eligible = MacInferenceTier.eligibleTiers(physicalBytes: physicalBytes, supportsLargeEngine: supportsLargeEngine)
+        guard let choiceID, !choiceID.isEmpty, choiceID != automaticChoiceID else {
+            return eligible.first
+        }
+        if choiceID == appleChoiceID { return nil }
+        if let requested = MacInferenceTier(rawValue: choiceID), eligible.contains(requested) {
+            return requested
+        }
+        return eligible.first
     }
 }
 

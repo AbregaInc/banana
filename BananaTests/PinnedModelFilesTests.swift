@@ -36,6 +36,21 @@ final class PinnedModelFilesTests: XCTestCase {
         // the revision suffix. A developer alias is not advertised by the bundled worker.
         XCTAssertEqual(pin.profile.serverModel, "locals/" + PinnedModelFiles.folder(for: pin).lastPathComponent.lowercased())
         XCTAssertLessThan(pin.profile.maxTokens, pin.profile.contextWindow)
+        XCTAssertNil(pin.profile.directToolUse)
+    }
+
+    func testLargeAndMediumMlxServePinsEnableDirectToolUseWhileCompactUsesRouting() throws {
+        let decode = { (filename: String) throws -> PinnedModelFiles.Manifest in
+            let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/\(filename)")
+            return try JSONDecoder().decode(PinnedModelFiles.Manifest.self, from: Data(contentsOf: url))
+        }
+        let gemma = try decode("pi-local-model-gemma.json")
+        let nemotron = try decode("pi-local-model-nemotron.json")
+        let qwen = try decode("pi-local-model.json")
+        XCTAssertEqual(gemma.profile.directToolUse, true)
+        XCTAssertEqual(gemma.profile.promptCacheGiB, 2)
+        XCTAssertEqual(nemotron.profile.directToolUse, true)
+        XCTAssertNil(qwen.profile.directToolUse)
     }
 
     func testTheFolderIsNamedByRevisionSoANewPinNeverOverwritesTheOld() throws {
@@ -147,5 +162,21 @@ final class PinnedModelFilesTests: XCTestCase {
         XCTAssertFalse(throttle.shouldEmit(bytesWritten: 200, totalExpected: 1000, at: t0 + .milliseconds(100)))
         XCTAssertTrue(throttle.shouldEmit(bytesWritten: 300, totalExpected: 1000, at: t0 + .milliseconds(250)))
         XCTAssertTrue(throttle.shouldEmit(bytesWritten: 1000, totalExpected: 1000, at: t0 + .milliseconds(260)), "completion bypasses interval")
+    }
+
+    func testEligibleTiersAndSelectionPolicyRespectHardwareRAM() {
+        let gib: UInt64 = 1 << 30
+        XCTAssertEqual(MacInferenceTier.eligibleTiers(physicalBytes: 64 * gib, supportsLargeEngine: true), [.large, .medium, .compact])
+        XCTAssertEqual(MacInferenceTier.eligibleTiers(physicalBytes: 24 * gib, supportsLargeEngine: true), [.medium, .compact])
+        XCTAssertEqual(MacInferenceTier.eligibleTiers(physicalBytes: 16 * gib, supportsLargeEngine: true), [.compact])
+        XCTAssertEqual(MacInferenceTier.eligibleTiers(physicalBytes: 64 * gib, supportsLargeEngine: false), [.compact])
+
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: nil, physicalBytes: 64 * gib, supportsLargeEngine: true), .large)
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "auto", physicalBytes: 64 * gib, supportsLargeEngine: true), .large)
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "medium", physicalBytes: 64 * gib, supportsLargeEngine: true), .medium)
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "compact", physicalBytes: 24 * gib, supportsLargeEngine: true), .compact)
+        XCTAssertNil(LocalModelSelectionPolicy.resolve(choiceID: "apple", physicalBytes: 64 * gib, supportsLargeEngine: true))
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "large", physicalBytes: 16 * gib, supportsLargeEngine: true), .compact)
+        XCTAssertEqual(LocalModelSelectionPolicy.resolve(choiceID: "unknown", physicalBytes: 24 * gib, supportsLargeEngine: true), .medium)
     }
 }

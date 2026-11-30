@@ -9,12 +9,12 @@ import hashlib
 
 repo = pathlib.Path(__file__).resolve().parents[2]
 upstream = pathlib.Path(sys.argv[1]).resolve()
-expected_commit = 'ede2c9b468d8e061c557d16957513715e6d49cd6'
+expected_commit = 'e5b8f2764293aca32cb359604109b1075a29ea5b'
 commit = subprocess.check_output(['git', '-C', str(upstream), 'rev-parse', 'HEAD'], text=True).strip()
 if commit != expected_commit:
     raise SystemExit(f'Expected reviewed upstream commit {expected_commit}; found {commit}. Review the host before upgrading.')
 subprocess.run(['git', '-C', str(upstream), 'diff', '--exit-code', 'HEAD', '--',
-                'packages/durable', 'packages/ai', 'packages/chord', 'packages/telemetry'], check=True)
+                'packages/durable', 'packages/ai', 'packages/chord', 'packages/telemetry', 'packages/schema', 'packages/codemode'], check=True)
 output = repo / '.build/sim/pi-host-proof-sources'
 subprocess.run(['node', str(repo / 'tools/pi-host-proof/runtime/build.mjs'), str(upstream), str(output)], check=True, cwd=repo)
 resources = repo / 'Banana/Pi/Resources'

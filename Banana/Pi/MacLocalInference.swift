@@ -9,7 +9,19 @@ import Foundation
 /// (Contents/Resources/PiRuntime, tools/pi-mac-inference/build-runtime.sh) and the model files
 /// `LocalModel` downloads and checks. Nothing to install or configure.
 @MainActor
-final class MacLocalInference {
+final class MacLocalInference: ObservableObject {
+    struct InferenceMetrics: Equatable, Sendable {
+        let ttftMs: Int
+        let decodeTokensPerSecond: Double?
+        let totalMs: Int
+        let completionTokens: Int?
+        let cachedPromptTokens: Int?
+        let modelName: String
+        let engineLabel: String
+    }
+
+    @Published private(set) var lastMetrics: InferenceMetrics?
+
     struct Configuration: Codable {
         let python: String
         let modelDirectory: String
@@ -33,11 +45,16 @@ final class MacLocalInference {
         let topK: Int?
         /// The bundled mlx-serve executable, for the `mlxserve` engine (32 GiB Macs); nil for the Python worker.
         var server: String? = nil
+        var directToolUse: Bool? = nil
         var engine: String { String(serverModel.split(separator: "/", maxSplits: 1).first ?? "") }
         var usesMlxServe: Bool { engine == "mlxserve" }
         var agent: [String: Any] {
-            ["modelId": modelId, "name": name, "contextWindow": contextWindow,
-             "maxTokens": maxTokens, "thinkingLevel": thinkingLevel]
+            var dict: [String: Any] = [
+                "modelId": modelId, "name": name, "contextWindow": contextWindow,
+                "maxTokens": maxTokens, "thinkingLevel": thinkingLevel,
+            ]
+            if directToolUse == true { dict["directToolUse"] = true }
+            return dict
         }
     }
     static let shared = MacLocalInference()
@@ -73,8 +90,14 @@ final class MacLocalInference {
             && mlxServeExecutable != nil
     }
 
-    /// Build launch arguments for mlx-serve with shared prefix cache, no-PLD, and general hybrid SSM strides.
+    /// Build launch arguments for mlx-serve with shared prefix cache, no-PLD, 8-bit KV cache quantization for Gemma 4, and hybrid SSM strides.
     static func mlxServeArguments(for config: Configuration, tokenEnv: String = "BANANA_WORKER_TOKEN") -> [String] {
+        let prefixCacheMem: String = {
+            if let gib = config.promptCacheGiB, gib.isFinite, gib >= 1, gib <= 2 {
+                return "\(Int(gib.rounded()))GB"
+            }
+            return "1GB"
+        }()
         var args = [
             "--model", config.modelDirectory,
             "--host", "127.0.0.1",
@@ -82,14 +105,16 @@ final class MacLocalInference {
             "--no-vision",
             "--ctx-size", String(config.contextWindow),
             "--max-tokens", String(config.maxTokens),
-            "--prefix-cache-mem", "1GB",
+            "--prefix-cache-mem", prefixCacheMem,
             "--no-pld",
         ]
         let configURL = URL(fileURLWithPath: config.modelDirectory).appendingPathComponent("config.json")
         if let data = try? Data(contentsOf: configURL),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let modelType = (json["model_type"] as? String)?.lowercased() {
-            if modelType.hasPrefix("qwen3_5") {
+            if modelType.hasPrefix("gemma4") {
+                args += ["--kv-quant", "8"]
+            } else if modelType.hasPrefix("qwen3_5") {
                 args += ["--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
             } else if modelType.hasPrefix("lfm2") {
                 args += ["--prefill-chunk", "256", "--ssm-checkpoint-stride", "256"]
@@ -132,6 +157,7 @@ final class MacLocalInference {
                              maxTokens: profile.maxTokens, thinkingLevel: profile.thinkingLevel,
                              promptCacheGiB: profile.promptCacheGiB, temperature: nil, topP: nil, topK: nil)
         configuration.server = server
+        configuration.directToolUse = profile.directToolUse
         return configuration
     }
     struct MemoryUnavailable: LocalizedError, CustomStringConvertible {
@@ -381,11 +407,13 @@ final class MacLocalInference {
         throw AssistantFailure(message: "The local model did not become ready within four minutes.")
     }
 
-    func generate(_ raw: String) async throws -> String {
+    func generate(_ raw: String, onTextDelta: (@MainActor (String) -> Void)? = nil) async throws -> String {
         guard let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
             throw AssistantFailure(message: "Invalid local inference request.")
         }
-        if input["backend"] == nil { return try await AppleFoundationModel.generate(raw) }
+        if input["backend"] == nil {
+            return try await AppleFoundationModel.generate(raw)
+        }
         guard input["backend"] as? String == "mac-local" else {
             throw AssistantFailure(message: "Unsupported inference backend. No fallback was used.")
         }
@@ -402,25 +430,50 @@ final class MacLocalInference {
         let topP = config.topP ?? 0.95
         let topK = config.topK ?? 20
         let backend: LocalInferenceTransport.Backend = config.usesMlxServe ? .mlxServe : .worker
+        let hasTools = !((input["tools"] as? [[String: Any]] ?? []).isEmpty)
+        let requiresToolCall = (input["toolChoice"] as? String) == "required"
+        let shouldStream = onTextDelta != nil
+            && config.usesMlxServe
+            && !requiresToolCall
+            && input["responseSchema"] == nil
         let primaryPayload = try LocalInferenceTransport.payload(input, serverModel: config.serverModel,
-            maxTokens: config.maxTokens, temperature: temperature, topP: topP, topK: topK, backend: backend)
+            maxTokens: config.maxTokens, temperature: temperature, topP: topP, topK: topK,
+            backend: backend, stream: shouldStream)
         let started = ContinuousClock.now
         do {
-            var (json, requestBytes) = try await sendCompletion(payload: primaryPayload, config: config, child: child)
+            var json: [String: Any]
+            var requestBytes: Int
+            var ttftMs: Int?
+            if shouldStream, let onTextDelta {
+                let streamed = try await sendStreamingCompletion(
+                    payload: primaryPayload, config: config, child: child, started: started, onTextDelta: onTextDelta)
+                json = streamed.json
+                requestBytes = streamed.requestBytes
+                ttftMs = streamed.ttftMs
+            } else {
+                let single = try await sendCompletion(payload: primaryPayload, config: config, child: child)
+                json = single.json
+                requestBytes = single.requestBytes
+            }
             let output: String
             do {
-                output = try LocalInferenceTransport.content(json)
+                output = try LocalInferenceTransport.content(json, hasTools: hasTools, requiresToolCall: requiresToolCall)
             } catch let emptyError as LocalInferenceTransport.EmptyResponseError {
-                guard let recoveryPayload = try LocalInferenceTransport.toolRecoveryPayload(input,
-                    serverModel: config.serverModel, maxTokens: config.maxTokens,
-                    temperature: temperature, topP: topP, topK: topK, backend: backend) else {
-                    throw emptyError
+                (output, json, requestBytes) = try await runToolRecovery(
+                    input: input, config: config, child: child, topP: topP, topK: topK,
+                    backend: backend, preferredToolName: nil, requestBytes: requestBytes,
+                    onTextDelta: onTextDelta, fallbackError: emptyError)
+            } catch let recoveryError as LocalInferenceTransport.ToolRecoveryError {
+                let preferred: String? = switch recoveryError {
+                case .leakedToolMarkup(let name), .malformedToolArguments(let name): name
+                case .missingRequiredToolCall: nil
                 }
-                let recovery = try await sendCompletion(payload: recoveryPayload, config: config, child: child)
-                json = recovery.json
-                requestBytes += recovery.requestBytes
-                output = try LocalInferenceTransport.recoveredContent(json, request: input)
+                (output, json, requestBytes) = try await runToolRecovery(
+                    input: input, config: config, child: child, topP: topP, topK: topK,
+                    backend: backend, preferredToolName: preferred, requestBytes: requestBytes,
+                    onTextDelta: onTextDelta, fallbackError: recoveryError)
             }
+            recordMetrics(from: json, config: config, started: started, measuredTtftMs: ttftMs)
             #if DEBUG
             if AppSupport.isPiVerification {
                 let trace = AppSupport.directory.appendingPathComponent("model-turns.jsonl")
@@ -438,11 +491,145 @@ final class MacLocalInference {
             #endif
             return output
         } catch {
+            onTextDelta?("")
             try Task.checkCancellation()
             try requireCurrent(child)
             if let failure = error as? URLError, failure.code != .cancelled { ready = false }
             throw error
         }
+    }
+
+    private func sendStreamingCompletion(
+        payload: [String: Any],
+        config: Configuration,
+        child: Process,
+        started: ContinuousClock.Instant,
+        onTextDelta: @MainActor (String) -> Void
+    ) async throws -> (json: [String: Any], requestBytes: Int, ttftMs: Int?) {
+        try checkMemory(config)
+        var request = workerRequest(config, "/v1/chat/completions")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let body = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
+        request.httpBody = body
+        let (bytes, response) = try await session.bytes(for: request)
+        try Task.checkCancellation()
+        try requireCurrent(child)
+        try checkMemory(config)
+        guard fromOwnWorker(response), let http = response as? HTTPURLResponse else {
+            ready = false
+            throw AssistantFailure(message: "Something other than Banana's own worker answered on its inference port.")
+        }
+        guard http.statusCode == 200 else {
+            var rawError = Data()
+            for try await byte in bytes {
+                rawError.append(byte)
+                if rawError.count >= 16_384 { break }
+            }
+            let errorJSON = (try? JSONSerialization.jsonObject(with: rawError) as? [String: Any])?["error"] as? [String: Any]
+            throw AssistantFailure(message: "Local inference (\(http.statusCode)): \(errorJSON?["message"] as? String ?? "Request failed")")
+        }
+        var accumulator = LocalInferenceTransport.StreamAccumulator()
+        var firstTokenAt: ContinuousClock.Instant?
+        var lastPreviewAt: ContinuousClock.Instant?
+        var didEmitPreview = false
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            try requireCurrent(child)
+            let delta = try accumulator.ingest(sseLine: line)
+            if firstTokenAt == nil && accumulator.hasContentOrTools {
+                firstTokenAt = .now
+            }
+            if accumulator.hasToolCalls || LocalInferenceTransport.containsRawToolCallMarkup(accumulator.text) {
+                if didEmitPreview {
+                    didEmitPreview = false
+                    onTextDelta("")
+                }
+                continue
+            }
+            if let delta, !delta.isEmpty {
+                let now = ContinuousClock.now
+                if lastPreviewAt == nil || lastPreviewAt!.duration(to: now) >= .milliseconds(33) {
+                    lastPreviewAt = now
+                    didEmitPreview = true
+                    onTextDelta(accumulator.text)
+                }
+            }
+        }
+        try Task.checkCancellation()
+        try requireCurrent(child)
+        try checkMemory(config)
+        let suppressPreview = accumulator.hasToolCalls || LocalInferenceTransport.containsRawToolCallMarkup(accumulator.text)
+        if !suppressPreview && !accumulator.text.isEmpty {
+            onTextDelta(accumulator.text)
+        } else if didEmitPreview && suppressPreview {
+            onTextDelta("")
+        }
+        let elapsedComponents = firstTokenAt.map { started.duration(to: $0).components }
+        let ttftMs = elapsedComponents.map { Int($0.seconds * 1000) + Int($0.attoseconds / 1_000_000_000_000_000) }
+        return (accumulator.buildResponse(), body.count, ttftMs)
+    }
+
+    private func runToolRecovery(
+        input: [String: Any],
+        config: Configuration,
+        child: Process,
+        topP: Double,
+        topK: Int,
+        backend: LocalInferenceTransport.Backend,
+        preferredToolName: String?,
+        requestBytes: Int,
+        onTextDelta: (@MainActor (String) -> Void)?,
+        fallbackError: Error
+    ) async throws -> (output: String, json: [String: Any], requestBytes: Int) {
+        onTextDelta?("")
+        guard let recoveryPayload = try LocalInferenceTransport.toolRecoveryPayload(
+            input,
+            serverModel: config.serverModel,
+            maxTokens: config.maxTokens,
+            temperature: 0,
+            topP: topP,
+            topK: topK,
+            backend: backend,
+            preferredToolName: preferredToolName
+        ) else {
+            throw fallbackError
+        }
+        let recovery = try await sendCompletion(payload: recoveryPayload, config: config, child: child)
+        let output = try LocalInferenceTransport.recoveredContent(recovery.json, request: input)
+        return (output, recovery.json, requestBytes + recovery.requestBytes)
+    }
+
+    private func recordMetrics(from json: [String: Any], config: Configuration, started: ContinuousClock.Instant, measuredTtftMs: Int?) {
+        let elapsed = started.duration(to: .now).components
+        let totalMs = max(1, Int(elapsed.seconds * 1000) + Int(elapsed.attoseconds / 1_000_000_000_000_000))
+        let timings = json["timings"] as? [String: Any]
+        let usage = json["usage"] as? [String: Any]
+        let completionTokens = (usage?["completion_tokens"] as? NSNumber)?.intValue
+        let cachedTokens = ((usage?["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? NSNumber)?.intValue
+            ?? (timings?["cached_n"] as? NSNumber)?.intValue
+        let serverPromptMs = (timings?["prompt_ms"] as? NSNumber)?.doubleValue
+        let ttftMs = measuredTtftMs ?? serverPromptMs.map { Int($0.rounded()) } ?? totalMs
+        let predictedTPS = (timings?["predicted_per_second"] as? NSNumber)?.doubleValue
+        let decodeTPS: Double?
+        if let predictedTPS, predictedTPS.isFinite, predictedTPS > 0 {
+            decodeTPS = predictedTPS
+        } else if let completionTokens, completionTokens > 1 {
+            let decodeMs = max(1, totalMs - ttftMs)
+            decodeTPS = decodeMs >= 15 ? Double(completionTokens) / (Double(decodeMs) / 1000.0) : nil
+        } else {
+            decodeTPS = nil
+        }
+        lastMetrics = InferenceMetrics(
+            ttftMs: max(0, ttftMs),
+            decodeTokensPerSecond: decodeTPS,
+            totalMs: totalMs,
+            completionTokens: completionTokens,
+            cachedPromptTokens: cachedTokens,
+            modelName: config.name,
+            engineLabel: config.usesMlxServe ? "mlx-serve" : "Python MLX"
+        )
     }
 
     private func sendCompletion(payload: [String: Any], config: Configuration, child: Process) async throws -> (json: [String: Any], requestBytes: Int) {

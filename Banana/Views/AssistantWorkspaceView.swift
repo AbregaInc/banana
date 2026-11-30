@@ -117,6 +117,7 @@ struct AssistantWorkspaceView: View {
     #endif
     @State private var noteText = ""
     @State private var eventSubmitted = false
+    @State private var taskSaved = false
     @State private var expandedResult: String?
     @State private var editingSaved: MealEntry?
     @Environment(\.workspaceChrome) private var chrome
@@ -188,6 +189,15 @@ struct AssistantWorkspaceView: View {
                     .disabled(assistant.busy || noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("assistant.note.save")
                 }
+            case .task:
+                if taskSaved {
+                    Button("Show in Plan") { open("plan") }
+                } else {
+                    NewTaskSheet(assistantDraft: action, embedded: true) { taskSaved = true }
+                        .environmentObject(OccurrenceStore.shared)
+                        .environmentObject(SmartScheduleStore.shared)
+                        .disabled(assistant.busy)
+                }
             case .search:
                 if canShowSearchResults { searchResults }
                 else { Text("Email access changed. Run the search again.").foregroundStyle(.secondary) }
@@ -224,6 +234,7 @@ struct AssistantWorkspaceView: View {
         switch action.kind {
         case .meal: savedMeal.map { $0.name.isEmpty ? "Meal" : $0.name } ?? (action.title.isEmpty ? "Meal" : action.title)
         case .event: action.title
+        case .task: action.title
         case .note: savedNote == nil ? "New note" : "Note saved"
         case .search: action.title
         case .navigation: action.title
@@ -234,6 +245,7 @@ struct AssistantWorkspaceView: View {
         switch action.kind {
         case .meal: return savedMeal == nil ? .draft : .saved
         case .note: return savedNote == nil ? .draft : .saved
+        case .task: return taskSaved ? .saved : .draft
         case .event: return eventStatus
         case .search, .navigation: return .results
         }
