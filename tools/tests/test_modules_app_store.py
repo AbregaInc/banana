@@ -1,0 +1,166 @@
+"""The App Store app carries no optional module (Workouts, Food, Notes, Podcasts, Email) and says
+nothing about one: the flag is empty, turning a module on is refused unless Modules.json allows it,
+the derived Info.plist drops what a left-out module owns and rewrites the purpose strings that
+described it, and the release check refuses an archive that still carries any of it."""
+import contextlib
+import importlib.util
+import io
+import plistlib
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("modules", ROOT / "tools/modules/modules.py")
+modules = importlib.util.module_from_spec(spec); spec.loader.exec_module(modules)
+
+CAMERA_IOS = ("Banana uses the camera only when you choose to photograph a meal or a supplement label, "
+              "scan a food or supplement barcode, or pair with your Mac by QR code.")
+CAMERA_MAC = "Banana uses the camera only when you choose to photograph a meal or a supplement label, or scan a barcode."
+NETWORK_IOS = "Banana uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
+NETWORK_MAC = "Banana uses your local network to share this Mac’s AI model and downloaded podcasts with your devices."
+
+
+def derived(info, have=frozenset()):
+    return modules.derive_info(dict(info), set(have))
+
+
+class TheFlagTests(unittest.TestCase):
+    def test_the_app_store_flag_names_no_optional_module(self):
+        self.assertEqual(modules.xcconfig("BANANA_APP_STORE_MODULES"), "",
+                         "the App Store app carries no optional module: see Config/Modules.json appStore")
+        self.assertEqual(modules.carried(modules.xcconfig("BANANA_APP_STORE_MODULES")), set())
+
+    def test_email_is_off_in_the_app_store_configuration(self):
+        self.assertRegex((ROOT / "Config/Base.xcconfig").read_text(), r"(?m)^BANANA_LOCAL_EMAIL\[config=AppStore\]\s*=\s*NO\s*$")
+
+    def test_the_assistant_stays_on_in_the_app_store_configuration(self):
+        self.assertRegex((ROOT / "Config/Base.xcconfig").read_text(), r"(?m)^BANANA_LOCAL_AI\[config=AppStore\]\s*=\s*YES\s*$")
+
+    def test_no_module_is_allowed_for_the_app_store(self):
+        self.assertEqual(modules.MAP["appStore"]["allowedModules"], [])
+
+    def test_a_module_that_is_not_allowed_is_refused(self):
+        self.assertEqual(modules.refused_for_app_store(set()), [])
+        self.assertEqual(modules.refused_for_app_store({"food", "podcasts"}), ["food", "podcasts"])
+
+    def test_generating_with_a_module_turned_on_stops(self):
+        # Nothing may reach the disk, even if the refusal were broken: that would rewrite the generated files.
+        writes = []
+        with unittest.mock.patch.object(modules, "xcconfig", return_value="BANANA_MODULE_NOTES"), \
+             unittest.mock.patch.object(Path, "write_bytes", lambda self, data: writes.append(self)), \
+             unittest.mock.patch.object(Path, "write_text", lambda self, data: writes.append(self)), \
+             unittest.mock.patch.object(modules, "point_entitlements", lambda: writes.append("pbxproj")):
+            with self.assertRaises(SystemExit) as stop:
+                modules.generate()
+        self.assertIn("notes", str(stop.exception))
+        self.assertIn("may not carry", str(stop.exception))
+        self.assertEqual(writes, [], "a refused generate must write nothing")
+
+    def test_a_module_allowed_in_modules_json_may_be_generated(self):
+        with unittest.mock.patch.dict(modules.MAP["appStore"], {"allowedModules": ["notes"]}):
+            self.assertEqual(modules.refused_for_app_store({"notes"}), [])
+
+
+class DerivedInfoTests(unittest.TestCase):
+    def test_the_podcast_audio_service_goes_with_podcasts(self):
+        info = {"NSBonjourServices": ["_banana-audio._tcp", "_banana-link._tcp"]}
+        self.assertEqual(derived(info)["NSBonjourServices"], ["_banana-link._tcp"])
+        self.assertEqual(derived(info, {"podcasts"})["NSBonjourServices"], ["_banana-audio._tcp", "_banana-link._tcp"])
+
+    def test_a_build_left_with_no_service_has_no_key(self):
+        self.assertNotIn("NSBonjourServices", derived({"NSBonjourServices": ["_banana-audio._tcp"]}))
+
+    def test_the_camera_string_says_only_what_is_left(self):
+        self.assertEqual(derived({"NSCameraUsageDescription": CAMERA_IOS})["NSCameraUsageDescription"],
+                         "Banana uses the camera to scan a Desktop Link code and pair with your Mac.")
+        self.assertNotIn("NSCameraUsageDescription", derived({"NSCameraUsageDescription": CAMERA_MAC}))
+
+    def test_the_camera_string_is_kept_when_food_is_carried(self):
+        self.assertEqual(derived({"NSCameraUsageDescription": CAMERA_IOS}, {"food"})["NSCameraUsageDescription"], CAMERA_IOS)
+        self.assertEqual(derived({"NSCameraUsageDescription": CAMERA_MAC}, {"food"})["NSCameraUsageDescription"], CAMERA_MAC)
+
+    def test_the_local_network_string_loses_only_the_podcast_clause(self):
+        self.assertEqual(derived({"NSLocalNetworkUsageDescription": NETWORK_IOS})["NSLocalNetworkUsageDescription"],
+                         "Banana uses your local network to connect to a Mac for AI.")
+        self.assertEqual(derived({"NSLocalNetworkUsageDescription": NETWORK_MAC})["NSLocalNetworkUsageDescription"],
+                         "Banana uses your local network to share this Mac’s AI model with your devices.")
+        self.assertEqual(derived({"NSLocalNetworkUsageDescription": NETWORK_IOS}, {"podcasts"})["NSLocalNetworkUsageDescription"], NETWORK_IOS)
+
+    def test_a_string_that_never_described_a_module_is_left_alone(self):
+        info = {"NSCameraUsageDescription": "Banana uses the camera to pair.", "NSLocalNetworkUsageDescription": "To connect."}
+        self.assertEqual(derived(info), info)
+
+    def test_the_full_app_keeps_everything(self):
+        info = {"NSBonjourServices": ["_banana-audio._tcp"], "NSCameraUsageDescription": CAMERA_IOS,
+                "NSLocalNetworkUsageDescription": NETWORK_IOS}
+        self.assertEqual(derived(info, set(modules.MODULES)), info)
+
+
+class GeneratedFilesTests(unittest.TestCase):
+    def test_the_app_store_plists_describe_no_left_out_module(self):
+        for name in ("Banana-AppStore-Info.plist", "BananaMac-AppStore-Info.plist"):
+            info = plistlib.loads((ROOT / "Config/Generated" / name).read_bytes())
+            self.assertNotIn("_banana-audio._tcp", info.get("NSBonjourServices", []), name)
+            text = " ".join(str(v) for k, v in info.items() if k.endswith("UsageDescription")).lower()
+            for phrase in ("podcast", "meal", "barcode", "supplement", "workout", "health"):
+                self.assertNotIn(phrase, text, f"{name} still says {phrase!r}")
+
+    def test_the_mac_app_store_plist_has_no_camera_string(self):
+        info = plistlib.loads((ROOT / "Config/Generated/BananaMac-AppStore-Info.plist").read_bytes())
+        self.assertNotIn("NSCameraUsageDescription", info)
+
+    def test_the_generated_plists_are_current(self):
+        have = modules.carried(modules.xcconfig("BANANA_APP_STORE_MODULES"))
+        for source, target in modules.APP_STORE_FILES:
+            data = plistlib.loads((ROOT / source).read_bytes())
+            expected = modules.derive_entitlements(data, have) if source.endswith(".entitlements") else modules.derive_info(data, have)
+            self.assertEqual((ROOT / target).read_bytes(), plistlib.dumps(expected, sort_keys=True),
+                             f"{target} is stale: run tools/modules/modules.py generate")
+
+
+class ReleaseCheckTests(unittest.TestCase):
+    def check_app(self, info):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "Banana.app"; app.mkdir()
+            (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Banana", **info}))
+            (app / "Banana").write_bytes(b"not a binary")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                return modules.check(app), output.getvalue()
+
+    def test_an_app_store_archive_that_carries_a_module_is_refused(self):
+        status, output = self.check_app({"BananaModules": "BANANA_MODULE_PODCASTS", "BananaReleaseChannel": "appstore"})
+        self.assertEqual(status, 1)
+        self.assertIn("podcasts", output)
+        self.assertIn("allowedModules", output)
+
+    def test_a_stable_archive_may_carry_modules(self):
+        status, output = self.check_app({"BananaModules": "BANANA_MODULE_PODCASTS", "BananaReleaseChannel": "testflight"})
+        self.assertNotIn("allowedModules", output)
+
+    def test_an_archive_with_a_left_out_modules_bonjour_service_is_refused(self):
+        status, output = self.check_app({"BananaModules": "", "NSBonjourServices": ["_banana-audio._tcp"]})
+        self.assertEqual(status, 1)
+        self.assertIn("Bonjour service _banana-audio._tcp", output)
+
+    def test_an_archive_whose_purpose_string_still_describes_a_left_out_module_is_refused(self):
+        status, output = self.check_app({"BananaModules": "", "NSCameraUsageDescription": CAMERA_IOS})
+        self.assertEqual(status, 1)
+        self.assertIn("NSCameraUsageDescription still describes food", output)
+        status, output = self.check_app({"BananaModules": "", "NSLocalNetworkUsageDescription": NETWORK_IOS})
+        self.assertEqual(status, 1)
+        self.assertIn("NSLocalNetworkUsageDescription still describes podcasts", output)
+
+    def test_a_clean_calendar_and_assistant_archive_passes(self):
+        status, output = self.check_app({
+            "BananaModules": "", "BananaReleaseChannel": "appstore",
+            "NSBonjourServices": ["_banana-link._tcp"],
+            "NSCameraUsageDescription": "Banana uses the camera to scan a Desktop Link code and pair with your Mac.",
+            "NSLocalNetworkUsageDescription": "Banana uses your local network to connect to a Mac for AI."})
+        self.assertEqual(status, 0, output)
+
+
+if __name__ == "__main__":
+    unittest.main()
