@@ -37,6 +37,8 @@ version=${BANANA_TESTFLIGHT_VERSION:-$(sed -n 's/^ *MARKETING_VERSION: *"\([0-9.
 [[ "$mode" == check || -z "$(git status --porcelain --untracked-files=normal)" ]] || {
   echo 'Commit the reviewed source before preparing a traceable build.' >&2; exit 1;
 }
+# The App Store app carries no optional module: nothing it compiles may name a module's type (seconds, not an archive).
+if [[ "$flavour" == appstore ]]; then python3 tools/modules/fences.py || exit 1; fi
 . tools/config.sh require
 : "${ASC_KEY_ID:?Set ASC_KEY_ID}" "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID}"
 key_path="${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8}"

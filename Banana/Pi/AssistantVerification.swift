@@ -32,14 +32,20 @@ enum AssistantVerification {
             return
         }
         #endif
+        // These scenarios save meals and notes, so a build runs them only when it carries those modules.
+        #if BANANA_MODULE_FOOD && BANANA_MODULE_NOTES
         if ProcessInfo.processInfo.arguments.contains("--assistant-workspace-verify") {
             await AssistantWorkspaceVerification.run(assistant)
             return
         }
+        #endif
+        #if BANANA_MODULE_FOOD
         if ProcessInfo.processInfo.arguments.contains("--assistant-nutrition-verify") {
             await AssistantNutritionVerification.run(assistant)
             return
         }
+        #endif
+        #if BANANA_MODULE_NOTES
         print("PI_APP_VERIFICATION starting")
         fflush(stdout)
         var report: [String: Any] = ["passed": false, "bundle": Bundle.main.bundleIdentifier ?? "", "model": "apple-foundation/on-device", "run": runIdentifier]
@@ -198,6 +204,7 @@ enum AssistantVerification {
         print("PI_APP_INTEGRATION \(report["passed"] ?? false)")
         fflush(stdout)
         finishHeadless(passed: report["passed"] as? Bool == true)
+        #endif
     }
 
     static func finishHeadless(passed: Bool) {

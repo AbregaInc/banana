@@ -55,6 +55,11 @@ entitlements and privacy manifest from the full ones, leaving out what each left
 permissions, background modes, Bonjour services, framework links, resources) and rewriting purpose strings
 that described it.
 
+Code that is compiled with no module on must not name a module's own types (the first 1.0.2 archive failed
+65 times because the Assistant named Food, Notes and Workouts types outside their fences). `tools/modules/fences.py`
+checks that from the source in a second; `testflight.sh ... appstore` runs it before it archives, and the module
+check in `check-release.sh` finds the same leftovers in the finished binary.
+
 **Turning an optional module on for the App Store is two deliberate edits**, so it cannot happen by
 accident: its name in `BANANA_APP_STORE_MODULES` *and* in `Config/Modules.json` `appStore.allowedModules`.
 Without both, `modules.py generate` stops, a test fails, and `tools/check-release.sh` refuses the archive.
