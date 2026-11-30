@@ -41,7 +41,8 @@
     "mac_window": "1320x840",
     "settle_seconds": 4,
     "mac_appearance": "light",
-    "mac_modules": "plan"
+    "mac_modules": "plan",
+    "headline_only": true
   },
   "flavour": {
     "comment": "The App Store app's screenshot set (BANANA_APP_STORE_MODULES). The calendar leads the phone, iPad, and Mac sets.",
@@ -63,9 +64,7 @@
         "-planMode",
         "day"
       ],
-      "headline": "All your calendars,\none clear day.",
-      "subhead": "Every Google account, plus reminders, routines and travel time.",
-      "eyebrow": "ONE PLAN",
+      "headline": "See every\ncalendar in\none place.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -90,9 +89,7 @@
         "--busy-question-preview",
         "--busy-setup-preview"
       ],
-      "headline": "No more\ndouble-booking.",
-      "subhead": "Busy on one calendar shows as busy on the rest.",
-      "eyebrow": "NO CONFLICTS",
+      "headline": "Avoid double\nbooking across\nall calendars.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -120,9 +117,7 @@
         "Lunch with Sam Friday at 1",
         "--new-calendar-event-fill"
       ],
-      "headline": "Just say\nwhen.",
-      "subhead": "Type it the way you'd say it. Banana sets the day, the time and who's coming.",
-      "eyebrow": "QUICK ADD",
+      "headline": "Add events by\ntyping a\nsentence.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -147,9 +142,7 @@
         "day",
         "--assistant-canned"
       ],
-      "headline": "Ask your\ncalendar.",
-      "subhead": "Private AI that answers from your own schedule.",
-      "eyebrow": "ASSISTANT",
+      "headline": "Talk to your\ncalendar with\nprivate AI.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -175,9 +168,7 @@
         "--search-text",
         "review"
       ],
-      "headline": "Find anything\nin every calendar.",
-      "subhead": "Search, or ask Banana, from one field.",
-      "eyebrow": "SEARCH",
+      "headline": "Search every\ncalendar from\none field.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -201,9 +192,7 @@
         "-planMode",
         "week"
       ],
-      "headline": "Your week,\nat a glance.",
-      "subhead": "Every account on one timeline. Switch between day and week.",
-      "eyebrow": "THE WEEK",
+      "headline": "See your whole\nweek at a\nglance.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -221,9 +210,7 @@
       "route": [
         "--routines"
       ],
-      "headline": "A day that\nmakes room for you.",
-      "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
-      "eyebrow": "ROUTINES",
+      "headline": "Plan routines\naround your\nmeetings.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -242,9 +229,7 @@
         "--settings",
         "--settings-desktop-link"
       ],
-      "headline": "Your Mac runs\nthe model.",
-      "subhead": "Your iPhone and iPad use it for the Assistant.",
-      "eyebrow": "DESKTOP LINK",
+      "headline": "Use your Mac's\nAI on your\niPhone.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -269,9 +254,7 @@
         "--open-weather",
         "--scroll-bottom"
       ],
-      "headline": "Plan around\nthe weather.",
-      "subhead": "Hour by hour and the week ahead, from Apple Weather.",
-      "eyebrow": "WEATHER",
+      "headline": "See the weather\nfor your plans.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -292,9 +275,7 @@
         "--booking-preview",
         "--booking-linked"
       ],
-      "headline": "Let people\nbook you.",
-      "subhead": "Share one link. People pick a time you're free.",
-      "eyebrow": "BOOKING",
+      "headline": "Let people\nbook time\nwith you.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -319,9 +300,7 @@
         "-planMode",
         "week"
       ],
-      "headline": "All your calendars,\none clear day.",
-      "subhead": "Every Google account, plus reminders, routines and travel time.",
-      "eyebrow": "ONE PLAN",
+      "headline": "See every\ncalendar in\none place.",
       "crop": [
         0.0,
         0.021,
@@ -344,9 +323,7 @@
         "--busy-question-preview",
         "--busy-setup-preview"
       ],
-      "headline": "No more\ndouble-booking.",
-      "subhead": "Busy on one calendar shows as busy on the rest.",
-      "eyebrow": "NO CONFLICTS",
+      "headline": "Avoid double\nbooking across\nall calendars.",
       "crop": [
         0.0,
         0.021,
@@ -373,9 +350,7 @@
         "Lunch with Sam Friday at 1",
         "--new-calendar-event-fill"
       ],
-      "headline": "Just say\nwhen.",
-      "subhead": "Type it the way you'd say it. Banana sets the day, the time and who's coming.",
-      "eyebrow": "QUICK ADD",
+      "headline": "Add events by\ntyping a\nsentence.",
       "crop": [
         0.0,
         0.021,
@@ -398,9 +373,7 @@
         "week",
         "--assistant-canned"
       ],
-      "headline": "Ask your\ncalendar.",
-      "subhead": "Private AI that answers from your own schedule.",
-      "eyebrow": "ASSISTANT",
+      "headline": "Talk to your\ncalendar with\nprivate AI.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -426,9 +399,7 @@
         "--search-text",
         "review"
       ],
-      "headline": "Find anything\nin every calendar.",
-      "subhead": "Search, or ask Banana, from one field.",
-      "eyebrow": "SEARCH",
+      "headline": "Search every\ncalendar from\none field.",
       "mode": "feature",
       "crop": [
         0.0,
@@ -453,9 +424,7 @@
         "day",
         "--open-event"
       ],
-      "headline": "Every detail,\nbeside your day.",
-      "subhead": "Join the call, see where it is and answer, without leaving the plan.",
-      "eyebrow": "EVENTS",
+      "headline": "See every\ndetail beside\nyour day.",
       "crop": [
         0.0,
         0.021,
@@ -474,9 +443,7 @@
         "routines",
         "--routines"
       ],
-      "headline": "A day that\nmakes room for you.",
-      "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
-      "eyebrow": "ROUTINES",
+      "headline": "Plan routines\naround your\nmeetings.",
       "crop": [
         0.0,
         0.021,
@@ -499,9 +466,7 @@
         "--open-weather",
         "--scroll-bottom"
       ],
-      "headline": "Plan around\nthe weather.",
-      "subhead": "Hour by hour and the week ahead, from Apple Weather.",
-      "eyebrow": "WEATHER",
+      "headline": "See the\nweather for\nyour plans.",
       "crop": [
         0.0,
         0.021,
@@ -524,9 +489,7 @@
         "-macWeekSpan",
         "5"
       ],
-      "headline": "All your calendars,\none clear day.",
-      "subhead": "Every Google account, plus reminders, routines and travel time.",
-      "eyebrow": "BANANA FOR MAC",
+      "headline": "See every\ncalendar in\none place.",
       "background": "ivory",
       "foreground": "ink",
       "accent": "yellow"
@@ -541,9 +504,7 @@
         "5",
         "--assistant-canned"
       ],
-      "headline": "Ask your\ncalendar.",
-      "subhead": "Private AI that answers from your own schedule, on your Mac.",
-      "eyebrow": "ASSISTANT",
+      "headline": "Talk to your\ncalendar with\nprivate AI.",
       "background": "ivory",
       "foreground": "ink",
       "accent": "blue"
@@ -559,9 +520,7 @@
         "--search-text",
         "review"
       ],
-      "headline": "Find anything\nin every calendar.",
-      "subhead": "Search, or ask Banana, from one field.",
-      "eyebrow": "SEARCH",
+      "headline": "Search every\ncalendar from\none field.",
       "background": "ivory",
       "foreground": "ink",
       "accent": "purple"
@@ -569,9 +528,7 @@
     {
       "id": "04-routines",
       "section": "routines",
-      "headline": "A day that\nmakes room for you.",
-      "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
-      "eyebrow": "ROUTINES",
+      "headline": "Plan routines\naround your\nmeetings.",
       "background": "ivory",
       "foreground": "ink",
       "accent": "coral"

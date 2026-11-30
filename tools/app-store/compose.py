@@ -152,6 +152,46 @@ def place_panel(
     return outer
 
 
+def headline_only(manifest: dict) -> bool:
+    """A flavour whose frames carry one phrase and nothing else: no brand line, eyebrow or subtext."""
+    return bool(manifest["capture"].get("headline_only"))
+
+
+def uniform_headline_size(manifest: dict, platform: str, max_width: int, cap: int, floor: int) -> int:
+    """One type size for every frame of a platform: the largest at which the widest line of any
+    headline fits, so the phrases read as a set and not at sizes of their own."""
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    size = cap
+    for scene in manifest[f"{platform}_scenes"]:
+        for line in scene["headline"].splitlines():
+            while size > floor and probe.textlength(line, font=font(FONT_DISPLAY, size)) > max_width:
+                size -= 1
+    return size
+
+
+def draw_headline_block(
+    canvas: Image.Image,
+    scene: dict,
+    foreground: tuple[int, int, int],
+    size: int,
+    left: int,
+    top: int,
+    lines_reserved: int | None = None,
+    centre: int | None = None,
+) -> int:
+    """The phrase, set at a common size. Returns the bottom of the block (of `lines_reserved` lines,
+    so every frame's picture starts at the same height), or centres it on `centre` when given."""
+    draw = ImageDraw.Draw(canvas)
+    face = font(FONT_DISPLAY, size)
+    lines = scene["headline"].splitlines()
+    line_height = round(size * 1.18)
+    if centre is not None:
+        top = centre - round(len(lines) * line_height / 2)
+    for index, line in enumerate(lines):
+        draw.text((left, top + index * line_height), line, font=face, fill=foreground)
+    return top + (lines_reserved or len(lines)) * line_height
+
+
 def draw_campaign_background(
     size: tuple[int, int],
     background: tuple[int, int, int],
@@ -159,12 +199,13 @@ def draw_campaign_background(
     foreground: tuple[int, int, int],
     scene_number: int,
     scale: float = 1.0,
+    rect_top: int | None = None,
 ) -> Image.Image:
     canvas = Image.new("RGBA", size, (*background, 255))
     draw = ImageDraw.Draw(canvas)
     margin = round(72 * scale)
     draw.rounded_rectangle(
-        (margin, round(690 * scale), size[0] - margin, size[1] + 100),
+        (margin, rect_top if rect_top is not None else round(690 * scale), size[0] - margin, size[1] + 100),
         radius=round(18 * scale), fill=(*accent, 255))
     return canvas
 
@@ -238,9 +279,9 @@ def compose_standard_iphone(
     # A tall crop (one that must keep a footer, such as Apple Weather's mark) can ask for a
     # narrower panel so it still ends inside the canvas.
     width = scene.get("panel_width", 900 if full_capture else 1100)
-    centred = full_capture or "panel_width" in scene
+    centred = full_capture or "panel_width" in scene or bool(scene.get("_headline_only"))
     x = (canvas.width - width) // 2 if centred else (62 if scene.get("align") == "left" else 158)
-    top = max(760, header_bottom + 22)
+    top = header_bottom + 22 if scene.get("_headline_only") else max(760, header_bottom + 22)
     place_panel(
         canvas,
         cropped,
@@ -366,15 +407,35 @@ def compose_iphone(raw: Path, destination: Path, scene: dict, manifest: dict) ->
         if item["id"] == scene["id"]
     )
 
-    canvas = draw_campaign_background(size, background, accent, foreground, scene_number)
-    header_bottom = add_campaign_header(
-        canvas,
-        scene,
-        foreground,
-        accent,
-        scene_number,
-    )
+    only = headline_only(manifest)
+    if only:
+        # One phrase at a common size, three lines reserved so the picture starts at the same height.
+        type_size = uniform_headline_size(manifest, "iphone", 1130, 128, 60)
+        header_bottom = round(140 + 3 * type_size * 1.18)
+        canvas = draw_campaign_background(size, background, accent, foreground, scene_number,
+                                          rect_top=header_bottom + 40)
+        draw_headline_block(canvas, scene, foreground, type_size, 92, 140, lines_reserved=3)
+        header_bottom += 88   # the picture sits 70 below the colour block's top, which is 40 below the phrase
+    else:
+        canvas = draw_campaign_background(size, background, accent, foreground, scene_number)
+        header_bottom = add_campaign_header(
+            canvas,
+            scene,
+            foreground,
+            accent,
+            scene_number,
+        )
     source = Image.open(raw).convert("RGB")
+    if only and scene["mode"] == "feature":
+        # Every picture is the same box: one width, one top, one bottom, centred. Each shows the
+        # screen from its own top edge down to what fits, so none is shorter than the rest.
+        top_frac = (scene.get("crop") or [0, 0, 1, 1])[1]
+        width = 1100
+        room = size[1] - header_bottom - 22 - 40
+        frac = room / (width * source.height / source.width)
+        scene = {k: v for k, v in scene.items() if k != "panel_width"}
+        scene["crop"] = [0.0, top_frac, 1.0, min(1.0, top_frac + frac)]
+        scene["_headline_only"] = True
 
     if scene["mode"] == "continuity":
         compose_continuity_iphone(
@@ -402,21 +463,29 @@ def compose_ipad(raw: Path, destination: Path, scene: dict, manifest: dict) -> N
     accent = rgb(colors[scene["accent"]])
     canvas = Image.new("RGBA", size, (*background, 255))
     draw = ImageDraw.Draw(canvas)
-    draw.text((110, 110), "Banana", font=font(FONT_DISPLAY, 56), fill=foreground)
-    draw.text((110, 198), scene["eyebrow"], font=font(FONT_LABEL, 26), fill=rgb("#766F90"))
-    draw.line((110, 265, size[0] - 110, 265), fill=rgb("#E6DCCB"), width=3)
+    only = headline_only(manifest)
+    if not only:
+        draw.text((110, 110), "Banana", font=font(FONT_DISPLAY, 56), fill=foreground)
+        draw.text((110, 198), scene["eyebrow"], font=font(FONT_LABEL, 26), fill=rgb("#766F90"))
+        draw.line((110, 265, size[0] - 110, 265), fill=rgb("#E6DCCB"), width=3)
     draw.rounded_rectangle((850, 420, size[0] - 80, size[1] - 130), radius=22, fill=accent)
-    lines = scene["headline"].splitlines()
-    point_size = 104
-    while max(draw.textlength(line, font=font(FONT_DISPLAY, point_size)) for line in lines) > 680:
-        point_size -= 1
-    for index, line in enumerate(lines):
-        draw.text((110, 530 + index * round(point_size * 1.22)), line,
-                  font=font(FONT_DISPLAY, point_size), fill=foreground)
-    body_face = font(FONT_BODY, 34)
-    for index, line in enumerate(wrapped_lines(draw, scene["subhead"], body_face, 640)):
-        draw.text((110, 875 + index * 51), line, font=body_face, fill=rgb("#766F90"))
-    source = crop_normalized(Image.open(raw).convert("RGB"), scene.get("crop"))
+    if only:
+        # The phrase alone, centred on the picture's height.
+        draw_headline_block(canvas, scene, foreground, uniform_headline_size(manifest, "ipad", 690, 120, 50),
+                            110, 0, centre=1120)
+    lines = [] if only else scene["headline"].splitlines()
+    if not only:
+        point_size = 104
+        while max(draw.textlength(line, font=font(FONT_DISPLAY, point_size)) for line in lines) > 680:
+            point_size -= 1
+        for index, line in enumerate(lines):
+            draw.text((110, 530 + index * round(point_size * 1.22)), line,
+                      font=font(FONT_DISPLAY, point_size), fill=foreground)
+        body_face = font(FONT_BODY, 34)
+        for index, line in enumerate(wrapped_lines(draw, scene["subhead"], body_face, 640)):
+            draw.text((110, 875 + index * 51), line, font=body_face, fill=rgb("#766F90"))
+    # One crop for every frame in the headline-only layout, so no picture is shorter than another.
+    source = crop_normalized(Image.open(raw).convert("RGB"), [0.0, 0.021, 1.0, 0.979] if only else scene.get("crop"))
     if source.width <= source.height:
         raise ValueError(f"{raw}: capture the real landscape layout before composing iPad artwork")
     place_panel(
@@ -448,20 +517,26 @@ def compose_mac(raw: Path, destination: Path, scene: dict, manifest: dict) -> No
 
     canvas = Image.new("RGBA", size, (*background, 255))
     draw = ImageDraw.Draw(canvas)
-    draw.text((120, 95), "Banana", font=font(FONT_DISPLAY, 56), fill=foreground)
-    draw.text((120, 183), scene["eyebrow"], font=font(FONT_LABEL, 26), fill=rgb("#766F90"))
-    draw.line((120, 250, size[0] - 120, 250), fill=rgb("#E6DCCB"), width=3)
+    only = headline_only(manifest)
+    if not only:
+        draw.text((120, 95), "Banana", font=font(FONT_DISPLAY, 56), fill=foreground)
+        draw.text((120, 183), scene["eyebrow"], font=font(FONT_LABEL, 26), fill=rgb("#766F90"))
+        draw.line((120, 250, size[0] - 120, 250), fill=rgb("#E6DCCB"), width=3)
     draw.rounded_rectangle((920, 310, 2780, 1700), radius=22, fill=accent)
-    lines = scene["headline"].splitlines()
-    point_size = 104
-    while max(draw.textlength(line, font=font(FONT_DISPLAY, point_size)) for line in lines) > 750:
-        point_size -= 1
-    for index, line in enumerate(lines):
-        draw.text((120, 410 + index * round(point_size * 1.22)), line,
-                  font=font(FONT_DISPLAY, point_size), fill=foreground)
-    body_face = font(FONT_BODY, 36)
-    for index, line in enumerate(wrapped_lines(draw, scene["subhead"], body_face, 700)):
-        draw.text((120, 740 + index * 53), line, font=body_face, fill=rgb("#766F90"))
+    if only:
+        draw_headline_block(canvas, scene, foreground, uniform_headline_size(manifest, "mac", 760, 120, 50),
+                            120, 0, centre=1005)
+    lines = [] if only else scene["headline"].splitlines()
+    if not only:
+        point_size = 104
+        while max(draw.textlength(line, font=font(FONT_DISPLAY, point_size)) for line in lines) > 750:
+            point_size -= 1
+        for index, line in enumerate(lines):
+            draw.text((120, 410 + index * round(point_size * 1.22)), line,
+                      font=font(FONT_DISPLAY, point_size), fill=foreground)
+        body_face = font(FONT_BODY, 36)
+        for index, line in enumerate(wrapped_lines(draw, scene["subhead"], body_face, 700)):
+            draw.text((120, 740 + index * 53), line, font=body_face, fill=rgb("#766F90"))
 
     source = Image.open(raw).convert("RGB")
     place_panel(
