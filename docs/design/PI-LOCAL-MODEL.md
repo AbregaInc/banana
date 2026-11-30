@@ -168,6 +168,7 @@ Key engineering conclusions from Round 5:
 Future optimization paths on local inference (`mlx-serve`) and `pi-durable`:
 1. **Suffix KV-cache reuse / RoPE position shifting** across compacted middle spans when multi-page emails or long multi-turn histories exceed 32K.
 2. **Scoped `tool_search` schema compilation** when Apple Foundation Models support open/dynamic subset expansion within a finite schema budget.
+3. **On-device streaming voice (STT/VAD):** evaluate [moonshine-ai/moonshine](../REFERENCES.md#voice) alongside Apple's `SpeechAnalyzer` and `FluidAudio`/Parakeet when planning live voice input for Assistant.
 
 ## Open
 
