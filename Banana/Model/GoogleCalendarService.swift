@@ -3209,3 +3209,27 @@ extension GoogleCalendarService {
         }, calendarTitle: calendars.first { $0.id == id }?.displayTitle, next: next)
     }
 }
+
+#if DEBUG
+extension GoogleCalendarService {
+    /// `--store-capture`: three dummy accounts with their calendars, so the left menu of a marketing
+    /// capture lists several accounts. Sample names on `plan.example` only; nothing is connected.
+    func injectStoreCaptureCalendars() {
+        let sample: [(account: String, calendars: [(String, String)])] = [
+            ("me@plan.test", [("Work", "#1A73E8"), ("Personal", "#33B679")]),
+            ("me@work.test", [("Team", "#8E24AA")]),
+            ("me@home.test", [("Family", "#F4511E")]),
+        ]
+        var next: [GoogleCalendar] = []
+        for entry in sample {
+            for (name, color) in entry.calendars {
+                let json = #"{"id":"\#(entry.account)/\#(name)","summary":"\#(name)","backgroundColor":"\#(color)","accessRole":"owner","primary":\#(name == "Work" || entry.calendars.count == 1)}"#
+                guard var calendar = try? JSONDecoder().decode(GoogleCalendar.self, from: Data(json.utf8)) else { continue }
+                calendar.accountEmail = entry.account
+                next.append(calendar)
+            }
+        }
+        calendars = next
+    }
+}
+#endif

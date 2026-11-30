@@ -458,6 +458,7 @@ final class SmartScheduleStore: ObservableObject {
         let now = Date(), cal = Calendar.current
         let c = Self.storeCalendars
         calendarColorHex = [c.work: "#1A73E8", c.home: "#33B679", c.side: "#8E24AA"]
+        GoogleCalendarService.shared.injectStoreCaptureCalendars()   // several accounts in the left menu
         let review = cal.date(bySettingHour: 11, minute: 0, second: 0, of: now) ?? now
         let walkthrough = cal.date(bySettingHour: 15, minute: 30, second: 0, of: now) ?? now
         todayMeetings = [
