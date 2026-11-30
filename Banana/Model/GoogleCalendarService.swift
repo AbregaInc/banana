@@ -37,6 +37,9 @@ struct GoogleCalendarEvent: Identifiable {
     var availability: CalendarEventAvailability
     var reminders: GoogleCalendarReminderSelection
     var recurrenceRules: [String]
+    /// A Busy copy Banana wrote: the keys of the events it copies (`GoogleBusyBlocks.sourceKey`).
+    /// Empty for every other event.
+    var copyOf: Set<String> = []
 
     /// Title, time, place, notes, repeat and calendar.
     var canEdit: Bool { access == .full }
@@ -711,6 +714,8 @@ final class GoogleCalendarService: ObservableObject {
 
         var fetched: [GoogleFetchedEvent] = []
         var problems: [String] = []
+        // Per calendar, for the person: grouped by message when the read is done.
+        var failures: [(calendar: String, message: String)] = []
         var covered: Set<String> = []
         var freshlyCovered: Set<String> = []
         var complete = !hasDegradedSources
@@ -720,6 +725,7 @@ final class GoogleCalendarService: ObservableObject {
         if !accountsWithUnreadableCalendars.isEmpty {
             problems.append("calendar list unreadable: \(PlaybackDiagnostics.personal(accountsWithUnreadableCalendars.sorted().joined(separator: ", ")))")
         }
+        let accountProblems = problems.count
 
         let core = Self.coreWindow(now: Date())
         let sequence: UInt64
@@ -732,6 +738,7 @@ final class GoogleCalendarService: ObservableObject {
                 if let failure = coreFailures[calendar.id] {
                     complete = false
                     problems.append("\(PlaybackDiagnostics.personal(calendar.displayTitle)): \(failure)")
+                    failures.append((calendar.displayTitle, failure))
                     let fallback = lastKnownGood(calendar.id, from: core.start, to: core.end)
                     if let fallback { fetched += fallback; covered.insert(Self.calendarInfoID(calendar.id)) }
                 } else if let cached = eventCache[calendar.id] {
@@ -741,6 +748,7 @@ final class GoogleCalendarService: ObservableObject {
                 } else {
                     complete = false
                     problems.append("\(PlaybackDiagnostics.personal(calendar.displayTitle)): missing from the shared read")
+                    failures.append((calendar.displayTitle, "Not read yet."))
                 }
             }
         } else {
@@ -757,6 +765,7 @@ final class GoogleCalendarService: ObservableObject {
                 case .failure(let error):
                     complete = false
                     problems.append("\(PlaybackDiagnostics.personal(calendar.displayTitle)): \(Self.friendlyMessage(for: error))")
+                    failures.append((calendar.displayTitle, Self.friendlyMessage(for: error)))
                     // Whatever the last good copy knows about this stretch of time.
                     if let fallback = lastKnownGood(calendar.id, from: start, to: end) {
                         fetched += fallback
@@ -769,7 +778,9 @@ final class GoogleCalendarService: ObservableObject {
         }
 
         if problems.isEmpty { lastError = nil } else {
-            lastError = problems.joined(separator: "; ")
+            // On screen: each problem once. The journal below keeps one line per calendar.
+            let shown = Array(problems.prefix(accountProblems)) + CalendarReadProblems.summary(failures, calendars: included.count)
+            lastError = shown.joined(separator: "; ")
             Self.log.error("[google] incomplete read — \(problems.joined(separator: "; "), privacy: .public)")
         }
         // Into the playback journal too, once per distinct set of problems: "events vanished,
@@ -1306,7 +1317,7 @@ final class GoogleCalendarService: ObservableObject {
         }
         guard accounts.first(where: { $0.id == calendar.accountEmail.lowercased() })?.cloudOnly != true,
               !(try await BananaAccount.requiresCloudCalendar(email: calendar.accountEmail)) else {
-            throw CloudCalendarSnapshot.Failure.unavailable
+            throw BananaAccount.shared.isSignedIn ? CloudCalendarSnapshot.Failure.unavailable : .signedOut
         }
         return .direct(try await accessToken(forCalendarID: calendar.id))
     }
@@ -2710,7 +2721,8 @@ final class GoogleCalendarService: ObservableObject {
             notes: raw.description ?? "",
             availability: raw.transparency == "transparent" ? .free : .busy,
             reminders: reminders,
-            recurrenceRules: raw.recurrence ?? []
+            recurrenceRules: raw.recurrence ?? [],
+            copyOf: GoogleBusyBlocks.sources(of: raw.extendedProperties)
         )
     }
 
@@ -2838,8 +2850,9 @@ final class GoogleCalendarService: ObservableObject {
             return data
         }
         if let owner = owner(of: url, account: account) {
-            if owner.cloudOnly == true { throw CloudCalendarSnapshot.Failure.unavailable }
-            if try await BananaAccount.requiresCloudCalendar(email: owner.id) { throw CloudCalendarSnapshot.Failure.unavailable }
+            let refusal: CloudCalendarSnapshot.Failure = BananaAccount.shared.isSignedIn ? .unavailable : .signedOut
+            if owner.cloudOnly == true { throw refusal }
+            if try await BananaAccount.requiresCloudCalendar(email: owner.id) { throw refusal }
         }
         var attempt = 0
         while true {

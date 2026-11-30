@@ -131,6 +131,14 @@ enum SyncedKeychain {
         SecItemDelete(baseQuery(service: service, account: account, synchronizable: false) as CFDictionary)
     }
 
+    /// Deletes the synced and the device-local item only where it still holds `value`: a refused
+    /// copy never takes a newer one with it.
+    static func delete(service: String, account: String, ifHolding value: Data) {
+        for synchronizable in [true, false] where read(service: service, account: account, synchronizable: synchronizable) == value {
+            SecItemDelete(baseQuery(service: service, account: account, synchronizable: synchronizable) as CFDictionary)
+        }
+    }
+
     private static func baseQuery(service: String, account: String, synchronizable: Bool) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,

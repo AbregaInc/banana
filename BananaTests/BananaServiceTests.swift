@@ -300,4 +300,20 @@ final class BananaServiceTests: XCTestCase {
                                                     now: now.addingTimeInterval(BananaService.registrationLasts)),
                       "a day later, well inside the service's 30 days")
     }
+
+    func testARefusedSessionEndsOnlyItselfNeverAnotherStoredSignIn() {
+        XCTAssertEqual(BananaService.afterRefusal(refused: "old", stored: "current"), .use("current"),
+                       "another build or device holds a newer session: it stays and is used")
+        XCTAssertEqual(BananaService.afterRefusal(refused: "current", stored: "current"), .signOut)
+        XCTAssertEqual(BananaService.afterRefusal(refused: "current", stored: nil), .signOut)
+        XCTAssertEqual(BananaService.afterRefusal(refused: "current", stored: ""), .signOut)
+    }
+
+    func testAnIncompleteReadStatesEachProblemOnceWithTheCalendarsItAffects() {
+        let signedOut = "Signed out of Banana. Reconnect an account to sign in."
+        XCTAssertEqual(CalendarReadProblems.summary([("Work", signedOut), ("Family", signedOut), ("Fitness", signedOut)], calendars: 3),
+                       [signedOut], "every calendar: the message alone")
+        XCTAssertEqual(CalendarReadProblems.summary([("Work", "Not found"), ("Family", signedOut), ("Fitness", signedOut)], calendars: 5),
+                       ["Not found (Work)", signedOut + " (Family, Fitness)"])
+    }
 }

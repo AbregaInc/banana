@@ -193,26 +193,35 @@ final class ShellSearch: ObservableObject {
                              timed: occurrence.hasScheduledTime && occurrence.behavior != .allDay),
                 target: .plan(start: occurrence.start, calendarID: route?.calendarID, eventID: route?.eventID))
             return PlanFound(start: occurrence.start,
-                             key: route.map { ShellSearchRules.planKey(calendarID: $0.calendarID, eventID: $0.eventID) } ?? hit.id, hit: hit)
+                             key: route.map { ShellSearchRules.planKey(calendarID: $0.calendarID, eventID: $0.eventID) } ?? hit.id, hit: hit,
+                             sameEvent: ShellSearchRules.sameEvent(start: occurrence.start, end: occurrence.resolvedEnd, title: occurrence.title),
+                             source: route.map { GoogleBusyBlocks.sourceKey(calendarID: $0.calendarID, eventID: $0.eventID) })
         }
     }
 
     /// Google's search across every calendar, for events beyond the days on this device (the
     /// search Plan's magnifier opens). Calendars are read one page at a time, at most
     /// `widerPages` of them, and each page joins the group as it arrives.
-    private static let widerPages = 8
+    static let widerPages = 8
+
+    /// What Google is asked for these words: the sentence's dates when it names some, else a year
+    /// either side of today, on every calendar Plan shows.
+    static func widerPlanRequest(_ query: String, now: Date, excluded: Set<String>) -> CalendarSearchQuery {
+        let filter = LiveFilterParser.parse(query, scope: "plan")
+        let calendar = Calendar.current
+        let interval = filter.interval(calendar: .app)
+        return CalendarSearchQuery(
+            text: filter.text,
+            start: interval?.start ?? calendar.startOfDay(for: calendar.date(byAdding: .year, value: -1, to: now) ?? now),
+            end: interval?.end ?? calendar.startOfDay(for: calendar.date(byAdding: .year, value: 1, to: now) ?? now),
+            excludedCalendarIDs: excluded, filter: filter)
+    }
 
     private func searchWiderPlan(_ query: String) {
         widerPlan?.cancel()
         widerPlan = Task { [weak self] in
-            let filter = LiveFilterParser.parse(query, scope: "plan")
-            let now = Date(), calendar = Calendar.current
-            let interval = filter.interval(calendar: .app)
-            let request = CalendarSearchQuery(
-                text: filter.text,
-                start: interval?.start ?? calendar.startOfDay(for: calendar.date(byAdding: .year, value: -1, to: now) ?? now),
-                end: interval?.end ?? calendar.startOfDay(for: calendar.date(byAdding: .year, value: 1, to: now) ?? now),
-                excludedCalendarIDs: SmartScheduleStore.shared.settings.excludedCalendarIDs, filter: filter)
+            let request = Self.widerPlanRequest(query, now: Date(),
+                                                excluded: SmartScheduleStore.shared.settings.excludedCalendarIDs)
             var cursor: CalendarSearchCursor?
             for _ in 0..<Self.widerPages {
                 guard let page = try? await GoogleCalendarService.shared.search(request, after: cursor),
@@ -233,13 +242,16 @@ final class ShellSearch: ObservableObject {
     }
 
     /// One of Google's events as a plan hit, keyed as Plan's own are.
-    private static func found(_ event: GoogleCalendarEvent) -> PlanFound {
+    static func found(_ event: GoogleCalendarEvent) -> ShellSearchRules.PlanFound<ShellSearchHit> {
         let route = GoogleCalendarIDs.rawEventRoute(from: event.id)
         let key = route.map { ShellSearchRules.planKey(calendarID: $0.calendarID, eventID: $0.eventID) } ?? "google:" + event.id
         return PlanFound(start: event.start, key: key, hit: ShellSearchHit(
             id: "plan:" + key, title: event.title.isEmpty ? "(No title)" : event.title,
             detail: when(start: event.start, end: event.end, timed: !event.isAllDay),
-            target: .plan(start: event.start, calendarID: route?.calendarID, eventID: route?.eventID)))
+            target: .plan(start: event.start, calendarID: route?.calendarID, eventID: route?.eventID)),
+            sameEvent: ShellSearchRules.sameEvent(start: event.start, end: event.end, title: event.title),
+            source: route.map { GoogleBusyBlocks.sourceKey(calendarID: $0.calendarID, eventID: $0.eventID) },
+            copyOf: event.copyOf)
     }
 
     private static func when(start: Date, end: Date, timed: Bool) -> String {
