@@ -17,6 +17,9 @@ import Foundation
 ///    the future: make it repeat Mon/Wed/Fri, undo that, change the days from an occurrence,
 ///    rename one occurrence, split the series ("This and following") and undo it, end the series
 ///    and undo it, and refuse a save over a changed event. Self-cleaning.
+///  - `--google-search <words>`: READ-ONLY. Search or ask's calendar search for those words: the
+///    request it builds, each page Google answers, and what Plan's group would list once the
+///    pages are joined (ShellSearchRules.joinPlan). Dates and counts; titles only of the top five.
 ///  - `--adopt-legacy-blocks`: DRY RUN. What adopting the blocks written through Apple Calendar
 ///    would do. Needs Apple Calendar access already granted to this app.
 enum GoogleRoundTripProbe {
@@ -28,7 +31,7 @@ enum GoogleRoundTripProbe {
     /// must not start a probe that exits the app.
     static let probeArguments: Set<String> = ["--google-roundtrip", "--google-window",
                                               "--google-dump", "--google-sharing", "--adopt-legacy-blocks", "--google-sync",
-                                              "--google-repeat"]
+                                              "--google-repeat", "--google-search"]
 
     static var isRequested: Bool {
         !probeArguments.isDisjoint(with: ProcessInfo.processInfo.arguments)
@@ -56,6 +59,8 @@ enum GoogleRoundTripProbe {
                 await probe.window()
             } else if arguments.contains("--google-repeat") {
                 await probe.repeatRoundTrip()
+            } else if let i = arguments.firstIndex(of: "--google-search") {
+                await probe.search(arguments.indices.contains(i + 1) ? arguments[i + 1] : "")
             } else if arguments.contains("--adopt-legacy-blocks") {
                 await probe.adoptionDryRun()
             } else {
@@ -394,6 +399,51 @@ enum GoogleRoundTripProbe {
                 let duplicates = owned?.values.filter { $0.count > 1 }.count
                 let role = candidate.isOwner ? "own" : "shared"
                 note("  \(destinations.contains(candidate.infoID) ? "→" : "·") \(candidate.titles.first ?? "?") [\(candidate.accountEmail), \(role)] — Banana blocks: \(copies.map(String.init) ?? "unreadable")\((duplicates ?? 0) > 0 ? ", \(duplicates!) duplicated" : "")")
+            }
+            note("")
+            note("RESULT: read-only, nothing written")
+        }
+
+        /// READ-ONLY. What Search or ask asks Google for these words, page by page, and what Plan's
+        /// group would list from Google's answers alone.
+        func search(_ words: String) async {
+            note("Search or ask, calendar search (read-only): \(words.count) characters")
+            guard !words.isEmpty, await connect() else { return }
+            let excluded = await SmartScheduleStore.shared.settings.excludedCalendarIDs
+            let now = Date()
+            let request = await ShellSearch.widerPlanRequest(words, now: now, excluded: excluded)
+            let day = DateFormatter()
+            day.dateFormat = "yyyy-MM-dd"
+            note("asks for \"\(request.terms)\" from \(day.string(from: request.start)) to \(day.string(from: request.end)), valid: \(request.isValid), calendars left out: \(excluded.count)")
+            var found: [ShellSearchRules.PlanFound<ShellSearchHit>] = []
+            var events: [GoogleCalendarEvent] = []
+            var cursor: CalendarSearchCursor?
+            for page in 1...(await ShellSearch.widerPages) {
+                let started = Date()
+                do {
+                    let answer = try await GoogleCalendarService.shared.search(request, after: cursor)
+                    let ms = Int(Date().timeIntervalSince(started) * 1000)
+                    let hits = await MainActor.run { answer.events.map(ShellSearch.found) }
+                    found = ShellSearchRules.joinPlan(found, adding: hits, now: now)
+                    events += answer.events
+                    let past = answer.events.filter { $0.start < now }.count
+                    note("page \(page): \(answer.events.count) events (\(past) past, \(answer.events.count - past) ahead), \(ms) ms, more: \(answer.next != nil)")
+                    cursor = answer.next
+                    if cursor == nil { break }
+                } catch {
+                    note("page \(page) FAILED: \(error)")
+                    break
+                }
+            }
+            let sources = Set(events.compactMap { event in
+                GoogleCalendarIDs.rawEventRoute(from: event.id).map { GoogleBusyBlocks.sourceKey(calendarID: $0.calendarID, eventID: $0.eventID) }
+            })
+            let copies = events.filter { !$0.copyOf.isEmpty }
+            note("Busy copies Banana wrote: \(copies.count), of which \(copies.filter { !$0.copyOf.isDisjoint(with: sources) }.count) copy an event also listed")
+            let far = found.filter { abs($0.start.timeIntervalSince(now)) > 60 * 86_400 }.count
+            note("joined: \(found.count) events, \(far) more than 60 days from today, \(Set(found.map(\.key)).count) distinct")
+            for item in found.prefix(5) {
+                note("  \(day.string(from: item.start))  \(item.hit.title) — \(item.hit.detail)")
             }
             note("")
             note("RESULT: read-only, nothing written")

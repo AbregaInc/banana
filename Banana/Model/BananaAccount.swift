@@ -791,11 +791,26 @@ final class BananaAccount: ObservableObject {
             guard let self else { return }
             await self.signInByIdentity()
             self.provingAgain = false
-            if self.isSignedIn { self.runPass(reason: "proved again") } else { self.signedOut() }
+            if self.isSignedIn { self.runPass(reason: "proved again") } else { self.refused(ended) }
         }
     }
 
-    private func signedOut() {
+    /// The service doesn't know this session (`BananaService.afterRefusal`): a newer one in the
+    /// shared item is used; otherwise this device signs out, removing only the refused session.
+    private func refused(_ refused: String) {
+        let stored = SyncedKeychain.read(service: AppVariant.current.googleKeychainService,
+                                         account: Self.keychainAccount) { String(data: $0, encoding: .utf8) }
+        switch BananaService.afterRefusal(refused: refused, stored: stored) {
+        case .use(let current):
+            session = current
+            FeatureAccessStore.shared.bind(session: current, host: BananaService.host)
+            PlaybackDiagnostics.shared.log("☁️ account", "a refused session was not the stored one: the stored one is used")
+        case .signOut:
+            signedOut(removing: Data(refused.utf8))
+        }
+    }
+
+    private func signedOut(removing refused: Data? = nil) {
         session = nil
         FeatureAccessStore.shared.bind(session: nil, host: BananaService.host)
         account = nil
@@ -803,7 +818,11 @@ final class BananaAccount: ObservableObject {
         registered = nil
         reportedHeld = nil
         reportedAlertSettings = nil
-        SyncedKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount)
+        if let refused {
+            SyncedKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount, ifHolding: refused)
+        } else {
+            SyncedKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount)
+        }
         defaults.removeObject(forKey: "bananaWatchLists")   // what build 56 kept; no longer used
         PlaybackDiagnostics.shared.log("☁️ account", "signed out")
     }
@@ -833,9 +852,11 @@ final class BananaAccount: ObservableObject {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401, let requestSession, session == requestSession, BananaService.failure(in: data) == "signed_out" {
                 if BananaService.reproves(in: data) { proveAgain(after: requestSession) }
-                else {
-                    if BananaService.wasDeleted(in: data) { deletedHere = true }
+                else if BananaService.wasDeleted(in: data) {
+                    deletedHere = true
                     signedOut()
+                } else {
+                    refused(requestSession)
                 }
             }
             if status >= 400 {

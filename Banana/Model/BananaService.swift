@@ -469,6 +469,17 @@ enum BananaService {
         ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["deleted"] as? Bool) == true
     }
 
+    /// What a device does when the service refuses its session as signed out. The sign-in is one
+    /// item every device and every build of the app on this device shares (iCloud Keychain), so a
+    /// refusal ends only the session that was refused: when the item already holds another one (a
+    /// device signed in again, or this process held an old copy), that one is used and the item
+    /// stays. Only a refused session that is still the stored one signs this device out.
+    enum AfterRefusal: Equatable { case use(String), signOut }
+    static func afterRefusal(refused: String, stored: String?) -> AfterRefusal {
+        if let stored, !stored.isEmpty, stored != refused { return .use(stored) }
+        return .signOut
+    }
+
     /// The service's word for what went wrong (`{"error": "other_account"}`), if it said one.
     static func failure(in data: Data) -> String? {
         (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String

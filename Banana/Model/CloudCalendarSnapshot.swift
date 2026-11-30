@@ -20,7 +20,20 @@ struct CloudCalendarSnapshot: Decodable {
         let calendarID: String?
         let reason: String
     }
-    enum Failure: Error { case invalidWindow, unsupportedResponse, unavailable, contextChanged }
+    enum Failure: LocalizedError {
+        case invalidWindow, unsupportedResponse, unavailable, contextChanged
+        /// This device isn't signed in to Banana, and the account's calendars are read only through it.
+        case signedOut
+
+        var errorDescription: String? {
+            switch self {
+            case .signedOut: "Signed out of Banana. Reconnect an account to sign in."
+            case .unavailable: "Banana couldn\u{2019}t be reached."
+            case .contextChanged: "The account changed while reading."
+            case .invalidWindow, .unsupportedResponse: "Banana sent an answer this version can\u{2019}t read."
+            }
+        }
+    }
     let version: Int
     let from: Int64
     let to: Int64

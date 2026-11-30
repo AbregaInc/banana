@@ -1155,6 +1155,7 @@ targets:
       - path: Banana/Model/GoogleScopes.swift
       - path: Banana/Model/FeatureAccessStore.swift
       - path: Banana/Model/BananaService.swift
+      - path: Banana/Model/CalendarReadProblems.swift
       - path: Banana/Model/PushEnvironment.swift
       - path: BananaTests/PushEnvironmentTests.swift
       # Crash, hang and performance reports for the service (the outbox and the batch).
