@@ -658,6 +658,8 @@ struct BananaApp: App {
         smart.calendarAuthorized = true
         OccurrenceStore.shared.markRemindersAuthorizedForAudit()
         store.markAuthorizedForAudit()
+        // A marketing capture shows several connected accounts, on the Settings page as in the left menu.
+        if SmartScheduleStore.isStoreCapture { GoogleCalendarService.shared.injectStoreCaptureCalendars() }
         // Before the day's sample below, which draws its routine moments from these.
         if arguments.contains("--wake-following-sample") { routines.injectSampleForPreview() }
         if arguments.contains("--custom-routine-completion-preview") {

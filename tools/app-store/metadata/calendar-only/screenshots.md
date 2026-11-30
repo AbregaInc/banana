@@ -2,8 +2,9 @@
 
 Captured from a Debug simulator build with exactly the App Store app's modules (none:
 `tools/app-store/flavours/calendar-only.xcconfig` gives it `BANANA_APP_STORE_MODULES`, and the
-generator refuses a build that carries any other set). Sample data only: the store-capture week
-and Noor Haddad's booking link. No Apple Watch set: this app has no Watch app. Scenes, captions
+generator refuses a build that carries any other set). Sample data only: the store-capture week,
+three dummy accounts (`me@plan.test`, `me@work.test`, `me@home.test`; in the left menu on iPad and in
+Settings on iPhone) and Noor Haddad's booking link. No Apple Watch set: this app has no Watch app. Scenes, captions
 and crops are in `tools/app-store/flavours/calendar-only.json`.
 
 | # | iPhone 6.9" | iPad 13" (landscape) | Mac | Headline |
@@ -13,7 +14,8 @@ and crops are in `tools/app-store/flavours/calendar-only.json`.
 | 3 | New event, "Lunch with Sam Friday at 1" | New event over the day | | Add it the way you'd say it. |
 | 4 | Routines | Routines | | Make room for your routines. |
 | 5 | Forecast opened from Plan, scrolled to Apple Weather's mark | Forecast over the week | | The weather for your plans. |
-| 6 | Settings › Booking | | | Let people book you. |
+| 6 | Settings › Accounts & calendars, three accounts | | | Every account. One plan. |
+| 7 | Settings › Booking | | | Let people book you. |
 
 Notes
 - The forecast always opens on the week and Apple Weather's mark and legal link

@@ -44,7 +44,7 @@
     "mac_modules": "plan"
   },
   "flavour": {
-    "comment": "The App Store app's set: the calendar alone (BANANA_APP_STORE_MODULES). python3 -u tools/app-store/generate.py --flavour calendar-only --platform iphone|ipad|mac --keep-output. No Watch set: this app has no Watch app.",
+    "comment": "The App Store app's screenshot set (BANANA_APP_STORE_MODULES). The calendar leads the phone, iPad, and Mac sets.",
     "xcconfig": "tools/app-store/flavours/calendar-only.xcconfig",
     "modules_setting": "BANANA_APP_STORE_MODULES",
     "metadata": "metadata/calendar-only/en-US",
@@ -183,7 +183,28 @@
       "settle_seconds": 7
     },
     {
-      "id": "06-booking",
+      "id": "06-accounts",
+      "route": [
+        "--settings",
+        "--settings-accounts"
+      ],
+      "headline": "Every account.\nOne plan.",
+      "subhead": "Connect as many Google accounts as you use. Each calendar keeps its colour.",
+      "eyebrow": "ACCOUNTS",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.595
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "green",
+      "align": "left"
+    },
+    {
+      "id": "07-booking",
       "route": [
         "--booking-preview",
         "--booking-linked"

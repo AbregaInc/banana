@@ -641,6 +641,9 @@ final class GoogleCalendarService: ObservableObject {
     }
 
     func refresh() async {
+        #if DEBUG
+        if SmartScheduleStore.isStoreCapture { return }   // a marketing capture's sample accounts are never read from Google
+        #endif
         await restoreIfNeeded()
         adoptAccountsFromStore()
         guard isConnected else { return }
@@ -683,6 +686,9 @@ final class GoogleCalendarService: ObservableObject {
                      excluding excludedIDs: Set<String>,
                      allDay: AllDayEvents.Choice? = nil, account: String? = nil) async -> GoogleWindowFetch {
         guard end > start else { return .nothingConnected }
+        #if DEBUG
+        if SmartScheduleStore.isStoreCapture { return .nothingConnected }   // sample accounts are never read from Google
+        #endif
         if let account {
             return await composerWindowFetch(from: start, to: end, excluding: excludedIDs, allDay: allDay, account: account)
         }
@@ -2344,6 +2350,10 @@ final class GoogleCalendarService: ObservableObject {
     private func performRestore() async {
         defer { restorationFinished = true }
         guard isConfigured else { return }
+        #if DEBUG
+        // A marketing capture shows sample accounts; the real keychain is never read for it.
+        if SmartScheduleStore.isStoreCapture { return }
+        #endif
         accounts = GoogleAccountStore.load()
 
         if AppVariant.mayMigrateGoogleSDKSession, accounts.isEmpty, GIDSignIn.sharedInstance.hasPreviousSignIn() {
@@ -2531,6 +2541,9 @@ final class GoogleCalendarService: ObservableObject {
     /// unavailable costs that account's calendars for this pass, and the rest still load. With a
     /// single account this behaves exactly as it did before.
     private func loadCalendars() async throws {
+        #if DEBUG
+        if SmartScheduleStore.isStoreCapture { return }   // a marketing capture's sample accounts are never read from Google
+        #endif
         guard !accounts.isEmpty else {
             calendars = []
             eventCache = [:]
@@ -3229,6 +3242,7 @@ extension GoogleCalendarService {
                 next.append(calendar)
             }
         }
+        accounts = sample.map { GoogleAccountCredential(email: $0.account, refreshToken: "", grantedScopes: []) }
         calendars = next
     }
 }

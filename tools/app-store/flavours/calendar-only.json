@@ -140,7 +140,28 @@
       "settle_seconds": 7
     },
     {
-      "id": "06-booking",
+      "id": "06-accounts",
+      "route": [
+        "--settings",
+        "--settings-accounts"
+      ],
+      "headline": "Every account.\nOne plan.",
+      "subhead": "Connect as many Google accounts as you use. Each calendar keeps its colour.",
+      "eyebrow": "ACCOUNTS",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.595
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "green",
+      "align": "left"
+    },
+    {
+      "id": "07-booking",
       "route": [
         "--booking-preview",
         "--booking-linked"
