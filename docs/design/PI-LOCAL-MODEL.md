@@ -123,6 +123,41 @@ connection reports **Connected over the local network**. Try **Check connection*
 prompt from an off-LAN connection with Tailscale enabled. Turn sharing off on the Mac
 and verify that the previous code and outstanding requests stop working.
 
+## Multi-Turn Context Archiving & KV-Cache Tradeoffs
+
+Multi-turn tool use on tight local budgets (Apple 4K and Mac-local 8K–32K) hits prompt pressure
+before a full session compaction runs. Banana implements pluggable, zero-LLM context pruning in
+`tools/pi-host-proof/runtime/context-archive.ts` (inspired by arXiv:2611.34147 turn-boundary
+archiving and cache-aware dynamic pruning) paired with the `banana-context` `pi-durable` extension
+in `tools/pi-host-proof/runtime/context-extension.ts` (`CompactionTask.beforeCompact`):
+
+- **Turn-boundary archiving (`compactPriorToolResults`)**: runs ordered `ContextPrunePass` stages
+  (`purgePriorErrorsPass`, `dedupeSupersededToolCallsPass`, `archiveOldestToolResultsPass`) when
+  estimated prompt size crosses 55% of `contextWindowTokens`, compacting prior-turn tool payloads to
+  `[Archived ctx:<ref> ...]` summaries while leaving the active turn untouched.
+- **Deterministic session compaction (`createBananaContextExtension`)**: answers
+  `CompactionTask.beforeCompact` locally (`buildDeterministicCompactionSummary`) without an extra
+  summarizer inference call and without copying raw email bodies into durable summaries.
+
+Measured in controlled 5-turn workflows on `gemma-4-26b-a4b-it-4bit` (`--ctx-budget 8192`,
+`--full-app on`):
+
+- `--archive on` archived 8 prior-turn tool results and reduced peak request size from `30,793`
+  chars (`13,756` peak prompt tokens) to `20,175` chars (`10,458` peak prompt tokens; `-34.5%`
+  peak chars, `-24.0%` peak prompt tokens, `-15.7%` total prompt tokens: `310,408` vs `368,409`).
+- Replacing mid-prompt prior tool results shifted the suffix prefix boundary and lowered KV-cache
+  reuse (`70.8%` cached tokens vs `79.5%` with `--archive off`; turn p50 `9,531 ms` vs
+  `8,386 ms`), while 1 of 10 turns (`real-multi-01` T3) regressed when archived earlier turns
+  remained in context (`9/10` turns vs `10/10` with `--archive off`). Fixed system prompt + full
+  tool-schema definitions also dominate baseline request overhead (~6K+ tokens under `--full-app on`).
+
+Future optimization paths on local inference (`mlx-serve`) and `pi-durable`:
+1. **Suffix KV-cache reuse / RoPE position shifting** across compacted middle spans so archiving
+   earlier tool results does not invalidate unchanged suffix KV blocks.
+2. **Deferred tool discovery (`createToolSearchTool`)** and `ContextEdit` (`omit`/`replace`) from
+   `pi-durable` `1.7.0` so non-active domain schemas and verbose payloads stay out of steady-state
+   prompts without breaking prefix cache stability.
+
 ## Open
 
 - Another Mac: a development-signed copy runs on a Mac that trusts it; for any Mac, the app

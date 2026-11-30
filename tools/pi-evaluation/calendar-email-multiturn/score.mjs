@@ -49,6 +49,16 @@ function checkExpectation(expect = {}, turnResult) {
       }
     }
   }
+  if (expect.toolArgRegex && typeof expect.toolArgRegex === 'object') {
+    for (const [toolKey, pattern] of Object.entries(expect.toolArgRegex)) {
+      const allowedNames = new Set(toolKey.split('|').map((s) => s.trim()).filter(Boolean));
+      const matchingCalls = calls.filter((c) => allowedNames.has(c.name));
+      const re = new RegExp(pattern, 'i');
+      if (!matchingCalls.some((c) => re.test(JSON.stringify(c.arguments ?? {})))) {
+        failures.push(`Expected ${toolKey} arguments matching /${pattern}/i`);
+      }
+    }
+  }
   if (Array.isArray(expect.mustContainAll)) {
     for (const token of expect.mustContainAll) {
       if (!lowerReply.includes(String(token).toLowerCase())) {
@@ -90,6 +100,9 @@ export function gradeRun(results, meta = {}) {
   let totalTurns = 0;
   let passedTurns = 0;
   let totalPromptTokens = 0;
+  let peakPromptTokens = 0;
+  let maxReqChars = 0;
+  let maxArchivedToolCount = 0;
   let totalCompletionTokens = 0;
   let totalCachedTokens = 0;
   let totalRecoveries = 0;
@@ -109,6 +122,9 @@ export function gradeRun(results, meta = {}) {
         for (const v of turn.usage.tokPerSec) if (Number.isFinite(v) && v > 0) tokRates.push(v);
       }
       totalPromptTokens += turn.usage?.promptTokens ?? 0;
+      peakPromptTokens = Math.max(peakPromptTokens, turn.usage?.peakPromptTokens ?? 0);
+      maxReqChars = Math.max(maxReqChars, turn.usage?.peakReqChars ?? 0);
+      maxArchivedToolCount = Math.max(maxArchivedToolCount, turn.usage?.archivedToolCount ?? 0);
       totalCompletionTokens += turn.usage?.completionTokens ?? 0;
       totalCachedTokens += turn.usage?.cachedTokens ?? 0;
       totalModelErrors += turn.modelErrors ?? 0;
@@ -173,6 +189,9 @@ export function gradeRun(results, meta = {}) {
     ...(tokRates.length ? { avgTokPerSec: avg(tokRates) } : {}),
     tokens: {
       prompt: totalPromptTokens,
+      peakPrompt: peakPromptTokens,
+      maxReqChars,
+      archivedToolCount: maxArchivedToolCount,
       completion: totalCompletionTokens,
       ...(totalCachedTokens > 0 ? { cached: totalCachedTokens } : {}),
     },
@@ -196,7 +215,7 @@ export function formatMarkdown(summary) {
     `- **Turns:** ${summary.passedTurns}/${summary.totalTurns}`,
     `- **Latency (turn ms):** p50=${summary.latencyMs.p50} ms, p95=${summary.latencyMs.p95} ms, max=${summary.latencyMs.max} ms` +
       (perfBits.length ? ` | ${perfBits.join(' | ')}` : ''),
-    `- **Tokens:** prompt=${summary.tokens.prompt}, completion=${summary.tokens.completion}` +
+    `- **Tokens:** prompt=${summary.tokens.prompt}, peakPrompt=${summary.tokens.peakPrompt ?? 0}, maxReqChars=${summary.tokens.maxReqChars ?? 0}, archivedTools=${summary.tokens.archivedToolCount ?? 0}, completion=${summary.tokens.completion}` +
       (summary.tokens.cached ? `, cached=${summary.tokens.cached}` : '') +
       ` | toolRecoveries=${summary.recoveries} | modelErrors=${summary.modelErrors}`,
     '',

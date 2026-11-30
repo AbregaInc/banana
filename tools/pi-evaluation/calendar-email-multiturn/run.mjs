@@ -18,10 +18,11 @@ for (let i = 2; i < process.argv.length; ) {
   const validKeys = [
     '--model-path', '--port', '--mode', '--thinking', '--out', '--scenario',
     '--max-rounds', '--scenarios', '--kv-quant', '--pld', '--stream', '--temp', '--full-app',
+    '--ctx-budget', '--archive',
   ];
   if (!validKeys.includes(k) || !v) {
     throw Error(
-      'Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off]',
+      'Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off]',
     );
   }
   args.set(k, v);
@@ -42,18 +43,25 @@ const pld = args.get('--pld') ?? 'off';
 const streamMode = args.get('--stream') ?? 'off';
 const tempOverride = args.has('--temp') ? Number(args.get('--temp')) : null;
 const fullApp = args.get('--full-app') ?? 'off';
+const ctxBudget = args.has('--ctx-budget') ? Number(args.get('--ctx-budget')) : 32768;
+const archiveMode = args.get('--archive') ?? 'on';
 if (!['guardrailed', 'routed', 'norouter'].includes(mode)) throw Error('--mode must be guardrailed, routed, or norouter');
 if (!['off', 'budget128', 'budget256'].includes(thinking)) throw Error('--thinking must be off, budget128, or budget256');
 if (!['off', '8', '4'].includes(kvQuant)) throw Error('--kv-quant must be off, 8, or 4');
 if (!['on', 'off'].includes(pld)) throw Error('--pld must be on or off');
 if (!['on', 'off'].includes(streamMode)) throw Error('--stream must be on or off');
 if (!['on', 'off'].includes(fullApp)) throw Error('--full-app must be on or off');
+if (!['on', 'off'].includes(archiveMode)) throw Error('--archive must be on or off');
+if (!Number.isInteger(ctxBudget) || ctxBudget < 1024) throw Error('--ctx-budget must be an integer >= 1024');
 if (tempOverride !== null && !Number.isFinite(tempOverride)) throw Error('--temp must be numeric');
 if (!Number.isInteger(port) || port < 1024) throw Error('--port must be an integer >= 1024');
 
 const fixtures = JSON.parse(readFileSync(join(HERE, 'fixtures.json'), 'utf8'));
+const filterSet = filterScenario
+  ? new Set(filterScenario.split(',').map((s) => s.trim()).filter(Boolean))
+  : null;
 const scenarios = JSON.parse(readFileSync(scenariosPath, 'utf8'))
-  .filter((s) => !filterScenario || s.id === filterScenario);
+  .filter((s) => !filterSet || filterSet.has(s.id));
 
 function compileDriver() {
   const temp = mkdtempSync(join(tmpdir(), 'banana-eval-driver-'));
@@ -414,6 +422,9 @@ function buildMlxPayload(req, serverModel, recovery, useBudgetThinking, preferre
 
 function makeModelInvoker(endpoint, serverModel) {
   let promptTokens = 0;
+  let peakPromptTokens = 0;
+  let peakReqChars = 0;
+  let archivedToolCount = 0;
   let completionTokens = 0;
   let cachedTokens = 0;
   let modelErrors = 0;
@@ -487,7 +498,9 @@ function makeModelInvoker(endpoint, serverModel) {
     if (buffer.trim()) handleLine(buffer);
 
     if (finalUsage) {
-      promptTokens += finalUsage.prompt_tokens ?? 0;
+      const pt = finalUsage.prompt_tokens ?? 0;
+      promptTokens += pt;
+      peakPromptTokens = Math.max(peakPromptTokens, pt);
       completionTokens += finalUsage.completion_tokens ?? 0;
       cachedTokens += finalUsage.prompt_tokens_details?.cached_tokens ?? finalUsage.cached_tokens ?? 0;
     }
@@ -521,7 +534,9 @@ function makeModelInvoker(endpoint, serverModel) {
       throw Error(`mlx-serve HTTP ${r.status}: ${(await r.text()).slice(0, 400)}`);
     }
     const data = await r.json();
-    promptTokens += data.usage?.prompt_tokens ?? 0;
+    const pt = data.usage?.prompt_tokens ?? 0;
+    promptTokens += pt;
+    peakPromptTokens = Math.max(peakPromptTokens, pt);
     completionTokens += data.usage?.completion_tokens ?? 0;
     cachedTokens += data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
     if (data.timings?.predicted_per_second > 0) {
@@ -531,6 +546,12 @@ function makeModelInvoker(endpoint, serverModel) {
   }
 
   async function generate(req) {
+    const reqChars = (req.instructions?.length ?? 0) + JSON.stringify(req.messages ?? []).length;
+    peakReqChars = Math.max(peakReqChars, reqChars);
+    const archivedInReq = (req.messages ?? []).filter(
+      (m) => m.role === 'toolResult' && typeof m.text === 'string' && /^\[Archived\b/.test(m.text),
+    ).length;
+    archivedToolCount = Math.max(archivedToolCount, archivedInReq);
     const isSynthesis = !req.tools?.length || req.messages.some((m) => m.role === 'toolResult');
     const useBudgetThinking = (thinking === 'budget256' || thinking === 'budget128') && isSynthesis;
     const first = await post(buildMlxPayload(req, serverModel, false, useBudgetThinking));
@@ -590,13 +611,72 @@ function makeModelInvoker(endpoint, serverModel) {
 
   return {
     generate,
-    stats: () => ({ promptTokens, completionTokens, cachedTokens, modelErrors, ttftMs: [...ttftMs], tokPerSec: [...tokPerSec] }),
+    stats: () => ({
+      promptTokens,
+      peakPromptTokens,
+      peakReqChars,
+      archivedToolCount,
+      completionTokens,
+      cachedTokens,
+      modelErrors,
+      ttftMs: [...ttftMs],
+      tokPerSec: [...tokPerSec],
+    }),
   };
 }
 
-async function runComposerScenario(scenario, driverBin, endpoint, serverModel) {
+function normalizeEvalText(text) {
+  return String(text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function validateComposerPicker(args, selectedText) {
+  const validControls = new Set(['yes_no', 'pick_one', 'pick_many', 'date_time', 'amount', 'text']);
+  const reply = typeof args.reply === 'string' ? args.reply : 'needed';
+  const hay = normalizeEvalText(selectedText);
+  const rawQuestions = Array.isArray(args.questions) ? args.questions : [];
+  const validQuestions = [];
+  for (const item of rawQuestions.slice(0, 3)) {
+    const question = typeof item?.question === 'string' ? item.question.trim() : '';
+    let control = typeof item?.control === 'string' ? item.control : '';
+    const quote = typeof item?.quote === 'string' ? item.quote.trim() : '';
+    if (question.length < 3 || question.length > 140 || !validControls.has(control) || !quote) continue;
+    const normQuote = normalizeEvalText(quote);
+    if (!normQuote || !hay.includes(normQuote)) continue;
+    let options = [];
+    if (control === 'pick_one' || control === 'pick_many') {
+      const seen = new Set();
+      for (const opt of Array.isArray(item.options) ? item.options : []) {
+        const clean = typeof opt === 'string' ? opt.trim() : '';
+        const normOpt = normalizeEvalText(clean);
+        if (!clean || clean.length > 80 || !normOpt || !hay.includes(normOpt) || seen.has(normOpt)) continue;
+        seen.add(normOpt);
+        options.push(clean);
+        if (options.length >= 4) break;
+      }
+      if (options.length < 2) {
+        control = 'text';
+        options = [];
+      }
+    }
+    validQuestions.push({ question, control, options, quote });
+  }
+  if (reply === 'needed' && validQuestions.length === 0) {
+    return { ok: false, problem: 'Copy an exact sentence or phrase verbatim from the email in quote.' };
+  }
+  return { ok: true, picker: { reply, questions: validQuestions } };
+}
+
+async function runComposerScenario(scenario, mailBridge, driverBin, endpoint, serverModel) {
   const mailBundle = readFileSync(join(REPO, 'Banana/Pi/Resources/pi-mail.js'), 'utf8');
   const invoker = makeModelInvoker(endpoint, serverModel);
+  const comp = (scenario.composerKey && fixtures.composerScenarios?.[scenario.composerKey]) || fixtures.composerScenario;
+  const matchedThread = comp.threadKey
+    ? fixtures.mailThreads.find((t) => !t.mailboxes.includes('spam') && t.selectionKey === comp.threadKey)
+    : fixtures.mailThreads.find(
+        (t) =>
+          !t.mailboxes.includes('spam') &&
+          t.subject.toLowerCase() === String(comp.email?.subject ?? '').toLowerCase(),
+      );
   const toolCalls = [];
   const startedAt = Date.now();
   const mailScope = vm.createContext({
@@ -616,13 +696,85 @@ async function runComposerScenario(scenario, driverBin, endpoint, serverModel) {
         callback(JSON.stringify(res.ok ? { ok: true, value: res.value } : { ok: false, error: { message: res.error } }));
         return 1;
       }
+      if (name === 'read_thread') {
+        const records = [];
+        if (matchedThread) {
+          for (const m of matchedThread.messages ?? []) {
+            if (m.isDraft) continue;
+            const isOwner = String(m.sender ?? '').toLowerCase().includes('noor@plan.example');
+            records.push({
+              kind: 'thread',
+              from: isOwner ? 'owner' : 'correspondent',
+              about: m.sent ?? matchedThread.subject,
+              text: m.text ?? '',
+            });
+          }
+        }
+        const fromNeedle = String(comp.email?.from ?? '').trim().toLowerCase();
+        if (fromNeedle) {
+          for (const t of fixtures.mailThreads) {
+            if (t === matchedThread || t.mailboxes.includes('spam')) continue;
+            const involvesSender =
+              t.sender.toLowerCase().includes(fromNeedle) ||
+              (t.messages ?? []).some((m) => String(m.sender ?? '').toLowerCase().includes(fromNeedle));
+            if (!involvesSender) continue;
+            for (const m of (t.messages ?? []).slice(0, 2)) {
+              if (m.isDraft) continue;
+              const isOwner = String(m.sender ?? '').toLowerCase().includes('noor@plan.example');
+              records.push({
+                kind: 'correspondent_thread',
+                from: isOwner ? 'owner' : 'correspondent',
+                about: t.subject,
+                text: m.text ?? '',
+              });
+            }
+          }
+        }
+        callback(JSON.stringify({ ok: true, value: { records: records.slice(0, 8) } }));
+        return 2;
+      }
+      if (name === 'search_mail') {
+        const rows = mailBridge.filterThreads({ query: args.query });
+        const records = [];
+        for (const t of rows.slice(0, 4)) {
+          for (const m of (t.messages ?? []).slice(0, 2)) {
+            if (m.isDraft) continue;
+            const isOwner = String(m.sender ?? '').toLowerCase().includes('noor@plan.example');
+            records.push({
+              kind: 'search',
+              from: isOwner ? 'owner' : 'correspondent',
+              about: t.subject,
+              text: m.text ?? '',
+            });
+          }
+        }
+        callback(JSON.stringify({ ok: true, value: { records: records.slice(0, 8) } }));
+        return 2;
+      }
+      if (name === 'read_attachments') {
+        const rawAttachments = comp.attachments ?? matchedThread?.attachments ?? [];
+        const extracted = rawAttachments.filter((a) => a.status === 'extracted' && typeof a.text === 'string' && a.text.length > 0);
+        if (!extracted.length) {
+          callback(JSON.stringify({ ok: true, value: { error: 'No cached attachment text is available on this email.' } }));
+        } else {
+          const records = extracted.slice(0, 8).map((a) => ({
+            kind: 'attachment',
+            from: 'correspondent',
+            about: a.filename,
+            text: a.text,
+          }));
+          callback(JSON.stringify({ ok: true, value: { records } }));
+        }
+        return 2;
+      }
       if (name === 'check_reply' || name === 'submit_reply') {
         const body = typeof args.body === 'string' ? args.body.trim() : '';
         callback(JSON.stringify({ ok: true, value: { ok: true, body, accepted: true } }));
         return 2;
       }
       if (name === 'check_picker') {
-        callback(JSON.stringify({ ok: true, value: { ok: true, picker: { reply: args.reply ?? 'needed', questions: args.questions ?? [] } } }));
+        const checked = validateComposerPicker(args, comp.email?.email ?? '');
+        callback(JSON.stringify({ ok: true, value: checked }));
         return 3;
       }
       if (name === 'ask_owner') {
@@ -642,7 +794,7 @@ async function runComposerScenario(scenario, driverBin, endpoint, serverModel) {
       return 1;
     },
     nativeModelCancel() {},
-    nativeModelStatus: () => JSON.stringify({ available: true, contextWindow: 32768 }),
+    nativeModelStatus: () => JSON.stringify({ available: true, contextWindow: ctxBudget }),
     nativeLog() {},
     crypto: globalThis.crypto,
     performance: globalThis.performance,
@@ -656,15 +808,15 @@ async function runComposerScenario(scenario, driverBin, endpoint, serverModel) {
   const mailReq = {
     provider: 'mac-local',
     modelId: serverModel,
-    contextWindow: 32768,
+    contextWindow: ctxBudget,
     maxTokens: 3072,
     thinking: useThinking ? 'low' : 'off',
     ...(useThinking ? { reasoningBudget: thinking === 'budget128' ? 128 : 256 } : {}),
     toolChoice: 'required',
     temperature: tempOverride ?? 0.4,
-    picker: true,
-    task: fixtures.composerScenario.task,
-    email: fixtures.composerScenario.email,
+    picker: typeof comp.picker === 'boolean' ? comp.picker : comp.email?.mode !== 'new',
+    task: comp.task ?? '',
+    email: comp.email,
   };
   const outcome = await new Promise((resolve) => {
     mailScope.bananaMailReply(JSON.stringify(mailReq), (raw) => resolve(JSON.parse(raw)));
@@ -716,6 +868,7 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
           tools: runtime.base.tools,
           messages: [...messages],
           temperature: tempOverride ?? 0.2,
+          contextWindow: archiveMode === 'off' ? 10_000_000 : ctxBudget,
         },
         invoker.generate,
       );
@@ -756,6 +909,33 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
         result = res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
       } else if (['read_mail_inbox', 'read_mail_thread', 'read_mail_attachments', 'search_mail'].includes(call.name)) {
         result = mailBridge.execute(call.name, call.arguments, driverBin);
+      } else if (call.name === 'list_notes') {
+        const notes = fixtures.notes ?? [];
+        const limit = Math.min(10, Math.max(1, call.arguments?.limit ?? 5));
+        const offset = typeof call.arguments?.cursor === 'string' ? Number(call.arguments.cursor) || 0 : 0;
+        const slice = notes.slice(offset, offset + limit);
+        const hasMore = offset + slice.length < notes.length;
+        const nextCursor = hasMore ? String(offset + slice.length) : undefined;
+        result = {
+          isError: false,
+          text: JSON.stringify({
+            notes: slice.map((n) => ({
+              id: n.id,
+              text: n.text.slice(0, 280),
+              truncated: n.text.length > 280,
+              createdAt: n.createdAt,
+            })),
+            totalCount: notes.length,
+            returnedCount: slice.length,
+            hasMore,
+            ...(nextCursor ? { nextCursor } : {}),
+          }),
+        };
+      } else if (call.name === 'read_note') {
+        const note = (fixtures.notes ?? []).find((n) => n.id === call.arguments?.id);
+        result = note
+          ? { isError: false, text: JSON.stringify({ id: note.id, text: note.text, truncated: false }) }
+          : { isError: true, text: 'That note could not be found.' };
       } else if (['prepare_event', 'prepare_event_from_email', 'create_note', 'open_page', 'search_app'].includes(call.name) || (fullApp === 'on' && call.name === 'prepare_task')) {
         result = { isError: false, text: JSON.stringify({ action: { kind: call.name, ...call.arguments }, saved: false }) };
       } else {
@@ -791,6 +971,9 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
       rounds,
       usage: {
         promptTokens: st.promptTokens,
+        peakPromptTokens: st.peakPromptTokens,
+        peakReqChars: st.peakReqChars,
+        archivedToolCount: st.archivedToolCount,
         completionTokens: st.completionTokens,
         cachedTokens: st.cachedTokens,
         ttftMs: st.ttftMs,
@@ -883,7 +1066,7 @@ try {
 
   for (const scenario of scenarios) {
     const res = scenario.surface === 'mail-composer'
-      ? await runComposerScenario(scenario, driverBin, endpoint, serverModel)
+      ? await runComposerScenario(scenario, mailBridge, driverBin, endpoint, serverModel)
       : await runChatScenario(scenario, runtime, mailBridge, driverBin, endpoint, serverModel);
     results.push(res);
     peakRssMB = Math.max(peakRssMB, sampleRssMB(child.pid));
@@ -901,6 +1084,8 @@ try {
     stream: streamMode,
     temp: tempOverride,
     fullApp,
+    ctxBudget,
+    archive: archiveMode,
     scenariosFile: scenariosArg,
     peakRssMB,
     totalWallMs: Date.now() - runStartedAt,

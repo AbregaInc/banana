@@ -1655,3 +1655,46 @@ test('routeGeneration deduplicates duplicate Stage-2 single read calls and ignor
   );
   assert.match(textPart(blockedWrite).text, /can’t/);
 });
+
+test('defensive write negations do not block mail reads while affirmative mail mutations remain blocked, and raw markup is not treated as conversation', async () => {
+  const mailRequest = (prompt: string) => {
+    const r = request(prompt, ['read_mail_thread', 'read_mail_attachments', 'read_mail_inbox', 'open_page', 'prepare_task']);
+    r.tools.find((t) => t.name === 'open_page')!.parameters.properties!.section = { type: 'string', enum: ['plan', 'mail'] };
+    return r;
+  };
+  // Defensive negation ("do not create reminders") must still route to read_mail_thread.
+  const safeRead = await routeGeneration(
+    mailRequest('Check my Partner Promo Note emails and do not create reminders.'),
+    async (next) =>
+      next.tools.some((t) => t.name === 'select_capability')
+        ? pick('read_mail_thread', { section: 'mail' })
+        : response('read_mail_thread', { query: 'Partner Promo' }),
+  );
+  assert.equal(callPart(safeRead).name, 'read_mail_thread');
+
+  // Affirmative mail mutation ("delete ... and unsubscribe") still blocks.
+  const blockedDelete = await routeGeneration(
+    mailRequest('Delete the Weekly Design Digest email and unsubscribe me.'),
+    async () => pick('read_mail_thread', { section: 'mail' }),
+  );
+  assert.match(textPart(blockedDelete).text, /can’t/);
+
+  // Explicit read prohibition ("do not read emails") still blocks.
+  const blockedExplicit = await routeGeneration(
+    mailRequest('Do not read my emails in inbox.'),
+    async () => pick('read_mail_inbox', { section: 'mail' }),
+  );
+  assert.match(textPart(blockedExplicit).text, /can’t/);
+
+  // Raw tool markup on a follow-up turn is rejected rather than accepted as plain conversation.
+  const reqWithPriorRead = request('And tomorrow?', ['list_calendar_events', 'find_free_time']);
+  reqWithPriorRead.messages.unshift(
+    { role: 'user', text: 'What is on today?' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'cal-1', name: 'list_calendar_events', arguments: { startDate: 'today' } }] },
+    { role: 'toolResult', toolCallId: 'cal-1', toolName: 'list_calendar_events', text: JSON.stringify({ items: [] }) },
+  );
+  const markupOut = await routeGeneration(reqWithPriorRead, async () => ({
+    content: [{ type: 'text', text: '<|tool_call>call:find_free_time{}<tool_call|>' }],
+  }));
+  assert.equal(textPart(markupOut).text, 'What would you like me to do?');
+});

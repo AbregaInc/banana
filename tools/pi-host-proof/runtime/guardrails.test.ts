@@ -602,3 +602,97 @@ test('synthesizeWithoutTools flattens tool history on markup retry and broadens 
   }));
   assert.equal((eventOut.content[0] as NativeToolCallPart).name, 'prepare_event');
 });
+
+test('guardrailedGeneration flattens history and recovers when tools=[] synthesis returns blank text', async () => {
+  const repeatedReadReq = req(
+    [
+      { role: 'user', text: 'Summarize Dec 1 to Dec 5 conflicts.' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-05' } }] },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'list_calendar_events', text: JSON.stringify({ items: [{ title: 'Product Review', start: '2026-12-04T10:00:00' }, { title: 'Dentist Checkup', start: '2026-12-04T11:00:00' }] }) },
+    ],
+    defaultTools,
+  );
+  let callIndex = 0;
+  const out = await guardrailedGeneration(repeatedReadReq, async (next) => {
+    callIndex++;
+    if (callIndex <= 2) {
+      // Initial + retry both repeat the identical call -> triggers synthesizeWithoutTools.
+      return { content: [{ type: 'toolCall', id: `dup-${callIndex}`, name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-05' } }] };
+    }
+    if (callIndex === 3) {
+      // Simulated chat-template empty output on tools: [] over raw toolCall/toolResult messages.
+      assert.deepEqual(next.tools, []);
+      return { content: [] };
+    }
+    // Recovery pass must flatten toolCall/toolResult messages into plain user/assistant turns.
+    assert.deepEqual(next.tools, []);
+    assert.equal(next.messages.some((m) => m.role === 'toolResult'), false);
+    assert.ok(next.messages.some((m) => m.role === 'user' && m.text.includes('Product Review')));
+    return { content: [{ type: 'text', text: 'Product Review and Dentist Checkup overlap on 2026-12-04.' }] };
+  });
+  assert.equal(callIndex, 4);
+  assert.match(textOf(out), /Product Review.*Dentist Checkup/);
+});
+
+test('guardrailedGeneration retries on deferred-action narration and unchecked attachment refusals', async () => {
+  // 1. Deferred-action narration ("I'll check your mail for those items now.") triggers one tool-call nudge.
+  const multiReq = req(
+    [
+      { role: 'user', text: 'Summarize Dec 1-5 overlaps and inbox bills.' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-05' } }] },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'list_calendar_events', text: JSON.stringify({ items: [] }) },
+    ],
+    defaultTools,
+  );
+  let narrationCalls = 0;
+  const narrationOut = await guardrailedGeneration(multiReq, async () => {
+    narrationCalls++;
+    if (narrationCalls === 1) {
+      return { content: [{ type: 'text', text: "No calendar overlaps. I'll check your mail for those items now." }] };
+    }
+    return { content: [{ type: 'toolCall', id: 'm1', name: 'read_mail_inbox', arguments: { mailbox: 'inbox' } }] };
+  });
+  assert.equal(narrationCalls, 2);
+  assert.equal((narrationOut.content[0] as NativeToolCallPart).name, 'read_mail_inbox');
+
+  // 2. Refusing an attachment before calling read_mail_attachments retries and invokes read_mail_attachments.
+  const attachReq = req(
+    [{ role: 'user', text: 'Read audit-2026.pdf from my Tax Audit email.' }],
+    [
+      ...defaultTools,
+      tool('read_mail_attachments', { query: { type: 'string' }, filename: { type: 'string' } }),
+    ],
+  );
+  let attachCalls = 0;
+  const attachOut = await guardrailedGeneration(attachReq, async () => {
+    attachCalls++;
+    if (attachCalls === 1) {
+      return { content: [{ type: 'text', text: "I can't open the attachment because it hasn't been downloaded yet." }] };
+    }
+    return { content: [{ type: 'toolCall', id: 'a1', name: 'read_mail_attachments', arguments: { filename: 'audit-2026.pdf' } }] };
+  });
+  assert.equal(attachCalls, 2);
+  assert.equal((attachOut.content[0] as NativeToolCallPart).name, 'read_mail_attachments');
+
+  // 3. Unknown parameters include allowed parameter names on 1-shot schema retry so the model corrects its call.
+  const schemaReq = req(
+    [{ role: 'user', text: 'Check my unread inbox emails.' }],
+    [
+      ...defaultTools,
+      tool('read_mail_inbox', { mailbox: { type: 'string' }, unread: { type: 'boolean' }, cursor: { type: 'string' } }),
+    ],
+  );
+  let schemaCalls = 0;
+  let capturedRetryInstruction = '';
+  const schemaOut = await guardrailedGeneration(schemaReq, async (next) => {
+    schemaCalls++;
+    if (schemaCalls === 1) {
+      return { content: [{ type: 'toolCall', id: 'bad-1', name: 'read_mail_inbox', arguments: { mailbox: 'inbox', page: 1 } }] };
+    }
+    capturedRetryInstruction = next.instructions;
+    return { content: [{ type: 'toolCall', id: 'ok-1', name: 'read_mail_inbox', arguments: { mailbox: 'inbox', unread: true } }] };
+  });
+  assert.equal(schemaCalls, 2);
+  assert.match(capturedRetryInstruction, /Allowed parameters: mailbox, unread, cursor/);
+  assert.equal((schemaOut.content[0] as NativeToolCallPart).name, 'read_mail_inbox');
+});

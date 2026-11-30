@@ -106,9 +106,10 @@ function validateToolCall(call: NativeToolCallPart, tools: ReadonlyArray<NativeT
     }
   }
   if (params.additionalProperties === false) {
+    const allowed = Object.keys(props);
     for (const key of Object.keys(call.arguments)) {
       if (!Object.hasOwn(props, key)) {
-        return `Unknown parameter "${key}" for "${call.name}".`;
+        return `Unknown parameter "${key}" for "${call.name}". Allowed parameters: ${allowed.length ? allowed.join(', ') : 'none'}.`;
       }
     }
   }
@@ -210,7 +211,7 @@ async function synthesizeWithoutTools(
   let result = await rawGenerate(request, signal);
   let text = combinedText(result);
   const emittedToolCall = (result.content ?? []).some((p) => p.type === 'toolCall');
-  if (containsRawToolCallMarkup(text) || (!text && emittedToolCall)) {
+  if (!text || containsRawToolCallMarkup(text) || emittedToolCall) {
     result = await rawGenerate(
       {
         ...request,
@@ -233,6 +234,20 @@ async function synthesizeWithoutTools(
  * large-context models. Keeps `instructions` and `tools` byte-identical across
  * normal rounds so KV prefix caching hits cleanly on every continuation.
  */
+function isDeferredReadNarration(text: string): boolean {
+  return /\b(?:I['’]?ll|I will|let me|next,?\s+I['’]?ll)\s+(?:now\s+)?(?:check|search|read|look up|fetch|browse|inspect)\b[^.!?\n]{0,90}\b(?:mail|email|inbox|calendar|schedule|events?|notes?|tasks?|reminders?|weather|workouts?|sleep|routines?|podcasts?|attachments?|items?|now)\b/i.test(
+    text,
+  );
+}
+
+function isUncheckedAttachmentRefusal(text: string, latestUserText: string, tools: ReadonlyArray<NativeToolDefinition>, hasToolResults: boolean): boolean {
+  if (hasToolResults || !tools.some((tool) => tool.name === 'read_mail_attachments')) return false;
+  if (!/\b(?:attachments?|attached)\b|\.(?:pdf|csv|txt|md)\b/i.test(hideQuotedData(latestUserText))) return false;
+  return /\b(?:not downloaded|hasn['’]t been downloaded|haven['’]t been downloaded|don['’]t have access|can['’]t (?:open|read|access)|cannot (?:open|read|access))\b/i.test(
+    text,
+  );
+}
+
 export async function guardrailedGeneration(
   request: NativeModelRequest,
   rawGenerate: NativeGenerateFn,
@@ -302,7 +317,37 @@ export async function guardrailedGeneration(
     const calls = (candidate.content ?? []).filter((part): part is NativeToolCallPart => part.type === 'toolCall');
     if (!calls.length) {
       const text = combinedText(candidate);
-      if (text) return candidate;
+      if (text) {
+        if (allowRetry && effectiveRequest.tools.length > 0) {
+          if (isUncheckedAttachmentRefusal(text, latestUserText, effectiveRequest.tools, turnToolResults.length > 0)) {
+            const retry = await rawGenerate(
+              {
+                ...effectiveRequest,
+                temperature: 0,
+                instructions:
+                  effectiveRequest.instructions +
+                  '\nNever assume an attachment is unavailable without checking local cache first. Call read_mail_attachments right now (it checks local cache without downloading).',
+              },
+              signal,
+            );
+            return acceptOrFallback(retry, false);
+          }
+          if (isDeferredReadNarration(text)) {
+            const retry = await rawGenerate(
+              {
+                ...effectiveRequest,
+                temperature: 0,
+                instructions:
+                  effectiveRequest.instructions +
+                  '\nDo not narrate or promise a future tool call—invoke the needed read tool right now so you can answer with complete results.',
+              },
+              signal,
+            );
+            return acceptOrFallback(retry, false);
+          }
+        }
+        return candidate;
+      }
       if (!allowRetry) {
         return synthesizeWithoutTools(
           rawGenerate,

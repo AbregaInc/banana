@@ -196,9 +196,14 @@ enum AssistantCapabilities {
                 returnedCount: rows.count
             )
             var payload: [String: Any] = [
-                "notes": rows.map { note in
-                    ["id": note.id.uuidString, "text": String((note.transcript ?? "").prefix(160)),
-                     "createdAt": note.createdAt.ISO8601Format()]
+                "notes": rows.map { note -> [String: Any] in
+                    let rawText = note.transcript ?? ""
+                    return [
+                        "id": note.id.uuidString,
+                        "text": String(rawText.prefix(280)),
+                        "truncated": rawText.count > 280,
+                        "createdAt": note.createdAt.ISO8601Format(),
+                    ]
                 },
                 "totalCount": totalCount,
                 "returnedCount": rows.count,

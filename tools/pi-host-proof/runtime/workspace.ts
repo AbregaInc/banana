@@ -141,7 +141,7 @@ export function workspaceExtension(
         const doc = await read.snapshot(WorkspaceDoc, conversationId, ctx);
         return (
           `Revision ${doc?.revision ?? 0}\n` +
-          'Draft tools open native review and never save; never claim a draft is saved. prepare_meal is for a NEW food entry from foods the person listed; prepare_meal_copy repeats an existing logged meal. prepare_event: copy the exact day word into day whenever a day was named (today, tomorrow, weekday, YYYY-MM-DD) including all-day events; omit day only when no day was mentioned. Example: {"title":"Writing retreat","day":"tomorrow","isAllDay":true}. Use nutrition_view with foodName for logged meals or a food, even when the person says find or search. search_app finds a named event or quoted text, not a meal. Recent notes: list_notes. One day\'s schedule: day_plan. Multi-day calendar events: list_calendar_events. Current workspace: ' +
+          'Draft tools open native review and never save; never claim a draft is saved. prepare_meal is for a NEW food entry from foods the person listed; prepare_meal_copy repeats an existing logged meal. prepare_event: copy the exact day word into day whenever a day was named (today, tomorrow, weekday, YYYY-MM-DD) including all-day events; omit day only when no day was mentioned. Example: {"title":"Writing retreat","day":"tomorrow","isAllDay":true}. Use nutrition_view with foodName for logged meals or a food, even when the person says find or search. search_app opens an in-app UI search view (terminates turn without returning note/event text); to read/check notes use list_notes / read_note. One day\'s schedule: day_plan. Multi-day calendar events: list_calendar_events. Current workspace: ' +
           JSON.stringify(brief((doc?.action ?? null) as WorkspaceAction | null))
         );
       }),
@@ -200,15 +200,15 @@ export function workspaceExtension(
       ),
       tool(
         'search_app',
-        'Find records by name or quoted text across Banana; set section to plan for a named calendar event. query: only the words inside the quotes; never include quote marks. For an event, appointment or calendar entry always set section to plan. Only when the person asks to find or look something up, never as a first step toward editing, moving or setting an alert.',
-        { query: Type.String(), section: Type.Optional(Type.String({ enum: ['plan', 'notes'], description: 'plan for a named calendar event, notes for text in notes; omit otherwise.' })) },
+        'Open an in-app UI search screen for one named event or literal quoted phrase (terminates the turn and never returns text to chat). NEVER use search_app when asked what notes or voice notes say, to check/read/summarize notes, or in multi-domain questions—use list_notes/read_note for notes and list_calendar_events for events.',
+        { query: Type.String(), section: Type.Optional(Type.String({ enum: ['plan', 'notes'], description: 'plan for a named calendar event UI lookup, notes for UI search card only (never for reading notes); omit otherwise.' })) },
         'search',
       ),
       ...(mailAvailable
         ? [
             tool(
               'search_mail',
-              'Only for showing a visual results card to find or list cached emails by keywords, sender, unread state, mailbox, hasAttachment, label, or period. Never use search_mail to summarize or read an email (use read_mail_thread), and never call it for Spam or Trash (refuse directly with "I can’t").',
+              'Metadata search list ONLY (returns ONLY subject/sender/date/selectionKey—NEVER email bodies or snippets). For reading, summarizing, or checking email contents, agendas, or quotes, use read_mail_thread instead (or follow search_mail with read_mail_thread using selectionKey). Never call for Spam/Trash.',
               {
                 query: Type.Optional(Type.String()),
                 sender: Type.Optional(Type.String()),
