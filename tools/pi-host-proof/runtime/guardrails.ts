@@ -1,4 +1,5 @@
 import { deviceOnlyMailTools } from './capability-routing.ts';
+import { compactPriorToolResults } from './context-archive.ts';
 import { hideQuotedData } from './request-language.ts';
 import type {
   NativeAssistantMessage,
@@ -14,7 +15,7 @@ import type {
   NativeUserMessage,
 } from './types.ts';
 
-const MAX_TOOL_RESULTS_PER_TURN = 6;
+const MAX_TOOL_RESULTS_PER_TURN = 8;
 
 const untrustedReadTools = new Set(['read_mail_thread', 'read_mail_inbox', 'read_mail_attachments', 'read_note']);
 const writeDraftTools = new Set(['create_note', 'prepare_event', 'prepare_event_from_email', 'prepare_meal', 'prepare_meal_copy', 'prepare_task']);
@@ -153,7 +154,7 @@ function writePermissions(latestUserText: string): WritePermissions {
     /\b(?:write|create|save|draft|make|prepare|add|put|jot|record|take)\b[^.!?\n]{0,40}\bnotes?\b|\bnote (?:it|that|this|down)\b/i.test(unquoted);
   const allowEvent =
     !prohibitsWrite &&
-    (/\b(?:draft|prepare|create|make|schedule|book|add|put|pencil|block)\b[^.!?\n]{0,60}\b(?:event|calendar|meeting|appointment|slot|draft)\b/i.test(
+    (/\b(?:draft|prepare|create|make|schedule|book|add|put|pencil|block)\b[^.!?\n]{0,60}\b(?:event|calendar|meeting|appointment|slot|block|time)\b/i.test(
       unquoted,
     ) ||
       /\b(?:on|in|to) (?:the |my )?calendar\b/i.test(unquoted));
@@ -163,12 +164,34 @@ function writePermissions(latestUserText: string): WritePermissions {
   const allowTask =
     !prohibitsWrite &&
     (/\bremind me\b/i.test(unquoted) ||
-      /\b(?:add|create|make|prepare|draft|put|set)\b[^.!?\n]{0,40}\b(?:tasks?|reminders?|to-?dos?)\b/i.test(unquoted));
+      /\b(?:add|create|make|prepare|draft|put|set|turn|save|track)\b[^.!?\n]{0,45}\b(?:tasks?|reminders?|to-?dos?)\b/i.test(unquoted) ||
+      /\b(?:to|in|on) (?:my )?(?:reminders?|to-?dos?)\b/i.test(unquoted));
   return { allowNote, allowEvent, allowMeal, allowTask };
 }
 
 function containsRawToolCallMarkup(text: string): boolean {
   return /<\|?tool_call>|<tool_call\|>|<\/tool_call>|<\|call:/.test(text);
+}
+
+function flattenMessagesForTextRetry(messages: ReadonlyArray<NativeMessage>): NativeMessage[] {
+  return messages.flatMap((message): NativeMessage[] => {
+    if (message.role === 'user') return [message];
+    if (message.role === 'assistant') {
+      const prose = (message.content ?? [])
+        .filter((part): part is NativeTextPart => part.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text)
+        .join('\n')
+        .trim();
+      return prose && !containsRawToolCallMarkup(prose)
+        ? [{ role: 'assistant', content: [{ type: 'text', text: prose }] }]
+        : [];
+    }
+    if (message.role === 'toolResult') {
+      const status = message.isError ? 'failed' : 'result';
+      return [{ role: 'user', text: `[Retrieved data from ${message.toolName} (${status})]\n${message.text}` }];
+    }
+    return [];
+  });
 }
 
 async function synthesizeWithoutTools(
@@ -186,13 +209,15 @@ async function synthesizeWithoutTools(
   };
   let result = await rawGenerate(request, signal);
   let text = combinedText(result);
-  if (containsRawToolCallMarkup(text)) {
+  const emittedToolCall = (result.content ?? []).some((p) => p.type === 'toolCall');
+  if (containsRawToolCallMarkup(text) || (!text && emittedToolCall)) {
     result = await rawGenerate(
       {
         ...request,
+        messages: flattenMessagesForTextRetry(request.messages),
         instructions:
           request.instructions +
-          '\nOutput ONLY natural language prose for the user. Never emit <|tool_call>, call:, JSON, or function markup.',
+          '\nOutput ONLY natural language prose summarizing the retrieved data above for the user. Never emit <|tool_call>, call:, JSON, or function markup.',
       },
       signal,
     );
@@ -218,11 +243,14 @@ export async function guardrailedGeneration(
   // Scrub raw mail tool outputs from earlier user turns while preserving all
   // tool results within the active turn for pagination and cross-domain joins.
   const lastUserIndex = request.messages.findLastIndex(isUser);
-  const messages = request.messages.map((message, index) =>
+  const scrubbedMessages = request.messages.map((message, index) =>
     index < lastUserIndex && isToolResult(message) && deviceOnlyMailTools.includes(message.toolName)
       ? { ...message, text: 'Cached email excerpts omitted from later turns.' }
       : message,
   );
+  const { messages } = compactPriorToolResults(scrubbedMessages, request.contextWindow ?? 32768, {
+    instructions: request.instructions,
+  });
 
   const turnMessages = lastUserIndex >= 0 ? messages.slice(lastUserIndex + 1) : messages;
   const turnToolResults = turnMessages.filter(isToolResult);
@@ -351,7 +379,7 @@ export async function guardrailedGeneration(
           temperature: 0,
           instructions:
             effectiveRequest.instructions +
-            `\nYou already called ${chosen.name} with those exact arguments in this turn and received its result above. Either change the arguments (for example broaden the date window with period: "upcoming", remove restrictive filters, or pass nextCursor) or answer using the results already returned.`,
+            `\nYou already called ${chosen.name} with those exact arguments in this turn and received its result above. Either change the arguments (for example broaden the date window with period: "upcoming", remove restrictive filters, or pass nextCursor), call a DIFFERENT unread tool needed for another part of the user's request, or answer now using the results already returned.`,
         },
         signal,
       );

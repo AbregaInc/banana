@@ -1,11 +1,19 @@
 {
   "mode": "provider-conformance",
   "passed": true,
-  "total": 12,
+  "total": 14,
   "failed": [],
   "results": [
     {
       "name": "local provider preserves reasoning and has a distinct durable model identity",
+      "passed": true
+    },
+    {
+      "name": "paired generation requires persisted authorization for the actual session and recipient",
+      "passed": true
+    },
+    {
+      "name": "Apple resumes visible history from the Mac without private model reasoning",
       "passed": true
     },
     {
@@ -54,8 +62,8 @@
     }
   ],
   "availability": {
-    "available": true,
     "reason": "available",
-    "contextWindow": 4096
+    "contextWindow": 4096,
+    "available": true
   }
 }

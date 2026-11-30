@@ -217,7 +217,8 @@ export function nativeModelProvider({
     queueMicrotask(async () => {
       try {
         options.signal?.throwIfAborted();
-        const request = buildRequest(context, options);
+        const built = buildRequest(context, options);
+        const request = built.contextWindow === undefined ? { ...built, contextWindow: selected.contextWindow } : built;
         request.maxTokens = Math.min(request.maxTokens ?? selected.maxTokens, selected.maxTokens);
         const result = await generate(request, options.signal);
         options.signal?.throwIfAborted();

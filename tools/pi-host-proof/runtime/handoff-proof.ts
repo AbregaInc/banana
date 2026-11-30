@@ -37,22 +37,25 @@ export async function runHandoffProof() {
       assert(tasks.items.length === 0, 'Handoff source must start empty');
       const id = await root.commit((tx) => tx.createTask(Sleeper, { until: Date.now() + 10000 }, { ownership: { kind: 'conversation' } }), context);
       task = await new Promise<typeof task>((resolve, reject) => {
-        let stop: (() => void) | undefined;
+        let stop: { detach(): void } | undefined;
         const inspect = () =>
           harness.getTask(id, context).then(
             (record) => {
               if (record?.state.status === 'sleeping') {
-                stop?.();
+                stop?.detach();
                 resolve(record as typeof task);
               }
             },
             (error) => {
-              stop?.();
+              stop?.detach();
               reject(error);
             },
           );
-        stop = harness.subscribeCommits(() => {
-          void inspect();
+        stop = harness.observeCommits({
+          advance: () => {
+            void inspect();
+          },
+          end: () => {},
         });
         void inspect();
       });

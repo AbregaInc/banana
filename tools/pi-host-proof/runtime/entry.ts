@@ -60,7 +60,7 @@ globalThis.runPiSmoke = async function () {
     {
       models,
       registry,
-      onReport: (error, info) => nativeLog(JSON.stringify({ error: String(error), info })),
+      onReport: (report) => nativeLog(JSON.stringify({ error: String(report.error), report })),
     },
     BACKGROUND_CONTEXT,
   );

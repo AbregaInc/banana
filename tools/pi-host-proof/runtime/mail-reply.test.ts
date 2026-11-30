@@ -30,12 +30,12 @@ const available = existsSync(resolve(upstream, 'packages/durable/src/index.ts'))
 let runtime: LoadedMailRuntime | undefined;
 async function load(): Promise<LoadedMailRuntime> {
   if (runtime) return runtime;
-  const packages: Record<string, string> = { 'pi-ai': 'ai', 'pi-telemetry': 'telemetry', 'pi-durable': 'durable', chord: 'chord' };
+  const packages: Record<string, string> = { 'pi-ai': 'ai', 'pi-telemetry': 'telemetry', 'pi-durable': 'durable', 'pi-schema': 'schema', 'pi-codemode': 'codemode', chord: 'chord' };
   const plugin: Plugin = {
     name: 'upstream-source',
     setup(b) {
-      b.onResolve({ filter: /^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|chord)(\/.*)?$/ }, ({ path }) => {
-        const match = path.match(/^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|chord)(\/.*)?$/);
+      b.onResolve({ filter: /^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|pi-schema|pi-codemode|chord)(\/.*)?$/ }, ({ path }) => {
+        const match = path.match(/^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|pi-schema|pi-codemode|chord)(\/.*)?$/);
         const [, name, suffix] = match!;
         const base = resolve(upstream, 'packages', packages[name], 'src', suffix ? suffix.slice(1) : 'index');
         return { path: existsSync(base + '.ts') ? base + '.ts' : resolve(base, 'index.ts') };

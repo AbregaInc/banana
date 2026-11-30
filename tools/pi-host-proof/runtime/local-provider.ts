@@ -46,6 +46,7 @@ export function macLocalProvider(
         void modelId;
         void reasoning;
         device.maxTokens = Math.min(device.maxTokens ?? 1024, 1024);
+        device.contextWindow = 4096;
         device.messages = device.messages.map((message) =>
           message.role === 'assistant'
             ? { ...message, content: message.content.filter((part) => part.type !== 'thinking') }

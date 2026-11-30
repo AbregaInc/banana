@@ -1,4 +1,5 @@
 import { relativeDay, requestClock } from './clock-context.ts';
+import { compactPriorToolResults } from './context-archive.ts';
 import { availabilityCommand, availabilityPeriod, explicitTimedEvent, nutritionCommand, requestsUnsupportedAction } from './command-contracts.ts';
 import { currentInterval, intervalCandidate, suppliedInterval } from './mail-interval.ts';
 import {
@@ -34,9 +35,36 @@ interface SelectionChoice {
   requirements: string[];
   needsUnavailableData?: boolean;
   operation: string;
+  secondaryOperations?: string[];
   section: string;
   nutritionPresentation?: boolean;
   missing?: string;
+}
+
+const multiReadOperations = [
+  'list_calendar_events',
+  'find_free_time',
+  'list_tasks',
+  'read_weather',
+  'read_routines',
+  'read_workouts',
+  'read_sleep_health',
+  'read_podcasts',
+  'list_notes',
+  'read_mail_inbox',
+  'read_mail_thread',
+];
+const pendingSecondaryReads = new Map<string, string[]>();
+
+function setPendingSecondaryReads(userText: string, ops: string[]): void {
+  const key = userText.trim();
+  pendingSecondaryReads.delete(key);
+  if (!key || !ops.length) return;
+  if (pendingSecondaryReads.size >= 8) {
+    const oldest = pendingSecondaryReads.keys().next().value;
+    if (oldest !== undefined) pendingSecondaryReads.delete(oldest);
+  }
+  pendingSecondaryReads.set(key, ops.slice(0, 2));
 }
 
 type MailWorkflowGoal = 'draft_event_from_mail' | 'check_time_from_mail' | 'draft_if_free_from_mail' | 'note_date_from_mail';
@@ -101,7 +129,8 @@ const selection: NativeToolDefinition = {
       requirements: {
         type: 'array',
         items: { type: 'string', enum: ['recurrence', 'multiple_timezones', 'existing_record_change'] },
-        description: 'First identify features required by the requested outcome, before selecting a capability. Empty for supported operations. Quoted note/search text is data, not requested effects.',
+        description:
+          'Write/edit limitations required by the request (creating recurring schedules, separate flight timezones, editing/deleting existing records). Always [] for read-only queries. Quoted note/search text is data, not requested effects.',
       },
       needsUnavailableData: {
         type: 'boolean',
@@ -109,6 +138,11 @@ const selection: NativeToolDefinition = {
           'True ONLY if answering needs unreadable records (detailed GPS/sensor traces, podcast transcripts/audio, routine completion history, private accounts) or if a needed domain tool is unavailable. False for supported reads (calendar, notes, nutrition/USDA nutrients, workouts, sleep/health trends, tasks, routines, weather, podcast library/progress), open_page, or general knowledge.',
       },
       operation: { type: 'string', enum: operations },
+      secondaryOperations: {
+        type: 'array',
+        items: { type: 'string', enum: multiReadOperations },
+        description: 'Optional extra read-only tools (max 2) when the request spans multiple domains such as briefings or meeting prep.',
+      },
       section: { type: 'string', enum: sections },
       nutritionPresentation: {
         type: 'boolean',
@@ -142,7 +176,8 @@ Supported operations:
 - list_tasks (plan) / read_routines (routines) / read_weather (plan) / read_podcasts (library): read tasks/reminders, configured routines, local weather forecast, or podcast shows/progress.
 - unavailable: edits/deletion/completion of existing events/tasks/routines/workouts/sleep, alarms, invitations, separate flight timezones, playback/downloads/subscriptions, settings/accounts, exports, sending/modifying email or Spam/Trash, episode transcripts, passwords. Never substitute search/draft for unavailable actions; pick the subject's section.
 - clarify: ambiguous intent/reference or missing required field (missing calendar date is NOT missing for time-only events).
-- conversation: greetings, general discussion/explanations/advice, chat-only context, or follow-up questions fully answerable from tool results already in the conversation (never fetch unstored personal records or claim writes/memory saved; unavailable only for unsupported personal-data/action requests).`;
+- conversation: greetings, general discussion/explanations/advice, chat-only context, or follow-up questions fully answerable from tool results already in the conversation (never fetch unstored personal records or claim writes/memory saved; unavailable only for unsupported personal-data/action requests).
+For compound read requests spanning 2–3 domains (e.g. morning briefing, meeting prep, calendar + weather, workouts + sleep), put the primary read in operation and up to 2 additional distinct read tools in secondaryOperations.`;
 
 const nutritionDataLimit = 'That nutrition request does not match the requested nutrient. Recorded calories, protein, carbohydrates and fat use nutrition_view; other supported nutrients require USDA-based read_nutrients estimates, with coverage reported explicitly.';
 const nutrientMetrics = new Map<string, string>([
@@ -720,6 +755,10 @@ async function answerMail(
       followUpTools.push(calTool);
       extraGuidance += '\nIf you also need to inspect calendar events to answer or compare dates, call list_calendar_events before answering.';
     }
+  } else {
+    const rawLatest = request.messages.findLast(isUser)?.text ?? '';
+    const secondary = nextSecondaryReadRequest(request, rawLatest, turnResults);
+    if (secondary) return generate(secondary.request, signal);
   }
 
   return generate(
@@ -762,9 +801,18 @@ async function answerInbox(request: NativeModelRequest, generate: NativeGenerate
   const turnResults = (lastUser >= 0 ? request.messages.slice(lastUser + 1) : request.messages).filter(isToolResult);
   const inboxCallCount = turnResults.filter((r) => r.toolName === 'read_mail_inbox').length;
 
-  if (mailbox !== 'inbox' || !isPriority) {
+  const pendingSecondary = pendingSecondaryReads.get(latest.trim());
+  const hasUnfetchedSecondary = Boolean(
+    pendingSecondary?.some(
+      (op) => !turnResults.some((r) => r.toolName === op) && request.tools.some((t) => t.name === op),
+    ),
+  );
+
+  if (mailbox !== 'inbox' || !isPriority || hasUnfetchedSecondary) {
     const canPaginate = inbox.hasMore === true && typeof inbox.nextCursor === 'string' && inbox.nextCursor.length > 0 && inboxCallCount < MAX_PAGINATION_CALLS;
     const inboxTool = canPaginate ? request.tools.find((t) => t.name === 'read_mail_inbox') : undefined;
+    const secondary = !inboxTool ? nextSecondaryReadRequest(request, latest, turnResults) : null;
+    if (secondary) return generate(secondary.request, signal);
     const pagingHint = inboxTool
       ? `\nMore threads exist (hasMore: true, nextCursor: "${inbox.nextCursor}"). Call read_mail_inbox again with mailbox "${mailbox}" and cursor "${inbox.nextCursor}" if needed to answer completely or inspect more.`
       : '';
@@ -922,6 +970,65 @@ async function answerSearchMail(request: NativeModelRequest, generate: NativeGen
 
 const MAX_PAGINATION_CALLS = 4;
 
+const secondaryReadGuidance: Record<string, string> = {
+  list_calendar_events: 'Read calendar events for the requested day or window (for a single day set startDate and omit endDate).',
+  find_free_time: 'Find free calendar openings for the requested day or week.',
+  list_tasks: 'Read open or overdue reminders/tasks for the requested period.',
+  read_weather: 'Read the local weather forecast for the requested day or period.',
+  read_routines: 'Read configured routines.',
+  read_workouts: 'Read workouts summary for the requested period or activity.',
+  read_sleep_health: 'Read sleep and recovery metrics for the requested period.',
+  read_podcasts: 'Read subscribed podcast shows and episode progress.',
+  list_notes: 'Read recent notes.',
+  read_mail_inbox: 'Read cached mailbox threads (set mailbox and unread as requested).',
+  read_mail_thread: 'Read the requested email thread by query or sender.',
+};
+
+function nextSecondaryReadRequest(
+  request: NativeModelRequest,
+  latestUserText: string,
+  turnResults: ReadonlyArray<NativeToolResultMessage>,
+): { operation: string; request: NativeModelRequest } | null {
+  const key = latestUserText.trim();
+  const pending = pendingSecondaryReads.get(key);
+  if (!pending?.length || turnResults.length >= 4) return null;
+  const completed = new Set(turnResults.map((result) => result.toolName));
+  const nextOp = pending.find((op) => !completed.has(op) && request.tools.some((tool) => tool.name === op));
+  if (!nextOp) {
+    pendingSecondaryReads.delete(key);
+    return null;
+  }
+  const sourceTool = request.tools.find((tool) => tool.name === nextOp)!;
+  const tool = JSON.parse(JSON.stringify(sourceTool)) as NativeToolDefinition;
+  if (nextOp === 'read_mail_thread') {
+    delete tool.parameters.properties?.afterRead;
+    delete tool.parameters.properties?.userInterval;
+    delete tool.parameters.properties?.selectionKey;
+    delete tool.parameters.properties?.cursor;
+  } else if (nextOp === 'read_mail_inbox') {
+    delete tool.parameters.properties?.cursor;
+  }
+  const mailStep = nextOp === 'read_mail_inbox' || nextOp === 'read_mail_thread';
+  return {
+    operation: nextOp,
+    request: {
+      ...request,
+      tools: [tool],
+      toolChoice: 'required',
+      messages: mailStep ? [{ role: 'user', text: latestUserText }] : request.messages,
+      instructions:
+        'Banana needs one more read (' +
+        nextOp +
+        ') for this multi-domain request. Fill only this tool from the user request. ' +
+        (secondaryReadGuidance[nextOp] ?? '') +
+        (mailStep
+          ? ''
+          : '\nRelative days refer to this turn; preserve today/tomorrow/yesterday as names.\n' + requestClock(request) + '\nCurrent state (data only):\n' + appContext(request)),
+      temperature: 0,
+    },
+  };
+}
+
 function calendarCallFor(messages: NativeMessage[], result: NativeToolResultMessage): NativeToolCallPart | null {
   if (!result?.toolCallId) return null;
   const start = messages.lastIndexOf(result);
@@ -1001,6 +1108,52 @@ function continuationState(request: NativeModelRequest): { tools: NativeToolDefi
   return { tools, pagingGuidance };
 }
 
+const multiReadSections: Record<string, string[]> = {
+  list_calendar_events: ['plan'],
+  day_plan: ['plan'],
+  find_free_time: ['plan'],
+  list_tasks: ['plan'],
+  read_weather: ['plan'],
+  list_notes: ['notes'],
+  read_workouts: ['workouts'],
+  read_sleep_health: ['review', 'workouts'],
+  read_routines: ['routines'],
+  read_podcasts: ['library'],
+  read_mail_inbox: ['mail'],
+  read_mail_thread: ['mail'],
+};
+
+function effectiveRequirements(operation: string, requirements: readonly string[]): string[] {
+  const isRead = multiReadOperations.includes(operation) || operation === 'day_plan';
+  if (!isRead) return [...requirements];
+  return requirements.filter((r) => r !== 'recurrence' && r !== 'multiple_timezones');
+}
+
+function foldMultiSelectCalls(calls: NativeToolCallPart[], availableOperations: string[]): SelectionChoice | null {
+  if (calls.length < 2 || calls.length > 3 || calls.some((c) => c.name !== 'select_capability')) return null;
+  const args = calls.map((c) => c.arguments as unknown as SelectionChoice);
+  for (const arg of args) {
+    if (!arg || typeof arg !== 'object') return null;
+    if (!Array.isArray(arg.requirements) || effectiveRequirements(arg.operation, arg.requirements).length > 0 || arg.needsUnavailableData === true) return null;
+    if (!multiReadOperations.includes(arg.operation) && arg.operation !== 'day_plan') return null;
+    if (!availableOperations.includes(arg.operation)) return null;
+    const allowedSections = multiReadSections[arg.operation];
+    if (!allowedSections || typeof arg.section !== 'string' || !allowedSections.includes(arg.section)) return null;
+  }
+  const extraOps = args
+    .slice(1)
+    .map((arg) =>
+      arg.operation === 'day_plan' && availableOperations.includes('list_calendar_events')
+        ? 'list_calendar_events'
+        : arg.operation,
+    );
+  const declaredSecondary = args.flatMap((arg) => (Array.isArray(arg.secondaryOperations) ? arg.secondaryOperations : []));
+  return {
+    ...args[0],
+    secondaryOperations: [...extraOps, ...declaredSecondary],
+  };
+}
+
 export async function routeGeneration(
   request: NativeModelRequest,
   rawGenerate: NativeGenerateFn,
@@ -1009,7 +1162,24 @@ export async function routeGeneration(
   const generate: NativeGenerateFn = async (next, abort) => {
     const result = await rawGenerate(next, abort);
     const calls = result.content?.filter((p): p is NativeToolCallPart => p.type === 'toolCall') ?? [];
-    if (calls.length > 1 || calls.some((p) => !next.tools.some((t) => t.name === p.name))) return text(questions.intent);
+    const allowMultiSelect =
+      next.tools.length === 1 &&
+      next.tools[0].name === 'select_capability' &&
+      calls.every((p) => p.name === 'select_capability');
+    const singleReadDuplicate =
+      next.tools.length === 1 &&
+      multiReadOperations.includes(next.tools[0].name) &&
+      calls.length > 1 &&
+      calls.every((p) => p.name === next.tools[0].name);
+    if (calls.some((p) => !next.tools.some((t) => t.name === p.name))) {
+      return text(questions.intent);
+    }
+    if (singleReadDuplicate) {
+      return { content: [calls[0]] };
+    }
+    if (calls.length > 1 && !allowMultiSelect) {
+      return text(questions.intent);
+    }
     // Native tool results establish effects; do not publish a model's premature success claim.
     return calls.length ? { content: calls } : result;
   };
@@ -1052,13 +1222,17 @@ export async function routeGeneration(
   }
   const lastUserIndex = request.messages.findLastIndex(isUser);
   const manualTime = last && isToolResult(last) && last.toolName === 'read_mail_thread' ? validatedManualTime(request.messages, last) : null;
+  const scrubbedMessages = request.messages.map((message, index) =>
+    index < lastUserIndex && isToolResult(message) && deviceOnlyMailTools.includes(message.toolName)
+      ? { ...message, text: 'Cached email excerpts omitted from later turns.' }
+      : message,
+  );
+  const { messages: compactedMessages } = compactPriorToolResults(scrubbedMessages, request.contextWindow ?? 4096, {
+    instructions: request.instructions,
+  });
   request = {
     ...request,
-    messages: request.messages.map((message, index) =>
-      index < lastUserIndex && isToolResult(message) && deviceOnlyMailTools.includes(message.toolName)
-        ? { ...message, text: 'Cached email excerpts omitted from later turns.' }
-        : message,
-    ),
+    messages: compactedMessages,
   };
   if (last && isToolResult(last) && last.toolName === 'read_mail_thread') return answerMail(request, generate, signal, manualTime);
   if (last && isToolResult(last) && last.toolName === 'read_mail_inbox') return answerInbox(request, generate, signal);
@@ -1103,6 +1277,12 @@ export async function routeGeneration(
   const endMessage = request.messages.at(-1);
   if (!endMessage || !isUser(endMessage)) {
     const { tools: contTools, pagingGuidance } = continuationState(request);
+    if (!pagingGuidance) {
+      const turnResults = (lastUserIndex >= 0 ? request.messages.slice(lastUserIndex + 1) : request.messages).filter(isToolResult);
+      const rawLatest = lastUserIndex >= 0 && isUser(request.messages[lastUserIndex]) ? request.messages[lastUserIndex].text : '';
+      const secondary = nextSecondaryReadRequest(request, rawLatest, turnResults);
+      if (secondary) return generate(secondary.request, signal);
+    }
     return generate(
       {
         ...request,
@@ -1116,6 +1296,7 @@ export async function routeGeneration(
     );
   }
   const latest = endMessage.text;
+  pendingSecondaryReads.delete(latest.trim());
   const directPage = directPageCommand(latest);
   const pageTool = request.tools.find((t) => t.name === 'open_page');
   const sectionEnum = pageTool?.parameters?.properties?.section?.enum as string[] | undefined;
@@ -1134,7 +1315,9 @@ export async function routeGeneration(
   if (directPage && pageTool) return call('open_page', { section: directPage }, 'navigation-' + Date.now() + '-' + (++navigationSequence));
   if (
     asksForInboxTriage(latest) &&
-    !/\b(?:send|sent|delete|archive|forward|mark|move|never|don['’]t|do not|last week|last month)\b/i.test(hideQuotedData(latest)) &&
+    !/\b(?:send|sent|delete|archive|forward|mark|move|never|don['’]t|do not|last week|last month|calendar|schedule|events?|free time|reminders?|tasks?|weather|workouts?|sleep|briefing)\b/i.test(
+      hideQuotedData(latest),
+    ) &&
     request.tools.some((tool) => tool.name === 'read_mail_inbox')
   ) {
     return call('read_mail_inbox', { unread: /\bunread\b/i.test(hideQuotedData(latest)) }, 'mail-inbox-' + Date.now() + '-' + (++navigationSequence));
@@ -1187,12 +1370,15 @@ export async function routeGeneration(
     .map((p) => p.text)
     .join('\n')
     .trim();
+  const foldedChoice = foldMultiSelectCalls(calls, availableOperations);
   const resolvedChoice: SelectionChoice | null =
     calls.length === 1 && calls[0].name === 'select_capability'
       ? { ...(calls[0].arguments as unknown as SelectionChoice) }
-      : calls.length === 0 && hasPriorReadResult && plainReply && !referencesMailbox(latest) && !requestsUnsupportedAction(latest)
-        ? { requestSummary: 'Follow-up over prior read results', requirements: [], needsUnavailableData: false, operation: 'conversation', section: 'assistant' }
-        : null;
+      : foldedChoice
+        ? foldedChoice
+        : calls.length === 0 && hasPriorReadResult && plainReply && !referencesMailbox(latest) && !requestsUnsupportedAction(latest)
+          ? { requestSummary: 'Follow-up over prior read results', requirements: [], needsUnavailableData: false, operation: 'conversation', section: 'assistant' }
+          : null;
   if (!resolvedChoice) return referencesMailbox(latest) ? mailLimit() : text(questions.intent);
   const choice = resolvedChoice;
   if (!availableOperations.includes(choice.operation)) return text(questions.intent);
@@ -1248,15 +1434,16 @@ export async function routeGeneration(
   let operation = choice.operation;
   if (!Array.isArray(choice.requirements)) return text(questions.intent);
   const unavailable = (selection.parameters.properties?.requirements?.items?.enum as string[] | undefined) ?? [];
+  const normalizedRequirements = effectiveRequirements(operation, choice.requirements);
   const oneOff =
     choice.section === 'plan' &&
     ['prepare_event', 'prepare_meal'].includes(operation) &&
-    choice.requirements.length === 1 &&
-    choice.requirements[0] === 'recurrence' &&
+    normalizedRequirements.length === 1 &&
+    normalizedRequirements[0] === 'recurrence' &&
     explicitOneOffCalendarDraft(latest);
   if (oneOff) operation = 'prepare_event';
-  else if (choice.requirements.some((value) => unavailable.includes(value))) operation = 'unavailable';
-  else if (choice.requirements.some((value) => !Object.hasOwn(questions, value))) return text(questions.intent);
+  else if (normalizedRequirements.some((value) => unavailable.includes(value))) operation = 'unavailable';
+  else if (normalizedRequirements.some((value) => !Object.hasOwn(questions, value))) return text(questions.intent);
   const domains: Record<string, string> = {
     prepare_event: 'plan',
     prepare_task: 'plan',
@@ -1342,6 +1529,24 @@ export async function routeGeneration(
     );
   }
   if (operation === 'search_app' && choice.section === 'nutrition') operation = 'nutrition_view';
+  const rawSecondary = Array.isArray(choice.secondaryOperations) ? choice.secondaryOperations : [];
+  let secondaryOps: string[] = [];
+  for (const op of rawSecondary) {
+    if (
+      typeof op === 'string' &&
+      multiReadOperations.includes(op) &&
+      availableOperations.includes(op) &&
+      presentTools.has(op) &&
+      !secondaryOps.includes(op)
+    ) {
+      secondaryOps.push(op);
+    }
+  }
+  if (secondaryOps.length > 0 && operation === 'day_plan' && presentTools.has('list_calendar_events')) {
+    operation = 'list_calendar_events';
+  }
+  secondaryOps = secondaryOps.filter((op) => op !== operation).slice(0, 2);
+  setPendingSecondaryReads(latest, secondaryOps);
   const selected = request.tools.find((t) => t.name === operation);
   if (!selected) return text(limitations[choice.section]);
   const tool = JSON.parse(JSON.stringify(selected)) as NativeToolDefinition;

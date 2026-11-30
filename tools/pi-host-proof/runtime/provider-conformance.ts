@@ -270,9 +270,8 @@ export async function runProviderConformance() {
       return { content: [] };
     });
     const result = await stream(input, { signal: AbortSignal.abort('cancelled') }).result();
-    // Upstream Models maps cancellation during auth setup to an error event.
-    // The provider itself must retain its aborted classification.
-    expect(result.stopReason).to.equal('error');
+    // Upstream Models preserves the pre-aborted stop reason without calling the provider.
+    expect(result.stopReason).to.equal('aborted');
     const provider = appleFoundationProvider({
       generate: async () => {
         calls++;

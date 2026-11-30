@@ -51,7 +51,7 @@ export async function runLifecycleProof() {
     {
       models: createModels(),
       registry,
-      onReport: (error, info) => errors.push({ error: String(error), info }),
+      onReport: (report) => errors.push({ error: String(report.error), info: report }),
     },
     {
       now,
@@ -77,7 +77,7 @@ export async function runLifecycleProof() {
     assert(records.items.length === 0, 'New lifecycle proof requires an empty database');
     id = await root.commit((tx) => tx.createTask(Sleeper, { until: now() + (live ? 10000 : 60000) }, { ownership: { kind: 'conversation' } }), context);
   }
-  let unlisten: (() => void) | undefined;
+  let unlisten: { detach(): void } | undefined;
   async function waitForStatus(expected: string): Promise<TaskRecord<{ until: number }, { phase: string }, { wokeAt: number }>> {
     const current = (await harness.getTask(id!, context)) as TaskRecord<{ until: number }, { phase: string }, { wokeAt: number }>;
     if (current.state.status === expected) return current;
@@ -95,20 +95,23 @@ export async function runLifecycleProof() {
             again = false;
             const task = (await harness.getTask(id!, context)) as TaskRecord<{ until: number }, { phase: string }, { wokeAt: number }>;
             if (task.state.status === expected) {
-              unlisten?.();
+              unlisten?.detach();
               resolve(task);
               return;
             }
           } while (again);
         } catch (error) {
-          unlisten?.();
+          unlisten?.detach();
           reject(error);
         } finally {
           checking = false;
         }
       };
-      unlisten = harness.subscribeCommits(() => {
-        void inspect();
+      unlisten = harness.observeCommits({
+        advance: () => {
+          void inspect();
+        },
+        end: () => {},
       });
       void inspect();
     });
@@ -149,7 +152,7 @@ export async function runLifecycleProof() {
       let foregroundTail: Promise<void> = Promise.resolve();
       globalThis.piSetForeground = (active: boolean, done: (error: string, ok: boolean) => void) => {
         const transition = async () => {
-          unlisten?.();
+          unlisten?.detach();
           if (!active) {
             await session.deactivate();
             snapshot('paused', sleeping);
@@ -176,7 +179,7 @@ export async function runLifecycleProof() {
       };
     });
   } finally {
-    unlisten?.();
+    unlisten?.detach();
     globalThis.piSetForeground = undefined;
     await session.deactivate();
   }

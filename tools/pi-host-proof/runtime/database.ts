@@ -71,6 +71,11 @@ export class NativeDatabase implements SqliteDatabase {
     return {
       exec: async (sql: string) => { await query(sql, [], 'exec'); },
       run: async (sql: string, ...params: SqliteValue[]) => { await query(sql, params, 'run'); },
+      runCounted: async (sql: string, ...params: SqliteValue[]) => {
+        await query(sql, params, 'run');
+        const rows = await query('SELECT changes() AS count', [], 'rows');
+        return Number(rows[0]?.count ?? 0);
+      },
       get: async <T extends object>(sql: string, ...params: SqliteValue[]) => (await query(sql, params, 'rows'))[0] as T | undefined,
       all: async <T extends object>(sql: string, ...params: SqliteValue[]) => (await query(sql, params, 'rows')) as T[],
     };
@@ -78,6 +83,9 @@ export class NativeDatabase implements SqliteDatabase {
 
   exec(sql: string): Promise<void> { return this.enqueue(() => this.executor().exec(sql)); }
   run(sql: string, ...params: SqliteValue[]): Promise<void> { return this.enqueue(() => this.executor().run(sql, ...params)); }
+  runCounted(sql: string, ...params: SqliteValue[]): Promise<number> {
+    return this.enqueue(() => this.executor().runCounted(sql, ...params));
+  }
   get<T extends object>(sql: string, ...params: SqliteValue[]): Promise<T | undefined> {
     return this.enqueue(() => this.executor().get<T>(sql, ...params));
   }

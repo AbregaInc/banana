@@ -64,6 +64,7 @@ export interface NativeModelRequest {
   toolChoice?: 'auto' | 'none' | 'required';
   temperature?: number;
   maxTokens?: number;
+  contextWindow?: number;
   backend?: string;
   modelId?: string;
   sessionId?: string;

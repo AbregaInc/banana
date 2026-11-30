@@ -2,7 +2,7 @@
 
 The integrated Banana Assistant and a standalone proof app run upstream Pi Durable inside native JavaScriptCore on Mac, iPhone and iPad. See [app integration](../../docs/research/PI-APPLE-APP-INTEGRATION.md) for the usable Assistant and its checks. The host supplies missing platform APIs and native SQLite. Banana capabilities use Pi's public extension API. The proof app does not load Banana services or user stores.
 
-Upstream is pinned to `earendil-works/pi` commit `ede2c9b468d8e061c557d16957513715e6d49cd6`. `generate.py` refuses a different commit or tracked modifications in the four upstream packages it bundles. No Pi scheduler, recovery, registry, history or storage implementation is replaced.
+Upstream is pinned to `earendil-works/pi` commit `e5b8f2764293aca32cb359604109b1075a29ea5b`. `generate.py` refuses a different commit or tracked modifications in the upstream packages it bundles. No Pi scheduler, recovery, registry, history or storage implementation is replaced.
 
 ## Integration boundaries
 
@@ -27,7 +27,7 @@ A JavaScriptCore bootstrap supplies the execution environment; this cannot be a 
 
 Schema translation currently accepts objects with named required/optional properties, arrays, strings/string enums, numbers, integers and booleans. It rejects unions, references, patterns, numeric constraints and explicitly open additional-properties schemas. Unsupported keywords fail before inference. This deliberately limited subset avoids silently weakening schemas; Pi also validates actual arguments before tool execution.
 
-Responses are buffered per native generation and emitted as complete Pi content blocks, not token-by-token native streaming. Token usage is unreported (zero), not estimated. On-device availability and context size are probed from the native model. Cancellation rejects the JS request, cancels its Swift task and ignores late completion; host shutdown cancels pending tasks. The upstream `Models` wrapper classifies a pre-aborted auth/setup operation as `error`; the provider classifies cancellation reaching generation as `aborted`. Core behavior is retained and covered by the contract tests.
+Responses are buffered per native generation and emitted as complete Pi content blocks, not token-by-token native streaming. Token usage is unreported (zero), not estimated. On-device availability and context size are probed from the native model. Cancellation rejects the JS request, cancels its Swift task and ignores late completion; host shutdown cancels pending tasks. Both the upstream `Models` wrapper and the provider classify pre-aborted and cancelled generations as `aborted`. Core behavior is retained and covered by the contract tests.
 
 The app deployment target remains iOS 26.1; the Assistant requires iOS/iPadOS/macOS 27 for correct tool continuation through the public executor API and preserved tool intent. Older systems show an explicit availability message. Runtime results cover the OS versions listed in the reports.
 

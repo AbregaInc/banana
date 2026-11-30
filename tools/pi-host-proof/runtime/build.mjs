@@ -7,10 +7,10 @@ const directory = dirname(fileURLToPath(import.meta.url));
 const upstream = resolve(process.argv[2]);
 const output = resolve(process.argv[3]);
 mkdirSync(output, { recursive: true });
-const packages = { 'pi-ai': 'ai', 'pi-telemetry': 'telemetry', 'pi-durable': 'durable', chord: 'chord' };
+const packages = { 'pi-ai': 'ai', 'pi-telemetry': 'telemetry', 'pi-durable': 'durable', 'pi-schema': 'schema', 'pi-codemode': 'codemode', chord: 'chord' };
 const plugin = { name: 'reviewed-upstream-source', setup(builder) {
-  builder.onResolve({ filter: /^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|chord)(\/.*)?$/ }, ({ path }) => {
-    const [, name, suffix] = path.match(/^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|chord)(\/.*)?$/);
+  builder.onResolve({ filter: /^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|pi-schema|pi-codemode|chord)(\/.*)?$/ }, ({ path }) => {
+    const [, name, suffix] = path.match(/^@earendil-works\/(pi-ai|pi-telemetry|pi-durable|pi-schema|pi-codemode|chord)(\/.*)?$/);
     const base = resolve(upstream, 'packages', packages[name], 'src', suffix ? suffix.slice(1) : 'index');
     return { path: existsSync(base + '.ts') ? base + '.ts' : resolve(base, 'index.ts') };
   });

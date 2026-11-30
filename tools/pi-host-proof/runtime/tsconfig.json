@@ -29,6 +29,16 @@
         "../../../../pi-upstream/packages/durable/src/*.ts",
         "../../../../pi-upstream/packages/durable/src/*/index.ts"
       ],
+      "@earendil-works/pi-schema": ["../../../../pi-upstream/packages/schema/src/index.ts"],
+      "@earendil-works/pi-schema/*": [
+        "../../../../pi-upstream/packages/schema/src/*.ts",
+        "../../../../pi-upstream/packages/schema/src/*/index.ts"
+      ],
+      "@earendil-works/pi-codemode": ["../../../../pi-upstream/packages/codemode/src/index.ts"],
+      "@earendil-works/pi-codemode/*": [
+        "../../../../pi-upstream/packages/codemode/src/*.ts",
+        "../../../../pi-upstream/packages/codemode/src/*/index.ts"
+      ],
       "@earendil-works/pi-telemetry": ["../../../../pi-upstream/packages/telemetry/src/index.ts"],
       "typebox": ["../../../../pi-upstream/node_modules/typebox/build/index.d.mts"],
       "chai": ["../../../../pi-upstream/node_modules/@types/chai/index.d.ts"]

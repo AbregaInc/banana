@@ -1,9 +1,9 @@
 {
   "upstream": "https://github.com/earendil-works/pi",
-  "commit": "ede2c9b468d8e061c557d16957513715e6d49cd6",
+  "commit": "e5b8f2764293aca32cb359604109b1075a29ea5b",
   "files": {
     "pi-bootstrap.js": "b405a321cd4ff022b67d288a345e8db8e124a228a4bc2ddbb04896ce73b2a575",
-    "pi-agent.js": "b4882f3ad92055d4df4420dc51c32ee2ebfa977fe28d078cffc273da0c76d831",
-    "pi-mail.js": "31f0c7ecca147b1bd61f6db92979036f1a664582683ca904bac2fd6020513568"
+    "pi-agent.js": "59be615d4ce18056e1f64c3026bff8ad41c3f055306e99663378e7e05bf518e3",
+    "pi-mail.js": "0ea033ff6f645f8e9a0e7651e08013c9e676e9fa10edfd3d82035219028aa274"
   }
 }

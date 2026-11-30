@@ -1417,3 +1417,241 @@ test('new daily, health, task, routine, weather and podcast capabilities route c
   assert.equal(followCalls, 2);
   assert.match(textPart(followRes).text, /13 km/);
 });
+
+test('routeGeneration supports multi-domain secondaryOperations for read-only briefings and promotes day_plan', async () => {
+  const fullTools = [
+    'day_plan',
+    'list_calendar_events',
+    'find_free_time',
+    'list_tasks',
+    'prepare_task',
+    'read_weather',
+    'read_sleep_health',
+    'read_mail_inbox',
+  ];
+
+  // 1. Compound briefing choosing primary day_plan + secondary read_weather & list_tasks promotes day_plan -> list_calendar_events
+  //    and exposes only one secondary read tool at a time (never write tools), then synthesizes with tools: [].
+  const briefingPrompt = 'Give me a morning briefing: what is on my schedule, my overdue tasks, and today weather?';
+  let step1Calls = 0;
+  const firstCall = await routeGeneration(request(briefingPrompt, fullTools), async (next) => {
+    step1Calls++;
+    if (step1Calls === 1) {
+      assert.ok(next.tools[0].parameters.properties?.secondaryOperations);
+      return pick('day_plan', { section: 'plan', secondaryOperations: ['read_weather', 'prepare_task', 'list_tasks'] });
+    }
+    assert.deepEqual(
+      next.tools.map((t) => t.name),
+      ['list_calendar_events'],
+    );
+    return response('list_calendar_events', { startDate: 'today' });
+  });
+  assert.equal(step1Calls, 2);
+  assert.equal(callPart(firstCall).name, 'list_calendar_events');
+
+  // Continuation 1 -> fetches read_weather (skips prepare_task because write tools are excluded from secondary reads).
+  const req2 = request(briefingPrompt, fullTools);
+  req2.messages.push(
+    { role: 'assistant', content: [callPart(firstCall)] },
+    { role: 'toolResult', toolCallId: callPart(firstCall).id, toolName: 'list_calendar_events', text: JSON.stringify({ items: [{ title: 'Standup' }] }) },
+  );
+  const secondCall = await routeGeneration(req2, async (next) => {
+    assert.deepEqual(
+      next.tools.map((t) => t.name),
+      ['read_weather'],
+    );
+    assert.equal(next.toolChoice, 'required');
+    return response('read_weather', { day: 'today' });
+  });
+  assert.equal(callPart(secondCall).name, 'read_weather');
+
+  // Continuation 2 -> fetches list_tasks.
+  const req3 = request(briefingPrompt, fullTools);
+  req3.messages.push(
+    { role: 'assistant', content: [callPart(firstCall)] },
+    { role: 'toolResult', toolCallId: callPart(firstCall).id, toolName: 'list_calendar_events', text: JSON.stringify({ items: [{ title: 'Standup' }] }) },
+    { role: 'assistant', content: [callPart(secondCall)] },
+    { role: 'toolResult', toolCallId: callPart(secondCall).id, toolName: 'read_weather', text: JSON.stringify({ days: [{ condition: 'Rain', highF: 51, lowF: 39 }] }) },
+  );
+  const thirdCall = await routeGeneration(req3, async (next) => {
+    assert.deepEqual(
+      next.tools.map((t) => t.name),
+      ['list_tasks'],
+    );
+    return response('list_tasks', { status: 'overdue' });
+  });
+  assert.equal(callPart(thirdCall).name, 'list_tasks');
+
+  // Continuation 3 -> all secondary domains fetched; synthesizes with tools: [].
+  const req4 = request(briefingPrompt, fullTools);
+  req4.messages.push(
+    { role: 'assistant', content: [callPart(firstCall)] },
+    { role: 'toolResult', toolCallId: callPart(firstCall).id, toolName: 'list_calendar_events', text: JSON.stringify({ items: [{ title: 'Standup' }] }) },
+    { role: 'assistant', content: [callPart(secondCall)] },
+    { role: 'toolResult', toolCallId: callPart(secondCall).id, toolName: 'read_weather', text: JSON.stringify({ days: [{ condition: 'Rain', highF: 51, lowF: 39 }] }) },
+    { role: 'assistant', content: [callPart(thirdCall)] },
+    { role: 'toolResult', toolCallId: callPart(thirdCall).id, toolName: 'list_tasks', text: JSON.stringify({ tasks: [{ title: 'Submit claim' }] }) },
+  );
+  const finalOut = await routeGeneration(req4, async (next) => {
+    assert.deepEqual(next.tools, []);
+    return { content: [{ type: 'text', text: 'Standup, Rain 51F, and overdue Submit claim.' }] };
+  });
+  assert.match(textPart(finalOut).text, /Standup.*51F.*Submit claim/);
+});
+
+test('routeGeneration folds parallel read-only select_capability calls and fails closed on writes or navigation mixes', async () => {
+  const tools = [
+    'list_calendar_events',
+    'list_tasks',
+    'read_weather',
+    'read_workouts',
+    'read_sleep_health',
+    'create_note',
+    'open_page',
+  ];
+
+  // 1. Concurrent read_weather + list_tasks folds cleanly and sequences the secondary read.
+  const briefingPrompt = "today's weather and my overdue reminders";
+  let stepCalls = 0;
+  const firstCall = await routeGeneration(request(briefingPrompt, tools), async (next) => {
+    stepCalls++;
+    if (stepCalls === 1) {
+      return {
+        content: [
+          ...pick('read_weather', { section: 'plan' }).content,
+          ...pick('list_tasks', { section: 'plan' }).content,
+        ],
+      };
+    }
+    assert.deepEqual(
+      next.tools.map((t) => t.name),
+      ['read_weather'],
+    );
+    return response('read_weather', { day: 'today' });
+  });
+  assert.equal(stepCalls, 2);
+  assert.equal(callPart(firstCall).name, 'read_weather');
+
+  const req2 = request(briefingPrompt, tools);
+  req2.messages.push(
+    { role: 'assistant', content: [callPart(firstCall)] },
+    { role: 'toolResult', toolCallId: callPart(firstCall).id, toolName: 'read_weather', text: JSON.stringify({ days: [{ condition: 'Clear' }] }) },
+  );
+  const secondCall = await routeGeneration(req2, async (next) => {
+    assert.deepEqual(
+      next.tools.map((t) => t.name),
+      ['list_tasks'],
+    );
+    return response('list_tasks', { status: 'overdue' });
+  });
+  assert.equal(callPart(secondCall).name, 'list_tasks');
+
+  // 2. Concurrent read_workouts + read_sleep_health folds cleanly with cross-section targets.
+  let healthCalls = 0;
+  const healthCall = await routeGeneration(request('workouts this week and sleep last night', tools), async (next) => {
+    healthCalls++;
+    if (healthCalls === 1) {
+      return {
+        content: [
+          ...pick('read_workouts', { section: 'workouts' }).content,
+          ...pick('read_sleep_health', { section: 'review' }).content,
+        ],
+      };
+    }
+    assert.deepEqual(
+      next.tools.map((t) => t.name),
+      ['read_workouts'],
+    );
+    return response('read_workouts', { range: 'this_week' });
+  });
+  assert.equal(callPart(healthCall).name, 'read_workouts');
+
+  // 3. Any write or navigation operation mixed into multiple select_capability calls fails closed.
+  const writeMixOut = await routeGeneration(request('save a note and open notes', tools), async () => ({
+    content: [
+      ...pick('create_note', { section: 'notes' }).content,
+      ...pick('open_page', { section: 'notes' }).content,
+    ],
+  }));
+  assert.equal(textPart(writeMixOut).text, 'What would you like me to do?');
+
+  // 4. Non-empty requirements in any concurrent call also fails closed (except hallucinated recurrence/multiple_timezones on read ops).
+  const reqMixOut = await routeGeneration(request('check weather and tasks', tools), async () => ({
+    content: [
+      ...pick('read_weather', { section: 'plan', requirements: ['date'] }).content,
+      ...pick('list_tasks', { section: 'plan' }).content,
+    ],
+  }));
+  assert.equal(textPart(reqMixOut).text, 'What would you like me to do?');
+
+  const editReqOut = await routeGeneration(request('change workouts and sleep', tools), async () => ({
+    content: [
+      ...pick('read_workouts', { section: 'workouts', requirements: ['existing_record_change'] }).content,
+      ...pick('read_sleep_health', { section: 'review' }).content,
+    ],
+  }));
+  assert.equal(textPart(editReqOut).text, 'What would you like me to do?');
+});
+
+test('routeGeneration deduplicates duplicate Stage-2 single read calls and ignores hallucinated scheduling requirements on read ops', async () => {
+  const tools = ['list_calendar_events', 'read_weather', 'read_workouts', 'read_sleep_health', 'prepare_event', 'open_page'];
+
+  // 1. Duplicate Stage-2 calls to a single allowed read tool collapse to the first call.
+  let stage = 0;
+  const dedupedWeather = await routeGeneration(request('Weather today?', tools), async () => {
+    stage++;
+    if (stage === 1) return pick('read_weather', { section: 'plan' });
+    return {
+      content: [
+        ...response('read_weather', { period: 'today' }).content,
+        ...response('read_weather', { day: 'today', period: 'today' }).content,
+      ],
+    };
+  });
+  assert.equal(callPart(dedupedWeather).name, 'read_weather');
+
+  // 2. Duplicate Stage-2 write calls still fail closed.
+  let writeStage = 0;
+  const dupWrite = await routeGeneration(request('Draft Lunch tomorrow at 13:00', tools), async () => {
+    writeStage++;
+    if (writeStage === 1) return pick('prepare_event', { section: 'plan' });
+    return {
+      content: [
+        ...response('prepare_event', { title: 'Lunch', time: '13:00', dayEvidence: 'tomorrow' }).content,
+        ...response('prepare_event', { title: 'Lunch 2', time: '14:00', dayEvidence: 'tomorrow' }).content,
+      ],
+    };
+  });
+  assert.equal(textPart(dupWrite).text, 'What would you like me to do?');
+
+  // 3. Hallucinated multiple_timezones/recurrence on read_workouts + read_sleep_health or list_calendar_events are ignored,
+  //    while existing_record_change on reads and multiple_timezones on prepare_event remain blocked.
+  let hsCalls = 0;
+  const healthRead = await routeGeneration(request('Show my workouts this week and sleep last night.', tools), async (next) => {
+    hsCalls++;
+    if (hsCalls === 1) {
+      return {
+        content: [
+          ...pick('read_workouts', { section: 'workouts', requirements: ['multiple_timezones'] }).content,
+          ...pick('read_sleep_health', { section: 'review', requirements: ['multiple_timezones'] }).content,
+        ],
+      };
+    }
+    assert.deepEqual(next.tools.map((t) => t.name), ['read_workouts']);
+    return response('read_workouts', { period: 'this_week' });
+  });
+  assert.equal(callPart(healthRead).name, 'read_workouts');
+
+  let recurCalls = 0;
+  const recurringRead = await routeGeneration(request('Show my recurring meetings this month', tools), async () => {
+    recurCalls++;
+    if (recurCalls === 1) return pick('list_calendar_events', { section: 'plan', requirements: ['recurrence'] });
+    return response('list_calendar_events', { period: 'thisMonth' });
+  });
+  assert.equal(callPart(recurringRead).name, 'list_calendar_events');
+
+  const blockedWrite = await routeGeneration(request('Add flight with multiple timezones tomorrow at 10:00', tools), async () =>
+    pick('prepare_event', { section: 'plan', requirements: ['multiple_timezones'] }),
+  );
+  assert.match(textPart(blockedWrite).text, /can’t/);
+});

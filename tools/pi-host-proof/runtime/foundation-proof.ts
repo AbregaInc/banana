@@ -48,7 +48,7 @@ export async function runFoundationProof() {
     );
   }
   const storage = await SqliteStorage.open(new NativeDatabase());
-  const harness = await Harness.open(storage, { models, registry, onReport: (error) => nativeLog(String(error)) }, BACKGROUND_CONTEXT);
+  const harness = await Harness.open(storage, { models, registry, onReport: (report) => nativeLog(String(report.error)) }, BACKGROUND_CONTEXT);
   try {
     const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: { provider: 'apple-foundation', modelId: 'on-device' } } });
     const input: InputSubmissionDraft = {

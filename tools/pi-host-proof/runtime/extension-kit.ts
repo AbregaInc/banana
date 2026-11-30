@@ -22,7 +22,7 @@ export function finishNudge(isFinished: () => boolean, message: string): HookReg
     onYield: async () => {
       if (isFinished() || nudged) return undefined;
       nudged = true;
-      return { continue: message };
+      return { kind: 'continue', continue: message };
     },
   });
 }

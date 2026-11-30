@@ -146,7 +146,7 @@ export async function runMailReply(
   const registry = createRegistry();
   const mode = request.email?.mode ?? 'reply';
   registry.install(mailExtension(native, outcome, request.picker !== false, { mode }));
-  const harness = await Harness.open(new MemoryStorage(), { models, registry, onReport: (error) => console.error(String(error)) }, context);
+  const harness = await Harness.open(new MemoryStorage(), { models, registry, onReport: (report) => console.error(String(report.error)) }, context);
   try {
     // The composer runs in the background: the native side chooses the level (off while the owner waits).
     const thinkingLevel = thinkingFor(model, { interactive: request.interactive === true, requested: request.thinking ?? 'off' });
