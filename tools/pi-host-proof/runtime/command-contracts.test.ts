@@ -30,6 +30,10 @@ test('explicit single-day availability grounds the order, duration, date and bou
   {date:'tomorrow',durationMinutes:60,after:'13:00',before:'17:00',limit:1});
  assert.deepEqual(availabilityCommand('When am I available 2026-12-14 in the morning?'),
   {date:'2026-12-14',durationMinutes:30,after:'09:00',before:'12:00'});
+ assert.deepEqual(availabilityCommand('When am I free tomorrow afternoon for 30 minutes?'),
+  {date:'tomorrow',durationMinutes:30,after:'12:00',before:'17:00'});
+ assert.deepEqual(availabilityCommand('When am I free for an hour on 2026-12-14 morning?'),
+  {date:'2026-12-14',durationMinutes:60,after:'09:00',before:'12:00'});
  assert.equal(availabilityCommand('When am I free tomorrow if Noor is also available?'),null);
  assert.equal(availabilityCommand('Find my note "When am I free tomorrow?"'),null);
 });

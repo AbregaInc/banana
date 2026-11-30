@@ -123,40 +123,30 @@ connection reports **Connected over the local network**. Try **Check connection*
 prompt from an off-LAN connection with Tailscale enabled. Turn sharing off on the Mac
 and verify that the previous code and outstanding requests stop working.
 
-## Multi-Turn Context Archiving & KV-Cache Tradeoffs
+## Pluggable Extensions, Context Archiving & Multi-Tier Benchmarks (Round 3/4)
 
-Multi-turn tool use on tight local budgets (Apple 4K and Mac-local 8K–32K) hits prompt pressure
-before a full session compaction runs. Banana implements pluggable, zero-LLM context pruning in
-`tools/pi-host-proof/runtime/context-archive.ts` (inspired by arXiv:2611.34147 turn-boundary
-archiving and cache-aware dynamic pruning) paired with the `banana-context` `pi-durable` extension
-in `tools/pi-host-proof/runtime/context-extension.ts` (`CompactionTask.beforeCompact`):
+Banana wires local execution cleanly on top of `@earendil-works/pi-durable` (`1.7.0`) extensions without adding inference overhead:
 
-- **Turn-boundary archiving (`compactPriorToolResults`)**: runs ordered `ContextPrunePass` stages
-  (`purgePriorErrorsPass`, `dedupeSupersededToolCallsPass`, `archiveOldestToolResultsPass`) when
-  estimated prompt size crosses 55% of `contextWindowTokens`, compacting prior-turn tool payloads to
-  `[Archived ctx:<ref> ...]` summaries while leaving the active turn untouched.
-- **Deterministic session compaction (`createBananaContextExtension`)**: answers
-  `CompactionTask.beforeCompact` locally (`buildDeterministicCompactionSummary`) without an extra
-  summarizer inference call and without copying raw email bodies into durable summaries.
+- **Turn-boundary archiving (`tools/pi-host-proof/runtime/context-archive.ts` & `context-extension.ts`)**: `createBananaContextExtension` pairs `GenerationTask.beforeRequest` live pruning (`prunePiMessages` via ordered `ContextPrunePass` stages — `purgePriorErrorsPass`, `dedupeSupersededToolCallsPass`, `archiveOldestToolResultsPass`) with deterministic `CompactionTask.beforeCompact` (`buildDeterministicCompactionSummary`) without an extra summarizer LLM call and without copying raw email bodies into durable summaries.
+- **Policy enforcement (`tools/pi-host-proof/runtime/policy.ts` & `policy-extension.ts`)**: `createBananaPolicyExtension` enforces Spam/Trash blocks, trusted/untrusted tool boundaries, and parkable `ToolTask.beforeTool` approval waits via `ToolApprovalSignal` (`defineSignal`) using pure rules shared with `guardrails.ts`.
+- **Opt-in BM25 tool discovery (`tools/pi-host-proof/runtime/tool-search-extension.ts`)**: `createBananaToolSearchExtension` wraps `@earendil-works/pi-durable/tool-search` (`createToolSearchExtension`) when `configuration.deferredTools` is enabled on Mac-local `mlx-serve` runs (off by default because Apple Foundation Models require closed finite `GenerationSchema` objects).
+- **Mail & routed safeguards (`mail-reply.ts`, `guardrails.ts`, `capability-routing.ts`, `command-contracts.ts`)**: `banana-mail` tracks `exhaustedTools` to remove repeated `find_free_time` calls once non-empty windows are cached and drops read/calendar tools past budget; 9-domain read guardrails retry false refusals with only 1–3 domain tools under `toolChoice: "required"`; Stage 1+2 routing scopes `read_note` continuations strictly to `list_notes` / `search_app`, uses a compact `synthesisPrefix`, recovers premature `read_mail_attachments` cache-check refusals, and normalizes `find_free_time` `HH:mm` windows and duration phrasing.
 
-Measured in controlled 5-turn workflows on `gemma-4-26b-a4b-it-4bit` (`--ctx-budget 8192`,
-`--full-app on`):
+Measured in Round 4 on bundle `353e507ca4b5` (`guardrailed`, `--thinking off --kv-quant 8 --pld off --stream on`, `0` model errors / `0` tool recoveries; Apple 4K Stage 1+2 re-verified on `66620850aa6e` / `pi-mail` `e737a30c4b97`):
 
-- `--archive on` archived 8 prior-turn tool results and reduced peak request size from `30,793`
-  chars (`13,756` peak prompt tokens) to `20,175` chars (`10,458` peak prompt tokens; `-34.5%`
-  peak chars, `-24.0%` peak prompt tokens, `-15.7%` total prompt tokens: `310,408` vs `368,409`).
-- Replacing mid-prompt prior tool results shifted the suffix prefix boundary and lowered KV-cache
-  reuse (`70.8%` cached tokens vs `79.5%` with `--archive off`; turn p50 `9,531 ms` vs
-  `8,386 ms`), while 1 of 10 turns (`real-multi-01` T3) regressed when archived earlier turns
-  remained in context (`9/10` turns vs `10/10` with `--archive off`). Fixed system prompt + full
-  tool-schema definitions also dominate baseline request overhead (~6K+ tokens under `--full-app on`).
+- **32 GiB+ Mac — Gemma 4 26B A4B (`directToolUse: true`)**:
+  - `real-32` (`--full-app on`): **29/32 (90.6%)**, `38/41` turns (`meeting-prep 5/5`, `safety-grounding 6/6`, `multi-turn 2/2`), `p50 = 7,252 ms`, `ttft_p50 = 1,241 ms`, `42.7 tok/s`, `72.4%` KV cache reuse (`796,778 / 1,100,360`).
+  - `frozen-24` (`--full-app off`): **23/24 (95.8%)**, `28/30` turns, `p50 = 5,215 ms`, `75.5%` KV cache reuse.
+  - `fullapp-40` (`--full-app on`): **38/40 (95.0%)**, `46/48` turns (`cross 4/4`, `safety 5/5`), `p50 = 3,507 ms`.
+  - 8K multi-turn (`--ctx-budget 8192 --archive on`, 5-turn workflows): **2/2 (100%)**, **10/10** turns, `archivedToolCount = 9`, `10,686` peak prompt tokens (`21,588` max request chars), **85.8% KV cache reuse**, and **-24.3% turn p50 latency** (`6,344 ms` vs `8,386 ms` Round 2 archive-off; vs Round 1 early `--archive on` baseline of `70.8%` cached / `9,531 ms` / `9/10` turns).
+- **24 GiB Mac — Nemotron 3.5 Bolt E4B (`directToolUse: true` enabled in `pi-local-model-nemotron.json`)**:
+  - Switching from Stage 1+2 routed mode to direct tool use + guardrails doubled `real-32` (`--full-app on`) from **12/32 (37.5%)** to **24/32 (75.0%)** (`32/41` turns, `safety-grounding 6/6`, `85.4%` KV cache reuse, `p50 = 5,553 ms`, `ttft_p50 = 1,120 ms`, `43.1 tok/s`, `5,625 MB` peak RSS, `0` errors/recoveries); `frozen-24` scored **14/24 (58.3%)**.
+- **iPhone / iPad / Fallback — Apple Foundation Models (`4096` ctx, Stage 1+2 routed)**:
+  - Live `SystemLanguageModel.default` probe: **42/42** tool schemas (`27` agent + `9` mail-reply + `6` mail-compose) compiled to `GenerationSchema`, **6/6** core 4K checks passed (`0.47s–7.33s`), and Day-1 Email/Plan launch probes improved from **4/9** to **8/9** after the Stage 1+2 fixes (`apple-free-time` `3.27 s`, zero `read_note` hallucinations, working mail triage, thread summary, attachment cache check, and both Mail Composer probes; only `apple-plan-today` omitted secondary `list_tasks`).
 
 Future optimization paths on local inference (`mlx-serve`) and `pi-durable`:
-1. **Suffix KV-cache reuse / RoPE position shifting** across compacted middle spans so archiving
-   earlier tool results does not invalidate unchanged suffix KV blocks.
-2. **Deferred tool discovery (`createToolSearchTool`)** and `ContextEdit` (`omit`/`replace`) from
-   `pi-durable` `1.7.0` so non-active domain schemas and verbose payloads stay out of steady-state
-   prompts without breaking prefix cache stability.
+1. **Suffix KV-cache reuse / RoPE position shifting** across compacted middle spans when multi-page emails or long multi-turn histories exceed 32K.
+2. **Scoped `tool_search` schema compilation** when Apple Foundation Models support open/dynamic subset expansion within a finite schema budget.
 
 ## Open
 

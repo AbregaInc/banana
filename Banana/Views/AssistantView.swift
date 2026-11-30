@@ -295,23 +295,24 @@ struct AssistantView: View {
     /// starts the sentence in the input; the protein view opens at once, with no model turn.
     private struct Starter: Identifiable {
         let title: String, symbol: String, prefill: String?
+        var sendsImmediately: Bool = false
         var id: String { title }
     }
     private var starters: [Starter] {
         var list = [
-            Starter(title: "Plan my day", symbol: "calendar", prefill: "What’s on my schedule and reminders today?"),
+            Starter(title: "Plan my day", symbol: "calendar", prefill: "What’s on my schedule and reminders today?", sendsImmediately: true),
             Starter(title: "Find free time", symbol: "clock", prefill: "When am I free "),
             Starter(title: "Log a meal", symbol: "fork.knife", prefill: "Log "),
             Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "),
             Starter(title: "Add a reminder", symbol: "checklist", prefill: "Remind me to "),
         ]
         if ModuleStore.shared.includes(.email) {
-            list.insert(Starter(title: "Triage my inbox", symbol: "envelope", prefill: "What emails need my reply or attention today?"), at: 1)
+            list.insert(Starter(title: "Triage my inbox", symbol: "envelope", prefill: "What emails need my reply or attention today?", sendsImmediately: true), at: 1)
         }
         #if BANANA_MODULE_WORKOUTS
-        list.append(Starter(title: "Workouts & sleep", symbol: "figure.run", prefill: "How were my workouts and sleep this week?"))
+        list.append(Starter(title: "Workouts & sleep", symbol: "figure.run", prefill: "How were my workouts and sleep this week?", sendsImmediately: true))
         #else
-        list.append(Starter(title: "Sleep & health", symbol: "bed.double", prefill: "How did I sleep this week?"))
+        list.append(Starter(title: "Sleep & health", symbol: "bed.double", prefill: "How did I sleep this week?", sendsImmediately: true))
         #endif
         list.append(Starter(title: "Find a note or meal", symbol: "magnifyingglass", prefill: "Find "))
         return list
@@ -323,7 +324,11 @@ struct AssistantView: View {
             ForEach(starters) { starter in
                 Button {
                     draft = starter.prefill ?? ""
-                    composerFocused = true
+                    if starter.sendsImmediately && assistant.available && !assistant.busy && !assistant.sending {
+                        send()
+                    } else {
+                        composerFocused = true
+                    }
                 } label: {
                     Label(starter.title, systemImage: starter.symbol).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
@@ -362,6 +367,7 @@ struct AssistantView: View {
                 "Reading a thread": "Read a thread", "Checking the inbox": "Checked the inbox",
                 "Reading email attachments": "Read email attachments",
                 "Checking calendar availability": "Checked calendar availability",
+                "Finding tools": "Found tools",
                 "Opening Banana page": "Opened a Banana page",
             ][step] ?? step
         }.joined(separator: " · ")

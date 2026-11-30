@@ -90,6 +90,7 @@ export function workspaceExtension(
   uuid: () => string,
   requestText: (api: ToolExecutionApi, ctx: Context) => Promise<string | undefined> = async () => undefined,
   mailAvailable = false,
+  deferredTools?: ReadonlySet<string>,
 ) {
   const names = new Set(['prepare_meal', 'prepare_event', 'prepare_event_from_email', 'prepare_task', 'search_app', 'search_mail', 'open_page']);
   const day = { day: Type.Optional(Type.String({ description: 'The day word as the person said it: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD. Default today.' })) };
@@ -99,6 +100,7 @@ export function workspaceExtension(
       description,
       parameters: Type.Object({ ...fields, revision: Type.Optional(Type.Integer({ description: 'Host metadata; omit.' })) }, { additionalProperties: false }),
       replay: 'safe',
+      ...(deferredTools?.has(name) ? { deferred: true as const } : {}),
       execute: async (args, api, ctx): Promise<ToolExecutionResult> => {
         const operation = await api.memo('workspace-operation', uuid(), ctx);
         const sourceRequest = await requestText(api, ctx);

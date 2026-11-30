@@ -39,7 +39,7 @@ final class PinnedModelFilesTests: XCTestCase {
         XCTAssertNil(pin.profile.directToolUse)
     }
 
-    func testGemmaPinEnablesDirectToolUseWhileMediumAndCompactUseRouting() throws {
+    func testLargeAndMediumMlxServePinsEnableDirectToolUseWhileCompactUsesRouting() throws {
         let decode = { (filename: String) throws -> PinnedModelFiles.Manifest in
             let url = SourceTree.root.appendingPathComponent("Banana/Pi/Resources/\(filename)")
             return try JSONDecoder().decode(PinnedModelFiles.Manifest.self, from: Data(contentsOf: url))
@@ -49,7 +49,7 @@ final class PinnedModelFilesTests: XCTestCase {
         let qwen = try decode("pi-local-model.json")
         XCTAssertEqual(gemma.profile.directToolUse, true)
         XCTAssertEqual(gemma.profile.promptCacheGiB, 2)
-        XCTAssertNil(nemotron.profile.directToolUse)
+        XCTAssertEqual(nemotron.profile.directToolUse, true)
         XCTAssertNil(qwen.profile.directToolUse)
     }
 

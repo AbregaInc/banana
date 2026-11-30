@@ -115,6 +115,7 @@ export function nutritionExtension(
   uuid: () => string,
   presented: (api: ToolExecutionApi, ctx: Context) => Promise<void> = async () => {},
   currentInput: (api: ToolExecutionApi, ctx: Context) => Promise<string | null> = async () => null,
+  deferredTools?: ReadonlySet<string>,
 ) {
   const names = new Set(['nutrition_view', 'filter_nutrition', 'prepare_meal_copy']);
   const registered = <T extends TProperties>(
@@ -135,6 +136,7 @@ export function nutritionExtension(
         { additionalProperties: false },
       ),
       replay: 'safe',
+      ...(deferredTools?.has(name) ? { deferred: true as const } : {}),
       execute: async (args, api, ctx): Promise<ToolExecutionResult> => {
         const typedArgs = args as { revision?: number; responseMode?: string } & Record<string, unknown>;
         const operation = await api.memo('nutrition-operation', uuid(), ctx);
@@ -208,6 +210,7 @@ export function nutritionExtension(
           { additionalProperties: false },
         ),
         replay: 'safe',
+        ...(deferredTools?.has('read_nutrients') ? { deferred: true as const } : {}),
         execute: async (args, _api, ctx) => {
           const result = await nativeTool({ name: 'read_nutrients', arguments: args }, ctx.abortSignal);
           return { output: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }] };

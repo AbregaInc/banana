@@ -82,7 +82,11 @@ function nativeTool(request: Record<string, unknown>, signal?: AbortSignal): Pro
 }
 
 /// The model this request runs on. Mac-local requests carry reasoning and its budget; Apple's model has neither.
-export function mailProvider(request: MailReplyRequest, generate: NativeGenerateFn = requestNativeGeneration) {
+export function mailProvider(
+  request: MailReplyRequest,
+  generate: NativeGenerateFn = requestNativeGeneration,
+  exhaustedTools?: ReadonlySet<string>,
+) {
   const local = request.provider === 'mac-local';
   const contextWindow = request.contextWindow ?? (local ? 32768 : 4096);
   const model: Model<Api> = {
@@ -97,12 +101,17 @@ export function mailProvider(request: MailReplyRequest, generate: NativeGenerate
     maxTokens: request.maxTokens ?? Math.min(local ? 3072 : 1024, contextWindow),
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
-  const buildRequest = (ctx: TranscriptContext, options: NativeRequestOptions) => ({
-    ...nativeRequest(ctx, options, local),
-    temperature: request.temperature ?? 0.4,
-    ...(local ? { backend: 'mac-local', modelId: model.id } : {}),
-    ...(local && request.reasoningBudget ? { reasoningBudget: request.reasoningBudget } : {}),
-  });
+  const buildRequest = (ctx: TranscriptContext, options: NativeRequestOptions) => {
+    const base = nativeRequest(ctx, options, local);
+    const tools = exhaustedTools?.size ? base.tools.filter((tool) => !exhaustedTools.has(tool.name)) : base.tools;
+    return {
+      ...base,
+      tools,
+      temperature: request.temperature ?? 0.4,
+      ...(local ? { backend: 'mac-local', modelId: model.id } : {}),
+      ...(local && request.reasoningBudget ? { reasoningBudget: request.reasoningBudget } : {}),
+    };
+  };
   return {
     model,
     provider: nativeModelProvider({
@@ -140,12 +149,13 @@ export async function runMailReply(
   } = {},
 ) {
   const outcome: MailOutcome = {};
-  const { model, provider } = mailProvider(request, generate);
+  const exhaustedTools = new Set<string>();
+  const { model, provider } = mailProvider(request, generate, exhaustedTools);
   const models = createModels();
   models.setProvider(provider);
   const registry = createRegistry();
   const mode = request.email?.mode ?? 'reply';
-  registry.install(mailExtension(native, outcome, request.picker !== false, { mode }));
+  registry.install(mailExtension(native, outcome, request.picker !== false, { mode, exhaustedTools }));
   const harness = await Harness.open(new MemoryStorage(), { models, registry, onReport: (report) => console.error(String(report.error)) }, context);
   try {
     // The composer runs in the background: the native side chooses the level (off while the owner waits).

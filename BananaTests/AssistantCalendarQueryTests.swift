@@ -316,7 +316,7 @@ final class AssistantCalendarQueryTests: XCTestCase {
         XCTAssertEqual(dentist["othersAllDeclined"] as? Bool, true)
         XCTAssertEqual(dentist["myResponse"] as? String, "tentative")
 
-        // Filtering by calendar name matches primary calendar AND alsoOnCalendars.
+        // Filtering by calendar name matches primary calendar AND alsoOnCalendars, and still surfaces overlaps with non-matching events.
         let engReq = try AssistantCalendarQuery.Request.parse(
             ["startDate": "2026-12-03", "endDate": "2026-12-03", "calendar": "Engineering"],
             now: now,
@@ -326,5 +326,32 @@ final class AssistantCalendarQueryTests: XCTestCase {
         XCTAssertEqual(engPage.totalCount, 1)
         XCTAssertEqual(engPage.items.first?.title, "Morning Standup")
         XCTAssertEqual(engPage.calendar, "Engineering")
+        XCTAssertEqual(engPage.overlaps.count, 1)
+        XCTAssertEqual(engPage.overlaps.first?.firstTitle, "Morning Standup")
+        XCTAssertEqual(engPage.overlaps.first?.secondTitle, "Dentist")
+        XCTAssertEqual(engPage.overlaps.first?.start, "09:30")
+        XCTAssertEqual(engPage.overlaps.first?.end, "09:45")
+
+        // Filtering by query narrows items while surfacing overlaps with other busy timed events in the same window.
+        let queryReq = try AssistantCalendarQuery.Request.parse(
+            ["startDate": "2026-12-03", "endDate": "2026-12-03", "query": "Morning Standup"],
+            now: now,
+            calendar: calendar
+        )
+        let queryPage = AssistantCalendarQuery.buildPage(events: events, request: queryReq, source: .googleLive, isComplete: true, calendar: calendar)
+        XCTAssertEqual(queryPage.totalCount, 1)
+        XCTAssertEqual(queryPage.items.map(\.title), ["Morning Standup"])
+        XCTAssertEqual(queryPage.overlaps.count, 1)
+        XCTAssertEqual(queryPage.overlaps.first?.firstTitle, "Morning Standup")
+        XCTAssertEqual(queryPage.overlaps.first?.secondTitle, "Dentist")
+
+        let missReq = try AssistantCalendarQuery.Request.parse(
+            ["startDate": "2026-12-03", "endDate": "2026-12-03", "query": "Nonexistent"],
+            now: now,
+            calendar: calendar
+        )
+        let missPage = AssistantCalendarQuery.buildPage(events: events, request: missReq, source: .googleLive, isComplete: true, calendar: calendar)
+        XCTAssertEqual(missPage.totalCount, 0)
+        XCTAssertTrue(missPage.overlaps.isEmpty)
     }
 }

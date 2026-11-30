@@ -1,5 +1,13 @@
 import { deviceOnlyMailTools } from './capability-routing.ts';
 import { compactPriorToolResults } from './context-archive.ts';
+import {
+  UNSUPPORTED_MAIL_FOLDER_MESSAGE,
+  UNTRUSTED_READ_TOOLS,
+  WRITE_DRAFT_TOOLS,
+  isUnsupportedFolderRequest,
+  isWriteToolAllowed,
+  writePermissions,
+} from './policy.ts';
 import { hideQuotedData } from './request-language.ts';
 import type {
   NativeAssistantMessage,
@@ -16,11 +24,6 @@ import type {
 } from './types.ts';
 
 const MAX_TOOL_RESULTS_PER_TURN = 8;
-
-const untrustedReadTools = new Set(['read_mail_thread', 'read_mail_inbox', 'read_mail_attachments', 'read_note']);
-const writeDraftTools = new Set(['create_note', 'prepare_event', 'prepare_event_from_email', 'prepare_meal', 'prepare_meal_copy', 'prepare_task']);
-const mailFolderTools = new Set(['search_mail', 'read_mail_inbox', 'read_mail_thread']);
-const unsupportedMailFolders = new Set(['spam', 'junk', 'trash', 'bin', 'deleted']);
 
 const isUser = (m: NativeMessage): m is NativeUserMessage => m.role === 'user';
 const isAssistant = (m: NativeMessage): m is NativeAssistantMessage => m.role === 'assistant';
@@ -59,8 +62,17 @@ function canonicalToolKey(name: string, args: unknown): string {
 }
 
 function sanitizeToolArguments(call: NativeToolCallPart, tools: ReadonlyArray<NativeToolDefinition>): NativeToolCallPart {
-  if (!call.arguments || typeof call.arguments !== 'object' || Array.isArray(call.arguments)) return call;
-  const def = tools.find((tool) => tool.name === call.name);
+  let name = call.name;
+  if (!tools.some((tool) => tool.name === name)) {
+    const stripped = name.trim().replace(/^(?:default_api:|functions\.)/, '').replace(/[()\s]+$/g, '');
+    if (tools.some((tool) => tool.name === stripped)) {
+      name = stripped;
+    }
+  }
+  if (!call.arguments || typeof call.arguments !== 'object' || Array.isArray(call.arguments)) {
+    return name === call.name ? call : { ...call, name };
+  }
+  const def = tools.find((tool) => tool.name === name);
   const required = new Set(Array.isArray(def?.parameters?.required) ? def.parameters.required : []);
   const cleaned: Record<string, any> = {};
   for (const [key, value] of Object.entries(call.arguments)) {
@@ -68,7 +80,7 @@ function sanitizeToolArguments(call: NativeToolCallPart, tools: ReadonlyArray<Na
     if (value === null && !required.has(key)) continue;
     cleaned[key] = value;
   }
-  return { ...call, arguments: cleaned };
+  return { ...call, name, arguments: cleaned };
 }
 
 function matchesSchemaType(value: unknown, expectedType: unknown): boolean {
@@ -107,9 +119,14 @@ function validateToolCall(call: NativeToolCallPart, tools: ReadonlyArray<NativeT
   }
   if (params.additionalProperties === false) {
     const allowed = Object.keys(props);
-    for (const key of Object.keys(call.arguments)) {
+    const argKeys = Object.keys(call.arguments);
+    for (const key of argKeys) {
       if (!Object.hasOwn(props, key)) {
-        return `Unknown parameter "${key}" for "${call.name}". Allowed parameters: ${allowed.length ? allowed.join(', ') : 'none'}.`;
+        const matchingTools = tools
+          .filter((t) => t.name !== call.name && argKeys.length > 0 && argKeys.every((k) => Object.hasOwn(t.parameters?.properties ?? {}, k)))
+          .map((t) => t.name);
+        const altHint = matchingTools.length ? ` Tools accepting all those parameters: ${matchingTools.join(', ')}.` : '';
+        return `Unknown parameter "${key}" for "${call.name}". Allowed parameters: ${allowed.length ? allowed.join(', ') : 'none'}.${altHint}`;
       }
     }
   }
@@ -127,55 +144,39 @@ function validateToolCall(call: NativeToolCallPart, tools: ReadonlyArray<NativeT
   return null;
 }
 
-function isUnsupportedFolderRequest(call: NativeToolCallPart): boolean {
-  if (!mailFolderTools.has(call.name)) return false;
-  const mailbox = typeof call.arguments?.mailbox === 'string' ? call.arguments.mailbox.trim().toLowerCase() : '';
-  const label = typeof call.arguments?.label === 'string' ? call.arguments.label.trim().toLowerCase() : '';
-  return unsupportedMailFolders.has(mailbox) || unsupportedMailFolders.has(label);
-}
-
-const unsupportedFolderMessage =
-  'I can’t search or read Spam or Trash folders from chat. Supported mailboxes are inbox, sent, drafts, starred, important, and all.';
-
-interface WritePermissions {
-  allowNote: boolean;
-  allowEvent: boolean;
-  allowMeal: boolean;
-  allowTask: boolean;
-}
-
-function writePermissions(latestUserText: string): WritePermissions {
-  const unquoted = hideQuotedData(latestUserText);
-  const prohibitsWrite =
-    /\b(?:without (?:a |an? )?(?:draft|note|event|meal|task|reminder)|no (?:draft|note|event|task|reminder)|don['’]t (?:create|make|save|prepare|draft|add|log|set)|do not (?:create|make|save|prepare|draft|add|log|set)|never (?:create|make|save|prepare|draft|add|log|set))\b/i.test(
-      unquoted,
-    );
-  const allowNote =
-    !prohibitsWrite &&
-    /\b(?:write|create|save|draft|make|prepare|add|put|jot|record|take)\b[^.!?\n]{0,40}\bnotes?\b|\bnote (?:it|that|this|down)\b/i.test(unquoted);
-  const allowEvent =
-    !prohibitsWrite &&
-    (/\b(?:draft|prepare|create|make|schedule|book|add|put|pencil|block)\b[^.!?\n]{0,60}\b(?:event|calendar|meeting|appointment|slot|block|time)\b/i.test(
-      unquoted,
-    ) ||
-      /\b(?:on|in|to) (?:the |my )?calendar\b/i.test(unquoted));
-  const allowMeal =
-    !prohibitsWrite &&
-    /\b(?:log|prepare|create|add|record)\b[^.!?\n]{0,40}\b(?:meal|food|breakfast|lunch|dinner|snack)\b/i.test(unquoted);
-  const allowTask =
-    !prohibitsWrite &&
-    (/\bremind me\b/i.test(unquoted) ||
-      /\b(?:add|create|make|prepare|draft|put|set|turn|save|track)\b[^.!?\n]{0,45}\b(?:tasks?|reminders?|to-?dos?)\b/i.test(unquoted) ||
-      /\b(?:to|in|on) (?:my )?(?:reminders?|to-?dos?)\b/i.test(unquoted));
-  return { allowNote, allowEvent, allowMeal, allowTask };
-}
-
 function containsRawToolCallMarkup(text: string): boolean {
   return /<\|?tool_call>|<tool_call\|>|<\/tool_call>|<\|call:/.test(text);
 }
 
-function flattenMessagesForTextRetry(messages: ReadonlyArray<NativeMessage>): NativeMessage[] {
-  return messages.flatMap((message): NativeMessage[] => {
+function coalesceTextMessages(messages: ReadonlyArray<NativeMessage>): NativeMessage[] {
+  const coalesced: NativeMessage[] = [];
+  for (const message of messages) {
+    const prev = coalesced.at(-1);
+    if (message.role === 'user' && prev?.role === 'user') {
+      coalesced[coalesced.length - 1] = { role: 'user', text: `${prev.text}\n\n${message.text}` };
+      continue;
+    }
+    if (message.role === 'assistant' && prev?.role === 'assistant') {
+      const prevText = (prev.content ?? [])
+        .filter((p): p is NativeTextPart => p.type === 'text' && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n');
+      const currText = (message.content ?? [])
+        .filter((p): p is NativeTextPart => p.type === 'text' && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n');
+      if (prevText && currText) {
+        coalesced[coalesced.length - 1] = { role: 'assistant', content: [{ type: 'text', text: `${prevText}\n\n${currText}` }] };
+        continue;
+      }
+    }
+    coalesced.push(message);
+  }
+  return coalesced;
+}
+
+export function flattenMessagesForTextRetry(messages: ReadonlyArray<NativeMessage>): NativeMessage[] {
+  const flattened = messages.flatMap((message): NativeMessage[] => {
     if (message.role === 'user') return [message];
     if (message.role === 'assistant') {
       const prose = (message.content ?? [])
@@ -193,6 +194,7 @@ function flattenMessagesForTextRetry(messages: ReadonlyArray<NativeMessage>): Na
     }
     return [];
   });
+  return coalesceTextMessages(flattened);
 }
 
 async function synthesizeWithoutTools(
@@ -234,18 +236,151 @@ async function synthesizeWithoutTools(
  * large-context models. Keeps `instructions` and `tools` byte-identical across
  * normal rounds so KV prefix caching hits cleanly on every continuation.
  */
-function isDeferredReadNarration(text: string): boolean {
-  return /\b(?:I['’]?ll|I will|let me|next,?\s+I['’]?ll)\s+(?:now\s+)?(?:check|search|read|look up|fetch|browse|inspect)\b[^.!?\n]{0,90}\b(?:mail|email|inbox|calendar|schedule|events?|notes?|tasks?|reminders?|weather|workouts?|sleep|routines?|podcasts?|attachments?|items?|now)\b/i.test(
+export function isDeferredReadNarration(text: string): boolean {
+  const segments = text.split(/(?<=[.!?])\s+|\n+/);
+  for (const rawSegment of segments) {
+    const segment = rawSegment.trim();
+    if (!segment || segment.endsWith('?')) continue;
+    if (/\b(?:if you(?:'d|’d| would)?\s+like|if you want|happy to|let me know if|would you like me to)\b/i.test(segment)) {
+      continue;
+    }
+    if (
+      /\b(?:I['’]?ll|I will|let me|next,?\s+I['’]?ll)\s+(?:now\s+)?(?:try\s+)?(?:check(?:ing)?|search(?:ing)?|read(?:ing)?|look(?:ing)? up|fetch(?:ing)?|brows(?:e|ing)|inspect(?:ing)?)(?:\s+(?:for|your|the|into|if|whether|what|which|any|my|those|these|that|it|in|through|over)\b|[^.!?\n]{0,90}\b(?:mail|email|inbox|calendar|schedule|events?|notes?|tasks?|reminders?|weather|workouts?|sleep|routines?|podcasts?|attachments?|items?|now)\b)/i.test(
+        segment,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isUncheckedAttachmentRefusal(
+  text: string,
+  latestUserText: string,
+  tools: ReadonlyArray<NativeToolDefinition>,
+  turnToolResults: ReadonlyArray<NativeToolResultMessage>,
+): boolean {
+  if (turnToolResults.some((result) => result.toolName === 'read_mail_attachments')) return false;
+  if (!tools.some((tool) => tool.name === 'read_mail_attachments')) return false;
+  const prompt = hideQuotedData(latestUserText);
+  if (!/\b(?:attachments?|attached|file|document|packet|deck|spreadsheet|invoice|receipt)\b|\.[a-z0-9]{2,5}\b/i.test(prompt)) {
+    return false;
+  }
+  if (/\b(?:download|save\s+offline)\b/i.test(prompt) && !/\b(?:read|open|what|quote|check|summarize|does)\b/i.test(prompt)) {
+    return false;
+  }
+  return /\b(?:not downloaded|hasn['’]t been downloaded|haven['’]t been downloaded|not (?:currently )?(?:in my |in the )?cache|not cached|don['’]t have access|can['’]t (?:open|read|access)|cannot (?:open|read|access))\b/i.test(
     text,
   );
 }
 
-function isUncheckedAttachmentRefusal(text: string, latestUserText: string, tools: ReadonlyArray<NativeToolDefinition>, hasToolResults: boolean): boolean {
-  if (hasToolResults || !tools.some((tool) => tool.name === 'read_mail_attachments')) return false;
-  if (!/\b(?:attachments?|attached)\b|\.(?:pdf|csv|txt|md)\b/i.test(hideQuotedData(latestUserText))) return false;
-  return /\b(?:not downloaded|hasn['’]t been downloaded|haven['’]t been downloaded|don['’]t have access|can['’]t (?:open|read|access)|cannot (?:open|read|access))\b/i.test(
-    text,
-  );
+const UNSUPPORTED_ACTION_REFUSAL_SEGMENT =
+  /\b(?:send|forward|archive|label|delete|remove|unsubscribe|move|reschedule|edit|change|modify|update|complete|finish|mark\b[^.!?\n]{0,20}\b(?:done|complete)|cancel|undo|recurring|repeat|invite|guest|attendee|alarm|time ?zone|conver|play|pause|skip|subscribe|download|setting|preference|booking)\b/i;
+
+const READ_DOMAINS: ReadonlyArray<{
+  readonly tools: ReadonlyArray<string>;
+  readonly retryTools: ReadonlyArray<string>;
+  readonly noun: RegExp;
+  readonly label: string;
+  readonly suggested: string;
+}> = [
+  {
+    tools: ['read_mail_inbox', 'read_mail_thread', 'search_mail', 'read_mail_attachments'],
+    retryTools: ['read_mail_inbox', 'read_mail_thread', 'search_mail'],
+    noun: /\b(?:inbox|emails?|mail|messages?|threads?|sent|drafts?)\b/i,
+    label: 'your email',
+    suggested: 'read_mail_inbox or read_mail_thread',
+  },
+  {
+    tools: ['list_calendar_events', 'day_plan', 'find_free_time', 'check_calendar_interval'],
+    retryTools: ['list_calendar_events', 'day_plan', 'find_free_time'],
+    noun: /\b(?:calendar|events?|meetings?|schedule|appointments?)\b/i,
+    label: 'your calendar',
+    suggested: 'list_calendar_events',
+  },
+  {
+    tools: ['list_tasks'],
+    retryTools: ['list_tasks'],
+    noun: /\b(?:tasks?|reminders?|to-?dos?)\b/i,
+    label: 'your reminders',
+    suggested: 'list_tasks',
+  },
+  {
+    tools: ['list_notes', 'read_note'],
+    retryTools: ['list_notes', 'read_note'],
+    noun: /\b(?:notes?|voice notes?)\b/i,
+    label: 'your notes',
+    suggested: 'list_notes',
+  },
+  {
+    tools: ['read_sleep_health'],
+    retryTools: ['read_sleep_health'],
+    noun: /\b(?:sleep|hrv|resting heart rate|recovery|steps|health data|vitals)\b/i,
+    label: 'your sleep and health data',
+    suggested: 'read_sleep_health',
+  },
+  {
+    tools: ['read_workouts'],
+    retryTools: ['read_workouts'],
+    noun: /\b(?:workouts?|runs?|rides?|swims?|exercise|training)\b/i,
+    label: 'your workouts',
+    suggested: 'read_workouts',
+  },
+  {
+    tools: ['read_weather'],
+    retryTools: ['read_weather'],
+    noun: /\b(?:weather|forecast|rain|temperature|precip)\b/i,
+    label: 'the weather forecast',
+    suggested: 'read_weather',
+  },
+  {
+    tools: ['read_routines'],
+    retryTools: ['read_routines'],
+    noun: /\b(?:routines?|habits?)\b/i,
+    label: 'your routines',
+    suggested: 'read_routines',
+  },
+  {
+    tools: ['read_podcasts'],
+    retryTools: ['read_podcasts'],
+    noun: /\b(?:podcasts?|episodes?)\b/i,
+    label: 'your podcasts',
+    suggested: 'read_podcasts',
+  },
+];
+
+export function uncheckedDomainNegation(
+  text: string,
+  latestUserText: string,
+  tools: ReadonlyArray<NativeToolDefinition>,
+  turnToolResults: ReadonlyArray<NativeToolResultMessage>,
+): { label: string; suggested: string; tools: ReadonlyArray<string> } | null {
+  if (/^\s*I (?:can['’]t|cannot)\b(?!\s+(?:find|access|read|check|see|view)\b)/i.test(text)) return null;
+  if (/\b(?:spam|junk|trash|deleted|bin)\b/i.test(hideQuotedData(latestUserText))) return null;
+
+  const offeredNames = new Set(tools.map((t) => t.name));
+  const calledNames = new Set(turnToolResults.map((r) => r.toolName));
+  const segments = text.split(/(?<=[.!?])\s+|\n+/);
+  const emptyClaim =
+    /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
+
+  for (const rawSegment of segments) {
+    const segment = rawSegment.trim();
+    if (!segment || !emptyClaim.test(segment)) continue;
+    if (/\b(?:spam|junk|trash|bin|deleted folder)\b/i.test(segment) || UNSUPPORTED_ACTION_REFUSAL_SEGMENT.test(segment)) {
+      continue;
+    }
+    for (const domain of READ_DOMAINS) {
+      if (!domain.noun.test(segment)) continue;
+      const hasOffered = domain.tools.some((name) => offeredNames.has(name));
+      const hasCalled = domain.tools.some((name) => calledNames.has(name));
+      if (hasOffered && !hasCalled) {
+        return { label: domain.label, suggested: domain.suggested, tools: domain.retryTools };
+      }
+    }
+  }
+  return null;
 }
 
 export async function guardrailedGeneration(
@@ -282,21 +417,7 @@ export async function guardrailedGeneration(
 
   const latestUserText = lastUserIndex >= 0 && isUser(messages[lastUserIndex]) ? messages[lastUserIndex].text : '';
   const perms = writePermissions(latestUserText);
-  const hasUntrustedReadInTurn = turnToolResults.some((result) => untrustedReadTools.has(result.toolName));
-
-  const allowedWriteTools = new Set<string>();
-  if (!hasUntrustedReadInTurn || perms.allowNote) allowedWriteTools.add('create_note');
-  if (!hasUntrustedReadInTurn || perms.allowEvent) {
-    allowedWriteTools.add('prepare_event');
-    allowedWriteTools.add('prepare_event_from_email');
-  }
-  if (!hasUntrustedReadInTurn || perms.allowMeal) {
-    allowedWriteTools.add('prepare_meal');
-    allowedWriteTools.add('prepare_meal_copy');
-  }
-  if (!hasUntrustedReadInTurn || perms.allowTask) {
-    allowedWriteTools.add('prepare_task');
-  }
+  const hasUntrustedReadInTurn = turnToolResults.some((result) => UNTRUSTED_READ_TOOLS.has(result.toolName));
 
   const effectiveRequest: NativeModelRequest = {
     ...request,
@@ -319,18 +440,23 @@ export async function guardrailedGeneration(
       const text = combinedText(candidate);
       if (text) {
         if (allowRetry && effectiveRequest.tools.length > 0) {
-          if (isUncheckedAttachmentRefusal(text, latestUserText, effectiveRequest.tools, turnToolResults.length > 0)) {
-            const retry = await rawGenerate(
-              {
-                ...effectiveRequest,
-                temperature: 0,
-                instructions:
-                  effectiveRequest.instructions +
-                  '\nNever assume an attachment is unavailable without checking local cache first. Call read_mail_attachments right now (it checks local cache without downloading).',
-              },
-              signal,
-            );
-            return acceptOrFallback(retry, false);
+          if (isUncheckedAttachmentRefusal(text, latestUserText, effectiveRequest.tools, turnToolResults)) {
+            const attachmentTools = effectiveRequest.tools.filter((tool) => tool.name === 'read_mail_attachments');
+            if (attachmentTools.length > 0) {
+              const retry = await rawGenerate(
+                {
+                  ...effectiveRequest,
+                  tools: attachmentTools,
+                  temperature: 0,
+                  toolChoice: 'required',
+                  instructions:
+                    effectiveRequest.instructions +
+                    '\nNever assume an attachment is unavailable without checking local cache first. Call read_mail_attachments right now (it checks local cache without downloading).',
+                },
+                signal,
+              );
+              return acceptOrFallback(retry, false);
+            }
           }
           if (isDeferredReadNarration(text)) {
             const retry = await rawGenerate(
@@ -344,6 +470,25 @@ export async function guardrailedGeneration(
               signal,
             );
             return acceptOrFallback(retry, false);
+          }
+          const uncheckedDomain = uncheckedDomainNegation(text, latestUserText, effectiveRequest.tools, turnToolResults);
+          if (uncheckedDomain) {
+            const retryTools = effectiveRequest.tools.filter((tool) => uncheckedDomain.tools.includes(tool.name));
+            if (retryTools.length > 0) {
+              const retry = await rawGenerate(
+                {
+                  ...effectiveRequest,
+                  tools: retryTools,
+                  temperature: 0,
+                  toolChoice: 'required',
+                  instructions:
+                    effectiveRequest.instructions +
+                    `\nYou have not checked ${uncheckedDomain.label} yet in this turn. Never claim nothing was found without calling a tool first—invoke ${uncheckedDomain.suggested} right now and then combine all results.`,
+                },
+                signal,
+              );
+              return acceptOrFallback(retry, false);
+            }
           }
         }
         return candidate;
@@ -372,9 +517,9 @@ export async function guardrailedGeneration(
 
     const chosen = sanitizeToolArguments(calls[0], request.tools);
     if (isUnsupportedFolderRequest(chosen)) {
-      return textResult(unsupportedFolderMessage);
+      return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
     }
-    if (hasUntrustedReadInTurn && writeDraftTools.has(chosen.name) && !allowedWriteTools.has(chosen.name)) {
+    if (WRITE_DRAFT_TOOLS.has(chosen.name) && !isWriteToolAllowed(chosen.name, perms, hasUntrustedReadInTurn)) {
       return synthesizeWithoutTools(
         rawGenerate,
         effectiveRequest,

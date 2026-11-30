@@ -385,5 +385,64 @@ test('mail composer exposes list_calendar_events inside the calendar read budget
   assert.deepEqual(tools.calls[0].args, { startDate: '2026-12-03', endDate: '2026-12-10', query: 'PT', calendar: 'Health' });
 });
 
+test('submit_reply requires explicit date and clock time when confirming an available slot checked by check_time', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const model = scripted([
+    call('check_time', { day: '2026-12-05', start: '10:00', end: '11:00' }, 'c1'),
+    call('submit_reply', { body: 'That works, thank you.' }, 's1'),
+    (request) => {
+      const last = request.messages.at(-1) as { text: string };
+      assert.match(last.text, /"accepted":false/);
+      assert.match(last.text, /include the confirmed date and clock time/);
+      return call('submit_reply', { body: 'Saturday, Dec 5 at 10:00 AM works for me, thank you.' }, 's2');
+    },
+  ]);
+  const tools = natives({
+    check_time: () => ({ available: true, answer: "You're free on Dec 5, 2026 from 10:00 AM to 11:00 AM." }),
+  });
+  const result = await runMailReply({ email }, { native: tools.native, generate: model.generate });
+  assert.equal(result.body, 'Saturday, Dec 5 at 10:00 AM works for me, thank you.');
+  assert.deepEqual(tools.calls.map((c) => c.name), ['check_time', 'check_reply']);
+});
+
+test('repeat find_free_time after non-empty windows returns cached windows and removes exhausted tools from subsequent requests', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  let thirdTurnMessage = '';
+  let postRepeatTools: string[] = [];
+  let postBudgetTools: string[] = [];
+  const model = scripted([
+    call('check_time', { day: '2026-12-03', start: '15:45' }, 'c1'),
+    call('find_free_time', { date: '2026-12-03', durationMinutes: 60 }, 'f1'),
+    call('find_free_time', { date: '2026-12-03', after: '16:45', durationMinutes: 60 }, 'f2'),
+    (request) => {
+      thirdTurnMessage = (request.messages.at(-1) as { text: string }).text;
+      postRepeatTools = request.tools.map((t) => t.name);
+      return call('list_calendar_events', { startDate: '2026-12-03', endDate: '2026-12-03' }, 'l1');
+    },
+    call('check_time', { day: '2026-12-03', start: '11:00' }, 'c2'),
+    call('list_calendar_events', { startDate: '2026-12-03', endDate: '2026-12-04' }, 'l2'),
+    (request) => {
+      postBudgetTools = request.tools.map((t) => t.name);
+      return call('submit_reply', { body: 'I have PT at 3:45 PM on Dec 3, but 10:00 AM–11:00 AM works for me.' }, 's1');
+    },
+  ]);
+  const tools = natives({
+    check_time: () => ({ available: false, answer: 'You have PT with Kyle at 15:45 on 2026-12-03.' }),
+    find_free_time: () => ({ date: '2026-12-03', windows: [{ date: '2026-12-03', start: '09:00', end: '15:45' }] }),
+    list_calendar_events: () => ({ totalCount: 1, items: [] }),
+  });
+  const result = await runMailReply({ email }, { native: tools.native, generate: model.generate });
+  assert.equal(result.body, 'I have PT at 3:45 PM on Dec 3, but 10:00 AM–11:00 AM works for me.');
+  assert.match(thirdTurnMessage, /"alreadyFetched":true/);
+  assert.match(thirdTurnMessage, /Do not call find_free_time again/);
+  assert.equal(postRepeatTools.includes('find_free_time'), false);
+  assert.equal(postRepeatTools.includes('check_time'), true);
+  assert.equal(postBudgetTools.includes('check_time'), false);
+  assert.equal(postBudgetTools.includes('find_free_time'), false);
+  assert.equal(postBudgetTools.includes('list_calendar_events'), false);
+  assert.equal(postBudgetTools.includes('submit_reply'), true);
+  assert.deepEqual(tools.calls.map((c) => c.name), ['check_time', 'find_free_time', 'list_calendar_events', 'check_reply']);
+});
+
 // Unused type helper import keepalive check
 void (null as unknown as NativeToolCallPart);

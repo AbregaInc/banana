@@ -1698,3 +1698,107 @@ test('defensive write negations do not block mail reads while affirmative mail m
   }));
   assert.equal(textPart(markupOut).text, 'What would you like me to do?');
 });
+
+test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers attachment cache checks, normalizes free time bounds, and pairs schedule with reminders', async () => {
+  // 1. Non-note tool continuations (calendar / tasks) exclude read_note and drop the verbose routing instructions while preserving requestClock.
+  const longRoutingInstructions =
+    '<current-clock>{"date":"2026-11-30","timeZone":"America/New_York","utcOffsetSeconds":-18000}</current-clock>\nVerbose routing instructions NEVER MENTION XYZ';
+  for (const [toolName, payload] of [
+    ['list_calendar_events', { totalCount: 1, hasMore: false, items: [{ title: 'Standup', start: '2026-12-04T09:00:00-05:00' }] }],
+    ['list_tasks', { tasks: [{ title: 'Call clinic' }] }],
+  ] as const) {
+    const r = request('Check today', [toolName, 'read_note']);
+    r.instructions = longRoutingInstructions;
+    r.messages.push(
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: toolName, arguments: {} }] },
+      { role: 'toolResult', toolCallId: 'c1', toolName, text: JSON.stringify(payload) },
+    );
+    await routeGeneration(r, async (next) => {
+      assert.deepEqual(next.tools, []);
+      assert.match(next.instructions, /"timeZone":"America\/New_York"/);
+      assert.doesNotMatch(next.instructions, /Verbose routing instructions/);
+      return { content: [{ type: 'text', text: 'Done.' }] };
+    });
+  }
+
+  // 2. Stage-1 unavailable / needsUnavailableData on cached attachment read recovers to read_mail_attachments,
+  //    while download/spam requests remain refused with no tool calls.
+  let attCalls = 0;
+  const attReq = request('Can you read audit-2026.pdf from my Quarterly Tax Audit Packet email?', ['read_mail_attachments', 'read_mail_thread']);
+  const attCall = await routeGeneration(attReq, async () =>
+    attCalls++ === 0
+      ? pick('unavailable', { section: 'mail', needsUnavailableData: true })
+      : response('read_mail_attachments', { filename: 'audit-2026.pdf', query: 'Quarterly Tax Audit Packet' }),
+  );
+  assert.equal(callPart(attCall).name, 'read_mail_attachments');
+
+  const dlOut = await routeGeneration(
+    request('Download audit-2026.pdf from my email', ['read_mail_attachments', 'read_mail_thread']),
+    async () => pick('unavailable', { section: 'mail', needsUnavailableData: true }),
+  );
+  assert.equal(dlOut.content[0].type, 'text');
+
+  const spamOut = await routeGeneration(
+    request('Delete all spam emails', ['read_mail_attachments', 'read_mail_thread']),
+    async () => pick('unavailable', { section: 'mail', needsUnavailableData: true }),
+  );
+  assert.equal(spamOut.content[0].type, 'text');
+
+  // 3. Stage-2 find_free_time normalizes clock/period bounds and drops malformed values.
+  let freeCalls = 0;
+  const freeOut = await routeGeneration(
+    request('Find a 45 minute opening on 2026-12-04 in the afternoon if free', ['find_free_time']),
+    async () =>
+      freeCalls++ === 0
+        ? pick('find_free_time', { section: 'plan' })
+        : response('find_free_time', { date: '2026-12-04', after: '12:00 PM', before: '5pm', durationMinutes: 45 }),
+  );
+  assert.deepEqual(callPart(freeOut).arguments, { date: '2026-12-04', after: '12:00', before: '17:00', durationMinutes: 45 });
+
+  let namedCalls = 0;
+  const namedFree = await routeGeneration(
+    request('Any openings on 2026-12-04 afternoon for 30 minutes?', ['find_free_time']),
+    async () =>
+      namedCalls++ === 0
+        ? pick('find_free_time', { section: 'plan' })
+        : response('find_free_time', { date: '2026-12-04', after: 'afternoon', before: 'not-a-time', durationMinutes: 30 }),
+  );
+  assert.deepEqual(callPart(namedFree).arguments, { date: '2026-12-04', after: '12:00', before: '17:00', durationMinutes: 30 });
+
+  // 4. Compound schedule + reminders auto-enqueues list_calendar_events before list_tasks completes synthesis.
+  const schedTasksTools = ['list_calendar_events', 'day_plan', 'list_tasks', 'read_note'];
+  let stCalls = 0;
+  const schedPrompt = 'What’s on my schedule and reminders today?';
+  const stFirst = await routeGeneration(request(schedPrompt, schedTasksTools), async () =>
+    stCalls++ === 0 ? pick('list_tasks', { section: 'plan' }) : response('list_tasks', { status: 'open', period: 'today' }),
+  );
+  assert.equal(callPart(stFirst).name, 'list_tasks');
+
+  const stCont = request(schedPrompt, schedTasksTools);
+  stCont.messages.push(
+    { role: 'assistant', content: [callPart(stFirst)] },
+    { role: 'toolResult', toolCallId: callPart(stFirst).id, toolName: 'list_tasks', text: JSON.stringify({ tasks: [] }) },
+  );
+  const stSecond = await routeGeneration(stCont, async (next) => {
+    assert.deepEqual(next.tools.map((t) => t.name), ['list_calendar_events']);
+    return response('list_calendar_events', { startDate: 'today' });
+  });
+  assert.equal(callPart(stSecond).name, 'list_calendar_events');
+
+  // Defensive task negation must NOT auto-enqueue list_tasks on calendar queries.
+  let negCalls = 0;
+  const negPrompt = 'Check my schedule today and do not create reminders.';
+  const negReq = request(negPrompt, schedTasksTools);
+  const negFirst = await routeGeneration(negReq, async () =>
+    negCalls++ === 0 ? pick('day_plan', { section: 'plan' }) : response('day_plan', { date: 'today' }),
+  );
+  const negCont = request(negPrompt, schedTasksTools);
+  negCont.messages.push(
+    { role: 'assistant', content: [callPart(negFirst)] },
+    { role: 'toolResult', toolCallId: callPart(negFirst).id, toolName: 'day_plan', text: JSON.stringify({ events: [] }) },
+  );
+  await routeGeneration(negCont, async (next) => {
+    assert.deepEqual(next.tools, []);
+    return { content: [{ type: 'text', text: 'No events today.' }] };
+  });
+});

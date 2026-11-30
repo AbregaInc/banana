@@ -1,6 +1,14 @@
 import type { AssistantMessage, Message, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
-import { CompactionTask, defineExtension, hook } from '@earendil-works/pi-durable';
-import { summarizeToolPayload } from './context-archive.ts';
+import { getCurrentSystemPrompt, type TranscriptMessages } from '@earendil-works/pi-ai/utils/transcript';
+import { CompactionTask, defineExtension, GenerationTask, hook } from '@earendil-works/pi-durable';
+import { deviceOnlyMailTools } from './capability-routing.ts';
+import {
+  compactPriorToolResults,
+  summarizeToolPayload,
+  type ContextPrunePass,
+  type ToolResultSummarizer,
+} from './context-archive.ts';
+import type { NativeContentPart, NativeMessage } from './types.ts';
 
 export type BananaContextSection = (messages: ReadonlyArray<Message>) => string | undefined;
 
@@ -10,11 +18,21 @@ export interface BananaContextSummaryOptions {
   extraSections?: ReadonlyArray<BananaContextSection>;
 }
 
+export interface BananaRequestPruneOptions {
+  contextWindowTokens: number;
+  pressureRatio?: number;
+  targetRatio?: number;
+  passes?: ReadonlyArray<ContextPrunePass>;
+  summarizers?: Readonly<Record<string, ToolResultSummarizer>>;
+  scrubPriorMailToolResults?: boolean;
+}
+
 export interface BananaContextExtensionOptions {
   /** 'summary' (default): deterministic zero-LLM checkpoint; 'decline': skip compaction; false: leave default summarizer. */
   mode?: 'summary' | 'decline' | false;
   maxChars?: number;
   extraSections?: ReadonlyArray<BananaContextSection>;
+  pruneOnRequest?: BananaRequestPruneOptions;
 }
 
 const MAIL_TOOLS = new Set([
@@ -24,6 +42,9 @@ const MAIL_TOOLS = new Set([
   'read_mail_attachments',
   'categorize_inbox',
 ]);
+
+const OMITTED_MAIL_TEXT = 'Cached email excerpts omitted from later turns.';
+const DEVICE_ONLY_MAIL_SET = new Set<string>(deviceOnlyMailTools);
 
 function extractMessageText(content: Message['content']): string {
   if (typeof content === 'string') return content.trim();
@@ -137,9 +158,95 @@ export function buildDeterministicCompactionSummary(
   return joined.length <= maxChars ? joined : joined.slice(0, maxChars - 1).trimEnd() + '…';
 }
 
+export function prunePiMessages(
+  messages: readonly Message[],
+  options: BananaRequestPruneOptions,
+): readonly Message[] | undefined {
+  if (!Number.isFinite(options.contextWindowTokens) || options.contextWindowTokens <= 0) return undefined;
+  let instructions = '';
+  try {
+    instructions = getCurrentSystemPrompt(messages as TranscriptMessages);
+  } catch {
+    instructions = '';
+  }
+
+  const nonSystemIndices: number[] = [];
+  const nativeMessages: NativeMessage[] = [];
+  for (let idx = 0; idx < messages.length; idx++) {
+    const msg = messages[idx];
+    if (msg.role === 'system') continue;
+    nonSystemIndices.push(idx);
+    if (msg.role === 'user') {
+      nativeMessages.push({ role: 'user', text: extractMessageText(msg.content) });
+    } else if (msg.role === 'assistant') {
+      const assistant = msg as AssistantMessage;
+      const parts: NativeContentPart[] = [];
+      for (const part of assistant.content) {
+        if (part.type === 'text') parts.push({ type: 'text', text: part.text });
+        else if (part.type === 'thinking') parts.push({ type: 'thinking', thinking: part.thinking });
+        else if (part.type === 'toolCall') {
+          parts.push({
+            type: 'toolCall',
+            id: part.id,
+            name: part.name,
+            arguments: (part.arguments ?? {}) as Record<string, any>,
+          });
+        }
+      }
+      nativeMessages.push({ role: 'assistant', content: parts });
+    } else if (msg.role === 'toolResult') {
+      const tr = msg as ToolResultMessage;
+      nativeMessages.push({
+        role: 'toolResult',
+        toolCallId: tr.toolCallId,
+        toolName: tr.toolName,
+        text: extractMessageText(tr.content),
+        isError: tr.isError,
+      });
+    }
+  }
+
+  const lastUserIndex = nativeMessages.findLastIndex((m) => m.role === 'user');
+  if (lastUserIndex <= 0) return undefined;
+
+  const prepared = options.scrubPriorMailToolResults
+    ? nativeMessages.map((m, idx) =>
+        idx < lastUserIndex && m.role === 'toolResult' && DEVICE_ONLY_MAIL_SET.has(m.toolName)
+          ? { ...m, text: OMITTED_MAIL_TEXT }
+          : m,
+      )
+    : nativeMessages;
+
+  const { messages: compacted } = compactPriorToolResults(prepared, options.contextWindowTokens, {
+    instructions,
+    pressureRatio: options.pressureRatio,
+    targetRatio: options.targetRatio,
+    passes: options.passes,
+    summarizers: options.summarizers,
+  });
+
+  let changed = false;
+  const nextMessages = [...messages];
+  for (let j = 0; j < compacted.length; j++) {
+    const before = nativeMessages[j];
+    const after = compacted[j];
+    if (before.role !== 'toolResult' || after.role !== 'toolResult') continue;
+    if (after.text === before.text) continue;
+    changed = true;
+    const origIdx = nonSystemIndices[j];
+    const orig = messages[origIdx] as ToolResultMessage;
+    nextMessages[origIdx] = {
+      ...orig,
+      content: [{ type: 'text', text: after.text }],
+    };
+  }
+  return changed ? nextMessages : undefined;
+}
+
 /**
- * Pluggable Pi Durable context extension. Intercepts CompactionTask.beforeCompact to
- * return a deterministic personal-assistant checkpoint with zero extra LLM calls.
+ * Pluggable Pi Durable context extension. Intercepts CompactionTask.beforeCompact for
+ * deterministic checkpoints and optionally prunes stale prior-turn tool results in
+ * GenerationTask.beforeRequest while keeping persisted entries untouched.
  */
 export function createBananaContextExtension(options: BananaContextExtensionOptions = {}) {
   const mode = options.mode ?? 'summary';
@@ -158,6 +265,16 @@ export function createBananaContextExtension(options: BananaContextExtensionOpti
           return { kind: 'summary' as const, summary };
         },
       }),
+      ...(options.pruneOnRequest
+        ? [
+            hook(GenerationTask, {
+              beforeRequest: async ({ messages }) => {
+                const pruned = prunePiMessages(messages, options.pruneOnRequest!);
+                return pruned ? { messages: pruned } : undefined;
+              },
+            }),
+          ]
+        : []),
     ],
   });
 }

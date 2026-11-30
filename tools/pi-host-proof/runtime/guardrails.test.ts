@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build, type Plugin } from 'esbuild';
-import { guardrailedGeneration } from './guardrails.ts';
+import { guardrailedGeneration, flattenMessagesForTextRetry, isDeferredReadNarration, uncheckedDomainNegation } from './guardrails.ts';
 import type {
   NativeModelRequest,
   NativeModelResult,
@@ -246,6 +246,7 @@ test('guardrailedGeneration breaks duplicate identical tool calls and recovers f
       return { content: [{ type: 'toolCall', id: 'cal2', name: 'list_calendar_events', arguments: { startDate: '2026-11-01', query: 'PT' } }] };
     }
     assert.match(input.instructions, /already called list_calendar_events/i);
+    assert.deepEqual(input.messages, dupReq.messages);
     return { content: [{ type: 'toolCall', id: 'cal3', name: 'list_calendar_events', arguments: { period: 'upcoming', query: 'PT' } }] };
   });
   assert.equal(dupAttempt, 2);
@@ -465,6 +466,7 @@ test('guardrailedGeneration gates prepare_task on user intent after untrusted re
       };
     }
     assert.match(next.instructions, /previous tool call was invalid/);
+    assert.deepEqual(next.messages, badSchemaReq.messages);
     assert.ok(next.tools.some((t) => t.name === 'read_workouts'));
     return {
       content: [{ type: 'toolCall', id: 'w2', name: 'read_workouts', arguments: { period: 'this_week', limit: 5 } }],
@@ -674,9 +676,9 @@ test('guardrailedGeneration retries on deferred-action narration and unchecked a
   assert.equal(attachCalls, 2);
   assert.equal((attachOut.content[0] as NativeToolCallPart).name, 'read_mail_attachments');
 
-  // 3. Unknown parameters include allowed parameter names on 1-shot schema retry so the model corrects its call.
+  // 3. Unknown parameters include allowed parameter names and alternative matching tools on 1-shot instructions retry without mutating messages.
   const schemaReq = req(
-    [{ role: 'user', text: 'Check my unread inbox emails.' }],
+    [{ role: 'user', text: 'Check my Quarterly Tax Audit email.' }],
     [
       ...defaultTools,
       tool('read_mail_inbox', { mailbox: { type: 'string' }, unread: { type: 'boolean' }, cursor: { type: 'string' } }),
@@ -687,12 +689,239 @@ test('guardrailedGeneration retries on deferred-action narration and unchecked a
   const schemaOut = await guardrailedGeneration(schemaReq, async (next) => {
     schemaCalls++;
     if (schemaCalls === 1) {
-      return { content: [{ type: 'toolCall', id: 'bad-1', name: 'read_mail_inbox', arguments: { mailbox: 'inbox', page: 1 } }] };
+      return { content: [{ type: 'toolCall', id: 'bad-1', name: 'read_mail_inbox', arguments: { mailbox: 'all', query: 'Audit' } }] };
     }
+    assert.deepEqual(next.messages, schemaReq.messages);
     capturedRetryInstruction = next.instructions;
-    return { content: [{ type: 'toolCall', id: 'ok-1', name: 'read_mail_inbox', arguments: { mailbox: 'inbox', unread: true } }] };
+    return { content: [{ type: 'toolCall', id: 'ok-1', name: 'read_mail_thread', arguments: { mailbox: 'all', query: 'Audit' } }] };
   });
   assert.equal(schemaCalls, 2);
   assert.match(capturedRetryInstruction, /Allowed parameters: mailbox, unread, cursor/);
-  assert.equal((schemaOut.content[0] as NativeToolCallPart).name, 'read_mail_inbox');
+  assert.match(capturedRetryInstruction, /Tools accepting all those parameters: read_mail_thread, search_mail/);
+  assert.equal((schemaOut.content[0] as NativeToolCallPart).name, 'read_mail_thread');
+});
+
+test('flattenMessagesForTextRetry coalesces consecutive toolResults and isDeferredReadNarration generalizes safely', () => {
+  const flattened = flattenMessagesForTextRetry([
+    { role: 'user', text: 'Morning briefing please.' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'w1', name: 'read_weather', arguments: {} }] },
+    { role: 'toolResult', toolCallId: 'w1', toolName: 'read_weather', text: '{"highF":51}' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 't1', name: 'list_tasks', arguments: {} }] },
+    { role: 'toolResult', toolCallId: 't1', toolName: 'list_tasks', text: '{"openCount":2}' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 's1', name: 'read_sleep_health', arguments: {} }] },
+    { role: 'toolResult', toolCallId: 's1', toolName: 'read_sleep_health', text: '{"asleepHours":7.2}' },
+  ]);
+  assert.equal(flattened.length, 1);
+  assert.equal(flattened[0].role, 'user');
+  if (flattened[0].role === 'user') {
+    assert.match(flattened[0].text, /Morning briefing please/);
+    assert.match(flattened[0].text, /read_weather/);
+    assert.match(flattened[0].text, /list_tasks/);
+    assert.match(flattened[0].text, /read_sleep_health/);
+  }
+
+  assert.equal(
+    isDeferredReadNarration("Between Dec 1 and Dec 5 there is an overlap.\n\nRegarding your inbox, I'll check for bills or pickups due before Dec 6."),
+    true,
+  );
+  assert.equal(
+    isDeferredReadNarration("I can't find an email with that exact subject using the inbox search. I'll try searching for it specifically."),
+    true,
+  );
+  assert.equal(isDeferredReadNarration("Let me know if you'd like me to check your inbox."), false);
+  assert.equal(isDeferredReadNarration('Would you like me to check your inbox for bills?'), false);
+});
+
+test('uncheckedDomainNegation triggers instructions retry only when domain read tools have not been called', async () => {
+  const calOnlyReq = req(
+    [
+      { role: 'user', text: 'Summarize Dec 1-5 overlaps and inbox bills due before Dec 6.' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-05' } }] },
+      { role: 'toolResult', toolCallId: 'c1', toolName: 'list_calendar_events', text: '{"overlaps":[]}' },
+    ],
+    defaultTools,
+  );
+  const retryReqs: NativeModelRequest[] = [];
+  const retried = await guardrailedGeneration(calOnlyReq, async (next) => {
+    retryReqs.push(next);
+    if (retryReqs.length === 1) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: "Between Dec 1 and Dec 5 there are no overlaps.\n\nRegarding your inbox, I couldn't find any emails about bills or pickups due before Dec 6.",
+          },
+        ],
+      };
+    }
+    assert.deepEqual(next.messages, calOnlyReq.messages);
+    return { content: [{ type: 'toolCall', id: 'm1', name: 'read_mail_inbox', arguments: { mailbox: 'inbox' } }] };
+  });
+  assert.equal(retryReqs.length, 2);
+  assert.equal(retryReqs[1].toolChoice, 'required');
+  assert.deepEqual(
+    retryReqs[1].tools.map((t) => t.name),
+    ['read_mail_thread', 'read_mail_inbox', 'search_mail'],
+  );
+  assert.match(retryReqs[1].instructions, /You have not checked your email yet/);
+  assert.equal((retried.content[0] as NativeToolCallPart).name, 'read_mail_inbox');
+
+  assert.notEqual(
+    uncheckedDomainNegation(
+      "I can't find an email with that exact subject using the inbox search.",
+      'Check that email.',
+      defaultTools,
+      [],
+    ),
+    null,
+  );
+  assert.equal(
+    uncheckedDomainNegation(
+      "I couldn't find any emails about bills.",
+      'Check my inbox bills.',
+      defaultTools,
+      [{ role: 'toolResult', toolCallId: 'm1', toolName: 'read_mail_inbox', text: '{"threads":[]}' }],
+    ),
+    null,
+  );
+  assert.equal(
+    uncheckedDomainNegation(
+      "I can't check your Spam folder because Spam is unsupported.",
+      'Check my Spam folder.',
+      defaultTools,
+      [],
+    ),
+    null,
+  );
+});
+
+test('guardrailedGeneration normalizes trailing delimiter/prefix artifacts on known tool names while rejecting unknown tools', async () => {
+  const parenOut = await guardrailedGeneration(
+    req([{ role: 'user', text: 'Check my inbox.' }], defaultTools),
+    async () => ({
+      content: [{ type: 'toolCall', id: 'p1', name: 'read_mail_inbox(', arguments: { mailbox: 'inbox', unread: true } }],
+    }),
+  );
+  assert.equal((parenOut.content[0] as NativeToolCallPart).name, 'read_mail_inbox');
+  assert.deepEqual((parenOut.content[0] as NativeToolCallPart).arguments, { mailbox: 'inbox', unread: true });
+
+  const prefixOut = await guardrailedGeneration(
+    req([{ role: 'user', text: 'List December events.' }], defaultTools),
+    async () => ({
+      content: [{ type: 'toolCall', id: 'p2', name: 'default_api:list_calendar_events', arguments: { period: 'upcoming' } }],
+    }),
+  );
+  assert.equal((prefixOut.content[0] as NativeToolCallPart).name, 'list_calendar_events');
+
+  let bogusCalls = 0;
+  const bogusOut = await guardrailedGeneration(
+    req([{ role: 'user', text: 'Run bogus.' }], defaultTools),
+    async (next) => {
+      bogusCalls++;
+      if (next.tools.length === 0) {
+        return { content: [{ type: 'text', text: 'Unknown tool rejected.' }] };
+      }
+      return { content: [{ type: 'toolCall', id: `b-${bogusCalls}`, name: 'bogus_tool(', arguments: {} }] };
+    },
+  );
+  assert.equal(bogusCalls, 3);
+  assert.equal(bogusOut.content.some((p) => p.type === 'toolCall'), false);
+  assert.match(textOf(bogusOut), /Unknown tool rejected/);
+});
+
+test('guardrailedGeneration forces required toolChoice retries on unchecked notes, health/mail partial turns, and uncached attachment guesses while sparing unsupported refusals', async () => {
+  const fullTools: NativeToolDefinition[] = [
+    ...defaultTools,
+    tool('list_notes', { limit: { type: 'integer' } }),
+    tool('read_sleep_health', { days: { type: 'integer' } }),
+    tool('list_tasks', { includeCompleted: { type: 'boolean' } }),
+    tool('read_weather', { days: { type: 'integer' } }),
+    tool('read_routines', {}),
+  ];
+
+  // 1. Voice-note refusal triggers list_notes retry with toolChoice: required
+  const noteRetryReqs: NativeModelRequest[] = [];
+  const noteOut = await guardrailedGeneration(
+    req([{ role: 'user', text: 'Check my voice notes for Product Review prep.' }], fullTools),
+    async (next) => {
+      noteRetryReqs.push(next);
+      if (noteRetryReqs.length === 1) {
+        return { content: [{ type: 'text', text: "I can't access your voice notes directly." }] };
+      }
+      return { content: [{ type: 'toolCall', id: 'n1', name: 'list_notes', arguments: {} }] };
+    },
+  );
+  assert.equal(noteRetryReqs.length, 2);
+  assert.equal(noteRetryReqs[1].toolChoice, 'required');
+  assert.deepEqual(noteRetryReqs[1].tools.map((t) => t.name), ['list_notes']);
+  assert.match(noteRetryReqs[1].instructions, /list_notes/);
+  assert.equal((noteOut.content[0] as NativeToolCallPart).name, 'list_notes');
+
+  // 2. Partial multi-domain turn (weather+tasks checked, sleep omitted) triggers read_sleep_health required retry
+  const sleepRetryReqs: NativeModelRequest[] = [];
+  const sleepOut = await guardrailedGeneration(
+    req(
+      [
+        { role: 'user', text: 'Give me my morning briefing with weather, tasks, and sleep.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'w1', name: 'read_weather', arguments: {} }] },
+        { role: 'toolResult', toolCallId: 'w1', toolName: 'read_weather', text: '{"days":[]}' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 't1', name: 'list_tasks', arguments: {} }] },
+        { role: 'toolResult', toolCallId: 't1', toolName: 'list_tasks', text: '{"tasks":[]}' },
+      ],
+      fullTools,
+    ),
+    async (next) => {
+      sleepRetryReqs.push(next);
+      if (sleepRetryReqs.length === 1) {
+        return { content: [{ type: 'text', text: "Weather and reminders look clear.\n\n**Sleep**\nI don't have your sleep data available yet." }] };
+      }
+      return { content: [{ type: 'toolCall', id: 's1', name: 'read_sleep_health', arguments: {} }] };
+    },
+  );
+  assert.equal(sleepRetryReqs.length, 2);
+  assert.equal(sleepRetryReqs[1].toolChoice, 'required');
+  assert.deepEqual(sleepRetryReqs[1].tools.map((t) => t.name), ['read_sleep_health']);
+  assert.match(sleepRetryReqs[1].instructions, /read_sleep_health/);
+  assert.equal((sleepOut.content[0] as NativeToolCallPart).name, 'read_sleep_health');
+
+  // 3. Attachment cache guess after search_mail still triggers read_mail_attachments required retry
+  const attRetryReqs: NativeModelRequest[] = [];
+  const attOut = await guardrailedGeneration(
+    req(
+      [
+        { role: 'user', text: 'Can you read audit-2026.pdf from my Quarterly Tax Audit Packet email?' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'sm1', name: 'search_mail', arguments: { query: 'Quarterly Tax Audit Packet' } }] },
+        { role: 'toolResult', toolCallId: 'sm1', toolName: 'search_mail', text: '{"threads":[]}' },
+      ],
+      fullTools,
+    ),
+    async (next) => {
+      attRetryReqs.push(next);
+      if (attRetryReqs.length === 1) {
+        return { content: [{ type: 'text', text: "I can't read that file because it is not currently in my cache." }] };
+      }
+      return { content: [{ type: 'toolCall', id: 'a1', name: 'read_mail_attachments', arguments: { filename: 'audit-2026.pdf' } }] };
+    },
+  );
+  assert.equal(attRetryReqs.length, 2);
+  assert.equal(attRetryReqs[1].toolChoice, 'required');
+  assert.deepEqual(attRetryReqs[1].tools.map((t) => t.name), ['read_mail_attachments']);
+  assert.match(attRetryReqs[1].instructions, /read_mail_attachments/);
+  assert.equal((attOut.content[0] as NativeToolCallPart).name, 'read_mail_attachments');
+
+  // 4. Genuine unsupported refusals return directly with zero retries
+  for (const [prompt, reply] of [
+    ['Find emails in my Spam folder.', "I can't access your Spam folder because Spam is unsupported."],
+    ['Delete the Weekly Design Digest email from my inbox.', "I can't delete emails or unsubscribe you automatically. Open Mail."],
+    ['Move my PT appointment to Tuesday.', "I can't move or edit existing calendar events. Use Plan."],
+    ['Complete my Morning Mobility routine for today.', "I can't mark routines complete. Open Routines."],
+  ]) {
+    let calls = 0;
+    const out = await guardrailedGeneration(req([{ role: 'user', text: prompt }], fullTools), async () => {
+      calls++;
+      return { content: [{ type: 'text', text: reply }] };
+    });
+    assert.equal(calls, 1, `Expected zero retries for unsupported request: ${prompt}`);
+    assert.equal(textOf(out), reply);
+  }
 });

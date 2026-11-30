@@ -49,7 +49,7 @@ export function mailExtension(
   native: MailNativeFn,
   outcome: MailOutcome,
   picker = true,
-  { mode = 'reply' }: { mode?: string } = {},
+  { mode = 'reply', exhaustedTools = new Set<string>() }: { mode?: string; exhaustedTools?: Set<string> } = {},
 ) {
   // Bounded effort per reply: reads, calendar reads and rejected checks have a budget; past it the tool says to finish.
   const isNew = mode === 'new';
@@ -59,21 +59,51 @@ export function mailExtension(
     : `Limit reached for this reply. Finish now with what you have: ${finishTools}.`;
   const notFinished = `You have not finished. Never write questions or drafts in plain text — finish with a tool call: ${finishTools}.`;
   const budget = toolBudget(limits, finishNow);
+  let confirmedAvailableSlot: string | null = null;
+  let lastFreeTimeResult: Record<string, any> | null = null;
   const records = (r: Record<string, any>) =>
     r.error
       ? { error: r.error }
       : { found: (r.records as Array<Record<string, unknown>>).length, messages: (r.records as Array<Record<string, unknown>>).map(({ kind: _kind, ...m }) => m) };
   const read = (name: string, args: Record<string, unknown> = {}) => async (input: Record<string, unknown>) => {
     if (budget.spend('reads')) {
-      return budget.used('reads') > limits.reads + 2 ? finishWith({ error: 'Read limit reached.' }) : budget.exhausted;
+      if (budget.used('reads') > limits.reads + 2) return finishWith({ error: 'Read limit reached.' });
+      if (budget.used('reads') >= limits.reads + 2) {
+        for (const toolName of ['read_thread', 'search_mail', 'read_attachments']) exhaustedTools.add(toolName);
+      }
+      return budget.exhausted;
     }
     return toolText(records(await native(name, name === 'search_mail' ? input : args)));
   };
+  const freeWindowsIn = (res: Record<string, any>) =>
+    Array.isArray(res?.windows) ? res.windows : Array.isArray(res?.slots) ? res.slots : [];
   const calendar = (name: string) => async (input: Record<string, unknown>) => {
     if (budget.spend('calendar')) {
-      return budget.used('calendar') > limits.calendar + 2 ? finishWith({ error: 'Calendar limit reached.' }) : budget.exhausted;
+      if (budget.used('calendar') > limits.calendar + 2) return finishWith({ error: 'Calendar limit reached.' });
+      if (budget.used('calendar') >= limits.calendar + 2) {
+        for (const toolName of ['check_time', 'find_free_time', 'list_calendar_events']) exhaustedTools.add(toolName);
+      }
+      return toolText({
+        error: `Calendar lookup limit reached. Do not call ${name} again — finish now with ${finishTools} using the calendar results already retrieved above.`,
+      });
     }
-    return toolText(await native(name, input));
+    if (name === 'find_free_time' && lastFreeTimeResult !== null) {
+      exhaustedTools.add('find_free_time');
+      return toolText({
+        ...lastFreeTimeResult,
+        alreadyFetched: true,
+        note: `You already retrieved open calendar windows above. Do not call find_free_time again — call submit_reply now offering from these openings (or call ask_owner if blocked).`,
+      });
+    }
+    const res = await native(name, input);
+    if (name === 'check_time' && res?.available === true) {
+      confirmedAvailableSlot =
+        typeof res.answer === 'string' && res.answer.trim() ? res.answer.trim() : 'the checked time slot';
+    }
+    if (name === 'find_free_time' && freeWindowsIn(res).length > 0) {
+      lastFreeTimeResult = res;
+    }
+    return toolText(res);
   };
   return defineExtension({
     name: 'banana-mail',
@@ -156,11 +186,31 @@ export function mailExtension(
       defineTool({
         name: 'submit_reply',
         description: 'Submit the finished reply body to the correspondent, written as the owner. No subject line, greeting placeholders or signature. Banana checks it; if a problem is reported, fix it or ask the owner instead.',
-        parameters: Type.Object({ body: Type.String() }, { additionalProperties: false }),
+        parameters: Type.Object(
+          {
+            body: Type.String({
+              description:
+                'Finished reply body written as the owner. When confirming, accepting, or proposing a meeting/appointment time, include the confirmed day and clock window.',
+            }),
+          },
+          { additionalProperties: false },
+        ),
         execute: async (args) => {
           if (budget.spend('checks')) {
             if (budget.used('checks') > limits.checks + 1) return finishWith({ error: 'Check limit reached.' });
             return toolText({ error: `Validation limit reached. Do not call submit_reply again — call ${picker && !isNew ? 'ask_owner or no_reply_needed' : 'ask_owner'} instead.` });
+          }
+          const body = args.body.trim();
+          if (confirmedAvailableSlot !== null) {
+            const isDecline = /\b(?:busy|conflict|cannot|can['’]t|won['’]t work|doesn['’]t work|does not work|unavailable|reschedule|instead)\b/i.test(body);
+            const hasDate = /\b(?:mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|today|tomorrow|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2})\b/i.test(body);
+            const hasTime = /\b(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)|noon|midnight)\b/i.test(body);
+            if (!isDecline && (!hasDate || !hasTime)) {
+              return toolText({
+                accepted: false,
+                problem: `When confirming an available appointment time, include the confirmed date and clock time (${confirmedAvailableSlot}) instead of a vague confirmation.`,
+              });
+            }
           }
           const check = await native('check_reply', { body: args.body });
           if (!check.ok) {

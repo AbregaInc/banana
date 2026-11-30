@@ -146,6 +146,7 @@ export function availabilityCommand(value: string): Record<string, unknown> | nu
   if (hideQuotedData(value) !== value) return null;
   const date = '(today|tomorrow|tmrw|[0-9]{4}-[0-9]{2}-[0-9]{2})';
   const period = '(after lunch|in the morning|in the afternoon|morning|afternoon)';
+  const duration = '(?:hour|\\d+ (?:minutes?|mins?))';
   const question = value.trim().toLowerCase().replace(/[?.!]+$/, '').replace(/’/g, "'");
   const longest = question.match(/^(?:what(?:'s| is)) (?:the|my) longest (?:uninterrupted|free) (?:block|slot)(?: i have)? (?:on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|today|tomorrow)$/);
   if (longest) return { date: longest[1], durationMinutes: 1, limit: 1, longestFirst: true };
@@ -164,12 +165,15 @@ export function availabilityCommand(value: string): Record<string, unknown> | nu
     }
   }
   const first = question.match(new RegExp(`^(?:what|when)(?:'s| is) my (first|next) (?:free|available) (hour|\\d+ minutes?)(?: ${period})? ${date}$`));
-  const any = question.match(new RegExp(`^when am i (?:free|available) ${date}(?: ${period})?$`));
+  const any = question.match(
+    new RegExp(`^when am i (?:free|available)(?: for (?:an? )?(${duration}))?(?: on)? ${date}(?: ${period})?(?: for (?:an? )?(${duration}))?$`),
+  );
   if (!first && !any) return null;
-  const day = first?.[4] ?? any?.[1];
+  if (any?.[1] && any?.[4]) return null;
+  const day = first?.[4] ?? any?.[2];
   if (!day) return null;
-  const part = first?.[3] ?? any?.[2] ?? '';
-  const amount = first?.[2];
+  const part = first?.[3] ?? any?.[3] ?? '';
+  const amount = first?.[2] ?? any?.[1] ?? any?.[4];
   const durationMinutes = amount === 'hour' ? 60 : amount ? Number.parseInt(amount, 10) : 30;
   if (durationMinutes < 1 || durationMinutes > 720) return null;
   const bounds = part === 'after lunch' ? { after: '13:00', before: '17:00' } :
