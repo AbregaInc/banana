@@ -285,27 +285,6 @@
       "settle_seconds": 6
     }
   ],
-  "watch_scenes": [
-    {
-      "id": "01-workout",
-      "route": [
-        "--activeworkout"
-      ]
-    },
-    {
-      "id": "02-now-playing",
-      "route": [
-        "--activeworkout",
-        "--media-page"
-      ]
-    },
-    {
-      "id": "03-workout-picker",
-      "route": [
-        "--workout-picker"
-      ]
-    }
-  ],
   "mac_scenes": [
     {
       "id": "01-plan",
