@@ -14,8 +14,23 @@ this is a decision, not a step of an upload: the upload scripts never call it. U
 TestFlight API key, as `asc-builds.py` does (`~/.config/banana/release.env`).
 """
 import argparse, importlib.util, json, os, sys, urllib.request
+from pathlib import Path
 
 sys.dont_write_bytecode = True
+
+
+def _approved_before_anything_is_read():
+    """With --apply, the owner's word comes first: before the App Store key is read or a connection opened."""
+    early = argparse.ArgumentParser(add_help=False)
+    early.add_argument("build", nargs="?"); early.add_argument("--apply", action="store_true")
+    known, _ = early.parse_known_args()
+    if known.apply and known.build:
+        spec = importlib.util.spec_from_file_location("approval", Path(__file__).resolve().parent / "release/approval.py")
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        module.require("beta", known.build)   # nothing goes to Apple until the owner says so
+
+
+_approved_before_anything_is_read()
 _spec = importlib.util.spec_from_file_location("asc_builds", os.path.join(os.path.dirname(os.path.abspath(__file__)), "asc-builds.py"))
 asc = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(asc)
 get = asc.get
@@ -38,6 +53,13 @@ def text(path):
     return open(path, encoding="utf-8").read().strip() if path else None
 
 
+def owner_approval():
+    """The owner's word before anything is sent to Apple (tools/release/approval.py)."""
+    spec = importlib.util.spec_from_file_location("approval", Path(__file__).resolve().parent / "release/approval.py")
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("build")
@@ -47,6 +69,9 @@ def main():
     ap.add_argument("--no-submit", action="store_true", help="set the texts and add to the group, but don't submit for review")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args()
+    approval = owner_approval()
+    if a.apply:
+        approval.require("beta", a.build)   # nothing goes to Apple until the owner says so
     what, notes, description = text(a.what_to_test), text(a.review_notes), text(a.description)
     if what and len(what) > 4000: sys.exit("What to Test is over Apple's 4,000 characters")
     if description and len(description) > 4000: sys.exit("The description is over Apple's 4,000 characters")
@@ -132,6 +157,7 @@ def main():
     elif failed:
         sys.exit("\nNot everything went through: " + ", ".join(failed))
     else:
+        approval.consume("beta", a.build)
         print("\nDone. `python3 tools/asc-builds.py` shows the builds; the review's outcome comes by email.")
 
 

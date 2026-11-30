@@ -74,6 +74,13 @@ def draft_diff(desired, existing, whole_set, kinds_replaced):
     return out
 
 
+def owner_approval():
+    """The owner's word before anything is sent to Apple (tools/release/approval.py)."""
+    spec = importlib.util.spec_from_file_location("approval", ROOT/"tools/release/approval.py")
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--flavour",choices=listing.names(),help="another listing's set, such as calendar-only")
@@ -84,6 +91,7 @@ def main():
     p.add_argument("--apply",action="store_true")
     p.add_argument("--place",action="store_true")
     args=p.parse_args()
+    if args.apply: owner_approval().require("listing", "screens")   # nothing goes to Apple until the owner says so
     if args.place and not args.apply: p.error("--place requires --apply")
     store_listing=listing.load(args.flavour)
     args.package=args.package or store_listing["package"]
