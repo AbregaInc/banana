@@ -663,6 +663,11 @@ struct BananaApp: App {
         // `--search-text <words>`: the "Search or ask" results for those words. `--assistant-canned`: the
         // Assistant open on its written-out conversation (`AssistantStore.injectStoreCaptureConversation`).
         if SmartScheduleStore.isStoreCapture {
+            #if BANANA_AI
+            if arguments.contains("--assistant-canned") || arguments.contains("--settings-desktop-link") {
+                DesktopAssistantLink.shared.injectStoreCapturePairing()
+            }
+            #endif
             if let index = arguments.firstIndex(of: "--search-text"), index + 1 < arguments.count {
                 let words = arguments[index + 1]
                 Task { @MainActor in

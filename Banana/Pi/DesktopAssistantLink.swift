@@ -418,3 +418,11 @@ final class DesktopAssistantLink: ObservableObject {
     #endif
 }
 #endif
+
+#if DEBUG && os(iOS)
+extension DesktopAssistantLink {
+    /// `--store-capture` with `--assistant-canned` or `--settings-desktop-link`: this device shows as
+    /// linked to a Mac. Nothing is stored and no connection is made.
+    func injectStoreCapturePairing() { isPaired = true }
+}
+#endif

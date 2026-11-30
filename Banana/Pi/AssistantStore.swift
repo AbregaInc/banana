@@ -765,8 +765,8 @@ extension AssistantStore {
         ]
         available = true
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        // The phone's Assistant runs on the Mac's model; the capture says so, as the app does.
-        selectionUsesPeer = DeviceRole.current == .phone
+        // An iPhone or iPad linked to a Mac runs the Assistant on the Mac's model; the capture says so.
+        selectionUsesPeer = true
         #endif
         availabilityReason = modelLocation
     }

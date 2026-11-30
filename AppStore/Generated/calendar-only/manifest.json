@@ -145,7 +145,7 @@
         "--assistant-canned"
       ],
       "headline": "Ask it about\nyour day.",
-      "subhead": "Answers come from your own calendar. On iPhone, Banana uses the model on your Mac.",
+      "subhead": "Answers come from your own calendar. Banana uses the model on your Mac.",
       "eyebrow": "ASSISTANT",
       "mode": "feature",
       "crop": [
@@ -259,7 +259,28 @@
       "align": "left"
     },
     {
-      "id": "09-booking",
+      "id": "09-desktop-link",
+      "route": [
+        "--settings",
+        "--settings-desktop-link"
+      ],
+      "headline": "Linked to\nyour Mac.",
+      "subhead": "Your iPhone and iPad use the model on your Mac for the Assistant.",
+      "eyebrow": "DESKTOP LINK",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.595
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "green",
+      "align": "left"
+    },
+    {
+      "id": "10-booking",
       "route": [
         "--booking-preview",
         "--booking-linked"
@@ -357,7 +378,62 @@
       "settle_seconds": 12
     },
     {
-      "id": "04-routines",
+      "id": "04-assistant",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week",
+        "--assistant-canned"
+      ],
+      "headline": "Ask it about\nyour day.",
+      "subhead": "Answers come from your own calendar. Banana uses the model on your Mac.",
+      "eyebrow": "ASSISTANT",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue",
+      "align": "left",
+      "settle_seconds": 10
+    },
+    {
+      "id": "05-search",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week",
+        "--search-text",
+        "review"
+      ],
+      "headline": "Find it.\nOr ask for it.",
+      "subhead": "Search every calendar, or ask Banana, from the same field.",
+      "eyebrow": "SEARCH",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple",
+      "align": "left",
+      "settle_seconds": 10
+    },
+    {
+      "id": "06-routines",
       "route": [
         "--ui-preview",
         "--tab",
@@ -378,7 +454,7 @@
       "accent": "coral"
     },
     {
-      "id": "05-weather",
+      "id": "07-weather",
       "route": [
         "--ui-preview",
         "--tab",
