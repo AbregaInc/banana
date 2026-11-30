@@ -3,7 +3,7 @@
   "commit": "e5b8f2764293aca32cb359604109b1075a29ea5b",
   "files": {
     "pi-bootstrap.js": "b405a321cd4ff022b67d288a345e8db8e124a228a4bc2ddbb04896ce73b2a575",
-    "pi-agent.js": "59be615d4ce18056e1f64c3026bff8ad41c3f055306e99663378e7e05bf518e3",
+    "pi-agent.js": "f0be2f665dfd2c9d9144dcaf7e75d98103101a7c68b28f497bd54b8745ba2ae4",
     "pi-mail.js": "0ea033ff6f645f8e9a0e7651e08013c9e676e9fa10edfd3d82035219028aa274"
   }
 }

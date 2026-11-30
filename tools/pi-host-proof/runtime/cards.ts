@@ -8,6 +8,7 @@ export interface AssistantCardEventItem {
   location?: string;
   conflict?: boolean;
   hasJoinURL?: boolean;
+  joinURL?: string;
 }
 
 export interface AssistantCardFreeSlot {
@@ -81,10 +82,17 @@ export interface AssistantCardInboxThread {
   date: string;
   unread: boolean;
   hasAttachment: boolean;
+  latestMessageIsMine?: boolean;
+}
+
+export interface AssistantCardNoteItem {
+  id: string;
+  text: string;
+  createdAt?: string;
 }
 
 export interface AssistantCardPayload {
-  kind: 'events' | 'free_slots' | 'tasks' | 'workouts' | 'health' | 'weather' | 'routines' | 'inbox';
+  kind: 'events' | 'free_slots' | 'tasks' | 'workouts' | 'health' | 'weather' | 'routines' | 'inbox' | 'notes';
   title: string;
   windowLabel?: string;
   totalCount?: number;
@@ -111,6 +119,7 @@ export interface AssistantCardPayload {
   days?: AssistantCardWeatherDay[];
   routines?: AssistantCardRoutineItem[];
   threads?: AssistantCardInboxThread[];
+  notes?: AssistantCardNoteItem[];
 }
 
 function windowRangeLabel(start?: unknown, end?: unknown): string | undefined {
@@ -187,6 +196,10 @@ export function buildToolCard(toolName: string | undefined, rawText: string): As
                 : typeof item?.time === 'string'
                   ? item.time
                   : undefined;
+          const joinURL =
+            typeof item?.joinURL === 'string' && /^https:\/\//i.test(item.joinURL.trim())
+              ? item.joinURL.trim()
+              : undefined;
           return {
             title,
             date,
@@ -197,6 +210,7 @@ export function buildToolCard(toolName: string | undefined, rawText: string): As
             ...(typeof item?.location === 'string' && item.location ? { location: item.location } : {}),
             ...(conflictPairs.has(`${date}|${title}`) ? { conflict: true } : {}),
             ...(typeof item?.joinURL === 'string' && item.joinURL ? { hasJoinURL: true } : {}),
+            ...(joinURL ? { joinURL } : {}),
           };
         }),
       };
@@ -381,7 +395,28 @@ export function buildToolCard(toolName: string | undefined, rawText: string): As
           date: typeof t?.date === 'string' ? t.date.slice(0, 10) : '',
           unread: Boolean(t?.unread),
           hasAttachment: Boolean(t?.hasAttachment),
+          ...(typeof t?.latestMessageIsMine === 'boolean' ? { latestMessageIsMine: t.latestMessageIsMine } : {}),
         })),
+      };
+    }
+
+    case 'list_notes': {
+      if (!Array.isArray(data.notes) || data.notes.length === 0) return undefined;
+      const notes = data.notes
+        .slice(0, 5)
+        .map((n: any) => ({
+          id: String(n?.id ?? ''),
+          text: String(n?.text ?? '').trim(),
+          ...(typeof n?.createdAt === 'string' && n.createdAt ? { createdAt: n.createdAt.slice(0, 10) } : {}),
+        }))
+        .filter((n: AssistantCardNoteItem) => n.id.length > 0 && n.text.length > 0);
+      if (notes.length === 0) return undefined;
+      return {
+        kind: 'notes',
+        title: 'Notes',
+        totalCount: typeof data.totalCount === 'number' ? data.totalCount : data.notes.length,
+        hasMore: Boolean(data.hasMore),
+        notes,
       };
     }
 

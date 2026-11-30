@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildToolCard } from './cards.ts';
 
-test('buildToolCard formats and caps all eight native inline card kinds cleanly', () => {
-  // 1. list_calendar_events marks conflicts and caps at 6 rows.
+test('buildToolCard formats and caps all nine native inline card kinds cleanly', () => {
+  // 1. list_calendar_events marks conflicts, validates HTTPS joinURL, and caps at 6 rows.
   const eventsCard = buildToolCard(
     'list_calendar_events',
     JSON.stringify({
@@ -18,7 +18,7 @@ test('buildToolCard formats and caps all eight native inline card kinds cleanly'
         start: '09:00',
         end: '09:30',
         calendar: 'Work',
-        joinURL: idx === 0 ? 'https://meet.example.com/1' : undefined,
+        joinURL: idx === 0 ? 'https://meet.example.com/1' : idx === 1 ? 'javascript:alert(1)' : undefined,
       })),
     }),
   );
@@ -26,6 +26,8 @@ test('buildToolCard formats and caps all eight native inline card kinds cleanly'
   assert.equal(eventsCard?.items?.length, 6);
   assert.equal(eventsCard?.items?.[0].conflict, true);
   assert.equal(eventsCard?.items?.[0].hasJoinURL, true);
+  assert.equal(eventsCard?.items?.[0].joinURL, 'https://meet.example.com/1');
+  assert.equal(eventsCard?.items?.[1].joinURL, undefined);
   assert.equal(eventsCard?.overlapsCount, 1);
 
   // 2. find_free_time accepts production windows array and calculates durationMinutes.
@@ -113,18 +115,39 @@ test('buildToolCard formats and caps all eight native inline card kinds cleanly'
   assert.equal(routinesCard?.kind, 'routines');
   assert.equal(routinesCard?.enabledCount, 1);
 
-  // 8. read_mail_inbox
+  // 8. read_mail_inbox preserves latestMessageIsMine
   const inboxCard = buildToolCard(
     'read_mail_inbox',
     JSON.stringify({
-      mailbox: 'inbox',
+      mailbox: 'sent',
       returnedCount: 2,
       hasMore: false,
-      threads: [{ subject: 'Invoice #104', sender: 'Noor Haddad', date: '2026-12-02T10:00:00Z', unread: true, hasAttachment: true }],
+      threads: [{ subject: 'Invoice #104', sender: 'Noor Haddad', date: '2026-12-02T10:00:00Z', unread: false, hasAttachment: true, latestMessageIsMine: true }],
     }),
   );
   assert.equal(inboxCard?.kind, 'inbox');
   assert.equal(inboxCard?.threads?.[0].date, '2026-12-02');
+  assert.equal(inboxCard?.threads?.[0].latestMessageIsMine, true);
+
+  // 9. list_notes caps at 5 notes and formats createdAt date
+  const notesCard = buildToolCard(
+    'list_notes',
+    JSON.stringify({
+      totalCount: 6,
+      hasMore: true,
+      notes: Array.from({ length: 6 }, (_, i) => ({
+        id: `n-${i + 1}`,
+        text: `Checklist item ${i + 1}`,
+        createdAt: '2026-11-29T09:15:00Z',
+      })),
+    }),
+  );
+  assert.equal(notesCard?.kind, 'notes');
+  assert.equal(notesCard?.totalCount, 6);
+  assert.equal(notesCard?.hasMore, true);
+  assert.equal(notesCard?.notes?.length, 5);
+  assert.equal(notesCard?.notes?.[0].id, 'n-1');
+  assert.equal(notesCard?.notes?.[0].createdAt, '2026-11-29');
 });
 
 test('buildToolCard omits empty results and malformed payloads cleanly', () => {
@@ -136,6 +159,7 @@ test('buildToolCard omits empty results and malformed payloads cleanly', () => {
   assert.equal(buildToolCard('read_weather', '{"days":[]}'), undefined);
   assert.equal(buildToolCard('read_routines', '{"routines":[]}'), undefined);
   assert.equal(buildToolCard('read_mail_inbox', '{"threads":[]}'), undefined);
+  assert.equal(buildToolCard('list_notes', '{"notes":[]}'), undefined);
   assert.equal(buildToolCard('read_weather', 'not-json{'), undefined);
   assert.equal(buildToolCard('day_plan', '{"items":[]}'), undefined);
 });

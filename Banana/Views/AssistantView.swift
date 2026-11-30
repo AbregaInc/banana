@@ -305,6 +305,9 @@ struct AssistantView: View {
             Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "),
             Starter(title: "Add a reminder", symbol: "checklist", prefill: "Remind me to "),
         ]
+        if ModuleStore.shared.includes(.email) {
+            list.insert(Starter(title: "Triage my inbox", symbol: "envelope", prefill: "What emails need my reply or attention today?"), at: 1)
+        }
         #if BANANA_MODULE_WORKOUTS
         list.append(Starter(title: "Workouts & sleep", symbol: "figure.run", prefill: "How were my workouts and sleep this week?"))
         #else
@@ -362,6 +365,22 @@ struct AssistantView: View {
                 "Opening Banana page": "Opened a Banana page",
             ][step] ?? step
         }.joined(separator: " · ")
+    }
+
+    static func activitySymbol(for activity: String) -> String {
+        let lower = activity.lowercased()
+        if lower.contains("calendar") || lower.contains("day plan") || lower.contains("event") { return "calendar" }
+        if lower.contains("inbox") || lower.contains("email") || lower.contains("thread") || lower.contains("attachment") { return "envelope" }
+        if lower.contains("reminder") { return "checklist" }
+        if lower.contains("weather") { return "cloud.sun" }
+        if lower.contains("note") { return "doc.text" }
+        if lower.contains("availability") || lower.contains("free time") { return "clock" }
+        if lower.contains("workout") { return "figure.run" }
+        if lower.contains("sleep") || lower.contains("health") { return "heart" }
+        if lower.contains("routine") { return "repeat" }
+        if lower.contains("podcast") { return "headphones" }
+        if lower.contains("search") { return "magnifyingglass" }
+        return "checkmark"
     }
 
     private var currentReply: AssistantMessage? {
@@ -451,7 +470,10 @@ struct AssistantView: View {
         }
         ForEach(assistant.messages) { message in messageView(message).id(message.id) }
         if assistant.busy {
-            StreamingAssistantRow(conversationID: assistant.selected)
+            StreamingAssistantRow(
+                conversationID: assistant.selected,
+                hasInFlightActivity: assistant.messages.last?.role == "activity",
+            )
         }
     }
 
@@ -490,15 +512,25 @@ struct AssistantView: View {
             .textSelection(.enabled)
             .accessibilityIdentifier("assistant.agenda")
         } else if let card = message.card {
-            AssistantCardView(card: card)
-                .equatable()
+            AssistantCardView(card: card) { promptText in
+                draft = promptText
+                composerFocused = true
+            }
+            .equatable()
         } else if message.role == "activity" {
             let inFlight = assistant.busy && message.id == assistant.messages.last?.id
             if !inFlight, message.text.contains("Saving a note"), let note = savedNote(for: message) {
                 // What Pi wrote, as the note it is: its words and the way to it.
                 SavedNoteRow(note: note)
+            } else if inFlight {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(message.text)
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.working")
             } else {
-                Label(inFlight ? message.text : Self.settled(message.text), systemImage: inFlight ? "ellipsis" : "checkmark")
+                Label(Self.settled(message.text), systemImage: Self.activitySymbol(for: message.text))
                     .font(.caption).foregroundStyle(.secondary)
             }
         } else {
@@ -559,6 +591,7 @@ struct AssistantView: View {
 /// Isolated leaf row so streaming token updates never invalidate the outer transcript or composer.
 private struct StreamingAssistantRow: View {
     let conversationID: String?
+    let hasInFlightActivity: Bool
     @ObservedObject private var stream = AssistantStreamingState.shared
 
     var body: some View {
@@ -576,7 +609,7 @@ private struct StreamingAssistantRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("assistant.streaming")
-        } else {
+        } else if !hasInFlightActivity {
             Label { Text("Working…") } icon: { ProgressView().controlSize(.small) }
                 .font(.callout).foregroundStyle(.secondary)
                 .accessibilityIdentifier("assistant.working")

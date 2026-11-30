@@ -12,6 +12,7 @@ struct AssistantCard: Decodable, Equatable {
         var location: String?
         var conflict: Bool?
         var hasJoinURL: Bool?
+        var joinURL: String?
     }
 
     struct FreeSlot: Decodable, Equatable {
@@ -85,6 +86,13 @@ struct AssistantCard: Decodable, Equatable {
         var date: String
         var unread: Bool
         var hasAttachment: Bool
+        var latestMessageIsMine: Bool?
+    }
+
+    struct NoteItem: Decodable, Equatable {
+        var id: String
+        var text: String
+        var createdAt: String?
     }
 
     var kind: String
@@ -114,10 +122,12 @@ struct AssistantCard: Decodable, Equatable {
     var days: [WeatherDay]?
     var routines: [RoutineItem]?
     var threads: [InboxThread]?
+    var notes: [NoteItem]?
 }
 
 struct AssistantCardView: View, Equatable {
     let card: AssistantCard
+    var onPrompt: ((String) -> Void)? = nil
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.card == rhs.card
@@ -181,6 +191,8 @@ struct AssistantCardView: View, Equatable {
             routinesContent
         case "inbox":
             inboxContent
+        case "notes":
+            notesContent
         default:
             EmptyView()
         }
@@ -196,6 +208,7 @@ struct AssistantCardView: View, Equatable {
         case "weather": card.days?.first?.symbol ?? "cloud.sun.fill"
         case "routines": "repeat"
         case "inbox": "tray.fill"
+        case "notes": "note.text"
         default: "square.grid.2x2"
         }
     }
@@ -221,6 +234,9 @@ struct AssistantCardView: View, Equatable {
         case "inbox":
             guard let count = card.returnedCount else { return nil }
             return card.hasMore == true ? "\(count)+" : "\(count)"
+        case "notes":
+            guard let total = card.totalCount else { return nil }
+            return card.hasMore == true ? "\(total)+" : "\(total)"
         default:
             return nil
         }
@@ -233,6 +249,7 @@ struct AssistantCardView: View, Equatable {
         case "health": return .review
         case "routines": return .routines
         case "inbox": return ModuleStore.shared.includes(.email) ? .mail : nil
+        case "notes": return .notes
         default: return nil
         }
     }
@@ -243,26 +260,36 @@ struct AssistantCardView: View, Equatable {
         ForEach(Array(items.enumerated()), id: \.offset) { index, item in
             if index > 0 { Divider() }
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(.subheadline.weight(.medium))
-                    HStack(spacing: DS.Space.s) {
-                        Text(dateTimeLabel(date: item.date, weekday: item.weekday, time: item.time))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        if let calendar = item.calendar {
-                            Text(calendar)
-                                .font(.caption)
+                Button {
+                    AssistantWorkspace.open(.plan)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title)
+                            .font(.subheadline.weight(.medium))
+                            .multilineTextAlignment(.leading)
+                        HStack(spacing: DS.Space.s) {
+                            Text(dateTimeLabel(date: item.date, weekday: item.weekday, time: item.time))
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
+                            if let calendar = item.calendar {
+                                Text(calendar)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer(minLength: DS.Space.s)
+                .buttonStyle(.plain)
                 if item.conflict == true {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(DS.Palette.warning)
                         .accessibilityLabel("Conflict")
+                }
+                if let raw = item.joinURL, let parsed = URL(string: raw), let url = LinkPolicy.allowed(parsed) {
+                    Link("Join", destination: url)
+                        .font(.caption.weight(.semibold))
                 } else if item.hasJoinURL == true {
                     Image(systemName: "video.fill")
                         .font(.caption)
@@ -278,13 +305,28 @@ struct AssistantCardView: View, Equatable {
         let slots = card.slots ?? []
         ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
             if index > 0 { Divider() }
-            HStack(spacing: DS.Space.s) {
+            let row = HStack(spacing: DS.Space.s) {
                 Text(dateTimeLabel(date: slot.date, weekday: slot.weekday, time: "\(slot.start)–\(slot.end)"))
                     .font(.subheadline.monospacedDigit())
                 Spacer(minLength: DS.Space.s)
                 Text("\(slot.durationMinutes) min")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                if onPrompt != nil {
+                    Image(systemName: "plus.circle")
+                        .font(.caption)
+                        .foregroundStyle(DS.Palette.accent)
+                }
+            }
+            if let onPrompt {
+                Button {
+                    onPrompt("Add an event on \(slot.date) from \(slot.start) to \(slot.end) ")
+                } label: {
+                    row
+                }
+                .buttonStyle(.plain)
+            } else {
+                row
             }
         }
     }
@@ -436,26 +478,61 @@ struct AssistantCardView: View, Equatable {
         let threads = card.threads ?? []
         ForEach(Array(threads.enumerated()), id: \.offset) { index, thread in
             if index > 0 { Divider() }
-            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
-                Circle()
-                    .fill(thread.unread ? DS.Palette.accent : .clear)
-                    .frame(width: 6, height: 6)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(thread.subject)
-                        .font(.subheadline.weight(thread.unread ? .semibold : .regular))
-                        .lineLimit(1)
-                    Text("\(thread.sender) · \(thread.date)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: DS.Space.s)
-                if thread.hasAttachment {
-                    Image(systemName: "paperclip")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            Button {
+                AssistantWorkspace.open(.mail, mailQuery: thread.subject)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                    Circle()
+                        .fill(thread.unread ? DS.Palette.accent : .clear)
+                        .frame(width: 6, height: 6)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(thread.subject)
+                            .font(.subheadline.weight(thread.unread ? .semibold : .regular))
+                            .lineLimit(1)
+                        Text("\(thread.sender) · \(thread.date)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: DS.Space.s)
+                    if thread.latestMessageIsMine == true {
+                        Text("Waiting")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    if thread.hasAttachment {
+                        Image(systemName: "paperclip")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var notesContent: some View {
+        let notes = card.notes ?? []
+        ForEach(Array(notes.enumerated()), id: \.offset) { index, note in
+            if index > 0 { Divider() }
+            Button {
+                AssistantWorkspace.open(.notes, itemID: "note:\(note.id)")
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                    Text(note.text)
+                        .font(.subheadline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: DS.Space.s)
+                    if let createdAt = note.createdAt, !createdAt.isEmpty {
+                        Text(createdAt)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 

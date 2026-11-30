@@ -27917,6 +27917,7 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
             const date = String(item?.date ?? "");
             const title = String(item?.title ?? "Untitled");
             const timeText = item?.isAllDay === true ? "All day" : typeof item?.start === "string" && typeof item?.end === "string" ? `${item.start}\u2013${item.end}` : typeof item?.time === "string" ? item.time : void 0;
+            const joinURL = typeof item?.joinURL === "string" && /^https:\/\//i.test(item.joinURL.trim()) ? item.joinURL.trim() : void 0;
             return {
               title,
               date,
@@ -27926,7 +27927,8 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
               ...typeof item?.calendar === "string" && item.calendar ? { calendar: item.calendar } : {},
               ...typeof item?.location === "string" && item.location ? { location: item.location } : {},
               ...conflictPairs.has(`${date}|${title}`) ? { conflict: true } : {},
-              ...typeof item?.joinURL === "string" && item.joinURL ? { hasJoinURL: true } : {}
+              ...typeof item?.joinURL === "string" && item.joinURL ? { hasJoinURL: true } : {},
+              ...joinURL ? { joinURL } : {}
             };
           })
         };
@@ -28095,8 +28097,25 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
             sender: String(t?.sender ?? ""),
             date: typeof t?.date === "string" ? t.date.slice(0, 10) : "",
             unread: Boolean(t?.unread),
-            hasAttachment: Boolean(t?.hasAttachment)
+            hasAttachment: Boolean(t?.hasAttachment),
+            ...typeof t?.latestMessageIsMine === "boolean" ? { latestMessageIsMine: t.latestMessageIsMine } : {}
           }))
+        };
+      }
+      case "list_notes": {
+        if (!Array.isArray(data.notes) || data.notes.length === 0) return void 0;
+        const notes = data.notes.slice(0, 5).map((n) => ({
+          id: String(n?.id ?? ""),
+          text: String(n?.text ?? "").trim(),
+          ...typeof n?.createdAt === "string" && n.createdAt ? { createdAt: n.createdAt.slice(0, 10) } : {}
+        })).filter((n) => n.id.length > 0 && n.text.length > 0);
+        if (notes.length === 0) return void 0;
+        return {
+          kind: "notes",
+          title: "Notes",
+          totalCount: typeof data.totalCount === "number" ? data.totalCount : data.notes.length,
+          hasMore: Boolean(data.hasMore),
+          notes
         };
       }
       default:
