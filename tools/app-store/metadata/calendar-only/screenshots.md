@@ -12,12 +12,17 @@ and crops are in `tools/app-store/flavours/calendar-only.json`.
 | 1 | Plan, Day | Plan, Week | Plan, 5-day week | Every calendar in one day. / Many calendars. One you. |
 | 2 | Plan, Week | Plan, Day with the event beside it | Routines | Your week at a glance. / Every detail, beside your day. |
 | 3 | New event, "Lunch with Sam Friday at 1" | New event over the day | | Add it the way you'd say it. |
-| 4 | Routines | Routines | | Make room for your routines. |
-| 5 | Forecast opened from Plan, scrolled to Apple Weather's mark | Forecast over the week | | The weather for your plans. |
-| 6 | Settings › Accounts & calendars, three accounts | | | Every account. One plan. |
-| 7 | Settings › Booking | | | Let people book you. |
+| 4 | Assistant: "What's on tomorrow?", "When am I free?" (written-out answers) | | | Ask it about your day. |
+| 5 | Search or ask: "review" | | | Find it. Or ask for it. |
+| 6 | Routines | Routines | | Make room for your routines. |
+| 7 | Forecast opened from Plan, scrolled to Apple Weather's mark | Forecast over the week | | The weather for your plans. |
+| 8 | Settings › Accounts & calendars, three accounts | | | Every account. One plan. |
+| 9 | Settings › Booking | | | Let people book you. |
 
 Notes
+- The Assistant scene is a written-out conversation (`AssistantStore.injectStoreCaptureConversation`,
+  `--assistant-canned`): a simulator cannot run a model. Its answers describe the capture's own tomorrow.
+  The caption says what the app does: on iPhone the Assistant uses the model on the Mac.
 - The forecast always opens on the week and Apple Weather's mark and legal link
   (`--scroll-bottom`), guideline 5.2.5; `StoreListingTests` holds every set to it.
 - The forecast opens from Plan's weather button (`--open-weather`), as a tap does, on every

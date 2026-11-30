@@ -189,6 +189,9 @@ final class AssistantStore: ObservableObject {
             UserDefaults.standard.removeObject(forKey: Self.savedNotesKey(diagnostic: true))
         }
         #endif
+        #if DEBUG
+        if Self.isStoreCapture { injectStoreCaptureConversation() }
+        #endif
         savedNotes = (UserDefaults.standard.dictionary(forKey: savedNotesKey) as? [String: [[String: String]]] ?? [:])
             .mapValues { $0.compactMap { SavedNote($0) } }
         #if os(iOS)
@@ -390,6 +393,9 @@ final class AssistantStore: ObservableObject {
     func activate() { started = true; setActive(true) }
 
     private func setActive(_ value: Bool) {
+        #if DEBUG
+        if Self.isStoreCapture { return }   // the canned conversation is all there is; no model starts
+        #endif
         let previous = transitions
         transitions = Task { [weak self] in
             await previous?.value
@@ -720,4 +726,49 @@ final class AssistantStore: ObservableObject {
     #endif
 }
 
+#endif
+
+#if DEBUG
+extension AssistantStore {
+    /// `--store-capture --assistant-canned`: a marketing capture of the Assistant. A simulator cannot
+    /// run a model, so the conversation is written out here, about the day the capture's calendar
+    /// shows (`SmartScheduleStore.injectStoreCaptureAgenda`: design sync 9:30, dentist 1:00, board
+    /// prep 3:30 tomorrow). Nothing is sent anywhere and no model is started.
+    static var isStoreCapture: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--store-capture") && arguments.contains("--assistant-canned")
+    }
+
+    func injectStoreCaptureConversation() {
+        let calendar = Calendar.current
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+        func at(_ hour: Int, _ minute: Int) -> String {
+            let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: tomorrow) ?? tomorrow
+            return date.formatted(.iso8601)
+        }
+        func item(_ title: String, _ start: (Int, Int), _ end: (Int, Int)) -> AssistantAgenda.Item {
+            .init(title: title, start: at(start.0, start.1), end: at(end.0, end.1), kind: "event", hasScheduledTime: true)
+        }
+        let agenda = AssistantAgenda(
+            date: AssistantLocalDay.key(tomorrow, calendar: AssistantLocalDay.calendar(.current)),
+            timeZone: TimeZone.current.identifier,
+            items: [item("Design sync", (9, 30), (10, 15)), item("Dentist", (13, 0), (14, 0)), item("Board prep", (15, 30), (16, 30))],
+            hasMore: false, sampleData: nil)
+        conversations = [AssistantConversation(id: "store-capture", title: "Tomorrow")]
+        selected = "store-capture"
+        messages = [
+            AssistantMessage(id: "q1", role: "user", text: "What's on tomorrow?"),
+            AssistantMessage(id: "a1", role: "assistant", text: "Three things tomorrow, and a long gap in the morning.", agenda: agenda),
+            AssistantMessage(id: "q2", role: "user", text: "When am I free?"),
+            AssistantMessage(id: "a2", role: "assistant",
+                            text: "Tomorrow you're free from 10:15 AM to 1:00 PM and from 2:00 to 3:30 PM. After 4:30 PM nothing else is planned."),
+        ]
+        available = true
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        // The phone's Assistant runs on the Mac's model; the capture says so, as the app does.
+        selectionUsesPeer = DeviceRole.current == .phone
+        #endif
+        availabilityReason = modelLocation
+    }
+}
 #endif

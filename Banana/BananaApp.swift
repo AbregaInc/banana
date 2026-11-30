@@ -660,6 +660,26 @@ struct BananaApp: App {
         store.markAuthorizedForAudit()
         // A marketing capture shows several connected accounts, on the Settings page as in the left menu.
         if SmartScheduleStore.isStoreCapture { GoogleCalendarService.shared.injectStoreCaptureCalendars() }
+        // `--search-text <words>`: the "Search or ask" results for those words. `--assistant-canned`: the
+        // Assistant open on its written-out conversation (`AssistantStore.injectStoreCaptureConversation`).
+        if SmartScheduleStore.isStoreCapture {
+            if let index = arguments.firstIndex(of: "--search-text"), index + 1 < arguments.count {
+                let words = arguments[index + 1]
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    ShellSearch.shared.text = words
+                    ShellSearch.shared.textChanged()
+                }
+            }
+            #if BANANA_AI
+            if arguments.contains("--assistant-canned") {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    ShellAssistant.open()
+                }
+            }
+            #endif
+        }
         // Before the day's sample below, which draws its routine moments from these.
         if arguments.contains("--wake-following-sample") { routines.injectSampleForPreview() }
         if arguments.contains("--custom-routine-completion-preview") {

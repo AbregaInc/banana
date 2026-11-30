@@ -1,17 +1,19 @@
 {
   "freshPlatforms": {
     "iphone": {
-      "capturedAtUTC": "2026-11-30T11:18:03.815231+00:00",
+      "capturedAtUTC": "2026-11-30T11:39:44.825576+00:00",
       "binarySHA256": "e94cccaf1f411f82e9746d7e64cab56a86cc91bb3f26ef2eb75b554ae3a09cb9",
       "sourceNote": "Actual product hash. A provided product need not match the current checkout.",
       "rawSHA256": {
-        "01-plan.png": "c63f186e2e3d0aaa88fdc73b360d78216f859e9d37ce587c62dafc2c129978ef",
-        "02-week.png": "2f4ce14a196c3cf52e4f49b6ab09bde272047693e2dc20e5b1673c787656e81d",
-        "03-new-event.png": "c7f32b2fb30b16970a70e6118b425733b4b147e3a0387b5e325a86d94293ad51",
-        "04-routines.png": "fb6f99bd009c6a6c6ee271a555d32b13bff2de9894b214a0b5df1a928c6c20b3",
-        "05-weather.png": "ab7dd9cba81eecc0053c79df15fe36968a283d54538cec8886df88171ec9305f",
-        "06-accounts.png": "5f03a158d01ededd13bfd04258968ec8993f7b361df398e483ce313f923b754e",
-        "07-booking.png": "f9b39847bdb238182c6cb4f65493c40619700c6e45db2501cd7f3817a417e6c9"
+        "01-plan.png": "d06dd3932120557aabc58b60b37e0dedf1d86643d236ee3b6012ad8a27d30975",
+        "02-week.png": "7ee84e65963531bff7f27580705f8b405f78cb0615e36de7d3bcb9285dfed27e",
+        "03-new-event.png": "c020fb2cc4542951877b73492252c48dc41e4c1e4e704f71c3c1c24252f18bcc",
+        "04-assistant.png": "bcd1316dd01742f649ca2c55015e4e8ea3fbbd62bbf70437886370a50aea70bd",
+        "05-search.png": "297ca990a9e9e4559b3f429a563142efef4eb2bf39ee50d835cc0e58b999d26c",
+        "06-routines.png": "fb6f99bd009c6a6c6ee271a555d32b13bff2de9894b214a0b5df1a928c6c20b3",
+        "07-weather.png": "7cc1228f977b16d066eea05c451af469e0d1805138c1edc2c14d07082e4b966d",
+        "08-accounts.png": "5f03a158d01ededd13bfd04258968ec8993f7b361df398e483ce313f923b754e",
+        "09-booking.png": "f9b39847bdb238182c6cb4f65493c40619700c6e45db2501cd7f3817a417e6c9"
       }
     },
     "ipad": {
@@ -44,13 +46,15 @@
     "raw/ipad/03-new-event.png": "6037fa06a71b61ffd0d52de66d044e938f3f9d96079c06e835942bb289ba96f9",
     "raw/ipad/04-routines.png": "e3fa3544a2a390b31784b1c7b54f7375dee80af924e13f9fa863994c93e9d3d4",
     "raw/ipad/05-weather.png": "56dff0f28a0d18ed6475c02ecf4429b94c3089eabd38d81a78949698bad737b1",
-    "raw/iphone/01-plan.png": "c63f186e2e3d0aaa88fdc73b360d78216f859e9d37ce587c62dafc2c129978ef",
-    "raw/iphone/02-week.png": "2f4ce14a196c3cf52e4f49b6ab09bde272047693e2dc20e5b1673c787656e81d",
-    "raw/iphone/03-new-event.png": "c7f32b2fb30b16970a70e6118b425733b4b147e3a0387b5e325a86d94293ad51",
-    "raw/iphone/04-routines.png": "fb6f99bd009c6a6c6ee271a555d32b13bff2de9894b214a0b5df1a928c6c20b3",
-    "raw/iphone/05-weather.png": "ab7dd9cba81eecc0053c79df15fe36968a283d54538cec8886df88171ec9305f",
-    "raw/iphone/06-accounts.png": "5f03a158d01ededd13bfd04258968ec8993f7b361df398e483ce313f923b754e",
-    "raw/iphone/07-booking.png": "f9b39847bdb238182c6cb4f65493c40619700c6e45db2501cd7f3817a417e6c9",
+    "raw/iphone/01-plan.png": "d06dd3932120557aabc58b60b37e0dedf1d86643d236ee3b6012ad8a27d30975",
+    "raw/iphone/02-week.png": "7ee84e65963531bff7f27580705f8b405f78cb0615e36de7d3bcb9285dfed27e",
+    "raw/iphone/03-new-event.png": "c020fb2cc4542951877b73492252c48dc41e4c1e4e704f71c3c1c24252f18bcc",
+    "raw/iphone/04-assistant.png": "bcd1316dd01742f649ca2c55015e4e8ea3fbbd62bbf70437886370a50aea70bd",
+    "raw/iphone/05-search.png": "297ca990a9e9e4559b3f429a563142efef4eb2bf39ee50d835cc0e58b999d26c",
+    "raw/iphone/06-routines.png": "fb6f99bd009c6a6c6ee271a555d32b13bff2de9894b214a0b5df1a928c6c20b3",
+    "raw/iphone/07-weather.png": "7cc1228f977b16d066eea05c451af469e0d1805138c1edc2c14d07082e4b966d",
+    "raw/iphone/08-accounts.png": "5f03a158d01ededd13bfd04258968ec8993f7b361df398e483ce313f923b754e",
+    "raw/iphone/09-booking.png": "f9b39847bdb238182c6cb4f65493c40619700c6e45db2501cd7f3817a417e6c9",
     "raw/mac/01-plan.png": "0c90c8da49e3c01583fac7ede89c0cf54632db3e7d957fca3a9704991bd0b471",
     "raw/mac/02-routines.png": "03b2fcd989c010610224fc01b4ff7e56c3fffe5cfd1d4cb45a2e1edfc59207a9"
   }

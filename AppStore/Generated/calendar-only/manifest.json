@@ -134,7 +134,62 @@
       "settle_seconds": 12
     },
     {
-      "id": "04-routines",
+      "id": "04-assistant",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--assistant-canned"
+      ],
+      "headline": "Ask it about\nyour day.",
+      "subhead": "Answers come from your own calendar. On iPhone, Banana uses the model on your Mac.",
+      "eyebrow": "ASSISTANT",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.065,
+        1.0,
+        0.82
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue",
+      "align": "right",
+      "settle_seconds": 10
+    },
+    {
+      "id": "05-search",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--search-text",
+        "review"
+      ],
+      "headline": "Find it.\nOr ask for it.",
+      "subhead": "Search every calendar, or ask Banana, from the same field.",
+      "eyebrow": "SEARCH",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.065,
+        1.0,
+        0.8
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple",
+      "align": "right",
+      "settle_seconds": 10
+    },
+    {
+      "id": "06-routines",
       "route": [
         "--routines"
       ],
@@ -154,7 +209,7 @@
       "align": "left"
     },
     {
-      "id": "05-weather",
+      "id": "07-weather",
       "route": [
         "--ui-preview",
         "--tab",
@@ -183,7 +238,7 @@
       "settle_seconds": 7
     },
     {
-      "id": "06-accounts",
+      "id": "08-accounts",
       "route": [
         "--settings",
         "--settings-accounts"
@@ -204,7 +259,7 @@
       "align": "left"
     },
     {
-      "id": "07-booking",
+      "id": "09-booking",
       "route": [
         "--booking-preview",
         "--booking-linked"
