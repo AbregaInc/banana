@@ -170,12 +170,19 @@ final class ProblemReportCenter: ObservableObject {
         top.present(host, animated: true)
         presented = host
         #else
-        guard var parent = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) else { return }
-        while let attached = parent.attachedSheet { parent = attached }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: sheet.frame(width: 440)))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: sheet))
         window.title = "Report a Problem"
-        parent.beginSheet(window)
         presented = window
+        if var parent = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) {
+            while let attached = parent.attachedSheet { parent = attached }
+            parent.beginSheet(window)
+        } else {
+            // Nothing is in front (the app was just reopened, or only a panel is up): the report still opens.
+            window.styleMask = [.titled, .closable]
+            NSApp.activate(ignoringOtherApps: true)
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+        }
         #endif
     }
 
