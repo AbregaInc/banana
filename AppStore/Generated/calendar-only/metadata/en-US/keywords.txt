@@ -1,1 +1,1 @@
-schedule,agenda,google,meeting,event,weather,travel,alarm,week,todo,busy,time,booking,availability
+calendar,schedule,planner,google,busy,booking,availability,weather,travel,alarm,ai,assistant,agenda

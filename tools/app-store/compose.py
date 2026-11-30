@@ -410,11 +410,12 @@ def compose_iphone(raw: Path, destination: Path, scene: dict, manifest: dict) ->
     only = headline_only(manifest)
     if only:
         # One phrase at a common size, three lines reserved so the picture starts at the same height.
-        type_size = uniform_headline_size(manifest, "iphone", 1130, 128, 60)
-        header_bottom = round(140 + 3 * type_size * 1.18)
+        type_size = uniform_headline_size(manifest, "iphone", 1130, 140, 60)
+        reserved = max(len(item["headline"].splitlines()) for item in manifest["iphone_scenes"])
+        header_bottom = round(140 + reserved * type_size * 1.18)
         canvas = draw_campaign_background(size, background, accent, foreground, scene_number,
                                           rect_top=header_bottom + 40)
-        draw_headline_block(canvas, scene, foreground, type_size, 92, 140, lines_reserved=3)
+        draw_headline_block(canvas, scene, foreground, type_size, 92, 140, lines_reserved=reserved)
         header_bottom += 88   # the picture sits 70 below the colour block's top, which is 40 below the phrase
     else:
         canvas = draw_campaign_background(size, background, accent, foreground, scene_number)
@@ -433,8 +434,11 @@ def compose_iphone(raw: Path, destination: Path, scene: dict, manifest: dict) ->
         width = 1100
         room = size[1] - header_bottom - 22 - 40
         frac = room / (width * source.height / source.width)
+        # ...but never taller than the capture allows from the lowest top edge among the frames, so
+        # all of them stay the same height.
+        frac = min(frac, 1.0 - max((item.get("crop") or [0, 0, 1, 1])[1] for item in manifest["iphone_scenes"]))
         scene = {k: v for k, v in scene.items() if k != "panel_width"}
-        scene["crop"] = [0.0, top_frac, 1.0, min(1.0, top_frac + frac)]
+        scene["crop"] = [0.0, top_frac, 1.0, frac]   # [left, top, width, height], as crop_normalized reads it
         scene["_headline_only"] = True
 
     if scene["mode"] == "continuity":
@@ -471,7 +475,7 @@ def compose_ipad(raw: Path, destination: Path, scene: dict, manifest: dict) -> N
     draw.rounded_rectangle((850, 420, size[0] - 80, size[1] - 130), radius=22, fill=accent)
     if only:
         # The phrase alone, centred on the picture's height.
-        draw_headline_block(canvas, scene, foreground, uniform_headline_size(manifest, "ipad", 690, 120, 50),
+        draw_headline_block(canvas, scene, foreground, uniform_headline_size(manifest, "ipad", 700, 130, 50),
                             110, 0, centre=1120)
     lines = [] if only else scene["headline"].splitlines()
     if not only:
@@ -524,7 +528,7 @@ def compose_mac(raw: Path, destination: Path, scene: dict, manifest: dict) -> No
         draw.line((120, 250, size[0] - 120, 250), fill=rgb("#E6DCCB"), width=3)
     draw.rounded_rectangle((920, 310, 2780, 1700), radius=22, fill=accent)
     if only:
-        draw_headline_block(canvas, scene, foreground, uniform_headline_size(manifest, "mac", 760, 120, 50),
+        draw_headline_block(canvas, scene, foreground, uniform_headline_size(manifest, "mac", 780, 130, 50),
                             120, 0, centre=1005)
     lines = [] if only else scene["headline"].splitlines()
     if not only:

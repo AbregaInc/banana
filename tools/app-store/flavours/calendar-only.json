@@ -21,7 +21,7 @@
         "-planMode",
         "day"
       ],
-      "headline": "See every\ncalendar in\none place.",
+      "headline": "Every calendar\nin one place",
       "mode": "feature",
       "crop": [
         0.0,
@@ -46,7 +46,7 @@
         "--busy-question-preview",
         "--busy-setup-preview"
       ],
-      "headline": "Avoid double\nbooking across\nall calendars.",
+      "headline": "No more\ndouble bookings",
       "mode": "feature",
       "crop": [
         0.0,
@@ -74,7 +74,7 @@
         "Lunch with Sam Friday at 1",
         "--new-calendar-event-fill"
       ],
-      "headline": "Add events by\ntyping a\nsentence.",
+      "headline": "Add events\nin plain words",
       "mode": "feature",
       "crop": [
         0.0,
@@ -99,7 +99,7 @@
         "day",
         "--assistant-canned"
       ],
-      "headline": "Talk to your\ncalendar with\nprivate AI.",
+      "headline": "Private AI\nfor your calendar",
       "mode": "feature",
       "crop": [
         0.0,
@@ -125,7 +125,7 @@
         "--search-text",
         "review"
       ],
-      "headline": "Search every\ncalendar from\none field.",
+      "headline": "Search every\ncalendar at once",
       "mode": "feature",
       "crop": [
         0.0,
@@ -149,7 +149,7 @@
         "-planMode",
         "week"
       ],
-      "headline": "See your whole\nweek at a\nglance.",
+      "headline": "Your week\nat a glance",
       "mode": "feature",
       "crop": [
         0.0,
@@ -167,7 +167,7 @@
       "route": [
         "--routines"
       ],
-      "headline": "Plan routines\naround your\nmeetings.",
+      "headline": "Routines that\nfit your day",
       "mode": "feature",
       "crop": [
         0.0,
@@ -186,7 +186,7 @@
         "--settings",
         "--settings-desktop-link"
       ],
-      "headline": "Use your Mac's\nAI on your\niPhone.",
+      "headline": "Your Mac's AI\non your iPhone",
       "mode": "feature",
       "crop": [
         0.0,
@@ -211,7 +211,7 @@
         "--open-weather",
         "--scroll-bottom"
       ],
-      "headline": "See the weather\nfor your plans.",
+      "headline": "The weather\nfor your plans",
       "mode": "feature",
       "crop": [
         0.0,
@@ -232,7 +232,7 @@
         "--booking-preview",
         "--booking-linked"
       ],
-      "headline": "Let people\nbook time\nwith you.",
+      "headline": "Let people\nbook you",
       "mode": "feature",
       "crop": [
         0.0,
@@ -257,7 +257,7 @@
         "-planMode",
         "week"
       ],
-      "headline": "See every\ncalendar in\none place.",
+      "headline": "Every calendar\nin one place",
       "crop": [
         0.0,
         0.021,
@@ -280,7 +280,7 @@
         "--busy-question-preview",
         "--busy-setup-preview"
       ],
-      "headline": "Avoid double\nbooking across\nall calendars.",
+      "headline": "No more\ndouble bookings",
       "crop": [
         0.0,
         0.021,
@@ -307,7 +307,7 @@
         "Lunch with Sam Friday at 1",
         "--new-calendar-event-fill"
       ],
-      "headline": "Add events by\ntyping a\nsentence.",
+      "headline": "Add events\nin plain words",
       "crop": [
         0.0,
         0.021,
@@ -330,7 +330,7 @@
         "week",
         "--assistant-canned"
       ],
-      "headline": "Talk to your\ncalendar with\nprivate AI.",
+      "headline": "Private AI\nfor your calendar",
       "mode": "feature",
       "crop": [
         0.0,
@@ -356,7 +356,7 @@
         "--search-text",
         "review"
       ],
-      "headline": "Search every\ncalendar from\none field.",
+      "headline": "Search every\ncalendar at once",
       "mode": "feature",
       "crop": [
         0.0,
@@ -381,7 +381,7 @@
         "day",
         "--open-event"
       ],
-      "headline": "See every\ndetail beside\nyour day.",
+      "headline": "Every detail\nbeside your day",
       "crop": [
         0.0,
         0.021,
@@ -400,7 +400,7 @@
         "routines",
         "--routines"
       ],
-      "headline": "Plan routines\naround your\nmeetings.",
+      "headline": "Routines that\nfit your day",
       "crop": [
         0.0,
         0.021,
@@ -423,7 +423,7 @@
         "--open-weather",
         "--scroll-bottom"
       ],
-      "headline": "See the\nweather for\nyour plans.",
+      "headline": "The weather\nfor your plans",
       "crop": [
         0.0,
         0.021,
@@ -446,7 +446,7 @@
         "-macWeekSpan",
         "5"
       ],
-      "headline": "See every\ncalendar in\none place.",
+      "headline": "Every calendar\nin one place",
       "background": "ivory",
       "foreground": "ink",
       "accent": "yellow"
@@ -461,7 +461,7 @@
         "5",
         "--assistant-canned"
       ],
-      "headline": "Talk to your\ncalendar with\nprivate AI.",
+      "headline": "Private AI\nfor your calendar",
       "background": "ivory",
       "foreground": "ink",
       "accent": "blue"
@@ -477,7 +477,7 @@
         "--search-text",
         "review"
       ],
-      "headline": "Search every\ncalendar from\none field.",
+      "headline": "Search every\ncalendar at once",
       "background": "ivory",
       "foreground": "ink",
       "accent": "purple"
@@ -485,7 +485,7 @@
     {
       "id": "04-routines",
       "section": "routines",
-      "headline": "Plan routines\naround your\nmeetings.",
+      "headline": "Routines that\nfit your day",
       "background": "ivory",
       "foreground": "ink",
       "accent": "coral"
