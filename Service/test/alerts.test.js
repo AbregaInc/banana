@@ -109,6 +109,30 @@ test("Gmail-made events ring at once; cancellations by others ring once; Banana'
   assert.deepEqual([ids(mine), mine.dropPending], [[], true]);
   const block = decide(args(timed("e8", NOW + 60 * MIN, { extendedProperties: { private: { bananaVariant: "banana", bananaItemID: "x" } } })));
   assert.deepEqual([block.alerts, block.state], [[], null]);
+  // Reclaim sync placeholders never generate alerts; connected-calendar real events, standalone Busy, and real-titled Reclaim copies do.
+  const reclaimSync = decide(args(timed("r1", NOW + 60 * MIN, {
+    summary: "Busy",
+    creator: { self: true },
+    extendedProperties: { private: { reclaim_entry_source: "RECLAIM_SYNC", "reclaim.personalSync": "true", "reclaim.personalSync.calendarId": "src", "reclaim.personalSync.eventId": "ev" } },
+  })));
+  assert.deepEqual(reclaimSync, { alerts: [], state: null, dropPending: true });
+  const reclaimReal = decide(args(timed("r2", NOW + 60 * MIN, {
+    summary: "Lunch",
+    creator: { self: true },
+    extendedProperties: { private: { reclaim_entry_source: "CONNECTED_CALENDAR", "reclaim.ce.lineageId": "lineage-1" } },
+  })));
+  assert.deepEqual(ids(reclaimReal), ["0", "5"]);
+  const reclaimTitled = decide(args(timed("r3", NOW + 60 * MIN, {
+    summary: "Client Review",
+    creator: { self: true },
+    extendedProperties: { private: { reclaim_entry_source: "RECLAIM_SYNC", "reclaim.personalSync": "true" } },
+  })));
+  assert.deepEqual(ids(reclaimTitled), ["0", "5"]);
+  const standaloneBusy = decide(args(timed("r4", NOW + 60 * MIN, {
+    summary: "Busy",
+    creator: { self: true },
+  })));
+  assert.deepEqual(ids(standaloneBusy), ["0", "5"]);
   // All-day: no lead alerts.
   assert.deepEqual(ids(decide(args({ id: "e9", summary: "Holiday", status: "confirmed", start: { date: "2026-10-20" }, end: { date: "2026-10-21" }, creator: { self: true } }))), []);
 });

@@ -30,8 +30,9 @@ final class WideLayoutsUITest: XCTestCase {
         XCTAssertTrue(app.staticTexts["Wake & bedtime"].waitForExistence(timeout: 10))
         // The accounts page, open beside the list (its Connect button; the list's first row is
         // now named after the page, "Accounts & calendars").
-        XCTAssertTrue(app.buttons["Connect Google Calendar"].firstMatch.exists
-                      || app.staticTexts["Connect Google Calendar"].firstMatch.exists)
+        let connect = NSPredicate(format: "label BEGINSWITH 'Connect Google'")
+        XCTAssertTrue(app.buttons.matching(connect).firstMatch.exists
+                      || app.staticTexts.matching(connect).firstMatch.exists)
         app.staticTexts["Podcasts"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Podcast transcripts"].waitForExistence(timeout: 5)
                       || app.staticTexts["PODCAST TRANSCRIPTS"].exists, "the page opens on the right")

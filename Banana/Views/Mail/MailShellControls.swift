@@ -37,7 +37,8 @@ struct MailPlaceTitleMenu: View {
     }
 }
 
-/// "…": the conversation open or under the cursor — reply, archive, star, unread, older and newer.
+/// "…": the conversation open or under the cursor — reply, archive, star, unread, snooze, spam,
+/// trash, older and newer.
 struct MailActionsMenu: View {
     let session: MailSession
 
@@ -58,6 +59,8 @@ struct MailActionsMenu: View {
                     .disabled(!session.canPerform(.toggleRead))
                 MailSnoozeMenu(session: session)
             }
+            // Spam and Trash too: every reader offers the same disposal actions (MailSpamItems).
+            Section { MailSpamItems(session: session) }
             Section {
                 Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
                     .accessibilityIdentifier("mail.more.details")

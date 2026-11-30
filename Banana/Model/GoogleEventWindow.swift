@@ -27,6 +27,18 @@ enum GoogleEventWindowBuilder {
         let appItemID: String
     }
 
+    /// Provenance of a third-party calendar sync copy, read from verified structured metadata.
+    /// Only empirically verified provider schemas belong here; never guess undocumented keys or
+    /// match broad prefixes that also tag real events (e.g. Reclaim writes
+    /// `reclaim_entry_source = CONNECTED_CALENDAR` onto real user events).
+    struct ExternalSyncCopy: Equatable {
+        let provider: String
+        /// Source keys (`GoogleBusyBlocks.sourceKey`) when the tool records the source calendar
+        /// and event ids, so `hidingVisibleCopies` can fold this copy into its source and record
+        /// `blocksOn`.
+        let sources: Set<String>
+    }
+
     /// An event reduced to the fields any of the outputs need.
     struct Normalized {
         let calendarID: String
@@ -51,6 +63,7 @@ enum GoogleEventWindowBuilder {
         let isRecurring: Bool
         let timeZone: TimeZone?
         let ownership: Ownership?
+        let externalSyncCopy: ExternalSyncCopy?
         /// Google's kind: "default", or one it manages ("birthday", "workingLocation"…).
         var eventType: String? = nil
         /// Raw ids of other calendars this event was merged from by `dedupe`.
@@ -100,6 +113,15 @@ enum GoogleEventWindowBuilder {
         var isPlaceholder: Bool {
             !isSharedCalendar && CalendarEventTitlePolicy.isPrivacyPlaceholder(title) && otherGuestCount == 0
         }
+
+        /// A privacy-placeholder sync copy on an owned calendar written by a recognized third-party
+        /// sync tool. Kept in `busyIntervals` as reusable foreign coverage (`isAppWritten == false`),
+        /// and hidden from meetings, all-day items, and travel when its source calendar is not
+        /// connected. Copies whose source calendar IS connected fold into the source earlier in
+        /// `hidingVisibleCopies`, regardless of title.
+        var isExternalSyncPlaceholder: Bool {
+            externalSyncCopy != nil && isPlaceholder
+        }
     }
 
     /// What each included calendar is to the viewer: whose it is and whether it blocks their
@@ -134,6 +156,31 @@ enum GoogleEventWindowBuilder {
         return Ownership(variant: variant, appItemID: id)
     }
 
+    static func externalSyncCopy(of event: GoogleEvent) -> ExternalSyncCopy? {
+        guard ownership(of: event) == nil,
+              let properties = event.extendedProperties?.private,
+              !properties.isEmpty
+        else { return nil }
+        if let reclaim = reclaimSyncCopy(from: properties) {
+            return reclaim
+        }
+        return nil
+    }
+
+    private static func reclaimSyncCopy(from properties: [String: String]) -> ExternalSyncCopy? {
+        let isSyncCopy = properties["reclaim_entry_source"] == "RECLAIM_SYNC"
+            || properties["reclaim.personalSync"]?.lowercased() == "true"
+        guard isSyncCopy else { return nil }
+        var sources: Set<String> = []
+        if let calendarID = properties["reclaim.personalSync.calendarId"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !calendarID.isEmpty,
+           let eventID = properties["reclaim.personalSync.eventId"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !eventID.isEmpty {
+            sources.insert(GoogleBusyBlocks.sourceKey(calendarID: calendarID, eventID: eventID))
+        }
+        return ExternalSyncCopy(provider: "reclaim", sources: sources)
+    }
+
     // MARK: - Normalising
 
     static func normalize(_ fetched: GoogleFetchedEvent) -> Normalized? {
@@ -148,6 +195,7 @@ enum GoogleEventWindowBuilder {
         let others = (event.attendees ?? []).filter {
             $0.selfAttendee != true && !($0.email ?? "").hasSuffix("resource.calendar.google.com")
         }
+        let syncCopy = externalSyncCopy(of: event)
         return Normalized(
             calendarID: fetched.calendarID,
             eventID: eventID,
@@ -167,6 +215,7 @@ enum GoogleEventWindowBuilder {
             isRecurring: event.recurringEventId != nil || event.recurrence?.isEmpty == false,
             timeZone: (event.start?.timeZone).flatMap(TimeZone.init(identifier:)),
             ownership: ownership(of: event),
+            externalSyncCopy: syncCopy,
             eventType: event.eventType,
             creator: event.creator?.email?.lowercased().nonEmpty,
             bananaWriter: event.extendedProperties?.private?[GoogleBusyBlocks.writerKey]?.nonEmpty,
@@ -178,7 +227,7 @@ enum GoogleEventWindowBuilder {
             endTimeZone: event.end?.timeZone,
             searchPeople: ([event.organizer?.displayName, event.organizer?.email] +
                 (event.attendees ?? []).flatMap { [$0.displayName, $0.email] }).compactMap { $0 },
-            copySources: GoogleBusyBlocks.sources(of: event.extendedProperties)
+            copySources: GoogleBusyBlocks.sources(of: event.extendedProperties).union(syncCopy?.sources ?? [])
         )
     }
 
@@ -292,29 +341,32 @@ enum GoogleEventWindowBuilder {
     }
 
     /// An all-day event that shows: on a calendar whose all-day events show, not declined, an
-    /// event rather than a status ("Home"), not hidden by you, and not one of Banana's own busy
-    /// copies.
+    /// event rather than a status ("Home"), not hidden by you, not one of Banana's own busy
+    /// copies, and not a third-party sync placeholder.
     static func qualifiesAsAllDay(_ event: Normalized, shown: Set<String>,
                                   choice: AllDayEvents.Choice = .init()) -> Bool {
-        event.isAllDay && event.end > event.start && !event.isDeclined && !event.isAppWritten
+        event.isAllDay && event.end > event.start && !event.isDeclined
+            && !event.isAppWritten && !event.isExternalSyncPlaceholder
             && AllDayEvents.isEvent(eventType: event.eventType) && shown.contains(event.calendarID)
             && !AllDayEvents.isHidden(title: event.title, eventType: event.eventType, choice: choice)
     }
 
     /// An all-day event that blocks its days: one that shows and is Busy on your copy — or
-    /// Banana's own busy copy of one, which is coverage another calendar already has.
+    /// Banana's own or a third-party sync busy copy of one, which is coverage another calendar
+    /// already has.
     static func blocksDays(_ event: Normalized, shown: Set<String>,
                            choice: AllDayEvents.Choice = .init()) -> Bool {
         guard event.calendarBlocksTime, event.isAllDay, event.end > event.start, !event.isFree, !event.isDeclined else { return false }
-        return event.isAppWritten || qualifiesAsAllDay(event, shown: shown, choice: choice)
+        return event.isAppWritten || event.isExternalSyncPlaceholder || qualifiesAsAllDay(event, shown: shown, choice: choice)
     }
 
     /// Shown on the agenda as a meeting. Banana's own blocks never are — that is the loop where a
-    /// block reads back as a meeting and gets mirrored again — and untitled solo entries on owned
-    /// calendars stay hidden coverage, while titled standalone blockers ("Busy", "Private",
-    /// "Reserved") qualify so they both show and mirror across the person's calendars.
+    /// block reads back as a meeting and gets mirrored again — and recognized third-party sync
+    /// placeholders plus untitled solo entries on owned calendars stay hidden coverage, while
+    /// user-authored standalone blockers ("Busy", "Private", "Reserved") qualify so they both
+    /// show and mirror across the person's calendars.
     static func qualifiesAsMeeting(_ event: Normalized) -> Bool {
-        guard !event.isAppWritten else { return false }
+        guard !event.isAppWritten, !event.isExternalSyncPlaceholder else { return false }
         guard event.isSharedAvailability || !event.title.isEmpty || event.otherGuestCount > 0 else { return false }
         return occupiesTimeline(event)
     }
@@ -324,7 +376,8 @@ enum GoogleEventWindowBuilder {
     /// made or answered: an invitation nobody answered was written by someone else, and it would
     /// move the owner's public booking hours to another zone (WhereaboutsBuilder).
     static func qualifiesForTravel(_ event: Normalized) -> Bool {
-        event.calendarBlocksTime && !event.isAppWritten && !event.isSharedAvailability && !event.isDeclined && event.location != nil
+        event.calendarBlocksTime && !event.isAppWritten && !event.isExternalSyncPlaceholder
+            && !event.isSharedAvailability && !event.isDeclined && event.location != nil
             && event.myResponse != "needsAction"
     }
 

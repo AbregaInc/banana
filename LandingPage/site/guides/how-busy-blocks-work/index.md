@@ -1,6 +1,6 @@
 # Block time across Google calendars
 
-Calendar guide · November 24, 2026
+Calendar guide · 2026-11-29
 
 Add a personal appointment once. Banana can reserve the same hour on your work calendar, including time to get there. Someone who can only see your work calendar sees **Busy**.
 
@@ -32,6 +32,6 @@ Your view brings appointments, reminders and routines together. Open the destina
 
 Your own week view includes event titles from calendars you can access.
 
-[Explore Banana Calendar](https://bananatheapp.com/calendar/index.md) · [Get help with a connection](https://bananatheapp.com/support.md)
+[Migrate from Reclaim](https://bananatheapp.com/guides/migrate-from-reclaim/index.md) · [Explore Banana Calendar](https://bananatheapp.com/calendar/index.md) · [Get help with a connection](https://bananatheapp.com/support.md)
 
 [Canonical HTML page](https://bananatheapp.com/guides/how-busy-blocks-work/)

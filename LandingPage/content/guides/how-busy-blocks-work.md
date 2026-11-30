@@ -2,7 +2,7 @@
 title = "Block time across Google calendars"
 description = "Keep work and personal time from overlapping. Learn what a Banana Busy block shares, what stays on the original event, and how Google sharing permissions matter."
 published = 2026-11-24
-updated = 2026-11-24
+updated = 2026-11-29
 author = "Banana team"
 category = "Calendar guide"
 draft = false
@@ -49,4 +49,4 @@ alt: Banana’s iPad week view shows Dentist alongside meetings, reminders and r
 caption: Your own week view includes event titles from calendars you can access.
 ```
 
-[Explore Banana Calendar](/calendar/) · [Get help with a connection](/support)
+[Migrate from Reclaim](/guides/migrate-from-reclaim/) · [Explore Banana Calendar](/calendar/) · [Get help with a connection](/support)

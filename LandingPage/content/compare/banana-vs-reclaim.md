@@ -9,7 +9,7 @@ question = "What should happen when a meeting moves?"
 banana_fit = "You need to see the new meeting time, how long it takes to get there and which reminders are still due."
 competitor_fit = "You want the scheduler to find another opening for the focus session that just lost its slot."
 published = 2026-11-24
-updated = 2026-11-24
+updated = 2026-11-29
 draft = false
 +++
 | Feature | Banana Calendar | Reclaim |
@@ -18,5 +18,7 @@ draft = false
 | Protecting time | A Busy block can reserve a personal commitment and its travel time across enabled Google calendars. | Calendar Sync shares availability. Focus Time protects blocks for work. |
 | Routines | Set wake and wind-down routines around your calendar. | Habits finds time for recurring activities around other commitments. |
 | Booking | Share a personal booking link or send specific available times. | Scheduling Links offer times using Reclaim’s scheduling controls. |
+
+Switching from Reclaim Calendar Sync? Follow the [step-by-step guide to migrate from Reclaim to Banana](/guides/migrate-from-reclaim/) to hand off your calendars across iPhone, iPad, Mac, the web app, notifications and booking links without duplicate Busy blocks.
 
 Checked November 24, 2026. [Reclaim features](https://reclaim.ai/) · [Reclaim plans and limits](https://reclaim.ai/pricing) · [Banana Calendar features](https://apps.apple.com/us/app/banana-daily-planner/id6792318022).
