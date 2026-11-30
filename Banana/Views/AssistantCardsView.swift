@@ -336,27 +336,35 @@ struct AssistantCardView: View, Equatable {
         let tasks = card.tasks ?? []
         ForEach(Array(tasks.enumerated()), id: \.offset) { index, task in
             if index > 0 { Divider() }
-            HStack(spacing: DS.Space.s) {
-                Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
-                    .font(.subheadline)
-                    .foregroundStyle(task.overdue ? DS.Palette.danger : .secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(task.title)
-                        .font(.subheadline.weight(.medium))
-                        .strikethrough(task.completed)
-                    if let due = task.due {
-                        Text(due)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(task.overdue ? DS.Palette.danger : .secondary)
+            Button {
+                AssistantWorkspace.open(.plan)
+            } label: {
+                HStack(spacing: DS.Space.s) {
+                    Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
+                        .font(.subheadline)
+                        .foregroundStyle(task.overdue ? DS.Palette.danger : .secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(task.title)
+                            .font(.subheadline.weight(.medium))
+                            .strikethrough(task.completed)
+                            .multilineTextAlignment(.leading)
+                        if let due = task.due {
+                            Text(due)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(task.overdue ? DS.Palette.danger : .secondary)
+                        }
+                    }
+                    Spacer(minLength: DS.Space.s)
+                    if let priority = task.priority {
+                        Text(priority.capitalized)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: DS.Space.s)
-                if let priority = task.priority {
-                    Text(priority.capitalized)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -414,7 +422,7 @@ struct AssistantCardView: View, Equatable {
                 Text("\(night.bedtime)–\(night.wake)")
                     .font(.subheadline.monospacedDigit())
                 Spacer(minLength: DS.Space.s)
-                Text(String(format: "%.1fh asleep", night.asleepHours))
+                Text(formattedSleep(hours: night.asleepHours))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -562,6 +570,13 @@ struct AssistantCardView: View, Equatable {
     private func formattedMetric(_ value: Double, unit: String) -> String {
         let numberText = value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
         return unit.isEmpty ? numberText : "\(numberText) \(unit)"
+    }
+
+    private func formattedSleep(hours: Double) -> String {
+        let totalMinutes = max(0, Int((hours * 60).rounded()))
+        let h = totalMinutes / 60
+        let m = totalMinutes % 60
+        return m == 0 ? "\(h)h asleep" : "\(h)h \(m)m asleep"
     }
 }
 #endif

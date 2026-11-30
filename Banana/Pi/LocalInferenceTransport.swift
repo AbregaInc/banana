@@ -22,11 +22,13 @@ enum LocalInferenceTransport {
     enum ToolRecoveryError: LocalizedError, Equatable {
         case leakedToolMarkup(toolName: String?)
         case malformedToolArguments(toolName: String?)
+        case missingRequiredToolCall
 
         var errorDescription: String? {
             switch self {
             case .leakedToolMarkup: "The local model returned unparsed tool call markup."
             case .malformedToolArguments: "The local model returned malformed tool arguments."
+            case .missingRequiredToolCall: "The local model did not return a required tool call."
             }
         }
     }
@@ -220,7 +222,7 @@ enum LocalInferenceTransport {
                            backend: backend, schemaName: "tool_recovery")
     }
 
-    static func content(_ response: [String: Any], hasTools: Bool = false) throws -> String {
+    static func content(_ response: [String: Any], hasTools: Bool = false, requiresToolCall: Bool = false) throws -> String {
         let message = try validatedAssistantMessage(from: response, allowedFinishReasons: ["stop", "tool_calls"])
         if let calls = message["tool_calls"], !(calls is NSNull), !(calls is [[String: Any]]) {
             throw AssistantFailure(message: "The local model returned malformed tool calls.")
@@ -250,6 +252,9 @@ enum LocalInferenceTransport {
         }
         guard content.contains(where: { $0["type"] as? String != "thinking" }) else {
             throw content.isEmpty ? EmptyResponseError.empty : EmptyResponseError.reasoningOnly
+        }
+        if hasTools && requiresToolCall && rawCalls.isEmpty {
+            throw ToolRecoveryError.missingRequiredToolCall
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: ["content": content]), as: UTF8.self)
     }

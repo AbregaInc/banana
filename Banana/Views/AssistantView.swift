@@ -326,6 +326,8 @@ struct AssistantView: View {
                     draft = starter.prefill ?? ""
                     if starter.sendsImmediately && assistant.available && !assistant.busy && !assistant.sending {
                         send()
+                    } else if starter.sendsImmediately && !assistant.available && !assistant.busy {
+                        sendWhenReady = true
                     } else {
                         composerFocused = true
                     }
@@ -385,6 +387,7 @@ struct AssistantView: View {
         if lower.contains("sleep") || lower.contains("health") { return "heart" }
         if lower.contains("routine") { return "repeat" }
         if lower.contains("podcast") { return "headphones" }
+        if lower.contains("tool") { return "wrench.and.screwdriver" }
         if lower.contains("search") { return "magnifyingglass" }
         return "checkmark"
     }

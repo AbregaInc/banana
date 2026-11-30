@@ -55,16 +55,33 @@ const multiReadOperations = [
   'read_mail_thread',
 ];
 const pendingSecondaryReads = new Map<string, string[]>();
+const COMPACTION_PREFIX = /^The conversation history before this point\b/i;
+let lastSecondaryTarget: { userText: string; ops: string[] } | null = null;
+
+function resolveSecondaryTarget(latestUserText: string): { userText: string; ops: string[] } | null {
+  const key = latestUserText.trim();
+  const direct = pendingSecondaryReads.get(key);
+  if (direct?.length) return { userText: key, ops: direct };
+  if (COMPACTION_PREFIX.test(key) && lastSecondaryTarget?.ops.length) {
+    return lastSecondaryTarget;
+  }
+  return null;
+}
 
 function setPendingSecondaryReads(userText: string, ops: string[]): void {
   const key = userText.trim();
   pendingSecondaryReads.delete(key);
-  if (!key || !ops.length) return;
+  if (!key || !ops.length) {
+    lastSecondaryTarget = null;
+    return;
+  }
   if (pendingSecondaryReads.size >= 8) {
     const oldest = pendingSecondaryReads.keys().next().value;
     if (oldest !== undefined) pendingSecondaryReads.delete(oldest);
   }
-  pendingSecondaryReads.set(key, ops.slice(0, 2));
+  const trimmed = ops.slice(0, 2);
+  pendingSecondaryReads.set(key, trimmed);
+  lastSecondaryTarget = { userText: key, ops: trimmed };
 }
 
 type MailWorkflowGoal = 'draft_event_from_mail' | 'check_time_from_mail' | 'draft_if_free_from_mail' | 'note_date_from_mail';
@@ -873,7 +890,7 @@ async function answerInbox(request: NativeModelRequest, generate: NativeGenerate
   const turnResults = (lastUser >= 0 ? request.messages.slice(lastUser + 1) : request.messages).filter(isToolResult);
   const inboxCallCount = turnResults.filter((r) => r.toolName === 'read_mail_inbox').length;
 
-  const pendingSecondary = pendingSecondaryReads.get(latest.trim());
+  const pendingSecondary = resolveSecondaryTarget(latest)?.ops;
   const hasUnfetchedSecondary = Boolean(
     pendingSecondary?.some(
       (op) => !turnResults.some((r) => r.toolName === op) && request.tools.some((t) => t.name === op),
@@ -1061,13 +1078,13 @@ function nextSecondaryReadRequest(
   latestUserText: string,
   turnResults: ReadonlyArray<NativeToolResultMessage>,
 ): { operation: string; request: NativeModelRequest } | null {
-  const key = latestUserText.trim();
-  const pending = pendingSecondaryReads.get(key);
-  if (!pending?.length || turnResults.length >= 4) return null;
+  const target = resolveSecondaryTarget(latestUserText);
+  if (!target?.ops.length || turnResults.length >= 4) return null;
   const completed = new Set(turnResults.map((result) => result.toolName));
-  const nextOp = pending.find((op) => !completed.has(op) && request.tools.some((tool) => tool.name === op));
+  const nextOp = target.ops.find((op) => !completed.has(op) && request.tools.some((tool) => tool.name === op));
   if (!nextOp) {
-    pendingSecondaryReads.delete(key);
+    pendingSecondaryReads.delete(target.userText);
+    if (lastSecondaryTarget?.userText === target.userText) lastSecondaryTarget = null;
     return null;
   }
   const sourceTool = request.tools.find((tool) => tool.name === nextOp)!;
@@ -1087,7 +1104,7 @@ function nextSecondaryReadRequest(
       ...request,
       tools: [tool],
       toolChoice: 'required',
-      messages: mailStep ? [{ role: 'user', text: latestUserText }] : request.messages,
+      messages: [{ role: 'user', text: target.userText }],
       instructions:
         'Banana needs one more read (' +
         nextOp +
@@ -1371,6 +1388,7 @@ export async function routeGeneration(
   }
   const latest = endMessage.text;
   pendingSecondaryReads.delete(latest.trim());
+  if (!COMPACTION_PREFIX.test(latest.trim())) lastSecondaryTarget = null;
   const directPage = directPageCommand(latest);
   const pageTool = request.tools.find((t) => t.name === 'open_page');
   const sectionEnum = pageTool?.parameters?.properties?.section?.enum as string[] | undefined;

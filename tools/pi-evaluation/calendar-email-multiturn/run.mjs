@@ -18,11 +18,11 @@ for (let i = 2; i < process.argv.length; ) {
   const validKeys = [
     '--model-path', '--port', '--mode', '--thinking', '--out', '--scenario',
     '--max-rounds', '--scenarios', '--kv-quant', '--pld', '--stream', '--temp', '--full-app',
-    '--ctx-budget', '--archive',
+    '--ctx-budget', '--archive', '--deferred-tools',
   ];
   if (!validKeys.includes(k) || !v) {
     throw Error(
-      'Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off]',
+      'Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off] [--deferred-tools on|off]',
     );
   }
   args.set(k, v);
@@ -45,6 +45,7 @@ const tempOverride = args.has('--temp') ? Number(args.get('--temp')) : null;
 const fullApp = args.get('--full-app') ?? 'off';
 const ctxBudget = args.has('--ctx-budget') ? Number(args.get('--ctx-budget')) : 32768;
 const archiveMode = args.get('--archive') ?? 'on';
+const deferredTools = args.get('--deferred-tools') ?? 'off';
 if (!['guardrailed', 'routed', 'norouter'].includes(mode)) throw Error('--mode must be guardrailed, routed, or norouter');
 if (!['off', 'budget128', 'budget256'].includes(thinking)) throw Error('--thinking must be off, budget128, or budget256');
 if (!['off', '8', '4'].includes(kvQuant)) throw Error('--kv-quant must be off, 8, or 4');
@@ -52,6 +53,7 @@ if (!['on', 'off'].includes(pld)) throw Error('--pld must be on or off');
 if (!['on', 'off'].includes(streamMode)) throw Error('--stream must be on or off');
 if (!['on', 'off'].includes(fullApp)) throw Error('--full-app must be on or off');
 if (!['on', 'off'].includes(archiveMode)) throw Error('--archive must be on or off');
+if (!['on', 'off'].includes(deferredTools)) throw Error('--deferred-tools must be on or off');
 if (!Number.isInteger(ctxBudget) || ctxBudget < 1024) throw Error('--ctx-budget must be an integer >= 1024');
 if (tempOverride !== null && !Number.isFinite(tempOverride)) throw Error('--temp must be numeric');
 if (!Number.isInteger(port) || port < 1024) throw Error('--port must be an integer >= 1024');
@@ -103,6 +105,7 @@ async function loadAgentRuntime() {
       mailAvailable: true,
       mailEvidenceAvailable: true,
       ...(fullApp === 'on' ? { workoutsAvailable: true, podcastsAvailable: true } : {}),
+      ...(deferredTools === 'on' ? { deferredTools: true } : {}),
     }),
     nativeCurrentClock: () => JSON.stringify(fixtures.clock),
     crypto: globalThis.crypto,
@@ -124,14 +127,36 @@ async function loadAgentRuntime() {
           const text = await section.render({ read: { snapshot: async () => null }, conversationId: 1 }, BACKGROUND_CONTEXT);
           if (text) sections.push(section.tag === false ? text : '<' + section.key + '>\\n' + text + '\\n</' + section.key + '>');
         }
+        const serializeTool = (tool) => ({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+        });
+        const registered = registry.snapshot().tools().map(({ tool }) => tool);
         return {
           instructions: [currentInstructions(), ...sections].join('\\n'),
-          tools: registry.snapshot().tools().map(({ tool }) => ({
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.parameters,
-          })),
+          tools: registered.filter((tool) => tool.deferred !== true).map(serializeTool),
+          deferredTools: registered.filter((tool) => tool.deferred === true).map(serializeTool),
         };
+      };
+      globalThis.evalToolSearch = async (toolArgs, remainingNames) => {
+        const registered = registry.snapshot().tools().map(({ tool }) => tool);
+        const searchTool = registered.find((t) => t.name === TOOL_SEARCH_TOOL_NAME);
+        if (!searchTool) return { isError: true, text: 'tool_search is unavailable', loaded: [] };
+        const allowed = Array.isArray(remainingNames) ? new Set(remainingNames) : null;
+        const deferred = registered.filter((t) => t.deferred === true && (!allowed || allowed.has(t.name)));
+        const api = {
+          conversationId: 1,
+          agent: async () => ({ deferred }),
+        };
+        try {
+          const res = await searchTool.execute(toolArgs, api, BACKGROUND_CONTEXT);
+          const text = (res.output ?? []).filter((p) => p.type === 'text').map((p) => p.text).join('\\n');
+          const loaded = Array.isArray(res.details?.loaded) ? res.details.loaded : [];
+          return { isError: false, text, loaded };
+        } catch (err) {
+          return { isError: true, text: err?.message ? String(err.message) : 'tool_search failed', loaded: [] };
+        }
       };
     ` + agentBundle.slice(close),
     scope,
@@ -139,6 +164,7 @@ async function loadAgentRuntime() {
   const base = JSON.parse(JSON.stringify(await scope.evalRequestSpec()));
   return {
     base,
+    toolSearch: scope.evalToolSearch,
     route: mode === 'guardrailed' ? scope.evalGuardrailed : mode === 'routed' ? scope.evalRoute : (req, generate, signal) => generate(req, signal),
     agentBundleSHA256: createHash('sha256').update(agentBundle).digest('hex'),
   };
@@ -560,6 +586,7 @@ function makeModelInvoker(endpoint, serverModel) {
     const rawText = typeof choice?.content === 'string' ? choice.content.trim() : '';
     const rawCalls = choice?.tool_calls ?? [];
     const leakedMarkup = !rawCalls.length && Boolean(req.tools?.length) && containsRawToolCallMarkup(rawText);
+    const missingRequiredToolCall = !rawCalls.length && Boolean(req.tools?.length) && req.toolChoice === 'required';
     if (rawText && !leakedMarkup) {
       content.push({ type: 'text', text: rawText });
     }
@@ -583,7 +610,7 @@ function makeModelInvoker(endpoint, serverModel) {
       }
     }
     if (badToolArgs) modelErrors++;
-    if (content.length > 0 && !badToolArgs && !leakedMarkup) return { content };
+    if (content.length > 0 && !badToolArgs && !leakedMarkup && !missingRequiredToolCall) return { content };
 
     if (!req.tools?.length) {
       modelErrors++;
@@ -844,6 +871,7 @@ async function runComposerScenario(scenario, mailBridge, driverBin, endpoint, se
 
 async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoint, serverModel) {
   const messages = [];
+  const loadedDeferredNames = new Set();
   const turnReports = [];
   const terminalTools = new Set([
     'day_plan', 'prepare_event', 'prepare_event_from_email', 'create_note', 'prepare_meal', 'open_page', 'search_app',
@@ -862,10 +890,13 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
 
     for (let r = 0; r < maxRounds; r++) {
       rounds = r + 1;
+      const activeTools = deferredTools === 'on'
+        ? [...runtime.base.tools, ...runtime.base.deferredTools.filter((t) => loadedDeferredNames.has(t.name))]
+        : runtime.base.tools;
       const out = await runtime.route(
         {
           instructions: runtime.base.instructions,
-          tools: runtime.base.tools,
+          tools: activeTools,
           messages: [...messages],
           temperature: tempOverride ?? 0.2,
           contextWindow: archiveMode === 'off' ? 10_000_000 : ctxBudget,
@@ -884,7 +915,14 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
       messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: call.id, name: call.name, arguments: call.arguments }] });
 
       let result;
-      if (['list_calendar_events', 'find_free_time', 'check_calendar_interval', 'day_plan'].includes(call.name)) {
+      if (call.name === 'tool_search' && deferredTools === 'on') {
+        const remainingNames = runtime.base.deferredTools
+          .map((t) => t.name)
+          .filter((name) => !loadedDeferredNames.has(name));
+        const searchRes = await runtime.toolSearch(call.arguments ?? {}, remainingNames);
+        for (const name of searchRes.loaded ?? []) loadedDeferredNames.add(name);
+        result = { isError: Boolean(searchRes.isError), text: searchRes.text };
+      } else if (['list_calendar_events', 'find_free_time', 'check_calendar_interval', 'day_plan'].includes(call.name)) {
         const res = runSwiftDriver(driverBin, {
           op: call.name,
           now: fixtures.clock.instant,
@@ -1084,6 +1122,7 @@ try {
     stream: streamMode,
     temp: tempOverride,
     fullApp,
+    deferredTools,
     ctxBudget,
     archive: archiveMode,
     scenariosFile: scenariosArg,

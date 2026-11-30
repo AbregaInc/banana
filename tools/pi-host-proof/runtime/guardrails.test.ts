@@ -925,3 +925,40 @@ test('guardrailedGeneration forces required toolChoice retries on unchecked note
     assert.equal(textOf(out), reply);
   }
 });
+
+test('uncheckedDomainNegation catches found-no phrasings and suggests tool_search when domain tools are deferred', async () => {
+  // 1. "I've found no bills or pickups..." after list_calendar_events triggers narrowed email retry.
+  const mailToolsOnly = defaultTools.filter((t) => !['tool_search'].includes(t.name));
+  const foundNoMatch = uncheckedDomainNegation(
+    'Between Dec 1 and Dec 5, you have one overlap.\n\nRegarding your inbox, I\'ve found no bills or pickups due before Dec 6.',
+    'Look at Dec 1 to Dec 5 on my calendar and my inbox bills/pickups due before Dec 6.',
+    mailToolsOnly,
+    [{ role: 'toolResult', toolCallId: 'c1', toolName: 'list_calendar_events', text: '{"items":[]}' }],
+  );
+  assert.deepEqual(foundNoMatch, {
+    label: 'your email',
+    suggested: 'read_mail_inbox or read_mail_thread',
+    tools: ['read_mail_inbox', 'read_mail_thread', 'search_mail'],
+  });
+
+  // 2. When a deferred domain tool isn't loaded yet, tool_search is offered as the retry tool.
+  const deferredTools = [
+    ...defaultTools,
+    tool('tool_search', { query: { type: 'string' }, limit: { type: 'integer' } }),
+  ];
+  const retryReqs: NativeModelRequest[] = [];
+  const searchOut = await guardrailedGeneration(
+    req([{ role: 'user', text: 'How did I sleep last night?' }], deferredTools),
+    async (next) => {
+      retryReqs.push(next);
+      if (retryReqs.length === 1) {
+        return { content: [{ type: 'text', text: "I don't have your sleep data available right now." }] };
+      }
+      return { content: [{ type: 'toolCall', id: 'ts1', name: 'tool_search', arguments: { query: 'sleep' } }] };
+    },
+  );
+  assert.equal(retryReqs.length, 2);
+  assert.equal(retryReqs[1].toolChoice, 'required');
+  assert.deepEqual(retryReqs[1].tools.map((t) => t.name), ['tool_search']);
+  assert.equal((searchOut.content[0] as NativeToolCallPart).name, 'tool_search');
+});

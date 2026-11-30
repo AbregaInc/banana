@@ -431,9 +431,10 @@ final class MacLocalInference: ObservableObject {
         let topK = config.topK ?? 20
         let backend: LocalInferenceTransport.Backend = config.usesMlxServe ? .mlxServe : .worker
         let hasTools = !((input["tools"] as? [[String: Any]] ?? []).isEmpty)
+        let requiresToolCall = (input["toolChoice"] as? String) == "required"
         let shouldStream = onTextDelta != nil
             && config.usesMlxServe
-            && (input["toolChoice"] as? String) != "required"
+            && !requiresToolCall
             && input["responseSchema"] == nil
         let primaryPayload = try LocalInferenceTransport.payload(input, serverModel: config.serverModel,
             maxTokens: config.maxTokens, temperature: temperature, topP: topP, topK: topK,
@@ -456,7 +457,7 @@ final class MacLocalInference: ObservableObject {
             }
             let output: String
             do {
-                output = try LocalInferenceTransport.content(json, hasTools: hasTools)
+                output = try LocalInferenceTransport.content(json, hasTools: hasTools, requiresToolCall: requiresToolCall)
             } catch let emptyError as LocalInferenceTransport.EmptyResponseError {
                 (output, json, requestBytes) = try await runToolRecovery(
                     input: input, config: config, child: child, topP: topP, topK: topK,
@@ -465,6 +466,7 @@ final class MacLocalInference: ObservableObject {
             } catch let recoveryError as LocalInferenceTransport.ToolRecoveryError {
                 let preferred: String? = switch recoveryError {
                 case .leakedToolMarkup(let name), .malformedToolArguments(let name): name
+                case .missingRequiredToolCall: nil
                 }
                 (output, json, requestBytes) = try await runToolRecovery(
                     input: input, config: config, child: child, topP: topP, topK: topK,

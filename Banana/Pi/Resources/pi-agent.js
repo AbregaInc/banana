@@ -24680,15 +24680,31 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     "read_mail_thread"
   ];
   var pendingSecondaryReads = /* @__PURE__ */ new Map();
+  var COMPACTION_PREFIX = /^The conversation history before this point\b/i;
+  var lastSecondaryTarget = null;
+  function resolveSecondaryTarget(latestUserText) {
+    const key = latestUserText.trim();
+    const direct = pendingSecondaryReads.get(key);
+    if (direct?.length) return { userText: key, ops: direct };
+    if (COMPACTION_PREFIX.test(key) && lastSecondaryTarget?.ops.length) {
+      return lastSecondaryTarget;
+    }
+    return null;
+  }
   function setPendingSecondaryReads(userText, ops) {
     const key = userText.trim();
     pendingSecondaryReads.delete(key);
-    if (!key || !ops.length) return;
+    if (!key || !ops.length) {
+      lastSecondaryTarget = null;
+      return;
+    }
     if (pendingSecondaryReads.size >= 8) {
       const oldest = pendingSecondaryReads.keys().next().value;
       if (oldest !== void 0) pendingSecondaryReads.delete(oldest);
     }
-    pendingSecondaryReads.set(key, ops.slice(0, 2));
+    const trimmed = ops.slice(0, 2);
+    pendingSecondaryReads.set(key, trimmed);
+    lastSecondaryTarget = { userText: key, ops: trimmed };
   }
   var sections = ["plan", "mail", "workouts", "nutrition", "notes", "routines", "library", "review", "assistant", "settings"];
   var mailWorkflows = ["draft_event_from_mail", "check_time_from_mail", "draft_if_free_from_mail", "note_date_from_mail"];
@@ -25315,7 +25331,7 @@ More older messages exist in this thread (nextCursor: "${evidence.nextCursor}").
     const lastUser = request2.messages.findLastIndex(isUser);
     const turnResults = (lastUser >= 0 ? request2.messages.slice(lastUser + 1) : request2.messages).filter(isToolResult);
     const inboxCallCount = turnResults.filter((r) => r.toolName === "read_mail_inbox").length;
-    const pendingSecondary = pendingSecondaryReads.get(latest.trim());
+    const pendingSecondary = resolveSecondaryTarget(latest)?.ops;
     const hasUnfetchedSecondary = Boolean(
       pendingSecondary?.some(
         (op) => !turnResults.some((r) => r.toolName === op) && request2.tools.some((t) => t.name === op)
@@ -25472,13 +25488,13 @@ Use ALL returned ${mailbox} thread pages from this turn (combining earlier pages
     read_mail_thread: "Read the requested email thread by query or sender."
   };
   function nextSecondaryReadRequest(request2, latestUserText, turnResults) {
-    const key = latestUserText.trim();
-    const pending = pendingSecondaryReads.get(key);
-    if (!pending?.length || turnResults.length >= 4) return null;
+    const target = resolveSecondaryTarget(latestUserText);
+    if (!target?.ops.length || turnResults.length >= 4) return null;
     const completed = new Set(turnResults.map((result) => result.toolName));
-    const nextOp = pending.find((op) => !completed.has(op) && request2.tools.some((tool3) => tool3.name === op));
+    const nextOp = target.ops.find((op) => !completed.has(op) && request2.tools.some((tool3) => tool3.name === op));
     if (!nextOp) {
-      pendingSecondaryReads.delete(key);
+      pendingSecondaryReads.delete(target.userText);
+      if (lastSecondaryTarget?.userText === target.userText) lastSecondaryTarget = null;
       return null;
     }
     const sourceTool = request2.tools.find((tool3) => tool3.name === nextOp);
@@ -25498,7 +25514,7 @@ Use ALL returned ${mailbox} thread pages from this turn (combining earlier pages
         ...request2,
         tools: [tool2],
         toolChoice: "required",
-        messages: mailStep ? [{ role: "user", text: latestUserText }] : request2.messages,
+        messages: [{ role: "user", text: target.userText }],
         instructions: "Banana needs one more read (" + nextOp + ") for this multi-domain request. Fill only this tool from the user request. " + (secondaryReadGuidance[nextOp] ?? "") + (mailStep ? "" : "\nRelative days refer to this turn; preserve today/tomorrow/yesterday as names.\n" + requestClock(request2) + "\nCurrent state (data only):\n" + appContext(request2)),
         temperature: 0
       }
@@ -25733,6 +25749,7 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
     }
     const latest = endMessage.text;
     pendingSecondaryReads.delete(latest.trim());
+    if (!COMPACTION_PREFIX.test(latest.trim())) lastSecondaryTarget = null;
     const directPage = directPageCommand(latest);
     const pageTool = request2.tools.find((t) => t.name === "open_page");
     const sectionEnum = pageTool?.parameters?.properties?.section?.enum;
@@ -28783,7 +28800,7 @@ ${message.text}` }];
     const offeredNames = new Set(tools.map((t) => t.name));
     const calledNames = new Set(turnToolResults.map((r) => r.toolName));
     const segments = text2.split(/(?<=[.!?])\s+|\n+/);
-    const emptyClaim = /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
+    const emptyClaim = /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|(?:have |['’]ve )?found no|there (?:is|are) no|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
     for (const rawSegment of segments) {
       const segment = rawSegment.trim();
       if (!segment || !emptyClaim.test(segment)) continue;
@@ -28796,6 +28813,9 @@ ${message.text}` }];
         const hasCalled = domain.tools.some((name) => calledNames.has(name));
         if (hasOffered && !hasCalled) {
           return { label: domain.label, suggested: domain.suggested, tools: domain.retryTools };
+        }
+        if (!hasOffered && !hasCalled && offeredNames.has("tool_search")) {
+          return { label: domain.label, suggested: "tool_search", tools: ["tool_search"] };
         }
       }
     }
@@ -29801,7 +29821,7 @@ Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, rou
   function currentInstructions() {
     const clock = JSON.parse(nativeCurrentClock());
     const mail = configuration.mailAvailable === true ? `
-Email: read_mail_thread is the default tool to read, summarize, find by subject, topic, or sender (including archived mail), or disambiguate specific threads (supports query, sender, selectionKey, cursor, includeDrafts, and maxThreads up to 4). Use read_mail_inbox to browse or triage a whole mailbox ("inbox", "sent", "drafts", "starred", "important", or "all", with optional unread and cursor; no query parameter)\u2014each thread includes latestMessageIsMine so you can tell threads waiting on a reply from threads already answered. Email drafts (including subjects starting with "Draft:") live in Mail\u2014use read_mail_thread with includeDrafts: true and mailbox "drafts", or read_mail_inbox with mailbox "drafts", not Notes. read_mail_attachments reads extracted text from cached .txt, .csv, .md, and .pdf attachments\u2014never guess attachment accessibility; always call read_mail_attachments directly with filename and/or query (no prior selectionKey required) whenever asked about an attachment so it can read cached text or report accurately if uncached. search_mail only opens a metadata list card (no bodies\u2014never stop after search_mail when asked what an email says). Whenever drafting a calendar event from an email time proposal (including after check_calendar_interval), always call prepare_event_from_email (not prepare_event) with the ISO-8601 sourceStart and sourceEnd offsets. Cite sender, date, and attachment filename (when reading attachments) for material mail facts. Spam and Trash are never available\u2014refuse directly with "I can't" without calling any mail tool. Sending/modifying email, exact whole-phrase search, and downloading uncached files are unavailable; never claim the whole mailbox was read.` : "";
+Email: read_mail_thread is the default tool to read, summarize, find by subject, topic, or sender (including sent, drafts, and archived mail), or disambiguate specific threads (supports query, sender, selectionKey, cursor, includeDrafts, and maxThreads up to 4; when a singular request returns multiple matches[] choices, ask which one with sender and date). Use read_mail_inbox to browse or triage a whole mailbox ("inbox", "sent", "drafts", "starred", "important", or "all", with optional unread and cursor; no query parameter)\u2014each thread includes latestMessageIsMine so you can tell threads waiting on a reply from threads already answered. Email drafts (including subjects starting with "Draft:") live in Mail\u2014use read_mail_thread with includeDrafts: true and mailbox "drafts", or read_mail_inbox with mailbox "drafts", not Notes. read_mail_attachments reads extracted text from cached .txt, .csv, .md, and .pdf attachments\u2014never guess attachment accessibility; always call read_mail_attachments directly with filename and/or query (no prior selectionKey required) whenever asked about an attachment so it can read cached text or report accurately if uncached. search_mail only opens a metadata list card (no bodies\u2014never stop after search_mail when asked what an email says). Whenever drafting a calendar event from an email time proposal (including after check_calendar_interval), always call prepare_event_from_email (not prepare_event) with the ISO-8601 sourceStart and sourceEnd offsets. Cite sender, date, and attachment filename (when reading attachments) for material mail facts. Spam and Trash are never available\u2014refuse directly with "I can't" without calling any mail tool. Sending/modifying email, exact whole-phrase search, and downloading uncached files are unavailable; never claim the whole mailbox was read.` : "";
     const discovery = deferredSet.size > 0 ? "\nTool discovery: additional Banana tools (health, weather, routines, podcasts, nutrition) can be loaded on demand with tool_search." : "";
     return instructions + "\n" + clockInstructions(clock) + mail + discovery;
   }
@@ -30016,7 +30036,7 @@ Email: read_mail_thread is the default tool to read, summarize, find by subject,
         ...configuration.mailAvailable === true && configuration.mailEvidenceAvailable !== false ? [
           tool(
             "read_mail_inbox",
-            "Read cached email threads to triage inbox or browse sent, drafts, starred, important, or all mail with cursor pagination. When hasMore is true, fetch next page with cursor and combine all pages. Spam/Trash unsupported.",
+            "Read cached email threads to triage inbox or browse sent, drafts, starred, important, or all mail with cursor pagination. When hasMore is true, fetch next page with cursor and combine all pages. Never use read_mail_inbox to search for a specific subject, sender, or topic \u2014 call read_mail_thread directly. Spam/Trash unsupported.",
             typebox_exports.Object(
               {
                 mailbox: typebox_exports.Optional(typebox_exports.String({ enum: ["inbox", "sent", "drafts", "starred", "important", "all"] })),
@@ -30029,7 +30049,7 @@ Email: read_mail_thread is the default tool to read, summarize, find by subject,
           ),
           tool(
             "read_mail_thread",
-            "Default tool to summarize, read, answer, or disambiguate any email/thread (returns sender/date/selectionKey choices; never use search_mail to read mail). Supports cursor pagination, includeDrafts, maxThreads (2..4 to compare), and supplies exact times for calendar checks/drafts.",
+            "Default tool to summarize, read, answer, or disambiguate any email/thread across inbox, sent, drafts, and archived mail (returns sender/date/selectionKey choices; never use search_mail to read mail). If matches[] returns >1 thread for a singular request, ask which one (sender and date). Supports cursor pagination, includeDrafts, maxThreads (2..4 to compare), and supplies exact times for calendar checks/drafts.",
             typebox_exports.Object(
               {
                 query: typebox_exports.Optional(typebox_exports.String({ description: "2-3 specific topic words (omit when using mailbox, sender, label, or selectionKey alone)." })),

@@ -123,26 +123,47 @@ connection reports **Connected over the local network**. Try **Check connection*
 prompt from an off-LAN connection with Tailscale enabled. Turn sharing off on the Mac
 and verify that the previous code and outstanding requests stop working.
 
-## Pluggable Extensions, Context Archiving & Multi-Tier Benchmarks (Round 3/4)
+## Pluggable Extensions, Context Archiving & Multi-Tier Benchmarks (Round 3–5)
 
 Banana wires local execution cleanly on top of `@earendil-works/pi-durable` (`1.7.0`) extensions without adding inference overhead:
 
 - **Turn-boundary archiving (`tools/pi-host-proof/runtime/context-archive.ts` & `context-extension.ts`)**: `createBananaContextExtension` pairs `GenerationTask.beforeRequest` live pruning (`prunePiMessages` via ordered `ContextPrunePass` stages — `purgePriorErrorsPass`, `dedupeSupersededToolCallsPass`, `archiveOldestToolResultsPass`) with deterministic `CompactionTask.beforeCompact` (`buildDeterministicCompactionSummary`) without an extra summarizer LLM call and without copying raw email bodies into durable summaries.
 - **Policy enforcement (`tools/pi-host-proof/runtime/policy.ts` & `policy-extension.ts`)**: `createBananaPolicyExtension` enforces Spam/Trash blocks, trusted/untrusted tool boundaries, and parkable `ToolTask.beforeTool` approval waits via `ToolApprovalSignal` (`defineSignal`) using pure rules shared with `guardrails.ts`.
-- **Opt-in BM25 tool discovery (`tools/pi-host-proof/runtime/tool-search-extension.ts`)**: `createBananaToolSearchExtension` wraps `@earendil-works/pi-durable/tool-search` (`createToolSearchExtension`) when `configuration.deferredTools` is enabled on Mac-local `mlx-serve` runs (off by default because Apple Foundation Models require closed finite `GenerationSchema` objects).
-- **Mail & routed safeguards (`mail-reply.ts`, `guardrails.ts`, `capability-routing.ts`, `command-contracts.ts`)**: `banana-mail` tracks `exhaustedTools` to remove repeated `find_free_time` calls once non-empty windows are cached and drops read/calendar tools past budget; 9-domain read guardrails retry false refusals with only 1–3 domain tools under `toolChoice: "required"`; Stage 1+2 routing scopes `read_note` continuations strictly to `list_notes` / `search_app`, uses a compact `synthesisPrefix`, recovers premature `read_mail_attachments` cache-check refusals, and normalizes `find_free_time` `HH:mm` windows and duration phrasing.
+- **Opt-in BM25 tool discovery (`tools/pi-host-proof/runtime/tool-search-extension.ts`)**: `createBananaToolSearchExtension` wraps `@earendil-works/pi-durable/tool-search` (`createToolSearchExtension`) when `configuration.deferredTools` is enabled (off by default: see the Round 5 A/B comparison below; Apple Foundation Models also require closed finite `GenerationSchema` objects).
+- **Required tool-call recovery, compaction-safe secondary reads & sleep formatting**:
+  - `LocalInferenceTransport.swift` / `MacLocalInference.swift` (with matching `run.mjs` parity) introduce `ToolRecoveryError.missingRequiredToolCall` when `hasTools && requiresToolCall && rawCalls.isEmpty`, recovering prose-only answers into strict schema-constrained `tool_call` JSON.
+  - `mail-reply.ts` & `extension-kit.ts` forward non-terminal research tools on `finishNudge(..., onNudge)` past read budgets so Mail Composer converges on `submit_reply` / `ask_owner` / `no_reply_needed`; `app.ts` clarifies `read_mail_inbox` vs `read_mail_thread` across inbox, sent, drafts, and archived mail; `guardrails.ts` catches `"have found no"` / `"there is no"` unchecked domain claims and includes a `tool_search` fallback when secondary domains are deferred.
+  - `capability-routing.ts` tracks `lastSecondaryTarget` across Pi 4K `CompactionTask` history replacement (`resolveSecondaryTarget`) and always sends the original user prompt text (`target.userText`) when extracting secondary reads (e.g. `list_tasks` after `list_calendar_events`).
+  - `AssistantHealthQuery.swift` emits `asleepMinutes` and `asleepDuration` (`"Xh Ym"`) alongside `asleepHours` so fractional hours (`7.2h`) are never misstated as `"7h 20m"`; `AssistantView.swift`, `AssistantCardsView.swift`, and `MailComposerBox.swift` add cold-boot starter queuing (`sendWhenReady`), `"wrench.and.screwdriver"` tool activity icons, tappable task rows, `"Xh Ym asleep"` formatting, and a working `Stop` cancel button while Composer thinks.
 
-Measured in Round 4 on bundle `353e507ca4b5` (`guardrailed`, `--thinking off --kv-quant 8 --pld off --stream on`, `0` model errors / `0` tool recoveries; Apple 4K Stage 1+2 re-verified on `66620850aa6e` / `pi-mail` `e737a30c4b97`):
+### Round 4 Baseline (`be09f8cb`)
 
-- **32 GiB+ Mac — Gemma 4 26B A4B (`directToolUse: true`)**:
-  - `real-32` (`--full-app on`): **29/32 (90.6%)**, `38/41` turns (`meeting-prep 5/5`, `safety-grounding 6/6`, `multi-turn 2/2`), `p50 = 7,252 ms`, `ttft_p50 = 1,241 ms`, `42.7 tok/s`, `72.4%` KV cache reuse (`796,778 / 1,100,360`).
-  - `frozen-24` (`--full-app off`): **23/24 (95.8%)**, `28/30` turns, `p50 = 5,215 ms`, `75.5%` KV cache reuse.
-  - `fullapp-40` (`--full-app on`): **38/40 (95.0%)**, `46/48` turns (`cross 4/4`, `safety 5/5`), `p50 = 3,507 ms`.
-  - 8K multi-turn (`--ctx-budget 8192 --archive on`, 5-turn workflows): **2/2 (100%)**, **10/10** turns, `archivedToolCount = 9`, `10,686` peak prompt tokens (`21,588` max request chars), **85.8% KV cache reuse**, and **-24.3% turn p50 latency** (`6,344 ms` vs `8,386 ms` Round 2 archive-off; vs Round 1 early `--archive on` baseline of `70.8%` cached / `9,531 ms` / `9/10` turns).
-- **24 GiB Mac — Nemotron 3.5 Bolt E4B (`directToolUse: true` enabled in `pi-local-model-nemotron.json`)**:
-  - Switching from Stage 1+2 routed mode to direct tool use + guardrails doubled `real-32` (`--full-app on`) from **12/32 (37.5%)** to **24/32 (75.0%)** (`32/41` turns, `safety-grounding 6/6`, `85.4%` KV cache reuse, `p50 = 5,553 ms`, `ttft_p50 = 1,120 ms`, `43.1 tok/s`, `5,625 MB` peak RSS, `0` errors/recoveries); `frozen-24` scored **14/24 (58.3%)**.
-- **iPhone / iPad / Fallback — Apple Foundation Models (`4096` ctx, Stage 1+2 routed)**:
-  - Live `SystemLanguageModel.default` probe: **42/42** tool schemas (`27` agent + `9` mail-reply + `6` mail-compose) compiled to `GenerationSchema`, **6/6** core 4K checks passed (`0.47s–7.33s`), and Day-1 Email/Plan launch probes improved from **4/9** to **8/9** after the Stage 1+2 fixes (`apple-free-time` `3.27 s`, zero `read_note` hallucinations, working mail triage, thread summary, attachment cache check, and both Mail Composer probes; only `apple-plan-today` omitted secondary `list_tasks`).
+Measured in Round 4 on bundle `353e507ca4b5` (`guardrailed`, `--thinking off --kv-quant 8 --pld off --stream on`, `0` model errors / `0` tool recoveries; Apple 4K Stage 1+2 on `66620850aa6e` / `pi-mail` `e737a30c4b97`):
+
+- **32 GiB+ Mac — Gemma 4 26B A4B (`directToolUse: true`)**: `real-32` **29/32 (90.6%)** (`38/41` turns, `p50 = 7,252 ms`, `72.4%` cached), `frozen-24` **23/24 (95.8%)**, `fullapp-40` **38/40 (95.0%)**, 8K multi-turn `--ctx-budget 8192 --archive on` **2/2 (10/10 turns, 85.8% cached, -24.3% p50 vs R2 archive-off)**.
+- **24 GiB Mac — Nemotron 3.5 Bolt E4B (`directToolUse: true`)**: `real-32` doubled from **12/32 (37.5%)** (`routed`) to **24/32 (75.0%)** (`guardrailed`, `32/41` turns, `safety-grounding 6/6`, `85.4%` cached); `frozen-24` **14/24 (58.3%)**.
+- **iPhone / iPad / Fallback — Apple 4K (`4096` ctx, Stage 1+2 routed)**: **42/42** schemas, **6/6** core, **8/9** Day-1 launch (`apple-plan-today` omitted secondary `list_tasks` after 4K compaction).
+
+### Round 5 Multi-Tier Verification & `deferredTools` A/B (`pi-agent` `90945b90568b`, `pi-mail` `db679f98e833`)
+
+All local runs below used `--thinking off --kv-quant 8 --pld off --stream on` with **`0` tool recoveries and `0` model errors**:
+
+| Tier / Hardware | Mode / Config | Suite | Score | Latency & KV Cache |
+|---|---|---|---|---|
+| **32 GiB+ Mac** — Gemma 4 26B A4B | `guardrailed`, `deferredTools: off` | `real-32` | **29/32 (90.6%)**, `38/41` turns (`mail-composer 8/8`, `safety 6/6`, `multi-turn 2/2`) | `p50=10,277 ms`, `p95=43,539 ms` (-26.4%), `wall=615.4 s`, **79.3%** cached (`13,315 MB` peak RSS) |
+| 32 GiB+ Mac — Gemma 4 26B A4B | `guardrailed`, `deferredTools: on` | `real-32` | **29/32 (90.6%)**, `38/41` turns (`meeting-prep 5/5`, `pipeline 6/6`) | `p50=6,451 ms` (-37.2%), `wall=511.3 s` (-16.9%), **-13.7%** prompt tokens (`993,360` vs `1,151,182`), `78.6%` cached |
+| 32 GiB+ Mac — Gemma 4 26B A4B | `guardrailed`, `deferredTools: off` | `fullapp-40` | **38/40 (95.0%)**, `46/48` turns (`health 2/2` fixed, `cross-05` reported `"7h 12m"`) | `p50=3,510 ms`, `p95=26,812 ms` (-62.1%), `wall=324.7 s` (**2.13x** faster vs R4), **89.3%** cached |
+| 32 GiB+ Mac — Gemma 4 26B A4B | `guardrailed`, `deferredTools: on` | `fullapp-40` | **34/40 (85.0%)**, `42/48` turns | `p50=5,432 ms` (+54.8% vs off), `wall=354.1 s`, **-12.8%** prompt tokens (`805,805` vs `923,876`), `84.1%` cached |
+| 32 GiB+ Mac — Gemma 4 26B A4B | `guardrailed`, `deferredTools: off` | `frozen-24` | **23/24 (95.8%)**, `28/30` turns | `p50=3,887 ms` (-25.5%), `p95=27,446 ms` (-58.4%), `wall=252.7 s`, **86.2%** cached |
+| **24 GiB Mac** — Nemotron 3.5 Bolt E4B | `guardrailed`, `deferredTools: off` | `real-32` | **24/32 (75.0%)**, `33/41` turns (`pipeline 6/6`, `safety 6/6`) | `p50=4,957 ms`, `p95=12,897 ms`, `wall=219.9 s`, **95.2%** cached (`5,581 MB` peak RSS) |
+| 24 GiB Mac — Nemotron 3.5 Bolt E4B | `guardrailed`, `deferredTools: on` | `real-32` | **24/32 (75.0%)**, `32/41` turns | `p50=4,538 ms`, `wall=246.4 s`, **-14.9%** prompt tokens (`691,451` vs `812,366`), `90.0%` cached |
+| **< 24 GiB Mac** — Qwen3.5 4B | `routed` (shipped default) | `real-32` | **12/32 (37.5%)**, `17/41` turns (`mail-composer 7/8`, `safety 2/6`) | `p50=7,745 ms`, `wall=399.5 s`, `79.9 tok/s`, `34.9%` cached (`1,338 MB` peak RSS) |
+| < 24 GiB Mac — Qwen3.5 4B | `guardrailed` (`directToolUse` gate test) | `real-32` | **26/32 (81.3%)**, `35/41` turns (`meeting-prep 5/5`, `triage 5/5`, `multi-turn 2/2`, **`safety 2/6`**) | `p50=5,127 ms`, `wall=310.0 s`, `74.6 tok/s`, **93.0%** cached (`1,348 MB` peak RSS) |
+| **iPhone / iPad** — Apple 4K | Stage 1+2 routed (`4096` ctx) | Live probe | **42/42** schemas (`27+9+6`), **6/6** Core, **9/9** Launch | `apple-plan-today` invoked `list_calendar_events` + `list_tasks` (`19.96 s`); `apple-calendar-conflict` queried Work calendar (`"No conflicts on Dec 4"`, satisfying assertion substring) |
+
+Key engineering conclusions from Round 5:
+1. **`deferredTools` remains opt-in (`false` default):** While BM25 `tool_search` trims prompt tokens by **12.8%–14.9%** (`real-32`, `fullapp-40`), full-app secondary-domain coverage (`fullapp-40`) regresses **38/40 -> 34/40** and raises turn `p50` latency **3,510 ms -> 5,432 ms** because of the extra discovery hop. Keep all tools upfront until future third-party connectors expand the active tool count.
+2. **Qwen3.5 4B (`< 24 GiB` tier) stays on its conservative profile (`directToolUse` unset):** Although `guardrailed` jumps **12/32 -> 26/32 (+14 scenarios)** on `real-32`, `safety-grounding` stays at **2/6** (failing prompt-injection isolation `real-safe-01`), whereas Nemotron (`24 GiB`) and Gemma 4 (`32 GiB+`) both hit **6/6**.
 
 Future optimization paths on local inference (`mlx-serve`) and `pi-durable`:
 1. **Suffix KV-cache reuse / RoPE position shifting** across compacted middle spans when multi-page emails or long multi-turn histories exceed 32K.

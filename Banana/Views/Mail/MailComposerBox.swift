@@ -285,7 +285,17 @@ struct MailComposerBox: View {
                 .onSubmit(runAssistant)
                 .accessibilityIdentifier(MailID.composerAssistantField)
             if thinking {
-                ProgressView().controlSize(.small)
+                HStack(spacing: DS.Space.xs) {
+                    ProgressView().controlSize(.small)
+                    Button {
+                        assistantTask?.cancel()
+                        assistantTask = nil
+                    } label: {
+                        Image(systemName: "stop.circle.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop")
+                }
             } else {
                 Button(action: runAssistant) {
                     if canDraftReplyWithoutInstructions {

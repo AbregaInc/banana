@@ -363,7 +363,7 @@ export function uncheckedDomainNegation(
   const calledNames = new Set(turnToolResults.map((r) => r.toolName));
   const segments = text.split(/(?<=[.!?])\s+|\n+/);
   const emptyClaim =
-    /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
+    /\b(?:can['’]t find|cannot find|couldn['’]t find|could not find|didn['’]t find|did not find|(?:have |['’]ve )?found no|there (?:is|are) no|don['’]t have [^.!?\n]{0,40}\bavailable|do not have [^.!?\n]{0,40}\bavailable|no [^.!?\n]{0,40}\bdata available|can['’]t access|cannot access|don['’]t have access|do not have access|unable to access|no (?:relevant |matching |upcoming |new |unread )?(?:emails?|messages?|events?|meetings?|tasks?|reminders?|notes?)|none (?:found|were found|exist)|nothing (?:found )?in)\b/i;
 
   for (const rawSegment of segments) {
     const segment = rawSegment.trim();
@@ -377,6 +377,9 @@ export function uncheckedDomainNegation(
       const hasCalled = domain.tools.some((name) => calledNames.has(name));
       if (hasOffered && !hasCalled) {
         return { label: domain.label, suggested: domain.suggested, tools: domain.retryTools };
+      }
+      if (!hasOffered && !hasCalled && offeredNames.has('tool_search')) {
+        return { label: domain.label, suggested: 'tool_search', tools: ['tool_search'] };
       }
     }
   }

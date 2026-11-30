@@ -140,7 +140,20 @@ final class AssistantHealthQueryTests: XCTestCase {
         let nights = try XCTUnwrap(sleep["nights"] as? [[String: Any]])
         XCTAssertEqual(nights.count, 1)
         XCTAssertEqual(nights.first?["asleepHours"] as? Double, 7.0)
+        XCTAssertEqual(nights.first?["asleepMinutes"] as? Int, 420)
+        XCTAssertEqual(nights.first?["asleepDuration"] as? String, "7h 0m")
         XCTAssertEqual(nights.first?["timesUp"] as? Int, 1)
+
+        let fractionalSnapshot = AssistantHealthQuery.SleepAndHealth.SnapshotInput(
+            nights: [
+                .init(nightDate: nightDate, bedtime: bedtime, wake: wake, asleepMinutes: 432, timesUp: 1, wakeReasons: []),
+            ]
+        )
+        let fractionalSleep = try decode(AssistantHealthQuery.SleepAndHealth.buildJSON(snapshot: fractionalSnapshot, request: sleepReq, calendar: calendar))
+        let fractionalNights = try XCTUnwrap(fractionalSleep["nights"] as? [[String: Any]])
+        XCTAssertEqual(fractionalNights.first?["asleepHours"] as? Double, 7.2)
+        XCTAssertEqual(fractionalNights.first?["asleepMinutes"] as? Int, 432)
+        XCTAssertEqual(fractionalNights.first?["asleepDuration"] as? String, "7h 12m")
 
         let emptyReq = try AssistantHealthQuery.SleepAndHealth.Request.parse(["period": "last_7_days"], now: now, calendar: calendar)
         let empty = try decode(AssistantHealthQuery.SleepAndHealth.buildJSON(snapshot: .init(), request: emptyReq, calendar: calendar))

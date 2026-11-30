@@ -1781,9 +1781,29 @@ test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers 
   );
   const stSecond = await routeGeneration(stCont, async (next) => {
     assert.deepEqual(next.tools.map((t) => t.name), ['list_calendar_events']);
+    assert.deepEqual(next.messages, [{ role: 'user', text: schedPrompt }]);
     return response('list_calendar_events', { startDate: 'today' });
   });
   assert.equal(callPart(stSecond).name, 'list_calendar_events');
+
+  // Non-mail secondary read (e.g. list_tasks after list_calendar_events, read_weather after list_calendar_events)
+  // always receives a clean single-user-message extraction request so Apple 4K does not synthesize early.
+  let planTodayCalls = 0;
+  const planTodayFirst = await routeGeneration(request(schedPrompt, schedTasksTools), async () =>
+    planTodayCalls++ === 0 ? pick('day_plan', { section: 'plan' }) : response('list_calendar_events', { startDate: 'today' }),
+  );
+  assert.equal(callPart(planTodayFirst).name, 'list_calendar_events');
+  const planTodayCont = request(schedPrompt, schedTasksTools);
+  planTodayCont.messages.push(
+    { role: 'assistant', content: [callPart(planTodayFirst)] },
+    { role: 'toolResult', toolCallId: callPart(planTodayFirst).id, toolName: 'list_calendar_events', text: JSON.stringify({ totalCount: 0, items: [] }) },
+  );
+  const planTodaySecond = await routeGeneration(planTodayCont, async (next) => {
+    assert.deepEqual(next.tools.map((t) => t.name), ['list_tasks']);
+    assert.deepEqual(next.messages, [{ role: 'user', text: schedPrompt }]);
+    return response('list_tasks', { status: 'open', period: 'today' });
+  });
+  assert.equal(callPart(planTodaySecond).name, 'list_tasks');
 
   // Defensive task negation must NOT auto-enqueue list_tasks on calendar queries.
   let negCalls = 0;
@@ -1801,4 +1821,51 @@ test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers 
     assert.deepEqual(next.tools, []);
     return { content: [{ type: 'text', text: 'No events today.' }] };
   });
+});
+
+test('compacted 4K history preserves pending secondary read target and original user text', async () => {
+  const schedTasksTools = ['list_calendar_events', 'day_plan', 'list_tasks', 'read_note'];
+  const schedPrompt = 'What’s on my schedule and reminders today?';
+  let firstCalls = 0;
+  const firstCall = await routeGeneration(request(schedPrompt, schedTasksTools), async () =>
+    firstCalls++ === 0 ? pick('day_plan', { section: 'plan' }) : response('list_calendar_events', { startDate: 'today' }),
+  );
+  assert.equal(callPart(firstCall).name, 'list_calendar_events');
+
+  // Simulate Pi 4K CompactionTask replacing messages[0] with a compaction summary before the secondary read step.
+  const compactedCont = request(
+    'The conversation history before this point has been compacted: summary of prior context.',
+    schedTasksTools,
+  );
+  compactedCont.messages.push(
+    { role: 'assistant', content: [callPart(firstCall)] },
+    {
+      role: 'toolResult',
+      toolCallId: callPart(firstCall).id,
+      toolName: 'list_calendar_events',
+      text: JSON.stringify({ totalCount: 2, items: [] }),
+    },
+  );
+  const secondCall = await routeGeneration(compactedCont, async (next) => {
+    assert.deepEqual(next.tools.map((t) => t.name), ['list_tasks']);
+    assert.deepEqual(next.messages, [{ role: 'user', text: schedPrompt }]);
+    return response('list_tasks', { status: 'open', period: 'today' });
+  });
+  assert.equal(callPart(secondCall).name, 'list_tasks');
+
+  // After secondary read finishes, synthesis runs with no tools and clears pending target.
+  compactedCont.messages.push(
+    { role: 'assistant', content: [callPart(secondCall)] },
+    {
+      role: 'toolResult',
+      toolCallId: callPart(secondCall).id,
+      toolName: 'list_tasks',
+      text: JSON.stringify({ tasks: [] }),
+    },
+  );
+  const synth = await routeGeneration(compactedCont, async (next) => {
+    assert.deepEqual(next.tools, []);
+    return { content: [{ type: 'text', text: 'You have 2 calendar events and no open tasks today.' }] };
+  });
+  assert.equal(textPart(synth).type, 'text');
 });

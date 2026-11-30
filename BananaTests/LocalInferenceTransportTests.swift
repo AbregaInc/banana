@@ -407,5 +407,24 @@ final class LocalInferenceTransportTests: XCTestCase {
             ]],
         ]
         XCTAssertThrowsError(try LocalInferenceTransport.recoveredContent(leakedEnvelope, request: req))
+
+        let proseWhenRequired: [String: Any] = [
+            "choices": [[
+                "finish_reason": "stop",
+                "message": ["role": "assistant", "content": "I am busy at that time."],
+            ]],
+        ]
+        XCTAssertNoThrow(try LocalInferenceTransport.content(proseWhenRequired, hasTools: true, requiresToolCall: false))
+        XCTAssertThrowsError(try LocalInferenceTransport.content(proseWhenRequired, hasTools: true, requiresToolCall: true)) { error in
+            XCTAssertEqual(error as? LocalInferenceTransport.ToolRecoveryError, .missingRequiredToolCall)
+        }
+        var requiredReq = req
+        requiredReq["toolChoice"] = "required"
+        let requiredRecovery = try XCTUnwrap(LocalInferenceTransport.toolRecoveryPayload(requiredReq, serverModel: "gemma", maxTokens: 512))
+        let reqFormat = try XCTUnwrap(requiredRecovery["response_format"] as? [String: Any])
+        let reqSchema = try XCTUnwrap((reqFormat["json_schema"] as? [String: Any])?["schema"] as? [String: Any])
+        let variants = try XCTUnwrap(reqSchema["anyOf"] as? [[String: Any]])
+        XCTAssertEqual(variants.count, 2)
+        XCTAssertFalse(variants.contains { ((($0["properties"] as? [String: Any])?["type"] as? [String: Any])?["const"] as? String) == "text" })
     }
 }

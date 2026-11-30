@@ -330,11 +330,15 @@ enum AssistantHealthQuery {
                     .sorted { $0.nightDate > $1.nightDate }
                     .prefix(7)
                     .map { night in
+                        let asleepTotalMinutes = max(0, Int(night.asleepMinutes.rounded()))
+                        let asleepFormatted = "\(asleepTotalMinutes / 60)h \(asleepTotalMinutes % 60)m"
                         var row: [String: Any] = [
                             "date": AssistantCalendarQuery.dayKey(night.nightDate, calendar: calendar),
                             "bedtime": clockFormatter.string(from: night.bedtime),
                             "wake": clockFormatter.string(from: night.wake),
                             "asleepHours": AssistantHealthQuery.round2(night.asleepMinutes / 60.0),
+                            "asleepMinutes": asleepTotalMinutes,
+                            "asleepDuration": asleepFormatted,
                             "timesUp": night.timesUp,
                         ]
                         if !night.wakeReasons.isEmpty {

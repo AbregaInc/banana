@@ -444,5 +444,24 @@ test('repeat find_free_time after non-empty windows returns cached windows and r
   assert.deepEqual(tools.calls.map((c) => c.name), ['check_time', 'find_free_time', 'list_calendar_events', 'check_reply']);
 });
 
+test('finishNudge strips non-terminal research tools after reads or calendar checks so follow-up finishes with a terminal tool', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  let nudgeTools: string[] = [];
+  const model = scripted([
+    call('check_time', { day: '2026-12-03', start: '15:45' }, 'c1'),
+    { content: [{ type: 'text', text: 'I am busy then, sorry!' }] },
+    (request) => {
+      nudgeTools = request.tools.map((t) => t.name);
+      return call('submit_reply', { body: 'I have a conflict on 2026-12-03 at 3:45 PM.' }, 's1');
+    },
+  ]);
+  const tools = natives({
+    check_time: () => ({ available: false, answer: 'Busy at 15:45 on 2026-12-03.' }),
+  });
+  const result = await runMailReply({ email }, { native: tools.native, generate: model.generate });
+  assert.equal(result.body, 'I have a conflict on 2026-12-03 at 3:45 PM.');
+  assert.deepEqual(nudgeTools.sort(), ['ask_owner', 'no_reply_needed', 'submit_reply']);
+});
+
 // Unused type helper import keepalive check
 void (null as unknown as NativeToolCallPart);

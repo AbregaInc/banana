@@ -107,7 +107,19 @@ export function mailExtension(
   };
   return defineExtension({
     name: 'banana-mail',
-    hooks: [finishNudge(() => Boolean(outcome.body || outcome.clarification), notFinished)],
+    hooks: [
+      finishNudge(
+        () => Boolean(outcome.body || outcome.clarification),
+        notFinished,
+        () => {
+          if (budget.used('reads') + budget.used('calendar') > 0) {
+            for (const toolName of ['read_thread', 'search_mail', 'read_attachments', 'check_time', 'find_free_time', 'list_calendar_events']) {
+              exhaustedTools.add(toolName);
+            }
+          }
+        },
+      ),
+    ],
     tools: [
       ...(!isNew
         ? [

@@ -16,12 +16,13 @@ export const finishWith = (value: unknown): ToolExecutionResult => ({
 
 /// A task that must end in one of its finishing tools. If the model yields without one, Pi continues
 /// once with this message; a second yield ends the task (the caller reports no answer).
-export function finishNudge(isFinished: () => boolean, message: string): HookRegistration {
+export function finishNudge(isFinished: () => boolean, message: string, onNudge?: () => void): HookRegistration {
   let nudged = false;
   return hook(GenerationTask, {
     onYield: async () => {
       if (isFinished() || nudged) return undefined;
       nudged = true;
+      onNudge?.();
       return { kind: 'continue', continue: message };
     },
   });
