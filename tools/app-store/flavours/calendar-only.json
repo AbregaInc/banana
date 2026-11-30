@@ -197,7 +197,12 @@
       "background": "ivory",
       "foreground": "ink",
       "accent": "green",
-      "align": "left"
+      "align": "left",
+      "stack": {
+        "top": 0.465,
+        "from": "04-assistant",
+        "from_top": 0.568
+      }
     },
     {
       "id": "09-weather",

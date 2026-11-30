@@ -51,12 +51,11 @@ Nothing here has been entered either. The owner decides each line.
 - **Camera** (iPhone and iPad): used only to scan the Desktop Link code. Nothing is captured or stored,
   so no data type is collected. The usage string is in the Info.plist.
 - **Assistant conversations**: asked on the phone, answered by a model on the person's own Mac. They are
-  not sent to Banana's server. Over the same network they travel directly between the two devices;
-  away from home they may pass through the optional Banana Cloud relay, which per
-  `DesktopCloudRelay.swift` sees routing identifiers and ciphertext (ChaChaPoly, key derived from the
-  pairing secret). If App Store Connect treats ciphertext relayed through the app's server as collected,
-  **Other User Content** (App Functionality, not linked to identity unless the account is) is the label.
-  This needs the owner's call before submission.
+  not sent to Banana's server. Over the same network they travel directly between the two devices.
+  Away from home they may pass through the optional Banana Cloud relay, which sees routing identifiers
+  and ciphertext only (`DesktopCloudRelay.swift`; ChaChaPoly, key derived from the pairing secret) and
+  stores nothing. Data that is not stored is not collected, so **no new data type** is declared for it
+  (owner's decision, 30 Nov 2026).
 - **Model download** (Mac): open model weights from huggingface.co after an explicit tap. No personal data
   is sent with the request.
 - **Local network**: the Mac listens for paired devices (`_banana-link._tcp`, `network.server`); the

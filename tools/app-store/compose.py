@@ -192,6 +192,37 @@ def draw_headline_block(
     return top + (lines_reserved or len(lines)) * line_height
 
 
+def stacked_panels(source: Image.Image, raw: Path, scene: dict, frac: float,
+                   gap_colour: tuple[int, int, int]) -> Image.Image:
+    """This screen's top, then another captured screen's part, in one picture of the box's size.
+    scene["stack"] = {"top": height of this screen's part, "from": the other scene's id,
+    "from_top": where its part starts}, all as fractions of the capture's height."""
+    spec = scene["stack"]
+    total = round(frac * source.height)
+    gap = round(0.014 * source.height)
+    first_h = round(spec["top"] * source.height)
+    first_top = round(scene["crop"][1] * source.height)
+    other = Image.open(Path(raw).with_name(spec["from"] + ".png")).convert("RGB")
+    second_h = total - first_h - gap
+    # Never past the foot of the other capture, where a crop would be padded with black.
+    second_top = min(round(spec["from_top"] * other.height), other.height - second_h)
+    out = Image.new("RGB", (source.width, total), gap_colour)
+    radius = round(0.018 * source.height)
+
+    def rounded(part: Image.Image) -> Image.Image:
+        mask = Image.new("L", part.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, part.width - 1, part.height - 1), radius=radius, fill=255)
+        part = part.copy()
+        part.putalpha(mask)
+        return part
+
+    first = rounded(source.crop((0, first_top, source.width, first_top + first_h)))
+    second = rounded(other.crop((0, second_top, other.width, second_top + second_h)))
+    out.paste(first, (0, 0), first)
+    out.paste(second, (0, first_h + gap), second)
+    return out
+
+
 def draw_campaign_background(
     size: tuple[int, int],
     background: tuple[int, int, int],
@@ -440,6 +471,11 @@ def compose_iphone(raw: Path, destination: Path, scene: dict, manifest: dict) ->
         scene = {k: v for k, v in scene.items() if k != "panel_width"}
         scene["crop"] = [0.0, top_frac, 1.0, frac]   # [left, top, width, height], as crop_normalized reads it
         scene["_headline_only"] = True
+        if scene.get("stack"):
+            # A screen too short to fill the box is stacked with a second real screen (the Assistant
+            # under the Mac link, say): two panels in the one box, the colour block between them.
+            source = stacked_panels(source, raw, scene, frac, accent)
+            scene["crop"] = None
 
     if scene["mode"] == "continuity":
         compose_continuity_iphone(

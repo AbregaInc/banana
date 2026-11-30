@@ -55,7 +55,8 @@ class HeadlineOnlyLayoutTests(unittest.TestCase):
         scenes = [scene(0, crop=[0, 0.06, 1, 0.795], align="right"),
                   scene(1, crop=[0, 0.065, 1, 0.595], align="left"),
                   scene(2, crop=[0, 0.06, 1, 0.885], panel_width=1000, align="right"),
-                  scene(3, crop=[0, 0.075, 1, 0.8])]
+                  scene(3, crop=[0, 0.075, 1, 0.8]),
+                  scene(4, crop=[0, 0.06, 1, 0.5], stack={"top": 0.5, "from": "raw", "from_top": 0.6})]
         boxes = []
         for image in run("iphone", scenes, (1320, 2868)):
             # The border runs down the picture's left edge, 100 px in from the frame's.
