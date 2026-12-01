@@ -14,6 +14,7 @@ struct ReviewView: View {
     var showsDoneButton = false
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.bottomBarShell) private var bottomBarShell
     #if BANANA_MODULE_WORKOUTS
     @EnvironmentObject private var fitness: FitnessStore
     @EnvironmentObject private var health: HealthKitStore
@@ -50,6 +51,7 @@ struct ReviewView: View {
                     }
                 }
             }
+            .shellBottomBarClearance()
             // A column in the middle of an iPad or a wide window, not rows stretched across it.
             .readableColumn()
             // A small gap under the date line, not the grouped list's full top band.
@@ -87,6 +89,7 @@ struct ReviewView: View {
             }
             .navigationDestination(for: ReviewSubject.self) { page($0) }
         }
+        .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
 
     private var spanSelection: Binding<ReviewSpan> {
@@ -232,6 +235,7 @@ private struct ReviewFitnessPage: View {
                 }
             }
         }
+        .shellBottomBarClearance()
         .readableColumn()
         .navigationTitle("Fitness")
         #if os(iOS)
@@ -302,6 +306,7 @@ private struct ReviewFoodPage: View {
                 }
             }
         }
+        .shellBottomBarClearance()
         .readableColumn()
         .navigationTitle("Food")
         #if os(iOS)

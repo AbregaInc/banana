@@ -83,6 +83,21 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertEqual(runs.first { $0.text == "mail" }?.link?.scheme, "mailto")
         XCTAssertTrue(text(prepared).contains("quiet"))
     }
+
+    func testProtocolRelativeAndUnescapedHrefLinksRemainSafeAndInteractive() throws {
+        let html = """
+        <p><a href="//plan.example/events/1">Event</a></p>
+        <p><a href="https://plan.example/search?q=fall camp|2026">Camp</a></p>
+        <p><a href="javascript:alert(1)">Bad</a></p>
+        <p><a href="https://plan.example/bad&#10;line">Ctrl</a></p>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let runs = prepared.text.blocks.flatMap(\.runs)
+        XCTAssertEqual(runs.first { $0.text == "Event" }?.link?.absoluteString, "https://plan.example/events/1")
+        XCTAssertEqual(runs.first { $0.text == "Camp" }?.link?.host, "plan.example")
+        XCTAssertNil(runs.first { $0.text == "Bad" }?.link)
+        XCTAssertNil(runs.first { $0.text == "Ctrl" }?.link)
+    }
     func testDeepNestingIsReadFlat() throws {
         // Deeper than the walk recurses: every word still shows, in order, its link kept (was tooComplex).
         let deep = String(repeating: "<div>", count: 300) + "<p>first <a href=\"https://example.com/a\">link</a></p><p>second<br>Third</p>"
@@ -490,6 +505,84 @@ final class MailHTMLPreparerTests: XCTestCase {
             "<p>Reply</p><blockquote><p>Earlier</p></blockquote><img src='cid:signature' width='200' height='100'>")
         XCTAssertEqual(prepared.quoteStartsAt, 1)
         XCTAssertEqual(pictures(prepared).count, 1)
+    }
+
+    func testListsHeadingsPreAndRulesInsideBlockquoteStayContiguousQuotes() throws {
+        let html = """
+        <p>Latest reply</p>
+        <blockquote>
+          <p>On Mon, Noor wrote:</p>
+          <h3>Next steps</h3>
+          <ul><li>First item</li><li>Second item</li></ul>
+          <ol><li>Numbered item</li></ol>
+          <pre>code line</pre>
+          <hr>
+          <p>Closing quoted line</p>
+        </blockquote>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        XCTAssertEqual(prepared.quoteStartsAt, 1)
+        let tail = prepared.text.blocks.dropFirst()
+        XCTAssertTrue(tail.allSatisfy { if case .quote = $0.kind { return true }; return false })
+        let texts = tail.map { $0.runs.map(\.text).joined() }
+        XCTAssertTrue(texts.contains("• First item"))
+        XCTAssertTrue(texts.contains("• Second item"))
+        XCTAssertTrue(texts.contains("1. Numbered item"))
+        XCTAssertTrue(texts.contains("Closing quoted line"))
+    }
+
+    func testTrailingSignatureAndConfidentialityNoticeAfterQuoteStillFold() throws {
+        let dashSignature = """
+        <p>Thanks, sounds good.</p>
+        <blockquote><p>On Mon, Noor wrote:</p><p>Can we meet Tuesday?</p></blockquote>
+        <p>--</p><p>Sam Lee | Operations</p><p>+1 555-0100</p><p>plan.example</p>
+        """
+        let gmailSignature = """
+        <p>Count me in.</p>
+        <blockquote><p>Earlier message</p></blockquote>
+        <div class="gmail_signature">Best,<br>Sam</div>
+        """
+        let exchangeNotice = """
+        <p>Approved.</p>
+        <blockquote><p>On Mon, Noor wrote:</p><p>Please confirm.</p></blockquote>
+        <div><p><b>Confidentiality Notice:</b></p><p>This email is confidential and intended solely for the recipient.</p></div>
+        """
+        for html in [dashSignature, gmailSignature, exchangeNotice] {
+            let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+            XCTAssertEqual(prepared.quoteStartsAt, 1, html)
+        }
+    }
+
+    func testInlineReplyAfterQuoteIsNotCollapsed() throws {
+        let inlineReply = """
+        <p>See my answer below:</p>
+        <blockquote><p>Can you review the proposal?</p></blockquote>
+        <p>Yes, looks great! Let us discuss on Friday.</p>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: inlineReply)
+        XCTAssertNil(prepared.quoteStartsAt)
+    }
+
+    func testMailReplyRulesQuoteEmitsContiguousQuoteBlocks() throws {
+        let person = MailPerson(name: "Noor Haddad", address: "noor@plan.example", isMe: false, isKnown: true, fromTheirMail: false)
+        let message = MailMessage(
+            id: MailMessageID(account: "me@plan.example", message: "m1"),
+            from: person, to: [], cc: [], bcc: [], replyTo: [], deliveredTo: nil, listName: nil,
+            date: Date(timeIntervalSince1970: 1_700_000_000), isUnread: false, isMine: false,
+            firstLine: "Hi", body: .text, attachments: [])
+        let original = MailText(blocks: [
+            MailTextBlock(kind: .paragraph, runs: [MailTextRun(text: "Morning,")]),
+            MailTextBlock(kind: .item(ordered: false, depth: 0, number: nil), runs: [MailTextRun(text: "Agenda item")]),
+            MailTextBlock(kind: .quote(depth: 1), runs: [MailTextRun(text: "Prior message")]),
+        ])
+        let part = MailReplyRules.quote(message: message, body: .text(original, quoteStartsAt: 2, notices: []),
+                                        subject: "Plan", forward: false)
+        guard case .text(let quoted, let quoteStartsAt, _) = part.body else {
+            return XCTFail("Expected text body")
+        }
+        XCTAssertEqual(quoteStartsAt, 0)
+        XCTAssertEqual(quoted.blocks.map(\.kind), [.quote(depth: 1), .quote(depth: 1), .quote(depth: 1), .quote(depth: 2)])
+        XCTAssertEqual(quoted.blocks[2].runs.map(\.text).joined(), "• Agenda item")
     }
 
     func testSingleCellWrappersKeepReceiptLabelAndValueTogether() throws {

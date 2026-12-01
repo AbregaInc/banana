@@ -89,6 +89,7 @@ final class AnchoredTimingHub: ObservableObject {
 
     func refresh(now: Date = Date()) {
         version &+= 1
+        cachedSignals = nil
         #if BANANA_MODULE_FOOD
         ringTaken(now: now)
         #endif
@@ -96,10 +97,31 @@ final class AnchoredTimingHub: ObservableObject {
 
     // MARK: - The moments
 
+    private struct SignalsCacheKey: Equatable {
+        let version: Int
+        let calendarIdentifier: Calendar.Identifier
+        let timeZoneIdentifier: String
+        let dayStart: Date
+        let nowSecond: Int64
+    }
+    private var cachedSignals: (key: SignalsCacheKey, signals: AnchoredTiming.Signals)?
+
     func signals(now: Date = Date(), calendar: Calendar = .current) -> AnchoredTiming.Signals {
-        var signals = AnchoredTiming.Signals()
         let today = calendar.startOfDay(for: now)
-        let isToday: (Date) -> Bool = { calendar.isDate($0, inSameDayAs: now) }
+        let cacheKey = SignalsCacheKey(
+            version: version,
+            calendarIdentifier: calendar.identifier,
+            timeZoneIdentifier: calendar.timeZone.identifier,
+            dayStart: today,
+            nowSecond: Int64(now.timeIntervalSinceReferenceDate)
+        )
+        if let cachedSignals, cachedSignals.key == cacheKey {
+            return cachedSignals.signals
+        }
+
+        var signals = AnchoredTiming.Signals()
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: today) ?? today.addingTimeInterval(86_400)
+        let isToday: (Date) -> Bool = { $0 >= today && $0 < dayEnd }
 
         #if BANANA_MODULE_WORKOUTS
         let fromHealth = (health?.workouts ?? []).map { (start: $0.start, end: $0.end) }
@@ -150,6 +172,7 @@ final class AnchoredTimingHub: ObservableObject {
         signals.events = occurrences.filter { $0.behavior == .event && $0.hasScheduledTime }
             .map { ($0.title, $0.start, $0.end ?? $0.start) }
         signals.plannedWorkout = Self.plannedWorkout(occurrences, routines: RoutineStore.shared.routines, now: now)
+        cachedSignals = (cacheKey, signals)
         return signals
     }
 

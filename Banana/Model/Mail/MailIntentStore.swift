@@ -103,6 +103,11 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                     anchor TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope,account,conversation)) WITHOUT ROWID
                 """)
         }
+        migrations.registerMigration("v12-draft-outbox-conversation") { db in
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS draft_outbox_conversation ON draft_outbox(scope,account,conversation)
+                """)
+        }
         guard try queue.read({ try !migrations.hasBeenSuperseded($0) }) else { throw Failure.newerSchema }
         try migrations.migrate(queue)
     }
@@ -287,15 +292,52 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
     func conversationsWithDrafts(scope: String, among conversations: [MailConversationID]) async throws -> Set<MailConversationID> {
-        guard !conversations.isEmpty else { return [] }
+        try await draftStates(scope: scope, among: conversations).active
+    }
+
+    func draftStates(scope: String, among conversations: [MailConversationID]) async throws -> (active: Set<MailConversationID>, suppressed: Set<MailConversationID>) {
+        guard !conversations.isEmpty else { return ([], []) }
         return try await queue.read { db in
-            let exists = try db.makeStatement(sql: """
-                SELECT EXISTS(SELECT 1 FROM draft_outbox WHERE scope=? AND account=? AND conversation=?
-                    AND state IN ('editing','failed'))
+            let statement = try db.makeStatement(sql: """
+                SELECT state, json_extract(CAST(payload AS TEXT),'$.wantsDelete')
+                FROM draft_outbox INDEXED BY draft_outbox_conversation
+                WHERE scope=? AND account=? AND conversation=?
                 """)
-            return Set(try conversations.filter { id in
-                try Bool.fetchOne(exists, arguments: [scope, id.account, id.thread]) == true
-            })
+            var active = Set<MailConversationID>()
+            var suppressed = Set<MailConversationID>()
+            for id in Set(conversations) {
+                let rows = try Row.fetchAll(statement, arguments: [scope, id.account, id.thread])
+                guard !rows.isEmpty else { continue }
+                var hasActive = false
+                var hasNonActive = false
+                for row in rows {
+                    let state: String = row[0]
+                    let wantsDelete: Bool = (row[1] as Int?) == 1 || (row[1] as Bool?) == true
+                    if (state == "editing" || state == "failed") && !wantsDelete {
+                        hasActive = true
+                        break
+                    } else if ["held", "sending", "uncertain", "sent", "deleted"].contains(state) || wantsDelete {
+                        hasNonActive = true
+                    }
+                }
+                if hasActive { active.insert(id) }
+                else if hasNonActive { suppressed.insert(id) }
+            }
+            return (active, suppressed)
+        }
+    }
+
+    func explainDraftStatesQuery() async throws -> String {
+        try await queue.read { db in
+            let sql = """
+                EXPLAIN QUERY PLAN
+                SELECT state, json_extract(CAST(payload AS TEXT),'$.wantsDelete')
+                FROM draft_outbox INDEXED BY draft_outbox_conversation
+                WHERE scope=? AND account=? AND conversation=?
+                """
+            return try Row.fetchAll(db, sql: sql, arguments: ["account-context", "noor@plan.example", "thread"])
+                .map { $0["detail"] as String }
+                .joined(separator: "\n")
         }
     }
 

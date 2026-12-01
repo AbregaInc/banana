@@ -456,6 +456,8 @@ struct MailMessage: Identifiable, Equatable, Sendable {
     var isUnsentDraft: Bool = false
     /// True for machine/bulk headers. Nil when local headers are unavailable or incomplete.
     var isAutoSubmitted: Bool? = nil
+    /// True when the single `From` mailbox failed DMARC agreement.
+    var isSenderUnverified: Bool = false
 
     var canReply: Bool {
         guard draft == nil, !isUnsentDraft else { return false }
@@ -468,12 +470,17 @@ struct MailMessage: Identifiable, Equatable, Sendable {
 
 struct MailInvite: Equatable, Sendable {
     enum Method: String, Sendable {
-        case request, cancel, reply, other
+        case request, cancel, reply, counter, other
     }
     var method: Method
     /// The event is found by the calendar's own lookup of this id — never read from the
     /// sender's file.
     var uid: String
+    /// Proposed interval when an attendee counters (`method == .counter`).
+    var proposedStart: Date? = nil
+    var proposedEnd: Date? = nil
+    var summary: String? = nil
+    var comment: String? = nil
 }
 
 enum MailUnsubscribe: Equatable, Sendable {

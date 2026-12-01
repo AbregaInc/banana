@@ -40,7 +40,8 @@ struct MailConversationReader: Sendable {
                     listName: fact.listID, date: Date(timeIntervalSince1970: Double(fact.internalDate) / 1000),
                     isUnread: fact.labels.contains("UNREAD"), isMine: fact.isFromMe, firstLine: MailSnippet.display(fact.snippet),
                     body: preparation == 1 ? .preparing : .notOnDevice,
-                    attachments: [], delivery: nil, draft: nil, isUnsentDraft: fact.labels.contains("DRAFT"))
+                    attachments: [], delivery: nil, draft: nil, isUnsentDraft: fact.labels.contains("DRAFT"),
+                    isSenderUnverified: fact.isSenderUnverified)
             }
             let refs = try Self.userLabels(labels, accountPK: thread["account_pk"], in: db)
             // Snoozed until: only while it is away. A conversation back from its snooze keeps the time
@@ -116,7 +117,14 @@ struct MailConversationReader: Sendable {
                         isInline: $0.isInline, isExecutable: MailAttachmentKind.of(name: $0.name, mimeType: $0.mimeType).isProgram)
                 }
                 if let invite = stored.structure.invite, let uid = invite.uid, !uid.isEmpty {
-                    value.invite = MailInvite(method: MailInvite.Method(rawValue: invite.method?.lowercased() ?? "other") ?? .other, uid: uid)
+                    value.invite = MailInvite(
+                        method: MailInvite.Method(rawValue: invite.method?.lowercased() ?? "other") ?? .other,
+                        uid: uid,
+                        proposedStart: invite.proposedStart,
+                        proposedEnd: invite.proposedEnd,
+                        summary: invite.summary,
+                        comment: invite.comment
+                    )
                 }
             }
         }

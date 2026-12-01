@@ -57,13 +57,21 @@ struct MailBlobStore: Sendable {
     }
 
     /// Recover a missing indexed identity from the original headers without decoding the body.
-    func sender(account: String, messageID: String) async throws -> MailAddress? {
+    func parsedSender(account: String, messageID: String) async throws -> (address: MailAddress, authenticated: Bool)? {
         try await stores.blobs.read { db in
             guard let data = try Data.fetchOne(db, sql: "SELECT headers FROM content WHERE account=? AND gmail_id=? AND level=2",
                                                arguments: [account.lowercased(), messageID]) else { return nil }
             let headers = try JSONDecoder().decode([GmailHeader].self, from: MailBlobCodec.decode(data))
-            return MessageHeaders(payload: GmailPart(headers: headers)).sender
+            let parsed = MessageHeaders(payload: GmailPart(headers: headers))
+            guard let address = parsed.parsedSender else { return nil }
+            return (address, parsed.isSenderAuthenticated)
         }
+    }
+
+    func sender(account: String, messageID: String) async throws -> MailAddress? {
+        guard let recovered = try await parsedSender(account: account, messageID: messageID),
+              recovered.authenticated else { return nil }
+        return recovered.address
     }
 
     func content(account: String, messageID: String) async throws -> MailStoredContent? {

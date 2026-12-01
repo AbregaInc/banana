@@ -210,8 +210,7 @@ struct MacEventInspectorView: View {
         notesText = nil
         guard let loaded = try? await GoogleCalendarService.shared.event(for: meeting) else { return }
         details = loaded
-        let notes = loaded.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        notesText = notes.isEmpty ? nil : linkified(notes)
+        notesText = ShowNotes.attributed(loaded.notes)
     }
 
     @ViewBuilder private func statusIcon(_ status: String?) -> some View {
@@ -225,24 +224,6 @@ struct MacEventInspectorView: View {
         default:
             Image(systemName: "circle").foregroundStyle(.secondary)
         }
-    }
-
-    private static let linkDetector = try? NSDataDetector(
-        types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-    /// Make bare URLs in invite notes clickable.
-    private func linkified(_ text: String) -> AttributedString {
-        var attributed = AttributedString(text)
-        guard let detector = Self.linkDetector else { return attributed }
-        let ns = text as NSString
-        for match in detector.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            // Web and mail links only: an organiser's notes may hold any URL scheme.
-            guard let url = LinkPolicy.allowed(match.url),
-                  let range = Range(match.range, in: text),
-                  let attrRange = attributed.range(of: String(text[range])) else { continue }
-            attributed[attrRange].link = url
-        }
-        return attributed
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {

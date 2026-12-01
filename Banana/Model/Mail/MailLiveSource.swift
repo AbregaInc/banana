@@ -1168,7 +1168,8 @@ import GRDB
                         ["application/ics", "application/octet-stream"].contains($0.mimeType))
                 }
                 // Resolve invitation metadata and verify copies without delaying the body.
-                let minimum = value?.invite == nil ? 1 : 2
+                let needsCounterUpgrade = value?.invite?.method == .counter && value?.invite?.proposedStart == nil
+                let minimum = (value?.invite == nil || needsCounterUpgrade) ? 1 : 2
                 guard active, downloads.isEmpty, downloadQueue.isEmpty,
                       (minimum...4).contains(calendars.count), calendars.allSatisfy({ $0.bytes <= 256 * 1024 }),
                       (calendarCheckAfter[message.id] ?? .distantPast) <= Date() else { continue }
@@ -1371,9 +1372,20 @@ import GRDB
             }
             if case .search = scope.place {
                 do {
-                    let snapshot = try await self.gmailSearch.snapshot(scope, limit: subscription.limit,
+                    var snapshot = try await self.gmailSearch.snapshot(scope, limit: subscription.limit,
                         fresh: subscription.last == nil, allowedAccounts: allowedAccounts, through: through) { row in
                         MailRowMapper.row(row, labels: row.labelPKs.compactMap { self.labelCatalog.refs[$0] }, reason: nil, in: scope)
+                    }
+                    if let driver = self.draftDriver {
+                        let states = try? await driver.draftStates(among: snapshot.rows.map(\.id))
+                        for index in snapshot.rows.indices {
+                            let rowID = snapshot.rows[index].id
+                            if states?.suppressed.contains(rowID) == true, case .draft? = snapshot.rows[index].reason {
+                                snapshot.rows[index].reason = nil
+                            } else if snapshot.rows[index].reason == nil, states?.active.contains(rowID) == true {
+                                snapshot.rows[index].reason = .draft(firstLine: "")
+                            }
+                        }
                     }
                     guard !Task.isCancelled else { return }
                     guard allowedAccounts == self.readAccounts else { return }
@@ -1394,13 +1406,17 @@ import GRDB
             do {
                 let request = PageRequest(view: view, account: Self.account(for: scope), filters: scope.filters, before: scope.before, limit: subscription.limit, allowedAccounts: allowedAccounts)
                 let window = try await reader.listWindow(request)
+                let draftStates = try? await self.draftDriver?.draftStates(among: window.rows.map {
+                    MailConversationID(account: $0.account, thread: $0.thread)
+                })
                 var mapped = window.rows.map { row in
-                    MailRowMapper.row(row, labels: row.labelPKs.compactMap { self.labelCatalog.refs[$0] },
-                                      reason: nil, in: scope)
+                    let convID = MailConversationID(account: row.account, thread: row.thread)
+                    return MailRowMapper.row(row, labels: row.labelPKs.compactMap { self.labelCatalog.refs[$0] },
+                                             reason: nil, in: scope,
+                                             suppressProviderDraft: draftStates?.suppressed.contains(convID) == true)
                 }
-                if let driver = self.draftDriver {
-                    let draftIDs = try? await driver.conversationsWithDrafts(among: mapped.map(\.id))
-                    for index in mapped.indices where mapped[index].reason == nil && draftIDs?.contains(mapped[index].id) == true {
+                if let active = draftStates?.active {
+                    for index in mapped.indices where mapped[index].reason == nil && active.contains(mapped[index].id) {
                         mapped[index].reason = .draft(firstLine: "")
                     }
                 }
@@ -2692,6 +2708,19 @@ extension MailLiveSource {
             status.value.questions.append(MailQuestion(id: questionID, kind: .draftChangedElsewhere(id), choices: [.keepMine, .useOther]))
         } else if record.state == .uncertain {
             status.value.questions.append(MailQuestion(id: questionID, kind: .sendUnconfirmed(id, draftStillInGmail: nil), choices: record.legacyReview == true ? [.keepAsDraft] : [.checkAgain]))
+        }
+        if (record.state == .sent || record.state == .deleted), let remoteMessageID = record.remote?.message.id {
+            let account = draft.account.lowercased()
+            let myAddresses = Set(accounts.filter { $0.id.lowercased() == account }.flatMap {
+                [$0.id.lowercased()] + $0.identities.map { $0.address.lowercased() }
+            }).union([account])
+            let writer = writer
+            Task {
+                _ = try? await writer.transact { db in
+                    try MailIndexWriter.pruneConsumedDraftMessage(account: account, gmailID: remoteMessageID,
+                                                                 myAddresses: myAddresses, in: db)
+                }
+            }
         }
         if record.state == .sent && previous != nil && previous != .sent {
             emit(.sent(id, draft.conversation))

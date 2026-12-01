@@ -11,9 +11,14 @@ enum AnchoredTiming {
     /// has saved them, which can be after the moment they're the moment for.
     static func todaysWorkouts(_ spans: [(start: Date, end: Date)], now: Date,
                                calendar: Calendar = .current) -> [(start: Date, end: Date)] {
+        let dayStart = calendar.startOfDay(for: now)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
+        // Filter to today's completed window before sorting so historical HealthKit spans do not
+        // participate in O(N log N) ordering on every schedule evaluation.
+        let todays = spans.filter { $0.end >= dayStart && $0.end < dayEnd && $0.end <= now && $0.end > $0.start }
+            .sorted { $0.start < $1.start }
         var out: [(start: Date, end: Date)] = []
-        for span in spans.sorted(by: { $0.start < $1.start })
-        where calendar.isDate(span.end, inSameDayAs: now) && span.end <= now && span.end > span.start {
+        for span in todays {
             if let last = out.last, abs(last.start.timeIntervalSince(span.start)) < 120 {
                 out[out.count - 1].end = max(last.end, span.end)
             } else {

@@ -214,4 +214,44 @@ final class AnchoredReminderTests: XCTestCase {
         XCTAssertNil(AnchoredTiming.reminderMove(storedDue: at(10, 50), hasTime: false, usualMinutes: 20 * 60,
                                                  today: .at(at(11)), now: at(11), calendar: calendar), "no time, nothing to move")
     }
+
+    func testTodaysWorkoutsRespectsDSTTransitionsAndStaysFastAcrossHistory() {
+        // 2026-11-01 fall-back (25h) and 2026-03-08 spring-forward (23h) in America/New_York.
+        let fallDay = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 23, minute: 30))!
+        let fallLate = (
+            start: calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 22, minute: 0))!,
+            end: calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 22, minute: 45))!
+        )
+        let priorDay = (
+            start: calendar.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 23, minute: 0))!,
+            end: calendar.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 23, minute: 50))!
+        )
+        XCTAssertEqual(AnchoredTiming.todaysWorkouts([fallLate, priorDay], now: fallDay, calendar: calendar).count, 1)
+
+        let springDay = calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 23, minute: 30))!
+        let springLate = (
+            start: calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 22, minute: 15))!,
+            end: calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 22, minute: 50))!
+        )
+        let nextDay = (
+            start: calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 0, minute: 5))!,
+            end: calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 0, minute: 30))!
+        )
+        XCTAssertEqual(AnchoredTiming.todaysWorkouts([springLate, nextDay], now: springDay, calendar: calendar).count, 1)
+
+        var history: [(start: Date, end: Date)] = []
+        history.reserveCapacity(10_002)
+        let base = at(8, 0, day: 3)
+        for i in 0..<10_000 {
+            let start = base.addingTimeInterval(Double(-86_400 - i * 3_600))
+            history.append((start: start, end: start.addingTimeInterval(1_800)))
+        }
+        history.append((start: at(7, 0), end: at(7, 45)))
+        let now = at(12, 0)
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let filtered = AnchoredTiming.todaysWorkouts(history, now: now, calendar: calendar)
+        let elapsed = CFAbsoluteTimeGetCurrent() - t0
+        XCTAssertEqual(filtered.count, 1)
+        XCTAssertLessThan(elapsed, 0.25)
+    }
 }

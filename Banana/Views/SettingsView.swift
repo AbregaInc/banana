@@ -45,7 +45,15 @@ struct SettingsView: View {
         #endif
     }()
 
-    fileprivate static let searchIndex: [SettingsSearchEntry] = tripLearningEntries + desktopLinkEntries + [
+    private static let mailEntries: [SettingsSearchEntry] = {
+        #if !BANANA_PUBLIC
+        [.init(title: "Mail notifications", page: .mail, keywords: ["mail", "email", "notifications", "alerts", "banners", "push"])]
+        #else
+        []
+        #endif
+    }()
+
+    fileprivate static let searchIndex: [SettingsSearchEntry] = tripLearningEntries + desktopLinkEntries + mailEntries + [
         .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off", "food", "workouts", "podcasts", "notes"]),
         .init(title: "Record where I listen", page: .podcasts, keywords: ["location", "gps", "route", "privacy"]),
         .init(title: "Skip ads automatically", page: .podcasts, keywords: ["ads", "advert", "sponsor", "promo", "intro", "skip"]),
@@ -86,6 +94,7 @@ struct SettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.bottomBarShell) private var bottomBarShell
     @EnvironmentObject var settings: AppSettings
 
     private static func eventReminderFooter(leads: [Int]) -> String? {
@@ -231,7 +240,11 @@ struct SettingsView: View {
             #endif
         }
         Section("Features") {
+            #if !BANANA_PUBLIC
+            ForEach([SettingsPage.modules, .calendar, .booking, .travel, .wake, .mail, .podcasts, .workouts, .food].filter(isShown), id: \.self) { sidebarRow($0) }
+            #else
             ForEach([SettingsPage.modules, .calendar, .booking, .travel, .wake, .podcasts, .workouts, .food].filter(isShown), id: \.self) { sidebarRow($0) }
+            #endif
         }
         Section("General") {
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -371,6 +384,7 @@ struct SettingsView: View {
             }
             .searchable(text: $settingsSearch, prompt: "Search settings")
             .settingsFormStyle()
+            .shellBottomBarClearance()
             .pageNavigationTitle("Settings", presented: showsDoneButton)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -393,6 +407,7 @@ struct SettingsView: View {
             .navigationDestination(isPresented: $previewDesktopLink) { page(.desktopLink) }
             #endif
         }
+        .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
     #if DEBUG
     @State private var previewAccounts = ProcessInfo.processInfo.arguments.contains("--settings-accounts")
@@ -408,6 +423,9 @@ struct SettingsView: View {
 
     enum SettingsPage: String, Hashable {
         case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, watch, permissions
+        #if !BANANA_PUBLIC
+        case mail
+        #endif
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         case desktopLink
         #endif
@@ -419,6 +437,9 @@ struct SettingsView: View {
             case .podcasts: .podcasts
             case .workouts: .workouts
             case .food: .food
+            #if !BANANA_PUBLIC
+            case .mail: .email
+            #endif
             default: nil
             }
         }
@@ -443,6 +464,9 @@ struct SettingsView: View {
             case .podcasts: "Podcasts"
             case .workouts: "Workouts"
             case .food: "Food"
+            #if !BANANA_PUBLIC
+            case .mail: "Mail"
+            #endif
             case .watch: "Apple Watch"
             case .permissions: "Permissions"
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -463,6 +487,9 @@ struct SettingsView: View {
             case .podcasts: "headphones"
             case .workouts: "figure.run"
             case .food: "fork.knife"
+            #if !BANANA_PUBLIC
+            case .mail: "envelope.fill"
+            #endif
             case .watch: "applewatch"
             case .permissions: "hand.raised.fill"
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -481,6 +508,9 @@ struct SettingsView: View {
             case .podcasts: DS.Palette.Feature.podcasts
             case .workouts: DS.Palette.Feature.workouts
             case .food: DS.Palette.Feature.food
+            #if !BANANA_PUBLIC
+            case .mail: AppModule.email.tint
+            #endif
             case .accounts, .modules, .watch, .permissions, .about: DS.Palette.Feature.system
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             case .desktopLink: DS.Palette.Feature.system
@@ -511,6 +541,7 @@ struct SettingsView: View {
     private func pageForm(_ page: SettingsPage) -> some View {
         Form { pageSections(page) }
             .settingsFormStyle()
+            .shellBottomBarClearance()
             .navigationTitle(page.title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -565,6 +596,10 @@ struct SettingsView: View {
                 }
             })
         #endif
+        #if !BANANA_PUBLIC
+        case .mail:
+            AnyView(mailSection)
+        #endif
         case .permissions:
             AnyView(permissionsSection)
         case .about:
@@ -586,7 +621,7 @@ struct SettingsView: View {
         case .desktopLink:
             AnyView(EmptyView())   // shown by `page(_:)` as its own screen
         #endif
-        #if !(BANANA_MODULE_PODCASTS && BANANA_MODULE_WORKOUTS && BANANA_MODULE_FOOD)
+        #if !(BANANA_MODULE_PODCASTS && BANANA_MODULE_WORKOUTS && BANANA_MODULE_FOOD && !BANANA_PUBLIC)
         default:
             AnyView(EmptyView())   // a module's page, in a build without the module (`isShown`)
         #endif
@@ -687,8 +722,25 @@ struct SettingsView: View {
             if isShown(.food) {
                 featureRow(.food, value: settings.mealPhotoScanEnabled ? "Finding photos" : "Photos off")
             }
+            #if !BANANA_PUBLIC
+            if isShown(.mail) {
+                featureRow(.mail, value: settings.mailNotificationsEnabled ? "Alerts on" : "Alerts off")
+            }
+            #endif
         }
     }
+
+    #if !BANANA_PUBLIC
+    @ViewBuilder private var mailSection: some View {
+        Section {
+            Toggle("New mail notifications", isOn: $settings.mailNotificationsEnabled)
+                .accessibilityIdentifier("settings.mailNotifications")
+                .onChange(of: settings.mailNotificationsEnabled) { _, on in
+                    if on { Task { await MailPushes.requestPermissionIfUndecided() } }
+                }
+        }
+    }
+    #endif
 
     /// Plan, always on, then a switch per module.
     private var modulesSection: some View {

@@ -164,6 +164,9 @@ struct BananaApp: App {
             #endif
             // Event alerts (docs/design/EVENT-ALERTS.md): their dismissal is heard, invitations offer Accept / Decline.
             EventAlerts.register()
+            #if !BANANA_PUBLIC
+            MailPushes.register()
+            #endif
             #if BANANA_MODULE_FOOD
             #if os(iOS)
             // Meal photos (docs/design/MEAL-BACKLOG.md, "Scanner"): the library scan — its BG

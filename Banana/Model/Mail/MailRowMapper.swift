@@ -5,7 +5,7 @@ import Foundation
 /// text parsing, or date formatting belong here; the writer prepared these values.
 enum MailRowMapper {
     static func row(_ stored: IndexRow, labels: [MailLabelRef], reason: MailRowReason?,
-                    in scope: MailScope) -> MailRow {
+                    in scope: MailScope, suppressProviderDraft: Bool = false) -> MailRow {
         let useRecipients: Bool
         switch scope.place {
         case .mailbox(.sent), .mailbox(.drafts), .mailbox(.outbox): useRecipients = true
@@ -13,8 +13,9 @@ enum MailRowMapper {
         default: useRecipients = false
         }
         let people = useRecipients ? stored.recipients : stored.people
-        // The provider can report a reply draft before its editor snapshot is imported.
-        let providerDraft: MailRowReason? = stored.flags.contains(.hasDraft) ? .draft(firstLine: "") : nil
+        // The provider can report a reply draft before its editor snapshot is imported, or keep
+        // a stale DRAFT flag after the local draft transitions to held/sending/sent/deleted.
+        let providerDraft: MailRowReason? = !suppressProviderDraft && stored.flags.contains(.hasDraft) ? .draft(firstLine: "") : nil
         return MailRow(id: MailConversationID(account: stored.account, thread: stored.thread),
             key: MailOrderKey(group: 0, sortKey: stored.sortKey, tie: stored.tie),
             date: Date(timeIntervalSince1970: Double(stored.lastDate) / 1_000),

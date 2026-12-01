@@ -154,6 +154,7 @@ final class MailSession {
     let navigation: MailNavigation
     let places: MailPlacesModel
     let pane: MailPaneModel
+    var onConversationNotificationClear: ((_ account: String, _ thread: String?, _ message: String?) -> Void)?
     /// Scroll requests for the list host, which subscribes while it is on screen.
     let hostCommands = PassthroughSubject<MailHostCommand, Never>()
 
@@ -295,6 +296,7 @@ final class MailSession {
     }
 
     private var pendingOpenRestore: MailConversationID?
+    private var pendingPushOpen: MailConversationID?
 
     /// A live list can deliver its saved first page asynchronously after the screen appears.
     func restoreOpen(_ id: MailConversationID) {
@@ -306,6 +308,26 @@ final class MailSession {
         }
     }
 
+    /// Opens a conversation from a push notification, showing its reader even before list rows land.
+    func openFromPush(_ id: MailConversationID) {
+        leaveNewMessage()
+        if scope.isWriting || scope.place != .mailbox(.inbox) {
+            show(.inbox)
+        }
+        onConversationNotificationClear?(id.account, id.thread, nil)
+        if model.rows.contains(where: { $0.id == id }) {
+            pendingPushOpen = nil
+            send(.open(id))
+        } else {
+            pendingPushOpen = id
+            if navigation.open != id {
+                navigation.reader = MailReaderModel(id: id, source: source)
+                closeComposer()
+            }
+            source.askGmail(scope)
+        }
+    }
+
     private func received(_ snapshot: MailListSnapshot, answersRequest: Bool = false) {
         let marked = answersEntry
         answersEntry = false
@@ -313,6 +335,12 @@ final class MailSession {
         if marked, let id = pendingOpenRestore {
             pendingOpenRestore = nil
             restoreOpen(id)
+        }
+        if let pushID = pendingPushOpen, snapshot.rows.contains(where: { $0.id == pushID }) {
+            pendingPushOpen = nil
+            if navigation.open == pushID || navigation.open == nil {
+                send(.open(pushID))
+            }
         }
     }
 
@@ -707,12 +735,14 @@ final class MailSession {
         case .perform(let request):
             let receipt = source.apply(request.change, to: request.target)
             queue.append(contentsOf: model.handle(.performed(token: request.token, receipt)))
+            clearNotificationsIfHandled(change: request.change, target: request.target)
         case .pushUndo(let entry):
             undoStack.push(entry, at: clock())
         case .toast(let toast):
             showToast(toast)
         case .open(let id, let start, _):
             if navigation.open != id { navigation.reader = MailReaderModel(id: id, source: source) }
+            onConversationNotificationClear?(id.account, id.thread, nil)
             // A composer is written in one conversation: another one opening leaves it.
             if let host = navigation.composer?.host, host != id { closeComposer() }
             switch start {
@@ -757,6 +787,25 @@ final class MailSession {
         case .scrollPage, .restoreViewport, .checkNow, .leaveSearch, .clearFilters:
             // Paging, a saved scroll position, checking for mail and leaving a
             // search belong to screens this slice does not have.
+            break
+        }
+    }
+
+    private func clearNotificationsIfHandled(change: MailChange, target: MailTarget) {
+        switch change {
+        case .done, .trash, .spam, .read(true), .move, .snooze:
+            break
+        default:
+            return
+        }
+        switch target {
+        case .conversations(let ids):
+            for id in ids { onConversationNotificationClear?(id.account, id.thread, nil) }
+        case .reading(let readings):
+            for reading in readings { onConversationNotificationClear?(reading.id.account, reading.id.thread, nil) }
+        case .message(let msg):
+            onConversationNotificationClear?(msg.account, nil, msg.message)
+        case .scope:
             break
         }
     }

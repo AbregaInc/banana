@@ -111,8 +111,10 @@ struct MailConversationContent: View {
     @State private var pullStart: CGFloat?
     /// He moved the thread himself while the box was open: it stays where he put it.
     @State private var movedWhileAnswering = false
+    @State private var focusedMessageIndex = 0
     /// In the bar's shells, pulling the thread down to read folds the composer's box into the field.
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.toastBottomInset) private var shellInset
 
     init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false) {
         self.session = session
@@ -130,6 +132,7 @@ struct MailConversationContent: View {
                         HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
                             Text(reader.title)
                                 .font(.title3.weight(.semibold))
+                                .textSelection(.enabled)
                                 .accessibilityIdentifier(MailID.conversationTitle)
                             Spacer(minLength: 0)
                             if case .oneClick(let url) = reader.conversation?.unsubscribe, let host = url.host {
@@ -152,7 +155,8 @@ struct MailConversationContent: View {
                         if let code = reader.verificationCode {
                             MailVerificationCodeCard(code: code)
                         }
-                        if let invite = reader.conversation?.invite, invite.method == .request {
+                        if let invite = reader.conversation?.invite,
+                           invite.method == .request || invite.method == .counter || (invite.method == .reply && invite.proposedStart != nil) {
                             MailInviteCard(account: reader.id.account, invite: invite,
                                            calendar: session.isSample ? .sample : .live)
                         }
@@ -216,7 +220,10 @@ struct MailConversationContent: View {
                 session.dock(.threadDraggedDown)
             }
             #endif
+            .shellBottomBarClearance()
+            .overlay(alignment: .bottomTrailing) { threadStepper(proxy: proxy) }
         }
+        .onChange(of: reader.id) { _, _ in focusedMessageIndex = 0 }
         .environmentObject(htmlSlots)
         .modifier(MailAttachmentPreviewHost(opener: reader.opener))
         .modifier(ProvidesMailReport(reader: reader, source: session.source))
@@ -237,6 +244,61 @@ struct MailConversationContent: View {
         }
         guard !movedWhileAnswering, let newest = reader.messages.first?.id else { return }
         withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
+    }
+
+    @ViewBuilder
+    private func threadStepper(proxy: ScrollViewProxy) -> some View {
+        if reader.messages.count > 1 {
+            let count = reader.messages.count
+            let current = min(max(focusedMessageIndex, 0), count - 1)
+            HStack(spacing: 2) {
+                Button {
+                    stepMessage(to: max(0, current - 1), proxy: proxy)
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .disabled(current <= 0)
+                .accessibilityLabel("Previous message")
+                .accessibilityIdentifier("mail.thread.newer")
+
+                Text("\(current + 1)/\(count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DS.Space.hair)
+
+                Button {
+                    stepMessage(to: min(count - 1, current + 1), proxy: proxy)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .disabled(current >= count - 1)
+                .accessibilityLabel("Next message")
+                .accessibilityIdentifier("mail.thread.older")
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, DS.Space.xs)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.trailing, DS.Space.m)
+            .padding(.bottom, (bottomBarShell ? shellInset : 0) + DS.Space.m)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("mail.thread.stepper")
+        }
+    }
+
+    private func stepMessage(to index: Int, proxy: ScrollViewProxy) {
+        guard reader.messages.indices.contains(index) else { return }
+        focusedMessageIndex = index
+        let target = reader.messages[index].id
+        reader.revealBody(target)
+        withAnimation(.snappy(duration: 0.2)) {
+            proxy.scrollTo(target, anchor: .top)
+        }
     }
 }
 
@@ -457,10 +519,21 @@ struct MailMessageCard: View {
                 HStack(alignment: .firstTextBaseline) {
                     // The sender opens the conversation's Details, as "…" › Details does.
                     Button { session?.askForDetails(toggles: false) } label: {
-                        Text(message.sender)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                        HStack(spacing: DS.Space.xs) {
+                            Text(message.sender)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if message.isSenderUnverified {
+                                Text("Unverified")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(DS.Palette.warning)
+                                    .padding(.horizontal, DS.Space.s)
+                                    .padding(.vertical, DS.Space.hair)
+                                    .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
+                                    .accessibilityIdentifier("mail.sender.unverified." + message.id.message)
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                     .disabled(session == nil)
@@ -475,10 +548,12 @@ struct MailMessageCard: View {
                     Text(message.date)
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         .lineLimit(1)
+                        .textSelection(.enabled)
                 }
                 HStack {
                     Text(message.recipients)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .textSelection(.enabled)
                     Spacer()
                     if hasOriginal {
                         Button("Original") { showsOriginal = true }

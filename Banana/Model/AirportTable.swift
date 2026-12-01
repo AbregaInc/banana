@@ -10,10 +10,10 @@ import CoreLocation
 /// medium or has scheduled service (about 5,400), built by `tools/airports/build.py` from
 /// OurAirports (public domain) and mwgg/Airports (MIT, for the time zones). It was 81 airports
 /// typed in by hand, so a flight through any other came to nothing. Read once, on first use.
-struct Airport: Hashable {
+struct Airport: Hashable, Sendable {
     /// How big: a bare "EWR → MIA" between two large airports is a flight by itself; anything
     /// smaller needs something else to say so (`FlightParser`).
-    enum Size: String { case large = "L", medium = "M", small = "S" }
+    enum Size: String, Sendable { case large = "L", medium = "M", small = "S" }
 
     let code: String          // IATA (3 letters, uppercase)
     let latitude: Double

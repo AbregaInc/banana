@@ -18,8 +18,8 @@ final class ProblemReporter {
     let outbox = ProblemReportOutbox(folder: AppSupport.directory.appendingPathComponent("problem-reports", isDirectory: true))
     private var started = false
 
-    /// Whether automatic reports go: Share usage is on in the official app.
-    var automatic: Bool { Telemetry.shared.enabled }
+    /// Whether automatic reports go: Share usage is on in the official app and not in tests.
+    var automatic: Bool { !ProblemReportOutbox.isAutomatedTestProcess() && Telemetry.shared.enabled }
 
     static func start() {
         let reporter = shared
@@ -80,6 +80,7 @@ final class ProblemReporter {
 
     /// Report a problem: sent because they pressed Send, whatever Share usage says.
     func send(_ report: ProblemReport) {
+        guard !ProblemReportOutbox.isAutomatedTestProcess() else { return }
         let device = Self.device
         let outbox = outbox
         Task.detached(priority: .userInitiated) {
@@ -112,6 +113,7 @@ final class ProblemReporter {
 
     /// Sends what waits. On launch, on coming forward and after each new report.
     func flush() {
+        guard !ProblemReportOutbox.isAutomatedTestProcess() else { return }
         guard let host = BananaService.host else { return }
         let automatic = automatic
         let outbox = outbox

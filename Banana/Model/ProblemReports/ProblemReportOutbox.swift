@@ -13,6 +13,20 @@ actor ProblemReportOutbox {
     static let mostWaiting = 30
     static let mostBytes = 40 * 1024 * 1024
 
+    /// Whether this process is an XCTest / UI-test / preview harness whose synthetic faults must
+    /// stay off live telemetry and D1 problem reports.
+    nonisolated static func isAutomatedTestProcess(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if environment["XCTestConfigurationFilePath"] != nil
+            || environment["XCTestSessionIdentifier"] != nil {
+            return true
+        }
+        let testFlags: Set<String> = ["--ui-audit", "--ui-preview", "--no-problem-reports"]
+        return arguments.contains { testFlags.contains($0) }
+    }
+
     let folder: URL
     private let allowanceURL: URL
     private var allowance: ProblemReportAllowance

@@ -162,4 +162,45 @@ final class MailMIMETests: XCTestCase {
         let result = MIMEStructure.extract(root)
         XCTAssertEqual(result.html, "<pre>&lt;script&gt;&amp;hello&lt;/script&gt;</pre>\n<p>Content</p>")
     }
+
+    func testCounterProposalExtractsProposedTimesSummaryAndCommentAcrossTZIDs() throws {
+        let googleICS = [
+            "BEGIN:VCALENDAR",
+            "METHOD:COUNTER",
+            "BEGIN:VEVENT",
+            "DTSTART:20261221T200000Z",
+            "DTEND:20261221T203000Z",
+            "UID:counter-uid-1@plan.example",
+            "SUMMARY:Design Sync",
+            "COMMENT:Works better at 3pm",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].joined(separator: "\r\n")
+        let expectedStart = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-21T20:00:00Z"))
+        let expectedEnd = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-21T20:30:00Z"))
+        let parsedGoogle = try XCTUnwrap(MIMEStructure.calendarInvitation(Data(googleICS.utf8), partID: "1"))
+        XCTAssertEqual(parsedGoogle.method, "COUNTER")
+        XCTAssertEqual(parsedGoogle.uid, "counter-uid-1@plan.example")
+        XCTAssertEqual(parsedGoogle.summary, "Design Sync")
+        XCTAssertEqual(parsedGoogle.comment, "Works better at 3pm")
+        XCTAssertEqual(parsedGoogle.proposedStart, expectedStart)
+        XCTAssertEqual(parsedGoogle.proposedEnd, expectedEnd)
+
+        let exchangeICS = [
+            "BEGIN:VCALENDAR",
+            "METHOD:COUNTER",
+            "BEGIN:VEVENT",
+            "UID:exchange-uid-2",
+            "DTSTART;TZID=Eastern Standard Time:20261221T150000",
+            "DTEND;TZID=\"Eastern Standard Time\":20261221T153000",
+            "SUMMARY:New Time Proposed\\, Noor \\& Ben",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].joined(separator: "\n")
+        let parsedExchange = try XCTUnwrap(MIMEStructure.calendarInvitation(Data(exchangeICS.utf8), partID: "2"))
+        XCTAssertEqual(parsedExchange.method, "COUNTER")
+        XCTAssertEqual(parsedExchange.summary, "New Time Proposed, Noor \\& Ben")
+        XCTAssertEqual(parsedExchange.proposedStart, expectedStart)
+        XCTAssertEqual(parsedExchange.proposedEnd, expectedEnd)
+    }
 }

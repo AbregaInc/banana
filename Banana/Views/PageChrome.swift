@@ -335,6 +335,29 @@ extension EnvironmentValues {
     @Entry var shellFieldInDetail = false
 }
 
+private struct ShellBottomBarClearance: ViewModifier {
+    let extra: CGFloat
+    #if os(iOS)
+    @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.toastBottomInset) private var shellInset
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.contentMargins(.bottom, bottomBarShell ? shellInset + extra : 0, for: .scrollContent)
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    /// Clears the compact shell's floating bottom bar and any overlay perched above it.
+    func shellBottomBarClearance(extra: CGFloat = DS.Space.l) -> some View {
+        modifier(ShellBottomBarClearance(extra: extra))
+    }
+}
+
 /// A page's answer to the list a + opens: the kinds it starts, and how.
 private struct AddHandler: ViewModifier {
     let kinds: Set<AddKind>

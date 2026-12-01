@@ -36,7 +36,7 @@ enum MailOvernightDrafts {
             AND NOT EXISTS(SELECT 1 FROM message_label ml JOIN label l USING(label_pk)
                            WHERE ml.msg_pk=m.msg_pk AND l.gmail_id IN ('SENT','DRAFT','TRASH','SPAM'))
             """, arguments: [id.account,id.thread,MailThreadFlags.inInbox.rawValue,blocked.rawValue,
-                             MailMessageFlags.fromMe.rawValue,MailMessageFlags.labelsKnown.rawValue, rfcID, rfcID])
+                             MailMessageFlags([.fromMe, .unverifiedSender]).rawValue,MailMessageFlags.labelsKnown.rawValue, rfcID, rfcID])
     }
 }
 #endif

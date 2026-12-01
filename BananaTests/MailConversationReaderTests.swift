@@ -169,4 +169,20 @@ final class MailConversationReaderTests: XCTestCase {
         let body = try await blobs.prepared(account: "a@example.com", messageID: "m1")
         XCTAssertEqual(body?.text.blocks.first?.runs.first?.text, "Hello")
     }
+
+    func testParsedSenderRecoveryOnBlobStoreRecoversDMARCMismatchWhileKeepingStrictSenderNil() async throws {
+        let stores = try await stores()
+        var wire = try message()
+        wire.payload?.headers?.append(GmailHeader(name: "Authentication-Results",
+                                                  value: "mx.google.com; dmarc=fail header.from=other.example"))
+        let blobs = MailBlobStore(stores: stores)
+        try await blobs.put(wire, account: "a@example.com",
+                            extraction: MIMEStructure.extract(try XCTUnwrap(wire.payload)),
+                            ftsRowID: 1, at: 1000)
+        let strict = try await blobs.sender(account: "a@example.com", messageID: "m1")
+        XCTAssertNil(strict)
+        let recovered = try await blobs.parsedSender(account: "a@example.com", messageID: "m1")
+        XCTAssertEqual(recovered?.address.address, "sender@example.com")
+        XCTAssertEqual(recovered?.authenticated, false)
+    }
 }

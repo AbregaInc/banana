@@ -102,9 +102,16 @@ final class BananaAccount: ObservableObject {
                 .merge(with: SmartScheduleStore.shared.$settings.map(\.excludedCalendarIDs).removeDuplicates().map { _ in () })
                 .debounce(for: .seconds(3), scheduler: RunLoop.main)
                 .sink { [weak self] in self?.runPass(reason: "calendars changed") }
-            // Email switched on or off here or on another device: the service hears it at once, so
-            // its mail pushes reach only the devices that show Mail.
-            capabilityWatch = ModuleStore.shared.$choice.map(BananaService.deviceCapabilities(modules:))
+            // Email or its alert toggle switched on/off here or on another device: the service
+            // hears it at once, so its mail pushes reach only the devices configured for them.
+            capabilityWatch = ModuleStore.shared.$choice.map { _ in () }
+                .merge(with: NotificationCenter.default.publisher(for: AppSettings.mailNotificationsDidChange).map { _ in () })
+                .map { _ in
+                    BananaService.deviceCapabilities(
+                        modules: ModuleStore.shared.choice,
+                        mailAlerts: AppSettings.currentMailNotificationsEnabled
+                    )
+                }
                 .removeDuplicates().dropFirst()
                 .sink { [weak self] _ in Task { await self?.registerDevice() } }
             policyRefresh = Task { [weak self] in
@@ -409,7 +416,10 @@ final class BananaAccount: ObservableObject {
         BananaService.Device(id: deviceID, platform: Telemetry.platform, push: pushToken,
                              pushEnv: pushEnvironment,
                              bundle: Bundle.main.bundleIdentifier ?? "com.boris.banana", providerProtocol: 1,
-                             capabilities: BananaService.deviceCapabilities(modules: ModuleStore.shared.choice),
+                             capabilities: BananaService.deviceCapabilities(
+                                modules: ModuleStore.shared.choice,
+                                mailAlerts: AppSettings.currentMailNotificationsEnabled
+                             ),
                              secret: deviceSecret)
     }
 
@@ -751,6 +761,13 @@ final class BananaAccount: ObservableObject {
     func clearAlert(_ id: String) async {
         guard isSignedIn else { return }
         _ = await send(.clearAlert(id: id, device: deviceID))
+    }
+
+    /// A new-mail banner opened, acted on or dismissed here: other `mailAlerts` devices clear it.
+    func clearMailAlert(account: String, thread: String?, message: String?) async {
+        guard isSignedIn else { return }
+        guard thread != nil || message != nil else { return }
+        _ = await send(.clearMailAlert(account: account, thread: thread, message: message, device: deviceID))
     }
 
     // MARK: - Plumbing

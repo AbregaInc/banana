@@ -27,12 +27,40 @@ enum MailReplyRules {
         case .notOnDevice: return MailDraftPart(fragment: MailFragment(html: ""), body: .notOnDevice)
         }
         let heading = forward ? "Forwarded: " + subject + " — " + message.from.address : message.from.address + " wrote:"
-        let blocks = [MailTextBlock(kind: .paragraph, runs: [MailTextRun(text: heading)])] + text.blocks
+        let rawBlocks = [MailTextBlock(kind: .paragraph, runs: [MailTextRun(text: heading)])] + text.blocks
         func escaped(_ value: String) -> String {
             value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
         }
-        let html = blocks.map { "<p>" + escaped($0.runs.map(\.text).joined()) + "</p>" }.joined()
-        return MailDraftPart(fragment: MailFragment(html: "<blockquote>" + html + "</blockquote>"), body: .text(MailText(blocks: blocks), quoteStartsAt: nil, notices: []))
+        let html = rawBlocks.map { "<p>" + escaped($0.runs.map(\.text).joined()) + "</p>" }.joined()
+        var numbered = 0
+        let quoteBlocks: [MailTextBlock] = rawBlocks.compactMap { block in
+            switch block.kind {
+            case .quote(let depth):
+                numbered = 0
+                return MailTextBlock(kind: .quote(depth: min(5, depth + 1)), runs: block.runs)
+            case .item(let ordered, let depth, let number):
+                let prefix: String
+                if ordered {
+                    numbered = number ?? (numbered + 1)
+                    prefix = "\(numbered). "
+                } else {
+                    numbered = 0
+                    let indent = depth > 0 ? String(repeating: "  ", count: min(3, depth)) : ""
+                    prefix = indent + "\u{2022} "
+                }
+                return MailTextBlock(kind: .quote(depth: 1),
+                                     runs: [MailTextRun(text: prefix, link: nil)] + block.runs)
+            case .rule, .picture:
+                numbered = 0
+                return nil
+            default:
+                numbered = 0
+                guard !block.runs.isEmpty else { return nil }
+                return MailTextBlock(kind: .quote(depth: 1), runs: block.runs)
+            }
+        }
+        return MailDraftPart(fragment: MailFragment(html: "<blockquote>" + html + "</blockquote>"),
+                             body: .text(MailText(blocks: quoteBlocks), quoteStartsAt: quoteBlocks.isEmpty ? nil : 0, notices: []))
     }
 
     // MARK: Who it goes to

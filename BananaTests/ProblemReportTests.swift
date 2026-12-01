@@ -219,4 +219,20 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertTrue(text.contains("libsystem_kernel") || text.contains("libdispatch"), "it was waiting: \(text)")
         XCTAssertNil(MainThreadSampler.sample().flatMap { _ in "read on the main thread" }, "it never reads its own thread")
     }
+
+    func testAutomatedTestAndAuditProcessesDoNotReportToLiveD1() throws {
+        XCTAssertFalse(ProblemReportOutbox.isAutomatedTestProcess(arguments: ["Banana"], environment: [:]))
+        XCTAssertTrue(ProblemReportOutbox.isAutomatedTestProcess(
+            arguments: ["Banana"], environment: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration"]))
+        XCTAssertTrue(ProblemReportOutbox.isAutomatedTestProcess(
+            arguments: ["Banana"], environment: ["XCTestSessionIdentifier": "session-1"]))
+        for flag in ["--ui-audit", "--ui-preview", "--no-problem-reports"] {
+            XCTAssertTrue(ProblemReportOutbox.isAutomatedTestProcess(arguments: ["Banana", flag], environment: [:]), flag)
+        }
+        XCTAssertTrue(ProblemReportOutbox.isAutomatedTestProcess(), "live XCTest process must be detected")
+
+        let reporterURL = SourceTree.root.appendingPathComponent("Banana/Model/ProblemReports/ProblemReporter.swift")
+        let source = try String(contentsOf: reporterURL, encoding: .utf8)
+        XCTAssertTrue(source.contains("!ProblemReportOutbox.isAutomatedTestProcess()"))
+    }
 }

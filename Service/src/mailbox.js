@@ -12,6 +12,7 @@ import { GoogleRefused } from "./google.js";
 import { sha256Hex, hex } from "./crypto.js";
 import { pushTo } from "./push.js";
 import { snoozeAssertions } from "./mail-snooze.js";
+import { buildMailClearPayload, consumeClearedAlerts, planMailAlert } from "./mail-alerts.js";
 import { hasBlockedSenders, matchingSenderPolicy, senderRuleWasApplied, recordSenderRuleApplied, senderPolicy, setSenderPolicy } from "./sender-policy.js";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, DAY = 24 * 60 * MINUTE;
@@ -355,6 +356,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       if (!token) break;
     }
     box.setMeta(port, "poll", null);
+    await flushClearedMailAlerts();
   }
 
   async function verifyBatch(who, { prio = null, limit = 10 } = {}) {
@@ -373,6 +375,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       } else if (answer.status === 400) box.verifyDone(port, id);   // not a message id Gmail knows how to read
       else throw new Retry(now() + BACKOFF);
     }
+    if (next.length > 0) await flushClearedMailAlerts();
     return next.length > 0;
   }
 
@@ -414,6 +417,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       if (complete) box.checkLabelAbsence(port, { label, listed, floor, now: now() });
     }
     box.setMeta(port, "label_check_at", now());
+    await flushClearedMailAlerts();
   }
 
   /** One listing page or one close batch. False when the background lane has no free slot. */
@@ -657,6 +661,39 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     return null;
   }
 
+  async function maybePushMailAlert(who, message, { isNew, background }) {
+    const { account } = box.identity(port);
+    if (!account || !deps.apns) return;
+    const plan = planMailAlert(port, box, { accountEmail: who.email, message, now: now(), isNewMail: isNew, background });
+    if (!plan) return;
+    try {
+      await pushTo(deps, account, {
+        payload: plan.payload,
+        collapseId: plan.collapseId,
+        pushType: "alert",
+        priority: 10,
+        label: "push(mail-alert)",
+        feature: "mailAlerts",
+      });
+    } catch (error) { console.log(`mailbox: mail alert push failed (${error.name})`); }
+  }
+
+  async function flushClearedMailAlerts() {
+    const who = box.identity(port);
+    if (!who.account || !who.email || !deps.apns) return;
+    const cleared = consumeClearedAlerts(port, box);
+    for (const entry of cleared) {
+      try {
+        await pushTo(deps, who.account, {
+          payload: buildMailClearPayload({ accountEmail: who.email, threadId: entry.thread, messageId: entry.id }),
+          collapseId: `mail-clear:${entry.id}`,
+          label: "push(mail-clear)",
+          feature: "mailAlerts",
+        });
+      } catch (error) { console.log(`mailbox: mail clear push failed (${error.name})`); }
+    }
+  }
+
   /** users.watch: Gmail tells Pub/Sub, Pub/Sub tells /v1/mail/push. No label filter: an include
    * filter is evaluated on the message's labels after the change, so an archive (INBOX removed), a
    * label added to mail outside the Inbox, or a message sent from another client would never wake
@@ -743,13 +780,19 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       const body = parse(bytes);
       if (answer.status === 404 && !attachmentID && notFound(body)) {
         if (box.applyGone(port, id, { now: now() }).cached) await dropContent([id]);
+        await flushClearedMailAlerts();
         return { status: 404, body };
       }
       if (answer.status !== 200 || body === undefined || (!attachmentID && body?.id !== id)) return { status: answer.status === 200 ? 502 : answer.status, body: body ?? { error: { code: 502, message: "Email temporarily unavailable." } } };
+      let inspectedMessage = null;
       if (!attachmentID) {
         const value = await enforceSenderPolicy(who, body);
         const read = box.applyRead(port, value, { floor, now: now() });
-        if (read.gone) return { status: 404, body: { error: { code: 404, status: "NOT_FOUND", message: "Not Found" } } };
+        if (read.gone) {
+          await flushClearedMailAlerts();
+          return { status: 404, body: { error: { code: 404, status: "NOT_FOUND", message: "Not Found" } } };
+        }
+        inspectedMessage = value;
       } else if (!box.contentState(port, id)) {
         return { passthrough: true, status: 200, body };   // an attachment of a message this mailbox doesn't know: served, not stored
       }
@@ -763,7 +806,12 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         else box.textDone(port, id, 2);
       }
       // New mail (the fetch queue's prio 1) is worth waking the devices for; the fill is not.
-      if (published && !background && box.isNewMail(port, id)) box.setMeta(port, "push_due", now());
+      const isNew = box.isNewMail(port, id);
+      if (published && !background && isNew) box.setMeta(port, "push_due", now());
+      if (inspectedMessage && published) {
+        await maybePushMailAlert(who, inspectedMessage, { isNew, background });
+        await flushClearedMailAlerts();
+      }
       return { key, aad: contentAAD(who.sub, id, attachmentID), fetched: true, ...box.contentState(port, id) };
     })();
     inflight.set(key, work);

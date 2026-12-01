@@ -14,6 +14,8 @@ enum NotificationRoute: Equatable, Sendable {
     case booking
     /// "What did you eat?" (`MealPhotoNotifications`, the iPhone's).
     case mealPhoto
+    /// Incoming email alert from the service (`MailPushes`, Mail builds only).
+    case mail
     case other
 
     static let eventAlertCategory = "EVENT_ALERT"
@@ -23,6 +25,9 @@ enum NotificationRoute: Equatable, Sendable {
     static let doseCategory = "TAKEN_DOSE"
     static let doseTakenAction = "TAKEN_DOSE_TAKEN"
     static let mealPhotoCategory = "MEAL_PHOTO"
+    static let mailCategory = "MAIL_INCOMING"
+    static let mailDoneAction = "MAIL_DONE"
+    static let mailReadAction = "MAIL_MARK_READ"
     /// A tap on the notification itself.
     static let tap = UNNotificationDefaultActionIdentifier
 
@@ -34,13 +39,14 @@ enum NotificationRoute: Equatable, Sendable {
         if SupplementSchedule.isReminder(notificationID: identifier) { return .dose }
         #endif
         if BananaService.isBookingPush(userInfo) { return .booking }
+        if category == mailCategory || BananaService.isMailAlertPush(userInfo) { return .mail }
         if category == mealPhotoCategory { return .mealPhoto }
         return .other
     }
 
     /// Shown while Banana is in front: a meeting starting, a dose due (ticking "Workout" makes
-    /// Creatine due right then) and a booking are worth a banner wherever you are.
-    var showsInFront: Bool { [.eventAlert, .dose, .booking].contains(self) }
+    /// Creatine due right then), a booking, and incoming mail are worth a banner wherever you are.
+    var showsInFront: Bool { [.eventAlert, .dose, .booking, .mail].contains(self) }
 
     /// What answering it does.
     enum Action: Equatable, Sendable {
@@ -50,6 +56,10 @@ enum NotificationRoute: Equatable, Sendable {
         case openTakenList
         case openBooking
         case mealPhoto
+        case openMail
+        case markMailDone
+        case markMailRead
+        case dismissMail
         case nothing
     }
 
@@ -59,6 +69,11 @@ enum NotificationRoute: Equatable, Sendable {
         case .dose: identifier == Self.doseTakenAction ? .markDoseTaken : identifier == Self.tap ? .openTakenList : .nothing
         case .booking: identifier == Self.tap ? .openBooking : .nothing
         case .mealPhoto: .mealPhoto
+        case .mail:
+            identifier == Self.mailDoneAction ? .markMailDone
+                : identifier == Self.mailReadAction ? .markMailRead
+                : identifier == Self.tap ? .openMail
+                : .dismissMail
         case .other: .nothing
         }
     }

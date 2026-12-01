@@ -549,4 +549,78 @@ extension MailDraftDriverTests {
         XCTAssertEqual(recovered?.state, .editing)
         XCTAssertNil(recovered?.legacyReview)
     }
+
+    func testDraftStatesSuppressProviderDraftAfterSendOrDeleteAndUseConversationIndex() async throws {
+        let (directories, store, api) = try await setup()
+        let source = driver(store, api)
+        let plan = try await store.explainDraftStatesQuery()
+        XCTAssertTrue(plan.contains("draft_outbox_conversation"), plan)
+        XCTAssertFalse(plan.contains("TEMP B-TREE"), plan)
+
+        var value = draft()
+        value.conversation = MailConversationID(account: value.account, thread: "thread-stale-draft")
+        try await source.create(value)
+
+        let editing = try await source.draftStates(among: [value.conversation])
+        XCTAssertEqual(editing.active, [value.conversation])
+        XCTAssertTrue(editing.suppressed.isEmpty)
+
+        try await source.queueSend(value.id, options: .init(hold: 0, thenDone: false))
+        let queued = try await source.draftStates(among: [value.conversation])
+        XCTAssertTrue(queued.active.isEmpty)
+        XCTAssertEqual(queued.suppressed, [value.conversation])
+
+        try await source.flush(value.id, now: Date.distantFuture)
+        let sent = try await source.draftStates(among: [value.conversation])
+        XCTAssertTrue(sent.active.isEmpty)
+        XCTAssertEqual(sent.suppressed, [value.conversation])
+
+        // Prune consumed remote DRAFT message directly in index DB
+        let stores = try await Task.detached {
+            try MailStores.open(directories, migrations: MailSlices.migrations())
+        }.value
+        try await stores.index.write { db in
+            try db.execute(sql: "INSERT INTO account(account_pk, email) VALUES (1, ?)", arguments: [value.account])
+            try db.execute(sql: "INSERT INTO thread(thread_pk, account_pk, gmail_id, tie, flags) VALUES (1, 1, ?, 1, ?)",
+                           arguments: [value.conversation.thread, MailThreadFlags.hasDraft.rawValue])
+            try db.execute(sql: "INSERT INTO label(label_pk, account_pk, gmail_id, name, kind) VALUES (1, 1, 'INBOX', 'INBOX', 0), (2, 1, 'DRAFT', 'DRAFT', 0)")
+            try db.execute(sql: "INSERT INTO message(msg_pk, account_pk, thread_pk, gmail_id, internal_date, fetch_state, flags) VALUES (1, 1, 1, 'incoming', 1000, 1, 0), (2, 1, 1, 'draft-msg', 2000, 1, ?)",
+                           arguments: [MailMessageFlags.fromMe.rawValue])
+            try db.execute(sql: "INSERT INTO message_label(msg_pk, label_pk) VALUES (1, 1), (2, 2)")
+            _ = try MailIndexWriter.rebuildThread(1, facts: MailMessageImporter.facts(threadPK: 1, in: db), myAddresses: [value.account], in: db)
+            let beforeFlags = try Int.fetchOne(db, sql: "SELECT flags FROM thread WHERE thread_pk=1") ?? 0
+            XCTAssertTrue(MailThreadFlags(rawValue: beforeFlags).contains(.hasDraft))
+
+            _ = try MailIndexWriter.pruneConsumedDraftMessage(account: value.account, gmailID: "draft-msg", myAddresses: [value.account], in: db)
+            let afterFlags = try Int.fetchOne(db, sql: "SELECT flags FROM thread WHERE thread_pk=1") ?? 0
+            XCTAssertFalse(MailThreadFlags(rawValue: afterFlags).contains(.hasDraft))
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM message"), 1)
+        }
+    }
+
+    func testHTMLDraftImportPreservesBlankLinesForGmailAndBananaMarkup() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let html = "<div>First paragraph</div><div><br></div><div>Second paragraph</div><div>\u{00A0}</div><div>Third paragraph</div><div class=\"gmail_quote\"><blockquote>Quoted</blockquote></div>"
+        let part = GmailPart(partId: "html", mimeType: "text/html",
+                             body: GmailPartBody(size: html.utf8.count, data: Data(html.utf8).base64EncodedString()))
+        let wire = GmailDraftValue(id: "draft-blanks",
+                                   message: GmailMessage(id: "msg-blanks", threadId: "t-blanks", internalDate: 1000,
+                                                         payload: GmailPart(mimeType: "text/html",
+                                                                            headers: [GmailHeader(name: "Subject", value: "Blanks")],
+                                                                            body: part.body)))
+        try await source.importDraft(wire, account: "noor@plan.example")
+        let records = try await source.records()
+        let imported = try XCTUnwrap(records.first?.snapshot)
+        XCTAssertEqual(MailRichText.attributed(imported.body).characters.map(String.init).joined(),
+                       "First paragraph\n\nSecond paragraph\n\nThird paragraph")
+        XCTAssertEqual(MailBodyHTML.html(imported.body),
+                       "<p>First paragraph</p><p>Second paragraph</p><p>Third paragraph</p>")
+
+        // Double blank lines encoded by Banana HTML (`<p>a</p><p><br></p><p>b</p>`) also round-trip.
+        let pHTML = "<p>Alpha</p><p><br></p><p>Beta</p>"
+        let pPrepared = try MailHTMLPreparer.prepare(plain: nil, html: pHTML, preserveBlankLines: true)
+        XCTAssertEqual(String(MailRichText.attributed(pPrepared.text).characters), "Alpha\n\n\nBeta")
+        XCTAssertEqual(MailBodyHTML.html(pPrepared.text), "<p>Alpha</p><p><br></p><p>Beta</p>")
+    }
 }

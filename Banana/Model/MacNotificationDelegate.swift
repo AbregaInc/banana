@@ -18,7 +18,16 @@ final class MacNotificationDelegate: NSObject, UNUserNotificationCenterDelegate 
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler(Self.route(notification).showsInFront ? [.banner, .list, .sound] : [])
+        let route = Self.route(notification)
+        #if !BANANA_PUBLIC
+        if route == .mail {
+            Task { @MainActor in
+                completionHandler(MailPushes.shouldPresentInFront(notification) ? [.banner, .list, .sound] : [])
+            }
+            return
+        }
+        #endif
+        completionHandler(route.showsInFront ? [.banner, .list, .sound] : [])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -32,6 +41,10 @@ final class MacNotificationDelegate: NSObject, UNUserNotificationCenterDelegate 
                 await DoseReminders.handle(response)
                 #endif
             case .openBooking: BookingPushes.opened(response.notification)
+            case .openMail, .markMailDone, .markMailRead, .dismissMail:
+                #if !BANANA_PUBLIC
+                await MailPushes.handle(response)
+                #endif
             case .mealPhoto, .nothing: break   // meal photos are the iPhone's
             }
             completionHandler()

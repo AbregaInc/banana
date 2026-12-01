@@ -30,8 +30,7 @@ struct MailSignatureBlock: View {
                         .help("Send this message without its signature")
                     }
                     if let text = part.text {
-                        MailTextView(text: text)
-                            .foregroundStyle(.secondary)
+                        MailTextView(text: text, secondary: true)
                     }
                 }
                 .padding(.top, DS.Space.xs)

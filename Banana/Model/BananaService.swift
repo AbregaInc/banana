@@ -68,9 +68,14 @@ enum BananaService {
     }
 
     /// The features this device reports (`Device.capabilities`): Mail when this build has it and
-    /// the person's module choice has it on. Account eligibility is the service's own to know.
-    static func deviceCapabilities(modules: ModuleChoice) -> [String] {
-        modules.includes(.email) ? ["mail"] : []
+    /// the person's module choice has it on, and `mailAlerts` when incoming mail banners are on.
+    static func deviceCapabilities(modules: ModuleChoice, mailAlerts: Bool = true) -> [String] {
+        #if BANANA_PUBLIC
+        return []
+        #else
+        guard modules.includes(.email) else { return [] }
+        return mailAlerts ? ["mail", "mailAlerts"] : ["mail"]
+        #endif
     }
 
     struct Account: Codable, Equatable {
@@ -212,6 +217,8 @@ enum BananaService {
         case heldAlerts(device: String, report: HeldReport)
         /// An alert dismissed or opened on this device.
         case clearAlert(id: String, device: String)
+        /// A new-mail alert dismissed, opened or acted on on this device.
+        case clearMailAlert(account: String, thread: String?, message: String?, device: String)
         /// The day's usage counts (`TelemetryBatch`).
         case usage(Data)
         /// Crash, hang and performance reports (`DiagnosticReports`), anonymous.
@@ -396,6 +403,11 @@ enum BananaService {
                 return ("PUT", "/v1/alerts/held", encode(body))
             case .clearAlert(let id, let device):
                 return ("POST", "/v1/alerts/clear", encode(["id": id, "device": device]))
+            case .clearMailAlert(let account, let thread, let message, let device):
+                var body: [String: Any] = ["account": account.lowercased(), "device": device]
+                if let thread, !thread.isEmpty { body["thread"] = thread }
+                if let message, !message.isEmpty { body["message"] = message }
+                return ("POST", "/v1/mail/alerts/clear", encode(body))
             case .usage(let batch):
                 return ("POST", "/v1/usage", batch)
             case .diagnostics(let batch):
@@ -541,7 +553,34 @@ enum BananaService {
     /// mail's text is stored there, or a snooze woke a conversation. Either way one feed pull
     /// brings it. `{"aps": {"content-available": 1}, "b": {"k": "mail"}}`.
     static func isMailPush(_ userInfo: [AnyHashable: Any]) -> Bool {
-        (userInfo["b"] as? [String: Any])?["k"] as? String == "mail"
+        (userInfo["b"] as? [AnyHashable: Any])?["k"] as? String == "mail"
+    }
+
+    struct MailPushTarget: Equatable, Sendable {
+        var account: String
+        var thread: String?
+        var message: String?
+    }
+
+    static func isMailAlertPush(_ userInfo: [AnyHashable: Any]) -> Bool {
+        (userInfo["b"] as? [AnyHashable: Any])?["k"] as? String == "mail-alert"
+    }
+
+    static func mailAlertTarget(_ userInfo: [AnyHashable: Any]) -> MailPushTarget? {
+        mailTarget(in: userInfo, kind: "mail-alert")
+    }
+
+    static func mailClearTarget(_ userInfo: [AnyHashable: Any]) -> MailPushTarget? {
+        mailTarget(in: userInfo, kind: "mail-clear")
+    }
+
+    private static func mailTarget(in userInfo: [AnyHashable: Any], kind: String) -> MailPushTarget? {
+        guard let b = userInfo["b"] as? [AnyHashable: Any], b["k"] as? String == kind,
+              let rawAccount = (b["a"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !rawAccount.isEmpty else { return nil }
+        let thread = (b["t"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let message = (b["m"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return MailPushTarget(account: rawAccount, thread: thread, message: message)
     }
 
     /// The shared id of a planned local alert (docs/design/EVENT-ALERTS.md): the plan's

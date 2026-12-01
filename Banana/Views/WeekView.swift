@@ -328,10 +328,9 @@ struct MacWeekView: View {
     @State private var preparedTimedLayouts: [Date: TimedLayout] = [:]
     private static let reuseTimedLayouts: Bool = {
         #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("--calendar-cache-layout")
-            && !ProcessInfo.processInfo.arguments.contains("--calendar-recompute-layout")
+        !ProcessInfo.processInfo.arguments.contains("--calendar-recompute-layout")
         #else
-        false
+        true
         #endif
     }()
 
@@ -1842,9 +1841,14 @@ struct MacWeekView: View {
             // and completion state. Replace this visible-page-only cache with that snapshot;
             // never key reusable presentation solely by an event/date identifier.
             if Self.reuseTimedLayouts {
-                preparedTimedLayouts = Dictionary(uniqueKeysWithValues: nextDays.map {
-                    ($0.date, Self.makeTimedLayout(for: $0))
-                })
+                let previousDays = Dictionary(uniqueKeysWithValues: (mountedDays ?? []).map { ($0.date, $0) })
+                preparedTimedLayouts = MacWeekTimedLayoutCache.rebuild(
+                    days: nextDays,
+                    date: \.date,
+                    previousDays: previousDays,
+                    previousLayouts: preparedTimedLayouts,
+                    makeLayout: Self.makeTimedLayout(for:)
+                )
             }
             mountedDays = nextDays
             mountSnapshot.clear()

@@ -59,8 +59,9 @@ final class BananaServiceTests: XCTestCase {
         // This test bundle builds Email in (BANANA_LOCAL_EMAIL=YES); a Stable build reports [] for
         // every choice, because ModuleChoice.includes is false for a module the build lacks.
         XCTAssertTrue(AppModule.email.isAvailable)
-        XCTAssertEqual(BananaService.deviceCapabilities(modules: .everything), ["mail"])
-        XCTAssertEqual(BananaService.deviceCapabilities(modules: .only(["email", "notes"])), ["mail"])
+        XCTAssertEqual(BananaService.deviceCapabilities(modules: .everything), ["mail", "mailAlerts"])
+        XCTAssertEqual(BananaService.deviceCapabilities(modules: .everything, mailAlerts: false), ["mail"])
+        XCTAssertEqual(BananaService.deviceCapabilities(modules: .only(["email", "notes"])), ["mail", "mailAlerts"])
         XCTAssertEqual(BananaService.deviceCapabilities(modules: .only(["notes"])), [])
         XCTAssertEqual(BananaService.deviceCapabilities(modules: .only([])), [])
         XCTAssertEqual(BananaService.deviceCapabilities(modules: ModuleChoice.everything.setting(.email, on: false)), [])

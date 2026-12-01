@@ -13,3 +13,22 @@ enum CalendarWeekEdge {
         return nil
     }
 }
+
+/// Reuses cached per-day Mac week layouts whose snapshot is unchanged across rebuilds.
+enum MacWeekTimedLayoutCache {
+    static func rebuild<Day: Equatable, Layout>(
+        days: [Day],
+        date: (Day) -> Date,
+        previousDays: [Date: Day],
+        previousLayouts: [Date: Layout],
+        makeLayout: (Day) -> Layout
+    ) -> [Date: Layout] {
+        Dictionary(uniqueKeysWithValues: days.map { day in
+            let dayDate = date(day)
+            if previousDays[dayDate] == day, let cached = previousLayouts[dayDate] {
+                return (dayDate, cached)
+            }
+            return (dayDate, makeLayout(day))
+        })
+    }
+}

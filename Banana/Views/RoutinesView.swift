@@ -15,6 +15,7 @@ struct RoutinesView: View {
     /// sidebar hosts it directly and passes nothing.
     var showsDoneButton = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.bottomBarShell) private var bottomBarShell
 
     var body: some View {
 
@@ -48,6 +49,7 @@ struct RoutinesView: View {
                     }
                 }
             }
+            .shellBottomBarClearance()
             // As a page of its own (an iPad, the Mac) it has the page's one +.
             .modifier(RoutinesAdd(inSheet: showsDoneButton) { pickingTemplate = true })
             // A column in the middle of an iPad or a wide window, not rows stretched across it.
@@ -84,6 +86,7 @@ struct RoutinesView: View {
             }
             .sheet(item: $newDraft) { RoutineEditorView(draft: $0, isNew: true) }
         }
+        .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
 
     /// Smart Schedule, built like the routine rows below it rather than as a bare navigation
