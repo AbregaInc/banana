@@ -11,7 +11,7 @@ struct PlanPromptCard: View {
     @ObservedObject private var google = GoogleCalendarService.shared
     @ObservedObject private var writeBack = CalendarWriteBack.shared
     @State private var connectingCalendar = false
-    @State private var choosingCalendars = false
+    @State private var choosingCalendars = PlanPromptCard.previewsBusySetup
     @State private var asking = false
     // "Not now" on a card sends its question to the setup list (or Settings) for good. The keys
     // have no dots: a dotted @AppStorage key on a plan view once redrew it several times a second.
@@ -90,6 +90,15 @@ struct PlanPromptCard: View {
         open.reminders = !remindersLater && setup.neverAsked(.reminders)
         #endif
         return open
+    }
+
+    /// `--busy-setup-preview` (a marketing capture): the "Copy busy time" sheet open on arrival.
+    private static var previewsBusySetup: Bool {
+        #if DEBUG
+        SmartScheduleStore.isStoreCapture && ProcessInfo.processInfo.arguments.contains("--busy-setup-preview")
+        #else
+        false
+        #endif
     }
 
     /// A simulator has no Google account to connect, so the walk shows the card this way.

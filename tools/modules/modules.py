@@ -97,14 +97,37 @@ def derive_info(info: dict, have: set[str]) -> dict:
             if entry["CFBundleURLSchemes"]:
                 types.append(entry)
         out["CFBundleURLTypes"] = types
+    if "NSBonjourServices" in out:
+        out["NSBonjourServices"] = [name for name in out["NSBonjourServices"]
+                                    if not removed("bonjourServices", name, have)]
+        if not out["NSBonjourServices"]:
+            del out["NSBonjourServices"]
     for name, module in MODULES.items():
         if name in have:
             continue
+        done: set[str] = set()   # one reword per key and module: the first entry that fits wins
         for reword in module.get("rewords", []):
-            text = out.get(reword["key"])
-            if isinstance(text, str) and reword["when"] in text.lower():
-                out[reword["key"]] = reword["text"]
+            key = reword["key"]
+            text = out.get(key)
+            if key in done or not isinstance(text, str) or not describes(reword, text):
+                continue
+            done.add(key)
+            if "replace" in reword:
+                for old, new in reword["replace"]:
+                    text = text.replace(old, new)
+                out[key] = text
+            elif reword["text"] is None:
+                del out[key]
+            else:
+                out[key] = reword["text"]
     return out
+
+
+def describes(reword: dict, text: str) -> bool:
+    """Whether a purpose string still says what a left-out module does: the phrase the reword is
+    named for, and the other phrase it needs, if it names one."""
+    lowered = text.lower()
+    return reword["when"] in lowered and reword.get("and", "") in lowered
 
 
 def derive_privacy(manifest: dict, have: set[str]) -> dict:
@@ -143,8 +166,20 @@ def derive_entitlements(entitlements: dict, have: set[str]) -> dict:
     return {key: value for key, value in entitlements.items() if not removed("entitlements", key, have)}
 
 
+def refused_for_app_store(have: set[str]) -> list[str]:
+    """The optional modules the App Store app carries without being allowed to (Modules.json "appStore")."""
+    allowed = set(MAP.get("appStore", {}).get("allowedModules", []))
+    return sorted(have - allowed)
+
+
 def generate() -> None:
     have = carried(xcconfig("BANANA_APP_STORE_MODULES"))
+    refused = refused_for_app_store(have)
+    if refused:
+        raise SystemExit(
+            f"BANANA_APP_STORE_MODULES lists {', '.join(refused)}, which the App Store app may not carry. "
+            'Only the modules in Config/Modules.json "appStore.allowedModules" may go to the App Store: '
+            "turning one on is a deliberate release decision, made in both places.")
     for source, target in APP_STORE_FILES:
         data = plistlib.loads((ROOT / source).read_bytes())
         derived = derive_entitlements(data, have) if source.endswith(".entitlements") else derive_info(data, have)
@@ -257,6 +292,12 @@ def check(target: Path) -> int:
     have = carried(setting)
     absent = [name for name in MODULES if name not in have]
     problems: list[str] = []
+    if info.get("BananaReleaseChannel") == "appstore":
+        refused = refused_for_app_store(have)
+        if refused:
+            print(f"Not for distribution: {app.name} is an App Store build that carries {', '.join(refused)}, "
+                  'which Config/Modules.json "appStore.allowedModules" does not allow')
+            return 1
 
     for key in info:
         if removed("info", key, have):
@@ -271,6 +312,17 @@ def check(target: Path) -> int:
         for scheme in entry.get("CFBundleURLSchemes", []):
             if removed("urlSchemes", scheme, have):
                 problems.append(f"URL scheme {scheme}")
+
+    for service in info.get("NSBonjourServices", []):
+        if removed("bonjourServices", service, have):
+            problems.append(f"Bonjour service {service}")
+    for name in absent:
+        for reword in MODULES[name].get("rewords", []):
+            text = info.get(reword["key"])
+            if isinstance(text, str) and describes(reword, text) and "replace" not in reword and reword["text"] != text:
+                problems.append(f"{reword['key']} still describes {name}: {text[:60]}")
+            elif isinstance(text, str) and "replace" in reword and reword["when"] in text.lower():
+                problems.append(f"{reword['key']} still describes {name}: {text[:60]}")
 
     binary = executable(app, info)
     for key in entitlements(binary):

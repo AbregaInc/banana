@@ -261,9 +261,21 @@ final class BookingTypeStore: ObservableObject, BookingTypeSyncSource {
         coffee.order = 2
         coffee.active = false
         coffee.locations = [BookingPlace(kind: .inPerson, address: "Blue Bottle, 160 Berry St, Brooklyn")]
+        var office = BookingType.standard(zone: zone)
+        office.title = "Office hours"
+        office.slug = "office-hours"
+        office.minutes = 30
+        office.order = 3
+        var kickoff = BookingType.standard(zone: zone)
+        kickoff.title = "Project kickoff"
+        kickoff.slug = "project-kickoff"
+        kickoff.minutes = 60
+        kickoff.order = 4
         entries = [BookingTypeEntry(id: Self.defaultID, type: .standard(zone: zone), editedAt: now()),
                    BookingTypeEntry(id: "intro", type: intro, editedAt: now()),
-                   BookingTypeEntry(id: "coffee", type: coffee, editedAt: now())]
+                   BookingTypeEntry(id: "coffee", type: coffee, editedAt: now()),
+                   BookingTypeEntry(id: "office", type: office, editedAt: now()),
+                   BookingTypeEntry(id: "kickoff", type: kickoff, editedAt: now())]
         report = { _, _ in }
     }
     #endif

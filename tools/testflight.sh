@@ -27,11 +27,18 @@ flavour=${4:-stable}
 [[ "$mode" == prepare || "$mode" == upload || "$mode" == check ]] || { usage >&2; exit 2; }
 [[ "$flavour" == stable || "$flavour" == appstore ]] || { usage >&2; exit 2; }
 [[ $# -le 4 ]] || { usage >&2; exit 2; }
+# Nothing goes to Apple until the owner says so, for this build and this commit (tools/release/approval.py).
+# The first thing an upload does, before it touches the tree, a key or an archive.
+if [[ "$mode" == upload ]]; then
+  python3 "$(dirname "$0")/release/approval.py" require upload "$platform:$build" --bind-revision || exit 3
+fi
 version=${BANANA_TESTFLIGHT_VERSION:-$(sed -n 's/^ *MARKETING_VERSION: *"\([0-9.]*\)".*/\1/p' project.yml | head -1)}
 [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo 'Invalid TestFlight version.' >&2; exit 2; }
 [[ "$mode" == check || -z "$(git status --porcelain --untracked-files=normal)" ]] || {
   echo 'Commit the reviewed source before preparing a traceable build.' >&2; exit 1;
 }
+# The App Store app carries no optional module: nothing it compiles may name a module's type (seconds, not an archive).
+if [[ "$flavour" == appstore ]]; then python3 tools/modules/fences.py || exit 1; fi
 . tools/config.sh require
 : "${ASC_KEY_ID:?Set ASC_KEY_ID}" "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID}"
 key_path="${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8}"
@@ -143,3 +150,5 @@ with open(sys.argv[1], 'w') as output:
                    channel=sys.argv[6], environment='production', action=sys.argv[5]), output, indent=2)
 PY
 printf '%s %s complete: %s\n' "$configuration" "$mode" "$archive"
+# The approval covered this one upload: spent.
+[[ "$mode" != upload ]] || python3 tools/release/approval.py consume upload "$platform:$build"

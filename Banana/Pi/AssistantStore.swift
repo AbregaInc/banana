@@ -38,8 +38,8 @@ struct AssistantAgenda: Decodable, Equatable {
     var zone: TimeZone { TimeZone(identifier: timeZone) ?? .current }
     var zoneLabel: String { zone.localizedName(for: .generic, locale: .current) ?? timeZone }
     var heading: String {
-        let calendar = AssistantNutrition.calendar(zone)
-        guard let day = try? AssistantNutrition.date(date, calendar: calendar) else { return date }
+        let calendar = AssistantLocalDay.calendar(zone)
+        guard let day = try? AssistantLocalDay.date(date, calendar: calendar) else { return date }
         let formatter = DateFormatter(); formatter.timeZone = zone
         formatter.dateStyle = .full; formatter.timeStyle = .none
         return formatter.string(from: day)
@@ -58,12 +58,12 @@ struct AssistantAgenda: Decodable, Equatable {
         let formatter = DateFormatter()
         formatter.locale = locale; formatter.timeZone = zone
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
-        formatter.dateStyle = AssistantNutrition.key(start, calendar: calendar) == date ? .none : .short
+        formatter.dateStyle = AssistantLocalDay.key(start, calendar: calendar) == date ? .none : .short
         formatter.timeStyle = .short
         let first = formatter.string(from: start)
         guard let end = try? Date(item.end, strategy: .iso8601), end > start else { return first }
         let crossesOffset = zone.secondsFromGMT(for: start) != zone.secondsFromGMT(for: end)
-        formatter.dateStyle = AssistantNutrition.key(end, calendar: calendar) == date ? .none : .short
+        formatter.dateStyle = AssistantLocalDay.key(end, calendar: calendar) == date ? .none : .short
         let last = formatter.string(from: end)
         return first + (crossesOffset ? " " + (zone.abbreviation(for: start) ?? "") : "")
             + " – " + last + (crossesOffset ? " " + (zone.abbreviation(for: end) ?? "") : "")
@@ -89,7 +89,9 @@ private struct AssistantSnapshot: Decodable {
     var availability: AssistantAvailability
     var usesPeer: Bool?
     var error: String?
+    #if BANANA_MODULE_FOOD
     var surface: AssistantNutritionSurface?
+    #endif
     var workspace: AssistantWorkspaceState?
 }
 
@@ -128,8 +130,18 @@ final class AssistantStore: ObservableObject {
     @Published private(set) var hasEarlier = false
     @Published private(set) var hasMoreConversations = false
     @Published private(set) var workspace: AssistantWorkspaceState?
+    #if BANANA_MODULE_FOOD
     @Published private(set) var surface: AssistantNutritionSurface?
+    #endif
     @Published private(set) var updatingSurface = false
+    /// A nutrition surface is on screen. Only a build with Food has one.
+    var hasSurface: Bool {
+        #if BANANA_MODULE_FOOD
+        surface != nil
+        #else
+        false
+        #endif
+    }
     @Published var error: String?
     /// Notes Pi saved, by conversation, in order: the conversation shows each as the note it
     /// is (its words, a way to it), not only as a "Saved a note" step.
@@ -200,6 +212,9 @@ final class AssistantStore: ObservableObject {
             UserDefaults.standard.removeObject(forKey: "assistant.test.draft")
             UserDefaults.standard.removeObject(forKey: Self.savedNotesKey(diagnostic: true))
         }
+        #endif
+        #if DEBUG
+        if Self.isStoreCapture { injectStoreCaptureConversation() }
         #endif
         savedNotes = (UserDefaults.standard.dictionary(forKey: savedNotesKey) as? [String: [[String: String]]] ?? [:])
             .mapValues { $0.compactMap { SavedNote($0) } }
@@ -320,6 +335,7 @@ final class AssistantStore: ObservableObject {
                value["name"] as? String == "read_podcasts", let args = value["arguments"] as? [String: Any] {
                 return try await AssistantCapabilities.readPodcasts(args)
             }
+            #if BANANA_MODULE_FOOD
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "read_nutrients", let args = value["arguments"] as? [String: Any] {
                 await WellnessStore.shared.whenLoaded()
@@ -333,6 +349,7 @@ final class AssistantStore: ObservableObject {
                 #endif
                 return try AssistantNutrition.validateRequest(args)
             }
+            #endif
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "app_workspace", let args = value["arguments"] as? [String: Any],
                let operation = value["operationId"] as? String {
@@ -342,14 +359,16 @@ final class AssistantStore: ObservableObject {
                     return String(decoding: try JSONEncoder().encode(action), as: UTF8.self)
                 }
                 #endif
+                #if BANANA_MODULE_FOOD
                 await WellnessStore.shared.whenLoaded()
                 #if DEBUG
                 if AppSupport.isPiUITest && WellnessStore.shared.meals.isEmpty { WellnessStore.shared.injectPreviewData() }
                 #endif
+                #endif
                 let action = try await AssistantWorkspace.prepare(args, operation: operation)
                 return String(decoding: try JSONEncoder().encode(action), as: UTF8.self)
             }
-            #if DEBUG
+            #if DEBUG && BANANA_MODULE_NOTES
             if self.diagnostic {
                 let result = try AssistantFixtureTools.execute(request, directory: self.fixtureDirectory)
                 self.updateFixtureCount()
@@ -473,6 +492,9 @@ final class AssistantStore: ObservableObject {
     func activate() { started = true; setActive(true) }
 
     private func setActive(_ value: Bool) {
+        #if DEBUG
+        if Self.isStoreCapture { return }   // the canned conversation is all there is; no model starts
+        #endif
         let previous = transitions
         transitions = Task { [weak self] in
             await previous?.value
@@ -556,7 +578,10 @@ final class AssistantStore: ObservableObject {
         if let state = try? JSONDecoder().decode(AssistantSnapshot.self, from: data) {
             if !state.busy { AssistantStreamingState.shared.clear() }
             conversations = state.conversations; messages = state.messages; selected = state.selected
-            surface = state.surface; workspace = state.workspace
+            #if BANANA_MODULE_FOOD
+            surface = state.surface
+            #endif
+            workspace = state.workspace
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             selectionUsesPeer = state.usesPeer == true
             #endif
@@ -713,6 +738,7 @@ final class AssistantStore: ObservableObject {
     func loadEarlier() async { await perform("earlier") }
     func loadMoreConversations() async { await perform("moreConversations") }
     func compact() async { await perform("compact") }
+    #if BANANA_MODULE_FOOD
     func updateSurface(_ patch: [String: Any]) async {
         guard active, !updatingSurface else { return }
         updatingSurface = true
@@ -721,6 +747,7 @@ final class AssistantStore: ObservableObject {
         patch["revision"] = surface?.revision ?? 0
         await perform("surface", ["patch": patch, "requestId": UUID().uuidString])
     }
+    #endif
     func dismissWorkspace(actionID: String? = nil) async {
         guard actionID == nil || workspace?.action?.id == actionID else { return }
         await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0], "requestId": UUID().uuidString])
@@ -736,7 +763,10 @@ final class AssistantStore: ObservableObject {
                 self.host = nil
                 if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
                 UserDefaults.standard.removeObject(forKey: self.selectionKey)
-                self.selected = nil; self.messages = []; self.conversations = []; self.surface = nil; self.workspace = nil; self.busy = false
+                self.selected = nil; self.messages = []; self.conversations = []; self.workspace = nil; self.busy = false
+                #if BANANA_MODULE_FOOD
+                self.surface = nil
+                #endif
                 self.host = try self.makeHost(); self.active = true
                 _ = try await self.call("activate")
             } catch { self.error = Self.message(error) }
@@ -774,7 +804,9 @@ final class AssistantStore: ObservableObject {
     }
 
     private func updateFixtureCount() {
+        #if BANANA_MODULE_NOTES
         fixtureNoteCount = ((try? JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: fixtureDirectory.appendingPathComponent("fixture-notes.json")))) ?? []).count
+        #endif
     }
     #endif
 
@@ -796,4 +828,49 @@ final class AssistantStore: ObservableObject {
     #endif
 }
 
+#endif
+
+#if DEBUG
+extension AssistantStore {
+    /// `--store-capture --assistant-canned`: a marketing capture of the Assistant. A simulator cannot
+    /// run a model, so the conversation is written out here, about the day the capture's calendar
+    /// shows (`SmartScheduleStore.injectStoreCaptureAgenda`: design sync 9:30, dentist 1:00, board
+    /// prep 3:30 tomorrow). Nothing is sent anywhere and no model is started.
+    static var isStoreCapture: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--store-capture") && arguments.contains("--assistant-canned")
+    }
+
+    func injectStoreCaptureConversation() {
+        let calendar = Calendar.current
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+        func at(_ hour: Int, _ minute: Int) -> String {
+            let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: tomorrow) ?? tomorrow
+            return date.formatted(.iso8601)
+        }
+        func item(_ title: String, _ start: (Int, Int), _ end: (Int, Int)) -> AssistantAgenda.Item {
+            .init(title: title, start: at(start.0, start.1), end: at(end.0, end.1), kind: "event", hasScheduledTime: true)
+        }
+        let agenda = AssistantAgenda(
+            date: AssistantLocalDay.key(tomorrow, calendar: AssistantLocalDay.calendar(.current)),
+            timeZone: TimeZone.current.identifier,
+            items: [item("Design sync", (9, 30), (10, 15)), item("Dentist", (13, 0), (14, 0)), item("Board prep", (15, 30), (16, 30))],
+            hasMore: false, sampleData: nil)
+        conversations = [AssistantConversation(id: "store-capture", title: "Tomorrow")]
+        selected = "store-capture"
+        messages = [
+            AssistantMessage(id: "q1", role: "user", text: "What's on tomorrow?"),
+            AssistantMessage(id: "a1", role: "assistant", text: "Three things tomorrow, and a long gap in the morning.", agenda: agenda),
+            AssistantMessage(id: "q2", role: "user", text: "When am I free?"),
+            AssistantMessage(id: "a2", role: "assistant",
+                            text: "Tomorrow you're free from 10:15 AM to 1:00 PM and from 2:00 to 3:30 PM. After 4:30 PM nothing else is planned."),
+        ]
+        available = true
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        // An iPhone or iPad linked to a Mac runs the Assistant on the Mac's model; the capture says so.
+        selectionUsesPeer = true
+        #endif
+        availabilityReason = modelLocation
+    }
+}
 #endif

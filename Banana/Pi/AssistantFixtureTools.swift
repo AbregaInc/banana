@@ -1,5 +1,5 @@
 #if BANANA_AI
-#if DEBUG
+#if DEBUG && BANANA_MODULE_NOTES
 import Foundation
 
 /// Isolated, file-backed tools for deterministic app UI tests; never reaches user stores.

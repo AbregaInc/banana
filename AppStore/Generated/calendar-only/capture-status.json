@@ -1,55 +1,73 @@
 {
   "freshPlatforms": {
     "iphone": {
-      "capturedAtUTC": "2026-11-09T19:12:04.055592+00:00",
-      "binarySHA256": "8832ac6b7d5efcd0eeb23a34ed319c0e0a674230fae7fdf7002f565f05708abd",
+      "capturedAtUTC": "2026-11-30T14:30:04.901214+00:00",
+      "binarySHA256": "e94cccaf1f411f82e9746d7e64cab56a86cc91bb3f26ef2eb75b554ae3a09cb9",
       "sourceNote": "Actual product hash. A provided product need not match the current checkout.",
       "rawSHA256": {
-        "01-plan.png": "0b803a9b3bc75e2b8ba4c40ff89ef5ccbebd74995637f8c9ab29c77864f1814b",
-        "02-week.png": "b9d1f0f0fb0e9e4d37bc1f17ef83e3ea86e3b01f8ca53bd11c5441199b1dfb5c",
-        "03-new-event.png": "aee252fd28c129c916cec45d2cff845dc9eb7b5929973f66885705c61c6d335c",
-        "04-routines.png": "51078a0c92943aacc6246535cda12fc34c0a724939faafd863f32236c266a2a4",
-        "05-weather.png": "b2a97f1b4fc067678f91310c54f7e85441814133bc325e47897c3b13c1beb262",
-        "06-booking.png": "c1c5a20ba5154fc20dc1fefdb5d0df5274225568cd57d34b7c38d217b077de30"
+        "01-plan.png": "1c514fb6d354f3252b89ad282b85d48f34ae96cff01932abdfa53ab80aee16f1",
+        "02-busy.png": "a458b305cae3e8a236976ff0a607149396b7680805078cfe0ff23a0d95bb0f18",
+        "03-new-event.png": "c7f32b2fb30b16970a70e6118b425733b4b147e3a0387b5e325a86d94293ad51",
+        "04-assistant.png": "5f121bc293e169c3bff1ce0b6fc2e9e0cb158b4225c0c4655186e838880f1c6c",
+        "05-search.png": "1c89c530ba54304d1520cd4e76979b4411e91fd2e009b8367b9deea12617cd9a",
+        "06-week.png": "245b95ee7c0c5a8fd3f427d774fbb322d840f63684a9ab7be3ab522c54f2ce1d",
+        "07-routines.png": "fb6f99bd009c6a6c6ee271a555d32b13bff2de9894b214a0b5df1a928c6c20b3",
+        "08-desktop-link.png": "9a45b30785d70d79d419081109aa0f4e40157dd725c88e49d1fb114669d61401",
+        "09-weather.png": "1b9c128abd60e35f5ad3d6adcdde8af081cb787f564edd6770994b794c3915e3",
+        "10-booking.png": "e30822ba7f575886b3c31a677bd05cb928daaedfc9a088670ddb2b4880c72c6b"
       }
     },
     "ipad": {
-      "capturedAtUTC": "2026-11-09T19:16:52.627925+00:00",
-      "binarySHA256": "eecab206f216fdbcbb039a948e98f5d2d8ba629b322c3fac48c18b934a2dbd54",
+      "capturedAtUTC": "2026-11-30T14:32:53.877490+00:00",
+      "binarySHA256": "e94cccaf1f411f82e9746d7e64cab56a86cc91bb3f26ef2eb75b554ae3a09cb9",
       "sourceNote": "Actual product hash. A provided product need not match the current checkout.",
       "rawSHA256": {
-        "01-plan.png": "3470b60acd07398e681eff5156f16c87a64f87cbea826a043e9638dde8d1eddb",
-        "02-event.png": "a85b90e627d281a911bad2046ff46615f7419b6a9307e571e221de78d7e7a6aa",
-        "03-new-event.png": "0e42f3c237ecd653b6da740f6692246039aeedddd680c3e76526aefbfcbb439c",
-        "04-routines.png": "1cdf790f45bde309e1b47e14c7ae246e30cef91ae5c3c478c283a31684e96212",
-        "05-weather.png": "de2aeb9beb13e2eda9249aea01382a952bf29a0d1119638a13685f2ebb1f9eea"
+        "01-plan.png": "d064567907c7c02248c9bf32cbdadf45ccb8318a1a91e5afbe54c2f9a872f291",
+        "02-busy.png": "6942595d97c21610f4c33b4f8ed786e2d604da18783de7e3ec26a1975f9f172f",
+        "03-new-event.png": "8cdf1fcfb66e95a13ea4c60334814897f25dbdfe7110d65673795dd9ddfc60d6",
+        "04-assistant.png": "d41e1ece4406eab3cdf1f3b2fb61e95bcb42d809e4ebf65a9ec5b8b37b22523b",
+        "05-search.png": "38c018f44ac4b03294d1909c883b1e1a1d2e45ba3695356dec898f093f863ebf",
+        "06-event.png": "67a18fd13217edbded218d47b3329784b4081d12fd2be5e087be2860ce0a78f8",
+        "07-routines.png": "e3fa3544a2a390b31784b1c7b54f7375dee80af924e13f9fa863994c93e9d3d4",
+        "08-weather.png": "3c3aa20529afeaf233f5a2f3eabb417076abe5b8703f299f2a6ce275bb9b9134"
       }
     },
     "mac": {
-      "capturedAtUTC": "2026-11-09T19:43:09.957301+00:00",
-      "binarySHA256": "65d4c20f9b902b6d2c8eaa9f42a7aba9e3cf3814745bbd3376786c195be35986",
+      "capturedAtUTC": "2026-11-30T14:34:08.624878+00:00",
+      "binarySHA256": "9a46d03238500e0030647ef773a9efeae115a8b1788bd56d3079c6690eec923f",
       "sourceNote": "Actual product hash. A provided product need not match the current checkout.",
       "rawSHA256": {
-        "01-plan.png": "0c90c8da49e3c01583fac7ede89c0cf54632db3e7d957fca3a9704991bd0b471",
-        "02-routines.png": "03b2fcd989c010610224fc01b4ff7e56c3fffe5cfd1d4cb45a2e1edfc59207a9"
+        "01-plan.png": "5907aaf826d21607fc451306626db169922b14295a7dcbae4356a5382105548d",
+        "02-assistant.png": "c81cb792fe55ebe190b690049c08f0528ee810e675ffe4f665c961bd55450753",
+        "03-search.png": "a5167c162d29875670aad9e89f5a2b18e56eb4f05e69bae130bb65d1c6fa1121",
+        "04-routines.png": "ffa6429f62351901f65f1690351175e5639cc4de6c155c51eacb0d3d1a10dd16"
       }
     }
   },
   "submissionReady": false,
   "rawCaptureStatus": "Fresh captures recorded for: ipad, iphone, mac",
   "rawSHA256": {
-    "raw/ipad/01-plan.png": "3470b60acd07398e681eff5156f16c87a64f87cbea826a043e9638dde8d1eddb",
-    "raw/ipad/02-event.png": "a85b90e627d281a911bad2046ff46615f7419b6a9307e571e221de78d7e7a6aa",
-    "raw/ipad/03-new-event.png": "0e42f3c237ecd653b6da740f6692246039aeedddd680c3e76526aefbfcbb439c",
-    "raw/ipad/04-routines.png": "1cdf790f45bde309e1b47e14c7ae246e30cef91ae5c3c478c283a31684e96212",
-    "raw/ipad/05-weather.png": "de2aeb9beb13e2eda9249aea01382a952bf29a0d1119638a13685f2ebb1f9eea",
-    "raw/iphone/01-plan.png": "0b803a9b3bc75e2b8ba4c40ff89ef5ccbebd74995637f8c9ab29c77864f1814b",
-    "raw/iphone/02-week.png": "b9d1f0f0fb0e9e4d37bc1f17ef83e3ea86e3b01f8ca53bd11c5441199b1dfb5c",
-    "raw/iphone/03-new-event.png": "aee252fd28c129c916cec45d2cff845dc9eb7b5929973f66885705c61c6d335c",
-    "raw/iphone/04-routines.png": "51078a0c92943aacc6246535cda12fc34c0a724939faafd863f32236c266a2a4",
-    "raw/iphone/05-weather.png": "b2a97f1b4fc067678f91310c54f7e85441814133bc325e47897c3b13c1beb262",
-    "raw/iphone/06-booking.png": "c1c5a20ba5154fc20dc1fefdb5d0df5274225568cd57d34b7c38d217b077de30",
-    "raw/mac/01-plan.png": "0c90c8da49e3c01583fac7ede89c0cf54632db3e7d957fca3a9704991bd0b471",
-    "raw/mac/02-routines.png": "03b2fcd989c010610224fc01b4ff7e56c3fffe5cfd1d4cb45a2e1edfc59207a9"
+    "raw/ipad/01-plan.png": "d064567907c7c02248c9bf32cbdadf45ccb8318a1a91e5afbe54c2f9a872f291",
+    "raw/ipad/02-busy.png": "6942595d97c21610f4c33b4f8ed786e2d604da18783de7e3ec26a1975f9f172f",
+    "raw/ipad/03-new-event.png": "8cdf1fcfb66e95a13ea4c60334814897f25dbdfe7110d65673795dd9ddfc60d6",
+    "raw/ipad/04-assistant.png": "d41e1ece4406eab3cdf1f3b2fb61e95bcb42d809e4ebf65a9ec5b8b37b22523b",
+    "raw/ipad/05-search.png": "38c018f44ac4b03294d1909c883b1e1a1d2e45ba3695356dec898f093f863ebf",
+    "raw/ipad/06-event.png": "67a18fd13217edbded218d47b3329784b4081d12fd2be5e087be2860ce0a78f8",
+    "raw/ipad/07-routines.png": "e3fa3544a2a390b31784b1c7b54f7375dee80af924e13f9fa863994c93e9d3d4",
+    "raw/ipad/08-weather.png": "3c3aa20529afeaf233f5a2f3eabb417076abe5b8703f299f2a6ce275bb9b9134",
+    "raw/iphone/01-plan.png": "1c514fb6d354f3252b89ad282b85d48f34ae96cff01932abdfa53ab80aee16f1",
+    "raw/iphone/02-busy.png": "a458b305cae3e8a236976ff0a607149396b7680805078cfe0ff23a0d95bb0f18",
+    "raw/iphone/03-new-event.png": "c7f32b2fb30b16970a70e6118b425733b4b147e3a0387b5e325a86d94293ad51",
+    "raw/iphone/04-assistant.png": "5f121bc293e169c3bff1ce0b6fc2e9e0cb158b4225c0c4655186e838880f1c6c",
+    "raw/iphone/05-search.png": "1c89c530ba54304d1520cd4e76979b4411e91fd2e009b8367b9deea12617cd9a",
+    "raw/iphone/06-week.png": "245b95ee7c0c5a8fd3f427d774fbb322d840f63684a9ab7be3ab522c54f2ce1d",
+    "raw/iphone/07-routines.png": "fb6f99bd009c6a6c6ee271a555d32b13bff2de9894b214a0b5df1a928c6c20b3",
+    "raw/iphone/08-desktop-link.png": "9a45b30785d70d79d419081109aa0f4e40157dd725c88e49d1fb114669d61401",
+    "raw/iphone/09-weather.png": "1b9c128abd60e35f5ad3d6adcdde8af081cb787f564edd6770994b794c3915e3",
+    "raw/iphone/10-booking.png": "e30822ba7f575886b3c31a677bd05cb928daaedfc9a088670ddb2b4880c72c6b",
+    "raw/mac/01-plan.png": "5907aaf826d21607fc451306626db169922b14295a7dcbae4356a5382105548d",
+    "raw/mac/02-assistant.png": "c81cb792fe55ebe190b690049c08f0528ee810e675ffe4f665c961bd55450753",
+    "raw/mac/03-search.png": "a5167c162d29875670aad9e89f5a2b18e56eb4f05e69bae130bb65d1c6fa1121",
+    "raw/mac/04-routines.png": "ffa6429f62351901f65f1690351175e5639cc4de6c155c51eacb0d3d1a10dd16"
   }
 }

@@ -1,24 +1,32 @@
-Banana puts your Google calendars, Apple Reminders and routines on one timeline, with weather and travel time beside them.
+Banana puts every Google calendar on one timeline, helps keep you from being booked twice, and lets you ask your calendar questions with private AI.
 
-PLAN THE DAY
+SEE EVERY CALENDAR IN ONE PLACE
 • Every Google account on one timeline, by day or by week
-• Add an event the way you'd say it: "Lunch with Sam Friday at 1"
-• Move, repeat and edit events; add or remove guests
-• Reminders beside your meetings, overdue ones at the top of today
-• Weather for where you'll be, travel time and when to leave
-• On a trip, the hours where you're going beside your own
+• Reminders and routines beside your meetings, with weather and travel time
+• Search every calendar from one field
 
-SHARE YOUR TIME
+NO MORE DOUBLE BOOKINGS
+• Copy busy time to your other calendars, so a time taken on one shows as busy on all of them
 • A booking link: people pick a time you're free
 • Send the times you're free as a message
+
+ADD EVENTS IN PLAIN WORDS
+• Type "Lunch with Sam Friday at 1" and Banana fills in the day, the time and the guests
+• Move, repeat and edit events; add or remove guests
+
+PRIVATE AI FOR YOUR CALENDAR
+• Ask what's on tomorrow or when you're free; answers come from your own schedule
+• The model runs on your Mac. Your iPhone and iPad connect to it with Desktop Link: scan a code on your Mac once, then ask from your home network, over Tailscale, or through Banana's encrypted relay
+• The first time, the Mac downloads its model (a few gigabytes or more) when you choose to
 
 ROUTINES AND ALARMS
 • Wake and wind-down routines that follow your calendar
 • Reminders due after a moment, such as waking or a meeting
 • Alarms that ring through silent mode and Focus
 • Alerts before each event
+• On a trip, the hours where you're going beside your own
 
 ON EVERY DEVICE
-iPhone, iPad and Mac, kept in step through your Banana account. Widgets show what's next.
+iPhone, iPad and Mac, kept in step through your Google sign-in. Widgets show what's next.
 
-Calendar features need a Google account. The Mac app requires Apple silicon and macOS 26 or later.
+Calendar features need a Google account. The Assistant needs a Mac with Apple silicon to run its model. The Mac app requires macOS 26 or later.

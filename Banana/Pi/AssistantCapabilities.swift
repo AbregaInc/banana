@@ -12,7 +12,7 @@ enum AssistantCapabilities {
         }
         let date = try (args["date"] as? String).map { requested in
             try AssistantFreeTime.weekday(requested, after: now, calendar: calendar)
-                ?? AssistantNutrition.date(AssistantLocalDay.key(requested, now: now, calendar: calendar), calendar: calendar)
+                ?? AssistantLocalDay.date(AssistantLocalDay.key(requested, now: now, calendar: calendar), calendar: calendar)
         }
         let days = try AssistantFreeTime.days(date: date, period: args["period"] as? String,
                                               now: now, horizon: horizon, calendar: calendar)
@@ -40,7 +40,7 @@ enum AssistantCapabilities {
         format.locale = Locale(identifier: "en_US_POSIX")
         format.timeZone = calendar.timeZone
         format.dateFormat = "HH:mm"
-        let key = { AssistantNutrition.key($0, calendar: calendar) }
+        let key = { AssistantLocalDay.key($0, calendar: calendar) }
         let result: [String: Any] = [
             "date": key(first.start), "through": key(last.end), "timeZone": calendar.timeZone.identifier,
             "minimumMinutes": duration, "coverage": "Included Google calendars, busy events only",
@@ -73,7 +73,7 @@ enum AssistantCapabilities {
             throw AssistantFailure(message: "Give the day and the 24-hour start time to check.")
         }
         let key = AssistantLocalDay.key(requested, now: now, calendar: calendar)
-        let day = try AssistantNutrition.date(key, calendar: calendar)
+        let day = try AssistantLocalDay.date(key, calendar: calendar)
         let start = try AssistantFreeTime.time(startText, day: day, calendar: calendar)
         let end: Date
         if let endText = args["end"] as? String {
@@ -175,6 +175,7 @@ enum AssistantCapabilities {
         }
         let result: Any
         switch name {
+        #if BANANA_MODULE_NOTES
         case "list_notes":
             let limit = arguments["limit"] as? Int ?? 5
             guard (1...10).contains(limit) else { throw AssistantFailure(message: "Request between one and ten notes.") }
@@ -224,6 +225,7 @@ enum AssistantCapabilities {
                   let id = UUID(uuidString: operation) else { throw AssistantFailure(message: "The note action is invalid.") }
             try VoiceNoteStore.shared.addAssistantNote(id: id, text: text)
             result = ["id": id.uuidString, "saved": true] as [String: Any]
+        #endif
         case "day_plan":
             let calendar = Calendar.app
             let formatter = DateFormatter()

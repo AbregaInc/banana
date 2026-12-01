@@ -16,6 +16,11 @@
       "resources": ["Foods.sqlite", "BarcodeProducts.sqlite", "GenericFoods.json", "TakenVocabulary.json"],
       "entitlements": ["com.apple.security.personal-information.photos-library"],
       "info": ["NSPhotoLibraryUsageDescription"],
+      "rewords": [
+        {"key": "NSCameraUsageDescription", "when": "meal", "and": "pair with your mac",
+         "text": "Banana uses the camera to scan a Desktop Link code and pair with your Mac."},
+        {"key": "NSCameraUsageDescription", "when": "meal", "text": null}
+      ],
       "backgroundModes": ["processing"],
       "taskIdentifiers": ["com.boris.banana.meals.scan", "com.boris.banana.meals.estimate.*", "com.boris.banana.meals.catchup"],
       "markers": ["WellnessStore", "MealInboxStore", "MealBacklogProcessor"]
@@ -38,9 +43,12 @@
       "info": ["NSAppleMusicUsageDescription", "NSSpeechRecognitionUsageDescription", "NSAppTransportSecurity"],
       "backgroundModes": ["audio", "processing", "location"],
       "taskIdentifiers": ["com.boris.banana.transcribe.overnight", "com.boris.banana.feeds.overnight", "com.boris.banana.transcribe.*"],
+      "bonjourServices": ["_banana-audio._tcp"],
       "rewords": [
         {"key": "NSLocationWhenInUseUsageDescription", "when": "podcast",
-         "text": "Banana uses your location for forecasts and travel estimates."}
+         "text": "Banana uses your location for forecasts and travel estimates."},
+        {"key": "NSLocalNetworkUsageDescription", "when": "podcast",
+         "replace": [[" and share downloaded podcasts with your devices", ""], [" and downloaded podcasts", ""]]}
       ],
       "markers": ["PodcastLibrary", "PlayerController", "TranscriptCoordinator"]
     },
@@ -49,6 +57,10 @@
       "markers": ["banana-unreleased-modules-built-in", "gmail.googleapis.com",
                   "https://www.googleapis.com/auth/gmail", "https://mail.google.com/"]
     }
+  },
+  "appStore": {
+    "about": "The optional modules the App Store app may carry. Empty: the App Store app is Plan, the calendar and the Assistant. A module named in BANANA_APP_STORE_MODULES (Config/Base.xcconfig) that is not listed here stops the project from generating, and tools/check-release.sh refuses an App Store archive that carries one. Turning one on is two deliberate edits, this list and that one.",
+    "allowedModules": []
   },
   "features": {
     "about": "Parts of Plan a build carries or leaves out exactly as it does a module, named in BANANA_MODULES by their condition, but nobody switches them on or off: there is no AppModule for them.",
