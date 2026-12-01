@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (205)</title>
-      <description>Upgraded Pi Assistant and Mail Composer, improved Mail/sign-in reliability, and fixed the Mac Report a Problem sheet.</description>
+      <title>Banana Beta 1.0.8 (206)</title>
+      <description>Calendar &amp; Email actions in Pi Assistant, Mail reader links and selectable text, incoming mail alert pushes, and rich Calendar HTML notes.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-205/Banana.dmg" length="387395647" type="application/octet-stream" sparkle:version="205" sparkle:shortVersionString="1.0.8" sparkle:edSignature="hgJ2LSvnyRyc1fHtjfmeNISqYOT1LvhSu17C6613OR1PhJWlt8CroBT6ZQPMm8IE4nof3oeIp0DkHV6B3ipvDw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-206/Banana.dmg" length="387775275" type="application/octet-stream" sparkle:version="206" sparkle:shortVersionString="1.0.8" sparkle:edSignature="EIj2cgDuAet3G44aCHqQLBBdpxvvDsA9TeZEnZcRXdU2fqkn+9LAmL5wosq4LJqe9NQO2B6iSqUg2xvazpjhAg==" />
     </item>
   </channel>
 </rss>
