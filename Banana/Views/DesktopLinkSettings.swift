@@ -13,7 +13,13 @@ struct DesktopLinkSettings: View {
     @State private var code = ""
     @State private var address = ""
     @State private var waiting = false
+    #if DEBUG
+    // `--settings-desktop-link` (a marketing capture): the page as it reads with a Mac linked.
+    @State private var checkedRoute: DesktopPeerLink.Route? =
+        ProcessInfo.processInfo.arguments.contains("--settings-desktop-link") ? .local : nil
+    #else
     @State private var checkedRoute: DesktopPeerLink.Route?
+    #endif
     @State private var showingScanner = false
     @State private var requestingCamera = false
     #else

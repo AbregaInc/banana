@@ -109,9 +109,13 @@ struct AssistantWorkspaceView: View {
     let action: AssistantAction
     var request: String? = nil
     @ObservedObject private var assistant = AssistantStore.shared
+    #if BANANA_MODULE_FOOD
     @ObservedObject private var wellness = WellnessStore.shared
+    #endif
     @ObservedObject private var calendarWrites = OccurrenceStore.shared.pendingWrites
+    #if BANANA_MODULE_NOTES
     @ObservedObject private var noteStore = VoiceNoteStore.shared
+    #endif
     #if !BANANA_PUBLIC
     @ObservedObject private var mailAccess = FeatureAccessStore.shared
     #endif
@@ -119,7 +123,9 @@ struct AssistantWorkspaceView: View {
     @State private var eventSubmitted = false
     @State private var taskSaved = false
     @State private var expandedResult: String?
+    #if BANANA_MODULE_FOOD
     @State private var editingSaved: MealEntry?
+    #endif
     @State private var actionPhase: ActionPhase = .draft
     @State private var actionError: String?
     @State private var scopeChoice = "occurrence"
@@ -138,8 +144,12 @@ struct AssistantWorkspaceView: View {
     }
 
 
+    #if BANANA_MODULE_FOOD
     private var savedMeal: MealEntry? { wellness.meals.first { $0.id == UUID(uuidString: action.id) } }
+    #endif
+    #if BANANA_MODULE_NOTES
     private var savedNote: VoiceNote? { noteStore.notes.first { $0.id == UUID(uuidString: action.id) } }
+    #endif
     private var eventWrite: PendingCalendarWrite? {
         guard let id = UUID(uuidString: action.id) else { return nil }
         return calendarWrites.pending.first { $0.input.assistantOperationID == id }
@@ -162,15 +172,23 @@ struct AssistantWorkspaceView: View {
                 Task { await assistant.dismissWorkspace(actionID: action.id) }
             }
             switch action.kind {
+            #if !BANANA_MODULE_FOOD
+            case .meal: EmptyView()
+            #endif
+            #if !BANANA_MODULE_NOTES
+            case .note: EmptyView()
+            #endif
+            #if BANANA_MODULE_FOOD
             case .meal:
                 if let savedMeal {
                     SavedMealSummary(meal: savedMeal) { open("nutrition", itemID: "meal:\(savedMeal.id)") }
                         edit: { editingSaved = savedMeal }
-                } else if let day = action.day.flatMap({ try? AssistantNutrition.date($0) }), let id = UUID(uuidString: action.id) {
+                } else if let day = action.day.flatMap({ try? AssistantLocalDay.date($0) }), let id = UUID(uuidString: action.id) {
                     FoodTextCaptureView(assistantItems: AssistantWorkspace.mealItems(action), name: action.title, day: day, operationID: id, embedded: true)
                         .environmentObject(wellness)
                         .disabled(assistant.busy)
                 }
+            #endif
             case .event:
                 if !eventStatus.isDraft {
                     if let write = eventWrite, write.isFailed {
@@ -196,6 +214,7 @@ struct AssistantWorkspaceView: View {
                 mailDraftContent
             case .mailTriage:
                 mailTriageContent
+            #if BANANA_MODULE_NOTES
             case .note:
                 if let savedNote {
                     Text(savedNote.transcript ?? "").textSelection(.enabled)
@@ -214,6 +233,7 @@ struct AssistantWorkspaceView: View {
                     .disabled(assistant.busy || noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("assistant.note.save")
                 }
+            #endif
             case .task:
                 if taskSaved {
                     Button("Show in Plan") { open("plan") }
@@ -240,10 +260,12 @@ struct AssistantWorkspaceView: View {
                 }
             }
         }
+        #if BANANA_MODULE_FOOD
         // The app's own meal editor, as Nutrition opens it: a correction is one tap from the result.
         .sheet(item: $editingSaved) { meal in
             FoodTextCaptureView(editing: meal).environmentObject(wellness)
         }
+        #endif
     }
 
     private var canAccessMailDraft: Bool {
@@ -268,7 +290,11 @@ struct AssistantWorkspaceView: View {
 
     private var title: String {
         switch action.kind {
+        #if BANANA_MODULE_FOOD
         case .meal: savedMeal.map { $0.name.isEmpty ? "Meal" : $0.name } ?? (action.title.isEmpty ? "Meal" : action.title)
+        #else
+        case .meal: action.title.isEmpty ? "Meal" : action.title
+        #endif
         case .event: action.title
         case .eventUpdate: action.title.isEmpty ? "Update event" : action.title
         case .eventCancel: action.title.isEmpty ? "Cancel event" : "Cancel “\(action.title)”"
@@ -281,7 +307,11 @@ struct AssistantWorkspaceView: View {
             }
         case .mailTriage: action.title
         case .task: action.title
+        #if BANANA_MODULE_NOTES
         case .note: savedNote == nil ? "New note" : "Note saved"
+        #else
+        case .note: "New note"
+        #endif
         case .search: action.title
         case .navigation: action.title
         }
@@ -289,8 +319,16 @@ struct AssistantWorkspaceView: View {
 
     private var status: WorkspaceObjectHeader.Status {
         switch action.kind {
+        #if BANANA_MODULE_FOOD
         case .meal: return savedMeal == nil ? .draft : .saved
+        #else
+        case .meal: return .draft
+        #endif
+        #if BANANA_MODULE_NOTES
         case .note: return savedNote == nil ? .draft : .saved
+        #else
+        case .note: return .draft
+        #endif
         case .task: return taskSaved ? .saved : .draft
         case .event: return eventStatus
         case .eventUpdate, .eventCancel, .eventRsvp:
@@ -784,6 +822,7 @@ struct AssistantWorkspaceView: View {
     }
 }
 
+#if BANANA_MODULE_FOOD
 /// What a saved meal is, at a glance, after Pi's draft became a real entry. Undo stays in the
 /// toast above the input; this is the record you can check and open.
 struct SavedMealSummary: View {
@@ -822,33 +861,66 @@ enum MealTotalsLine {
             + "\(Int(t.carbohydrateGrams.rounded())) g carbs · \(Int(t.fatGrams.rounded())) g fat"
     }
 }
+#endif
 
 /// Read saved records directly; expanding a result never starts inference or changes stores.
 private struct AssistantSearchDetail: View {
     let result: AssistantAction.Result
+    #if BANANA_MODULE_FOOD
     @ObservedObject private var wellness = WellnessStore.shared
+    #endif
+    #if BANANA_MODULE_NOTES
     @ObservedObject private var notes = VoiceNoteStore.shared
+    #endif
     private var recordID: UUID? { result.id.split(separator: ":", maxSplits: 1).last.flatMap { UUID(uuidString: String($0)) } }
+
+    /// A meal or a note result is read from its store; a build without that module has no such result.
+    private var isMeal: Bool {
+        #if BANANA_MODULE_FOOD
+        result.id.hasPrefix("meal:")
+        #else
+        false
+        #endif
+    }
+    private var isNote: Bool {
+        #if BANANA_MODULE_NOTES
+        result.id.hasPrefix("note:")
+        #else
+        false
+        #endif
+    }
+
+    @ViewBuilder private var mealDetail: some View {
+        #if BANANA_MODULE_FOOD
+        if let meal = wellness.meals.first(where: { $0.id == recordID }) {
+            ForEach(meal.items) { item in
+                Text("\(item.name) · \(item.serving)")
+            }
+            Text(MealTotalsLine.text(meal)).font(.callout.weight(.medium))
+        } else {
+            Text("This meal is no longer available.")
+        }
+        #endif
+    }
+
+    @ViewBuilder private var noteDetail: some View {
+        #if BANANA_MODULE_NOTES
+        if let note = notes.notes.first(where: { $0.id == recordID && $0.archivedAt == nil }) {
+            let text = note.transcript ?? ""
+            Text(text.isEmpty ? "No transcript yet." : String(text.prefix(10_000)))
+            if text.count > 10_000 { Text("Open Notes to read the rest.").font(.caption) }
+        } else {
+            Text("This note is no longer available.")
+        }
+        #endif
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if result.id.hasPrefix("meal:") {
-                if let meal = wellness.meals.first(where: { $0.id == recordID }) {
-                    ForEach(meal.items) { item in
-                        Text("\(item.name) · \(item.serving)")
-                    }
-                    Text(MealTotalsLine.text(meal)).font(.callout.weight(.medium))
-                } else {
-                    Text("This meal is no longer available.")
-                }
-            } else if result.id.hasPrefix("note:") {
-                if let note = notes.notes.first(where: { $0.id == recordID && $0.archivedAt == nil }) {
-                    let text = note.transcript ?? ""
-                    Text(text.isEmpty ? "No transcript yet." : String(text.prefix(10_000)))
-                    if text.count > 10_000 { Text("Open Notes to read the rest.").font(.caption) }
-                } else {
-                    Text("This note is no longer available.")
-                }
+            if isMeal {
+                mealDetail
+            } else if isNote {
+                noteDetail
             } else {
                 Text(result.detail)
             }

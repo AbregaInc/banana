@@ -142,18 +142,18 @@ enum AssistantWorkspace {
                       (action.notes?.count ?? 0) <= 2000 else {
                     throw AssistantFailure(message: "The email needs a valid future event range between 15 minutes and one day.")
                 }
-                action.day = AssistantNutrition.key(start)
+                action.day = AssistantLocalDay.key(start)
                 action.start = start.ISO8601Format()
                 action.end = end.ISO8601Format()
                 action.isAllDay = false
-                if let spec = try AssistantCalendarRecurrence.parse(fields, start: start, isAllDay: false, now: now, calendar: AssistantNutrition.calendar()) {
+                if let spec = try AssistantCalendarRecurrence.parse(fields, start: start, isAllDay: false, now: now, calendar: AssistantLocalDay.calendar()) {
                     action.recurrenceRule = spec.rrule
                     action.recurrenceSummary = spec.summary
                 }
                 break
             }
             let day = try day(fields, now: now)
-            let base = try AssistantNutrition.date(day)
+            let base = try AssistantLocalDay.date(day)
             let allDay = action.isAllDay ?? false
             let duration = fields["durationMinutes"] as? Int ?? 60
             guard (15...1440).contains(duration), (action.location?.count ?? 0) <= 300, (action.notes?.count ?? 0) <= 2000 else {
@@ -166,7 +166,7 @@ enum AssistantWorkspace {
                 // An omitted day means the next occurrence of this clock time.
                 // Explicit dates (including today) retain the user's choice.
                 if fields["day"] == nil && fields["relativeDay"] == nil && start <= now {
-                    let cal = AssistantNutrition.calendar()
+                    let cal = AssistantLocalDay.calendar()
                     let comps = cal.dateComponents([.hour, .minute], from: start)
                     guard let next = cal.nextDate(after: now,
                         matching: DateComponents(hour: comps.hour, minute: comps.minute, second: 0),
@@ -176,9 +176,9 @@ enum AssistantWorkspace {
                     start = next
                 }
             }
-            let end = allDay ? AssistantNutrition.calendar().date(byAdding: .day, value: 1, to: base)! : start.addingTimeInterval(Double(duration) * 60)
-            action.day = AssistantNutrition.key(start); action.start = start.ISO8601Format(); action.end = end.ISO8601Format(); action.isAllDay = allDay
-            if let spec = try AssistantCalendarRecurrence.parse(fields, start: start, isAllDay: allDay, now: now, calendar: AssistantNutrition.calendar()) {
+            let end = allDay ? AssistantLocalDay.calendar().date(byAdding: .day, value: 1, to: base)! : start.addingTimeInterval(Double(duration) * 60)
+            action.day = AssistantLocalDay.key(start); action.start = start.ISO8601Format(); action.end = end.ISO8601Format(); action.isAllDay = allDay
+            if let spec = try AssistantCalendarRecurrence.parse(fields, start: start, isAllDay: allDay, now: now, calendar: AssistantLocalDay.calendar()) {
                 action.recurrenceRule = spec.rrule
                 action.recurrenceSummary = spec.summary
             }
@@ -196,7 +196,7 @@ enum AssistantWorkspace {
                     throw AssistantFailure(message: "Use an event title between 1 and 200 characters.")
                 }
             }
-            let cal = AssistantNutrition.calendar()
+            let cal = AssistantLocalDay.calendar()
             let newAllDay = (fields["newIsAllDay"] as? Bool) ?? live.isAllDay
             let rawDay = (fields["newDay"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let rawTime = (fields["newTime"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -209,7 +209,7 @@ enum AssistantWorkspace {
             let existingDuration = max(15 * 60, live.end.timeIntervalSince(live.start))
             if let rawDay, !rawDay.isEmpty {
                 let resolvedKey = AssistantLocalDay.key(rawDay, now: now, calendar: cal)
-                let baseDay = try AssistantNutrition.date(resolvedKey, calendar: cal)
+                let baseDay = try AssistantLocalDay.date(resolvedKey, calendar: cal)
                 if newAllDay {
                     updatedStart = baseDay
                 } else if let rawTime, !rawTime.isEmpty {
@@ -305,7 +305,7 @@ enum AssistantWorkspace {
             }
 
             action.title = proposedTitle
-            action.day = AssistantNutrition.key(updatedStart)
+            action.day = AssistantLocalDay.key(updatedStart)
             action.start = updatedStart.ISO8601Format()
             action.end = updatedEnd.ISO8601Format()
             action.isAllDay = newAllDay
@@ -341,7 +341,7 @@ enum AssistantWorkspace {
                 throw AssistantFailure(message: "Choose occurrence, this_and_following, or series.")
             }
             action.title = live.title
-            action.day = AssistantNutrition.key(live.start)
+            action.day = AssistantLocalDay.key(live.start)
             action.start = live.start.ISO8601Format()
             action.end = live.end.ISO8601Format()
             action.isAllDay = live.isAllDay
@@ -363,7 +363,7 @@ enum AssistantWorkspace {
                 throw AssistantFailure(message: "You aren’t listed as a guest on “\(live.title)”, so there is no invitation to reply to.")
             }
             action.title = live.title
-            action.day = AssistantNutrition.key(live.start)
+            action.day = AssistantLocalDay.key(live.start)
             action.start = live.start.ISO8601Format()
             action.end = live.end.ISO8601Format()
             action.isAllDay = live.isAllDay
@@ -424,7 +424,7 @@ enum AssistantWorkspace {
         case .mailTriage:
             #if !BANANA_PUBLIC
             let (source, scope, fingerprint) = try await readyMailSession()
-            let req = try AssistantMailQuery.MailTriageRequest.parse(fields, now: now, calendar: AssistantNutrition.calendar())
+            let req = try AssistantMailQuery.MailTriageRequest.parse(fields, now: now, calendar: AssistantLocalDay.calendar())
             let targets = try await source.assistantResolveTriageTargets(
                 selectionKeys: req.selectionKeys,
                 query: req.query,
@@ -491,12 +491,12 @@ enum AssistantWorkspace {
             let explicitDay = (fields["day"] as? String ?? fields["relativeDay"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let time = fields["time"] as? String {
                 let dayKey = try day(fields, now: now)
-                let base = try AssistantNutrition.date(dayKey)
+                let base = try AssistantLocalDay.date(dayKey)
                 let pieces = time.split(separator: ":", omittingEmptySubsequences: false)
                 guard pieces.count == 2, pieces[0].count == 2, pieces[1].count == 2,
                       let hour = Int(pieces[0]), let minute = Int(pieces[1]),
                       (0...23).contains(hour), (0...59).contains(minute),
-                      let date = AssistantNutrition.calendar().date(bySettingHour: hour, minute: minute, second: 0, of: base) else {
+                      let date = AssistantLocalDay.calendar().date(bySettingHour: hour, minute: minute, second: 0, of: base) else {
                     throw AssistantFailure(message: "Use a valid local time in HH:mm format.")
                 }
                 action.day = dayKey
@@ -504,7 +504,7 @@ enum AssistantWorkspace {
                 action.hasTime = true
             } else if let explicitDay, !explicitDay.isEmpty {
                 let dayKey = try day(fields, now: now)
-                let base = try AssistantNutrition.date(dayKey)
+                let base = try AssistantLocalDay.date(dayKey)
                 action.day = dayKey
                 action.start = base.ISO8601Format()
                 action.hasTime = false
@@ -539,20 +539,20 @@ enum AssistantWorkspace {
     private static func day(_ fields: [String: Any], now: Date) throws -> String {
         let requested = fields["day"] as? String ?? fields["relativeDay"] as? String ?? "today"
         switch requested {
-        case "today": return AssistantNutrition.key(now)
-        case "tomorrow": return AssistantNutrition.key(AssistantNutrition.calendar().date(byAdding: .day, value: 1, to: now)!)
-        case "yesterday": return AssistantNutrition.key(AssistantNutrition.calendar().date(byAdding: .day, value: -1, to: now)!)
+        case "today": return AssistantLocalDay.key(now)
+        case "tomorrow": return AssistantLocalDay.key(AssistantLocalDay.calendar().date(byAdding: .day, value: 1, to: now)!)
+        case "yesterday": return AssistantLocalDay.key(AssistantLocalDay.calendar().date(byAdding: .day, value: -1, to: now)!)
         default:
             // Weekday names and other day words resolve natively; the model never computes a date.
-            let key = AssistantLocalDay.key(requested, now: now, calendar: AssistantNutrition.calendar())
-            _ = try AssistantNutrition.date(key)
+            let key = AssistantLocalDay.key(requested, now: now, calendar: AssistantLocalDay.calendar())
+            _ = try AssistantLocalDay.date(key)
             return key
         }
     }
 
     private static func parseLocalTime(_ time: String, on baseDay: Date) throws -> Date {
         let pieces = time.split(separator: ":", omittingEmptySubsequences: false)
-        let cal = AssistantNutrition.calendar()
+        let cal = AssistantLocalDay.calendar()
         guard pieces.count == 2, pieces[0].count == 2, pieces[1].count == 2,
               let hour = Int(pieces[0]), let minute = Int(pieces[1]), (0...23).contains(hour), (0...59).contains(minute),
               let date = cal.date(bySettingHour: hour, minute: minute, second: 0, of: baseDay),
@@ -754,6 +754,7 @@ enum AssistantWorkspace {
         await OccurrenceStore.shared.recompute(reason: "calendar invite RSVP")
     }
 
+    #if BANANA_MODULE_FOOD
     static func mealItems(_ action: AssistantAction) -> [ResolvedFoodItem] {
         (action.foods ?? []).map { food in
             let input = ExtractedFoodItem(name: food.name, quantityPhrase: food.quantity,
@@ -764,8 +765,16 @@ enum AssistantWorkspace {
             return resolved
         }
     }
+    #endif
 
+    #if BANANA_MODULE_FOOD
     static func routedState(_ section: AppSection, itemID: String?, from state: ShellState, meals: [MealEntry]) -> ShellState {
+        routedState(section, itemID: itemID, from: state, mealDay: { id in meals.first(where: { $0.id == id })?.date })
+    }
+    #endif
+
+    /// Where an item opens. `mealDay` finds the day of a meal (only a build with Food has any).
+    static func routedState(_ section: AppSection, itemID: String?, from state: ShellState, mealDay: (UUID) -> Date?) -> ShellState {
         var result = state
         if let itemID {
             let pieces = itemID.split(separator: ":", maxSplits: 1).map(String.init)
@@ -773,8 +782,8 @@ enum AssistantWorkspace {
                 if section == .notes, pieces[0] == "note" { result.notes = [id] }
                 if section == .library, pieces[0] == "podcast" { result.library = [id] }
                 if section == .workouts, pieces[0] == "workout" { result.workouts = [.workout("s-\(id.uuidString)")] }
-                if section == .nutrition, pieces[0] == "meal", let meal = meals.first(where: { $0.id == id }) {
-                    result.nutritionDay = meal.date
+                if section == .nutrition, pieces[0] == "meal", let day = mealDay(id) {
+                    result.nutritionDay = day
                     result.nutritionSection = "food"
                 }
             }
@@ -1031,7 +1040,11 @@ enum AssistantWorkspace {
     static func open(_ section: AppSection, itemID: String? = nil, mailQuery: String? = nil) {
         guard section != .mail || ModuleStore.shared.includes(.email) else { return }
         let shell = ShellNavigation.shared
+        #if BANANA_MODULE_FOOD
         shell.state = routedState(section, itemID: itemID, from: shell.state, meals: WellnessStore.shared.meals)
+        #else
+        shell.state = routedState(section, itemID: itemID, from: shell.state, mealDay: { _ in nil })
+        #endif
         if section == .plan, let itemID, itemID.hasPrefix("plan:"),
            let occurrence = OccurrenceStore.shared.occurrences.first(where: { $0.id == String(itemID.dropFirst(5)) }) {
             let route = occurrence.meeting?.eventID.flatMap(GoogleCalendarIDs.rawEventRoute(from:))
@@ -1085,11 +1098,14 @@ enum AssistantWorkspace {
             counts[section, default: 0] += 1
             results.append(.init(id: id, title: title, detail: String(detail.prefix(240)), section: section.rawValue))
         }
+        #if BANANA_MODULE_NOTES
         let matchingNotes = await VoiceNoteStore.shared.searchResults(query, limit: 7)
         if matchingNotes.count > 6 { hasMore = true }
         for note in matchingNotes.prefix(6) {
             let text = note.transcript ?? ""; add("note:\(note.id)", note.displayTitle, text, .notes, matched: true)
         }
+        #endif
+        #if BANANA_MODULE_FOOD
         for meal in WellnessStore.shared.meals.sorted(by: { $0.date > $1.date }) {
             // A result is named by what it is ("Chicken grain bowl, Greek yogurt"), not by its kind.
             let foods = meal.items.map(\.name).joined(separator: ", ")
@@ -1097,11 +1113,16 @@ enum AssistantWorkspace {
                 meal.date.formatted(.dateTime.month(.abbreviated).day()) + " · \(Int(meal.totals.calories.rounded())) kcal"
                     + (meal.name.isEmpty ? "" : " · " + foods), .nutrition)
         }
+        #endif
+        #if BANANA_MODULE_WORKOUTS
         for workout in FitnessStore.shared.summaries {
             add("workout:\(workout.id)", workout.activity, workout.start.formatted(), .workouts)
         }
+        #endif
         for routine in RoutineStore.shared.routines { add("routine:\(routine.id)", routine.name, "Routine", .routines) }
+        #if BANANA_MODULE_PODCASTS
         for podcast in WakeCoordinator.shared.library.podcasts { add("podcast:\(podcast.id)", podcast.title, "Podcast", .library) }
+        #endif
         for occurrence in OccurrenceStore.shared.occurrences { add("plan:\(occurrence.id)", occurrence.title, occurrence.start.formatted(), .plan) }
         for section in AppSection.macSidebar { add("page:\(section.id)", section.title, "Banana page", section) }
         return (results, hasMore)

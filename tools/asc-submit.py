@@ -104,6 +104,8 @@ def attach(app, versions, number, platforms, apply):
         r = send("PATCH", f"/v1/appStoreVersions/{drafts[0]['id']}/relationships/build", {"data": {"type": "builds", "id": p[1]}})
         if "error" in r: print(f"{platform}: select build failed: {r}"); failed = True; continue
         print(f"{platform}: build {number} selected")
+    if a.apply and not failed:
+        approval.consume("submit", a.build)
     sys.exit(1 if failed else 0)
 
 
@@ -137,12 +139,22 @@ def verify_mac_launch(number):
     gate.verify(root / ".build/mac-appstore" / f"Banana-{number}.xcarchive", evidence, expected_build=number)
 
 
+def owner_approval():
+    """The owner's word before anything is sent to Apple (tools/release/approval.py)."""
+    spec = importlib.util.spec_from_file_location("approval", Path(__file__).resolve().parent / "release/approval.py")
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("build"); ap.add_argument("--apply", action="store_true")
     ap.add_argument("--platform", choices=PLATFORMS, action="append")
     ap.add_argument("--attach", action="store_true", help="only select the build on the drafts; no submission")
     a = ap.parse_args()
+    approval = owner_approval()
+    if a.apply:
+        approval.require("submit", a.build)   # nothing goes to Apple until the owner says so
     if a.apply and not a.attach and "MAC_OS" in (a.platform or PLATFORMS):
         try:
             verify_mac_launch(a.build)

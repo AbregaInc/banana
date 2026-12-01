@@ -1,22 +1,29 @@
-Build 117 is a new, smaller app: the calendar alone. It has Plan (Google Calendar, Apple Reminders, routines, alarms, event alerts, weather, travel time), Booking and Settings. Workouts, Food, Notes, Podcasts, Email and the Apple Watch app are not in this build. There are no purchases.
+Version 1.0.2 adds one feature to the calendar-only app: the Assistant, a chat that answers questions about the person's calendar ("What's on tomorrow?", "When am I free?") with a language model that runs on the person's own Mac. Workouts, Food, Notes, Podcasts, Email and the Apple Watch app are still not in this build. There are no purchases.
 
-HOW EARLIER ISSUES ARE RESOLVED IN THIS BUILD
-- 2.5.4 audio: no podcast player and no "audio" background mode.
-- 2.5.4 location: no background or Always location, no visit monitoring and no Motion. Location is When In Use only, for the forecast and travel time. Background modes are only remote notifications and background fetch, which refresh the calendar.
-- 2.5.1 HealthKit: no HealthKit entitlement, no Health usage strings and no Health features.
-- 5.2.5 WeatherKit: in Plan, tap the temperature beside the date (Mac: click it in the toolbar). The forecast ends with the Apple Weather mark and the "Other data sources" link to Apple's legal attribution page. Settings > About > Credits also links it.
-- 2.4.5 (Mac): the com.apple.security.network.server entitlement and the Bonjour/local network keys are removed. The Mac app makes outgoing connections only.
+THE ASSISTANT
+- Where the model runs: on the Mac. The Mac app offers a one-time download of open model weights from huggingface.co (Settings > Desktop Link > Local model) and starts it only after the person taps Download. The weights are data. All executable code, including the mlx inference engine and its runtime, is inside the signed app bundle (2.5.2).
+- iPhone and iPad have no model of their own here. They connect to the person's Mac: Settings > Desktop Link > Scan Mac QR code (or enter the code).
+- The camera is used only on that scan screen (NSCameraUsageDescription).
+- Same network: the Mac advertises the Bonjour service _banana-link._tcp (NSBonjourServices, NSLocalNetworkUsageDescription) and listens for the person's paired devices. This is the reason for com.apple.security.network.server on the Mac, the app's only listener. Every message is authenticated and encrypted with a key derived from the pairing secret (ChaChaPoly).
+- Away from home, both optional and off until chosen: the person's own Tailscale address, or the Banana Cloud relay, which sees only routing identifiers and ciphertext.
+- To try it: on the Mac, Settings > Desktop Link > Local model > Download (about 15 GB on a Mac with 32 GB of memory, smaller models on smaller Macs), then Enable desktop link. Open the Assistant from the sparkle button or "Search or ask" and ask "What's on tomorrow?". For iPhone or iPad, scan the Mac's QR code first.
+
+EARLIER ISSUES, STILL RESOLVED
+- 2.5.4: no podcast player or "audio" mode; location is When In Use only (forecast and travel time); background modes are only remote notifications and fetch.
+- 2.5.1: no HealthKit entitlement, usage strings or features.
+- 5.2.5: tap the temperature beside the date in Plan (Mac: the toolbar). The forecast ends with the Apple Weather mark and the "Other data sources" link; Settings > About > Credits also links it.
+- The Podcasts same-network transfer is gone. The Mac's only listener is the Desktop Link above.
 
 QUICK REVIEW, NO SIGN-IN
 1. On the welcome screen choose "Explore an example" (or Settings > About > Try with sample data). A Demo banner marks this fictional, local workspace.
-2. Switch Day and Week, change calendar visibility, create, edit and delete sample events, complete a reminder or routine. The Alex calendar shows availability only and is read-only.
-3. Demo options > Reset sample data restores it. Exit demo returns to your own setup.
+2. Switch Day and Week, change calendar visibility, create, edit and delete sample events, complete a reminder or routine.
+3. Demo options > Reset sample data restores it; Exit demo returns to your own setup.
 
 LIVE GOOGLE CALENDAR
-Exit the demo. Choose "Continue with Google" on the calendar step, or Settings > Accounts & calendars > Connect Google Calendar, and use the Google account in App Review Sign-In Information. This is Google's own sign-in; Banana has no password of its own. Allow Calendar access, then test Day and Week, visibility, and creating, editing and deleting an event. "Not now" on the same step skips Google; routines, alarms and reminders work without it.
+Exit the demo, then choose "Continue with Google" on the calendar step, or Settings > Accounts & calendars > Connect Google Calendar, and use the Google account in App Review Sign-In Information. Test Day and Week, visibility, and creating, editing and deleting an event.
 
 GUIDELINE 4.8
-Banana is a client for Google Calendar: what it shows and edits is the person's own Google Calendar content, read and written through the Google Calendar API under their Google sign-in. We ask that the 4.8 exception for clients of a specific third-party service apply. To be complete: connecting Google also creates a Banana service record keyed to that Google account. It relays Google's calendar change notifications to the person's devices, keeps routines and settings in step between them, and hosts the Booking page (Settings > Booking), whose bookings are written into the person's Google Calendar. It has no profile or password of its own, and it is deleted in Settings > Accounts & calendars > Delete account (confirmed with a fresh Google sign-in).
+Banana is a client for Google Calendar. Its only sign-in is Google's own, every feature that needs it works on the person's own Google Calendar through the Google Calendar API, and it has no account, username or password of its own. We ask that the 4.8 exception for clients of a specific third-party service apply. Booking (Settings > Booking) offers only the times free on the person's Google Calendar and writes each booking into it. Behind that sign-in, Banana's server relays Google's change notifications to the person's devices and keeps routines and settings in step. Settings > Accounts & calendars > Delete account removes it.
 
 PERMISSIONS, ALL OPTIONAL
-Calendar (Google), Reminders, Notifications, Alarms (AlarmKit, for wake alarms), Contacts (picking guests) and Location When In Use. Each can be declined.
+Calendar (Google), Reminders, Notifications, Alarms (AlarmKit), Contacts (picking guests), Location When In Use, Camera (scanning the Desktop Link code on iPhone and iPad) and Local Network (reaching the paired Mac). Each can be declined.

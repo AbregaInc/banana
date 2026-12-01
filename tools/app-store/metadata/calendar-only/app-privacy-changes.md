@@ -1,8 +1,8 @@
 # App Privacy: what changes for the calendar-only App Store app
 
 The calendar-only build carries no modules (`BANANA_APP_STORE_MODULES` is empty): no Workouts and
-sleep, Food, Notes, Podcasts or Email, no Apple Watch app, no HealthKit, camera, microphone,
-photos or speech access, and no trip learning (Always location and Motion). Starting from the published answers in `tools/app-store/app-privacy.md`,
+sleep, Food, Notes, Podcasts or Email, no Apple Watch app, no HealthKit, microphone,
+photos or speech access (the camera is back for one screen, see 1.0.2 below), and no trip learning (Always location and Motion). Starting from the published answers in `tools/app-store/app-privacy.md`,
 these are the changes to make in App Store Connect › App Privacy. Nothing here has been entered.
 
 ## Untick (no longer collected)
@@ -43,3 +43,20 @@ types its modules collect (`Config/Modules.json`, "privacy"): no Health, Fitness
 Videos, Audio Data or Search History, and Product Interaction for Analytics only, the same as the
 labels above. `tools/local-feature-resources.sh` puts it in the AppStore configuration's bundle
 and `tools/check-release.sh` refuses an archive whose manifest declares a left-out module's data.
+
+## 1.0.2: the Assistant and Desktop Link
+
+Nothing here has been entered either. The owner decides each line.
+
+- **Camera** (iPhone and iPad): used only to scan the Desktop Link code. Nothing is captured or stored,
+  so no data type is collected. The usage string is in the Info.plist.
+- **Assistant conversations**: asked on the phone, answered by a model on the person's own Mac. They are
+  not sent to Banana's server. Over the same network they travel directly between the two devices.
+  Away from home they may pass through the optional Banana Cloud relay, which sees routing identifiers
+  and ciphertext only (`DesktopCloudRelay.swift`; ChaChaPoly, key derived from the pairing secret) and
+  stores nothing. Data that is not stored is not collected, so **no new data type** is declared for it
+  (owner's decision, 30 Nov 2026).
+- **Model download** (Mac): open model weights from huggingface.co after an explicit tap. No personal data
+  is sent with the request.
+- **Local network**: the Mac listens for paired devices (`_banana-link._tcp`, `network.server`); the
+  phone reaches it. Both usage strings are in the Info.plists.

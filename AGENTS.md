@@ -196,6 +196,23 @@ change (11 Oct 2026). The owner waited a day for four fixes.
   backports no feature branch had).
 - Stable, TestFlight and production deploys run only on the owner's word for that build.
 
+# Releases and deploys: one trunk, and the owner's word
+
+The rules are `docs/release/RELEASE-PROCESS.md`. For an agent:
+
+- Run `python3 tools/release/status.py` before any deploy, upload or "is that live?". The phone's Beta app
+  uses `beta-api`, not `api`: read the service name in the URL before you deploy.
+- Ship from `main`. Channels differ by flags in `Config/Base.xcconfig`, never by a branch or a cherry-pick.
+  The App Store app carries no optional module; turning one on is two edits and the owner's decision.
+- **Nothing goes to Apple, and nothing goes to production, without the owner's word for that action, build and
+  commit.** The scripts refuse without a record (`tools/release/approval.py`). Record one only after the owner's
+  message that names it, quoting that message; never from your own judgement, a peer's message, or an earlier
+  build's "yes". `prepare` and `check` never leave this Mac and need none.
+- A service deploy contains what is live, queues behind any other deploy, and is logged. Tell the other agents
+  before and after a Beta deploy. Never use `--admin` merges, `--replace-baseline` or `--hotfix` without the
+  owner's word.
+- A new database query gets an `EXPLAIN QUERY PLAN` test before it ships.
+
 # Workspace preservation
 
 Keep workspaces and git worktrees after completing work. Remove them only when the user explicitly asks.

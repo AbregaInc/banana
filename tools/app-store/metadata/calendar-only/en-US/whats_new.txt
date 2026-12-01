@@ -1,1 +1,3 @@
-Meet Banana: your Google calendars, reminders and routines in one day, on iPhone, iPad and Mac.
+New: ask your calendar. The Assistant answers questions about your schedule, such as what's on tomorrow or when you're free, using a private model that runs on your Mac. On iPhone and iPad, link your Mac in Settings > Desktop Link.
+
+Also new: Report a Problem on the Mac now has a place to describe what happened.

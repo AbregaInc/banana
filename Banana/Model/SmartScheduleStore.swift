@@ -458,6 +458,7 @@ final class SmartScheduleStore: ObservableObject {
         let now = Date(), cal = Calendar.current
         let c = Self.storeCalendars
         calendarColorHex = [c.work: "#1A73E8", c.home: "#33B679", c.side: "#8E24AA"]
+        GoogleCalendarService.shared.injectStoreCaptureCalendars()   // several accounts in the left menu
         let review = cal.date(bySettingHour: 11, minute: 0, second: 0, of: now) ?? now
         let walkthrough = cal.date(bySettingHour: 15, minute: 30, second: 0, of: now) ?? now
         todayMeetings = [
@@ -489,8 +490,10 @@ final class SmartScheduleStore: ObservableObject {
         let c = Self.storeCalendars
         let plans: [[(Int, Int, Int, String, String)]] = [
             [(10, 0, 60, "Roadmap review", c.work), (14, 0, 45, "1:1 with Priya", c.work), (18, 0, 60, "Run club", c.side)],
-            [(9, 0, 30, "Team standup", c.work), (11, 30, 60, "Hiring sync", c.work), (16, 0, 30, "School pickup", c.home)],
-            [(9, 0, 30, "Team standup", c.work), (13, 0, 90, "Workshop", c.work), (19, 0, 90, "Dinner with friends", c.home)],
+            [(9, 0, 30, "Team standup", c.work), (11, 30, 60, "Hiring sync", c.work), (14, 0, 45, "Design review", c.work),
+             (16, 0, 30, "School pickup", c.home)],
+            [(9, 0, 30, "Team standup", c.work), (13, 0, 90, "Workshop", c.work), (15, 30, 30, "Weekly review", c.work),
+             (19, 0, 90, "Dinner with friends", c.home)],
         ]
         var meetings: [MeetingInfo] = []
         for offset in [-4, -3, -2, -1, 2, 3, 4] {

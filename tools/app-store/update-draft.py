@@ -44,6 +44,13 @@ def changes(before, patches):
     return out
 
 
+def owner_approval():
+    """The owner's word before anything is sent to Apple (tools/release/approval.py)."""
+    spec = importlib.util.spec_from_file_location("approval", ROOT / "tools/release/approval.py")
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    return module
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
@@ -51,6 +58,8 @@ def main():
     parser.add_argument("--flavour", choices=listing.names(), help="another listing's text, such as calendar-only")
     parser.add_argument("--review-notes", action="store_true", help="also set App Review's Notes from review_notes.txt")
     args = parser.parse_args()
+    if args.apply:
+        owner_approval().require("listing", "text")   # nothing goes to Apple until the owner says so
     if args.out.exists():
         sys.exit("Choose a new evidence directory; existing runs are never overwritten.")
     args.out.mkdir(parents=True)

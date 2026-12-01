@@ -417,7 +417,7 @@ def capture_ios(manifest: dict, output: Path, skip_build: bool, ios_app: Path | 
                 "--ui-audit", "--disable-icloud", STORE_CAPTURE,
                 # The "Finish setup" line above the plan is for someone who has just installed.
                 "-finishSetupDismissed", "YES", "-planNotificationsLater", "YES",
-                "-planRemindersLater", "YES", *scene["route"],
+                "-planRemindersLater", "YES", "-planBusyCalendarsLater", "YES", *scene["route"],
             ]
         )
         # A scene may ask for longer: a map draws its tiles after the screen is up.
@@ -522,6 +522,7 @@ def capture_mac(manifest: dict, output: Path, skip_build: bool, mac_app: Path | 
                     "open", "-n", str(app), "--args", "--ui-audit", "--disable-icloud", STORE_CAPTURE,
                     # Start from the default window, not whatever the last (killed) run left saved.
                     "-ApplePersistenceIgnoreState", "YES",
+                    "-planBusyCalendarsLater", "YES",
                     # Light, as the phone and iPad sets are, whatever the Mac's own appearance.
                     "--appearance", manifest["capture"].get("mac_appearance", "light"),
                     "--mac-section", scene["section"],

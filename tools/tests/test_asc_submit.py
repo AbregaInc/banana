@@ -1,5 +1,7 @@
 """tools/asc-submit.py submits only a manual-release draft that has the named build, once."""
 import importlib.util
+import os
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -61,6 +63,16 @@ class PlanTests(unittest.TestCase):
 
 
 class MacLaunchGateTests(unittest.TestCase):
+    def setUp(self):
+        """These tests are about what happens once the owner has said to submit (tools/release/approval.py)."""
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        environment = patch.dict(os.environ, {"BANANA_APPROVAL_DIR": directory.name}); environment.start(); self.addCleanup(environment.stop)
+        spec = importlib.util.spec_from_file_location("approval", Path(__file__).resolve().parents[1] / "release/approval.py")
+        self.approval = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.approval)
+
+    def owner_approves(self, build="123"):
+        self.approval.approve("submit", build, "yes submit build 123 for review")
+
     def module(self):
         spec = importlib.util.spec_from_file_location("asc_submit", Path(__file__).resolve().parents[1] / "asc-submit.py")
         module = importlib.util.module_from_spec(spec)
@@ -69,6 +81,7 @@ class MacLaunchGateTests(unittest.TestCase):
 
     def test_missing_mac_launch_proof_stops_before_contacting_apple(self):
         module = self.module()
+        self.owner_approves()
         for platforms in ([], ["--platform", "MAC_OS"]):
             with patch("sys.argv", ["asc-submit.py", "123", "--apply", *platforms]), \
                  patch.object(module, "verify_mac_launch", side_effect=ValueError("missing coverage")) as gate, \
@@ -80,6 +93,7 @@ class MacLaunchGateTests(unittest.TestCase):
 
     def test_ios_submission_draft_attachment_and_read_only_planning_do_not_launch_or_gate(self):
         module = self.module()
+        self.owner_approves()
         for flags in (["--apply", "--platform", "IOS"], ["--apply", "--attach"], []):
             with self.subTest(flags=flags), patch("sys.argv", ["asc-submit.py", "123", *flags]), \
                  patch.object(module, "verify_mac_launch") as gate, \
@@ -96,6 +110,7 @@ class MacLaunchGateTests(unittest.TestCase):
                 'relationships': {'appStoreVersion': {'data': {'id': 'v1'}}}}
         for response in ({'data': [item]}, {'error': 500, 'body': 'unavailable'}, {'data': []}):
             with self.subTest(response=response):
+                self.owner_approves()   # a good submission spends it, so each run is approved afresh
                 def get(path, **params):
                     if path == '/v1/apps':
                         return {'data': [{'id': 'app1'}]}

@@ -390,11 +390,13 @@ struct SettingsView: View {
             #if DEBUG
             // `--settings --settings-accounts`: opens on the account page, for screenshots.
             .navigationDestination(isPresented: $previewAccounts) { page(.accounts) }
+            .navigationDestination(isPresented: $previewDesktopLink) { page(.desktopLink) }
             #endif
         }
     }
     #if DEBUG
     @State private var previewAccounts = ProcessInfo.processInfo.arguments.contains("--settings-accounts")
+    @State private var previewDesktopLink = ProcessInfo.processInfo.arguments.contains("--settings-desktop-link")
     #endif
     #endif
 

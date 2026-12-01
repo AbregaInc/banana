@@ -192,7 +192,7 @@ struct AssistantView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .background(DS.Palette.page)
                 .onChange(of: assistant.messages.count) { _, _ in
-                    if assistant.surface == nil && (assistant.workspace?.allActions.isEmpty ?? true) {
+                    if !assistant.hasSurface && (assistant.workspace?.allActions.isEmpty ?? true) {
                         proxy.scrollTo("assistant.bottom", anchor: .bottom)
                     }
                 }
@@ -202,12 +202,14 @@ struct AssistantView: View {
                 .onChange(of: assistant.workspace?.allActions.map(\.id) ?? []) { _, ids in
                     if !ids.isEmpty { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
                 }
+                #if BANANA_MODULE_FOOD
                 .onChange(of: assistant.surface?.draftID) { _, id in
                     if id != nil { proxy.scrollTo("assistant.copy.top", anchor: .top) }
                 }
                 .onChange(of: assistant.surface != nil) { _, visible in
                     if visible { proxy.scrollTo("assistant.surface.top", anchor: .top) }
                 }
+                #endif
             }
             #if os(iOS)
             // Inside the composer's inset, so an Undo toast sits above the input, never on it.
@@ -298,23 +300,30 @@ struct AssistantView: View {
         var sendsImmediately: Bool = false
         var id: String { title }
     }
+    /// Only what this build can do: a build without Food, Notes or Workouts omits those starters.
     private var starters: [Starter] {
         var list = [
             Starter(title: "Plan my day", symbol: "calendar", prefill: "What’s on my schedule and reminders today?", sendsImmediately: true),
             Starter(title: "Find free time", symbol: "clock", prefill: "When am I free "),
-            Starter(title: "Log a meal", symbol: "fork.knife", prefill: "Log "),
-            Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "),
-            Starter(title: "Add a reminder", symbol: "checklist", prefill: "Remind me to "),
         ]
         if ModuleStore.shared.includes(.email) {
             list.insert(Starter(title: "Triage my inbox", symbol: "envelope", prefill: "What emails need my reply or attention today?", sendsImmediately: true), at: 1)
         }
+        #if BANANA_MODULE_FOOD
+        list.append(Starter(title: "Log a meal", symbol: "fork.knife", prefill: "Log "))
+        #endif
+        list.append(Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "))
+        list.append(Starter(title: "Add a reminder", symbol: "checklist", prefill: "Remind me to "))
         #if BANANA_MODULE_WORKOUTS
         list.append(Starter(title: "Workouts & sleep", symbol: "figure.run", prefill: "How were my workouts and sleep this week?", sendsImmediately: true))
-        #else
-        list.append(Starter(title: "Sleep & health", symbol: "bed.double", prefill: "How did I sleep this week?", sendsImmediately: true))
         #endif
+        #if BANANA_MODULE_FOOD && BANANA_MODULE_NOTES
         list.append(Starter(title: "Find a note or meal", symbol: "magnifyingglass", prefill: "Find "))
+        #elseif BANANA_MODULE_FOOD
+        list.append(Starter(title: "Find a meal", symbol: "magnifyingglass", prefill: "Find "))
+        #elseif BANANA_MODULE_NOTES
+        list.append(Starter(title: "Find a note", symbol: "magnifyingglass", prefill: "Find "))
+        #endif
         return list
     }
 
@@ -337,6 +346,7 @@ struct AssistantView: View {
                 .accessibilityIdentifier("assistant.starter.\(starter.symbol)")
                 Divider()
             }
+            #if BANANA_MODULE_FOOD
             Button {
                 Task { await assistant.updateSurface(["period": "this_month", "metric": "protein"]) }
             } label: {
@@ -344,6 +354,7 @@ struct AssistantView: View {
             }
             .accessibilityLabel("Show my protein this month")
             .disabled(assistant.selected == nil || assistant.busy || assistant.updatingSurface)
+            #endif
         }
         .padding(.top, 12)
     }
@@ -429,7 +440,7 @@ struct AssistantView: View {
         #endif
     }
 
-    private var hasObject: Bool { assistant.surface != nil || !(assistant.workspace?.allActions.isEmpty ?? true) }
+    private var hasObject: Bool { assistant.hasSurface || !(assistant.workspace?.allActions.isEmpty ?? true) }
 
     @ViewBuilder private var workspaceContent: some View {
         if hasObject {
@@ -456,10 +467,19 @@ struct AssistantView: View {
                 AssistantWorkspaceView(action: action, request: showsRequest && index == 0 ? action.sourceRequest : nil)
                     .id(action.id)
             }
-        } else if let surface = assistant.surface {
+        } else {
+            nutritionContent
+        }
+    }
+
+    /// The nutrition view Pi put in the workspace. Only a build with Food has one.
+    @ViewBuilder private var nutritionContent: some View {
+        #if BANANA_MODULE_FOOD
+        if let surface = assistant.surface {
             Color.clear.frame(height: 0).id("assistant.surface.top")
             AssistantNutritionView(surface: surface)
         }
+        #endif
     }
 
 

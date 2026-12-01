@@ -41,10 +41,11 @@
     "mac_window": "1320x840",
     "settle_seconds": 4,
     "mac_appearance": "light",
-    "mac_modules": "plan"
+    "mac_modules": "plan",
+    "headline_only": true
   },
   "flavour": {
-    "comment": "The App Store app's set: the calendar alone (BANANA_APP_STORE_MODULES). python3 -u tools/app-store/generate.py --flavour calendar-only --platform iphone|ipad|mac --keep-output. No Watch set: this app has no Watch app.",
+    "comment": "The App Store app's screenshot set (BANANA_APP_STORE_MODULES). The calendar leads the phone, iPad, and Mac sets.",
     "xcconfig": "tools/app-store/flavours/calendar-only.xcconfig",
     "modules_setting": "BANANA_APP_STORE_MODULES",
     "metadata": "metadata/calendar-only/en-US",
@@ -63,9 +64,7 @@
         "-planMode",
         "day"
       ],
-      "headline": "Every calendar\nin one day.",
-      "subhead": "Google calendars, reminders, routines and travel time in one plan.",
-      "eyebrow": "YOUR DAY",
+      "headline": "Every calendar\nin one place",
       "mode": "feature",
       "crop": [
         0.0,
@@ -79,29 +78,30 @@
       "align": "right"
     },
     {
-      "id": "02-week",
+      "id": "02-busy",
       "route": [
         "--ui-preview",
         "--tab",
         "plan",
         "--plan",
         "-planMode",
-        "week"
+        "day",
+        "--busy-question-preview",
+        "--busy-setup-preview"
       ],
-      "headline": "Your week\nat a glance.",
-      "subhead": "Every account on one timeline. Switch between day and week.",
-      "eyebrow": "THE WEEK",
+      "headline": "No more\ndouble bookings",
       "mode": "feature",
       "crop": [
         0.0,
-        0.06,
+        0.065,
         1.0,
-        0.795
+        0.86
       ],
       "background": "ivory",
       "foreground": "ink",
-      "accent": "blue",
-      "align": "right"
+      "accent": "coral",
+      "align": "right",
+      "settle_seconds": 10
     },
     {
       "id": "03-new-event",
@@ -117,9 +117,7 @@
         "Lunch with Sam Friday at 1",
         "--new-calendar-event-fill"
       ],
-      "headline": "Add it the way\nyou'd say it.",
-      "subhead": "Type a sentence. Banana fills in the day, the time and who's coming.",
-      "eyebrow": "QUICK ADD",
+      "headline": "Add events\nin plain words",
       "mode": "feature",
       "crop": [
         0.0,
@@ -134,13 +132,85 @@
       "settle_seconds": 12
     },
     {
-      "id": "04-routines",
+      "id": "04-assistant",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--assistant-canned"
+      ],
+      "headline": "Private AI\nfor your calendar",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.065,
+        1.0,
+        0.82
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue",
+      "align": "right",
+      "settle_seconds": 10
+    },
+    {
+      "id": "05-search",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--search-text",
+        "review"
+      ],
+      "headline": "Search every\ncalendar at once",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.065,
+        1.0,
+        0.8
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple",
+      "align": "right",
+      "settle_seconds": 10
+    },
+    {
+      "id": "06-week",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week"
+      ],
+      "headline": "Your week\nat a glance",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.795
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue",
+      "align": "right"
+    },
+    {
+      "id": "07-routines",
       "route": [
         "--routines"
       ],
-      "headline": "Make room for\nyour routines.",
-      "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
-      "eyebrow": "ROUTINES",
+      "headline": "Routines that\nfit your day",
       "mode": "feature",
       "crop": [
         0.0,
@@ -154,7 +224,31 @@
       "align": "left"
     },
     {
-      "id": "05-weather",
+      "id": "08-desktop-link",
+      "route": [
+        "--settings",
+        "--settings-desktop-link"
+      ],
+      "headline": "Your Mac's AI\non your iPhone",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.595
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "green",
+      "align": "left",
+      "stack": {
+        "top": 0.465,
+        "from": "04-assistant",
+        "from_top": 0.568
+      }
+    },
+    {
+      "id": "09-weather",
       "route": [
         "--ui-preview",
         "--tab",
@@ -165,9 +259,7 @@
         "--open-weather",
         "--scroll-bottom"
       ],
-      "headline": "The weather\nfor your plans.",
-      "subhead": "Hour by hour and the week ahead, from Apple Weather.",
-      "eyebrow": "WEATHER",
+      "headline": "The weather\nfor your plans",
       "mode": "feature",
       "crop": [
         0.0,
@@ -183,14 +275,12 @@
       "settle_seconds": 7
     },
     {
-      "id": "06-booking",
+      "id": "10-booking",
       "route": [
         "--booking-preview",
         "--booking-linked"
       ],
-      "headline": "Let people\nbook you.",
-      "subhead": "Share one link. People pick a time you're free.",
-      "eyebrow": "BOOKING",
+      "headline": "Let people\nbook you",
       "mode": "feature",
       "crop": [
         0.0,
@@ -215,9 +305,7 @@
         "-planMode",
         "week"
       ],
-      "headline": "Many calendars.\nOne you.",
-      "subhead": "Google calendars, reminders, routines and travel time in one plan.",
-      "eyebrow": "BANANA FOR iPAD",
+      "headline": "Every calendar\nin one place",
       "crop": [
         0.0,
         0.021,
@@ -229,19 +317,18 @@
       "accent": "yellow"
     },
     {
-      "id": "02-event",
+      "id": "02-busy",
       "route": [
         "--ui-preview",
         "--tab",
         "plan",
         "--plan",
         "-planMode",
-        "day",
-        "--open-event"
+        "week",
+        "--busy-question-preview",
+        "--busy-setup-preview"
       ],
-      "headline": "Every detail,\nbeside your day.",
-      "subhead": "Join the call, see where it is and answer, without leaving the plan.",
-      "eyebrow": "EVENTS",
+      "headline": "No more\ndouble bookings",
       "crop": [
         0.0,
         0.021,
@@ -250,7 +337,9 @@
       ],
       "background": "ivory",
       "foreground": "ink",
-      "accent": "blue"
+      "accent": "coral",
+      "align": "left",
+      "settle_seconds": 10
     },
     {
       "id": "03-new-event",
@@ -266,9 +355,7 @@
         "Lunch with Sam Friday at 1",
         "--new-calendar-event-fill"
       ],
-      "headline": "Add it the way\nyou'd say it.",
-      "subhead": "Type a sentence. Banana fills in the day, the time and who's coming.",
-      "eyebrow": "QUICK ADD",
+      "headline": "Add events\nin plain words",
       "crop": [
         0.0,
         0.021,
@@ -281,16 +368,87 @@
       "settle_seconds": 12
     },
     {
-      "id": "04-routines",
+      "id": "04-assistant",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week",
+        "--assistant-canned"
+      ],
+      "headline": "Private AI\nfor your calendar",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue",
+      "align": "left",
+      "settle_seconds": 10
+    },
+    {
+      "id": "05-search",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week",
+        "--search-text",
+        "review"
+      ],
+      "headline": "Search every\ncalendar at once",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple",
+      "align": "left",
+      "settle_seconds": 10
+    },
+    {
+      "id": "06-event",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--open-event"
+      ],
+      "headline": "Every detail\nbeside your day",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue"
+    },
+    {
+      "id": "07-routines",
       "route": [
         "--ui-preview",
         "--tab",
         "routines",
         "--routines"
       ],
-      "headline": "Make room for\nyour routines.",
-      "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
-      "eyebrow": "ROUTINES",
+      "headline": "Routines that\nfit your day",
       "crop": [
         0.0,
         0.021,
@@ -302,7 +460,7 @@
       "accent": "coral"
     },
     {
-      "id": "05-weather",
+      "id": "08-weather",
       "route": [
         "--ui-preview",
         "--tab",
@@ -313,9 +471,7 @@
         "--open-weather",
         "--scroll-bottom"
       ],
-      "headline": "The weather\nfor your plans.",
-      "subhead": "Hour by hour and the week ahead, from Apple Weather.",
-      "eyebrow": "WEATHER",
+      "headline": "The weather\nfor your plans",
       "crop": [
         0.0,
         0.021,
@@ -338,19 +494,46 @@
         "-macWeekSpan",
         "5"
       ],
-      "headline": "Many calendars.\nOne you.",
-      "subhead": "Google calendars, reminders, routines and travel time in one plan.",
-      "eyebrow": "BANANA FOR MAC",
+      "headline": "Every calendar\nin one place",
       "background": "ivory",
       "foreground": "ink",
       "accent": "yellow"
     },
     {
-      "id": "02-routines",
+      "id": "02-assistant",
+      "section": "plan",
+      "route": [
+        "-planMode",
+        "week",
+        "-macWeekSpan",
+        "5",
+        "--assistant-canned"
+      ],
+      "headline": "Private AI\nfor your calendar",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue"
+    },
+    {
+      "id": "03-search",
+      "section": "plan",
+      "route": [
+        "-planMode",
+        "week",
+        "-macWeekSpan",
+        "5",
+        "--search-text",
+        "review"
+      ],
+      "headline": "Search every\ncalendar at once",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple"
+    },
+    {
+      "id": "04-routines",
       "section": "routines",
-      "headline": "Make room for\nyour routines.",
-      "subhead": "Wake, commute, focus and wind-down, placed around your meetings.",
-      "eyebrow": "ROUTINES",
+      "headline": "Routines that\nfit your day",
       "background": "ivory",
       "foreground": "ink",
       "accent": "coral"
