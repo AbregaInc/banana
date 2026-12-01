@@ -34,15 +34,21 @@ if args.archive_input:
 out.mkdir(parents=True, exist_ok=False)
 target = out / 'Tests'
 target.mkdir()
-sources = sorted((root / 'Banana/Model/Mail').glob('*.swift')) + [root / "Banana/Model/LiveFilter.swift"]
+sources = sorted((root / 'Banana/Model/Mail').glob('*.swift')) + [
+    root / 'Banana/Model/LiveFilter.swift',
+    root / 'Banana/Model/RetryPause.swift',
+    root / 'Banana/Pi/AssistantFailure.swift',
+    root / 'Banana/Pi/AssistantMailQuery.swift',
+]
 sources += [root / 'Banana/Model/Mail/Testing/Hostile/MailHostileMessages.swift']
 sources += [root / 'BananaTests' / (name + '.swift') for name in ['MailSenderTests', 'MailAuthRulesTests', 'MailSyncProgressTests', 'MailSyncProgressReaderTests', 'MailLegacyMigrationTests', 'MailDraftDriverTests', 'MailReadBackoffTests', 'GmailMailboxSyncTests', 'MailSyncFillTests', 'MailSyncCheckpointTests', 'MailRemovalCoordinatorTests', 'GmailVerificationSyncTests', 'MailVerificationIndexTests', 'GmailReconcileSyncTests', 'MailReconcileIndexTests', 'GmailHistorySyncTests', 'MailHistoryIndexTests', 'MailRemovalRulesTests', 'MailHistoryRulesTests', 'GmailWireTests', 'MailIndexSchemaTests', 'MailIndexReaderTests', 'MailIndexWriterTests', 'MailMessageImporterTests', 'MailMIMETests', 'MailBlobStoreTests', 'MailHTMLPreparerTests', 'GmailPageLoaderTests', 'MailLiveSourceTests', 'MailLocalSearchTests', 'MailLocalSearchReference', 'MailGmailSearchTests', 'MailConversationReaderTests', 'GmailConversationLoaderTests', 'MailIntentStoreTests', 'OutboxRulesTests', 'GmailIntentDeliveryTests', 'MailActionCoordinatorTests', 'MailLabelCatalogTests']]
 # Keep the standalone target's presentation and cost-budget dependencies aligned with
 # the native target. These helpers remain pure Foundation/system type projections.
 sources += [root / 'Banana/Model/MailUI/Pure' / name for name in [
     'MailAttachmentKind.swift', 'MailAttachmentText.swift', 'MailAttributedText.swift', 'MailBodyHTML.swift',
-    'MailPlainText.swift',
-    'MailToastText.swift', 'MailActions.swift']]
+    'MailConversationFacts.swift', 'MailFace.swift', 'MailMessageDisplay.swift', 'MailPictureLoader.swift',
+    'MailPlainText.swift', 'MailRichText.swift', 'MailRowDisplay.swift', 'MailScheduleCopy.swift',
+    'MailSenderImages.swift', 'MailToastText.swift', 'MailActions.swift']]
 sources += [root / 'BananaTests/CostBudget.swift']
 if args.trec_fixture:
     sources.append(root / 'tools/search-eval/TRECMailTests.swift')
@@ -77,7 +83,7 @@ if args.swiftsoup_checkout:
 (out / 'source-sha256.json').write_text(json.dumps(identities, indent=2) + '\n')
 (out / 'Package.swift').write_text('''// swift-tools-version: 6.0
 import PackageDescription
-let package = Package(name: "MailIndexChecks", platforms: [.macOS(.v14)],
+let package = Package(name: "MailIndexChecks", platforms: [.macOS("26.0")],
     dependencies: [DEPENDENCY, SOUP_DEPENDENCY, MAIL_TANTIVY],
     targets: [.testTarget(name: "MailIndexChecks", dependencies: [.product(name: "MailTantivy", package: "MailTantivy"), .product(name: "GRDB", package: "GRDB.swift"), .product(name: "SwiftSoup", package: "SwiftSoup")],
         path: "Tests", swiftSettings: [.swiftLanguageMode(.v5), .define("MAIL_FIXTURES"), .define("MAIL_ENGINE_HARNESS")])])

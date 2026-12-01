@@ -19,21 +19,70 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
         return .text(text, quoteStartsAt: quoteStartsAt, notices: notices)
     }
 
-    static func quoteStart(of blocks: [MailTextBlock]) -> Int? {
-        var start: Int?
-        for (index, block) in blocks.enumerated().reversed() {
-            if case .picture = block.kind, start == nil { continue }
-            guard case .quote = block.kind else { break }
-            start = index
+    static func quoteStart(of blocks: [MailTextBlock], allowTrailingSignature: Bool = false) -> Int? {
+        guard let lastQuote = blocks.lastIndex(where: {
+            if case .quote = $0.kind { return true }
+            return false
+        }) else { return nil }
+        let afterQuote = blocks[(lastQuote + 1)...]
+        var trimmedEnd = afterQuote.endIndex
+        while trimmedEnd > afterQuote.startIndex {
+            let prev = afterQuote.index(before: trimmedEnd)
+            switch afterQuote[prev].kind {
+            case .picture, .rule, .fineprint: trimmedEnd = prev
+            default: break
+            }
+            if trimmedEnd != prev { break }
+        }
+        let remainder = afterQuote[afterQuote.startIndex..<trimmedEnd]
+        if !remainder.isEmpty {
+            guard allowTrailingSignature || isTrailingSignatureOrDisclaimer(remainder) else { return nil }
+        }
+        var start = lastQuote
+        while start > 0 {
+            guard case .quote = blocks[start - 1].kind else { break }
+            start -= 1
         }
         // A message that is only a quote (a forward) has nothing to fold it under.
         return start == 0 ? nil : start
+    }
+
+    private static func isTrailingSignatureOrDisclaimer(_ slice: ArraySlice<MailTextBlock>) -> Bool {
+        var totalBytes = 0
+        var texts: [String] = []
+        texts.reserveCapacity(slice.count)
+        for block in slice {
+            switch block.kind {
+            case .paragraph, .heading, .item, .fineprint, .rule, .picture: break
+            default: return false
+            }
+            let text = block.runs.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            totalBytes += text.utf8.count
+            guard totalBytes <= 3_000, !text.contains("?") else { return false }
+            texts.append(text)
+        }
+        guard let first = texts.first else { return true }
+        if ["--", "---", "—", "——", "___", "____"].contains(first) || first.hasPrefix("--\n") || first.hasPrefix("---\n") {
+            return true
+        }
+        let lower = first.lowercased()
+        let clientFooters = ["sent from ", "sent via ", "get outlook for ", "download outlook", "enviado desde ", "envoyé de "]
+        if texts.count <= 3, totalBytes <= 300, clientFooters.contains(where: lower.hasPrefix) {
+            return true
+        }
+        let disclaimers = [
+            "confidentiality notice", "confidential:", "disclaimer:", "important notice",
+            "this email and any", "this e-mail and any", "the information in this email",
+            "the information in this e-mail", "this message is intended", "privileged and confidential"
+        ]
+        return disclaimers.contains(where: lower.hasPrefix)
     }
 }
 
 /// Runs on the preparation worker, before opening. Uses the pinned library's parser.
 enum MailHTMLPreparer {
-    static let version = 14
+    static let version = 15
     static let maximumBytes = 2 * 1024 * 1024
     static let maximumNodes = 50_000
     /// Tags counted before parsing (one pass over the bytes): the parser's work grows with them,
@@ -70,7 +119,7 @@ enum MailHTMLPreparer {
             let tag = element.tagNameNormal()
             let keys = Set(element.getAttributes()?.asList().map { $0.getKey() } ?? [])
             if tag == "a" {
-                guard keys == ["href"], MailBodyHTML.safeLink(URL(string: try element.attr("href"))) != nil else { return nil }
+                guard keys == ["href"], safeHref(try element.attr("href")) != nil else { return nil }
             } else {
                 guard plain.contains(tag) else { return nil }
                 if keys.contains("dir"), try element.attr("dir") != "ltr" { return nil }
@@ -119,7 +168,8 @@ enum MailHTMLPreparer {
         return (try body.html(), signature, quote)
     }
 
-    static func prepare(plain: String?, html: String?, measure: ((String, Double) -> Void)? = nil) throws -> MailPreparedBody {
+    static func prepare(plain: String?, html: String?, preserveBlankLines: Bool = false,
+                        measure: ((String, Double) -> Void)? = nil) throws -> MailPreparedBody {
         var previous = measure == nil ? 0 : DispatchTime.now().uptimeNanoseconds
         func mark(_ phase: String) {
             guard let measure else { return }
@@ -159,7 +209,8 @@ enum MailHTMLPreparer {
             // never read. The Original view prepares its own cleaned document (MailOriginalDocument).
             guard let body = source.body() else { return plainBody(plain ?? "", shownAsText: true) }
             let needs = DocNeeds(html)
-            let (native, pictures) = try nativeText(body, needs: needs)
+            let (native, pictures, allowTrailingSignature) = try nativeText(body, needs: needs,
+                                                                            preserveBlankLines: preserveBlankLines)
             mark("nativeText")
             if let measure {
                 for (name, count) in pictures.named { measure("pictures." + name, Double(count)) }
@@ -167,7 +218,8 @@ enum MailHTMLPreparer {
             let formatted = needsFormattedLayout(body, needs: needs, native: native)
             mark("layoutDecision")
             return MailPreparedBody(version: version, text: native, shownAsText: true,
-                                    quoteStartsAt: MailPreparedBody.quoteStart(of: native.blocks),
+                                    quoteStartsAt: MailPreparedBody.quoteStart(of: native.blocks,
+                                                                             allowTrailingSignature: allowTrailingSignature),
                                     prefersOriginal: formatted)
         }
         return plainBody(clipped(plain ?? ""), shownAsText: false)
@@ -511,6 +563,7 @@ enum MailHTMLPreparer {
         static let k_class = Array("class".utf8)
         static let k_colspan = Array("colspan".utf8)
         static let k_rowspan = Array("rowspan".utf8)
+        static let k_data_smartmail = Array("data-smartmail".utf8)
         static let k_display = Array("display".utf8)
         static let k_divRplyFwdMsg = Array("divRplyFwdMsg".utf8)
         static let k_flex = Array("flex".utf8)
@@ -536,7 +589,7 @@ enum MailHTMLPreparer {
     /// Which attributes the message could possibly use that matter here, found in one pass over its bytes. Reading an
     /// attribute through the parser is the slowest thing the walk does, so a message that cannot use one never pays for it.
     struct DocNeeds {
-        var style = false, hidden = false, quote = false, outlook = false, preview = false, span = false
+        var style = false, hidden = false, quote = false, outlook = false, preview = false, span = false, signature = false
 
         init(_ html: String) {
             var copy = html
@@ -556,7 +609,9 @@ enum MailHTMLPreparer {
                     switch c {
                     case UInt8(ascii: "b"): if match(i, "border-bottom-width") { style = true }
                     case UInt8(ascii: "d"):
-                        if match(i, "display") { style = true } else if match(i, "divrplyfwdmsg") { outlook = true }
+                        if match(i, "display") { style = true }
+                        else if match(i, "divrplyfwdmsg") { outlook = true }
+                        else if match(i, "data-smartmail") { signature = true }
                     case UInt8(ascii: "f"):
                         if match(i, "float") { style = true }
                         else if match(i, "font-size") {
@@ -574,7 +629,10 @@ enum MailHTMLPreparer {
                     case UInt8(ascii: "h"):
                         // The attribute (` hidden>` or ` hidden=`), not the CSS value (`overflow: hidden;`).
                         if match(i, "hidden"), i > 0, b[i - 1] == 32, i + 6 < n, b[i + 6] == 62 || b[i + 6] == 61 || b[i + 6] == 32 || b[i + 6] == 47 { hidden = true }
-                    case UInt8(ascii: "g"): if match(i, "gmail_attr") { quote = true }
+                    case UInt8(ascii: "g"):
+                        if match(i, "gmail_attr") { quote = true }
+                        else if match(i, "gmail_signature") { signature = true }
+                    case UInt8(ascii: "s"): if match(i, "signature") { signature = true }
                     case UInt8(ascii: "c"): if match(i, "colspan") { span = true }
                     case UInt8(ascii: "r"): if match(i, "rowspan") { span = true }
                     case UInt8(ascii: "y"): if match(i, "yahoo_quoted") { quote = true }
@@ -598,6 +656,7 @@ enum MailHTMLPreparer {
         static let outlookReply = Look(rawValue: 32)
         static let backgroundImage = Look(rawValue: 64)
         static let sectionRule = Look(rawValue: 128)
+        static let signature = Look(rawValue: 256)
     }
 
     private static func contains(_ hay: [UInt8], _ needle: StaticString) -> Bool {
@@ -620,6 +679,18 @@ enum MailHTMLPreparer {
         }
     }
 
+    private static func equalsFolded(_ hay: [UInt8], _ needle: StaticString) -> Bool {
+        guard hay.count == needle.utf8CodeUnitCount else { return false }
+        return needle.withUTF8Buffer { pattern in
+            for i in 0..<hay.count {
+                var c = hay[i]
+                if c >= 65 && c <= 90 { c += 32 }
+                if c != pattern[i] { return false }
+            }
+            return true
+        }
+    }
+
     private static let looksAt: Set<String> = ["img", "div", "span", "p", "td", "th", "tr", "table", "li", "ul", "ol", "section", "center", "blockquote",
         "h1", "h2", "h3", "h4", "h5", "h6", "a", "article", "header", "footer", "main", "figure"]
 
@@ -633,13 +704,19 @@ enum MailHTMLPreparer {
         guard looksAt.contains(tag) else { return look }
         // `attr` on an element that has no attributes allocates nothing; `getAttributes()` would.
         if needs.style, let style = try? element.attr(Bytes.k_style), !style.isEmpty { look.formUnion(styleLook(style)) }
-        if needs.preview || needs.quote, let value = try? element.attr(Bytes.k_class), !value.isEmpty {
-            if contains(value, "mcnpreviewtext") { look.insert(.hidden) }
-            if contains(value, "gmail_attr") || contains(value, "moz-cite-prefix") || contains(value, "yahoo_quoted") { look.insert(.quoteHeader) }
+        if needs.preview || needs.quote || needs.signature, let value = try? element.attr(Bytes.k_class), !value.isEmpty {
+            if needs.preview, contains(value, "mcnpreviewtext") { look.insert(.hidden) }
+            if needs.quote, contains(value, "gmail_attr") || contains(value, "moz-cite-prefix") || contains(value, "yahoo_quoted") { look.insert(.quoteHeader) }
+            if needs.signature, contains(value, "gmail_signature") { look.insert(.signature) }
         }
         if needs.hidden, element.hasAttr(Bytes.k_hidden) { look.insert(.hidden) }
-        if needs.outlook, tag == "div", let value = try? element.attr(Bytes.k_id), !value.isEmpty,
-           value == Bytes.k_divRplyFwdMsg || value == Bytes.k_mail_editor_reference_message_container { look.insert(.outlookReply) }
+        if (needs.outlook || needs.signature), tag == "div", let value = try? element.attr(Bytes.k_id), !value.isEmpty {
+            if needs.outlook, value == Bytes.k_divRplyFwdMsg || value == Bytes.k_mail_editor_reference_message_container { look.insert(.outlookReply) }
+            if needs.signature, equalsFolded(value, "signature") || contains(value, "ms-outlook-mobile-signature") { look.insert(.signature) }
+        }
+        if needs.signature, let value = try? element.attr(Bytes.k_data_smartmail), contains(value, "gmail_signature") {
+            look.insert(.signature)
+        }
         // Zero font size hides a leaf (preview padding). On a container it is a layout trick: its cells set their own size.
         if look.contains(.zeroFont) {
             if !element.getChildNodes().contains(where: { $0 is Element }) { look.insert(.hidden) }
@@ -1132,7 +1209,8 @@ enum MailHTMLPreparer {
         return out
     }
 
-    private static func nativeText(_ root: Element, needs: DocNeeds) throws -> (MailText, PictureCounts) {
+    private static func nativeText(_ root: Element, needs: DocNeeds,
+                                   preserveBlankLines: Bool = false) throws -> (MailText, PictureCounts, Bool) {
         var blocks: [MailTextBlock] = [], runs: [MailTextRun] = []
         var kind = MailTextBlock.Kind.paragraph
         var hasVisible = false
@@ -1145,6 +1223,39 @@ enum MailHTMLPreparer {
         var counts = PictureCounts()
         // Inside a data table's cell: words only, no pictures and no blocks of its own.
         var inCell = false
+        var seenQuote = false
+        var nonSignatureAfterLastQuote = false
+        var signatureDepth = 0
+        var paragraphDepth = 0
+        var paragraphHadBreak = false
+
+        func recordBlock(_ block: MailTextBlock) {
+            if case .quote = block.kind {
+                seenQuote = true
+                nonSignatureAfterLastQuote = false
+            } else if signatureDepth == 0 {
+                switch block.kind {
+                case .picture, .rule, .fineprint: break
+                default: if seenQuote { nonSignatureAfterLastQuote = true }
+                }
+            }
+            blocks.append(block)
+        }
+
+        func appendBlocks(_ items: [MailTextBlock]) {
+            for item in items { recordBlock(item) }
+        }
+
+        func stripDuplicateBullet(_ runs: [MailTextRun]) -> ([MailTextRun], emptyMarkerOnly: Bool) {
+            let value = plainText(runs)
+            if let marker = listMarker(value), marker.number == nil, value.first?.isLetter == false {
+                let rest = value.unicodeScalars.dropFirst(marker.length)
+                // A separate marker node must not consume the pending semantic list item.
+                if rest.isEmpty { return (runs, true) }
+                if rest.first == " " { return (dropping(marker.length, from: runs), false) }
+            }
+            return (runs, false)
+        }
 
         func flush() {
             defer { runs.removeAll(keepingCapacity: true); hasVisible = false }
@@ -1167,21 +1278,32 @@ enum MailHTMLPreparer {
                 cleaned.append(run)
             }
             while let last = cleaned.last, last.text.allSatisfy(\.isWhitespace) { cleaned.removeLast() }
-            if var last = cleaned.last, last.text.last?.isWhitespace == true { while last.text.last?.isWhitespace == true { last.text.removeLast() }; cleaned[cleaned.count - 1] = last }
+            if var last = cleaned.last, last.text.last?.isWhitespace == true {
+                while last.text.last?.isWhitespace == true { last.text.removeLast() }
+                cleaned[cleaned.count - 1] = last
+            }
             guard cleaned.contains(where: { !$0.text.isEmpty }) else { return }
             var k = kind
-            if let item = pendingItem, case .paragraph = k { k = item }
-            if case .item = k {
-                let value = plainText(cleaned)
-                if let marker = listMarker(value), marker.number == nil, value.first?.isLetter == false {
-                    let rest = value.unicodeScalars.dropFirst(marker.length)
-                    // A separate marker node must not consume the pending semantic list item.
-                    if rest.isEmpty { return }
-                    if rest.first == " " { cleaned = dropping(marker.length, from: cleaned) }
+            if outlookQuote, case .quote = k {} else if outlookQuote { k = .quote(depth: 1) }
+            if let item = pendingItem {
+                if case .paragraph = k { k = item }
+                else if case .quote = k, case .item(let ordered, let itemDepth, let number) = item {
+                    let (stripped, emptyMarker) = stripDuplicateBullet(cleaned)
+                    if emptyMarker { return }
+                    cleaned = stripped
+                    let indent = itemDepth > 0 ? String(repeating: "  ", count: min(3, itemDepth)) : ""
+                    if !ordered || listMarker(plainText(cleaned))?.number == nil {
+                        let prefix = ordered ? "\(indent)\(number ?? 1). " : "\(indent)\u{2022} "
+                        cleaned.insert(MailTextRun(text: prefix, style: [], link: nil), at: 0)
+                    }
                 }
             }
+            if case .item = k {
+                let (stripped, emptyMarker) = stripDuplicateBullet(cleaned)
+                if emptyMarker { return }
+                cleaned = stripped
+            }
             pendingItem = nil
-            if outlookQuote, case .quote = k {} else if outlookQuote { k = .quote(depth: 1) }
             // A break before a word that goes on in lower case only wrapped the line to the sender's
             // column ("Bank with the Power<br>of Membership"): in this column the sentence flows on.
             if k != .preformatted {
@@ -1191,7 +1313,7 @@ enum MailHTMLPreparer {
                 }
                 cleaned.removeAll { $0.text.isEmpty }
             }
-            blocks.append(MailTextBlock(kind: k, runs: cleaned))
+            recordBlock(MailTextBlock(kind: k, runs: cleaned))
         }
 
         func append(_ text: String, style: MailTextStyle, link: URL?) {
@@ -1213,7 +1335,7 @@ enum MailHTMLPreparer {
             if counts.kept >= maximumPictures { counts.capped += 1; return }
             counts.kept += 1
             flush()
-            blocks.append(MailTextBlock(kind: .picture(picture), runs: []))
+            recordBlock(MailTextBlock(kind: .picture(picture), runs: []))
         }
 
         func walk(_ node: Node, style: MailTextStyle, link: URL?, quote: Int, pre: Bool, depth: Int) throws {
@@ -1244,7 +1366,7 @@ enum MailHTMLPreparer {
             }
             if tag == "table", quote == 0, !outlookQuote, !inCell, !pre, let found = try table(element, depth: depth) {
                 flush()
-                blocks.append(contentsOf: found)
+                appendBlocks(found)
                 return
             }
             if tag == "tr", quote == 0, !outlookQuote, !inCell, !pre, lists.isEmpty,
@@ -1263,11 +1385,11 @@ enum MailHTMLPreparer {
                     for (label, cell) in zip(labels, row) {
                         let values = try blocksInCell(cell, depth: depth, style: style, link: link, flat: false)
                         if values.count == 1, values[0].kind == .paragraph {
-                            blocks.append(MailTextBlock(kind: .paragraph,
+                            recordBlock(MailTextBlock(kind: .paragraph,
                                                         runs: label + [MailTextRun(text: "\n", link: nil)] + values[0].runs))
                         } else {
-                            blocks.append(MailTextBlock(kind: .heading(level: 3), runs: label))
-                            blocks.append(contentsOf: values)
+                            recordBlock(MailTextBlock(kind: .heading(level: 3), runs: label))
+                            appendBlocks(values)
                         }
                     }
                 }
@@ -1281,7 +1403,7 @@ enum MailHTMLPreparer {
                         line.text == "\n" ? MailTextRun(text: " ", link: nil) : line
                     }
                     if !panel.isEmpty {
-                        blocks.append(MailTextBlock(kind: .item(ordered: false, depth: 0, number: nil), runs: panel))
+                        recordBlock(MailTextBlock(kind: .item(ordered: false, depth: 0, number: nil), runs: panel))
                     }
                 }
                 return
@@ -1298,26 +1420,49 @@ enum MailHTMLPreparer {
                 }
                 let first = MailHTMLPreparer.plainText(runs[0]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if runs.count == 2, let marker = listMarker(first), marker.length == first.unicodeScalars.count {
-                    blocks.append(MailTextBlock(kind: .item(ordered: marker.number != nil, depth: 0, number: marker.number), runs: runs[1]))
+                    recordBlock(MailTextBlock(kind: .item(ordered: marker.number != nil, depth: 0, number: marker.number), runs: runs[1]))
                 } else {
                     var row: [MailTextRun] = []
                     for cell in runs {
                         if !row.isEmpty { row.append(MailTextRun(text: cellSeparator, link: nil)) }
                         row.append(contentsOf: cell)
                     }
-                    blocks.append(MailTextBlock(kind: .paragraph, runs: row))
+                    recordBlock(MailTextBlock(kind: .paragraph, runs: row))
                 }
                 return
             }
             let previous = kind
+            let enteredParagraph = preserveBlankLines && tag == "p" && quote == 0 && !outlookQuote && !inCell && lists.isEmpty
+            let previousParagraphHadBreak = paragraphHadBreak
+            if enteredParagraph {
+                flush()
+                if !blocks.isEmpty {
+                    recordBlock(MailTextBlock(kind: .paragraph, runs: []))
+                }
+                paragraphDepth += 1
+                paragraphHadBreak = false
+            }
+            defer {
+                if enteredParagraph {
+                    paragraphDepth -= 1
+                    paragraphHadBreak = previousParagraphHadBreak
+                }
+            }
             // Floated and inline-block boxes sit side by side (a label and its value): one line, a gap between.
             let sideBySide = traits.contains(.sideBySide)
             let isBlock = blockTags.contains(tag) || (traits.contains(.block) && !sideBySide)
             if sideBySide, hasVisible { append(cellSeparator, style: [], link: nil) }
             var quote = quote
             let isAttribution = traits.contains(.quoteHeader)
+            let enteredSignature = traits.contains(.signature)
+            if enteredSignature { signatureDepth += 1 }
+            defer { if enteredSignature { signatureDepth -= 1 } }
             if traits.contains(.outlookReply) { outlookQuote = true }
-            if tag == "hr" { flush(); blocks.append(MailTextBlock(kind: .rule, runs: [])); return }
+            if tag == "hr" {
+                flush()
+                if quote == 0 && !outlookQuote { recordBlock(MailTextBlock(kind: .rule, runs: [])) }
+                return
+            }
             if tag == "img" {
                 guard let picture = picture(of: element, link: link, counts: &counts, preserveSmall: inCell) else { return }
                 if inCell {
@@ -1334,23 +1479,30 @@ enum MailHTMLPreparer {
                 flush()
                 if tag == "blockquote" { quote += 1 }
                 else if isAttribution { quote = max(quote, 1) }
-                if tag == "blockquote" || isAttribution { kind = .quote(depth: min(5, quote)) }
-                else if tag == "pre" { kind = .preformatted }
+            } else if isAttribution { quote = max(quote, 1) }
+            let inQuote = quote > 0 || outlookQuote
+            let quotedKind = MailTextBlock.Kind.quote(depth: min(5, max(1, quote)))
+            if isBlock {
+                if tag == "blockquote" || isAttribution { kind = quotedKind }
+                else if tag == "pre" { kind = inQuote ? quotedKind : .preformatted }
                 else if tag == "li" {
                     let top = lists.count - 1
                     if top >= 0 { lists[top].count += 1 }
-                    kind = .item(ordered: top >= 0 && lists[top].ordered, depth: max(0, lists.count - 1), number: top >= 0 && lists[top].ordered ? lists[top].count : nil)
-                    pendingItem = kind
+                    let itemKind = MailTextBlock.Kind.item(ordered: top >= 0 && lists[top].ordered, depth: max(0, lists.count - 1), number: top >= 0 && lists[top].ordered ? lists[top].count : nil)
+                    pendingItem = itemKind
+                    kind = inQuote ? quotedKind : itemKind
                 }
-                else if tag.count == 2 && tag.hasPrefix("h"), let level = Int(tag.dropFirst()), level >= 1, level <= 6 { kind = .heading(level: level) }
+                else if tag.count == 2 && tag.hasPrefix("h"), let level = Int(tag.dropFirst()), level >= 1, level <= 6 {
+                    kind = inQuote ? quotedKind : .heading(level: level)
+                }
                 else if tag == "ul" || tag == "ol" {
                     var start = 0
                     if tag == "ol", let s = try? element.attr("start"), let n = Int(s) { start = n - 1 }
                     lists.append((tag == "ol", start))
-                    kind = quote > 0 ? .quote(depth: min(5, quote)) : .paragraph
+                    kind = inQuote ? quotedKind : .paragraph
                 }
-                else { kind = quote > 0 ? .quote(depth: min(5, quote)) : .paragraph }
-            } else if isAttribution { quote = max(quote, 1) }
+                else { kind = inQuote ? quotedKind : .paragraph }
+            }
             var nextStyle = style
             switch tag {
             case "b", "strong": nextStyle.insert(.bold)
@@ -1361,14 +1513,12 @@ enum MailHTMLPreparer {
             case "th": nextStyle.insert(.bold)
             default: break
             }
-            if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" { nextStyle = style }
+            if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" {
+                nextStyle = inQuote ? style.union(.bold) : style
+            }
             var nextLink = link
             if tag == "a" {
-                let href = try element.attr("href").trimmingCharacters(in: .whitespacesAndNewlines)
-                let url = URL(string: href)
-                if let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? ""),
-                   !href.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) { nextLink = url }
-                else { nextLink = nil }
+                nextLink = safeHref(try element.attr("href"))
             }
             // A visually hidden inline supplement adds words to a column label.
             // Preserve that spoken label when the template has no separating space.
@@ -1381,7 +1531,25 @@ enum MailHTMLPreparer {
                 append(" ", style: style, link: nil)
             }
             if tag == "br" {
-                if let last = runs.last, last.text == "\n" { flush() } else if hasVisible { append("\n", style: style, link: nil) }
+                if let last = runs.last, last.text == "\n" {
+                    flush()
+                    if preserveBlankLines, quote == 0, !outlookQuote, !inCell, lists.isEmpty {
+                        recordBlock(MailTextBlock(kind: .paragraph, runs: []))
+                        paragraphHadBreak = true
+                    }
+                } else if hasVisible {
+                    append("\n", style: style, link: nil)
+                } else if preserveBlankLines, quote == 0, !outlookQuote, !inCell, lists.isEmpty {
+                    if paragraphDepth > 0, !paragraphHadBreak {
+                        paragraphHadBreak = true
+                    } else if !blocks.isEmpty {
+                        recordBlock(MailTextBlock(kind: .paragraph, runs: []))
+                    }
+                }
+            } else if preserveBlankLines, tag == "div", quote == 0, !outlookQuote, !inCell, lists.isEmpty,
+                      !blocks.isEmpty, element.children().isEmpty,
+                      element.getChildNodes().contains(where: { ($0 as? TextNode)?.getWholeText().contains("\u{00A0}") == true }) {
+                recordBlock(MailTextBlock(kind: .paragraph, runs: []))
             }
             // One gap between cells however many empty cells lie between them (a calendar's blank days).
             if tag == "td" || tag == "th", hasVisible, runs.last?.text.hasSuffix(cellSeparator) != true { append(cellSeparator, style: [], link: nil) }
@@ -1419,10 +1587,7 @@ enum MailHTMLPreparer {
                 if tag == "br" { if hasVisible { append("\n", style: style, link: nil) }; continue }
                 var inner = link
                 if tag == "a" {
-                    let href = ((try? element.attr("href")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    let url = URL(string: href)
-                    if let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? ""),
-                       !href.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) { inner = url } else { inner = nil }
+                    inner = safeHref((try? element.attr("href")) ?? "")
                 }
                 let block = blockTags.contains(tag) || tag == "td" || tag == "th"
                 if block { flush(); steps.append(.leave) }
@@ -1515,10 +1680,14 @@ enum MailHTMLPreparer {
 
         try walk(root, style: [], link: nil, quote: 0, pre: false, depth: 0)
         flush()
+        if preserveBlankLines {
+            while let first = blocks.first, case .paragraph = first.kind, first.runs.isEmpty { blocks.removeFirst() }
+            while let last = blocks.last, case .paragraph = last.kind, last.runs.isEmpty { blocks.removeLast() }
+        }
         let joined = attributionsJoinedToTheirQuotes(blocks)
         let listed = listsFromLines(joined)
         let marked = markingFinePrint(picturesWithoutRepeatedLinks(listed), counts: &counts)
-        return (MailText(blocks: proseWithNearbyLinks(marked)), counts)
+        return (MailText(blocks: proseWithNearbyLinks(marked)), counts, seenQuote && !nonSignatureAfterLastQuote)
     }
 
     /// "On Tue, Nov 3, Ann wrote:" that a client wrote as a plain line above its quote belongs to the quote.
@@ -1536,9 +1705,18 @@ enum MailHTMLPreparer {
 
     private static func looksLikeAttribution(_ block: MailTextBlock) -> Bool {
         let text = block.runs.map(\.text).joined().trimmingCharacters(in: .whitespaces)
-        guard text.count < 300, text.count > 8 else { return false }
+        guard text.count < 800, text.count > 8 else { return false }
         for suffix in [" wrote:", " schrieb:", " a \u{00E9}crit :", " a \u{00E9}crit:", " escribi\u{00F3}:", " ha scritto:", " skrev:", " schreef:"] where text.hasSuffix(suffix) { return true }
         return text.hasPrefix("-------") || text.hasPrefix("From:") && text.contains("Sent:")
+    }
+
+    private static func safeHref(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
+        let candidate = trimmed.hasPrefix("//") && !trimmed.hasPrefix("///") ? "https:" + trimmed : trimmed
+        let parsed = URL(string: candidate) ?? URL(string: candidate, encodingInvalidCharacters: true)
+        return MailBodyHTML.safeLink(parsed)
     }
 }
 

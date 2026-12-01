@@ -98,7 +98,8 @@ actor GmailConversationLoader {
         var structure = try JSONDecoder().decode(MIMEStructure.self, from: MailBlobCodec.decode(original.0))
         let originalStructure = structure
         let calendars = structure.attachments.filter(\.isCalendarFile)
-        let needsInvitation = structure.invite?.uid == nil && structure.calendarInvitationChecked != true
+        let needsCounterTimes = structure.invite?.method?.uppercased() == "COUNTER" && structure.invite?.proposedStart == nil
+        let needsInvitation = (structure.invite?.uid == nil && structure.calendarInvitationChecked != true) || needsCounterTimes
         let canReadInvitation = needsInvitation && (1...4).contains(calendars.count)
             && calendars.allSatisfy { (1...256 * 1024).contains($0.size ?? 0) }
         let candidates = canReadInvitation ? calendars : structure.uncheckedCalendarCopies
@@ -116,7 +117,7 @@ actor GmailConversationLoader {
             if calendars.count > 1 {
                 structure.attachments[index].contentSHA256 = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
             }
-            if structure.invite?.uid == nil, let invite = MIMEStructure.calendarInvitation(bytes, partID: part.partID) {
+            if (structure.invite?.uid == nil || needsCounterTimes), let invite = MIMEStructure.calendarInvitation(bytes, partID: part.partID) {
                 structure.invite = invite
             }
         }
@@ -343,22 +344,25 @@ actor GmailConversationLoader {
             try Bool.fetchOne(db, sql: "SELECT from_addr IS NULL FROM message WHERE msg_pk=?", arguments: [rowID]) == true
         }
         // A damaged original's headers must not hide an otherwise valid prepared body.
-        let sender = needsSender ? try? await MailBlobStore(stores: stores).sender(account: account, messageID: id.message) : nil
-        let name = sender.flatMap { MailAddressRules.displayName($0.name, address: $0.address) }
+        let recovered = needsSender ? try? await MailBlobStore(stores: stores).parsedSender(account: account, messageID: id.message) : nil
+        let name = recovered.flatMap { MailAddressRules.displayName($0.address.name, address: $0.address.address) }
         _ = try await writer.transact { db in
             var change = MailStoreChange(conversations: [MailConversationID(account: account, thread: thread)])
-            if let sender, let threadPK = try Int64.fetchOne(db, sql: "SELECT thread_pk FROM message WHERE msg_pk=? AND gmail_id=? AND from_addr IS NULL",
+            if let recovered, let threadPK = try Int64.fetchOne(db, sql: "SELECT thread_pk FROM message WHERE msg_pk=? AND gmail_id=? AND from_addr IS NULL",
                                                             arguments: [rowID, id.message]) {
+                let sender = recovered.address
                 // Header recovery follows the importer's ownership rule. A matching From
                 // address alone cannot classify an incoming message as one the user sent.
-                let filedAsMine = try sender.key == account && (Bool.fetchOne(db, sql: """
+                let filedAsMine = try recovered.authenticated && sender.key == account && (Bool.fetchOne(db, sql: """
                     SELECT EXISTS (
                         SELECT 1 FROM message_label ml JOIN label l ON l.label_pk=ml.label_pk
                         WHERE ml.msg_pk=? AND l.gmail_id IN ('SENT','DRAFT')
                     )
                     """, arguments: [rowID]) == true)
+                var addedFlags: MailMessageFlags = filedAsMine ? [.fromMe] : []
+                if !recovered.authenticated { addedFlags.insert(.unverifiedSender) }
                 try db.execute(sql: "UPDATE message SET from_addr=?,from_name=?,fts_dirty=1,flags=flags|? WHERE msg_pk=? AND from_addr IS NULL",
-                               arguments: [sender.key, name, filedAsMine ? MailMessageFlags.fromMe.rawValue : 0, rowID])
+                               arguments: [sender.key, name, addedFlags.rawValue, rowID])
                 change.formUnion(try MailIndexWriter.rebuildThread(threadPK,
                     facts: MailMessageImporter.facts(threadPK: threadPK, in: db), myAddresses: [account], in: db))
             }

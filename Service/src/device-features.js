@@ -7,7 +7,7 @@
 
 /** Features a push can be about. A device may report names the service doesn't know yet (a newer
  * app); they're kept, and mean nothing here until a push is about them. */
-export const DEVICE_FEATURES = Object.freeze(["mail"]);
+export const DEVICE_FEATURES = Object.freeze(["mail", "mailAlerts"]);
 
 const NAME = /^[a-z][A-Za-z0-9]{0,31}$/;
 const MOST = 16;

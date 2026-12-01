@@ -41,6 +41,7 @@ struct FitnessView: View {
                 if Features.guidedPlans { plansSection }
                 if health.hasData { healthAccessSection }
             }
+            .shellBottomBarClearance()
         }
         .safeAreaInset(edge: .top) { LiveFilterSearch(scope: "workouts", filter: $filter).padding(.horizontal).padding(.vertical, 8).background(.background) }
         .pageNavigationTitle("Workouts")

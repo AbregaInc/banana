@@ -13,4 +13,30 @@ final class MailLinkTests: XCTestCase {
             XCTAssertNil(text.runs.first?.link)
         }
     }
+
+    func testBareWebLinksInPlainAndHTMLRunsBecomeInteractive() {
+        let plain = "Agenda\n\nNoor Haddad\nhttps://plan.example/in/noor-haddad-1\n\nSee www.example.com/guide, portal.example.com/pay, and http://legacy.example.com/old"
+        let text = MailAttributedText.make([MailTextRun(text: plain, link: nil)], detectLinks: true)
+        let links = text.runs.compactMap { $0.link?.absoluteString }
+        XCTAssertEqual(links, [
+            "https://plan.example/in/noor-haddad-1",
+            "https://www.example.com/guide",
+            "https://portal.example.com/pay",
+            "http://legacy.example.com/old",
+        ])
+    }
+
+    func testLongPlainTextRunsAreChunkedSoLaterLinksRemainClickable() {
+        let padding = String(repeating: "Line of ordinary meeting notes without any links.\n", count: 140)
+        XCTAssertGreaterThan(padding.utf8.count, 5_000)
+        let tailURL = "https://plan.example/final-agenda"
+        let text = MailAttributedText.make([MailTextRun(text: padding + "\n" + tailURL, link: nil)], detectLinks: true)
+        XCTAssertEqual(text.runs.compactMap { $0.link?.absoluteString }, [tailURL])
+    }
+
+    func testFilenamesVersionNumbersAndUnsafePlainTextStayNonInteractive() {
+        let body = "Attached invoice.pdf (version 1.0.8) and invite.ics.\nDo not run javascript:alert(1) or file:///private/secret."
+        let text = MailAttributedText.make([MailTextRun(text: body, link: nil)], detectLinks: true)
+        XCTAssertTrue(text.runs.allSatisfy { $0.link == nil }, "Unexpected links: \(text.runs.compactMap(\.link))")
+    }
 }

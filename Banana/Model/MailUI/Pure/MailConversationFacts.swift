@@ -14,6 +14,7 @@ struct MailConversationFacts: Equatable, Sendable {
         var name: String?
         var address: String
         var isMe: Bool
+        var isUnverified: Bool = false
         /// How many of the messages this person wrote.
         var wrote: Int
     }
@@ -44,20 +45,21 @@ struct MailConversationFacts: Equatable, Sendable {
     init(_ conversation: MailConversation, formatDate: (Date) -> String = { MailDateText.full($0) }) {
         var order: [String] = []
         var seen: [String: Participant] = [:]
-        func note(_ person: MailPerson, wrote: Bool) {
+        func note(_ person: MailPerson, wrote: Bool, unverified: Bool = false) {
             let key = person.address.lowercased()
             if var existing = seen[key] {
                 if wrote { existing.wrote += 1 }
+                if unverified { existing.isUnverified = true }
                 if existing.name == nil, let name = person.name { existing.name = name }
                 seen[key] = existing
             } else {
                 order.append(key)
                 seen[key] = Participant(id: key, name: person.name, address: person.address,
-                                        isMe: person.isMe, wrote: wrote ? 1 : 0)
+                                        isMe: person.isMe, isUnverified: unverified, wrote: wrote ? 1 : 0)
             }
         }
         for message in conversation.messages {
-            note(message.from, wrote: true)
+            note(message.from, wrote: true, unverified: message.isSenderUnverified)
         }
         for message in conversation.messages {
             for person in message.to + message.cc { note(person, wrote: false) }

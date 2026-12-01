@@ -350,6 +350,7 @@ struct NotesView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .shellBottomBarClearance()
             .safeAreaInset(edge: .top) { filterBar }
             .safeAreaInset(edge: .bottom, spacing: 0) { pagingControls }
             .pageNavigationTitle("Notes")
@@ -675,6 +676,7 @@ private struct VoiceNoteDetailView: View {
                     .frame(maxWidth: 760, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
+                .shellBottomBarClearance()
                 .accessibilityIdentifier("notes.detail.\(noteID.uuidString)")
                 .scrollPosition($position)
                 .onScrollGeometryChange(for: CGFloat.self) {

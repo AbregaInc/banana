@@ -129,4 +129,23 @@ final class FlightParserTests: XCTestCase {
         XCTAssertEqual(FlightParser.strength(of: try airport("USA"), to: try airport("CAN")), 1, "everyday capitals")
         XCTAssertEqual(FlightParser.strength(of: try airport("EWR"), to: try airport("DEN")), 3)
     }
+
+    func testHugeNotesAndVirtualMeetingsStayFastAndKeepParity() {
+        XCTAssertNil(parse("Flight to Miami (UA 1234)", location: "https://zoom.us/j/1234567890",
+                           notes: String(repeating: "JFK -> LAX ", count: 5_000)))
+
+        let hugePadding = "\n" + String(repeating: "Hotel receipt & terms. ", count: 8_500)
+        let parsed = parse("United Airlines flight UA 857", location: "Newark EWR",
+                           notes: "Newark (EWR) to Miami (MIA)" + hugePadding)
+        XCTAssertEqual(parsed?.origin?.code, "EWR")
+        XCTAssertEqual(parsed?.destination.code, "MIA")
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<250 {
+            _ = FlightParser.parse(title: "Weekly product sync", location: "Conference Room B",
+                                   notes: String(repeating: "Agenda item and discussion notes.\n", count: 5_500))
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - t0
+        XCTAssertLessThan(elapsed, 0.5)
+    }
 }

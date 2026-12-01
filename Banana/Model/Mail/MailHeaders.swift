@@ -202,14 +202,26 @@ struct MessageHeaders: Equatable, Sendable {
     /// one, a group, an address that is not one, a value cut before its address, a `From` Gmail
     /// read differently. Nothing downstream tells them apart. The mailbox's `name` is not yet
     /// judged (`MailAddressRules.displayName`, asked once, when the message is stored).
-    var sender: MailAddress? {
+    /// The structurally valid single mailbox named in `From`, whether or not DMARC authenticated
+    /// the sending server. Use `sender` / `isSenderAuthenticated` before trusting identity.
+    var parsedSender: MailAddress? {
         guard fromHeaderCount == 1 else { return nil }
         let from = fields.filter { $0.key == "from" }
         guard from.count == 1, !from[0].wasCut else { return nil }
         let list = MailAddressList.parse(from[0].value)
         guard list.isComplete, !list.hasGroup, list.items.count == 1,
               case .mailbox(let mailbox) = list.items[0] else { return nil }
-        guard MailAuthRules.dmarcAgrees(headers: self, with: mailbox.domain) else { return nil }
+        return mailbox
+    }
+
+    var isSenderAuthenticated: Bool {
+        guard let mailbox = parsedSender else { return false }
+        return MailAuthRules.dmarcAgrees(headers: self, with: mailbox.domain)
+    }
+
+    var sender: MailAddress? {
+        guard let mailbox = parsedSender,
+              MailAuthRules.dmarcAgrees(headers: self, with: mailbox.domain) else { return nil }
         return mailbox
     }
 

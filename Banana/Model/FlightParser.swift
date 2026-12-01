@@ -17,11 +17,20 @@ import Foundation
 ///   - a video-call link as the location: −5.
 /// Three or more, with a destination, is a flight. `FlightParserTests` holds the cases.
 enum FlightParser {
-    struct Result {
+    struct Result: Equatable, Sendable {
         var origin: Airport?
         var destination: Airport
         var confidence: Int
         var method: String   // "code-pair" | "city-name"
+    }
+
+    /// Cap scanned notes length so huge pasted itineraries or Zoom invites stay bounded in O(1).
+    private static let maxNotesLength = 8_192
+
+    private static func boundedNotes(_ notes: String?) -> String {
+        guard let notes, !notes.isEmpty else { return "" }
+        guard notes.count > maxNotesLength else { return notes }
+        return String(notes.prefix(maxNotesLength))
     }
 
     // MARK: - What is known
@@ -140,13 +149,14 @@ enum FlightParser {
     /// Parse a flight, or nil if the event doesn't look like one (confidence gate + destination
     /// required). A resolvable code with no supporting signal (e.g. "SFO parking") is rejected.
     static func parse(title: String, location: String?, notes: String?) -> Result? {
-        let loc = location ?? "", note = notes ?? ""
+        let loc = location ?? ""
+        // Virtual meetings carry a -5 penalty against a max positive signal sum of 7, so they can
+        // never reach the confidence >= 3 gate; return early without regex or lowercasing work.
+        if isVirtual(loc) { return nil }
+        let note = boundedNotes(notes)
         let hay = "\(title)\n\(note)\n\(loc)"
-        let low = hay.lowercased()
 
         var confidence = 0
-        if isVirtual(loc) { confidence -= 5 }   // a "MIA sync" on Zoom is not a flight
-
         var origin: Airport?
         var destination: Airport?
         var method = ""
@@ -156,16 +166,28 @@ enum FlightParser {
             origin = route.origin; destination = route.destination; method = "code-pair"
             confidence += route.strength
         }
+        var lowStorage: String?
+        func lowercasedHay() -> String {
+            if let lowStorage { return lowStorage }
+            let value = hay.lowercased()
+            lowStorage = value
+            return value
+        }
         // Every city is found after "to ", so nothing is looked for unless "to " is there.
-        if destination == nil, low.contains("to "), let code = cityDestination(in: hay, numbered: numbered) {
+        if destination == nil, lowercasedHay().range(of: "to ", options: .literal) != nil,
+           let code = cityDestination(in: hay, numbered: numbered) {
             destination = AirportTable.lookup(code); method = "city-name"; confidence += 1
         }
 
-        if numbered { confidence += 2 }
-        if airlineWords.contains(where: low.contains) { confidence += 1 }
-        if saysFlight(low) || hay.contains("✈") { confidence += 1 }
+        // Without a resolved destination, confidence words cannot satisfy the return guard.
+        guard let dest = destination else { return nil }
 
-        guard confidence >= 3, let dest = destination else { return nil }
+        if numbered { confidence += 2 }
+        let low = lowercasedHay()
+        if airlineWords.contains(where: { low.range(of: $0, options: .literal) != nil }) { confidence += 1 }
+        if saysFlight(low) || hay.range(of: "✈", options: .literal) != nil { confidence += 1 }
+
+        guard confidence >= 3 else { return nil }
         // Google's own flight events name the city in the title and the airport you leave from
         // in the location ("Newark EWR"): that is the origin.
         if origin == nil { origin = airport(named: loc, otherThan: dest) }
@@ -182,7 +204,8 @@ enum FlightParser {
     static func boardingTime(title: String, location: String?, notes: String?,
                              departure: Date, timeZone: TimeZone?) -> Date? {
         guard let boardingRegex else { return nil }
-        let text = [title, notes ?? "", location ?? ""].joined(separator: "\n")
+        let note = boundedNotes(notes)
+        let text = [title, note, location ?? ""].joined(separator: "\n")
         let ns = text as NSString
 
         for match in boardingRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
@@ -225,11 +248,15 @@ enum FlightParser {
 
     private static func isVirtual(_ s: String) -> Bool {
         let a = s.lowercased()
-        return ["http://", "https://", "zoom.", "meet.google", "teams.microsoft", "webex"].contains { a.contains($0) }
+        return ["http://", "https://", "zoom.", "meet.google", "teams.microsoft", "webex"]
+            .contains { a.range(of: $0, options: .literal) != nil }
     }
 
     private static func saysFlight(_ low: String) -> Bool {
-        low.contains("flight") || low.hasPrefix("fly ") || low.contains("\nfly ") || low.contains("flying to ")
+        low.range(of: "flight", options: .literal) != nil
+            || low.hasPrefix("fly ")
+            || low.range(of: "\nfly ", options: .literal) != nil
+            || low.range(of: "flying to ", options: .literal) != nil
     }
 
     /// An airline's two-character code and one to four digits ("AA 1234", "UA857", "B6 23"). "AM"

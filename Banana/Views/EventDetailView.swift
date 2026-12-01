@@ -402,25 +402,13 @@ struct EventDetailView: View {
         #endif
         guard let loaded = try? await GoogleCalendarService.shared.event(for: meeting) else { return }
         details = loaded
-        let text = loaded.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        notesText = text.isEmpty ? nil : Self.linkified(text)
+        notesText = ShowNotes.attributed(loaded.notes)
     }
 
-    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
-    /// Bare URLs in invite notes (dial-ins, docs) become tappable.
+    /// Bare URLs and HTML markup in invite notes (dial-ins, docs) rendered as readable text with
+    /// safe clickable links.
     static func linkified(_ text: String) -> AttributedString {
-        var attributed = AttributedString(text)
-        guard let detector = linkDetector else { return attributed }
-        let ns = text as NSString
-        for match in detector.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            // Web and mail links only: an organiser's notes may hold any URL scheme.
-            guard let url = LinkPolicy.allowed(match.url),
-                  let range = Range(match.range, in: text),
-                  let attrRange = attributed.range(of: String(text[range])) else { continue }
-            attributed[attrRange].link = url
-        }
-        return attributed
+        ShowNotes.attributed(text) ?? AttributedString()
     }
 }
 #endif

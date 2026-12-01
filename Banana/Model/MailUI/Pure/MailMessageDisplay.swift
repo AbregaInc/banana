@@ -24,6 +24,7 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
     }
     var deliveryIsWorking: Bool { if case .sending? = delivery { true } else { false } }
     var senderIsMe: Bool
+    var isSenderUnverified: Bool
     var face: MailFace
     /// "to me, Jane".
     var recipients: String
@@ -66,7 +67,10 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
         sender = message.from.isMe ? "me" : (name.flatMap { $0.isEmpty ? nil : $0 } ?? (message.from.address.isEmpty ? "Unknown sender" : message.from.address))
         senderAddress = message.from.address
         senderIsMe = message.isMine || message.from.isMe
-        face = MailFace(message.from)
+        isSenderUnverified = message.isSenderUnverified
+        var resolvedFace = MailFace(message.from)
+        if message.isSenderUnverified { resolvedFace.address = "" }
+        face = resolvedFace
         let names = message.to.map { person -> String in
             if person.isMe { return "me" }
             return person.name?.split(separator: " ").first.map(String.init) ?? person.address

@@ -748,15 +748,26 @@ struct MIMEStructure: Codable, Equatable, Sendable {
     struct Invite: Codable, Equatable, Sendable {
         /// The `text/calendar` part, a file or an alternative of the body.
         var partID: String
-        /// `METHOD`, upper case: REQUEST, CANCEL, REPLY, …; nil if not found.
+        /// `METHOD`, upper case: REQUEST, CANCEL, REPLY, COUNTER, …; nil if not found.
         var method: String?
         /// `UID`; nil if not found within the bound.
         var uid: String?
+        /// Proposed interval on a `METHOD:COUNTER` proposal.
+        var proposedStart: Date? = nil
+        var proposedEnd: Date? = nil
+        var summary: String? = nil
+        var comment: String? = nil
 
-        init(partID: String, method: String? = nil, uid: String? = nil) {
+        init(partID: String, method: String? = nil, uid: String? = nil,
+             proposedStart: Date? = nil, proposedEnd: Date? = nil,
+             summary: String? = nil, comment: String? = nil) {
             self.partID = partID
             self.method = method
             self.uid = uid
+            self.proposedStart = proposedStart
+            self.proposedEnd = proposedEnd
+            self.summary = summary
+            self.comment = comment
         }
     }
 

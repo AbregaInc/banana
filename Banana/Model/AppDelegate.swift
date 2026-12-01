@@ -93,7 +93,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             }
             return
         }
-        if BananaService.isMailPush(userInfo) {
+        if let target = BananaService.mailClearTarget(userInfo) {
+            #if !BANANA_PUBLIC
+            let done = UncheckedSendableBox(completionHandler)
+            Task { @MainActor in
+                MailPushes.cleared(target, tellService: false)
+                done.value(.newData)
+            }
+            return
+            #else
+            completionHandler(.noData)
+            return
+            #endif
+        }
+        if BananaService.isMailPush(userInfo) || BananaService.isMailAlertPush(userInfo) {
             // A cloud mailbox stored new mail: one feed pull and its text, under a background task.
             let done = UncheckedSendableBox(completionHandler)
             MainActor.assumeIsolated { MailPushWake.handle { done.value($0) } }

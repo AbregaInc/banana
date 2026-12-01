@@ -38,6 +38,7 @@ import { pushTo } from "./push.js";
 import { capabilitiesColumn, parseCapabilities } from "./device-features.js";
 import { senderImageRoutes, forgetContacts } from "./sender-images.js";
 import { parseSenderPolicy, mailSenderPolicy } from "./mail-sync.js";
+import { buildMailClearPayload } from "./mail-alerts.js";
 
 /**
  * @typedef {{
@@ -460,6 +461,30 @@ export function createApp(deps) {
     if (!request) return c.json({ error: "bad_request" }, 400);
     const answer = await mailSenderPolicy(deps, c.get("account"), request);
     return c.json(answer.body, answer.status);
+  });
+
+  app.post("/v1/mail/alerts/clear", signedIn, async (c) => {
+    const body = await readJson(c, 4096);
+    const accountEmail = typeof body?.account === "string" ? body.account.trim().toLowerCase() : "";
+    const threadId = typeof body?.thread === "string" && body.thread.length <= 128 ? body.thread : null;
+    const messageId = typeof body?.message === "string" && body.message.length <= 128 ? body.message : null;
+    if (!accountEmail || accountEmail.length > 320 || (!threadId && !messageId)) {
+      return c.json({ error: "bad_request" }, 400);
+    }
+    const except = typeof body?.device === "string" ? body.device : null;
+    const payload = buildMailClearPayload({ accountEmail, threadId, messageId });
+    try {
+      await pushDevices(c.get("account"), {
+        payload,
+        collapseId: `mail-clear:${messageId ?? threadId}`,
+        except,
+        label: "push(mail-clear)",
+        feature: "mailAlerts",
+      });
+    } catch (error) {
+      console.log(`mail-alert-clear: failed (${error.name})`);
+    }
+    return c.json({ ok: true });
   });
 
   senderImageRoutes(app, deps, { signedIn, readJson, vault });

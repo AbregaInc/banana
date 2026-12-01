@@ -76,6 +76,29 @@ enum MailIndexWriter {
         return MailStoreChange(viewKeys: changedViews,
             conversations: [MailConversationID(account: account, thread: gmailID)], labelsChanged: labelsChanged)
     }
+
+    /// Removes a stale cached Gmail `DRAFT` message once the local draft has been sent or deleted
+    /// and rebuilds its thread summary so `.hasDraft` clears immediately without waiting for resync.
+    static func pruneConsumedDraftMessage(account: String, gmailID: String, myAddresses: Set<String>,
+                                          in db: Database) throws -> MailStoreChange {
+        guard let row = try Row.fetchOne(db, sql: """
+            SELECT m.msg_pk, m.thread_pk FROM message m
+            JOIN account a ON a.account_pk=m.account_pk
+            WHERE a.email=? AND m.gmail_id=?
+              AND EXISTS (
+                  SELECT 1 FROM message_label ml JOIN label l ON l.label_pk=ml.label_pk
+                  WHERE ml.msg_pk=m.msg_pk AND l.gmail_id='DRAFT'
+              )
+            """, arguments: [account.lowercased(), gmailID]) else { return MailStoreChange() }
+        let msgPK: Int64 = row[0], threadPK: Int64 = row[1]
+        for table in ["message_label", "overlay", "verify_queue", "enum_mark", "held_removal"] {
+            try db.execute(sql: "DELETE FROM \(table) WHERE msg_pk=?", arguments: [msgPK])
+        }
+        try db.execute(sql: "DELETE FROM message WHERE msg_pk=?", arguments: [msgPK])
+        return try rebuildThread(threadPK,
+            facts: MailMessageImporter.facts(threadPK: threadPK, in: db),
+            myAddresses: myAddresses, in: db)
+    }
 }
 
 #endif

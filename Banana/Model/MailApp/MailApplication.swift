@@ -30,14 +30,14 @@ import Combine
         if MailRemovalReviewFixture.enabled {
             loading = true; failed = false
             startup = Task {
-                do { session = MailSession.installLive(try await MailRemovalReviewFixture.make()) }
+                do { installSession(MailSession.installLive(try await MailRemovalReviewFixture.make())) }
                 catch { failed = true }
                 loading = false; startup = nil
             }
             return
         }
         #endif
-        if let fixture = MailSession.shared { session = fixture; return }
+        if let fixture = MailSession.shared { installSession(fixture); return }
         loading = true; failed = false
         startup = Task {
             do {
@@ -87,7 +87,7 @@ import Combine
                             source?.accessChanged()
                         }
                     }
-                session = MailSession.installLive(source)
+                installSession(MailSession.installLive(source))
                 // A log an older version let grow is emptied once, after Mail is up.
                 Task.detached(priority: .utility) { stores.checkpointOversizedLogs() }
             } catch {
@@ -105,6 +105,16 @@ import Combine
         start()
         await startup?.value
         return session
+    }
+
+    private func installSession(_ created: MailSession) {
+        created.onConversationNotificationClear = { account, thread, message in
+            MailPushes.cleared(
+                BananaService.MailPushTarget(account: account.lowercased(), thread: thread, message: message),
+                tellService: true
+            )
+        }
+        session = created
     }
 }
 

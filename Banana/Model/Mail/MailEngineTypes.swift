@@ -29,6 +29,7 @@ struct MessageFacts: Equatable, Sendable {      // one message as the rules see 
     var hasAttachment: Bool, hasInvite: Bool
     var listID: String?
     var hasUndeliveredIntent: Bool, hasRefusedIntent: Bool
+    var isSenderUnverified: Bool = false
     /// Banana's labels on it, name → the id it carries them by (a Gmail id, or `name:<name>` until
     /// delivery has one). What a snooze change takes off, by id (section 8).
     var bananaLabelIDs: [String: String] = [:]
@@ -62,7 +63,7 @@ struct MailThreadFlags: OptionSet, Sendable {   // thread.flags
 struct MailMessageFlags: OptionSet, Sendable {  // message.flags
     let rawValue: Int
     static let fromMe = Self(rawValue: 1), hasAttachment = Self(rawValue: 2), hasInvite = Self(rawValue: 4)
-    static let labelsKnown = Self(rawValue: 8)
+    static let labelsKnown = Self(rawValue: 8), unverifiedSender = Self(rawValue: 16)
 }
 enum SystemLabel: String, Codable, CaseIterable, Sendable {
     case inbox = "INBOX", unread = "UNREAD", starred = "STARRED", important = "IMPORTANT", sent = "SENT"

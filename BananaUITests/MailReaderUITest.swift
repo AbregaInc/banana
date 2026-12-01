@@ -3,7 +3,7 @@ import XCTest
 final class MailReaderUITest: MailUITestCase {
     func testMessageAddressMenuAndLocalTimeAnnotation() {
         launch(open: "newsletter", extra: ["--mail-reader-actions"])
-        let time = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Banana, your local time")).firstMatch
+        let time = app.textViews.containing(NSPredicate(format: "label CONTAINS %@", "Banana, your local time")).firstMatch
         XCTAssertTrue(time.waitForExistence(timeout: 10))
         let address = "Noor+Work@plan.example"
         let link = app.links[address]
@@ -176,8 +176,10 @@ final class MailReaderUITest: MailUITestCase {
 
     func testSummaryPanelsReadAsNativeTextPairs() {
         launch(open: "receipt", extra: ["--mail-summary-panels"])
-        XCTAssertTrue(app.staticTexts["Expected 2 packages"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Delivered 1 today"].exists)
+        let expected = app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Expected 2 packages")).firstMatch
+        let delivered = app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Delivered 1 today")).firstMatch
+        XCTAssertTrue(expected.waitForExistence(timeout: 10))
+        XCTAssertTrue(delivered.exists)
         XCTAssertFalse(app.webViews.firstMatch.exists)
     }
 

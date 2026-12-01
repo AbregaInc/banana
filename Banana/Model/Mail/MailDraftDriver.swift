@@ -106,6 +106,9 @@ actor MailDraftDriver {
     func conversationsWithDrafts(among conversations: [MailConversationID]) async throws -> Set<MailConversationID> {
         try await store.conversationsWithDrafts(scope: scope, among: conversations)
     }
+    func draftStates(among conversations: [MailConversationID]) async throws -> (active: Set<MailConversationID>, suppressed: Set<MailConversationID>) {
+        try await store.draftStates(scope: scope, among: conversations)
+    }
     func page(account: String?, outbox: Bool, before: MailOrderKey?, limit: Int) async throws -> [MailDraftRecord] {
         try await store.draftPage(scope: scope, account: account, outbox: outbox, before: before, limit: limit)
     }
@@ -186,7 +189,7 @@ actor MailDraftDriver {
         let headers = MessageHeaders(payload: payload), extracted = MIMEStructure.extract(payload)
         // Do not turn an unavailable MIME body into an apparently empty editable draft.
         guard extracted.structure.cut == nil, extracted.missingBodyPartIDs.isEmpty, !extracted.bodyTooLarge, !extracted.malformedBody else { throw Failure.notEditable }
-        let prepared = try MailHTMLPreparer.prepare(plain: extracted.plain, html: extracted.html)
+        let prepared = try MailHTMLPreparer.prepare(plain: extracted.plain, html: extracted.html, preserveBlankLines: true)
         var body = prepared.text
         if let plain = extracted.plain, extracted.html != nil,
            body.blocks.allSatisfy({ block in
@@ -195,7 +198,7 @@ actor MailDraftDriver {
             // Use the sender's line breaks when the two alternatives differ only in spacing.
             let rendered = body.blocks.map { $0.runs.map(\.text).joined() }.joined(separator: " ")
             if rendered.split(whereSeparator: \.isWhitespace) == plain.split(whereSeparator: \.isWhitespace) {
-                body = try MailHTMLPreparer.prepare(plain: plain, html: nil).text
+                body = try MailHTMLPreparer.prepare(plain: plain, html: nil, preserveBlankLines: true).text
             }
         }
         let editable = extracted.html.flatMap { try? MailHTMLPreparer.editableDraftHTML($0) }
@@ -220,7 +223,7 @@ actor MailDraftDriver {
             }
         }
         if canEditDirectly, let editable, editable.signature != nil || editable.quote != nil {
-            body = try MailHTMLPreparer.prepare(plain: nil, html: editable.body).text
+            body = try MailHTMLPreparer.prepare(plain: nil, html: editable.body, preserveBlankLines: true).text
         }
         let id = existing?.snapshot.id ?? MailDraftID(raw: UUID().uuidString.lowercased())
         let from = headers.sender

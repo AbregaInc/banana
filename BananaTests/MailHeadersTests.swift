@@ -324,4 +324,23 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertEqual(plain.subject, "Café", "the same words come out either way: only an encoded word is touched")
         XCTAssertNil(headers([]).subject)
     }
+
+    func testParsedSenderRecoversDMARCFailingSenderWhileKeepingSenderAuthenticated() {
+        let dmarcFail = headers([
+            ("From", "Noor Haddad <noor@plan.example>"),
+            ("Authentication-Results", "mx.google.com; dmarc=fail header.from=other.example")
+        ])
+        XCTAssertNil(dmarcFail.sender)
+        XCTAssertFalse(dmarcFail.isSenderAuthenticated)
+        XCTAssertEqual(dmarcFail.parsedSender?.address, "noor@plan.example")
+        XCTAssertEqual(dmarcFail.parsedSender?.name, "Noor Haddad")
+
+        let twoFroms = headers([
+            ("From", "One <one@plan.example>"),
+            ("From", "Two <two@plan.example>")
+        ])
+        XCTAssertNil(twoFroms.parsedSender)
+        XCTAssertNil(twoFroms.sender)
+        XCTAssertFalse(twoFroms.isSenderAuthenticated)
+    }
 }

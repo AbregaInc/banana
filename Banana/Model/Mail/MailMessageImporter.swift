@@ -52,14 +52,18 @@ enum MailMessageImporter {
         // A minimal response cannot wipe previously fetched header fields. Missing labels
         // are independently unknown even when the headers are complete.
         if wire.payload?.headers != nil && fetched.headers.isComplete {
-            let headers = fetched.headers, sender = fetched.headers.sender
-            // From the account only when Gmail filed it as sent (or a draft): anyone can write the
-            // account's own address in From, and a message "from me" makes its recipients people
-            // the account has written to (MailCorrespondents). A read without labels keeps what an
-            // earlier one said.
+            let headers = fetched.headers
+            let parsed = headers.parsedSender
+            let authenticated = parsed != nil && headers.isSenderAuthenticated
+            let verifiedSender = authenticated ? parsed : nil
+            // From the account only when Gmail filed it as sent (or a draft) and auth passed:
+            // anyone can write the account's own address in From, and a message "from me" makes its
+            // recipients people the account has written to (`MailCorrespondents`).
             let filedAsMine = wire.labelIds.map { $0.contains("SENT") || $0.contains("DRAFT") } ?? flags.contains(.fromMe)
-            if let sender, myAddresses.contains(sender.key), filedAsMine { flags.insert(.fromMe) }
+            if let verifiedSender, myAddresses.contains(verifiedSender.key), filedAsMine { flags.insert(.fromMe) }
             else { flags.remove(.fromMe) }
+            if parsed != nil && !authenticated { flags.insert(.unverifiedSender) }
+            else { flags.remove(.unverifiedSender) }
             if let structure = fetched.structure {
                 if structure.attachments.isEmpty { flags.remove(.hasAttachment) } else { flags.insert(.hasAttachment) }
                 if structure.invite == nil { flags.remove(.hasInvite) } else { flags.insert(.hasInvite) }
@@ -72,7 +76,7 @@ enum MailMessageImporter {
                 func person(_ value: MailAddress) -> MailCorrespondents.Mailbox {
                     .init(address: value.key, name: MailAddressRules.displayName(value.name, address: value.address))
                 }
-                try MailCorrespondents.record(sender: sender.map(person),
+                try MailCorrespondents.record(sender: verifiedSender.map(person),
                     recipients: (headers.to.mailboxes + headers.cc.mailboxes).map(person),
                     fromMe: flags.contains(.fromMe), date: wire.internalDate ?? 0,
                     mine: myAddresses.union([account]), in: db)
@@ -80,7 +84,7 @@ enum MailMessageImporter {
             try db.execute(sql: """
                 UPDATE message SET fetch_state=max(fetch_state,1),from_addr=?,from_name=?,subject=?,
                   recipients=?,rfc_message_id=?,list_id=?,fts_dirty=1 WHERE msg_pk=?
-                """, arguments: [sender?.key, sender.flatMap { MailAddressRules.displayName($0.name, address: $0.address) },
+                """, arguments: [parsed?.key, parsed.flatMap { MailAddressRules.displayName($0.name, address: $0.address) },
                     headers.subject, json, headers.value("Message-ID"), headers.value("List-ID"), msgPK])
         }
         try db.execute(sql: """
@@ -152,7 +156,7 @@ enum MailMessageImporter {
                 toAddresses: recipients.to, ccAddresses: recipients.cc, subject: row["subject"] ?? "",
                 snippet: row["snippet"] ?? "", hasAttachment: flags.contains(.hasAttachment), hasInvite: flags.contains(.hasInvite),
                 listID: row["list_id"], hasUndeliveredIntent: pending.contains(pk), hasRefusedIntent: refused.contains(pk),
-                bananaLabelIDs: banana)
+                isSenderUnverified: flags.contains(.unverifiedSender), bananaLabelIDs: banana)
             return project(facts, recipients, row)
         }
     }

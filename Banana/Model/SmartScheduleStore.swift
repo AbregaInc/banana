@@ -70,6 +70,43 @@ final class SmartScheduleStore: ObservableObject {
     private var writtenTravel: [String: DateInterval] = [:]
     @Published private(set) var flightLegs: [FlightLeg] = []
 
+    private struct FlightParseCacheKey: Hashable, Sendable {
+        let title: String
+        let location: String?
+        let notes: String?
+    }
+    private var parsedFlightCache: [FlightParseCacheKey: FlightParser.Result?] = [:]
+
+    private func cachedParsedFlight(title: String, location: String?, notes: String?) -> FlightParser.Result? {
+        let key = FlightParseCacheKey(title: title, location: location, notes: notes)
+        if let cached = parsedFlightCache[key] { return cached }
+        let parsed = FlightParser.parse(title: title, location: location, notes: notes)
+        if parsedFlightCache.count >= 512 { parsedFlightCache.removeAll(keepingCapacity: true) }
+        parsedFlightCache[key] = parsed
+        return parsed
+    }
+
+    private func preparseFlights(for events: [TravelEvent]) async {
+        var missing: [FlightParseCacheKey] = []
+        var seen: Set<FlightParseCacheKey> = []
+        missing.reserveCapacity(events.count)
+        for event in events {
+            let key = FlightParseCacheKey(title: event.title, location: event.location, notes: event.notes)
+            guard parsedFlightCache[key] == nil, seen.insert(key).inserted else { continue }
+            missing.append(key)
+        }
+        guard !missing.isEmpty else { return }
+        let computed: [(FlightParseCacheKey, FlightParser.Result?)] = await Task.detached(priority: .utility) {
+            missing.map { ($0, FlightParser.parse(title: $0.title, location: $0.location, notes: $0.notes)) }
+        }.value
+        if parsedFlightCache.count + computed.count > 512 {
+            parsedFlightCache.removeAll(keepingCapacity: true)
+        }
+        for (key, result) in computed {
+            parsedFlightCache[key] = result
+        }
+    }
+
     /// Answer "where is this?" for a calendar location: remembered (and synced) for every event
     /// with the same location text, and every trip is re-timed at once.
     /// `mode` replaces the place's saved mode (nil = automatic); leave `replacingMode` false to
@@ -933,6 +970,7 @@ final class SmartScheduleStore: ObservableObject {
         guard settings.blockTravelTime else { return [] }
         // An incomplete read hands over fewer blocks; what is missing just isn't held to.
         writtenTravel = TravelBlockPolicy.writtenSpans(syncedBlocks, variant: .current)
+        await preparseFlights(for: travelEvents)
 
         let regularLegs = await computedCommuteLegs(
             for: meetings,
@@ -1005,7 +1043,7 @@ final class SmartScheduleStore: ObservableObject {
         // Parse each travel event once and reuse it for both start/end lists, instead of the two
         // separate compactMaps re-parsing the same event back-to-back.
         let flightEvents = travelEvents.filter {
-            FlightParser.parse(title: $0.title, location: $0.location, notes: $0.notes) != nil
+            cachedParsedFlight(title: $0.title, location: $0.location, notes: $0.notes) != nil
         }
         let flightStarts = flightEvents.map(\.start)
         let flightEnds = flightEvents.map(\.end)
@@ -1072,7 +1110,7 @@ final class SmartScheduleStore: ObservableObject {
             return ($0.start...max($0.start, $0.end), coordinate)
         }
         let arrivals: [(date: Date, coordinate: CLLocationCoordinate2D)] = travelEvents.compactMap {
-            guard let flight = FlightParser.parse(title: $0.title, location: $0.location, notes: $0.notes)
+            guard let flight = cachedParsedFlight(title: $0.title, location: $0.location, notes: $0.notes)
             else { return nil }
             let airport = flight.destination.coordinate
             let coordinate: CLLocationCoordinate2D
@@ -1103,7 +1141,7 @@ final class SmartScheduleStore: ObservableObject {
                 }
                 // Flights get a dedicated leave-by block that includes the airport buffer; a
                 // normal point-to-point ETA would incorrectly leave that waiting time bookable.
-                if FlightParser.parse(title: meeting.title, location: meeting.address, notes: nil) != nil {
+                if cachedParsedFlight(title: meeting.title, location: meeting.address, notes: nil) != nil {
                     continue
                 }
                 guard meeting.hasPhysicalLocation else { continue }
@@ -1364,6 +1402,7 @@ final class SmartScheduleStore: ObservableObject {
     }
 
     private func resolvedFlightLegs(from events: [TravelEvent]) async -> [FlightLeg] {
+        await preparseFlights(for: events)
         // Lodging spans (all-day / multi-day located events) — the arrival anchor.
         let lodging: [(range: ClosedRange<Date>, coord: CLLocationCoordinate2D, name: String)] = events.compactMap {
             guard $0.isAllDay || $0.end.timeIntervalSince($0.start) > 20 * 3600, let c = $0.coordinate else { return nil }
@@ -1402,7 +1441,7 @@ final class SmartScheduleStore: ObservableObject {
         // poorer copy and lose the departure leg, which needs the origin airport.
         var flights: [(e: TravelEvent, f: FlightParser.Result)] = []
         for e in events {
-            guard let f = FlightParser.parse(title: e.title, location: e.location, notes: e.notes) else { continue }
+            guard let f = cachedParsedFlight(title: e.title, location: e.location, notes: e.notes) else { continue }
             if let i = flights.firstIndex(where: { abs($0.e.start.timeIntervalSince(e.start)) < 120 && $0.f.destination.code == f.destination.code }) {
                 let existingRich = flights[i].e.coordinate != nil || flights[i].f.origin != nil
                 let newRich = e.coordinate != nil || f.origin != nil
@@ -1412,11 +1451,29 @@ final class SmartScheduleStore: ObservableObject {
             }
         }
 
+        struct BoardingRequest: Sendable {
+            let title: String
+            let location: String?
+            let notes: String?
+            let start: Date
+            let timeZoneIdentifier: String?
+        }
+        let boardingRequests = flights.map {
+            BoardingRequest(title: $0.e.title, location: $0.e.location, notes: $0.e.notes,
+                            start: $0.e.start, timeZoneIdentifier: $0.e.timeZone?.identifier)
+        }
+        let boardingTimes: [Date?] = boardingRequests.isEmpty ? [] : await Task.detached(priority: .utility) {
+            boardingRequests.map {
+                FlightParser.boardingTime(title: $0.title, location: $0.location, notes: $0.notes,
+                                          departure: $0.start,
+                                          timeZone: $0.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)))
+            }
+        }.value
+
         var legs: [FlightLeg] = []
-        for (e, f) in flights {
+        for (index, (e, f)) in flights.enumerated() {
             let intl = f.origin.map { $0.country != f.destination.country } ?? false
-            let boardingAt = FlightParser.boardingTime(title: e.title, location: e.location, notes: e.notes,
-                                                       departure: e.start, timeZone: e.timeZone)
+            let boardingAt = boardingTimes[index]
             // Once boarding is known, the policy is stated in boarding terms: reach the airport
             // 60 min before boarding domestically / 90 min internationally. When the source omits
             // boarding, preserve the conservative departure fallback (90 / 120 min). The fallback

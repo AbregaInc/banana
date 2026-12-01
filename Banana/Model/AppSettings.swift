@@ -87,10 +87,14 @@ final class AppSettings: ObservableObject {
     @Published var mealPhotoScanSince: Date? { didSet { save(); Self.mealPhotoScanChanged() } }
     /// Ask about meal photos the phone finds in the background: a notification per meal.
     @Published var mealPhotoAskEnabled: Bool { didSet { save(); Self.mealPhotoScanChanged() } }
+    /// Push banners for new incoming mail (`mailAlerts` device capability). On by default in Mail builds.
+    @Published var mailNotificationsEnabled: Bool { didSet { save(); Self.mailNotificationsChanged() } }
 
     /// Posted when any of the meal-photo settings changes, here or from another device: the phone's
     /// `MealPhotoScanner` acts on it without holding on to this object (a background launch has none).
     static let mealPhotoScanDidChange = Notification.Name("AppSettings.mealPhotoScanDidChange")
+    /// Posted when new-mail alert preference changes so device capabilities re-register immediately.
+    static let mailNotificationsDidChange = Notification.Name("AppSettings.mailNotificationsDidChange")
 
     /// The app's settings object, while there is one. Code that also runs in a background launch
     /// reads `currentMealPhotoScan` instead of reaching for this.
@@ -129,6 +133,7 @@ final class AppSettings: ObservableObject {
         var mealPhotoScanEnabled: Bool?
         var mealPhotoScanSince: Date?
         var mealPhotoAskEnabled: Bool?
+        var mailNotificationsEnabled: Bool?
     }
 
     init() {
@@ -150,6 +155,7 @@ final class AppSettings: ObservableObject {
         mealPhotoScanEnabled = snapshot?.mealPhotoScanEnabled ?? false
         mealPhotoScanSince = snapshot?.mealPhotoScanSince
         mealPhotoAskEnabled = snapshot?.mealPhotoAskEnabled ?? true
+        mailNotificationsEnabled = snapshot?.mailNotificationsEnabled ?? true
 
         // React to settings changed on another device, then pull whatever the cloud already holds.
         LegacyKVS.observeExternalChanges(tier: .personal) { [weak self] in self?.applyFromCloud() }
@@ -202,6 +208,18 @@ final class AppSettings: ObservableObject {
         NotificationCenter.default.post(name: mealPhotoScanDidChange, object: nil)
     }
 
+    static var currentMailNotificationsEnabled: Bool {
+        if let live { return live.mailNotificationsEnabled }
+        let cloud = LegacyKVS.shared.data(forKey: storageKey)
+            .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        let local = load(key: storageKey)
+        return cloud?.mailNotificationsEnabled ?? local?.mailNotificationsEnabled ?? true
+    }
+
+    private static func mailNotificationsChanged() {
+        NotificationCenter.default.post(name: mailNotificationsDidChange, object: nil)
+    }
+
     private func save() {
         // A cloud adoption assigns up to six properties; each didSet lands here. Skip entirely —
         // applyFromCloud persists once and fires ONE onChange (one Watch push) at the end,
@@ -217,7 +235,8 @@ final class AppSettings: ObservableObject {
                                 autoSleepAfterHour: autoSleepAfterHour, macMorningBriefing: macMorningBriefing,
                                 mealPhotoScanEnabled: mealPhotoScanEnabled,
                                 mealPhotoScanSince: mealPhotoScanSince,
-                                mealPhotoAskEnabled: mealPhotoAskEnabled)
+                                mealPhotoAskEnabled: mealPhotoAskEnabled,
+                                mailNotificationsEnabled: mailNotificationsEnabled)
         if let data = try? JSONEncoder().encode(snapshot) {
             UserDefaults.standard.set(data, forKey: key)
             // Only real local edits go to iCloud.
@@ -250,6 +269,7 @@ final class AppSettings: ObservableObject {
         if let v = snap.mealPhotoScanSince, v != mealPhotoScanSince { mealPhotoScanSince = v; changed = true }
         if let v = snap.mealPhotoScanEnabled, v != mealPhotoScanEnabled { mealPhotoScanEnabled = v; changed = true }
         if let v = snap.mealPhotoAskEnabled, v != mealPhotoAskEnabled { mealPhotoAskEnabled = v; changed = true }
+        if let v = snap.mailNotificationsEnabled, v != mailNotificationsEnabled { mailNotificationsEnabled = v; changed = true }
         applyingRemote = false
         guard changed else { return }
         // Mirror into local defaults so a later offline launch has the adopted values; one
@@ -273,7 +293,8 @@ final class AppSettings: ObservableObject {
                  sleepTimerMinutes: sleepTimerMinutes, autoSleepTimer: autoSleepTimer,
                  autoSleepAfterHour: autoSleepAfterHour, macMorningBriefing: macMorningBriefing,
                  mealPhotoScanEnabled: mealPhotoScanEnabled,
-                 mealPhotoScanSince: mealPhotoScanSince, mealPhotoAskEnabled: mealPhotoAskEnabled)
+                 mealPhotoScanSince: mealPhotoScanSince, mealPhotoAskEnabled: mealPhotoAskEnabled,
+                 mailNotificationsEnabled: mailNotificationsEnabled)
     }
 
     /// What a new install starts with (`init`): only settings that differ from it are seeded.
@@ -282,7 +303,8 @@ final class AppSettings: ObservableObject {
                  recordListenLocation: false, automaticAdSkip: true, eventAlertLeads: EventAlertPlan.defaultLeads,
                  mapsProvider: nil, sleepTimerMinutes: 45, autoSleepTimer: true, autoSleepAfterHour: 21,
                  macMorningBriefing: true, mealPhotoScanEnabled: false,
-                 mealPhotoScanSince: nil, mealPhotoAskEnabled: true)
+                 mealPhotoScanSince: nil, mealPhotoAskEnabled: true,
+                 mailNotificationsEnabled: true)
     }
 
     /// Another account signed in on this device and the person said to clear it first
@@ -305,6 +327,7 @@ final class AppSettings: ObservableObject {
         mealPhotoScanSince = nil
         mealPhotoScanEnabled = fresh.mealPhotoScanEnabled ?? false
         mealPhotoAskEnabled = fresh.mealPhotoAskEnabled ?? true
+        mailNotificationsEnabled = fresh.mailNotificationsEnabled ?? true
         applyingRemote = false
         UserDefaults.standard.removeObject(forKey: key)
         onChange?()
@@ -337,6 +360,7 @@ final class AppSettings: ObservableObject {
         take(snap.mealPhotoScanSince, &mealPhotoScanSince, "mealPhotoScanSince")
         take(snap.mealPhotoScanEnabled, &mealPhotoScanEnabled)
         take(snap.mealPhotoAskEnabled, &mealPhotoAskEnabled)
+        take(snap.mailNotificationsEnabled, &mailNotificationsEnabled)
         applyingRemote = false
         guard changed else { return }
         save()

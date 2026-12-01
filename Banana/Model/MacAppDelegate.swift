@@ -53,7 +53,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in EventAlerts.cleared(id, tellService: false) }
             return
         }
-        if BananaService.isMailPush(userInfo) {
+        if let target = BananaService.mailClearTarget(userInfo) {
+            #if !BANANA_PUBLIC
+            Task { @MainActor in MailPushes.cleared(target, tellService: false) }
+            #endif
+            return
+        }
+        if BananaService.isMailPush(userInfo) || BananaService.isMailAlertPush(userInfo) {
             Task { @MainActor in _ = await MailPushWake.catchUp() }
             return
         }

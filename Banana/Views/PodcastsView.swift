@@ -120,6 +120,7 @@ struct PodcastsView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .shellBottomBarClearance()
                     .tint(.gray)
                     .accessibilityIdentifier("library.list")
                     .refreshable {
@@ -181,6 +182,7 @@ extension PodcastsView {
             }
             .padding(DS.Space.xl)
         }
+        .shellBottomBarClearance()
         .refreshable { await downloads.refreshFeedsAndReconcile(force: true) }
     }
 
