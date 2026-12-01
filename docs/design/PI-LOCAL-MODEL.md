@@ -190,7 +190,7 @@ Qwen3.5 4B keeps `directToolUse: false` in `Banana/Pi/Resources/pi-local-model.j
 Future optimization paths on local inference (`mlx-serve`) and `pi-durable`:
 1. **Suffix KV-cache reuse / RoPE position shifting** across compacted middle spans when multi-page emails or long multi-turn histories exceed 32K.
 2. **Scoped `tool_search` schema compilation** when Apple Foundation Models support open/dynamic subset expansion within a finite schema budget.
-3. **On-device streaming voice (STT/VAD):** evaluate [moonshine-ai/moonshine](../REFERENCES.md#voice) alongside Apple's `SpeechAnalyzer` and `FluidAudio`/Parakeet when planning live voice input for Assistant.
+3. **On-device streaming voice and transcript cleanup:** evaluate [moonshine-ai/moonshine](../REFERENCES.md#voice) alongside Apple's `SpeechAnalyzer` and `FluidAudio`/Parakeet for live voice input, plus [satviksinha/dictate](../REFERENCES.md#satviksinhadictate) and [Spokenly Cleanup 1](../REFERENCES.md#spokenly-local-model-cleanup-spokenly-cleanup-1) for on-device dictation cleanup and fidelity checking.
 
 ## Open
 
