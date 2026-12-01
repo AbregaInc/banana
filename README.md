@@ -1,147 +1,181 @@
 # Banana
 
-Banana borrows its speed from **Superhuman** and **Vimcal**: keyboard-first, built for
-someone who lives in it all day. Those two live in one inbox or one calendar; Banana
-covers your whole day, and we're building toward an agent that can act on it directly,
-the way a coding agent acts on a codebase, instead of a chatbot bolted on top.
+Banana is a daily planner and assistant for iPhone, iPad, Mac, and Apple Watch, paired with an AGPL-3.0 backend and web companion in [`Service/`](Service/README.md). The native clients are built in Swift with UIKit, AppKit, and SwiftUI around multi-account Google Calendar coordination, fast timeline rendering at large event counts, local MLX tool execution with `pi-durable`, and self-hostable sync.
 
-It brings your calendar, reminders, routines, meals, workouts, sleep, weather, and
-podcasts into one plan, on iPhone, iPad, Apple Watch, and Mac.
+[App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) | [Mac Stable](https://bananatheapp.com/download/mac) | [Mac Beta](https://bananatheapp.com/download/mac-beta) | [TestFlight](https://testflight.apple.com/join/47yxmU8U) | [Web app](https://app.bananatheapp.com/) | [Site](https://bananatheapp.com/)
 
-![Banana on Mac: a five-day calendar with reminders, routines, and travel time alongside meetings](docs/readme/assets/plan-mac.png)
+<p align="center">
+  <img src="docs/readme/assets/mac-assistant.png" width="820" alt="Banana for Mac showing five-day calendar across three Google accounts with travel-time blocks and the Ask or add assistant panel">
+  <br>
+  <sub>Five-day Plan view across three Google accounts on macOS with travel buffers and the Ask or add assistant panel.</sub>
+</p>
 
-![Banana on iPhone: a day view mixing events, reminders, a workout, and sleep](docs/readme/assets/plan-phone.png)
-![Logging a meal from a photo, with calories and macros pulled from USDA data](docs/readme/assets/nutrition-phone.png)
-![Podcast player with transcript and notes](docs/readme/assets/listen-phone.png)
-![A recorded workout with heart-rate and pace charts](docs/readme/assets/move-phone.png)
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/readme/assets/phone-plan.png" width="200" alt="Banana iPhone Day view showing events, overdue reminders, and travel buffers">
+      <br>
+      <sub>Day timeline, reminders, and transit buffers</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/readme/assets/phone-busy.png" width="200" alt="Banana iPhone onboarding showing cross-calendar Busy copies across three Google accounts">
+      <br>
+      <sub>Cross-calendar Busy block setup</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/readme/assets/phone-assistant.png" width="200" alt="Banana iPhone Ask or add assistant showing schedule summary routed to a paired Mac">
+      <br>
+      <sub>Assistant queries routed to your Mac</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/readme/assets/phone-desktop-link.png" width="200" alt="Banana Desktop Link settings showing local network and Tailscale status">
+      <br>
+      <sub>Desktop Link over LAN or Tailscale</sub>
+    </td>
+  </tr>
+</table>
 
 ## What it does
 
-- **Plan:** Google Calendar, Apple Reminders, routines, weather and travel time on one
-  timeline, by day or by week. Alarms use Apple's **AlarmKit**, so they ring through
-  silent mode and Focus, even when the app is closed.
-- **Nutrition:** meals from a photo, a barcode, a sentence or a search of the bundled
-  USDA food database, with supplements and medication ticked off beside them.
-- **Listen:** a podcast player with downloads, on-device transcripts and voice notes,
-  and Apple Music as a wake source.
-- **Move and sleep:** workouts recorded on Apple Watch, Apple Health trends, and each
-  night's sleep.
+### Multi-account Google Calendar and Busy blocks
 
-## Try it
+- Combines calendars across multiple Google accounts alongside reminders and system wake alarms (`AlarmKit`) in one timeline.
+- [Busy blocks](https://bananatheapp.com/guides/how-busy-blocks-work/) mirror your occupied windows onto other selected calendars as generic `Busy` events without exposing event titles, deduplicate existing third-party busy copies such as Reclaim copies, and add walking or driving buffers around located events.
+- Includes 1-on-1 scheduling links served through [`Service/`](Service/README.md) at `book.bananatheapp.com/<slug>`.
 
-The public beta is on TestFlight: https://testflight.apple.com/join/47yxmU8U
+### Local AI and Desktop Link
 
-## Contributing
+- Natural-language search, schedule Q&A, and calendar edits run through structured native tool calls backed by `pi-durable` (`1.7.0`, pinned in [`Config/Package.resolved`](Config/Package.resolved)).
+- On Apple silicon Macs running macOS 26.2 or later, Banana bundles [`mlx-serve`](docs/design/PI-LOCAL-MODEL.md) (`26.11.4`) and picks a quantized MLX model sized to your Mac's unified memory in [`PinnedModelFiles.swift`](Banana/Pi/PinnedModelFiles.swift) (`MacInferenceTier.select`). Downloads run only when you start them (`LocalModelDownloadPolicy`) and verify every file with SHA-256:
 
-Bug fixes and performance fixes are the contributions we want most. Open an issue,
-wait for a maintainer to label it `approved` and assign it to you, then open a PR that
-closes it. UI and UX changes are different: design and product decisions get made in
-the issue, before any code exists, not in the diff. Anything that touches data
-collection, storage, or what leaves the device should default to the more protective
-option, even when it's more work. Banana's own feedback reports are the model: they're
-useful because they're detailed, and scrubbed before they leave the device.
+| Mac unified memory | Pinned Hugging Face model | Download | Runtime RAM | Notes |
+| --- | --- | --- | --- | --- |
+| 32 GiB or more | `mlx-community/gemma-4-26b-a4b-it-4bit` | 15.4 GB | ~13.5 to 17.9 GB | Default high-memory tier |
+| 24 GiB | `mlx-community/NVIDIA-Nemotron-3.5-Bolt-E4B-OptiQ-4bit` | 6.56 GB | ~6.2 to 8.5 GB | Vision sidecar omitted |
+| Under 24 GiB / fallback | `mlx-community/Qwen3.5-4B-4bit` | 3.1 GB | ~3.8 to 4.7 GB | Compact local fallback |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full process, including the CLA every
-contribution needs.
+- When no Mac model or Desktop Link endpoint is active, Banana falls back to Apple Foundation Models on supported OS releases.
+- **Desktop Link** ([`Banana/Pi/`](Banana/Pi/)) connects iPhone and iPad to a paired Mac's local model over your LAN, over Tailscale, or through an end-to-end encrypted relay using `HKDF-SHA256` and `ChaCha20-Poly1305` (`ChaChaPoly.seal` / `open` in [`DesktopCloudRelay.swift`](Banana/Pi/DesktopCloudRelay.swift)).
 
-## License
+### Wake alarms and optional modules
 
-Native clients and shared code are **GPL-3.0-only** ([LICENSE](LICENSE)); the cloud
-service and browser app are **AGPL-3.0-only** ([Service/LICENSE](Service/LICENSE)).
-[LICENSING.md](LICENSING.md) has the path-level scope, third-party exceptions, and the
-separate treatment of the name and artwork. Dependencies and data retain their own
-terms, recorded in [NOTICE.md](NOTICE.md).
+- All channels include `AlarmKit` wake alarms that fire through system silent mode and optionally hand off playback to subscribed podcasts or Apple Music once you open the app (details in [`docs/features/alarm-podcast-fitness.md`](docs/features/alarm-podcast-fitness.md)).
+- Non-App-Store builds optionally compile in HealthKit workouts (`workouts`), food/nutrition logs (`food`), speech-transcribed voice notes (`notes`), podcast playback and Apple Watch sync (`podcasts`), and Beta-only Gmail (`email`). Excluded modules are stripped at build time along with their linked frameworks, entitlements, Info.plist usage descriptions, background modes, and privacy manifest entries via [`Config/Modules.json`](Config/Modules.json).
 
-Official App Store and TestFlight distribution permissions are a separate publication
-review item; the public source licenses alone do not establish those permissions. See
-[the publication checklist](docs/publication/readiness.md).
+## Channels and build flags
 
-## Building it yourself
+A single `main` branch feeds all four distribution channels using build flags in [`Config/Base.xcconfig`](Config/Base.xcconfig) and [`docs/release/RELEASE-PROCESS.md`](docs/release/RELEASE-PROCESS.md):
 
-```sh
-brew install xcodegen
-xcodegen generate        # writes Banana.xcodeproj from project.yml
-mkdir -p Banana.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
-cp Config/Package.resolved Banana.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-open Banana.xcodeproj    # scheme Banana, any iPhone simulator
+| Channel | Distribution | Modules flag | Email | Local AI |
+| --- | --- | --- | --- | --- |
+| App Store | App Store Connect (iOS/iPadOS) | `BANANA_APP_STORE_MODULES` empty (Plan + Assistant only) | `BANANA_LOCAL_EMAIL = NO` | `YES` |
+| Stable | TestFlight + direct Mac download | `BANANA_MODULES` enables `workouts`, `food`, `notes`, `podcasts` | `BANANA_LOCAL_EMAIL = NO` | `YES` |
+| Beta | Beta TestFlight + Mac Beta | `BANANA_MODULES` enables all modules (`BANANA_UNRELEASED = YES`) | `BANANA_LOCAL_EMAIL = YES` | `YES` |
+| Web / API | Hosted or self-hosted [`Service/`](Service/README.md) | Node 24 LTS + SQLite or Cloudflare Workers (D1, R2, Durable Objects) | N/A | N/A |
+
+## Engineering and measured performance
+
+- **Strict UI latency budgets** ([`docs/performance/ui-performance-contract.md`](docs/performance/ui-performance-contract.md)): 8.3 ms frame budget for 120 Hz ProMotion, direct manipulation p95 under 10 ms (flagged above 20 ms), general UI transitions targeted at 32 to 50 ms, and a 100 ms hard ceiling including cold caches ([`docs/performance/regression-testing.md`](docs/performance/regression-testing.md)).
+- **Physical device calendar benchmark** ([full trace writeup](https://bananatheapp.com/blog/optimizing-calendar-rendering-with-ai/)): replacing `UIScrollView` calendar grids with `UICollectionView` (`UIHostingConfiguration` on iOS, `NSCollectionView` on macOS) was measured with Instruments Animation Hitches on an iPhone 14 Pro loaded with 36,500 events across 12 calendars over 365 days:
+  - Week view scroll app update dropped from 14.9 to 15.1 ms p50 (46.1 to 47.6 ms p95, 90.9 to 100.9 ms max) to 2.3 to 2.4 ms p50 (7.2 to 7.3 ms p95, 12.0 to 12.7 ms max).
+  - Day block preparation mean dropped from 29.1 ms (104 to 108 blocks) to 16.4 ms (48 blocks).
+  - Rendered block image memory dropped from 14.4 MB to 10.0 MB.
+- **Idempotent provider operation journal** ([`Service/src/provider-operation.js`](Service/src/provider-operation.js), [`Service/src/operation-sweep.js`](Service/src/operation-sweep.js)): mutating requests write to a SQLite/D1 `provider_operations` table keyed by `(account_id, operation_id)` with SHA-256 canonical request hashes and encrypted dispatch/response blobs. Stale unsent calendar edits return HTTP 412 instead of overwriting newer edits or sending late guest notifications, while dispatched writes reconcile against the provider before retry.
+- **Test suites**: 333 Swift test files in `BananaTests/` and 54 Node test files (631 tests in [`Service/README.md`](Service/README.md)) in `Service/test/`.
+
+## Privacy, sync, and self-hosting
+
+- Native calendar and email traffic talks directly to Google unless you turn on web access, booking links, cross-device module sync, or the Desktop Link cloud relay ([`docs/design/ACCOUNTS.md`](docs/design/ACCOUNTS.md)).
+- Web/sync sign-in exchanges a Google `serverAuthCode`, shares sessions on Apple hardware via iCloud Keychain, and encrypts provider tokens at rest in `Service/` using `AES-256-GCM` bound to `google_sub` ([`Service/src/crypto.js`](Service/src/crypto.js)).
+- Account deletion requires a fresh Google sign-in check, revokes stored Google tokens, and deletes all database rows for the account.
+- Health data sync stays off unless explicit consent is recorded, and non-App-Store health/audio/photo privacy keys are omitted from the App Store `PrivacyInfo.xcprivacy` ([`Config/Modules.json`](Config/Modules.json)).
+- `Service/` uses plain JavaScript handlers and SQL shared by two supported backends: Cloudflare Workers (D1, R2, Durable Objects) or self-hosted Node 24 LTS with local SQLite (`DATABASE_PATH` and `DATA_DIR`).
+
+## Run it yourself
+
+### 1. Backend API and web preview (no Apple hardware required)
+
+Requires Node `24.22.1` or newer (`24.x` LTS, see `.node-version`). Run the entire backend and web test suite offline against in-memory SQLite with fake Google and APNs transports:
+
+```bash
+cd Service
+npm ci
+npm test
 ```
 
-`Config/Package.resolved` preserves the reviewed direct and transitive package
-revisions outside the generated project. Copy it again after regenerating the project;
-review dependency upgrades and refresh notices together.
+Start a local self-hosted server backed by SQLite and a local object directory:
 
-That is enough for a simulator. The build uses the stand-in names in `Config/Base.xcconfig`:
-it runs on sample or local data, with iCloud sync and Google sign-in switched off, because
-both belong to whoever signs the app.
+```bash
+cd Service
+DATABASE_PATH=./banana.db DATA_DIR=./data PORT=8787 npm start
+```
 
-The [native sample-data fixtures](docs/testing/demo-mode.md) are available to automated tests.
-The cloud service has its own [setup and test instructions](Service/README.md).
+Or launch the local UI preview script without Google OAuth credentials via [`Service/tools/web-preview.mjs`](Service/tools/web-preview.mjs):
 
-For your own devices, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig`
-(not tracked) and give it:
+```bash
+cd Service
+node tools/web-preview.mjs
+```
 
-- **Your Apple developer team and a bundle id prefix you own.** The app uses iCloud,
-  HealthKit, WeatherKit, time-sensitive notifications and push, so it needs a paid developer
-  account; a free one cannot sign those.
-- **An iCloud container**, `iCloud.<your bundle id>` unless you name another, created under
-  your team. Devices signed by you sync with each other through it, and with nobody else.
-- **A Google OAuth client id** of type iOS for your bundle id, if you want Google Calendar.
-  Without one the app has no Google sign-in.
+Open `http://localhost:8899/__preview/login` in a browser to inspect the login, app, and booking pages. See [`Service/README.md`](Service/README.md) for Cloudflare deployment and environment variables.
 
-`tools/ios-install.sh` and `tools/mac-install.sh` build Release and install over the app on
-a device; they stop when there is no `Config/Local.xcconfig`. `tools/ui-tests.sh` runs the
-UI tests in a simulator with or without one.
+### 2. Simulator and demo suites (Apple silicon Mac)
 
-### Requirements
+Requires an Apple silicon Mac, Xcode `27.1` (with the iOS `26.1+` and watchOS platform runtimes installed), `xcodegen`, and resolved Swift packages in [`Config/Package.resolved`](Config/Package.resolved):
 
-- Xcode 27.1 (validated for this source snapshot) and an Apple silicon Mac. Native Mac builds target arm64 only.
-- An iPhone or iPad running **iOS 26.1 or later**.
-- **The watchOS platform installed in Xcode** (Settings → Components → watchOS). The app
-  embeds a Watch app, so the whole project won't build without it.
-- An **Apple Watch** to record/test fitness data (HealthKit workouts, motion, GPS don't
-  work in the Simulator).
-- A physical iPhone to test ringing (alarms don't fire in the Simulator).
-- Optional: an **Apple Music subscription** for the Apple Music wake source, with
-  **MusicKit enabled** for the App ID (see [feature notes](docs/features/alarm-podcast-fitness.md)).
+```bash
+xcodegen generate
+open Banana.xcodeproj
+```
 
-### Build & run on your iPhone
+Run the sample-data tests ([`docs/testing/demo-mode.md`](docs/testing/demo-mode.md)) or UI test suite from the terminal:
 
-1. Regenerate the Xcode project (only needed if you change `project.yml`):
-   ```sh
-   xcodegen generate
-   ```
-2. Open it:
-   ```sh
-   open Banana.xcodeproj
-   ```
-3. Set signing: select the **Banana** target → *Signing & Capabilities* → pick your
-   Apple ID team. Do the same for the **BananaWidgetExtension** target. The full app capabilities require a paid
-   Apple developer account; see the configuration steps above.
-4. Plug in your iPhone, select it as the run destination, and press ▶.
-5. First launch: tap **"Allow alarms to wake you"** and grant the permission.
-6. Toggle on a few times and lock the phone to test.
+```bash
+./tools/demo-tests.sh models
+./tools/ui-tests.sh phone
+```
 
-More on the alarm tone, wake sources, podcasts, Apple Music, and Watch fitness
-recording: [docs/features/alarm-podcast-fitness.md](docs/features/alarm-podcast-fitness.md).
+### 3. Build for your own iPhone, iPad, and Mac
+
+Copy [`Config/Local.example.xcconfig`](Config/Local.example.xcconfig) to `Config/Local.xcconfig` (gitignored), add your Apple Development Team and bundle identifier prefix, regenerate the Xcode project, and run the install scripts:
+
+```bash
+cp Config/Local.example.xcconfig Config/Local.xcconfig
+xcodegen generate
+./tools/ios-install.sh
+./tools/mac-install.sh
+```
+
+## Current limitations
+
+- **Apple platforms only for native UI**: native clients target `iOS 26.1+`, `iPadOS 26.1+`, `macOS 26.0+`, and `watchOS`. Android, Linux, and Windows have no native app.
+- **Web companion scope**: `app.bananatheapp.com` handles account settings, calendar selection, busy-block alerts, booking links, and account deletion rather than full timeline editing.
+- **Google Calendar only**: CalDAV, iCloud Calendar, and Microsoft 365 calendar accounts are not supported yet.
+- **Email module availability**: Gmail support (`BANANA_MODULE_EMAIL`) is compiled only in Beta builds and source (`BANANA_UNRELEASED = YES`), not App Store or Stable releases.
+- **Local MLX and Xcode requirements**: embedded `mlx-serve` inference requires an Apple silicon Mac on `macOS 26.2+` with sufficient unified memory for the chosen model tier; building the full Xcode project requires Apple's watchOS platform component installed.
 
 ## Project layout
 
-| Path | What's there |
+| Path | Contents |
 | --- | --- |
-| `Banana/`, `BananaWidget/` | iPhone/iPad app and its Live Activity/widget |
-| `BananaMac/` | Mac app |
-| `BananaWatch/`, `BananaWatchWidget/` | Watch app and its widget |
-| `Shared/` | Model and sync code used by every native client |
-| `Service/` | The cloud service and browser app (Cloudflare Workers); see [Service/README.md](Service/README.md) |
-| `LandingPage/` | The marketing site |
-| `project.yml` | xcodegen project definition for all native targets |
-| `docs/` | Design, performance, publication, and feature documentation |
-| `tools/` | Build, install, test, and generator scripts |
+| `Banana/` | iOS and iPadOS app source (`Banana/Pi/` contains local AI and Desktop Link) |
+| `BananaMac/` | macOS native app |
+| `BananaWatch/`, `BananaWatchWidget/`, `BananaWidget/` | watchOS app and WidgetKit extensions |
+| `Shared/` | Shared Swift models and utilities |
+| `Service/` | AGPL-3.0 backend API and web app (Node 24 + SQLite or Cloudflare Workers) |
+| `Config/` | [`Base.xcconfig`](Config/Base.xcconfig), [`Local.example.xcconfig`](Config/Local.example.xcconfig), [`Modules.json`](Config/Modules.json), and [`Package.resolved`](Config/Package.resolved) |
+| `BananaTests/`, `BananaUITests/`, `BananaMacUITests/` | Swift unit/integration suites and iOS/macOS UI test targets |
+| `BananaNativePerformanceUITests/`, `PerformanceHarness/`, `PerformanceInfrastructure/` | Instruments performance harnesses and frame-budget test targets |
+| `LandingPage/` | Website, documentation guides, and engineering blog posts |
+| `tools/` | Build, install, release verification, and privacy-check scripts |
+| `docs/` | Architecture notes, performance contracts, release workflow, and [`publication/readiness.md`](docs/publication/readiness.md) |
 
-## UI performance requirements
+## Contributing
 
-The [UI performance contract](docs/performance/ui-performance-contract.md) defines the required
-8.3 ms frame budget, direct-manipulation latency, 32–50 ms UI response goals, and strict 100 ms
-ceiling, including caching, preloading, and durable optimistic-action requirements.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CLA.md`](CLA.md), and [`SECURITY.md`](SECURITY.md). Bug fixes and performance patches are welcome by pull request. User-facing UI changes start with an issue and mockups referencing [`docs/design/UX-PRINCIPLES.md`](docs/design/UX-PRINCIPLES.md). Commits pushed to public branches must pass `./tools/private-text-check.sh --commit HEAD`.
 
-Performance changes must follow the [persistent regression testing protocol](docs/performance/regression-testing.md).
+## License
+
+- Native Apple apps, shared Swift libraries, and developer tooling: `GPL-3.0-only` ([`LICENSE`](LICENSE)).
+- Hosted and self-hosted backend and web app (`Service/`): `AGPL-3.0-only` ([`Service/LICENSE`](Service/LICENSE)).
+- Commercial licensing options, third-party notices, and publication checks: [`LICENSING.md`](LICENSING.md), [`NOTICE.md`](NOTICE.md), and [`docs/publication/readiness.md`](docs/publication/readiness.md).
