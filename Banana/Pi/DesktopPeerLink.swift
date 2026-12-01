@@ -338,9 +338,15 @@ enum DesktopPeerLink {
                 }
             }
             try Task.checkCancellation()
-            if localOnly, let path = connection.currentPath,
-               path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
-                return connection
+            if localOnly, let path = connection.currentPath {
+                if path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
+                    return connection
+                }
+                #if targetEnvironment(simulator)
+                if path.usesInterfaceType(.loopback) {
+                    return connection
+                }
+                #endif
             }
             if !localOnly { return connection }
             throw Failure.unavailable

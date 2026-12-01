@@ -22,6 +22,11 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         let arguments = ProcessInfo.processInfo.arguments
         if MailKeyDriver.requested || arguments.contains("--ui-audit") || arguments.contains("--snapshot-app-store") { return }
         #endif
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        MainActor.assumeIsolated {
+            if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }
+        }
+        #endif
         #if BANANA_DIRECT
         MainActor.assumeIsolated { DirectMacUpdater.shared.start() }
         #endif
@@ -33,9 +38,6 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
             BananaAccount.shared.start()
             // The data platform's engine, unless `--no-space-sync` (`SpaceSyncFlag`).
             SpaceSyncLaunch.startIfAsked()
-            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }
-            #endif
         }
     }
 

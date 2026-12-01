@@ -253,7 +253,7 @@ struct AssistantView: View {
                 }
             }
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            if assistant.available && !assistant.isDiagnostic {
+            if (assistant.available || assistant.isDesktopPaired) && !assistant.isDiagnostic {
                 if assistant.isDesktopPaired {
                     Menu {
                         if assistant.usesDesktopPeer {
