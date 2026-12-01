@@ -148,6 +148,29 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(notesCard?.notes?.length, 5);
   assert.equal(notesCard?.notes?.[0].id, 'n-1');
   assert.equal(notesCard?.notes?.[0].createdAt, '2026-11-29');
+
+  // 10. read_booking_link builds booking_link card
+  const bookingCard = buildToolCard(
+    'read_booking_link',
+    JSON.stringify({
+      available: true,
+      hasConfirmedLink: true,
+      canShare: true,
+      handle: 'noor',
+      bookingURL: 'https://book.bananatheapp.com/noor',
+      bookingTypes: [
+        { title: '30-minute chat', slug: '30m', durationMinutes: 30, active: true, url: 'https://book.bananatheapp.com/noor/30m' },
+      ],
+    }),
+  );
+  assert.equal(bookingCard?.kind, 'booking_link');
+  assert.equal(bookingCard?.title, 'Booking link');
+  assert.equal(bookingCard?.bookingURL, 'https://book.bananatheapp.com/noor');
+  assert.equal(bookingCard?.bookingHandle, 'noor');
+  assert.equal(bookingCard?.hasConfirmedLink, true);
+  assert.equal(bookingCard?.canShare, true);
+  assert.equal(bookingCard?.bookingTypes?.length, 1);
+  assert.equal(bookingCard?.bookingTypes?.[0].durationMinutes, 30);
 });
 
 test('buildToolCard omits empty results and malformed payloads cleanly', () => {

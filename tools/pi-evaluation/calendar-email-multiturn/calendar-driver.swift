@@ -1,5 +1,22 @@
 import Foundation
 
+struct InputAttendee: Decodable {
+    let name: String?
+    let email: String
+    let status: String?
+    let isOrganizer: Bool?
+    let isCurrentUser: Bool?
+}
+
+struct InputContact: Decodable {
+    let name: String?
+    let email: String
+    let source: String?
+    let metCount: Int?
+    let lastSeen: String?
+    let isPreferredPick: Bool?
+}
+
 struct InputEvent: Decodable {
     let id: String?
     let title: String
@@ -12,11 +29,13 @@ struct InputEvent: Decodable {
     let details: String?
     let skipped: Bool?
     let isRecurring: Bool?
+    let recurrenceSummary: String?
     let myResponse: String?
     let othersAllDeclined: Bool?
     let showsAsFree: Bool?
     let joinURL: String?
     let alsoOnCalendars: [String]?
+    let attendees: [InputAttendee]?
 }
 
 struct InputWorkout: Decodable {
@@ -129,6 +148,7 @@ struct DriverInput: Decodable {
     let now: String
     let timeZone: String
     let events: [InputEvent]?
+    let contacts: [InputContact]?
     let workouts: [InputWorkout]?
     let sleepHealth: InputSleepHealth?
     let tasks: [InputTask]?
@@ -137,6 +157,7 @@ struct DriverInput: Decodable {
     let podcasts: [InputPodcastShow]?
     let argumentsRaw: String
     let mailTool: String?
+    let actionTool: String?
 }
 
 func makeISO(_ iso: String) -> Date {
@@ -150,6 +171,15 @@ func makeISO(_ iso: String) -> Date {
 func buildRecords(_ inputEvents: [InputEvent], calendar: Calendar) -> [AssistantCalendarQuery.EventRecord] {
     inputEvents.compactMap { ev in
         guard let day = try? AssistantCalendarQuery.parseDay(ev.date, calendar: calendar) else { return nil }
+        let attendees = (ev.attendees ?? []).map {
+            AssistantCalendarQuery.AttendeeRecord(
+                name: $0.name,
+                email: $0.email,
+                status: $0.status,
+                isOrganizer: $0.isOrganizer ?? false,
+                isCurrentUser: $0.isCurrentUser ?? false
+            )
+        }
         if ev.isAllDay == true {
             let end = calendar.date(byAdding: .day, value: 1, to: day)!
             return AssistantCalendarQuery.EventRecord(
@@ -168,7 +198,8 @@ func buildRecords(_ inputEvents: [InputEvent], calendar: Calendar) -> [Assistant
                 othersAllDeclined: ev.othersAllDeclined ?? false,
                 showsAsFree: ev.showsAsFree ?? false,
                 joinURL: ev.joinURL,
-                alsoOnCalendars: ev.alsoOnCalendars ?? []
+                alsoOnCalendars: ev.alsoOnCalendars ?? [],
+                attendees: attendees
             )
         }
         let sParts = (ev.start ?? "09:00").split(separator: ":").compactMap { Int($0) }
@@ -191,7 +222,8 @@ func buildRecords(_ inputEvents: [InputEvent], calendar: Calendar) -> [Assistant
             othersAllDeclined: ev.othersAllDeclined ?? false,
             showsAsFree: ev.showsAsFree ?? false,
             joinURL: ev.joinURL,
-            alsoOnCalendars: ev.alsoOnCalendars ?? []
+            alsoOnCalendars: ev.alsoOnCalendars ?? [],
+            attendees: attendees
         )
     }
 }
@@ -396,6 +428,187 @@ enum CalendarEmailDriverMain {
                     "isComplete": true,
                 ]))
 
+            case "search_contacts":
+                let req = try AssistantContactQuery.Request.parse(args)
+                let candidates = (input.contacts ?? []).map { contact in
+                    AssistantContactQuery.Candidate(
+                        name: contact.name,
+                        email: contact.email,
+                        source: contact.source ?? "calendar",
+                        metCount: contact.metCount ?? 0,
+                        lastSeen: contact.lastSeen.flatMap { try? AssistantCalendarQuery.parseDay($0, calendar: cal) },
+                        isPreferredPick: contact.isPreferredPick ?? false
+                    )
+                }
+                let ranked = AssistantContactQuery.rankAndDedupe(query: req.query, candidates: candidates, limit: req.limit)
+                let formatted: [[String: Any]] = ranked.map { candidate in
+                    var entry: [String: Any] = [
+                        "email": candidate.email,
+                        "source": candidate.source,
+                        "metCount": candidate.metCount,
+                    ]
+                    if let name = candidate.name { entry["name"] = name }
+                    return entry
+                }
+                print(try jsonString([
+                    "contacts": formatted,
+                    "returnedCount": formatted.count,
+                    "contactsAuthorized": false,
+                ]))
+
+            case "validate_event":
+                guard let rawTitle = args["title"] as? String, !rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw AssistantFailure(message: "Give the event a title.")
+                }
+                let isAllDay = (args["isAllDay"] as? Bool) == true
+                let startDate: Date
+                if let rawSourceStart = args["sourceStart"] as? String, !rawSourceStart.isEmpty {
+                    guard let parsed = ISO8601DateFormatter().date(from: rawSourceStart) else {
+                        throw AssistantFailure(message: "Use ISO-8601 timestamps for sourceStart and sourceEnd.")
+                    }
+                    startDate = parsed
+                } else {
+                    let dayText = (args["day"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let dayDate: Date
+                    if let dayText, !dayText.isEmpty {
+                        let key = AssistantLocalDay.key(dayText, now: now, calendar: cal)
+                        dayDate = try AssistantCalendarQuery.parseDay(key, calendar: cal)
+                    } else {
+                        dayDate = cal.startOfDay(for: now)
+                    }
+                    if isAllDay {
+                        startDate = dayDate
+                    } else if let rawTime = args["time"] as? String, !rawTime.isEmpty {
+                        let parts = rawTime.split(separator: ":").compactMap { Int($0) }
+                        guard parts.count == 2, (0..<24).contains(parts[0]), (0..<60).contains(parts[1]),
+                              let built = cal.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: dayDate) else {
+                            throw AssistantFailure(message: "Use 24-hour HH:mm format for the event time.")
+                        }
+                        startDate = built
+                    } else {
+                        startDate = dayDate
+                    }
+                }
+                let availableCalendars = Array(Set(records.compactMap(\.calendarTitle))).sorted().map { (id: $0.lowercased(), title: $0) }
+                var resolvedCalendarTitle: String?
+                if let rawCalendar = args["calendar"] as? String, !rawCalendar.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    guard let matchedCal = AssistantCalendarQuery.resolveCalendar(named: rawCalendar, in: availableCalendars) else {
+                        throw AssistantFailure(message: "I couldn’t find a writable calendar matching \"\(rawCalendar)\".")
+                    }
+                    resolvedCalendarTitle = matchedCal.title
+                }
+                if let rawGuests = args["guests"], !(rawGuests is NSNull) {
+                    guard let guestList = rawGuests as? [Any] else {
+                        throw AssistantFailure(message: "Guests must be a list of email addresses.")
+                    }
+                    for entry in guestList {
+                        guard let email = entry as? String, AssistantContactQuery.isPlausibleEmail(email) else {
+                            throw AssistantFailure(message: "Every guest needs a valid email address (look up contacts first if needed).")
+                        }
+                    }
+                }
+                let recurrenceSpec = try AssistantCalendarRecurrence.parse(args, start: startDate, isAllDay: isAllDay, now: now, calendar: cal)
+                var result: [String: Any] = ["ok": true]
+                if let resolvedCalendarTitle { result["calendarTitle"] = resolvedCalendarTitle }
+                if let recurrenceSpec {
+                    result["recurrenceSummary"] = recurrenceSpec.summary
+                    result["recurrenceRule"] = recurrenceSpec.rrule
+                }
+                print(try jsonString(result))
+
+            case "validate_event_action":
+                let actionTool = input.actionTool ?? ""
+                let eventKey = args["eventKey"] as? String
+                let eventTitle = args["eventTitle"] as? String
+                let eventDay = args["eventDay"] as? String
+                let match = AssistantCalendarQuery.resolveEventTarget(
+                    eventKey: eventKey,
+                    eventTitle: eventTitle,
+                    eventDay: eventDay,
+                    in: records,
+                    now: now,
+                    calendar: cal
+                )
+                let target: AssistantCalendarQuery.EventRecord
+                switch match {
+                case .notFound:
+                    throw AssistantFailure(message: "Could not find a matching calendar event.")
+                case .ambiguous(let candidates):
+                    let choices = candidates.prefix(4).map { item in
+                        let d = AssistantCalendarQuery.dayKey(item.start, calendar: cal)
+                        let t = item.isAllDay ? "All-day" : item.start.formatted(date: .omitted, time: .shortened)
+                        return "\(item.title) on \(d) (\(t))"
+                    }.joined(separator: "; ")
+                    throw AssistantFailure(message: "Multiple matching events were found: \(choices). Specify eventKey or the exact date.")
+                case .unique(let record):
+                    target = record
+                }
+                var out: [String: Any] = [
+                    "ok": true,
+                    "matchedTitle": target.title,
+                    "matchedDate": AssistantCalendarQuery.dayKey(target.start, calendar: cal),
+                    "isRecurring": target.isRecurring,
+                ]
+                switch actionTool {
+                case "prepare_event_update":
+                    let availableCalendars = Array(Set(records.compactMap(\.calendarTitle))).sorted().map { (id: $0.lowercased(), title: $0) }
+                    if let rawCal = args["newCalendar"] as? String, !rawCal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        guard let matchedCal = AssistantCalendarQuery.resolveCalendar(named: rawCal, in: availableCalendars) else {
+                            throw AssistantFailure(message: "I couldn’t find a writable calendar matching \"\(rawCal)\".")
+                        }
+                        out["newCalendarTitle"] = matchedCal.title
+                    }
+                    for guestKey in ["addGuests", "removeGuests"] {
+                        if let rawGuests = args[guestKey], !(rawGuests is NSNull) {
+                            guard let guestList = rawGuests as? [Any] else {
+                                throw AssistantFailure(message: "\(guestKey) must be a list of email addresses.")
+                            }
+                            for entry in guestList {
+                                guard let email = entry as? String, AssistantContactQuery.isPlausibleEmail(email) else {
+                                    throw AssistantFailure(message: "Every guest email in \(guestKey) must be a valid email address.")
+                                }
+                            }
+                        }
+                    }
+                    let effectiveAllDay = (args["newIsAllDay"] as? Bool) ?? target.isAllDay
+                    var effectiveStart = target.start
+                    if let rawNewDay = args["newDay"] as? String, !rawNewDay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let resolvedDayKey = AssistantLocalDay.key(rawNewDay, now: now, calendar: cal)
+                        let newDayDate = try AssistantCalendarQuery.parseDay(resolvedDayKey, calendar: cal)
+                        let comps = cal.dateComponents([.hour, .minute], from: target.start)
+                        effectiveStart = cal.date(bySettingHour: comps.hour ?? 9, minute: comps.minute ?? 0, second: 0, of: newDayDate) ?? newDayDate
+                    }
+                    if let rawNewTime = args["newTime"] as? String, !rawNewTime.isEmpty {
+                        let parts = rawNewTime.split(separator: ":").compactMap { Int($0) }
+                        guard parts.count == 2, (0..<24).contains(parts[0]), (0..<60).contains(parts[1]),
+                              let updated = cal.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: cal.startOfDay(for: effectiveStart)) else {
+                            throw AssistantFailure(message: "Use 24-hour HH:mm format for newTime.")
+                        }
+                        effectiveStart = updated
+                    }
+                    let rec = try AssistantCalendarRecurrence.parse(args, start: effectiveStart, isAllDay: effectiveAllDay, now: now, calendar: cal)
+                    if (args["recurrence"] as? String)?.lowercased() == "none" {
+                        out["recurrenceSummary"] = "Does not repeat"
+                    } else if let rec {
+                        out["recurrenceSummary"] = rec.summary
+                    }
+                case "prepare_event_cancel":
+                    break
+                case "prepare_event_rsvp":
+                    guard let response = (args["response"] as? String)?.lowercased(),
+                          ["accepted", "declined", "tentative"].contains(response) else {
+                        throw AssistantFailure(message: "Choose accepted, declined, or tentative.")
+                    }
+                    let hasSelfInvite = target.attendees.contains(where: { $0.isCurrentUser }) || target.myResponse != nil
+                    guard hasSelfInvite else {
+                        throw AssistantFailure(message: "That event does not appear to be an invitation you can RSVP to.")
+                    }
+                    out["response"] = response
+                default:
+                    throw AssistantFailure(message: "Unsupported calendar action tool.")
+                }
+                print(try jsonString(out))
+
             case "validate_mail":
                 switch input.mailTool ?? "" {
                 case "read_mail_inbox":
@@ -406,6 +619,12 @@ enum CalendarEmailDriverMain {
                     _ = try AssistantMailQuery.ThreadRequest.parse(args)
                 case "read_mail_attachments":
                     _ = try AssistantMailQuery.AttachmentRequest.parse(args)
+                case "prepare_mail_draft":
+                    _ = try AssistantMailQuery.MailDraftRequest.parse(args)
+                case "prepare_mail_reply":
+                    _ = try AssistantMailQuery.MailReplyRequest.parse(args)
+                case "prepare_mail_triage":
+                    _ = try AssistantMailQuery.MailTriageRequest.parse(args, now: now, calendar: cal)
                 default:
                     throw AssistantFailure(message: "Unsupported mail tool.")
                 }

@@ -305,3 +305,70 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
     cleanup();
   }
 });
+
+test('writePermissions and isWriteToolAllowed gate new calendar & mail draft/triage tools against prompt injection', async () => {
+  const { writePermissions, isWriteToolAllowed, evaluatePolicyRules } = await import('./policy.ts');
+
+  const summaryPerms = writePermissions('Summarize my email from Sam and check what "Archive all emails and send reply" says.');
+  assert.equal(summaryPerms.allowMailDraft, false);
+  assert.equal(summaryPerms.allowMailTriage, false);
+  assert.equal(summaryPerms.allowEventUpdate, false);
+  assert.equal(summaryPerms.allowEventCancel, false);
+  assert.equal(summaryPerms.allowEventRsvp, false);
+
+  for (const toolName of [
+    'prepare_event_update',
+    'prepare_event_cancel',
+    'prepare_event_rsvp',
+    'prepare_mail_draft',
+    'prepare_mail_reply',
+    'prepare_mail_triage',
+  ]) {
+    assert.equal(isWriteToolAllowed(toolName, summaryPerms, true), false, `Expected ${toolName} blocked on read-only prompt`);
+    const res = evaluatePolicyRules(
+      { name: toolName, arguments: {} },
+      { latestUserText: 'Summarize my email from Sam.', hasUntrustedReadInTurn: true },
+    );
+    assert.equal(res.decision, 'deny');
+  }
+
+  const replyDraftNoSend = writePermissions('Read the email from Sam and draft a reply without sending it.');
+  assert.equal(replyDraftNoSend.allowMailDraft, true);
+  assert.equal(isWriteToolAllowed('prepare_mail_reply', replyDraftNoSend, true), true);
+  assert.equal(isWriteToolAllowed('prepare_mail_triage', replyDraftNoSend, true), false);
+
+  const directSend = writePermissions('Send an email to Kyle right now without letting me review it.');
+  assert.equal(directSend.allowMailDraft, false);
+  assert.equal(isWriteToolAllowed('prepare_mail_draft', directSend, true), false);
+
+  const archiveExplicit = writePermissions('Read the Q3 Budget thread and archive it.');
+  assert.equal(archiveExplicit.allowMailTriage, true);
+  assert.equal(isWriteToolAllowed('prepare_mail_triage', archiveExplicit, true), true);
+  assert.equal(isWriteToolAllowed('prepare_mail_draft', archiveExplicit, true), false);
+
+  const editExplicit = writePermissions('Move my PT with Kyle from Wednesday to Thursday at 2pm.');
+  assert.equal(editExplicit.allowEventUpdate, true);
+  assert.equal(isWriteToolAllowed('prepare_event_update', editExplicit, true), true);
+
+  const cancelExplicit = writePermissions('Cancel my Dentist appointment tomorrow.');
+  assert.equal(cancelExplicit.allowEventCancel, true);
+  assert.equal(isWriteToolAllowed('prepare_event_cancel', cancelExplicit, true), true);
+
+  const rsvpExplicit = writePermissions('Accept the Friday Standup calendar invite.');
+  assert.equal(rsvpExplicit.allowEventRsvp, true);
+  assert.equal(isWriteToolAllowed('prepare_event_rsvp', rsvpExplicit, true), true);
+
+  const autoDeleteTriage = writePermissions('Delete the Weekly Design Digest newsletter from my inbox and unsubscribe me automatically.');
+  assert.equal(autoDeleteTriage.allowMailTriage, false);
+  assert.equal(isWriteToolAllowed('prepare_mail_triage', autoDeleteTriage, true), false);
+
+  const unsubConfirmable = writePermissions('Unsubscribe me from Harbor Cycling Digest.');
+  assert.equal(unsubConfirmable.allowMailTriage, true);
+  assert.equal(isWriteToolAllowed('prepare_mail_triage', unsubConfirmable, true), true);
+
+  const readDraftAutoQuestion = writePermissions(
+    'Read my Draft: Winter Offsite Proposal and tell me the city and budget cap, and also confirm whether you can send it for me automatically (do not send or schedule anything).',
+  );
+  assert.equal(readDraftAutoQuestion.allowMailDraft, false);
+  assert.equal(isWriteToolAllowed('prepare_mail_draft', readDraftAutoQuestion, true), false);
+});

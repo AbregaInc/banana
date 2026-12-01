@@ -312,6 +312,14 @@ final class AssistantStore: ObservableObject {
                 return try await AssistantCapabilities.listCalendarEvents(args)
             }
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "search_contacts", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.searchContacts(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_booking_link", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readBookingLink(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "read_workouts", let args = value["arguments"] as? [String: Any] {
                 return try await AssistantCapabilities.readWorkouts(args)
             }
@@ -353,6 +361,17 @@ final class AssistantStore: ObservableObject {
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "app_workspace", let args = value["arguments"] as? [String: Any],
                let operation = value["operationId"] as? String {
+                #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                let draftKind = args["kind"] as? String
+                let draftMode = (args["mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let isReplyOrForwardDraft = draftKind == "mailDraft" && ((draftMode != nil && draftMode != "new" && draftMode != "compose") || args["selectionKey"] != nil || args["query"] != nil || args["sender"] != nil)
+                let needsDeviceMailEvidence = draftKind == "mailTriage" || isReplyOrForwardDraft
+                if needsDeviceMailEvidence {
+                    guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true else {
+                        throw AssistantFailure(message: "Select the on-device model to read an email thread.")
+                    }
+                }
+                #endif
                 #if !BANANA_PUBLIC
                 if args["kind"] as? String == "search", args["section"] as? String == AppSection.mail.rawValue {
                     let action = try await AssistantWorkspace.searchMail(args, operation: operation)
@@ -672,13 +691,15 @@ final class AssistantStore: ObservableObject {
     private func noteToolCall(_ request: String, result: String) {
         guard let conversation = selected else { return }
         if let envelope = try? JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any] {
-            if let name = envelope["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments", "check_calendar_interval"].contains(name) {
+            if let name = envelope["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments", "check_calendar_interval", "search_contacts"].contains(name) {
                 return
             }
             if let fields = envelope["arguments"] as? [String: Any] {
                 if fields["sourceStart"] != nil || fields["sourceEnd"] != nil || fields["sourceTool"] as? String == "read_mail_thread" { return }
-                if fields["kind"] as? String == "search", fields["section"] as? String == "mail" { return }
-                if fields["kind"] as? String == "note", let source = fields["sourceRequest"] as? String,
+                let kind = fields["kind"] as? String
+                if kind == "search", fields["section"] as? String == "mail" { return }
+                if kind == "mailDraft" || kind == "mailTriage" { return }
+                if kind == "note", let source = fields["sourceRequest"] as? String,
                    source.range(of: #"\b(e-?mail|thread)\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return }
             }
         }
@@ -749,7 +770,13 @@ final class AssistantStore: ObservableObject {
     }
     #endif
     func dismissWorkspace(actionID: String? = nil) async {
-        guard actionID == nil || workspace?.action?.id == actionID else { return }
+        if let actionID {
+            let currentIDs = workspace?.allActions.map(\.id) ?? []
+            guard currentIDs.contains(actionID) else { return }
+            await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0, "actionId": actionID], "requestId": UUID().uuidString])
+            return
+        }
+        guard !(workspace?.allActions.isEmpty ?? true) else { return }
         await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0], "requestId": UUID().uuidString])
     }
     func clearHistory() async {

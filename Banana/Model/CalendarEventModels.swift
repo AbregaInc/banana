@@ -163,11 +163,22 @@ struct MeetingInfo: Identifiable {
     var blockingCalendarIDs: [String] = []
     /// Notes and people from the visible event, retained for local search.
     var searchDetails: String? = nil
+    /// Parsed attendee roster (excluding room resources) for display and assistant queries.
+    var attendees: [MeetingAttendee] = []
 
     var id: String { eventID ?? "\(Int(start.timeIntervalSince1970))-\(title)" }
     var hasPhysicalLocation: Bool {
         !isVirtual && (coordinate != nil || (address?.isEmpty == false))
     }
+}
+
+/// Lightweight attendee record cached on `MeetingInfo` for UI and assistant read queries.
+struct MeetingAttendee: Codable, Hashable, Sendable {
+    var email: String
+    var name: String? = nil
+    var responseStatus: String? = nil
+    var isOrganizer: Bool = false
+    var isCurrentUser: Bool = false
 }
 
 /// Your reply to an invitation. Declined events never reach the timeline, so there is no case
@@ -191,7 +202,7 @@ extension MeetingInfo: Codable {
     private enum CodingKeys: String, CodingKey {
         case start, end, lat, lon, address, isVirtual, title, eventID, joinURL, platform, calendarID
         case calendarBlocksTime, showsAsFree, isRecurring, myResponse, othersAllDeclined, alsoOnCalendarIDs, isAllDay, isAvailabilityOnly, startTimeZone, endTimeZone
-        case copySources, blockingCalendarIDs, searchDetails
+        case copySources, blockingCalendarIDs, searchDetails, attendees
     }
 
     init(from decoder: Decoder) throws {
@@ -220,7 +231,8 @@ extension MeetingInfo: Codable {
                   endTimeZone: try c.decodeIfPresent(String.self, forKey: .endTimeZone),
                   copySources: try c.decodeIfPresent([String].self, forKey: .copySources) ?? [],
                   blockingCalendarIDs: try c.decodeIfPresent([String].self, forKey: .blockingCalendarIDs) ?? [],
-                  searchDetails: try c.decodeIfPresent(String.self, forKey: .searchDetails))
+                  searchDetails: try c.decodeIfPresent(String.self, forKey: .searchDetails),
+                  attendees: try c.decodeIfPresent([MeetingAttendee].self, forKey: .attendees) ?? [])
     }
 
     func encode(to encoder: Encoder) throws {
@@ -249,6 +261,7 @@ extension MeetingInfo: Codable {
         if !copySources.isEmpty { try c.encode(copySources, forKey: .copySources) }
         try c.encodeIfPresent(searchDetails, forKey: .searchDetails)
         if !blockingCalendarIDs.isEmpty { try c.encode(blockingCalendarIDs, forKey: .blockingCalendarIDs) }
+        if !attendees.isEmpty { try c.encode(attendees, forKey: .attendees) }
     }
 }
 
@@ -270,6 +283,7 @@ extension MeetingInfo: Hashable {
             && a.startTimeZone == b.startTimeZone && a.endTimeZone == b.endTimeZone
             && a.searchDetails == b.searchDetails
             && a.copySources == b.copySources && a.blockingCalendarIDs == b.blockingCalendarIDs
+            && a.attendees == b.attendees
     }
 
     func hash(into hasher: inout Hasher) {
@@ -282,6 +296,7 @@ extension MeetingInfo: Hashable {
         hasher.combine(isAllDay); hasher.combine(isAvailabilityOnly)
         hasher.combine(startTimeZone); hasher.combine(endTimeZone)
         hasher.combine(searchDetails); hasher.combine(copySources); hasher.combine(blockingCalendarIDs)
+        hasher.combine(attendees)
     }
 }
 

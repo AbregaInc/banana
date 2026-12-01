@@ -144,9 +144,8 @@ enum LocalInferenceTransport {
                 return ["type": "function", "function": ["name": try string(tool["name"]), "description": try string(tool["description"]), "parameters": parameters]]
             }
             result["tool_choice"] = toolChoice
-            // View mutations share one captured revision. Request one intent per
-            // generation; Pi can continue with another tool round when required.
-            result["parallel_tool_calls"] = false
+            // Multi-draft requests can batch up to 4 workspace drafts cleanly via workspace.ts batch slots.
+            result["parallel_tool_calls"] = true
         }
         return result
     }

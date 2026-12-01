@@ -421,6 +421,18 @@ enum AssistantCapabilities {
             return result
         }
 
+        func mapAttendees(_ attendees: [MeetingAttendee]?) -> [AssistantCalendarQuery.AttendeeRecord] {
+            (attendees ?? []).map {
+                AssistantCalendarQuery.AttendeeRecord(
+                    name: $0.name,
+                    email: $0.email,
+                    status: $0.responseStatus,
+                    isOrganizer: $0.isOrganizer,
+                    isCurrentUser: $0.isCurrentUser
+                )
+            }
+        }
+
         func mapOccurrences(_ items: [Occurrence]) -> [AssistantCalendarQuery.EventRecord] {
             items.compactMap { occurrence in
                 guard occurrence.behavior == .event || occurrence.behavior == .allDay,
@@ -445,7 +457,8 @@ enum AssistantCapabilities {
                     othersAllDeclined: meeting?.othersAllDeclined ?? false,
                     showsAsFree: meeting?.showsAsFree ?? false,
                     joinURL: meeting?.joinURL?.absoluteString,
-                    alsoOnCalendars: meeting.map { resolveAlsoOn($0.alsoOnCalendarIDs, primaryID: $0.calendarID) } ?? []
+                    alsoOnCalendars: meeting.map { resolveAlsoOn($0.alsoOnCalendarIDs, primaryID: $0.calendarID) } ?? [],
+                    attendees: mapAttendees(meeting?.attendees)
                 )
             }
         }
@@ -466,7 +479,8 @@ enum AssistantCapabilities {
                 othersAllDeclined: meeting.othersAllDeclined,
                 showsAsFree: meeting.showsAsFree,
                 joinURL: meeting.joinURL?.absoluteString,
-                alsoOnCalendars: resolveAlsoOn(meeting.alsoOnCalendarIDs, primaryID: meeting.calendarID)
+                alsoOnCalendars: resolveAlsoOn(meeting.alsoOnCalendarIDs, primaryID: meeting.calendarID),
+                attendees: mapAttendees(meeting.attendees)
             )
         }
 
@@ -816,6 +830,129 @@ enum AssistantCapabilities {
         #else
         throw AssistantFailure(message: "Podcasts are not enabled in this build.")
         #endif
+    }
+
+    static func searchContacts(_ args: [String: Any]) async throws -> String {
+        let request = try AssistantContactQuery.Request.parse(args)
+        let picks = GuestPicks.picks(for: request.query)
+        let guestPeople = await GuestSources.people()
+        try Task.checkCancellation()
+
+        var candidates = guestPeople.map { person in
+            AssistantContactQuery.Candidate(
+                name: person.name,
+                email: person.email,
+                source: person.inContacts ? "contacts" : "calendar",
+                metCount: person.met,
+                lastSeen: person.lastMet,
+                isPreferredPick: (picks[person.email.lowercased()] ?? 0) > 0
+            )
+        }
+
+        #if !BANANA_PUBLIC
+        if ModuleStore.shared.includes(.email),
+           FeatureAccessStore.shared.mailContext != nil,
+           let session = await MailApplication.shared.readySession(),
+           let mailSource = session.source as? MailLiveSource {
+            let mailPeople = await mailSource.people(matching: request.query, limit: 15)
+            try Task.checkCancellation()
+            for person in mailPeople where !person.isMe {
+                candidates.append(AssistantContactQuery.Candidate(
+                    name: person.name,
+                    email: person.address,
+                    source: "mail",
+                    metCount: person.isKnown ? 1 : 0,
+                    lastSeen: nil,
+                    isPreferredPick: (picks[person.address.lowercased()] ?? 0) > 0
+                ))
+            }
+        }
+        #endif
+
+        let ranked = AssistantContactQuery.rankAndDedupe(
+            query: request.query,
+            candidates: candidates,
+            limit: request.limit
+        )
+        let formatted: [[String: Any]] = ranked.map { candidate in
+            var entry: [String: Any] = [
+                "email": candidate.email,
+                "source": candidate.source,
+                "metCount": candidate.metCount,
+            ]
+            if let name = candidate.name { entry["name"] = name }
+            return entry
+        }
+        var payload: [String: Any] = [
+            "contacts": formatted,
+            "returnedCount": formatted.count,
+            "contactsAuthorized": GuestSources.contactsAllowed,
+        ]
+        if formatted.isEmpty && !GuestSources.contactsAllowed {
+            payload["note"] = "Apple Contacts access has not been granted yet; only calendar and mail correspondents were searched."
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+    }
+
+    static func readBookingLink(_ args: [String: Any]) async throws -> String {
+        let includeTypes = args["includeTypes"] as? Bool ?? true
+        let booking = BookingCenter.shared
+        let typeStore = BookingTypeStore.shared
+        let available = booking.isAvailable
+        let confirmedLink = booking.link?.absoluteString
+        let effectiveURL = booking.shareURL?.absoluteString
+        let handle = booking.state.handle
+        let hasConfirmedLink = confirmedLink != nil
+
+        var typeEntries: [[String: Any]] = []
+        if includeTypes {
+            let serviceLinksBySlug = Dictionary(uniqueKeysWithValues: booking.state.types.map { ($0.slug, $0) })
+            if !typeStore.types.isEmpty {
+                for entry in typeStore.types {
+                    let remote = serviceLinksBySlug[entry.type.slug]
+                    let urlString: String?
+                    if let remoteURL = remote?.link.absoluteString {
+                        urlString = remoteURL
+                    } else if let handle, let baseLink = BookingHandle.link(base: booking.site, handle: handle) {
+                        urlString = baseLink.appendingPathComponent(entry.type.slug).absoluteString
+                    } else {
+                        urlString = nil
+                    }
+                    var item: [String: Any] = [
+                        "title": entry.type.title,
+                        "slug": entry.type.slug,
+                        "durationMinutes": entry.type.minutes,
+                        "active": entry.type.active,
+                    ]
+                    if let urlString { item["url"] = urlString }
+                    typeEntries.append(item)
+                }
+            } else {
+                for remote in booking.state.types {
+                    typeEntries.append([
+                        "title": remote.title,
+                        "slug": remote.slug,
+                        "active": remote.active,
+                        "url": remote.link.absoluteString,
+                    ])
+                }
+            }
+        }
+
+        var payload: [String: Any] = [
+            "available": available,
+            "hasConfirmedLink": hasConfirmedLink,
+            "canShare": booking.canShare,
+            "bookingTypes": typeEntries,
+        ]
+        if let handle, !handle.isEmpty { payload["handle"] = handle }
+        if let bookingURL = confirmedLink ?? effectiveURL { payload["bookingURL"] = bookingURL }
+        if !available {
+            payload["note"] = "Booking requires signing in to a Banana account in Settings."
+        } else if !hasConfirmedLink {
+            payload["note"] = "No booking link handle has been claimed yet; claim one in Settings > Booking."
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
     }
 }
 

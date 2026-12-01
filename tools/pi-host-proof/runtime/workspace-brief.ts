@@ -11,6 +11,23 @@ export function brief(action: WorkspaceAction | null | undefined): Record<string
       matchCount: descriptor.results?.length ?? 0,
       ...(descriptor.hasMoreResults ? { hasMoreResults: true } : {}),
       ...(descriptor.nextCursor ? { nextCursor: descriptor.nextCursor } : {}),
+      ...(descriptor.searchedRemote ? { searchedRemote: true } : {}),
+    };
+  }
+  if (descriptor.kind === 'mailDraft') {
+    return {
+      ...descriptor,
+      ...(typeof descriptor.mailBody === 'string' && descriptor.mailBody.length > 240
+        ? { mailBody: descriptor.mailBody.slice(0, 240) + '…' }
+        : {}),
+    };
+  }
+  if (descriptor.kind === 'mailTriage') {
+    const targets = Array.isArray(descriptor.mailTargets) ? descriptor.mailTargets : [];
+    return {
+      ...descriptor,
+      mailTargets: targets.slice(0, 4).map((t: any) => ({ subject: t.subject, sender: t.sender, date: t.date })),
+      targetCount: targets.length,
     };
   }
   if (descriptor.kind !== 'search') return descriptor;

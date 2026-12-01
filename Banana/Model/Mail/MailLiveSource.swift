@@ -551,13 +551,168 @@ import GRDB
         return Array(Self.rankRowsBySubject(found, query: filter.text).prefix(6))
     }
 
-    func assistantSearchMail(_ request: AssistantMailQuery.ListRequest) async throws -> (rows: [IndexRow], hasMore: Bool, nextCursor: String?) {
+    private static func withTimeout<T: Sendable>(
+        seconds: TimeInterval,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                throw CancellationError()
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw CancellationError() }
+            return result
+        }
+    }
+
+    private func buildRemoteGmailQuery(
+        query: String?,
+        sender: String?,
+        mailbox: AssistantMailQuery.Mailbox?,
+        label: String?,
+        hasAttachment: Bool?
+    ) -> String? {
+        var parts: [String] = []
+        if let query, !query.isEmpty {
+            let words = query.split(whereSeparator: \.isWhitespace).compactMap { MailGmailQuery.word(String($0)) }
+            parts.append(contentsOf: words)
+        }
+        if let sender, let phrase = MailGmailQuery.phrase(sender) {
+            parts.append("from:" + phrase)
+        }
+        if let label, let phrase = MailGmailQuery.phrase(label) {
+            parts.append("label:" + phrase)
+        }
+        if hasAttachment == true {
+            parts.append("has:attachment")
+        }
+        switch mailbox {
+        case .inbox: parts.append("in:inbox")
+        case .sent: parts.append("in:sent")
+        case .starred: parts.append("is:starred")
+        case .important: parts.append("is:important")
+        case .drafts: return nil
+        case .all, .none: break
+        }
+        guard !parts.isEmpty else { return nil }
+        return parts.joined(separator: " ")
+    }
+
+    private func assistantRemoteSearch(
+        query: String?,
+        sender: String?,
+        mailbox: AssistantMailQuery.Mailbox?,
+        label: String?,
+        hasAttachment: Bool?,
+        limit: Int,
+        accounts: Set<String>
+    ) async -> Bool {
+        guard deliveryRuns, mailbox != .drafts,
+              let gmailQuery = buildRemoteGmailQuery(query: query, sender: sender, mailbox: mailbox, label: label, hasAttachment: hasAttachment) else {
+            return false
+        }
+        let targetAccounts = accounts.filter { access.mailGrant(accountID: $0) == .granted }.sorted()
+        guard !targetAccounts.isEmpty else { return false }
+        let api = self.api
+        let access = self.access
+        let writer = self.writer
+        let stores = self.stores
+        let maxList = min(15, max(5, limit))
+        do {
+            return try await Self.withTimeout(seconds: 8) {
+                var importedAny = false
+                for account in targetAccounts {
+                    try Task.checkCancellation()
+                    let token = try await access.mailAccessToken(accountID: account).value
+                    let page = try await MailGmailSearch.paced {
+                        try await api.listMessages(
+                            token: token,
+                            labelIDs: [],
+                            query: gmailQuery,
+                            includeSpamTrash: false,
+                            pageToken: nil,
+                            maxResults: maxList
+                        )
+                    }
+                    try Task.checkCancellation()
+                    let refs = (page.messages ?? []).compactMap { ref -> (id: String, thread: String)? in
+                        guard let id = ref.id, !id.isEmpty, let thread = ref.threadId, !thread.isEmpty else { return nil }
+                        return (id, thread)
+                    }
+                    guard !refs.isEmpty else { continue }
+                    let candidateIDs = refs.map(\.id)
+                    let heldIDs: Set<String> = try await stores.index.read { db in
+                        let slots = Array(repeating: "?", count: candidateIDs.count).joined(separator: ",")
+                        let existing = try String.fetchAll(db, sql: """
+                            SELECT m.gmail_id FROM message m
+                            JOIN account a ON a.account_pk = m.account_pk
+                            WHERE a.email = ? AND m.gmail_id IN (\(slots))
+                            """, arguments: StatementArguments([account] + candidateIDs))
+                        return Set(existing)
+                    }
+                    let missing = refs.filter { !heldIDs.contains($0.id) }.prefix(8)
+                    var fetched: [FetchedMessage] = []
+                    for hit in missing {
+                        try Task.checkCancellation()
+                        do {
+                            let wire = try await MailGmailSearch.paced {
+                                try await api.message(token: token, id: hit.id, format: .header)
+                            }
+                            if wire.id == hit.id {
+                                fetched.append(FetchedMessage(wire: wire, floor: 0, headers: MessageHeaders(payload: wire.payload), structure: nil))
+                            }
+                        } catch GmailError.notFound {
+                            continue
+                        }
+                    }
+                    if !fetched.isEmpty {
+                        _ = try await writer.transact { db in
+                            var change = MailStoreChange()
+                            for message in fetched {
+                                change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], in: db))
+                            }
+                            return change
+                        }
+                        importedAny = true
+                    }
+                }
+                return importedAny
+            }
+        } catch {
+            return false
+        }
+    }
+
+    func assistantSearchMail(_ request: AssistantMailQuery.ListRequest) async throws -> (rows: [IndexRow], hasMore: Bool, nextCursor: String?, searchedRemote: Bool) {
         let accounts = readAccounts
         guard !accounts.isEmpty else { throw MailAccessError.notGranted }
-        let result = try await matchingThreads(request, accounts: accounts)
+        var result = try await matchingThreads(request, accounts: accounts)
         try Task.checkCancellation()
+        var searchedRemote = false
+        let shouldTryRemote = request.before == nil && request.mailbox != .drafts && (
+            request.includeRemote == true ||
+            (request.includeRemote != false && result.rows.isEmpty && (request.query != nil || request.sender != nil))
+        )
+        if shouldTryRemote {
+            let imported = await assistantRemoteSearch(
+                query: request.query,
+                sender: request.sender,
+                mailbox: request.mailbox,
+                label: request.label,
+                hasAttachment: request.hasAttachment,
+                limit: request.limit,
+                accounts: accounts
+            )
+            searchedRemote = true
+            try Task.checkCancellation()
+            if imported {
+                result = try await matchingThreads(request, accounts: accounts)
+            }
+        }
         guard accounts == readAccounts else { throw MailAccessError.notGranted }
-        return result
+        return (rows: result.rows, hasMore: result.hasMore, nextCursor: result.nextCursor, searchedRemote: searchedRemote)
     }
 
     struct AssistantInboxEvidence: Encodable {
@@ -685,6 +840,8 @@ import GRDB
         let pagination: String?
         let attachments: [AttachmentSummary]
         let threads: [ThreadDetail]?
+        let searchedRemote: Bool?
+        let source: String?
     }
 
     /// Read unambiguous thread(s) or compare up to 4 threads. Raw HTML is never loaded.
@@ -762,7 +919,7 @@ import GRDB
     func assistantThreadEvidence(_ request: AssistantMailQuery.ThreadRequest) async throws -> AssistantThreadEvidence {
         let accounts = readAccounts
         guard !accounts.isEmpty else { throw MailAccessError.notGranted }
-        let matches = try await resolveThreadCandidates(
+        var matches = try await resolveThreadCandidates(
             selectionKey: request.selectionKey,
             query: request.query,
             sender: request.sender,
@@ -772,13 +929,58 @@ import GRDB
             limit: request.maxThreads,
             accounts: accounts
         )
+        var searchedRemote = false
+        let shouldTryRemote = request.selectionKey == nil && request.mailbox != .drafts && !request.includeDrafts && (
+            request.includeRemote == true ||
+            (request.includeRemote != false && matches.isEmpty && (request.query != nil || request.sender != nil))
+        )
+        var remoteImported = false
+        if shouldTryRemote {
+            searchedRemote = true
+            remoteImported = await assistantRemoteSearch(
+                query: request.query,
+                sender: request.sender,
+                mailbox: request.mailbox,
+                label: request.label,
+                hasAttachment: request.hasAttachment,
+                limit: 8,
+                accounts: accounts
+            )
+            try Task.checkCancellation()
+            if remoteImported {
+                matches = try await resolveThreadCandidates(
+                    selectionKey: nil,
+                    query: request.query,
+                    sender: request.sender,
+                    mailbox: request.mailbox,
+                    label: request.label,
+                    hasAttachment: request.hasAttachment,
+                    limit: request.maxThreads,
+                    accounts: accounts
+                )
+            }
+        }
         let titles = matches.map { String($0.row.subject.prefix(160)) }
         let choices = Self.makeChoices(matches)
         guard !matches.isEmpty else {
-            return .init(matches: [], choices: [], messages: [], moreMessages: false, hasMoreMessages: false, nextCursor: nil, pagination: nil, attachments: [], threads: nil)
+            return .init(matches: [], choices: [], messages: [], moreMessages: false, hasMoreMessages: false, nextCursor: nil, pagination: nil, attachments: [], threads: nil, searchedRemote: searchedRemote ? true : nil, source: remoteImported ? "gmail_live" : "local")
         }
         if matches.count > 1 && request.maxThreads == 1 {
-            return .init(matches: titles, choices: choices, messages: [], moreMessages: false, hasMoreMessages: false, nextCursor: nil, pagination: nil, attachments: [], threads: nil)
+            return .init(matches: titles, choices: choices, messages: [], moreMessages: false, hasMoreMessages: false, nextCursor: nil, pagination: nil, attachments: [], threads: nil, searchedRemote: searchedRemote ? true : nil, source: remoteImported ? "gmail_live" : "local")
+        }
+
+        if (remoteImported || request.includeRemote == true) && matches.count == 1, let onlyMatch = matches.first?.row, deliveryRuns {
+            let convID = MailConversationID(account: onlyMatch.account, thread: onlyMatch.thread)
+            let loader = self.conversationLoader
+            _ = try? await Self.withTimeout(seconds: 6) {
+                let ids = try await loader.thread(convID)
+                for msgID in ids.prefix(min(4, request.messageLimit)) {
+                    try Task.checkCancellation()
+                    try? await loader.body(msgID)
+                }
+                return true
+            }
+            try Task.checkCancellation()
         }
 
         let targets = Array(matches.prefix(request.maxThreads))
@@ -907,7 +1109,9 @@ import GRDB
                 tool: "read_mail_thread"
             ),
             attachments: primary.attachments,
-            threads: request.maxThreads > 1 ? details : nil
+            threads: request.maxThreads > 1 ? details : nil,
+            searchedRemote: searchedRemote ? true : nil,
+            source: remoteImported ? "gmail_live" : "local"
         )
     }
 
@@ -921,6 +1125,7 @@ import GRDB
             let sender: String
             let sent: String
             let subject: String
+            let downloadedNow: Bool?
         }
         let matches: [String]
         let choices: [AssistantThreadEvidence.Choice]
@@ -1047,7 +1252,7 @@ import GRDB
         let msgSlots = Self.sqlSlots(msgIDs.count)
         let blobRows = try await stores.blobs.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT gmail_id, part_id, filename, declared_mime, sniffed_mime, state, path, bytes
+                SELECT gmail_id, part_id, filename, declared_mime, sniffed_mime, state, path, bytes, size
                 FROM attachment
                 WHERE account=? AND gmail_id IN (\(msgSlots)) AND inline=0
                 ORDER BY part_id
@@ -1059,31 +1264,106 @@ import GRDB
         for row in blobRows {
             guard extractedFiles.count < 3 else { break }
             let messageID: String = row["gmail_id"]
+            let partID: String = row["part_id"]
             guard let msgHeader = headerByID[messageID] else { continue }
             let filename = ((row["filename"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "attachment"
             if let needle = request.filename, !filename.localizedCaseInsensitiveContains(needle) { continue }
-            let sniffed = (row["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let declared = (row["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let effectiveMime = sniffed.isEmpty ? (declared.isEmpty ? "application/octet-stream" : declared) : sniffed
-            let state = row["state"] as Int64? ?? 0
-            let path = row["path"] as String? ?? ""
-            let bytes = row["bytes"] as Int64?
+            var sniffed = (row["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var declared = (row["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var effectiveMime = sniffed.isEmpty ? (declared.isEmpty ? "application/octet-stream" : declared) : sniffed
+            var state = row["state"] as Int64? ?? 0
+            var path = row["path"] as String? ?? ""
+            var bytes = row["bytes"] as Int64?
+            let declaredSize = row["size"] as Int64?
             let sent = Date(timeIntervalSince1970: Double(msgHeader.date) / 1000).ISO8601Format()
             let sender = String(msgHeader.sender.prefix(100))
+            var downloadedNow: Bool? = nil
 
             if state != 1 || path.isEmpty {
+                if !request.download {
+                    extractedFiles.append(.init(
+                        filename: filename, mimeType: effectiveMime, status: "not_downloaded", text: nil,
+                        coverage: "Not downloaded locally yet. Call read_mail_attachments with download: true to fetch it on demand.",
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                    ))
+                    continue
+                }
+                guard access.mailGrant(accountID: match.account.lowercased()) == .granted else {
+                    extractedFiles.append(.init(
+                        filename: filename, mimeType: effectiveMime, status: "download_failed", text: nil,
+                        coverage: "Email permission is required to download this attachment.",
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                    ))
+                    continue
+                }
+                if let size = bytes ?? declaredSize, size > 5_242_880 {
+                    extractedFiles.append(.init(
+                        filename: filename, mimeType: effectiveMime, status: "too_large", text: nil,
+                        coverage: "Attachment exceeds the 5 MB on-demand download limit.",
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                    ))
+                    continue
+                }
+                let mailMsgID = MailMessageID(account: match.account, message: messageID)
+                let hasStructure = (try? await stores.blobs.read { db in
+                    try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM content WHERE account=? AND gmail_id=? AND structure IS NOT NULL)",
+                                      arguments: [match.account.lowercased(), messageID])
+                }) ?? false
+                if !hasStructure {
+                    let loader = self.conversationLoader
+                    _ = try? await Self.withTimeout(seconds: 6) {
+                        try await loader.body(mailMsgID)
+                        return true
+                    }
+                }
+                try Task.checkCancellation()
+                do {
+                    _ = try await attachmentFetcher.file(for: MailAttachmentID(message: mailMsgID, part: partID), deadline: 15)
+                    downloadedNow = true
+                } catch MailAttachmentFetcher.Failure.tooLarge {
+                    extractedFiles.append(.init(
+                        filename: filename, mimeType: effectiveMime, status: "too_large", text: nil,
+                        coverage: "Attachment exceeds the on-demand download size limit.",
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                    ))
+                    continue
+                } catch {
+                    extractedFiles.append(.init(
+                        filename: filename, mimeType: effectiveMime, status: "download_failed", text: nil,
+                        coverage: "Couldn’t download this attachment right now; try again when online or open the email in Email.",
+                        sender: sender, sent: sent, subject: subject, downloadedNow: nil
+                    ))
+                    continue
+                }
+                if let refreshed = try await stores.blobs.read({ db in
+                    try Row.fetchOne(db, sql: """
+                        SELECT declared_mime, sniffed_mime, state, path, bytes
+                        FROM attachment WHERE account=? AND gmail_id=? AND part_id=?
+                        """, arguments: [match.account, messageID, partID])
+                }) {
+                    sniffed = (refreshed["sniffed_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? sniffed
+                    declared = (refreshed["declared_mime"] as String?)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? declared
+                    effectiveMime = sniffed.isEmpty ? (declared.isEmpty ? effectiveMime : declared) : sniffed
+                    state = refreshed["state"] as Int64? ?? state
+                    path = refreshed["path"] as String? ?? path
+                    bytes = refreshed["bytes"] as Int64? ?? bytes
+                }
+            }
+            if state != 1 || path.isEmpty {
                 extractedFiles.append(.init(
-                    filename: filename, mimeType: effectiveMime, status: "not_downloaded", text: nil,
-                    coverage: "Open this email in Email to download the attachment before I can read it.",
-                    sender: sender, sent: sent, subject: subject
+                    filename: filename, mimeType: effectiveMime, status: "download_failed", text: nil,
+                    coverage: "Attachment download did not complete; try opening the email in Email.",
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
                 ))
                 continue
             }
             if let bytes, bytes <= 0 || bytes > 524_288 {
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "too_large", text: nil,
-                    coverage: "Attachment exceeds the 512 KB on-device text extraction limit.",
-                    sender: sender, sent: sent, subject: subject
+                    coverage: downloadedNow == true
+                        ? "Attachment was downloaded but exceeds the 512 KB on-device text extraction limit."
+                        : "Attachment exceeds the 512 KB on-device text extraction limit.",
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
                 ))
                 continue
             }
@@ -1091,7 +1371,7 @@ import GRDB
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "unreadable", text: nil,
                     coverage: "The cached attachment size is unknown and couldn’t be read.",
-                    sender: sender, sent: sent, subject: subject
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
                 ))
                 continue
             }
@@ -1099,7 +1379,7 @@ import GRDB
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "unsupported", text: nil,
                     coverage: "Only cached .txt, .csv, .md, and .pdf attachments can be read on this device.",
-                    sender: sender, sent: sent, subject: subject
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
                 ))
                 continue
             }
@@ -1116,14 +1396,14 @@ import GRDB
             ) {
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "extracted", text: text,
-                    coverage: "cached attachment excerpt",
-                    sender: sender, sent: sent, subject: subject
+                    coverage: downloadedNow == true ? "downloaded and extracted attachment excerpt" : "cached attachment excerpt",
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
                 ))
             } else {
                 extractedFiles.append(.init(
                     filename: filename, mimeType: effectiveMime, status: "unreadable", text: nil,
                     coverage: "The cached attachment could not be read as text on this device.",
-                    sender: sender, sent: sent, subject: subject
+                    sender: sender, sent: sent, subject: subject, downloadedNow: downloadedNow
                 ))
             }
         }
@@ -2926,6 +3206,267 @@ extension MailLiveSource {
         }
         return draft
     }
+
+    // MARK: - Assistant Triage & Drafting
+
+    struct AssistantTriageTarget: Sendable {
+        let conversationID: MailConversationID
+        let selectionKey: String
+        let subject: String
+        let sender: String
+        let date: Date
+        let oneClickUnsubscribeURL: URL?
+    }
+
+    struct AssistantReplyPreview: Sendable {
+        let conversationID: MailConversationID
+        let messageID: MailMessageID
+        let account: String
+        let to: [String]
+        let cc: [String]
+        let subject: String
+        let threadSubject: String
+        let originalSender: String
+    }
+
+    func assistantResolveLabel(named name: String, account: String) async throws -> MailLabelRef {
+        let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else {
+            throw AssistantFailure(message: "Specify which label to apply or remove.")
+        }
+        let lowerAccount = account.lowercased()
+        let result = try await stores.index.read { db -> (found: MailLabelRef?, available: [String]) in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT l.gmail_id, l.name, l.background_color
+                FROM label l
+                JOIN account a ON a.account_pk = l.account_pk
+                WHERE lower(a.email) = ? AND l.kind = 1
+                ORDER BY l.name COLLATE NOCASE
+                """, arguments: [lowerAccount])
+            var found: MailLabelRef? = nil
+            var available: [String] = []
+            for row in rows {
+                let id: String = row["gmail_id"]
+                let labelName: String = row["name"]
+                let color: String? = row["background_color"]
+                if available.count < 8 { available.append(labelName) }
+                if labelName.caseInsensitiveCompare(wanted) == .orderedSame || id.caseInsensitiveCompare(wanted) == .orderedSame {
+                    found = MailLabelRef(id: id, name: labelName, colorHex: color)
+                }
+            }
+            return (found, available)
+        }
+        if let found = result.found { return found }
+        if result.available.isEmpty {
+            throw AssistantFailure(message: "Label “\(wanted)” wasn’t found in Email.")
+        }
+        throw AssistantFailure(message: "Label “\(wanted)” wasn’t found. Available labels: \(result.available.joined(separator: ", ")).")
+    }
+
+    func assistantResolveTriageTargets(
+        selectionKeys: [String],
+        query: String?,
+        sender: String?,
+        mailbox: AssistantMailQuery.Mailbox?,
+        limit: Int = 10
+    ) async throws -> [AssistantTriageTarget] {
+        let accounts = readAccounts
+        guard !accounts.isEmpty else { throw MailAccessError.notGranted }
+
+        var matched: [(row: IndexRow, key: String)] = []
+        var seenConversations = Set<MailConversationID>()
+        if !selectionKeys.isEmpty {
+            for key in selectionKeys {
+                let found = try await resolveThreadCandidates(
+                    selectionKey: key,
+                    query: nil,
+                    sender: nil,
+                    mailbox: nil,
+                    label: nil,
+                    hasAttachment: nil,
+                    limit: 1,
+                    accounts: accounts
+                )
+                for entry in found {
+                    let cid = MailConversationID(account: entry.row.account, thread: entry.row.thread)
+                    if seenConversations.insert(cid).inserted {
+                        matched.append(entry)
+                    }
+                }
+            }
+        } else {
+            let found = try await resolveThreadCandidates(
+                selectionKey: nil,
+                query: query,
+                sender: sender,
+                mailbox: mailbox,
+                label: nil,
+                hasAttachment: nil,
+                limit: limit,
+                accounts: accounts
+            )
+            for entry in found {
+                let cid = MailConversationID(account: entry.row.account, thread: entry.row.thread)
+                if seenConversations.insert(cid).inserted {
+                    matched.append(entry)
+                }
+            }
+        }
+
+        var targets: [AssistantTriageTarget] = []
+        for entry in matched.prefix(limit) {
+            let cid = MailConversationID(account: entry.row.account, thread: entry.row.thread)
+            let conv = await conversation(cid)
+            let unsubURL: URL?
+            if case .oneClick(let url) = conv?.unsubscribe { unsubURL = url }
+            else { unsubURL = nil }
+            let person = Self.displayPerson(for: entry.row, mailbox: mailbox)
+            targets.append(AssistantTriageTarget(
+                conversationID: cid,
+                selectionKey: entry.key,
+                subject: entry.row.subject.isEmpty ? "(No subject)" : String(entry.row.subject.prefix(160)),
+                sender: person.isEmpty ? cid.account : person,
+                date: Date(timeIntervalSince1970: Double(entry.row.lastDate) / 1000),
+                oneClickUnsubscribeURL: unsubURL
+            ))
+        }
+        return targets
+    }
+
+    func assistantApply(_ change: MailChange, to conversationIDs: [MailConversationID]) async throws -> MailReceipt {
+        let accounts = readAccounts
+        guard !accounts.isEmpty, !conversationIDs.isEmpty else { throw MailAccessError.notGranted }
+        guard permitsChanges(to: .conversations(conversationIDs)) else {
+            throw AssistantFailure(message: "Sending or modifying email isn’t permitted on this account.")
+        }
+        let readings = try await stores.index.read { db -> [MailActionReading] in
+            var result: [MailActionReading] = []
+            for cid in conversationIDs {
+                guard let row = try Row.fetchOne(db, sql: """
+                    SELECT t.last_date, t.arrival_seq
+                    FROM thread t
+                    JOIN account a ON a.account_pk = t.account_pk
+                    WHERE lower(a.email) = ? AND t.gmail_id = ?
+                    """, arguments: [cid.account.lowercased(), cid.thread]) else {
+                    throw AssistantFailure(message: "One of the selected email threads is no longer on this device.")
+                }
+                result.append(MailActionReading(
+                    id: cid,
+                    asOf: row["last_date"],
+                    arrivalSequence: row["arrival_seq"]
+                ))
+            }
+            return result
+        }
+        let receipt = apply(change, to: .reading(readings))
+        guard receipt.sequence != 0 else {
+            throw AssistantFailure(message: "Could not apply the email change right now.")
+        }
+        return receipt
+    }
+
+    func assistantPrepareReplyPreview(
+        selectionKey: String?,
+        query: String?,
+        sender: String?,
+        mode: AssistantMailQuery.MailReplyRequest.ReplyMode,
+        overrideTo: [String],
+        overrideCc: [String]
+    ) async throws -> AssistantReplyPreview {
+        let accounts = readAccounts
+        guard !accounts.isEmpty else { throw MailAccessError.notGranted }
+        let matches = try await resolveThreadCandidates(
+            selectionKey: selectionKey,
+            query: query,
+            sender: sender,
+            mailbox: nil,
+            label: nil,
+            hasAttachment: nil,
+            limit: 4,
+            accounts: accounts
+        )
+        guard !matches.isEmpty else {
+            throw AssistantFailure(message: "I couldn’t find that email thread on this device.")
+        }
+        guard matches.count == 1, let match = matches.first else {
+            let titles = matches.prefix(3).map(\.row.subject).joined(separator: ", ")
+            throw AssistantFailure(message: "Multiple threads matched (\(titles)). Specify which thread to reply to.")
+        }
+        let cid = MailConversationID(account: match.row.account, thread: match.row.thread)
+        guard let conv = await conversation(cid) else {
+            throw AssistantFailure(message: "Open the email thread in Email once before replying.")
+        }
+        let original = MailReplyRules.original(in: conv)
+            ?? conv.messages.last(where: { !$0.isUnsentDraft })
+        guard let original else {
+            throw AssistantFailure(message: "This thread has no message to reply to.")
+        }
+        let draftKind: MailDraftKind
+        switch mode {
+        case .reply:
+            guard original.canReply else { throw AssistantFailure(message: "This message cannot be replied to.") }
+            draftKind = .reply(to: original.id)
+        case .replyAll:
+            guard original.canReply else { throw AssistantFailure(message: "This message cannot be replied to.") }
+            draftKind = .replyAll(to: original.id)
+        case .forward:
+            draftKind = .forward(original.id)
+        }
+        let mine = Set(self.accounts.flatMap { [$0.id.lowercased()] + $0.identities.map { $0.address.lowercased() } })
+        let derived = MailReplyRules.recipients(for: draftKind, original: original, myAddresses: mine)
+        let toList = overrideTo.isEmpty ? derived.to.map(\.address) : overrideTo
+        let ccList = overrideCc.isEmpty ? derived.cc.map(\.address) : overrideCc
+        guard !toList.isEmpty else {
+            throw AssistantFailure(message: "Specify at least one recipient email address.")
+        }
+        let subject = MailReplyRules.subject(for: draftKind, original: conv.subject)
+        let senderLabel: String = {
+            let trimmed = original.from.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? original.from.address : trimmed
+        }()
+        return AssistantReplyPreview(
+            conversationID: cid,
+            messageID: original.id,
+            account: cid.account,
+            to: toList,
+            cc: ccList,
+            subject: subject,
+            threadSubject: conv.subject,
+            originalSender: senderLabel
+        )
+    }
+
+    func assistantCreateAndSaveDraft(
+        kind: MailDraftKind,
+        to: [String],
+        cc: [String],
+        bcc: [String],
+        subject: String,
+        body: String
+    ) async throws -> MailDraft {
+        var draft = await newDraft(kind)
+        guard !draft.account.isEmpty, deliveryAllowed(draft.account) else {
+            throw AssistantFailure(message: "Connect an Email account that allows composing before saving a draft.")
+        }
+        func toPeople(_ emails: [String]) -> [MailPerson] {
+            emails.map { MailPerson(name: nil, address: $0, isMe: false, isKnown: false, fromTheirMail: false) }
+        }
+        if !to.isEmpty { draft.to = toPeople(to) }
+        if !cc.isEmpty { draft.cc = toPeople(cc) }
+        if !bcc.isEmpty { draft.bcc = toPeople(bcc) }
+        if !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draft.subject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        draft.body = MailPlainText.text(body)
+        draft.editedAt = Date()
+        save(draft)
+        await draftWork?.value
+        if draftSaveFailures.contains(draft.id) {
+            throw AssistantFailure(message: "Couldn’t save the email draft to Email.")
+        }
+        return draft
+    }
+
     /// The composer's suggestions: the people in his mail whose name, address or domain begin with
     /// what is typed, those he has written to first (`MailCorrespondents`), read off the main thread.
     func people(matching text: String, limit: Int) async -> [MailPerson] {
