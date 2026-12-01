@@ -67,6 +67,11 @@ struct AssistantView: View {
                             }
                         }
                         .accessibilityIdentifier("assistant.conversation.\(conversation.id)")
+                        .swipeActions(edge: .trailing) {
+                            Button("Delete", role: .destructive) {
+                                Task { await assistant.deleteConversation(conversation.id) }
+                            }
+                        }
                     }
                     if assistant.hasMoreConversations {
                         Button("Load more conversations") { Task { await assistant.loadMoreConversations() } }
@@ -79,13 +84,20 @@ struct AssistantView: View {
             .frame(minWidth: 340, minHeight: 360)
             #endif
         }
-        .confirmationDialog("Delete all assistant conversations on this device?", isPresented: $confirmingClear, titleVisibility: .visible) {
+        .confirmationDialog("Delete all assistant conversations?", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("Delete conversations", role: .destructive) {
                 Task { await assistant.clearHistory(); draft = "" }
             }
         } message: { Text("Notes already created by the assistant will stay in Notes.") }
         .alert("Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
-            Button("OK") { assistant.error = nil }
+            #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if assistant.failedPeerPrompt != nil {
+                Button("Answer on this \(DeviceRole.current.name)") {
+                    Task { await assistant.retryFailedPromptOnDevice() }
+                }
+            }
+            #endif
+            Button("OK", role: .cancel) { assistant.error = nil }
         } message: { Text(assistant.error ?? "") }
         .task {
             draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
@@ -242,11 +254,47 @@ struct AssistantView: View {
             }
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             if assistant.available && !assistant.isDiagnostic {
-                Text(assistant.modelLocation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if assistant.isDesktopPaired {
+                    Menu {
+                        if assistant.usesDesktopPeer {
+                            Button("Use this \(DeviceRole.current.name)") {
+                                Task { await assistant.setUseDesktopPeer(false) }
+                            }
+                            if let route = assistant.desktopRouteLabel {
+                                Text("Connected via \(route)")
+                            }
+                        } else if assistant.hasConnectedDesktopModel {
+                            let label = assistant.desktopModelName.map { "Use Mac (\($0))" } ?? "Use Mac"
+                            Button(label) {
+                                Task { await assistant.setUseDesktopPeer(true) }
+                            }
+                        } else {
+                            Button("Reconnect Mac") {
+                                Task { await assistant.reconnectDesktopLink() }
+                            }
+                            if let issue = assistant.desktopUnavailableReason {
+                                Text(issue)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: assistant.usesDesktopPeer ? "desktopcomputer" : DeviceRole.current == .pad ? "ipad" : "iphone")
+                            Text(assistant.modelPillLabel)
+                            Image(systemName: "chevron.up.chevron.down")
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .disabled(assistant.busy)
                     .accessibilityLabel("Assistant model. \(assistant.modelLocation)")
                     .accessibilityIdentifier("assistant.model.location")
+                } else {
+                    Text(assistant.modelLocation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Assistant model. \(assistant.modelLocation)")
+                        .accessibilityIdentifier("assistant.model.location")
+                }
             }
             #endif
             #if DEBUG
@@ -630,6 +678,7 @@ private struct StreamingAssistantRow: View {
 
     var body: some View {
         let preview = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.text : ""
+        let status = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.status : nil
         if !preview.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
@@ -643,6 +692,10 @@ private struct StreamingAssistantRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("assistant.streaming")
+        } else if let status, !status.isEmpty {
+            Label { Text(status) } icon: { ProgressView().controlSize(.small) }
+                .font(.callout).foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.working")
         } else if !hasInFlightActivity {
             Label { Text("Working…") } icon: { ProgressView().controlSize(.small) }
                 .font(.callout).foregroundStyle(.secondary)

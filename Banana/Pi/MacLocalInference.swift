@@ -254,9 +254,64 @@ final class MacLocalInference: ObservableObject {
         stop(immediate: true)
         if shouldNotify { NotificationCenter.default.post(name: Self.memoryStopped, object: self) }
     }
+    private static let idleTimeout: Duration = .seconds(15 * 60)
+    private var idleUnloadTask: Task<Void, Never>?
+    private var startInFlight: Task<Void, Error>?
+    private var startWaiters: [CancellableWaiter] = []
+    private final class CancellableWaiter: @unchecked Sendable {
+        let id = UUID()
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Error>?
+        private var finished = false
+        private var cancelled = false
+
+        @discardableResult
+        func attach(_ cont: CheckedContinuation<Void, Error>) -> Bool {
+            let abort = lock.withLock { () -> Bool in
+                if cancelled || finished { return true }
+                continuation = cont
+                return false
+            }
+            if abort {
+                cont.resume(throwing: CancellationError())
+                return false
+            }
+            return true
+        }
+
+        @discardableResult
+        func resume(with result: Result<Void, Error>) -> Bool {
+            let cont = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                guard !finished else { return nil }
+                finished = true
+                let c = continuation
+                continuation = nil
+                return c
+            }
+            guard let cont else { return false }
+            cont.resume(with: result)
+            return true
+        }
+
+        func cancel() {
+            let cont = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                cancelled = true
+                guard !finished else { return nil }
+                finished = true
+                let c = continuation
+                continuation = nil
+                return c
+            }
+            cont?.resume(throwing: CancellationError())
+        }
+    }
+    private var generationQueue: [CancellableWaiter] = []
+    private var generationBusy = false
+
     private(set) var configuration: Configuration?
     private var process: Process?
     private var ready = false
+    var isProcessReady: Bool { ready && process?.isRunning == true }
     /// This launch's secret, given to the worker Banana starts: every request carries it, and every
     /// answer must carry the proof made from it (pi-inference-worker.py). Another program that took
     /// the port first can do neither.
@@ -303,7 +358,104 @@ final class MacLocalInference: ObservableObject {
          "contextWindow": configuration?.contextWindow ?? 32768, "modelName": configuration?.name ?? "Local Mac model"]
     }
 
+    func warmInBackground() {
+        guard process?.isRunning != true || !ready else {
+            scheduleIdleUnload()
+            return
+        }
+        guard startInFlight == nil, let config = resolvedConfiguration(), memoryAllows(config) else { return }
+        Task { [weak self] in
+            try? await self?.startIfConfigured()
+        }
+    }
+
+    private func scheduleIdleUnload() {
+        idleUnloadTask?.cancel()
+        idleUnloadTask = Task { [weak self] in
+            do { try await Task.sleep(for: Self.idleTimeout) } catch { return }
+            guard let self, self.activeGenerations == 0, !self.generationBusy, self.process?.isRunning == true else { return }
+            self.stop()
+        }
+    }
+
+    private func acquireGenerationSlot(onQueued: (@MainActor () -> Void)? = nil) async throws {
+        try Task.checkCancellation()
+        if !generationBusy {
+            generationBusy = true
+            idleUnloadTask?.cancel()
+            idleUnloadTask = nil
+            return
+        }
+        guard generationQueue.count < 3 else {
+            throw AssistantFailure(message: "The local model is busy. Try again in a moment.")
+        }
+        onQueued?()
+        let waiter = CancellableWaiter()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if waiter.attach(continuation) {
+                    generationQueue.append(waiter)
+                }
+            }
+        } onCancel: {
+            waiter.cancel()
+            Task { @MainActor [weak self] in
+                self?.generationQueue.removeAll { $0.id == waiter.id }
+            }
+        }
+    }
+
+    private func releaseGenerationSlot() {
+        while !generationQueue.isEmpty {
+            let next = generationQueue.removeFirst()
+            if next.resume(with: .success(())) { return }
+        }
+        generationBusy = false
+        if activeGenerations == 0 && process?.isRunning == true {
+            scheduleIdleUnload()
+        }
+    }
+
     func startIfConfigured() async throws {
+        if ready && process?.isRunning == true {
+            scheduleIdleUnload()
+            return
+        }
+        if let startInFlight {
+            try Task.checkCancellation()
+            let waiter = CancellableWaiter()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    if waiter.attach(continuation) {
+                        startWaiters.append(waiter)
+                    }
+                }
+            } onCancel: {
+                waiter.cancel()
+                Task { @MainActor [weak self] in
+                    self?.startWaiters.removeAll { $0.id == waiter.id }
+                }
+            }
+            _ = startInFlight
+            return
+        }
+        let task = Task { try await self.performStartIfConfigured() }
+        startInFlight = task
+        let result: Result<Void, Error>
+        do {
+            try await task.value
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        startInFlight = nil
+        let waiters = startWaiters
+        startWaiters.removeAll()
+        for waiter in waiters { waiter.resume(with: result) }
+        try result.get()
+    }
+
+    private func performStartIfConfigured() async throws {
         if configuration == nil {
             guard let candidate = resolvedConfiguration() else { return }
             guard (1024...65535).contains(candidate.port), candidate.contextWindow >= 4096,
@@ -398,6 +550,7 @@ final class MacLocalInference: ObservableObject {
                     throw AssistantFailure(message: "The local worker loaded a different model than this build expects. Update Banana and try again.")
                 }
                 ready = true
+                if activeGenerations == 0 { scheduleIdleUnload() }
                 return
             }
             try await Task.sleep(for: .milliseconds(250))
@@ -407,7 +560,9 @@ final class MacLocalInference: ObservableObject {
         throw AssistantFailure(message: "The local model did not become ready within four minutes.")
     }
 
-    func generate(_ raw: String, onTextDelta: (@MainActor (String) -> Void)? = nil) async throws -> String {
+    func generate(_ raw: String,
+                  onTextDelta: (@MainActor (String) -> Void)? = nil,
+                  onStatus: (@MainActor (String) -> Void)? = nil) async throws -> String {
         guard let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
             throw AssistantFailure(message: "Invalid local inference request.")
         }
@@ -417,14 +572,26 @@ final class MacLocalInference: ObservableObject {
         guard input["backend"] as? String == "mac-local" else {
             throw AssistantFailure(message: "Unsupported inference backend. No fallback was used.")
         }
+        try await acquireGenerationSlot(onQueued: { onStatus?("Waiting for Mac…") })
+        defer { releaseGenerationSlot() }
+        if process?.isRunning != true || !ready {
+            let name = (configuration ?? resolvedConfiguration())?.name ?? "local model"
+            onStatus?("Loading \(name) on your Mac…")
+        }
         try await startIfConfigured()
+        onStatus?("")
         guard ready, let child = process, let config = configuration, input["modelId"] as? String == config.modelId else {
             throw AssistantFailure(message: "The requested local model is not configured on this Mac.")
         }
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
         activeGenerations += 1
         defer {
             activeGenerations -= 1
-            if activeGenerations == 0 { swapWindow.clear() }
+            if activeGenerations == 0 {
+                swapWindow.clear()
+                scheduleIdleUnload()
+            }
         }
         let temperature = config.temperature ?? 0.6
         let topP = config.topP ?? 0.95
@@ -678,6 +845,14 @@ final class MacLocalInference: ObservableObject {
 
     private func stop(immediate: Bool) {
         stopGeneration &+= 1
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        startInFlight?.cancel()
+        startInFlight = nil
+        let waiters = startWaiters
+        startWaiters.removeAll()
+        let stopError: Error = stoppedForMemory ? MemoryUnavailable() : CancellationError()
+        for waiter in waiters { waiter.resume(with: .failure(stopError)) }
         pressureEvents?.cancel()
         pressureEvents = nil
         memoryCheck?.cancel()

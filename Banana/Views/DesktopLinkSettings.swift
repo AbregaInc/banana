@@ -2,6 +2,7 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+import ServiceManagement
 #else
 import Accessibility
 #endif
@@ -15,10 +16,12 @@ struct DesktopLinkSettings: View {
     @State private var waiting = false
     #if DEBUG
     // `--settings-desktop-link` (a marketing capture): the page as it reads with a Mac linked.
-    @State private var checkedRoute: DesktopPeerLink.Route? =
-        ProcessInfo.processInfo.arguments.contains("--settings-desktop-link") ? .local : nil
+    @State private var checkResult: DesktopAssistantLink.ConnectionCheckResult? =
+        ProcessInfo.processInfo.arguments.contains("--settings-desktop-link")
+        ? .init(route: .local, model: nil, modelIssue: nil)
+        : nil
     #else
-    @State private var checkedRoute: DesktopPeerLink.Route?
+    @State private var checkResult: DesktopAssistantLink.ConnectionCheckResult?
     #endif
     @State private var showingScanner = false
     @State private var requestingCamera = false
@@ -27,6 +30,7 @@ struct DesktopLinkSettings: View {
     @State private var showingQRCode = false
     @State private var qrImage: CGImage?
     @State private var detectedAddress: String?
+    @State private var launchAtLogin = (SMAppService.mainApp.status == .enabled)
     #endif
 
     var body: some View {
@@ -87,6 +91,24 @@ struct DesktopLinkSettings: View {
                 }
             }
             if link.isPaired {
+                Section("Availability") {
+                    Toggle("Start Banana at login", isOn: Binding(
+                        get: { launchAtLogin },
+                        set: { enabled in
+                            error = nil
+                            do {
+                                if enabled {
+                                    try SMAppService.mainApp.register()
+                                } else {
+                                    try SMAppService.mainApp.unregister()
+                                }
+                                launchAtLogin = (SMAppService.mainApp.status == .enabled)
+                            } catch {
+                                launchAtLogin = (SMAppService.mainApp.status == .enabled)
+                                self.error = error.localizedDescription
+                            }
+                        }))
+                }
                 Section("Away from home") {
                     Toggle("Use Banana Cloud relay", isOn: Binding(
                         get: { link.cloudEnabled }, set: { link.setCloudRelayEnabled($0) }))
@@ -103,6 +125,10 @@ struct DesktopLinkSettings: View {
                 }
                 if link.isPaired {
                     Button("Check connection") { run { try await link.checkConnection() } }
+                        .disabled(waiting)
+                    Toggle("Allow email with Mac model", isOn: Binding(
+                        get: { link.allowPeerMail },
+                        set: { enabled in link.setPeerMailAllowed(enabled) }))
                         .disabled(waiting)
                     Button("Forget Mac", role: .destructive) {
                         update {
@@ -123,9 +149,14 @@ struct DesktopLinkSettings: View {
                 }
                 if waiting {
                     ProgressView(link.isPaired ? "Checking connection…" : "Connecting…")
-                } else if let checkedRoute {
-                    Label(connectionMessage(checkedRoute), systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                } else if let checkResult {
+                    if let issue = checkResult.modelIssue {
+                        Label(connectionMessage(checkResult) + " · " + issue, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Label(connectionMessage(checkResult), systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    }
                 }
             }
             Section("Away from home") {
@@ -156,15 +187,22 @@ struct DesktopLinkSettings: View {
         .navigationTitle("Desktop Link")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { address = link.tailscaleAddress }
+        .onAppear {
+            address = link.tailscaleAddress
+            if let route = link.lastConnectedRoute, link.isPaired {
+                checkResult = .init(route: route, model: link.lastConnectedModel, modelIssue: link.lastModelError)
+            }
+        }
         .sheet(isPresented: $showingScanner) { scanner }
+        #else
+        .onAppear { launchAtLogin = (SMAppService.mainApp.status == .enabled) }
         #endif
     }
 
     private func update(_ operation: () throws -> Void) {
         error = nil
         #if os(iOS)
-        checkedRoute = nil
+        checkResult = nil
         #endif
         do { try operation() }
         catch { self.error = error.localizedDescription }
@@ -181,7 +219,8 @@ struct DesktopLinkSettings: View {
                         let route = try await link.pair(pairing)
                         address = link.tailscaleAddress
                         code = ""
-                        return route
+                        let probe = try? await link.checkConnection()
+                        return probe ?? .init(route: route, model: nil, modelIssue: nil)
                     }
                 },
                 onError: { message in showingScanner = false; error = message },
@@ -214,29 +253,33 @@ struct DesktopLinkSettings: View {
             let route = try await link.pair(with: pairingCode, tailscaleAddress: address)
             address = link.tailscaleAddress
             code = ""
-            return route
+            let probe = try? await link.checkConnection()
+            return probe ?? .init(route: route, model: nil, modelIssue: nil)
         }
     }
 
-    private func connectionMessage(_ route: DesktopPeerLink.Route) -> String {
-        switch route {
+    private func connectionMessage(_ result: DesktopAssistantLink.ConnectionCheckResult) -> String {
+        let base: String = switch result.route {
         case .local: "Connected over the local network"
         case .tailscale: "Connected over Tailscale"
         case .cloud: "Connected over Banana Cloud"
         }
+        guard let model = result.model else { return base }
+        return "\(base) · \(model.name)"
     }
 
-    private func run(_ operation: @escaping @MainActor () async throws -> DesktopPeerLink.Route) {
+    private func run(_ operation: @escaping @MainActor () async throws -> DesktopAssistantLink.ConnectionCheckResult) {
         guard !waiting else { return }
         waiting = true
         error = nil
-        checkedRoute = nil
+        checkResult = nil
         Task {
             defer { waiting = false }
             do {
-                let route = try await operation()
-                checkedRoute = route
-                AccessibilityNotification.Announcement(connectionMessage(route)).post()
+                let result = try await operation()
+                checkResult = result
+                let announcement = result.modelIssue.map { "\(connectionMessage(result)). \($0)" } ?? connectionMessage(result)
+                AccessibilityNotification.Announcement(announcement).post()
             } catch {
                 self.error = error.localizedDescription
             }

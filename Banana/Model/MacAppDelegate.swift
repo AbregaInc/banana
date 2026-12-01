@@ -33,6 +33,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
             BananaAccount.shared.start()
             // The data platform's engine, unless `--no-space-sync` (`SpaceSyncFlag`).
             SpaceSyncLaunch.startIfAsked()
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }
+            #endif
         }
     }
 

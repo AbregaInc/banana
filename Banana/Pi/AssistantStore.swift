@@ -88,6 +88,7 @@ private struct AssistantSnapshot: Decodable {
     var hasMoreConversations: Bool
     var availability: AssistantAvailability
     var usesPeer: Bool?
+    var peerLockedLocal: Bool?
     var error: String?
     #if BANANA_MODULE_FOOD
     var surface: AssistantNutritionSurface?
@@ -100,6 +101,7 @@ private struct AssistantSnapshot: Decodable {
 final class AssistantStreamingState: ObservableObject {
     static let shared = AssistantStreamingState()
     @Published private(set) var text = ""
+    @Published private(set) var status: String?
     @Published private(set) var conversationID: String?
 
     func update(text: String, for conversationID: String?) {
@@ -108,9 +110,17 @@ final class AssistantStreamingState: ObservableObject {
         self.conversationID = conversationID
     }
 
+    func updateStatus(_ status: String?, for conversationID: String?) {
+        let normalized = (status?.isEmpty == false) ? status : nil
+        if self.status == normalized && self.conversationID == conversationID { return }
+        self.status = normalized
+        self.conversationID = conversationID
+    }
+
     func clear() {
-        if text.isEmpty && conversationID == nil { return }
+        if text.isEmpty && status == nil && conversationID == nil { return }
         text = ""
+        status = nil
         conversationID = nil
     }
 }
@@ -164,13 +174,38 @@ final class AssistantStore: ObservableObject {
     /// Whether the running Pi was started on the Mac's own model (vs Apple's, while it isn't ready).
     private var hostUsesLocalModel = false
     private var hostLocalModelId: String? = nil
-    #if os(macOS)
     private var refreshHostPending = false
-    #endif
+    private var syncMirror: [String: AssistantSyncedConversation] = [:]
+    private var pendingCloudImports: [AssistantSyncedConversation] = []
+    private var pendingCloudRemovals: Set<String> = []
+    private var cloudRemovedSyncIDs: Set<String> = []
+    private var syncTaskQueue: Task<Void, Never>?
     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     private var desktopModel: DesktopAssistantLink.Model?
     private var desktopRecipient: String?
     private var selectionUsesPeer = false
+    private var hostAllowPeerMail = true
+    private var lastSentPromptText: String?
+    private var lastSentUsedPeer = false
+    private var peerSyncInFlight = false
+    @Published private(set) var peerLockedLocal = false
+    @Published private(set) var desktopModelName: String?
+    @Published private(set) var desktopRouteLabel: String?
+    @Published private(set) var desktopUnavailableReason: String?
+    @Published private(set) var failedPeerPrompt: String?
+
+    var isDesktopPaired: Bool { DesktopAssistantLink.shared.isPaired }
+    var usesDesktopPeer: Bool { selectionUsesPeer }
+    var hasConnectedDesktopModel: Bool { desktopModel != nil }
+    var modelPillLabel: String {
+        if selectionUsesPeer {
+            if let name = modelName ?? desktopModelName, !name.isEmpty {
+                return "\(name) · Mac"
+            }
+            return "On your Mac"
+        }
+        return "On this \(DeviceRole.current.name)"
+    }
     #endif
     var modelLocation: String {
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -218,6 +253,7 @@ final class AssistantStore: ObservableObject {
         #endif
         savedNotes = (UserDefaults.standard.dictionary(forKey: savedNotesKey) as? [String: [[String: String]]] ?? [:])
             .mapValues { $0.compactMap { SavedNote($0) } }
+        loadSyncMirrorFromDisk()
         #if os(iOS)
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.beginBackgroundCleanup() }
@@ -231,6 +267,15 @@ final class AssistantStore: ObservableObject {
                 if self?.started == true { self?.setActive(true) }
             }
         })
+        #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        observers.append(NotificationCenter.default.addObserver(forName: DesktopAssistantLink.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.started, self.active, !self.diagnostic else { return }
+                self.refreshHostPending = true
+                self.refreshHostIfIdle()
+            }
+        })
+        #endif
         #elseif os(macOS)
         observers.append(NotificationCenter.default.addObserver(forName: MacLocalInference.memoryStopped,
                                                                 object: nil, queue: .main) { [weak self] _ in
@@ -285,7 +330,7 @@ final class AssistantStore: ObservableObject {
                let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"].contains(name),
                let args = value["arguments"] as? [String: Any] {
                 #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-                guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true else {
+                guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true || DesktopAssistantLink.shared.allowPeerMail else {
                     throw AssistantFailure(message: "Select the on-device model to read an email thread.")
                 }
                 #endif
@@ -367,7 +412,7 @@ final class AssistantStore: ObservableObject {
                 let isReplyOrForwardDraft = draftKind == "mailDraft" && ((draftMode != nil && draftMode != "new" && draftMode != "compose") || args["selectionKey"] != nil || args["query"] != nil || args["sender"] != nil)
                 let needsDeviceMailEvidence = draftKind == "mailTriage" || isReplyOrForwardDraft
                 if needsDeviceMailEvidence {
-                    guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true else {
+                    guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true || DesktopAssistantLink.shared.allowPeerMail else {
                         throw AssistantFailure(message: "Select the on-device model to read an email thread.")
                     }
                 }
@@ -467,17 +512,30 @@ final class AssistantStore: ObservableObject {
         #endif
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         configuration["pairingSupported"] = true
+        let allowPeerMail = DesktopAssistantLink.shared.allowPeerMail
+        configuration["peerMailAllowed"] = allowPeerMail
+        hostAllowPeerMail = allowPeerMail
         if let desktopModel, let desktopRecipient {
             configuration["localModel"] = desktopModel.agent
             configuration["pairedRecipient"] = desktopRecipient
             configuration["deviceModelStatus"] = AppleFoundationModel.availability()
-            host.modelHandler = { raw in
+            let emitStatus: @MainActor (String) -> Void = { [weak self] status in
+                AssistantStreamingState.shared.updateStatus(status.isEmpty ? nil : status, for: self?.selected)
+            }
+            host.modelHandler = { [weak self] raw in
                 defer { AssistantStreamingState.shared.clear() }
                 if let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
                    input["backend"] as? String == "mac-local" {
-                    do { return try await DesktopAssistantLink.shared.generate(raw) }
-                    catch is CancellationError { throw CancellationError() }
-                    catch { throw AssistantFailure(message: error.localizedDescription) }
+                    do {
+                        return try await DesktopAssistantLink.shared.generate(raw, onStatus: emitStatus, onTextDelta: emitDelta)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        if let self, self.lastSentUsedPeer, let prompt = self.lastSentPromptText {
+                            self.failedPeerPrompt = prompt
+                        }
+                        throw AssistantFailure(message: error.localizedDescription)
+                    }
                 }
                 return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
             }
@@ -499,13 +557,30 @@ final class AssistantStore: ObservableObject {
         return host
     }
 
+    private func makeSyncHost() throws -> AppleRuntimeHost {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let host = try AppleRuntimeHost(databasePath: directory.appendingPathComponent("agent.sqlite").path) { _, _ in }
+        let configuration: [String: Any] = [
+            "testModel": diagnostic,
+            "mailAvailable": false,
+            "workoutsAvailable": false,
+            "podcastsAvailable": false,
+        ]
+        let config = String(decoding: try JSONSerialization.data(withJSONObject: configuration), as: UTF8.self)
+        host.context.setObject(config, forKeyedSubscript: "nativeAgentConfiguration" as NSString)
+        guard let bootstrap = Bundle.main.url(forResource: "pi-bootstrap", withExtension: "js"),
+              let agent = Bundle.main.url(forResource: "pi-agent", withExtension: "js") else {
+            throw AssistantFailure(message: "The assistant resources are missing from this build.")
+        }
+        try host.load(bootstrap: bootstrap, script: agent)
+        return host
+    }
+
     private func refreshHostIfIdle() {
-        #if os(macOS)
         guard refreshHostPending, active, !busy, !sending, !retryingInput, host?.hasPendingRequests != true,
               !FileManager.default.fileExists(atPath: pendingURL.path) else { return }
         refreshHostPending = false
         setActive(true)
-        #endif
     }
 
     func activate() { started = true; setActive(true) }
@@ -522,9 +597,15 @@ final class AssistantStore: ObservableObject {
                 if value {
                     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
                     if !self.diagnostic && !self.busy && !self.sending {
-                        let model = DesktopAssistantLink.hasSavedPairing ? await DesktopAssistantLink.shared.model() : nil
-                        let recipient = model == nil ? nil : DesktopAssistantLink.shared.recipient
-                        if !self.busy && !self.sending && (model != self.desktopModel || recipient != self.desktopRecipient) {
+                        let link = DesktopAssistantLink.shared
+                        let model = link.isPaired ? await link.model() : nil
+                        let recipient = model == nil ? nil : link.recipient
+                        let allowMail = link.allowPeerMail
+                        self.desktopModelName = model?.name
+                        self.desktopRouteLabel = model == nil ? nil : link.lastConnectedRoute?.rawValue
+                        self.desktopUnavailableReason = model == nil ? link.lastModelError : nil
+                        if !self.busy && !self.sending
+                            && (model != self.desktopModel || recipient != self.desktopRecipient || allowMail != self.hostAllowPeerMail) {
                             self.host?.stop()
                             self.host = nil
                             self.desktopModel = model
@@ -562,12 +643,21 @@ final class AssistantStore: ObservableObject {
                     self.active = true
                     _ = try await self.call("activate", ["selected": self.selected ?? UserDefaults.standard.string(forKey: self.selectionKey) ?? ""])
                     try await self.retryPendingInput()
+                    if let liveHost = self.host {
+                        await self.applyPendingCloudSync(to: liveHost)
+                    }
                     #if DEBUG
                     self.verificationActivations += 1
                     self.verificationResumedBackgrounds = self.verificationBackgrounds
                     self.writeVerificationState()
                     #endif
+                    if !self.diagnostic {
+                        Task { [weak self] in
+                            await self?.postActivateSync()
+                        }
+                    }
                 } else {
+                    AssistantStreamingState.shared.clear()
                     self.active = false
                     if let host = self.host { _ = try await host.request("deactivate") }
                     #if DEBUG
@@ -595,6 +685,7 @@ final class AssistantStore: ObservableObject {
     private func receive(_ raw: String) {
         guard let data = raw.data(using: .utf8) else { return }
         if let state = try? JSONDecoder().decode(AssistantSnapshot.self, from: data) {
+            let wasBusy = busy
             if !state.busy { AssistantStreamingState.shared.clear() }
             conversations = state.conversations; messages = state.messages; selected = state.selected
             #if BANANA_MODULE_FOOD
@@ -603,6 +694,17 @@ final class AssistantStore: ObservableObject {
             workspace = state.workspace
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             selectionUsesPeer = state.usesPeer == true
+            peerLockedLocal = state.peerLockedLocal == true
+            if let _ = state.error {
+                if lastSentUsedPeer, let prompt = lastSentPromptText {
+                    failedPeerPrompt = prompt
+                }
+                lastSentUsedPeer = false
+            } else if !state.busy {
+                failedPeerPrompt = nil
+                lastSentPromptText = nil
+                lastSentUsedPeer = false
+            }
             #endif
             busy = state.busy; available = state.availability.available
             modelName = state.availability.modelName
@@ -634,6 +736,11 @@ final class AssistantStore: ObservableObject {
             writeVerificationState()
             #endif
             refreshHostIfIdle()
+            if wasBusy && !state.busy && !diagnostic {
+                Task { [weak self] in
+                    await self?.postTurnSync()
+                }
+            }
             if active, !busy, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path) {
                 Task { [weak self] in try? await self?.retryPendingInput() }
             }
@@ -654,6 +761,11 @@ final class AssistantStore: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         sending = true; error = nil
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        lastSentPromptText = trimmed
+        lastSentUsedPeer = selectionUsesPeer
+        failedPeerPrompt = nil
+        #endif
         defer { sending = false; refreshHostIfIdle() }
         do {
             if FileManager.default.fileExists(atPath: pendingURL.path) {
@@ -779,12 +891,57 @@ final class AssistantStore: ObservableObject {
         guard !(workspace?.allActions.isEmpty ?? true) else { return }
         await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0], "requestId": UUID().uuidString])
     }
+    #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+    func setUseDesktopPeer(_ usePeer: Bool) async {
+        if usePeer && desktopModel == nil {
+            await reconnectDesktopLink()
+            if desktopModel == nil {
+                error = desktopUnavailableReason ?? DesktopPeerLink.Failure.unavailable.localizedDescription
+                return
+            }
+        }
+        await perform("setPeer", ["usePeer": usePeer])
+    }
+
+    func reconnectDesktopLink() async {
+        setActive(true)
+        await transitions?.value
+        if desktopModel == nil {
+            desktopUnavailableReason = DesktopAssistantLink.shared.lastModelError
+                ?? DesktopPeerLink.Failure.unavailable.localizedDescription
+        }
+    }
+
+    func retryFailedPromptOnDevice() async {
+        guard let prompt = failedPeerPrompt else { return }
+        failedPeerPrompt = nil
+        error = nil
+        await setUseDesktopPeer(false)
+        _ = await send(prompt)
+    }
+    #endif
+
+    func deleteConversation(_ id: String) async {
+        AssistantStreamingState.shared.clear()
+        await perform("deleteConversation", ["id": id])
+        if !diagnostic {
+            await postTurnSync()
+        }
+    }
+
     func clearHistory() async {
         let previous = transitions
         let task = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             do {
+                AssistantStreamingState.shared.clear()
+                var deletedIds = self.diagnostic ? Set<String>() : Set(self.syncMirror.keys)
+                if !self.diagnostic, let liveHost = self.host, self.active, !liveHost.isStopped {
+                    if let exported = try? await self.exportFromHost(liveHost) {
+                        for conversation in exported { deletedIds.insert(conversation.syncId) }
+                    }
+                }
                 self.active = false
                 if let host = self.host { _ = try await host.request("deactivate"); host.stop() }
                 self.host = nil
@@ -794,8 +951,35 @@ final class AssistantStore: ObservableObject {
                 #if BANANA_MODULE_FOOD
                 self.surface = nil
                 #endif
+                if !self.diagnostic {
+                    let nowMs = (Date().timeIntervalSince1970 * 1000).rounded()
+                    var clearedMirror: [String: AssistantSyncedConversation] = [:]
+                    for syncId in deletedIds {
+                        let existingUpdated = self.syncMirror[syncId]?.updatedAt ?? 0
+                        clearedMirror[syncId] = AssistantSyncedConversation(
+                            syncId: syncId,
+                            title: "Deleted conversation",
+                            updatedAt: max(existingUpdated, nowMs),
+                            deletedAt: nowMs,
+                            messages: []
+                        )
+                    }
+                    self.syncMirror = Self.boundedMirror(clearedMirror)
+                    self.pendingCloudImports.removeAll()
+                    self.pendingCloudRemovals.removeAll()
+                    self.cloudRemovedSyncIDs.removeAll()
+                    self.saveSyncMirrorToDisk()
+                }
                 self.host = try self.makeHost(); self.active = true
                 _ = try await self.call("activate")
+                if !self.diagnostic && !deletedIds.isEmpty {
+                    MoveOver.changed(type: AssistantConversationAdapter.type, ids: Array(deletedIds).sorted())
+                    #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                    if self.desktopModel != nil {
+                        Task { [weak self] in await self?.syncWithDesktopPeer() }
+                    }
+                    #endif
+                }
             } catch { self.error = Self.message(error) }
         }
         transitions = task
@@ -853,6 +1037,312 @@ final class AssistantStore: ObservableObject {
         backgroundTask = .invalid
     }
     #endif
+
+    // MARK: - Conversation Sync (Desktop Link & SpaceSync)
+
+    private struct ExportSyncEnvelope: Decodable {
+        var conversations: [AssistantSyncedConversation]
+    }
+
+    private struct PeerSyncPayload: Codable {
+        var deviceId: String?
+        var conversations: [AssistantSyncedConversation]
+    }
+
+    private var syncMirrorURL: URL {
+        directory.appendingPathComponent("pi-sync-mirror.json")
+    }
+
+    private var databaseURL: URL {
+        directory.appendingPathComponent("agent.sqlite")
+    }
+
+    private var syncDeviceID: String {
+        let key = diagnostic ? "assistant.test.sync.deviceId" : "assistant.sync.deviceId"
+        if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
+            return existing
+        }
+        let created = UUID().uuidString.lowercased()
+        UserDefaults.standard.set(created, forKey: key)
+        return created
+    }
+
+    private func loadSyncMirrorFromDisk() {
+        guard !diagnostic,
+              let data = try? Data(contentsOf: syncMirrorURL),
+              let loaded = try? JSONDecoder().decode([String: AssistantSyncedConversation].self, from: data) else {
+            syncMirror = [:]
+            return
+        }
+        syncMirror = Self.boundedMirror(loaded)
+    }
+
+    private func saveSyncMirrorToDisk() {
+        guard !diagnostic else { return }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(syncMirror)
+            try data.write(to: syncMirrorURL, options: .atomic)
+        } catch {}
+    }
+
+    private static func hasSyncDelta(previous: AssistantSyncedConversation?, next: AssistantSyncedConversation) -> Bool {
+        guard let previous else { return true }
+        return previous.deletedAt != next.deletedAt
+            || previous.messages != next.messages
+            || Int64(previous.updatedAt.rounded()) != Int64(next.updatedAt.rounded())
+    }
+
+    private static func boundedMirror(_ entries: [String: AssistantSyncedConversation]) -> [String: AssistantSyncedConversation] {
+        guard entries.count > 60 else { return entries }
+        let live = entries.values.filter { $0.deletedAt == nil }.sorted { $0.updatedAt > $1.updatedAt }.prefix(40)
+        let tombstones = entries.values.filter { $0.deletedAt != nil }.sorted { $0.updatedAt > $1.updatedAt }.prefix(20)
+        var kept: [String: AssistantSyncedConversation] = [:]
+        for item in live { kept[item.syncId] = item }
+        for item in tombstones { kept[item.syncId] = item }
+        return kept
+    }
+
+    private func performSerializedSyncWork<T>(_ work: @escaping @MainActor () async throws -> T) async throws -> T {
+        let previous = syncTaskQueue
+        var captured: Result<T, Error>?
+        let step = Task { @MainActor in
+            _ = await previous?.value
+            _ = await self.transitions?.value
+            do {
+                captured = .success(try await work())
+            } catch {
+                captured = .failure(error)
+            }
+        }
+        syncTaskQueue = Task { _ = await step.value }
+        await step.value
+        return try captured!.get()
+    }
+
+    private func withActiveOrTemporaryHost<T>(_ work: @MainActor (AppleRuntimeHost) async throws -> T) async throws -> T {
+        if active, let liveHost = host, !liveHost.isStopped {
+            return try await work(liveHost)
+        }
+        let temp = try makeSyncHost()
+        do {
+            _ = try await temp.request("activate", payload: "{\"selected\":\"\"}")
+            let output = try await work(temp)
+            _ = try? await temp.request("deactivate")
+            temp.stop()
+            return output
+        } catch {
+            _ = try? await temp.request("deactivate")
+            temp.stop()
+            throw error
+        }
+    }
+
+    private func exportFromHost(_ runtimeHost: AppleRuntimeHost) async throws -> [AssistantSyncedConversation] {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: ["deviceId": syncDeviceID]), as: UTF8.self)
+        let raw = try await runtimeHost.request("exportSync", payload: json)
+        return try JSONDecoder().decode(ExportSyncEnvelope.self, from: Data(raw.utf8)).conversations
+    }
+
+    private func importIntoHost(_ conversations: [AssistantSyncedConversation], runtimeHost: AppleRuntimeHost) async throws {
+        guard !conversations.isEmpty else { return }
+        let payload = PeerSyncPayload(deviceId: syncDeviceID, conversations: conversations)
+        let json = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        _ = try await runtimeHost.request("importSync", payload: json)
+    }
+
+    private func pendingImportItems() -> [AssistantSyncedConversation] {
+        var combined = pendingCloudImports
+        let nowMs = (Date().timeIntervalSince1970 * 1000).rounded()
+        for removedId in pendingCloudRemovals {
+            combined.append(AssistantSyncedConversation(
+                syncId: removedId,
+                title: "Deleted conversation",
+                updatedAt: nowMs,
+                deletedAt: nowMs,
+                messages: []
+            ))
+        }
+        return combined
+    }
+
+    private func applyPendingCloudSync(to runtimeHost: AppleRuntimeHost) async {
+        guard !diagnostic else { return }
+        let pending = pendingImportItems()
+        guard !pending.isEmpty else { return }
+        pendingCloudImports.removeAll()
+        pendingCloudRemovals.removeAll()
+        do {
+            try await importIntoHost(pending, runtimeHost: runtimeHost)
+        } catch {
+            // Re-queue transient failure for next retry without failing the UI turn.
+            for item in pending {
+                if item.deletedAt != nil && !syncMirror.keys.contains(item.syncId) {
+                    pendingCloudRemovals.insert(item.syncId)
+                } else {
+                    pendingCloudImports.append(item)
+                }
+            }
+        }
+    }
+
+    private func updateSyncMirror(with exported: [AssistantSyncedConversation], notifyChanges: Bool) {
+        var next = syncMirror
+        var changed: [String] = []
+        for item in exported {
+            if cloudRemovedSyncIDs.contains(item.syncId) { continue }
+            let merged = AssistantSyncedConversation.merged(local: next[item.syncId], incoming: item).merged
+            if Self.hasSyncDelta(previous: next[item.syncId], next: merged) {
+                changed.append(item.syncId)
+            }
+            next[item.syncId] = merged
+        }
+        next = Self.boundedMirror(next)
+        if next != syncMirror {
+            syncMirror = next
+            saveSyncMirrorToDisk()
+        }
+        if notifyChanges && !changed.isEmpty {
+            MoveOver.changed(type: AssistantConversationAdapter.type, ids: Array(Set(changed)).sorted())
+        }
+    }
+
+    private func mergedOutboundConversations(exported: [AssistantSyncedConversation]) -> [AssistantSyncedConversation] {
+        var byID: [String: AssistantSyncedConversation] = Dictionary(
+            exported.map { ($0.syncId, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for (syncId, cached) in syncMirror where cached.deletedAt != nil && byID[syncId] == nil {
+            byID[syncId] = cached
+        }
+        return Array(byID.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(40))
+    }
+
+    func refreshSyncCache() async {
+        guard !diagnostic else { return }
+        let hasPending = !pendingCloudImports.isEmpty || !pendingCloudRemovals.isEmpty
+        if host == nil && !FileManager.default.fileExists(atPath: databaseURL.path) && !hasPending {
+            return
+        }
+        _ = try? await performSerializedSyncWork {
+            try await self.withActiveOrTemporaryHost { runtimeHost in
+                await self.applyPendingCloudSync(to: runtimeHost)
+                let exported = try await self.exportFromHost(runtimeHost)
+                self.updateSyncMirror(with: exported, notifyChanges: true)
+            }
+        }
+    }
+
+    private func postActivateSync() async {
+        await refreshSyncCache()
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        if desktopModel != nil {
+            await syncWithDesktopPeer()
+        }
+        #endif
+    }
+
+    private func postTurnSync() async {
+        await refreshSyncCache()
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        if desktopModel != nil {
+            await syncWithDesktopPeer()
+        }
+        #endif
+    }
+
+    func exchangePeerSync(_ raw: String) async throws -> String {
+        let incoming = (try? JSONDecoder().decode(PeerSyncPayload.self, from: Data(raw.utf8)))?.conversations ?? []
+        return try await performSerializedSyncWork {
+            try await self.withActiveOrTemporaryHost { runtimeHost in
+                await self.applyPendingCloudSync(to: runtimeHost)
+                if !incoming.isEmpty {
+                    try await self.importIntoHost(incoming, runtimeHost: runtimeHost)
+                }
+                let exported = try await self.exportFromHost(runtimeHost)
+                self.updateSyncMirror(with: exported, notifyChanges: true)
+                let outbound = self.mergedOutboundConversations(exported: exported)
+                let reply = ExportSyncEnvelopeResponse(conversations: outbound)
+                return String(decoding: try JSONEncoder().encode(reply), as: UTF8.self)
+            }
+        }
+    }
+
+    private struct ExportSyncEnvelopeResponse: Encodable {
+        var conversations: [AssistantSyncedConversation]
+    }
+
+    #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+    func syncWithDesktopPeer() async {
+        guard !diagnostic, DesktopAssistantLink.shared.isPaired, !peerSyncInFlight else { return }
+        peerSyncInFlight = true
+        defer { peerSyncInFlight = false }
+        _ = try? await performSerializedSyncWork {
+            let outbound = try await self.withActiveOrTemporaryHost { runtimeHost in
+                await self.applyPendingCloudSync(to: runtimeHost)
+                let exported = try await self.exportFromHost(runtimeHost)
+                self.updateSyncMirror(with: exported, notifyChanges: true)
+                return self.mergedOutboundConversations(exported: exported)
+            }
+            let payload = PeerSyncPayload(deviceId: self.syncDeviceID, conversations: outbound)
+            let requestJSON = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+            let replyJSON = try await DesktopAssistantLink.shared.syncConversations(requestJSON)
+            let peerConversations = try JSONDecoder().decode(ExportSyncEnvelope.self, from: Data(replyJSON.utf8)).conversations
+            guard !peerConversations.isEmpty else { return }
+            try await self.withActiveOrTemporaryHost { runtimeHost in
+                try await self.importIntoHost(peerConversations, runtimeHost: runtimeHost)
+                let updatedExport = try await self.exportFromHost(runtimeHost)
+                self.updateSyncMirror(with: updatedExport, notifyChanges: true)
+            }
+        }
+    }
+    #endif
+}
+
+extension AssistantStore: AssistantConversationSyncSource {
+    func syncSnapshotConversations() -> [String: AssistantSyncedConversation] {
+        guard !diagnostic else { return [:] }
+        return syncMirror
+    }
+
+    func syncSeedClock(for syncId: String) -> Date? {
+        guard !diagnostic, let conversation = syncMirror[syncId], conversation.updatedAt > 0 else { return nil }
+        return Date(timeIntervalSince1970: conversation.updatedAt / 1000.0)
+    }
+
+    func adoptSyncedConversationsFromCloud(_ incoming: [AssistantSyncedConversation]) -> [String: SyncApplied] {
+        guard !diagnostic, !incoming.isEmpty else { return [:] }
+        var outcomes: [String: SyncApplied] = [:]
+        var toImport: [AssistantSyncedConversation] = []
+        for item in incoming {
+            cloudRemovedSyncIDs.remove(item.syncId)
+            pendingCloudRemovals.remove(item.syncId)
+            let (merged, localHadNewerOrExtra) = AssistantSyncedConversation.merged(local: syncMirror[item.syncId], incoming: item)
+            syncMirror[item.syncId] = merged
+            toImport.append(merged)
+            outcomes[item.syncId] = localHadNewerOrExtra ? .keptOwn : .taken
+        }
+        syncMirror = Self.boundedMirror(syncMirror)
+        saveSyncMirrorToDisk()
+        pendingCloudImports.append(contentsOf: toImport)
+        Task { [weak self] in
+            await self?.refreshSyncCache()
+        }
+        return outcomes
+    }
+
+    func removeSyncedConversationsFromCloud(_ ids: [String]) {
+        guard !diagnostic, !ids.isEmpty else { return }
+        for id in ids {
+            syncMirror.removeValue(forKey: id)
+            cloudRemovedSyncIDs.insert(id)
+            pendingCloudRemovals.insert(id)
+        }
+        saveSyncMirrorToDisk()
+        Task { [weak self] in
+            await self?.refreshSyncCache()
+        }
+    }
 }
 
 #endif

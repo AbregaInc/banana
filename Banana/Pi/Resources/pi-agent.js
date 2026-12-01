@@ -29978,7 +29978,8 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
   }
 
   // tools/pi-host-proof/runtime/local-provider.ts
-  function macLocalProvider(configuration2, generate, pairedRecipient) {
+  function macLocalProvider(configuration2, generate, pairedRecipient, options) {
+    const allowPeerMail2 = options?.allowPeerMail === true;
     const runGeneration = configuration2.directToolUse === true ? guardrailedGeneration : routeGeneration;
     const model2 = {
       id: configuration2.modelId,
@@ -30011,7 +30012,9 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
           );
           return routeGeneration(device, generate ?? requestNativeGeneration, signal);
         }
-        input.tools = input.tools.filter((tool2) => !deviceOnlyMailTools.includes(tool2.name));
+        if (!allowPeerMail2) {
+          input.tools = input.tools.filter((tool2) => !deviceOnlyMailTools.includes(tool2.name));
+        }
         return runGeneration(
           input,
           async (step, abort) => {
@@ -30021,11 +30024,11 @@ ${recentDecisions.map((line) => `- ${line}`).join("\n")}`);
           signal
         );
       },
-      buildRequest: (context, options) => ({
-        ...nativeRequest(context, options, true),
+      buildRequest: (context, options2) => ({
+        ...nativeRequest(context, options2, true),
         backend: "mac-local",
         modelId: model2.id,
-        ...pairedRecipient ? { sessionId: options.sessionId } : {}
+        ...pairedRecipient ? { sessionId: options2.sessionId } : {}
       })
     });
   }
@@ -30237,7 +30240,7 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
     version: 1,
     scope: "session",
     family: true,
-    initial: (peer2) => ({ peer: peer2 }),
+    initial: (peer2) => ({ peer: peer2, lockedLocal: false }),
     checkpointWhen: () => true
   });
   async function grantFreshConversation(owner, conversationId, peer2, ctx) {
@@ -30250,22 +30253,345 @@ Current native nutrition view: ` + JSON.stringify(active) + ". nutrition_view op
   }
   async function peerAllowed(owner, sessionId, peer2, ctx) {
     if (!owner || !sessionId || !peer2) return false;
-    return (await owner.snapshot(PeerGrant, sessionId, ctx))?.peer === peer2;
+    const grant = await owner.snapshot(PeerGrant, sessionId, ctx);
+    return grant?.lockedLocal !== true && grant?.peer === peer2;
   }
   async function conversationPeerAllowed(owner, conversationId, peer2, ctx) {
     if (!peer2) return false;
     const state = await owner.snapshot(ProviderDoc, conversationId, ctx);
     return peerAllowed(owner, state?.sessionId, peer2, ctx);
   }
+  async function isConversationLockedLocal(owner, conversationId, ctx) {
+    const state = await owner.snapshot(ProviderDoc, conversationId, ctx);
+    if (!state) return false;
+    const grant = await owner.snapshot(PeerGrant, state.sessionId, ctx);
+    return grant?.lockedLocal === true;
+  }
+  async function upgradeConversationPeer(owner, conversationId, peer2, ctx, options) {
+    if (!peer2) return false;
+    const state = await owner.snapshot(ProviderDoc, conversationId, ctx);
+    if (!state) return false;
+    const existing = await owner.snapshot(PeerGrant, state.sessionId, ctx);
+    if (existing?.peer === peer2 && existing.lockedLocal !== true) return true;
+    if (existing?.lockedLocal === true && options?.force !== true) return false;
+    await owner.commit(async (tx) => {
+      const doc = await tx.doc(PeerGrant, state.sessionId, peer2);
+      doc.peer = peer2;
+      doc.lockedLocal = false;
+    }, ctx);
+    return true;
+  }
+  async function pinConversationOnDevice(owner, conversationId, ctx) {
+    const state = await owner.snapshot(ProviderDoc, conversationId, ctx);
+    if (!state) return;
+    await owner.commit(async (tx) => {
+      const doc = await tx.doc(PeerGrant, state.sessionId, null);
+      doc.peer = null;
+      doc.lockedLocal = true;
+    }, ctx);
+  }
   async function keepEvidenceOnDevice(owner, conversationId, ctx) {
     const state = await owner.snapshot(ProviderDoc, conversationId, ctx);
     if (!state) return;
     const grant = await owner.snapshot(PeerGrant, state.sessionId, ctx);
-    if (grant?.peer) {
+    if (grant?.peer || grant?.lockedLocal !== true) {
       await owner.commit(async (tx) => {
         const doc = await tx.doc(PeerGrant, state.sessionId, null);
         doc.peer = null;
+        doc.lockedLocal = true;
       }, ctx);
+    }
+  }
+
+  // tools/pi-host-proof/runtime/conversation-sync.ts
+  var SyncMetaDoc = defineDoc({
+    kind: "banana.sync-meta",
+    version: 1,
+    scope: "conversation",
+    history: "latest",
+    fork: "initial",
+    initial: () => ({ syncId: "", updatedAt: 0, deletedAt: null, appliedEntryIds: [] }),
+    checkpointWhen: () => true
+  });
+  var ZERO_USAGE = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+  };
+  var MAX_SYNC_ENTRY_IDS = 500;
+  function randomId2(uuid2) {
+    if (uuid2) return uuid2();
+    if (typeof globalThis.crypto?.randomUUID === "function") {
+      return globalThis.crypto.randomUUID();
+    }
+    const bytes2 = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+    bytes2[6] = bytes2[6] & 15 | 64;
+    bytes2[8] = bytes2[8] & 63 | 128;
+    const hex = bytes2.map((b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  function textFromContent(content) {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content.filter((part) => Boolean(part && part.type === "text" && typeof part.text === "string")).map((part) => part.text).join("\n").trim();
+  }
+  function extractSyncedMessage(entry2, originDevice) {
+    const data = entry2.data && typeof entry2.data === "object" && !Array.isArray(entry2.data) ? entry2.data : void 0;
+    const syncEntryId = typeof data?.syncEntryId === "string" && data.syncEntryId.length > 0 ? data.syncEntryId : `${originDevice}:${entry2.id}`;
+    const messages = entry2.model ?? [];
+    if (entry2.kind === UserEntry.kind) {
+      const msg = messages.find((m) => m.role === "user");
+      if (!msg) return null;
+      const text2 = textFromContent(msg.content);
+      if (!text2) return null;
+      const timestamp = typeof msg.timestamp === "number" ? msg.timestamp : 0;
+      return { id: syncEntryId, role: "user", text: text2, timestamp };
+    }
+    if (entry2.kind === AssistantEntry.kind) {
+      const msg = messages.find((m) => m.role === "assistant");
+      if (!msg) return null;
+      const stopReason = msg.stopReason;
+      if (stopReason === "error" || stopReason === "aborted") return null;
+      const text2 = textFromContent(msg.content);
+      if (!text2) return null;
+      const timestamp = typeof msg.timestamp === "number" ? msg.timestamp : 0;
+      return { id: syncEntryId, role: "assistant", text: text2, timestamp };
+    }
+    return null;
+  }
+  function trimMessages(messages, maxMessages, maxBytes) {
+    let kept = messages.length > maxMessages ? messages.slice(messages.length - maxMessages) : [...messages];
+    while (kept.length > 1) {
+      const encodedSize = JSON.stringify(kept).length;
+      if (encodedSize <= maxBytes) break;
+      kept = kept.slice(1);
+    }
+    return kept;
+  }
+  async function isConversationTombstoned(harness2, conversationId, ctx) {
+    const meta = await harness2.snapshot(SyncMetaDoc, conversationId, ctx);
+    return typeof meta?.deletedAt === "number";
+  }
+  async function tombstoneConversation(harness2, conversationId, nowMs, ctx, uuid2) {
+    const existing = await harness2.snapshot(SyncMetaDoc, conversationId, ctx);
+    const syncId = existing?.syncId && existing.syncId.length > 0 ? existing.syncId : randomId2(uuid2);
+    await harness2.commit(async (tx) => {
+      const meta = await tx.doc(SyncMetaDoc, conversationId);
+      meta.syncId = syncId;
+      meta.deletedAt = nowMs;
+      meta.updatedAt = Math.max(meta.updatedAt, nowMs);
+    }, ctx);
+    return syncId;
+  }
+  async function exportSyncedConversations(harness2, originDevice, ctx, options = {}) {
+    const maxConversations = options.maxConversations ?? 40;
+    const maxMessages = options.maxMessagesPerConversation ?? 60;
+    const maxBytes = options.maxBytesPerConversation ?? 15e4;
+    const device = originDevice.trim() || "device";
+    const inspection = await harness2.inspect(ctx);
+    const busyConversations = /* @__PURE__ */ new Set([
+      ...inspection.tasks.filter((t) => !t.record.background).map((t) => t.record.conversationId),
+      ...inspection.submissions.map((s) => s.conversationId)
+    ]);
+    const exported = [];
+    const catalog = await harness2.commit((tx) => tx.scanConversations({ order: "descending" }, maxConversations * 2), ctx);
+    for (const record of catalog.items) {
+      if (record.owner) continue;
+      if (exported.length >= maxConversations) break;
+      if (busyConversations.has(record.id)) continue;
+      const conversation = await harness2.conversation(record.id, ctx);
+      if (!conversation) continue;
+      const meta = await harness2.snapshot(SyncMetaDoc, record.id, ctx);
+      if (typeof meta?.deletedAt === "number") {
+        if (meta.syncId) {
+          exported.push({
+            syncId: meta.syncId,
+            title: "Deleted conversation",
+            updatedAt: meta.updatedAt,
+            deletedAt: meta.deletedAt,
+            messages: []
+          });
+        }
+        continue;
+      }
+      const page2 = await conversation.entries({ order: "descending" }, Math.max(maxMessages * 3, 120), void 0, ctx);
+      const ordered = [...page2.items].reverse();
+      const sorted = ordered.map((entry2) => extractSyncedMessage(entry2, device)).filter((item) => item !== null).sort((a, b) => a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : a.id.localeCompare(b.id));
+      const messages = trimMessages(sorted, maxMessages, maxBytes);
+      if (messages.length === 0) continue;
+      let syncId = meta?.syncId ?? "";
+      const lastTimestamp = messages[messages.length - 1]?.timestamp ?? 0;
+      const updatedAt = Math.max(meta?.updatedAt ?? 0, lastTimestamp);
+      if (!syncId || updatedAt > (meta?.updatedAt ?? 0)) {
+        if (!syncId) syncId = randomId2(options.uuid);
+        await harness2.commit(async (tx) => {
+          const doc = await tx.doc(SyncMetaDoc, record.id);
+          if (!doc.syncId) doc.syncId = syncId;
+          else syncId = doc.syncId;
+          if (updatedAt > doc.updatedAt) doc.updatedAt = updatedAt;
+        }, ctx);
+      }
+      const firstUser = messages.find((m) => m.role === "user")?.text ?? "Conversation";
+      exported.push({
+        syncId,
+        title: firstUser.slice(0, 80),
+        updatedAt,
+        deletedAt: null,
+        messages
+      });
+    }
+    return exported;
+  }
+  function validSyncedMessage(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const candidate = raw;
+    return typeof candidate.id === "string" && candidate.id.length > 0 && candidate.id.length <= 200 && (candidate.role === "user" || candidate.role === "assistant") && typeof candidate.text === "string" && candidate.text.trim().length > 0 && typeof candidate.timestamp === "number" && Number.isFinite(candidate.timestamp);
+  }
+  async function importSyncedConversations(harness2, incoming, originDevice, peer2, agentConfig, ctx) {
+    if (!Array.isArray(incoming) || incoming.length === 0) {
+      return { importedCount: 0, updatedSyncIds: [], tombstonedCount: 0 };
+    }
+    const device = originDevice.trim() || "device";
+    const inspection = await harness2.inspect(ctx);
+    const busyConversations = /* @__PURE__ */ new Set([
+      ...inspection.tasks.filter((t) => !t.record.background).map((t) => t.record.conversationId),
+      ...inspection.submissions.map((s) => s.conversationId)
+    ]);
+    const localBySyncId = /* @__PURE__ */ new Map();
+    let cursor = void 0;
+    do {
+      const page2 = await harness2.commit((tx) => tx.scanConversations({ order: "descending" }, 100, cursor), ctx);
+      for (const record of page2.items) {
+        if (record.owner) continue;
+        const meta = await harness2.snapshot(SyncMetaDoc, record.id, ctx);
+        if (meta?.syncId) localBySyncId.set(meta.syncId, record.id);
+      }
+      cursor = page2.next;
+    } while (cursor !== void 0 && localBySyncId.size < 400);
+    let importedCount = 0;
+    let tombstonedCount = 0;
+    const updatedSyncIds = [];
+    for (const raw of incoming.slice(0, 60)) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const item = raw;
+      const syncId = typeof item.syncId === "string" ? item.syncId.trim() : "";
+      const updatedAt = typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt) ? item.updatedAt : 0;
+      const deletedAt = typeof item.deletedAt === "number" && Number.isFinite(item.deletedAt) ? item.deletedAt : null;
+      if (!syncId || syncId.length > 128) continue;
+      const rawMessages = Array.isArray(item.messages) ? item.messages.slice(-120) : [];
+      const validMessages = rawMessages.filter(validSyncedMessage).sort((a, b) => a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : a.id.localeCompare(b.id));
+      const existingId = localBySyncId.get(syncId);
+      if (existingId !== void 0 && busyConversations.has(existingId)) {
+        continue;
+      }
+      if (deletedAt !== null) {
+        if (existingId !== void 0) {
+          const localMeta2 = await harness2.snapshot(SyncMetaDoc, existingId, ctx);
+          const latestLocal = localMeta2?.updatedAt ?? 0;
+          if (deletedAt >= latestLocal && localMeta2?.deletedAt !== deletedAt) {
+            await harness2.commit(async (tx) => {
+              const doc = await tx.doc(SyncMetaDoc, existingId);
+              doc.deletedAt = deletedAt;
+              doc.updatedAt = Math.max(doc.updatedAt, updatedAt, deletedAt);
+            }, ctx);
+            tombstonedCount++;
+          }
+        } else {
+          const created = await harness2.createConversation({ ownership: { kind: "ownerless" }, agent: agentConfig }, ctx);
+          await harness2.commit(async (tx) => {
+            const doc = await tx.doc(SyncMetaDoc, created.id);
+            doc.syncId = syncId;
+            doc.deletedAt = deletedAt;
+            doc.updatedAt = Math.max(updatedAt, deletedAt);
+          }, ctx);
+          localBySyncId.set(syncId, created.id);
+          tombstonedCount++;
+        }
+        continue;
+      }
+      if (validMessages.length === 0) continue;
+      if (existingId === void 0) {
+        const created = await harness2.createConversation({ ownership: { kind: "ownerless" }, agent: agentConfig }, ctx);
+        await grantFreshConversation(harness2, created.id, peer2, ctx);
+        const appliedIds = [];
+        await harness2.commit(async (tx) => {
+          for (const msg of validMessages) {
+            await appendSyncedMessage(tx, created.id, msg);
+            appliedIds.push(msg.id);
+          }
+          const doc = await tx.doc(SyncMetaDoc, created.id);
+          doc.syncId = syncId;
+          doc.updatedAt = Math.max(updatedAt, validMessages[validMessages.length - 1].timestamp);
+          doc.deletedAt = null;
+          doc.appliedEntryIds = appliedIds.slice(-MAX_SYNC_ENTRY_IDS);
+        }, ctx);
+        localBySyncId.set(syncId, created.id);
+        importedCount += validMessages.length;
+        updatedSyncIds.push(syncId);
+        continue;
+      }
+      const conversation = await harness2.conversation(existingId, ctx);
+      if (!conversation) continue;
+      const localMeta = await harness2.snapshot(SyncMetaDoc, existingId, ctx);
+      if (typeof localMeta?.deletedAt === "number" && localMeta.deletedAt >= updatedAt) {
+        continue;
+      }
+      const seen = new Set(localMeta?.appliedEntryIds ?? []);
+      const page2 = await conversation.entries({ order: "descending" }, 200, void 0, ctx);
+      for (const entry2 of page2.items) {
+        const extracted = extractSyncedMessage(entry2, device);
+        if (extracted) seen.add(extracted.id);
+        seen.add(`${device}:${entry2.id}`);
+      }
+      const missing = validMessages.filter((msg) => !seen.has(msg.id));
+      if (missing.length === 0) continue;
+      await harness2.commit(async (tx) => {
+        for (const msg of missing) {
+          await appendSyncedMessage(tx, existingId, msg);
+          seen.add(msg.id);
+        }
+        const doc = await tx.doc(SyncMetaDoc, existingId);
+        doc.syncId = syncId;
+        doc.deletedAt = null;
+        doc.updatedAt = Math.max(doc.updatedAt, updatedAt, missing[missing.length - 1].timestamp);
+        const mergedIds = [...doc.appliedEntryIds ?? []];
+        for (const msg of missing) {
+          if (!mergedIds.includes(msg.id)) mergedIds.push(msg.id);
+        }
+        doc.appliedEntryIds = mergedIds.slice(-MAX_SYNC_ENTRY_IDS);
+      }, ctx);
+      importedCount += missing.length;
+      updatedSyncIds.push(syncId);
+    }
+    return { importedCount, updatedSyncIds, tombstonedCount };
+  }
+  async function appendSyncedMessage(tx, conversationId, msg) {
+    if (msg.role === "user") {
+      await tx.appendEntry(conversationId, {
+        kind: UserEntry.kind,
+        model: [{ role: "user", content: msg.text, timestamp: msg.timestamp }],
+        data: { syncEntryId: msg.id }
+      });
+    } else {
+      await tx.appendEntry(conversationId, {
+        kind: AssistantEntry.kind,
+        model: [
+          {
+            role: "assistant",
+            content: [{ type: "text", text: msg.text }],
+            api: "banana-synced",
+            provider: "synced",
+            model: "synced",
+            stopReason: "stop",
+            usage: ZERO_USAGE,
+            timestamp: msg.timestamp
+          }
+        ],
+        data: { syncEntryId: msg.id }
+      });
     }
   }
 
@@ -31035,6 +31361,7 @@ Pages: calendar/agenda=plan, exercise=workouts, food=nutrition, notes=notes, rou
     instructions
   };
   var peer = configuration.pairedRecipient;
+  var allowPeerMail = configuration.peerMailAllowed !== false;
   var appleAgent = { model: { provider: "apple-foundation", modelId: "on-device" }, thinkingLevel: "off" };
   function currentInstructions() {
     const clock = JSON.parse(nativeCurrentClock());
@@ -31113,7 +31440,7 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
         return { output: [{ type: "text", text: JSON.stringify({ action: descriptor, saved: false }) }], control: { terminate: true } };
       }
       let deviceEvidenceOnly = false;
-      if (configuration.pairingSupported && deviceOnlyMailTools.includes(name)) {
+      if (configuration.pairingSupported && !allowPeerMail && deviceOnlyMailTools.includes(name)) {
         if (await conversationPeerAllowed(api, api.conversationId, peer, ctx)) {
           throw new Error("This email evidence is available in on-device conversations.");
         }
@@ -31199,7 +31526,7 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
       configuration.mailAvailable === true,
       deferredSet,
       async (toolName, api, ctx) => {
-        if (!configuration.pairingSupported || !deviceOnlyMailTools.includes(toolName)) return false;
+        if (!configuration.pairingSupported || allowPeerMail || !deviceOnlyMailTools.includes(toolName)) return false;
         if (await conversationPeerAllowed(api, api.conversationId, peer, ctx)) {
           throw new Error("This email evidence is available in on-device conversations.");
         }
@@ -31456,6 +31783,24 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
     lastError = error instanceof Error && error.message ? error.message : String(error);
     void publish2();
   }
+  async function autoUpgradeIfEligible(current, conversationId) {
+    if (!peer) return;
+    if (await conversationPeerAllowed(current, conversationId, peer, BACKGROUND_CONTEXT)) return;
+    if (await isConversationLockedLocal(current, conversationId, BACKGROUND_CONTEXT)) return;
+    const conversation = await current.conversation(conversationId, BACKGROUND_CONTEXT);
+    if (!conversation) return;
+    if (!allowPeerMail) {
+      const page2 = await conversation.entries({ order: "descending" }, 100, void 0, BACKGROUND_CONTEXT);
+      const hasMailEvidence = page2.items.some(
+        (entry2) => entry2.kind === "pi.tool-result" && (entry2.model ?? []).some((m) => m.role === "toolResult" && deviceOnlyMailTools.includes(m.toolName))
+      );
+      if (hasMailEvidence) {
+        await keepEvidenceOnDevice(current, conversationId, BACKGROUND_CONTEXT);
+        return;
+      }
+    }
+    await upgradeConversationPeer(current, conversationId, peer, BACKGROUND_CONTEXT);
+  }
   async function open(options = {}) {
     if (!session) {
       const availability = JSON.parse(nativeModelStatus());
@@ -31517,7 +31862,8 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
           macLocalProvider(
             local,
             void 0,
-            peer ? async (id) => await peerAllowed(harness ?? session?.harness, id, peer, BACKGROUND_CONTEXT) ? peer : void 0 : void 0
+            peer ? async (id) => await peerAllowed(harness ?? session?.harness, id, peer, BACKGROUND_CONTEXT) ? peer : void 0 : void 0,
+            { allowPeerMail }
           )
         );
       }
@@ -31543,11 +31889,19 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
     }
     harness = await session.activate();
     if (options.selected) selected = Number(options.selected);
-    if (!selected || !await harness.conversation(selected, BACKGROUND_CONTEXT)) {
+    if (!selected || !await harness.conversation(selected, BACKGROUND_CONTEXT) || await isConversationTombstoned(harness, selected, BACKGROUND_CONTEXT)) {
       const existing = await harness.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
-      selected = (existing ?? await harness.root(BACKGROUND_CONTEXT, { agent: { ...agent, instructions: currentInstructions() } })).id;
-      if (!existing) await grantFreshConversation(harness, selected, peer, BACKGROUND_CONTEXT);
+      if (existing && !await isConversationTombstoned(harness, existing.id, BACKGROUND_CONTEXT)) {
+        selected = existing.id;
+      } else if (!existing) {
+        selected = (await harness.root(BACKGROUND_CONTEXT, { agent: { ...agent, instructions: currentInstructions() } })).id;
+        await grantFreshConversation(harness, selected, peer, BACKGROUND_CONTEXT);
+      } else {
+        selected = (await harness.createConversation({ ownership: { kind: "ownerless" }, agent: { ...agent, instructions: currentInstructions() } }, BACKGROUND_CONTEXT)).id;
+        await grantFreshConversation(harness, selected, peer, BACKGROUND_CONTEXT);
+      }
     }
+    await autoUpgradeIfEligible(harness, selected);
     unsubscribe?.detach();
     unsubscribe = harness.observeCommits({
       advance: () => {
@@ -31670,6 +32024,7 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
         const catalog = await current.commit((tx) => tx.scanConversations({ order: "descending" }, conversationLimit), BACKGROUND_CONTEXT);
         const conversations = [];
         for (const record of catalog.items.filter((item) => !item.owner)) {
+          if (await isConversationTombstoned(current, record.id, BACKGROUND_CONTEXT)) continue;
           const item = await current.conversation(record.id, BACKGROUND_CONTEXT);
           const first = await item.entries({ order: "ascending" }, 6, void 0, BACKGROUND_CONTEXT);
           const title = displayMessages(first.items).find((message) => message.role === "user")?.text ?? "New conversation";
@@ -31684,12 +32039,14 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
         const workspace = await current.snapshot(WorkspaceDoc, viewing, BACKGROUND_CONTEXT);
         const workspaceActions = workspace ? Array.isArray(workspace.actions) && workspace.actions.length > 0 ? workspace.actions : workspace.action ? [workspace.action] : [] : [];
         const usesPeer = await conversationPeerAllowed(current, viewing, peer, BACKGROUND_CONTEXT);
+        const peerLockedLocal = await isConversationLockedLocal(current, viewing, BACKGROUND_CONTEXT);
         const availability = peer && !usesPeer ? configuration.deviceModelStatus : JSON.parse(nativeModelStatus());
         const busy = inspection.tasks.some((item) => item.record.conversationId === viewing && !item.record.background) || inspection.submissions.some((item) => item.conversationId === viewing);
         nativeAgentEvent(
           JSON.stringify({
             selected: String(viewing),
             usesPeer,
+            peerLockedLocal,
             conversations,
             messages: displayMessages([...page2.items].reverse()),
             surface: nutritionForInput(nutrition, nutritionInputId(page2.items)),
@@ -31730,9 +32087,67 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
       historyLimit = 100;
     } else if (operation === "select") {
       const id = Number(payload.id);
-      if (!await harness.conversation(id, BACKGROUND_CONTEXT)) throw new Error("Conversation not found");
+      if (!await harness.conversation(id, BACKGROUND_CONTEXT) || await isConversationTombstoned(harness, id, BACKGROUND_CONTEXT)) {
+        throw new Error("Conversation not found");
+      }
       selected = id;
       historyLimit = 100;
+      await autoUpgradeIfEligible(harness, selected);
+    } else if (operation === "exportSync") {
+      const deviceId = typeof payload.deviceId === "string" ? payload.deviceId : "device";
+      const conversations = await exportSyncedConversations(harness, deviceId, BACKGROUND_CONTEXT);
+      return { conversations };
+    } else if (operation === "importSync") {
+      const deviceId = typeof payload.deviceId === "string" ? payload.deviceId : "device";
+      const result = await importSyncedConversations(
+        harness,
+        payload.conversations,
+        deviceId,
+        peer,
+        { ...agent, instructions: currentInstructions() },
+        BACKGROUND_CONTEXT
+      );
+      if (selected && await isConversationTombstoned(harness, selected, BACKGROUND_CONTEXT)) {
+        const catalog = await harness.commit((tx) => tx.scanConversations({ order: "descending" }, 20), BACKGROUND_CONTEXT);
+        let nextSelected;
+        for (const item of catalog.items) {
+          if (!item.owner && !await isConversationTombstoned(harness, item.id, BACKGROUND_CONTEXT)) {
+            nextSelected = item.id;
+            break;
+          }
+        }
+        if (nextSelected === void 0) {
+          nextSelected = (await harness.createConversation({ ownership: { kind: "ownerless" }, agent: { ...agent, instructions: currentInstructions() } }, BACKGROUND_CONTEXT)).id;
+          await grantFreshConversation(harness, nextSelected, peer, BACKGROUND_CONTEXT);
+        }
+        selected = nextSelected;
+      }
+      if (result.importedCount > 0 || result.tombstonedCount > 0) {
+        await publish2();
+      }
+      return result;
+    } else if (operation === "deleteConversation") {
+      const id = payload.id ? Number(payload.id) : selected;
+      if (!id || !await harness.conversation(id, BACKGROUND_CONTEXT)) throw new Error("Conversation not found");
+      const syncId = await tombstoneConversation(harness, id, Date.now(), BACKGROUND_CONTEXT);
+      if (selected === id) {
+        const catalog = await harness.commit((tx) => tx.scanConversations({ order: "descending" }, 20), BACKGROUND_CONTEXT);
+        let nextSelected;
+        for (const item of catalog.items) {
+          if (!item.owner && item.id !== id && !await isConversationTombstoned(harness, item.id, BACKGROUND_CONTEXT)) {
+            nextSelected = item.id;
+            break;
+          }
+        }
+        if (nextSelected === void 0) {
+          nextSelected = (await harness.createConversation({ ownership: { kind: "ownerless" }, agent: { ...agent, instructions: currentInstructions() } }, BACKGROUND_CONTEXT)).id;
+          await grantFreshConversation(harness, nextSelected, peer, BACKGROUND_CONTEXT);
+        }
+        selected = nextSelected;
+        historyLimit = 100;
+      }
+      await publish2();
+      return { syncId };
     } else if (operation === "earlier") {
       historyLimit += 100;
     } else if (operation === "moreConversations") {
@@ -31740,6 +32155,19 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
     } else {
       const conversation = await harness.conversation(selected, BACKGROUND_CONTEXT);
       if (!conversation) throw new Error("Conversation not found");
+      if (operation === "setPeer") {
+        const usePeer = payload.usePeer === true;
+        if (usePeer) {
+          if (!peer) throw new Error("Connect to your Mac in Desktop Link first.");
+          await upgradeConversationPeer(harness, selected, peer, BACKGROUND_CONTEXT, { force: true });
+          await conversation.configure({ instructions: currentInstructions(), model: agent.model, thinkingLevel: agent.thinkingLevel }, BACKGROUND_CONTEXT);
+        } else {
+          await pinConversationOnDevice(harness, selected, BACKGROUND_CONTEXT);
+          await conversation.configure({ instructions: currentInstructions(), model: appleAgent.model, thinkingLevel: appleAgent.thinkingLevel }, BACKGROUND_CONTEXT);
+        }
+        await publish2();
+        return {};
+      }
       if (operation === "workspace") {
         await updateWorkspace(harness, selected, payload.fields, payload.requestId, nativeTool, BACKGROUND_CONTEXT);
         await publish2();
@@ -31758,7 +32186,6 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
         }
         lastError = void 0;
         const usesPeer = await conversationPeerAllowed(harness, selected, peer, BACKGROUND_CONTEXT);
-        if (configuration.pairingSupported && !usesPeer) await keepEvidenceOnDevice(harness, selected, BACKGROUND_CONTEXT);
         const chosen = peer && !usesPeer ? appleAgent : agent;
         await conversation.configure({ instructions: currentInstructions(), model: chosen.model, thinkingLevel: chosen.thinkingLevel }, BACKGROUND_CONTEXT);
         const submission2 = await conversation.submit({ type: "input", content: payload.text.trim(), requestId: payload.requestId, whenBusy: "reject" }, BACKGROUND_CONTEXT);

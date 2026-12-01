@@ -17,7 +17,9 @@ export function macLocalProvider(
   configuration: LocalModelConfiguration,
   generate?: NativeGenerateFn,
   pairedRecipient?: (sessionId: string | undefined) => Promise<string | undefined>,
+  options?: { allowPeerMail?: boolean },
 ) {
+  const allowPeerMail = options?.allowPeerMail === true;
   const runGeneration = configuration.directToolUse === true ? guardrailedGeneration : routeGeneration;
   const model: Model<Api> = {
     id: configuration.modelId,
@@ -54,7 +56,9 @@ export function macLocalProvider(
         );
         return routeGeneration(device, generate ?? requestNativeGeneration, signal);
       }
-      input.tools = input.tools.filter((tool) => !deviceOnlyMailTools.includes(tool.name));
+      if (!allowPeerMail) {
+        input.tools = input.tools.filter((tool) => !deviceOnlyMailTools.includes(tool.name));
+      }
       return runGeneration(
         input,
         async (step: NativeModelRequest, abort?: AbortSignal) => {

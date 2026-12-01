@@ -25,7 +25,21 @@ import { createBananaContextExtension } from './context-extension.ts';
 import { macLocalProvider, type LocalModelConfiguration } from './local-provider.ts';
 import { NutritionDoc, nutritionExtension, updateNutrition } from './nutrition.ts';
 import { nutritionForInput, nutritionInputId, type NutritionHistoryEntry } from './nutrition-presentation.ts';
-import { conversationPeerAllowed, grantFreshConversation, keepEvidenceOnDevice, peerAllowed } from './peer-inference.ts';
+import {
+  exportSyncedConversations,
+  importSyncedConversations,
+  isConversationTombstoned,
+  tombstoneConversation,
+} from './conversation-sync.ts';
+import {
+  conversationPeerAllowed,
+  grantFreshConversation,
+  isConversationLockedLocal,
+  keepEvidenceOnDevice,
+  peerAllowed,
+  pinConversationOnDevice,
+  upgradeConversationPeer,
+} from './peer-inference.ts';
 import { createBananaPolicyExtension } from './policy-extension.ts';
 import { createBananaToolSearchExtension, resolveDeferredToolSet, TOOL_SEARCH_TOOL_NAME } from './tool-search-extension.ts';
 import type { NativeToolInvoker, WorkspaceAction } from './types.ts';
@@ -41,6 +55,7 @@ interface AgentConfiguration {
   podcastsAvailable?: boolean;
   compactionKeepRecentTokens?: number;
   pairingSupported?: boolean;
+  peerMailAllowed?: boolean;
   deviceModelStatus?: Record<string, unknown>;
   deferredTools?: boolean | string[];
   contextPruneOnRequest?: {
@@ -79,6 +94,7 @@ const agent = {
   instructions,
 };
 const peer = configuration.pairedRecipient;
+const allowPeerMail = configuration.peerMailAllowed !== false;
 const appleAgent = { model: { provider: 'apple-foundation', modelId: 'on-device' }, thinkingLevel: 'off' as const };
 
 function currentInstructions(): string {
@@ -171,7 +187,7 @@ const tool = <T extends ReturnType<typeof Type.Object>>(name: string, descriptio
         return { output: [{ type: 'text', text: JSON.stringify({ action: descriptor, saved: false }) }], control: { terminate: true } };
       }
       let deviceEvidenceOnly = false;
-      if (configuration.pairingSupported && deviceOnlyMailTools.includes(name)) {
+      if (configuration.pairingSupported && !allowPeerMail && deviceOnlyMailTools.includes(name)) {
         if (await conversationPeerAllowed(api, api.conversationId, peer, ctx)) {
           throw new Error('This email evidence is available in on-device conversations.');
         }
@@ -265,7 +281,7 @@ registry.install(
     configuration.mailAvailable === true,
     deferredSet,
     async (toolName, api, ctx) => {
-      if (!configuration.pairingSupported || !deviceOnlyMailTools.includes(toolName)) return false;
+      if (!configuration.pairingSupported || allowPeerMail || !deviceOnlyMailTools.includes(toolName)) return false;
       if (await conversationPeerAllowed(api, api.conversationId, peer, ctx)) {
         throw new Error('This email evidence is available in on-device conversations.');
       }
@@ -535,6 +551,27 @@ function report(error: unknown) {
   void publish();
 }
 
+async function autoUpgradeIfEligible(current: Harness, conversationId: ConversationId): Promise<void> {
+  if (!peer) return;
+  if (await conversationPeerAllowed(current, conversationId, peer, context)) return;
+  if (await isConversationLockedLocal(current, conversationId, context)) return;
+  const conversation = await current.conversation(conversationId, context);
+  if (!conversation) return;
+  if (!allowPeerMail) {
+    const page = await conversation.entries({ order: 'descending' }, 100, undefined, context);
+    const hasMailEvidence = page.items.some(
+      (entry) =>
+        entry.kind === 'pi.tool-result' &&
+        (entry.model ?? []).some((m: any) => m.role === 'toolResult' && deviceOnlyMailTools.includes(m.toolName)),
+    );
+    if (hasMailEvidence) {
+      await keepEvidenceOnDevice(current, conversationId, context);
+      return;
+    }
+  }
+  await upgradeConversationPeer(current, conversationId, peer, context);
+}
+
 async function open(options: { selected?: string | number } = {}) {
   if (!session) {
     const availability = JSON.parse(nativeModelStatus()) as { contextWindow: number };
@@ -603,6 +640,7 @@ async function open(options: { selected?: string | number } = {}) {
           local,
           undefined,
           peer ? async (id) => ((await peerAllowed(harness ?? session?.harness, id, peer, context)) ? peer : undefined) : undefined,
+          { allowPeerMail },
         ),
       );
     }
@@ -628,11 +666,19 @@ async function open(options: { selected?: string | number } = {}) {
   }
   harness = await session.activate();
   if (options.selected) selected = Number(options.selected) as ConversationId;
-  if (!selected || !(await harness.conversation(selected, context))) {
+  if (!selected || !(await harness.conversation(selected, context)) || (await isConversationTombstoned(harness, selected, context))) {
     const existing = await harness.conversation(ROOT_CONVERSATION_ID, context);
-    selected = (existing ?? (await harness.root(context, { agent: { ...agent, instructions: currentInstructions() } }))).id;
-    if (!existing) await grantFreshConversation(harness, selected, peer, context);
+    if (existing && !(await isConversationTombstoned(harness, existing.id, context))) {
+      selected = existing.id;
+    } else if (!existing) {
+      selected = (await harness.root(context, { agent: { ...agent, instructions: currentInstructions() } })).id;
+      await grantFreshConversation(harness, selected, peer, context);
+    } else {
+      selected = (await harness.createConversation({ ownership: { kind: 'ownerless' }, agent: { ...agent, instructions: currentInstructions() } }, context)).id;
+      await grantFreshConversation(harness, selected, peer, context);
+    }
   }
+  await autoUpgradeIfEligible(harness, selected);
   unsubscribe?.detach();
   unsubscribe = harness.observeCommits({
     advance: () => {
@@ -788,6 +834,7 @@ async function publish() {
       const catalog = await current.commit((tx) => tx.scanConversations({ order: 'descending' }, conversationLimit), context);
       const conversations: Array<{ id: string; title: string }> = [];
       for (const record of catalog.items.filter((item) => !item.owner)) {
+        if (await isConversationTombstoned(current, record.id, context)) continue;
         const item = await current.conversation(record.id, context);
         const first = await item!.entries({ order: 'ascending' }, 6, undefined, context);
         const title = displayMessages(first.items).find((message) => message.role === 'user')?.text ?? 'New conversation';
@@ -808,6 +855,7 @@ async function publish() {
             : []
         : [];
       const usesPeer = await conversationPeerAllowed(current, viewing, peer, context);
+      const peerLockedLocal = await isConversationLockedLocal(current, viewing, context);
       const availability = peer && !usesPeer ? configuration.deviceModelStatus : JSON.parse(nativeModelStatus());
       const busy =
         inspection.tasks.some((item) => item.record.conversationId === viewing && !item.record.background) ||
@@ -816,6 +864,7 @@ async function publish() {
         JSON.stringify({
           selected: String(viewing),
           usesPeer,
+          peerLockedLocal,
           conversations,
           messages: displayMessages([...page.items].reverse()),
           surface: nutritionForInput(nutrition, nutritionInputId(page.items as unknown as NutritionHistoryEntry[])),
@@ -859,9 +908,67 @@ async function command(operation: string, payload: Record<string, any>) {
     historyLimit = 100;
   } else if (operation === 'select') {
     const id = Number(payload.id) as ConversationId;
-    if (!(await harness.conversation(id, context))) throw new Error('Conversation not found');
+    if (!(await harness.conversation(id, context)) || (await isConversationTombstoned(harness, id, context))) {
+      throw new Error('Conversation not found');
+    }
     selected = id;
     historyLimit = 100;
+    await autoUpgradeIfEligible(harness, selected);
+  } else if (operation === 'exportSync') {
+    const deviceId = typeof payload.deviceId === 'string' ? payload.deviceId : 'device';
+    const conversations = await exportSyncedConversations(harness, deviceId, context);
+    return { conversations };
+  } else if (operation === 'importSync') {
+    const deviceId = typeof payload.deviceId === 'string' ? payload.deviceId : 'device';
+    const result = await importSyncedConversations(
+      harness,
+      payload.conversations,
+      deviceId,
+      peer,
+      { ...agent, instructions: currentInstructions() },
+      context,
+    );
+    if (selected && (await isConversationTombstoned(harness, selected, context))) {
+      const catalog = await harness.commit((tx) => tx.scanConversations({ order: 'descending' }, 20), context);
+      let nextSelected: ConversationId | undefined;
+      for (const item of catalog.items) {
+        if (!item.owner && !(await isConversationTombstoned(harness, item.id, context))) {
+          nextSelected = item.id;
+          break;
+        }
+      }
+      if (nextSelected === undefined) {
+        nextSelected = (await harness.createConversation({ ownership: { kind: 'ownerless' }, agent: { ...agent, instructions: currentInstructions() } }, context)).id;
+        await grantFreshConversation(harness, nextSelected, peer, context);
+      }
+      selected = nextSelected;
+    }
+    if (result.importedCount > 0 || result.tombstonedCount > 0) {
+      await publish();
+    }
+    return result;
+  } else if (operation === 'deleteConversation') {
+    const id = payload.id ? (Number(payload.id) as ConversationId) : selected;
+    if (!id || !(await harness.conversation(id, context))) throw new Error('Conversation not found');
+    const syncId = await tombstoneConversation(harness, id, Date.now(), context);
+    if (selected === id) {
+      const catalog = await harness.commit((tx) => tx.scanConversations({ order: 'descending' }, 20), context);
+      let nextSelected: ConversationId | undefined;
+      for (const item of catalog.items) {
+        if (!item.owner && item.id !== id && !(await isConversationTombstoned(harness, item.id, context))) {
+          nextSelected = item.id;
+          break;
+        }
+      }
+      if (nextSelected === undefined) {
+        nextSelected = (await harness.createConversation({ ownership: { kind: 'ownerless' }, agent: { ...agent, instructions: currentInstructions() } }, context)).id;
+        await grantFreshConversation(harness, nextSelected, peer, context);
+      }
+      selected = nextSelected;
+      historyLimit = 100;
+    }
+    await publish();
+    return { syncId };
   } else if (operation === 'earlier') {
     historyLimit += 100;
   } else if (operation === 'moreConversations') {
@@ -869,6 +976,19 @@ async function command(operation: string, payload: Record<string, any>) {
   } else {
     const conversation = await harness.conversation(selected!, context);
     if (!conversation) throw new Error('Conversation not found');
+    if (operation === 'setPeer') {
+      const usePeer = payload.usePeer === true;
+      if (usePeer) {
+        if (!peer) throw new Error('Connect to your Mac in Desktop Link first.');
+        await upgradeConversationPeer(harness, selected!, peer, context, { force: true });
+        await conversation.configure({ instructions: currentInstructions(), model: agent.model, thinkingLevel: agent.thinkingLevel }, context);
+      } else {
+        await pinConversationOnDevice(harness, selected!, context);
+        await conversation.configure({ instructions: currentInstructions(), model: appleAgent.model, thinkingLevel: appleAgent.thinkingLevel }, context);
+      }
+      await publish();
+      return {};
+    }
     if (operation === 'workspace') {
       await updateWorkspace(harness, selected!, payload.fields, payload.requestId, nativeTool, context);
       await publish();
@@ -887,7 +1007,6 @@ async function command(operation: string, payload: Record<string, any>) {
       }
       lastError = undefined;
       const usesPeer = await conversationPeerAllowed(harness, selected!, peer, context);
-      if (configuration.pairingSupported && !usesPeer) await keepEvidenceOnDevice(harness, selected!, context);
       const chosen = peer && !usesPeer ? appleAgent : agent;
       await conversation.configure({ instructions: currentInstructions(), model: chosen.model, thinkingLevel: chosen.thinkingLevel }, context);
       const submission = await conversation.submit({ type: 'input', content: payload.text.trim(), requestId: payload.requestId, whenBusy: 'reject' }, context);

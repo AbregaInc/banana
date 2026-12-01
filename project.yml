@@ -1241,6 +1241,11 @@ targets:
       # store that reads the calendar stays out.
       - path: Banana/Model/Booking/Whereabouts.swift
       - path: Banana/Model/Sync/Adapters/WhereaboutsAdapter.swift
+      # Assistant sync crypto, adapter & desktop peer framing tests.
+      - path: Banana/Pi/AssistantSyncCrypto.swift
+      - path: Banana/Pi/DesktopPeerLink.swift
+      - path: Banana/Pi/DesktopCloudRelay.swift
+      - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
       # The notification rule both delegates follow (iPhone and Mac).
       - path: Banana/Model/NotificationRoute.swift
       # What a booking push's tap asks the Plan to open, taken once.

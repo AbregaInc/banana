@@ -85,9 +85,12 @@ enum DesktopPeerLink {
         }
     }
 
-    struct Response: Codable {
+    struct Response: Codable, Equatable, Sendable {
         let payload: String?
         let error: String?
+        var kind: String? = nil
+
+        var isTerminal: Bool { kind == nil || kind == "final" || error != nil }
     }
 
     enum Route: String { case local = "Local network", tailscale = "Tailscale", cloud = "Banana Cloud" }
@@ -121,22 +124,89 @@ enum DesktopPeerLink {
         return address
     }
 
-    /// If Bonjour finds the Mac, this request stays on the LAN even after a connection failure.
-    /// Tailscale can be used for a Mac that isn't advertised on the local network.
+    /// Bonjour gets a brief head start at home; away from home Tailscale starts right after
+    /// without waiting for Bonjour's full timeout, and failed LAN TCP/TLS still falls through.
     @MainActor static func connect(to pairing: Pairing, tailscaleAddress: String?,
-                                  cloudFallback: Bool) async throws -> (NWConnection, Route)? {
-        if let endpoint = try await discover(pairing, timeout: .seconds(2)) {
-            let connection = try await open(endpoint, pairing: pairing, localOnly: true, timeout: .seconds(4))
-            return (connection, .local)
+                                  cloudFallback: Bool,
+                                  localHeadStart: Duration = .milliseconds(350)) async throws -> (NWConnection, Route)? {
+        if tailscaleAddress == nil {
+            if let endpoint = try await discover(pairing, timeout: .seconds(2)) {
+                do {
+                    let connection = try await open(endpoint, pairing: pairing, localOnly: true, timeout: .seconds(4))
+                    return (connection, .local)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    guard cloudFallback else { throw error }
+                    return nil
+                }
+            }
+            return nil
         }
-        guard let tailscaleAddress, let endpoint = tailnetEndpoint(tailscaleAddress) else { return nil }
-        do {
-            let connection = try await open(endpoint, pairing: pairing, localOnly: false, timeout: .seconds(4))
-            return (connection, .tailscale)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            guard cloudFallback else { throw error }
+
+        let tailEndpoint = tailscaleAddress.flatMap(tailnetEndpoint)
+        guard let tailEndpoint else {
+            if let endpoint = try await discover(pairing, timeout: .seconds(2)) {
+                let connection = try await open(endpoint, pairing: pairing, localOnly: true, timeout: .seconds(4))
+                return (connection, .local)
+            }
+            return nil
+        }
+
+        enum AttemptOutcome: @unchecked Sendable {
+            case connected(NWConnection, Route)
+            case failed(Error)
+            case none
+        }
+
+        return try await withThrowingTaskGroup(of: AttemptOutcome.self) { group in
+            group.addTask { @MainActor in
+                do {
+                    guard let endpoint = try await discover(pairing, timeout: .seconds(2)) else { return .none }
+                    let connection = try await open(endpoint, pairing: pairing, localOnly: true, timeout: .seconds(4))
+                    return .connected(connection, .local)
+                } catch is CancellationError {
+                    return .none
+                } catch {
+                    return .failed(error)
+                }
+            }
+            group.addTask { @MainActor in
+                do {
+                    try await Task.sleep(for: localHeadStart)
+                    let connection = try await open(tailEndpoint, pairing: pairing, localOnly: false, timeout: .seconds(4))
+                    return .connected(connection, .tailscale)
+                } catch is CancellationError {
+                    return .none
+                } catch {
+                    return .failed(error)
+                }
+            }
+
+            var winner: (NWConnection, Route)?
+            var lastError: Error?
+            while let outcome = try await group.next() {
+                switch outcome {
+                case let .connected(connection, route):
+                    if winner == nil {
+                        winner = (connection, route)
+                        group.cancelAll()
+                    } else {
+                        connection.cancel()
+                    }
+                case let .failed(error):
+                    lastError = error
+                case .none:
+                    break
+                }
+            }
+            if Task.isCancelled {
+                winner?.0.cancel()
+                throw CancellationError()
+            }
+            if let winner { return winner }
+            if cloudFallback { return nil }
+            if let lastError { throw lastError }
             return nil
         }
     }
@@ -188,28 +258,86 @@ enum DesktopPeerLink {
 
     @MainActor static func open(_ endpoint: NWEndpoint, pairing: Pairing, localOnly: Bool,
                                 timeout: Duration) async throws -> NWConnection {
-        try Task.checkCancellation()
-        let connection = NWConnection(to: endpoint, using: pairing.parameters(localOnly: localOnly))
-        do {
-            try await within(timeout, connection: connection) {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                    connection.stateUpdateHandler = { state in
-                        switch state {
-                        case .ready:
-                            connection.stateUpdateHandler = nil
-                            continuation.resume()
-                        case .failed(let error):
-                            connection.stateUpdateHandler = nil
-                            continuation.resume(throwing: error)
-                        case .cancelled:
-                            connection.stateUpdateHandler = nil
-                            continuation.resume(throwing: CancellationError())
-                        default: break
-                        }
-                    }
-                    connection.start(queue: .main)
+        final class OpenState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var cancelled = false
+            private var settled = false
+            private var continuation: CheckedContinuation<Void, Error>?
+            private weak var connection: NWConnection?
+
+            init(_ connection: NWConnection) { self.connection = connection }
+
+            func attach(_ cont: CheckedContinuation<Void, Error>) {
+                let stop = lock.withLock { () -> Bool in
+                    if cancelled || settled { return true }
+                    continuation = cont
+                    return false
+                }
+                if stop {
+                    connection?.cancel()
+                    cont.resume(throwing: CancellationError())
                 }
             }
+
+            func finish(_ result: Result<Void, Error>) {
+                let (cont, shouldCancel) = lock.withLock { () -> (CheckedContinuation<Void, Error>?, Bool) in
+                    guard !settled else { return (nil, false) }
+                    settled = true
+                    let c = continuation
+                    continuation = nil
+                    return (c, cancelled)
+                }
+                if shouldCancel {
+                    connection?.cancel()
+                    cont?.resume(throwing: CancellationError())
+                } else {
+                    cont?.resume(with: result)
+                }
+            }
+
+            func cancel() {
+                let cont = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                    cancelled = true
+                    guard !settled else { return nil }
+                    settled = true
+                    let c = continuation
+                    continuation = nil
+                    return c
+                }
+                connection?.cancel()
+                cont?.resume(throwing: CancellationError())
+            }
+        }
+
+        try Task.checkCancellation()
+        let connection = NWConnection(to: endpoint, using: pairing.parameters(localOnly: localOnly))
+        let state = OpenState(connection)
+        do {
+            try await within(timeout, connection: connection) {
+                try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                        state.attach(continuation)
+                        connection.stateUpdateHandler = { update in
+                            switch update {
+                            case .ready:
+                                connection.stateUpdateHandler = nil
+                                state.finish(.success(()))
+                            case .failed(let error):
+                                connection.stateUpdateHandler = nil
+                                state.finish(.failure(error))
+                            case .cancelled:
+                                connection.stateUpdateHandler = nil
+                                state.finish(.failure(CancellationError()))
+                            default: break
+                            }
+                        }
+                        connection.start(queue: .main)
+                    }
+                } onCancel: {
+                    state.cancel()
+                }
+            }
+            try Task.checkCancellation()
             if localOnly, let path = connection.currentPath,
                path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet) {
                 return connection
