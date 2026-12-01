@@ -1,14 +1,15 @@
 {
   "mode": "foundation-text",
   "availability": {
-    "reason": "available",
     "available": true,
+    "reason": "available",
     "contextWindow": 4096
   },
   "modelCalls": 1,
   "toolCalls": 0,
   "status": "done",
   "deduplicated": true,
+  "interrupted": false,
   "answer": [
     "Hello!"
   ],

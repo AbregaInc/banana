@@ -93,6 +93,16 @@ struct NewCalendarEventSheet: View {
         // The existing editor uses an inclusive end day for all-day events.
         _eventEnd = State(initialValue: assistantDraft.isAllDay == true ? start : end)
         _isAllDay = State(initialValue: assistantDraft.isAllDay ?? false)
+        if let calID = assistantDraft.calendarID {
+            _calendarID = State(initialValue: calID)
+        }
+        if let rrule = assistantDraft.recurrenceRule {
+            let prefixed = rrule.uppercased().hasPrefix("RRULE:") ? rrule : "RRULE:\(rrule)"
+            _recurrence = State(initialValue: EventRepeat.parse([prefixed], start: start))
+        }
+        if let draftGuests = assistantDraft.guests, !draftGuests.isEmpty {
+            _guests = State(initialValue: draftGuests.map { GuestPerson(email: $0) })
+        }
         // What was said fills what the draft left out: "…at Taco Bell" is where, even when the
         // model didn't say so (`EventPhrase.takeLocation`, the same reading as Fill in).
         let heard = words.flatMap { EventPhrase.parse($0).location }
@@ -173,7 +183,15 @@ struct NewCalendarEventSheet: View {
                 ? nil : secondaryAlertMinutesBefore,
             // The whole rule, end included: set here rather than by deleting later, since cutting
             // a series short has to reach every copy of the calendar.
-            recurrenceRules: recurrence.repeatValue.map { [$0.rule(isAllDay: isAllDay)] },
+            recurrenceRules: {
+                switch recurrence {
+                case .none: return nil
+                case .rule(let rule): return [rule.rule(isAllDay: isAllDay)]
+                case .unsupported(let lines):
+                    let raw = lines.filter { $0.uppercased().hasPrefix("RRULE:") }
+                    return raw.isEmpty ? nil : raw
+                }
+            }(),
             attendees: guests.isEmpty ? nil : guests.map(\.email), assistantOperationID: assistantOperationID, googleMeetRequestID: googleMeetRequestID)
     }
 
@@ -275,7 +293,7 @@ struct NewCalendarEventSheet: View {
         .task {
             await GoogleCalendarService.shared.restoreIfNeeded()
             calendars = occurrences.writableEventCalendars
-            if calendarID == nil {
+            if calendarID == nil || !calendars.contains(where: { $0.id == calendarID }) {
                 calendarID = calendars.first(where: { $0.id == lastCalendarID })?.id
                     ?? calendars.first(where: \.isDefault)?.id
                     ?? calendars.first?.id
@@ -283,6 +301,10 @@ struct NewCalendarEventSheet: View {
             if !embedded { titleFocused = true }
             templates = await occurrences.eventAuthoringTemplates()
             people = await GuestSources.people()
+            if !guests.isEmpty {
+                let byEmail = Dictionary(uniqueKeysWithValues: people.map { ($0.email.lowercased(), $0) })
+                guests = guests.map { byEmail[$0.email.lowercased()] ?? $0 }
+            }
             #if DEBUG
             // `--new-calendar-event-fill`: the typed words filled in on open, to look at the result.
             if CommandLine.arguments.contains("--new-calendar-event-fill"), phraseDraft != nil { await fillIn() }

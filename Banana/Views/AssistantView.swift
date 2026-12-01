@@ -192,15 +192,15 @@ struct AssistantView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .background(DS.Palette.page)
                 .onChange(of: assistant.messages.count) { _, _ in
-                    if assistant.surface == nil && assistant.workspace?.action == nil {
+                    if assistant.surface == nil && (assistant.workspace?.allActions.isEmpty ?? true) {
                         proxy.scrollTo("assistant.bottom", anchor: .bottom)
                     }
                 }
                 .onChange(of: assistant.messages.last?.id) { _, id in
                     if let id, assistant.messages.last?.agenda != nil { proxy.scrollTo(id, anchor: .top) }
                 }
-                .onChange(of: assistant.workspace?.action?.id) { _, id in
-                    if id != nil { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
+                .onChange(of: assistant.workspace?.allActions.map(\.id) ?? []) { _, ids in
+                    if !ids.isEmpty { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
                 }
                 .onChange(of: assistant.surface?.draftID) { _, id in
                     if id != nil { proxy.scrollTo("assistant.copy.top", anchor: .top) }
@@ -429,7 +429,7 @@ struct AssistantView: View {
         #endif
     }
 
-    private var hasObject: Bool { assistant.surface != nil || assistant.workspace?.action != nil }
+    private var hasObject: Bool { assistant.surface != nil || !(assistant.workspace?.allActions.isEmpty ?? true) }
 
     @ViewBuilder private var workspaceContent: some View {
         if hasObject {
@@ -447,10 +447,15 @@ struct AssistantView: View {
 
     /// The object Pi put in the workspace: a draft, a saved record, results, or a nutrition view.
     @ViewBuilder private func objectContent(showsRequest: Bool = true) -> some View {
-        if let action = assistant.workspace?.action {
+        let actions = assistant.workspace?.allActions ?? []
+        if !actions.isEmpty {
             Color.clear.frame(height: 0).id("assistant.workspace.top")
-            // Beside the conversation column the request is already in view.
-            AssistantWorkspaceView(action: action, request: showsRequest ? action.sourceRequest : nil).id(action.id)
+            ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
+                if index > 0 { Divider() }
+                // Beside the conversation column the request is already in view.
+                AssistantWorkspaceView(action: action, request: showsRequest && index == 0 ? action.sourceRequest : nil)
+                    .id(action.id)
+            }
         } else if let surface = assistant.surface {
             Color.clear.frame(height: 0).id("assistant.surface.top")
             AssistantNutritionView(surface: surface)

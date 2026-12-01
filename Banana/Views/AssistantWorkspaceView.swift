@@ -120,7 +120,22 @@ struct AssistantWorkspaceView: View {
     @State private var taskSaved = false
     @State private var expandedResult: String?
     @State private var editingSaved: MealEntry?
+    @State private var actionPhase: ActionPhase = .draft
+    @State private var actionError: String?
+    @State private var scopeChoice = "occurrence"
+    @State private var rsvpChoice = "accepted"
+    @State private var mailToText = ""
+    @State private var mailCcText = ""
+    @State private var mailSubjectText = ""
+    @State private var mailBodyText = ""
+    #if !BANANA_PUBLIC
+    @State private var mailTriageReceipt: MailReceipt?
+    #endif
     @Environment(\.workspaceChrome) private var chrome
+
+    private enum ActionPhase: Equatable {
+        case draft, saving, saved, failed
+    }
 
 
     private var savedMeal: MealEntry? { wellness.meals.first { $0.id == UUID(uuidString: action.id) } }
@@ -171,6 +186,16 @@ struct AssistantWorkspaceView: View {
                         .environmentObject(OccurrenceStore.shared)
                         .disabled(assistant.busy)
                 }
+            case .eventUpdate:
+                eventUpdateContent
+            case .eventCancel:
+                eventCancelContent
+            case .eventRsvp:
+                eventRsvpContent
+            case .mailDraft:
+                mailDraftContent
+            case .mailTriage:
+                mailTriageContent
             case .note:
                 if let savedNote {
                     Text(savedNote.transcript ?? "").textSelection(.enabled)
@@ -206,6 +231,7 @@ struct AssistantWorkspaceView: View {
                     .accessibilityIdentifier("assistant.workspace.openPage")
             }
         }
+        .onAppear { seedActionState() }
         .toolbar {
             if chrome == .sheetToolbar && status.isDraft {
                 ToolbarItem(placement: .cancellationAction) {
@@ -218,6 +244,16 @@ struct AssistantWorkspaceView: View {
         .sheet(item: $editingSaved) { meal in
             FoodTextCaptureView(editing: meal).environmentObject(wellness)
         }
+    }
+
+    private var canAccessMailDraft: Bool {
+        #if !BANANA_PUBLIC
+        guard mailAccess.emailAvailable else { return false }
+        guard let fingerprint = action.mailAccessFingerprint else { return true }
+        return fingerprint == AssistantWorkspace.mailAccessFingerprint
+        #else
+        return false
+        #endif
     }
 
     private var canShowSearchResults: Bool {
@@ -234,6 +270,16 @@ struct AssistantWorkspaceView: View {
         switch action.kind {
         case .meal: savedMeal.map { $0.name.isEmpty ? "Meal" : $0.name } ?? (action.title.isEmpty ? "Meal" : action.title)
         case .event: action.title
+        case .eventUpdate: action.title.isEmpty ? "Update event" : action.title
+        case .eventCancel: action.title.isEmpty ? "Cancel event" : "Cancel “\(action.title)”"
+        case .eventRsvp: action.title.isEmpty ? "Event RSVP" : action.title
+        case .mailDraft:
+            switch action.mailDraftMode {
+            case "reply", "reply_all": action.title.isEmpty ? "Reply" : "Reply: \(action.title)"
+            case "forward": action.title.isEmpty ? "Forward" : "Forward: \(action.title)"
+            default: action.title.isEmpty ? "New email" : action.title
+            }
+        case .mailTriage: action.title
         case .task: action.title
         case .note: savedNote == nil ? "New note" : "Note saved"
         case .search: action.title
@@ -247,15 +293,432 @@ struct AssistantWorkspaceView: View {
         case .note: return savedNote == nil ? .draft : .saved
         case .task: return taskSaved ? .saved : .draft
         case .event: return eventStatus
+        case .eventUpdate, .eventCancel, .eventRsvp:
+            return headerStatus(from: actionPhase, blockedMessage: nil)
+        case .mailDraft, .mailTriage:
+            if actionPhase == .saved { return .saved }
+            return headerStatus(from: actionPhase, blockedMessage: canAccessMailDraft ? nil : "Email access changed")
         case .search, .navigation: return .results
+        }
+    }
+
+    private func headerStatus(from phase: ActionPhase, blockedMessage: String?) -> WorkspaceObjectHeader.Status {
+        if let blockedMessage { return .blocked(blockedMessage) }
+        switch phase {
+        case .draft: return .draft
+        case .saving: return .saving
+        case .saved: return .saved
+        case .failed: return .saveFailed
+        }
+    }
+
+    @ViewBuilder private var eventUpdateContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let origTitle = action.originalTitle, origTitle != action.title {
+                diffRow(label: "Title", before: origTitle, after: action.title)
+            }
+            let beforeWhen = formattedEventRange(startISO: action.originalStart, endISO: action.originalEnd, isAllDay: action.originalIsAllDay ?? false)
+            let afterWhen = formattedEventRange(startISO: action.start, endISO: action.end, isAllDay: action.isAllDay ?? false)
+            if beforeWhen != afterWhen {
+                diffRow(label: "Time", before: beforeWhen, after: afterWhen)
+            } else if !afterWhen.isEmpty {
+                Text(afterWhen).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if action.originalLocation != action.location {
+                diffRow(label: "Location", before: emptyFallback(action.originalLocation, "None"), after: emptyFallback(action.location, "None"))
+            }
+            if action.originalCalendarTitle != action.calendarTitle {
+                diffRow(label: "Calendar", before: emptyFallback(action.originalCalendarTitle, "Calendar"), after: emptyFallback(action.calendarTitle, "Calendar"))
+            }
+            if action.originalNotes != action.notes {
+                diffRow(label: "Notes", before: emptyFallback(action.originalNotes, "None"), after: emptyFallback(action.notes, "None"))
+            }
+            if let summary = action.recurrenceSummary, !summary.isEmpty {
+                diffRow(label: "Repeat", before: action.isRecurring == true ? "Existing series" : "Does not repeat", after: summary)
+            }
+            if let added = action.addedGuests, !added.isEmpty {
+                Text("Invite: \(added.joined(separator: ", "))").font(.subheadline)
+            }
+            if let removed = action.removedGuests, !removed.isEmpty {
+                Text("Remove: \(removed.joined(separator: ", "))").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if action.isRecurring == true && action.recurrenceRule == nil && actionPhase != .saved {
+                scopePicker(allowFollowing: (action.guestCount ?? 0) == 0 && (action.addedGuests?.isEmpty ?? true) && (action.removedGuests?.isEmpty ?? true))
+            }
+            if let actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if actionPhase == .saved {
+                Button("Show in Plan") { openEventInPlan() }
+                    .accessibilityIdentifier("assistant.workspace.eventUpdate.showPlan")
+            } else {
+                HStack(spacing: 12) {
+                    Button(actionPhase == .failed ? "Retry" : "Save Changes") {
+                        Task { await commitEventUpdate() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(assistant.busy || actionPhase == .saving)
+                    .accessibilityIdentifier("assistant.workspace.eventUpdate.confirm")
+                    Button("Open in Editor") { openEventInPlan() }
+                        .buttonStyle(.bordered)
+                        .disabled(assistant.busy || actionPhase == .saving)
+                        .accessibilityIdentifier("assistant.workspace.eventUpdate.openEditor")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var eventCancelContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            let whenText = formattedEventRange(startISO: action.start, endISO: action.end, isAllDay: action.isAllDay ?? false)
+            if !whenText.isEmpty {
+                Text(whenText).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let cal = action.calendarTitle, !cal.isEmpty {
+                Text(cal).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let loc = action.location, !loc.isEmpty {
+                Text(loc).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let guestCount = action.guestCount, guestCount > 0 {
+                Text("Notifies \(guestCount) guest\(guestCount == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if action.isRecurring == true && actionPhase != .saved {
+                scopePicker(allowFollowing: true)
+            }
+            if let actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if actionPhase == .saved {
+                Button("Show in Plan") { open(AppSection.plan.rawValue) }
+                    .accessibilityIdentifier("assistant.workspace.eventCancel.showPlan")
+            } else {
+                Button(actionPhase == .failed ? "Retry" : "Cancel Event", role: .destructive) {
+                    Task { await commitEventCancel() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || actionPhase == .saving)
+                .accessibilityIdentifier("assistant.workspace.eventCancel.confirm")
+            }
+        }
+    }
+
+    @ViewBuilder private var eventRsvpContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            let whenText = formattedEventRange(startISO: action.start, endISO: action.end, isAllDay: action.isAllDay ?? false)
+            if !whenText.isEmpty {
+                Text(whenText).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let cal = action.calendarTitle, !cal.isEmpty {
+                Text(cal).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let original = action.originalRsvp, !original.isEmpty {
+                Text("Current: \(rsvpDisplayName(original))").font(.footnote).foregroundStyle(.secondary)
+            }
+            if actionPhase != .saved {
+                Picker("RSVP", selection: $rsvpChoice) {
+                    Text("Going").tag("accepted")
+                    Text("Maybe").tag("tentative")
+                    Text("Decline").tag("declined")
+                }
+                .pickerStyle(.segmented)
+                .disabled(assistant.busy || actionPhase == .saving)
+                .accessibilityIdentifier("assistant.workspace.eventRsvp.picker")
+            }
+            if let actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if actionPhase == .saved {
+                let confirmed = GoogleCalendarRSVP(rawValue: rsvpChoice)?.confirmation(title: action.title) ?? "RSVP sent"
+                Text(confirmed).font(.subheadline)
+                Button("Show in Plan") { openEventInPlan() }
+                    .accessibilityIdentifier("assistant.workspace.eventRsvp.showPlan")
+            } else {
+                Button(actionPhase == .failed ? "Retry" : "Send RSVP") {
+                    Task { await commitEventRSVP() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || actionPhase == .saving)
+                .accessibilityIdentifier("assistant.workspace.eventRsvp.confirm")
+            }
+        }
+    }
+
+    @ViewBuilder private var mailDraftContent: some View {
+        #if !BANANA_PUBLIC
+        if actionPhase == .saved {
+            Button("Open Email") { open(AppSection.mail.rawValue) }
+                .accessibilityIdentifier("assistant.workspace.mailDraft.openMail")
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("To", text: $mailToText)
+                    #if os(iOS)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("assistant.workspace.mailDraft.to")
+                if !(action.mailCc ?? []).isEmpty || !mailCcText.isEmpty {
+                    TextField("Cc", text: $mailCcText)
+                        #if os(iOS)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.cc")
+                }
+                TextField("Subject", text: $mailSubjectText)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("assistant.workspace.mailDraft.subject")
+                TextEditor(text: $mailBodyText)
+                    .frame(minHeight: 140)
+                    .accessibilityLabel("Message body")
+                    .accessibilityIdentifier("assistant.workspace.mailDraft.body")
+                if let actionError {
+                    Text(actionError).font(.footnote).foregroundStyle(.orange)
+                }
+                HStack(spacing: 12) {
+                    Button("Open in Mail") { Task { await commitMailDraft(openInComposer: true) } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(assistant.busy || actionPhase == .saving || !canAccessMailDraft)
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.openComposer")
+                    Button("Save Draft") { Task { await commitMailDraft(openInComposer: false) } }
+                        .buttonStyle(.bordered)
+                        .disabled(assistant.busy || actionPhase == .saving || !canAccessMailDraft)
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.save")
+                }
+            }
+        }
+        #else
+        Text("Email isn’t available in this build.").foregroundStyle(.secondary)
+        #endif
+    }
+
+    @ViewBuilder private var mailTriageContent: some View {
+        #if !BANANA_PUBLIC
+        let targets = action.mailTargets ?? []
+        VStack(alignment: .leading, spacing: 8) {
+            if let label = action.mailTriageLabel, !label.isEmpty {
+                Text("Label: \(label)").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let iso = action.mailSnoozeUntil, let date = try? Date(iso, strategy: .iso8601) {
+                Text("Until \(date.formatted(date: .abbreviated, time: .shortened))").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let rawURL = action.mailUnsubscribeURL, let host = URL(string: rawURL)?.host {
+                Text("List: \(host)").font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(targets.prefix(10)) { target in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(target.subject).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Text("\(target.sender) · \(target.date)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            if let actionError {
+                Text(actionError).font(.footnote).foregroundStyle(.orange)
+            }
+            if actionPhase == .saved {
+                HStack(spacing: 12) {
+                    if let receipt = mailTriageReceipt {
+                        Button("Undo") {
+                            Task {
+                                await AssistantWorkspace.undoMailTriage(receipt)
+                                mailTriageReceipt = nil
+                                actionPhase = .draft
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("assistant.workspace.mailTriage.undo")
+                    }
+                    Button("Open Email") { open(AppSection.mail.rawValue) }
+                        .accessibilityIdentifier("assistant.workspace.mailTriage.openMail")
+                }
+            } else {
+                let isDestructive = action.mailTriageAction == "trash" || action.mailTriageAction == "unsubscribe"
+                Button(actionPhase == .failed ? "Retry" : "Confirm", role: isDestructive ? .destructive : nil) {
+                    Task { await commitMailTriage() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(assistant.busy || actionPhase == .saving || !canAccessMailDraft)
+                .accessibilityIdentifier("assistant.workspace.mailTriage.confirm")
+            }
+        }
+        #else
+        Text("Email isn’t available in this build.").foregroundStyle(.secondary)
+        #endif
+    }
+
+    @ViewBuilder private func diffRow(label: String, before: String, after: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(before).font(.subheadline).foregroundStyle(.secondary).strikethrough(true, color: .secondary)
+                Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
+                Text(after).font(.subheadline.weight(.medium))
+            }
+        }
+    }
+
+    @ViewBuilder private func scopePicker(allowFollowing: Bool) -> some View {
+        Picker("Apply to", selection: $scopeChoice) {
+            Text("This event").tag("occurrence")
+            if allowFollowing {
+                Text("This & following").tag("this_and_following")
+            }
+            Text("All events").tag("series")
+        }
+        .pickerStyle(.segmented)
+        .disabled(assistant.busy || actionPhase == .saving)
+        .accessibilityIdentifier("assistant.workspace.eventScope")
+    }
+
+    private func seedActionState() {
+        if let scope = action.editScope, ["occurrence", "this_and_following", "series"].contains(scope) {
+            scopeChoice = scope
+        }
+        if let rsvp = action.rsvpResponse, ["accepted", "tentative", "declined"].contains(rsvp) {
+            rsvpChoice = rsvp
+        }
+        if action.kind == .mailDraft {
+            mailToText = (action.mailTo ?? []).joined(separator: ", ")
+            mailCcText = (action.mailCc ?? []).joined(separator: ", ")
+            mailSubjectText = action.mailSubject ?? action.title
+            mailBodyText = action.mailBody ?? ""
+        }
+    }
+
+    private var selectedCalendarScope: GoogleCalendarEventScope {
+        switch scopeChoice {
+        case "series": return .series
+        case "this_and_following": return .thisAndFollowing
+        default: return .occurrence
+        }
+    }
+
+    private func commitEventUpdate() async {
+        actionPhase = .saving
+        actionError = nil
+        do {
+            try await AssistantWorkspace.executeEventUpdate(action, scope: selectedCalendarScope)
+            actionPhase = .saved
+        } catch {
+            actionError = error.localizedDescription
+            actionPhase = .failed
+        }
+    }
+
+    private func commitEventCancel() async {
+        actionPhase = .saving
+        actionError = nil
+        do {
+            try await AssistantWorkspace.executeEventCancel(action, scope: selectedCalendarScope)
+            actionPhase = .saved
+        } catch {
+            actionError = error.localizedDescription
+            actionPhase = .failed
+        }
+    }
+
+    private func commitEventRSVP() async {
+        actionPhase = .saving
+        actionError = nil
+        do {
+            let response = GoogleCalendarRSVP(rawValue: rsvpChoice) ?? .accepted
+            try await AssistantWorkspace.executeEventRSVP(action, response: response)
+            actionPhase = .saved
+        } catch {
+            actionError = error.localizedDescription
+            actionPhase = .failed
+        }
+    }
+
+    #if !BANANA_PUBLIC
+    private func parseEmailField(_ raw: String) -> [String] {
+        raw.split { $0 == "," || $0 == ";" }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+    }
+
+    private func commitMailDraft(openInComposer: Bool) async {
+        actionPhase = .saving
+        actionError = nil
+        do {
+            let to = parseEmailField(mailToText)
+            let cc = parseEmailField(mailCcText)
+            _ = try await AssistantWorkspace.saveMailDraft(
+                action,
+                to: to,
+                cc: cc,
+                subject: mailSubjectText,
+                body: mailBodyText,
+                openInComposer: openInComposer
+            )
+            actionPhase = .saved
+        } catch {
+            actionError = error.localizedDescription
+            actionPhase = .failed
+        }
+    }
+
+    private func commitMailTriage() async {
+        actionPhase = .saving
+        actionError = nil
+        do {
+            mailTriageReceipt = try await AssistantWorkspace.executeMailTriage(action)
+            actionPhase = .saved
+        } catch {
+            actionError = error.localizedDescription
+            actionPhase = .failed
+        }
+    }
+    #endif
+
+    private func openEventInPlan() {
+        if let targetID = action.targetEventID,
+           let route = GoogleCalendarIDs.rawEventRoute(from: targetID) {
+            let startDate = (action.originalStart ?? action.start).flatMap { try? Date($0, strategy: .iso8601) }
+            PlanOpenRequests.shared.pending = .init(calendarID: route.calendarID, eventID: route.eventID, start: startDate)
+        }
+        open(AppSection.plan.rawValue)
+    }
+
+    private func formattedEventRange(startISO: String?, endISO: String?, isAllDay: Bool) -> String {
+        guard let startISO, let start = try? Date(startISO, strategy: .iso8601) else { return "" }
+        if isAllDay { return start.formatted(date: .abbreviated, time: .omitted) + " · All day" }
+        guard let endISO, let end = try? Date(endISO, strategy: .iso8601) else {
+            return start.formatted(date: .abbreviated, time: .shortened)
+        }
+        return "\(start.formatted(date: .abbreviated, time: .shortened)) – \(end.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private func emptyFallback(_ value: String?, _ placeholder: String) -> String {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? placeholder : trimmed
+    }
+
+    private func rsvpDisplayName(_ raw: String) -> String {
+        switch raw {
+        case "accepted": return "Going"
+        case "declined": return "Declined"
+        case "tentative": return "Maybe"
+        default: return raw.capitalized
         }
     }
 
     @ViewBuilder private var searchResults: some View {
         let results = action.results ?? []
+        if action.section == AppSection.mail.rawValue && action.searchedRemote == true {
+            Label("Searched online", systemImage: "icloud")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.workspace.searchedRemote")
+        }
         if results.isEmpty {
             Text(action.section == AppSection.mail.rawValue
-                 ? "No matches in the email stored on this device."
+                 ? (action.searchedRemote == true
+                    ? "No matching emails found on this device or online."
+                    : "No matches in the email stored on this device.")
                  : "No matching records found.").foregroundStyle(.secondary)
         }
         let sections = Dictionary(grouping: results, by: \.section)

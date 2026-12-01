@@ -102,5 +102,73 @@ final class AssistantMailQueryTests: XCTestCase {
         XCTAssertNil(AssistantMailQuery.paginationNote(hasMore: false, nextCursor: "k:1:2", returnedCount: 5, tool: "read_mail_inbox"))
         let note = AssistantMailQuery.paginationNote(hasMore: true, nextCursor: "k:1:2", returnedCount: 5, tool: "read_mail_inbox")
         XCTAssertEqual(note, "Showing 5 results. Call read_mail_inbox again with cursor \"k:1:2\" to read more.")
+
+        let remoteSearch = try AssistantMailQuery.ListRequest.parseSearch(["query": "contract", "includeRemote": true])
+        XCTAssertEqual(remoteSearch.includeRemote, true)
+        let remoteThread = try AssistantMailQuery.ThreadRequest.parse(["query": "contract", "includeRemote": true])
+        XCTAssertEqual(remoteThread.includeRemote, true)
+
+        let dlAtt = try AssistantMailQuery.AttachmentRequest.parse(["filename": "report.pdf", "download": true])
+        XCTAssertTrue(dlAtt.download)
+        XCTAssertFalse(att.download)
+    }
+
+    func testMailDraftReplyAndTriageRequests() throws {
+        let draft = try AssistantMailQuery.MailDraftRequest.parse([
+            "to": ["Sam@plan.example"],
+            "cc": ["kyle@plan.example"],
+            "subject": "Quarterly Plan",
+            "body": "Let us meet Thursday.",
+            "account": "noor@plan.example",
+        ])
+        XCTAssertEqual(draft.to, ["sam@plan.example"])
+        XCTAssertEqual(draft.cc, ["kyle@plan.example"])
+        XCTAssertEqual(draft.account, "noor@plan.example")
+        XCTAssertThrowsError(try AssistantMailQuery.MailDraftRequest.parse(["to": [], "subject": "Hi", "body": "Body"]))
+        XCTAssertThrowsError(try AssistantMailQuery.MailDraftRequest.parse(["to": ["not-an-email"], "subject": "Hi", "body": "Body"]))
+        XCTAssertThrowsError(try AssistantMailQuery.MailDraftRequest.parse(["to": ["a@example.com"], "subject": " ", "body": "Body"]))
+
+        let reply = try AssistantMailQuery.MailReplyRequest.parse([
+            "selectionKey": "k_thread_1",
+            "mode": "reply_all",
+            "body": "Sounds great!",
+        ])
+        XCTAssertEqual(reply.mode, .replyAll)
+        XCTAssertEqual(reply.selectionKey, "k_thread_1")
+        XCTAssertThrowsError(try AssistantMailQuery.MailReplyRequest.parse(["mode": "forward", "query": "Budget", "body": "FYI"]))
+        let forward = try AssistantMailQuery.MailReplyRequest.parse(["mode": "forward", "query": "Budget", "to": ["elena@plan.example"], "body": "FYI"])
+        XCTAssertEqual(forward.mode, .forward)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/New_York")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 9, minute: 0))!
+
+        for actionName in ["archive", "unarchive", "mark_read", "mark_unread", "star", "unstar", "unsnooze", "trash", "unsubscribe"] {
+            let req = try AssistantMailQuery.MailTriageRequest.parse(["action": actionName, "query": "Budget"], now: now, calendar: cal)
+            XCTAssertEqual(req.action.rawValue, actionName)
+        }
+
+        let snooze = try AssistantMailQuery.MailTriageRequest.parse([
+            "action": "snooze",
+            "selectionKeys": ["k_1", "k_2"],
+            "snoozeUntilDay": "tomorrow",
+            "snoozeUntilTime": "14:30",
+        ], now: now, calendar: cal)
+        XCTAssertEqual(snooze.action, .snooze)
+        XCTAssertEqual(snooze.selectionKeys, ["k_1", "k_2"])
+        XCTAssertNotNil(snooze.snoozeUntil)
+
+        XCTAssertThrowsError(try AssistantMailQuery.MailTriageRequest.parse([
+            "action": "snooze",
+            "query": "Budget",
+            "snoozeUntilDay": "tomorrow",
+            "ifNoReply": true,
+        ], now: now, calendar: cal))
+
+        let labelReq = try AssistantMailQuery.MailTriageRequest.parse(["action": "add_label", "query": "Invoice", "label": "Finance"], now: now, calendar: cal)
+        XCTAssertEqual(labelReq.label, "Finance")
+        XCTAssertThrowsError(try AssistantMailQuery.MailTriageRequest.parse(["action": "add_label", "query": "Invoice"], now: now, calendar: cal))
+        XCTAssertThrowsError(try AssistantMailQuery.MailTriageRequest.parse(["action": "add_label", "query": "Invoice", "label": "Spam"], now: now, calendar: cal))
+        XCTAssertThrowsError(try AssistantMailQuery.MailTriageRequest.parse(["action": "archive", "mailbox": "trash"], now: now, calendar: cal))
     }
 }

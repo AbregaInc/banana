@@ -735,6 +735,8 @@ targets:
       - path: Banana/Pi/LocalInferenceTransport.swift
       - path: Banana/Pi/AssistantCalendarIdentity.swift
       - path: Banana/Pi/AssistantCalendarQuery.swift
+      - path: Banana/Pi/AssistantCalendarRecurrence.swift
+      - path: Banana/Pi/AssistantContactQuery.swift
       - path: Banana/Pi/AssistantMailQuery.swift
       - path: Banana/Pi/AssistantHealthQuery.swift
       - path: Banana/Pi/AssistantDailyQuery.swift

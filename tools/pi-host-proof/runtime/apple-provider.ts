@@ -14,6 +14,7 @@ import { createProvider } from '@earendil-works/pi-ai/models';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { getCurrentSystemPrompt, getCurrentTools, type TranscriptMessages } from '@earendil-works/pi-ai/utils/transcript';
 import { routeGeneration } from './capability-routing.ts';
+import { stripHostOnlyToolParams } from './guardrails.ts';
 import type { NativeGenerateFn, NativeMessage, NativeModelRequest, NativeModelResult, NativeToolDefinition } from './types.ts';
 
 interface CodedError extends Error {
@@ -104,7 +105,7 @@ export function nativeRequest(
   const transcript = context.messages as TranscriptMessages;
   return {
     instructions: getCurrentSystemPrompt(transcript),
-    tools: (options.toolChoice === 'none' ? [] : getCurrentTools(transcript)) as unknown as NativeToolDefinition[],
+    tools: options.toolChoice === 'none' ? [] : stripHostOnlyToolParams(getCurrentTools(transcript) as unknown as NativeToolDefinition[]),
     messages: context.messages
       .filter((message) => message.role !== 'system')
       .map((message): NativeMessage => {

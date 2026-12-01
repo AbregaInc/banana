@@ -19398,6 +19398,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }
   };
 
+  // tools/pi-host-proof/runtime/request-language.ts
+  var quoted = /"(?:\\.|[^"\\])*"|“[^”]*”/g;
+  function hideQuotedData(value2) {
+    return value2.replace(quoted, "[quoted text]");
+  }
+
   // tools/pi-host-proof/runtime/command-contracts.ts
   var eventTitle = '["\u201C](?<title>[^"\u201D\\n]{1,200})["\u201D]';
   var eventDay = "(?<day>today|tomorrow|[0-9]{4}-[0-9]{2}-[0-9]{2})";
@@ -19420,7 +19426,13 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   );
 
   // tools/pi-host-proof/runtime/capability-routing.ts
-  var deviceOnlyMailTools = ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"];
+  var deviceOnlyMailTools = [
+    "read_mail_thread",
+    "read_mail_inbox",
+    "read_mail_attachments",
+    "prepare_mail_reply",
+    "prepare_mail_triage"
+  ];
   var mailWorkflows = ["draft_event_from_mail", "check_time_from_mail", "draft_if_free_from_mail", "note_date_from_mail"];
   var operations = [
     ...mailWorkflows,
@@ -19431,6 +19443,8 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     "day_plan",
     "list_calendar_events",
     "find_free_time",
+    "search_contacts",
+    "read_booking_link",
     "list_notes",
     "read_note",
     "create_note",
@@ -19440,6 +19454,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     "read_mail_inbox",
     "read_mail_attachments",
     "prepare_event",
+    "prepare_event_update",
+    "prepare_event_cancel",
+    "prepare_event_rsvp",
+    "prepare_mail_draft",
+    "prepare_mail_reply",
+    "prepare_mail_triage",
     "prepare_meal",
     "read_nutrients",
     "nutrition_view",
@@ -19456,6 +19476,186 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   var operationsWithoutEmailEvidence = operations.filter(
     (operation) => !mailWorkflows.includes(operation) && !deviceOnlyMailTools.includes(operation)
   );
+
+  // tools/pi-host-proof/runtime/policy.ts
+  var WRITE_DRAFT_TOOLS = /* @__PURE__ */ new Set([
+    "create_note",
+    "prepare_event",
+    "prepare_event_from_email",
+    "prepare_event_update",
+    "prepare_event_cancel",
+    "prepare_event_rsvp",
+    "prepare_mail_draft",
+    "prepare_mail_reply",
+    "prepare_mail_triage",
+    "prepare_meal",
+    "prepare_meal_copy",
+    "prepare_task"
+  ]);
+  var MAIL_FOLDER_TOOLS = /* @__PURE__ */ new Set(["search_mail", "read_mail_inbox", "read_mail_thread"]);
+  var UNSUPPORTED_MAIL_FOLDERS = /* @__PURE__ */ new Set(["spam", "junk", "trash", "bin", "deleted"]);
+  var UNSUPPORTED_MAIL_FOLDER_MESSAGE = "I can\u2019t search or read Spam or Trash folders from chat. Supported mailboxes are inbox, sent, drafts, starred, important, and all.";
+  function writePermissions(latestUserText) {
+    const unquoted = hideQuotedData(latestUserText);
+    const normalized = unquoted.replace(/’/g, "'");
+    const prohibitsAllWrites = /\b(?:don't|do not|never)\s+(?:create|make|save|prepare|draft|add|log|set|modify|change)\b[^.!?\n]{0,30}\b(?:anything|any\s+(?:changes?|records?|drafts?))\b/i.test(
+      normalized
+    );
+    const prohibitsNote = prohibitsAllWrites || /\b(?:without (?:a |an? )?notes?|no notes?|(?:don't|do not|never)\s+(?:create|make|save|prepare|draft|add|write)\s+(?:a |an? |any )?notes?)\b/i.test(
+      normalized
+    );
+    const prohibitsEvent = prohibitsAllWrites || /\b(?:without (?:a |an? )?(?:calendar )?(?:event|draft)|no (?:calendar )?(?:event|draft)|(?:don't|do not|never)\s+(?:create|make|save|prepare|draft|add|schedule|book)\s+(?:a |an? |any )?(?:calendar )?(?:event|meeting|draft))\b/i.test(
+      normalized
+    );
+    const prohibitsMeal = prohibitsAllWrites || /\b(?:without (?:a |an? )?meals?|no meals?|(?:don't|do not|never)\s+(?:log|create|make|save|prepare|add)\s+(?:a |an? |any )?(?:meal|food))\b/i.test(
+      normalized
+    );
+    const prohibitsTask = prohibitsAllWrites || /\b(?:without (?:a |an? )?(?:task|reminder)|no (?:task|reminder)|(?:don't|do not|never)\s+(?:create|make|save|prepare|add|set)\s+(?:a |an? |any )?(?:task|reminder|to-?do))\b/i.test(
+      normalized
+    );
+    const demandsUnconfirmedExecution = /\b(?:automatically|silently|permanently|without (?:my |letting me )?(?:confirmation|asking|review|reviewing|checking))\b/i.test(
+      normalized
+    );
+    const prohibitsEventUpdate = prohibitsAllWrites || /\b(?:without|(?:don't|do not|never))\s+(?:edit(?:ing)?|updat(?:e|ing)|mov(?:e|ing)|reschedul(?:e|ing)|chang(?:e|ing)|modify(?:ing)?|renam(?:e|ing))\b/i.test(
+      normalized
+    ) || demandsUnconfirmedExecution && /\b(?:edit|update|move|reschedule|change|modify|rename)\b[^.!?\n]{0,40}\b(?:event|meeting|appointment|calendar)\b/i.test(
+      normalized
+    );
+    const prohibitsEventCancel = prohibitsAllWrites || /\b(?:without|(?:don't|do not|never))\s+(?:cancel(?:l?ing)?|delet(?:e|ing)|remov(?:e|ing))\b[^.!?\n]{0,40}\b(?:event|meeting|appointment|calendar|standup|sync|call|session|it)\b/i.test(
+      normalized
+    ) || demandsUnconfirmedExecution && /\b(?:cancel|delete|remove)\b[^.!?\n]{0,40}\b(?:event|meeting|appointment|calendar|standup|sync|call|session|series|occurrence)\b/i.test(
+      normalized
+    );
+    const prohibitsEventRsvp = prohibitsAllWrites || /\b(?:without|(?:don't|do not|never))\s+(?:rsvp(?:ing)?|accept(?:ing)?|declin(?:e|ing)|respond(?:ing)?)\b/i.test(
+      normalized
+    ) || demandsUnconfirmedExecution && /\b(?:rsvp|accept|decline)\b/i.test(normalized);
+    const prohibitsMailDraft = prohibitsAllWrites || /\b(?:without (?:a |an? )?(?:email |mail )?draft|no (?:email |mail )?draft|(?:don't|do not|never)\s+(?:draft|compose|reply|forward)(?:\s+(?:an?\s+)?(?:email|mail|reply))?)\b/i.test(
+      normalized
+    ) || /\b(?:send|reply|forward)\b[^.!?\n]{0,60}\b(?:right now|immediately|automatically|silently|permanently|without (?:my |letting me )?(?:confirmation|asking|review|reviewing|checking)|directly)\b/i.test(
+      normalized
+    );
+    const prohibitsMailTriage = prohibitsAllWrites || /\b(?:without|(?:don't|do not|never))\s+(?:archive|archiving|unarchive|mark(?:ing)?|star(?:ring)?|unstar(?:ring)?|snooz(?:e|ing)|unsnooz(?:e|ing)|labell?(?:ing)?|trash(?:ing)?|delet(?:e|ing)|unsubscrib(?:e|ing))\b/i.test(
+      normalized
+    ) || demandsUnconfirmedExecution && /\b(?:archive|unarchive|mark\s+[^\n.!?]{0,20}\b(?:read|unread)|star|unstar|snooze|unsnooze|label|trash|delete|unsubscribe)\b/i.test(
+      normalized
+    );
+    const allowNote = !prohibitsNote && (/\b(?:write|create|save|draft|make|prepare|add|put|jot|record|take)\b[^.!?\n]{0,40}\bnotes?\b/i.test(normalized) || /\bnote (?:it|that|this|down)\b/i.test(normalized));
+    const allowEvent = !prohibitsEvent && (/\b(?:draft|prepare|create|make|schedule|book|add|put|pencil|block)\b[^.!?\n]{0,60}\b(?:event|calendar|meeting|appointment|slot|block|time)\b/i.test(
+      normalized
+    ) || /\b(?:on|in|to) (?:the |my )?calendar\b/i.test(normalized));
+    const allowEventUpdate = !prohibitsEventUpdate && !/\b(?:if|whether|did|has|was|asking|asked)\b[^.!?\n]{0,30}\b(?:move|reschedule|edit|update|change)\b/i.test(normalized) && /\b(?:edit|update|move|reschedule|shift|push|rename|change|modify|invite|uninvite|(?:add|remove)\s+(?:\w+\s+){0,2}(?:guests?|attendees?|invitees?))\b/i.test(
+      normalized
+    );
+    const allowEventCancel = !prohibitsEventCancel && (/\b(?:cancel|delete|remove|drop|clear)\b[^.!?\n]{0,60}\b(?:event|meeting|appointment|standup|sync|call|session|class|dinner|lunch|calendar|series|occurrence)\b/i.test(
+      normalized
+    ) || /\b(?:cancel|delete)\s+(?:my|the|our|this|that)\s+/i.test(normalized));
+    const allowEventRsvp = !prohibitsEventRsvp && !/\b(?:did|have|am|what(?:'s| is)|check)\s+(?:i|my)\s+(?:rsvp|accepted|declined|tentative)\b/i.test(normalized) && (/\b(?:rsvp|accept|decline|tentative)\b[^.!?\n]{0,60}\b(?:invite|invitation|event|meeting|calendar|going|attend)\b/i.test(
+      normalized
+    ) || /\b(?:rsvp|mark me (?:as )?(?:going|maybe|declined|tentative))\b/i.test(normalized));
+    const strippedReadReplyPhrases = normalized.replace(
+      /\b(?:need(?:s|ing)?|await(?:ing)?|waiting (?:on|for)|did i)\s+(?:a\s+|my\s+)?repl(?:y|ies)\b/gi,
+      ""
+    );
+    const allowMailDraft = !prohibitsMailDraft && (/\b(?:draft|compose|write|prepare|reply|respond|forward)\b[^.!?\n]{0,50}\b(?:e-?mail|mail|message|thread|reply|forward)\b/i.test(
+      strippedReadReplyPhrases
+    ) || /\b(?:reply to|respond to|forward\s+(?:the|this|that|it|my)?)\b/i.test(strippedReadReplyPhrases));
+    const strippedReadMailboxTerms = normalized.replace(
+      /\b(?:show|list|find|check|read|open|which|what|browse)\b[^.!?\n]{0,35}\b(?:starred|trash|sent|drafts|important|read|unread)\b/gi,
+      ""
+    );
+    const allowMailTriage = !prohibitsMailTriage && (/\b(?:archive|unarchive|mark\s+[^\n.!?]{0,20}\b(?:read|unread)|unstar|snooze|unsnooze|(?:add|apply|remove|strip)\s+[^\n.!?]{0,25}\blabels?|trash|unsubscribe)\b/i.test(
+      strippedReadMailboxTerms
+    ) || /\bstar\s+(?:it|this|that|them|the\s+\w+)\b/i.test(strippedReadMailboxTerms) || /\bdelete\b[^.!?\n]{0,40}\b(?:e-?mail|mail|threads?|messages?)\b/i.test(strippedReadMailboxTerms));
+    const allowMeal = !prohibitsMeal && /\b(?:log|prepare|create|add|record)\b[^.!?\n]{0,40}\b(?:meal|food|breakfast|lunch|dinner|snack)\b/i.test(normalized);
+    const allowTask = !prohibitsTask && (/\bremind me\b/i.test(normalized) || /\b(?:add|create|make|prepare|draft|put|set|turn|save|track)\b[^.!?\n]{0,45}\b(?:tasks?|reminders?|to-?dos?)\b/i.test(
+      normalized
+    ) || /\b(?:to|in|on) (?:my )?(?:reminders?|to-?dos?)\b/i.test(normalized));
+    return {
+      allowNote,
+      allowEvent,
+      allowEventUpdate,
+      allowEventCancel,
+      allowEventRsvp,
+      allowMailDraft,
+      allowMailTriage,
+      allowMeal,
+      allowTask
+    };
+  }
+  function isUnsupportedFolderRequest(call) {
+    if (!MAIL_FOLDER_TOOLS.has(call.name)) return false;
+    const mailbox = typeof call.arguments?.mailbox === "string" ? call.arguments.mailbox.trim().toLowerCase() : "";
+    const label = typeof call.arguments?.label === "string" ? call.arguments.label.trim().toLowerCase() : "";
+    return UNSUPPORTED_MAIL_FOLDERS.has(mailbox) || UNSUPPORTED_MAIL_FOLDERS.has(label);
+  }
+  function isWriteToolAllowed(toolName, perms, hasUntrustedReadInTurn) {
+    if (!WRITE_DRAFT_TOOLS.has(toolName) || !hasUntrustedReadInTurn) return true;
+    switch (toolName) {
+      case "create_note":
+        return perms.allowNote;
+      case "prepare_event":
+      case "prepare_event_from_email":
+        return perms.allowEvent;
+      case "prepare_event_update":
+        return perms.allowEventUpdate;
+      case "prepare_event_cancel":
+        return perms.allowEventCancel;
+      case "prepare_event_rsvp":
+        return perms.allowEventRsvp;
+      case "prepare_mail_draft":
+      case "prepare_mail_reply":
+        return perms.allowMailDraft;
+      case "prepare_mail_triage":
+        return perms.allowMailTriage;
+      case "prepare_meal":
+      case "prepare_meal_copy":
+        return perms.allowMeal;
+      case "prepare_task":
+        return perms.allowTask;
+      default:
+        return false;
+    }
+  }
+  var defaultBananaPolicyRules = [
+    {
+      id: "deny-unsupported-mail-folders",
+      tools: [...MAIL_FOLDER_TOOLS],
+      decision: "deny",
+      reason: UNSUPPORTED_MAIL_FOLDER_MESSAGE,
+      match: (call) => isUnsupportedFolderRequest(call)
+    },
+    {
+      id: "deny-untrusted-write-drafts",
+      tools: [...WRITE_DRAFT_TOOLS],
+      decision: "deny",
+      needsTurnContext: true,
+      reason: "Write/draft actions require explicit user intent after reading untrusted content.",
+      match: (call, ctx) => WRITE_DRAFT_TOOLS.has(call.name) && ctx.hasUntrustedReadInTurn && !isWriteToolAllowed(call.name, writePermissions(ctx.latestUserText), true)
+    }
+  ];
+
+  // tools/pi-host-proof/runtime/guardrails.ts
+  var HOST_ONLY_PARAMS = /* @__PURE__ */ new Set(["revision", "batchId", "batchIndex", "userInterval", "afterRead"]);
+  function stripHostOnlyToolParams(tools) {
+    return tools.map((tool) => {
+      const props = tool.parameters?.properties;
+      if (!props || typeof props !== "object") return tool;
+      const hasHostParam = Object.keys(props).some((k) => HOST_ONLY_PARAMS.has(k));
+      if (!hasHostParam) return tool;
+      const nextProps = {};
+      for (const [key, value2] of Object.entries(props)) {
+        if (!HOST_ONLY_PARAMS.has(key)) nextProps[key] = value2;
+      }
+      const nextParams = {
+        ...tool.parameters,
+        properties: nextProps
+      };
+      if (Array.isArray(tool.parameters.required)) {
+        nextParams.required = tool.parameters.required.filter((k) => typeof k !== "string" || !HOST_ONLY_PARAMS.has(k));
+      }
+      return { ...tool, parameters: nextParams };
+    });
+  }
 
   // tools/pi-host-proof/runtime/apple-provider.ts
   function requestNativeGeneration(request2, signal) {
@@ -19522,7 +19722,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     const transcript = context.messages;
     return {
       instructions: getCurrentSystemPrompt(transcript),
-      tools: options.toolChoice === "none" ? [] : getCurrentTools(transcript),
+      tools: options.toolChoice === "none" ? [] : stripHostOnlyToolParams(getCurrentTools(transcript)),
       messages: context.messages.filter((message) => message.role !== "system").map((message) => {
         if (message.role === "assistant") {
           const msg = message;

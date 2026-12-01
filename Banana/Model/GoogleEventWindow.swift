@@ -77,6 +77,7 @@ enum GoogleEventWindowBuilder {
         var originalStart: Date? = nil
         var endTimeZone: String? = nil
         var searchPeople: [String] = []
+        var attendees: [MeetingAttendee] = []
 
         var searchDetails: String? {
             guard !isSharedAvailability else { return nil }
@@ -195,6 +196,18 @@ enum GoogleEventWindowBuilder {
         let others = (event.attendees ?? []).filter {
             $0.selfAttendee != true && !($0.email ?? "").hasSuffix("resource.calendar.google.com")
         }
+        let parsedAttendees: [MeetingAttendee] = Array((event.attendees ?? []).compactMap { attendee in
+            let email = attendee.email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !email.isEmpty, !email.lowercased().hasSuffix("resource.calendar.google.com") else { return nil }
+            let name = attendee.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            return MeetingAttendee(
+                email: email,
+                name: name,
+                responseStatus: attendee.responseStatus,
+                isOrganizer: attendee.organizer == true,
+                isCurrentUser: attendee.selfAttendee == true
+            )
+        }.prefix(25))
         let syncCopy = externalSyncCopy(of: event)
         return Normalized(
             calendarID: fetched.calendarID,
@@ -227,6 +240,7 @@ enum GoogleEventWindowBuilder {
             endTimeZone: event.end?.timeZone,
             searchPeople: ([event.organizer?.displayName, event.organizer?.email] +
                 (event.attendees ?? []).flatMap { [$0.displayName, $0.email] }).compactMap { $0 },
+            attendees: parsedAttendees,
             copySources: GoogleBusyBlocks.sources(of: event.extendedProperties).union(syncCopy?.sources ?? [])
         )
     }
@@ -652,7 +666,8 @@ enum GoogleEventWindowBuilder {
             startTimeZone: event.timeZone?.identifier, endTimeZone: event.endTimeZone,
             copySources: event.isSharedAvailability ? [] : [event.sourceKey] + event.alsoOnKeys,
             blockingCalendarIDs: event.blocksOn.map(GoogleCalendarIDs.calendarInfoID),
-            searchDetails: event.searchDetails)
+            searchDetails: event.searchDetails,
+            attendees: event.isSharedAvailability ? [] : event.attendees)
     }
 
     private static func allDayInfo(_ event: Normalized) -> MeetingInfo {
@@ -673,7 +688,8 @@ enum GoogleEventWindowBuilder {
             isAllDay: true, isAvailabilityOnly: event.isSharedAvailability, calendarBlocksTime: event.calendarBlocksTime,
             copySources: [event.sourceKey] + event.alsoOnKeys,
             blockingCalendarIDs: event.blocksOn.map(GoogleCalendarIDs.calendarInfoID),
-            searchDetails: event.searchDetails)
+            searchDetails: event.searchDetails,
+            attendees: event.isSharedAvailability ? [] : event.attendees)
     }
 
     private static func looksVirtual(_ address: String?) -> Bool {

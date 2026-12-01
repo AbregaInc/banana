@@ -454,7 +454,7 @@ test('a request to understand a thread cannot silently become a mail search', as
       return pick('search_mail', { section: 'mail' });
     });
     assert.equal(count, 1);
-    assert.match(textPart(result).text, /can’t read full messages/);
+    assert.match(textPart(result).text, /can’t search Spam or Trash or send email directly without review/);
   }
 });
 
@@ -828,7 +828,7 @@ test('list_calendar_events enforces plan domain and rejects mail queries', async
     return pick('list_calendar_events', { section: 'plan' });
   });
   assert.equal(mailCalls, 1);
-  assert.match(textPart(mailAttempt).text, /can’t read full messages/);
+  assert.match(textPart(mailAttempt).text, /can’t search Spam or Trash or send email directly without review/);
 });
 
 test('workspace brief preserves native hasMoreResults even when results length is small', () => {
@@ -1983,4 +1983,152 @@ test('compacted 4K history preserves pending secondary read target and original 
     return { content: [{ type: 'text', text: 'You have 2 calendar events and no open tasks today.' }] };
   });
   assert.equal(textPart(synth).type, 'text');
+});
+
+test('routeGeneration supports recurring/guest events, event edit/cancel/RSVP, contact lookup handoff, booking link, mail draft/reply/triage, download, remote search, and refuses unreviewed send', async () => {
+  const richTools: NativeToolDefinition[] = [
+    {
+      name: 'prepare_event',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          day: { type: 'string' },
+          time: { type: 'string' },
+          calendar: { type: 'string' },
+          guests: { type: 'array', items: { type: 'string' } },
+          recurrence: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'monthly', 'yearly'] },
+          recurrenceWeekdays: { type: 'array', items: { type: 'string' } },
+        },
+        additionalProperties: false,
+      },
+    },
+    { name: 'prepare_event_update', parameters: { type: 'object', properties: { eventKey: { type: 'string' }, eventTitle: { type: 'string' }, eventDay: { type: 'string' }, newDay: { type: 'string' }, newTime: { type: 'string' } }, additionalProperties: false } },
+    { name: 'prepare_event_cancel', parameters: { type: 'object', properties: { eventKey: { type: 'string' }, eventTitle: { type: 'string' }, eventDay: { type: 'string' }, scope: { type: 'string' } }, additionalProperties: false } },
+    { name: 'prepare_event_rsvp', parameters: { type: 'object', properties: { eventKey: { type: 'string' }, eventTitle: { type: 'string' }, response: { type: 'string', enum: ['accepted', 'declined', 'tentative'] } }, required: ['response'], additionalProperties: false } },
+    { name: 'search_contacts', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false } },
+    { name: 'read_booking_link', parameters: { type: 'object', properties: { includeTypes: { type: 'boolean' } }, additionalProperties: false } },
+    { name: 'prepare_mail_draft', parameters: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' } }, subject: { type: 'string' }, body: { type: 'string' } }, required: ['to', 'subject', 'body'], additionalProperties: false } },
+    { name: 'prepare_mail_reply', parameters: { type: 'object', properties: { selectionKey: { type: 'string' }, query: { type: 'string' }, mode: { type: 'string' }, body: { type: 'string' } }, required: ['body'], additionalProperties: false } },
+    { name: 'prepare_mail_triage', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' }, label: { type: 'string' }, snoozeUntilDay: { type: 'string' }, snoozeUntilTime: { type: 'string' } }, required: ['action'], additionalProperties: false } },
+    { name: 'read_mail_attachments', parameters: { type: 'object', properties: { query: { type: 'string' }, filename: { type: 'string' }, download: { type: 'boolean' } }, additionalProperties: false } },
+    { name: 'search_mail', parameters: { type: 'object', properties: { query: { type: 'string' }, includeRemote: { type: 'boolean' } }, additionalProperties: false } },
+    { name: 'read_mail_thread', parameters: { type: 'object', properties: { query: { type: 'string' }, includeRemote: { type: 'boolean' } }, additionalProperties: false } },
+    { name: 'open_page', parameters: { type: 'object', properties: { section: { type: 'string', enum: ['plan', 'mail'] } }, additionalProperties: false } },
+  ];
+  const reqWith = (messages: NativeModelRequest['messages']): NativeModelRequest => ({ instructions: 'Context', messages, tools: richTools });
+
+  // 1. Recurring prepare_event succeeds when prepare_event schema supports recurrence
+  let recStep = 0;
+  const recOut = await routeGeneration(reqWith([{ role: 'user', text: 'Add weekly yoga every Tuesday at 07:00.' }]), async () =>
+    recStep++ === 0
+      ? pick('prepare_event', { requirements: ['recurrence'], section: 'plan' })
+      : response('prepare_event', { title: 'Yoga', day: 'tuesday', time: '07:00', recurrence: 'weekly', recurrenceWeekdays: ['TU'], dayEvidence: '' }),
+  );
+  assert.equal(callPart(recOut).name, 'prepare_event');
+  assert.equal(callPart(recOut).arguments.recurrence, 'weekly');
+
+  // 2. prepare_event_update, prepare_event_cancel, prepare_event_rsvp succeed cleanly even if classifier marks existing_record_change
+  let upStep = 0;
+  const upOut = await routeGeneration(reqWith([{ role: 'user', text: 'Move PT with Kyle to Thursday at 14:00.' }]), async () =>
+    upStep++ === 0
+      ? pick('prepare_event_update', { requirements: ['existing_record_change'], section: 'plan' })
+      : response('prepare_event_update', { eventTitle: 'PT with Kyle', newDay: 'thursday', newTime: '14:00' }),
+  );
+  assert.equal(callPart(upOut).name, 'prepare_event_update');
+
+  let cancelStep = 0;
+  const cancelOut = await routeGeneration(reqWith([{ role: 'user', text: 'Cancel Dentist appointment tomorrow.' }]), async () =>
+    cancelStep++ === 0
+      ? pick('prepare_event_cancel', { requirements: ['existing_record_change'], section: 'plan' })
+      : response('prepare_event_cancel', { eventTitle: 'Dentist appointment', eventDay: 'tomorrow', scope: 'occurrence' }),
+  );
+  assert.equal(callPart(cancelOut).name, 'prepare_event_cancel');
+
+  let rsvpStep = 0;
+  const rsvpOut = await routeGeneration(reqWith([{ role: 'user', text: 'Accept Team Sync invite.' }]), async () =>
+    rsvpStep++ === 0
+      ? pick('prepare_event_rsvp', { section: 'plan' })
+      : response('prepare_event_rsvp', { eventTitle: 'Team Sync', response: 'accepted' }),
+  );
+  assert.equal(callPart(rsvpOut).name, 'prepare_event_rsvp');
+
+  // 3. search_contacts -> pendingAfterContactLookup hands off cleanly to prepare_mail_draft
+  let lookupStep = 0;
+  const promptDraft = 'Draft an email to Sam about Q3 planning.';
+  const contactCallOut = await routeGeneration(reqWith([{ role: 'user', text: promptDraft }]), async (next) => {
+    if (lookupStep++ === 0) return pick('prepare_mail_draft', { section: 'mail' });
+    assert.deepEqual(next.tools.map((t) => t.name), ['prepare_mail_draft', 'search_contacts']);
+    return response('search_contacts', { query: 'Sam' });
+  });
+  assert.equal(callPart(contactCallOut).name, 'search_contacts');
+  const draftAfterLookup = await routeGeneration(
+    reqWith([
+      { role: 'user', text: promptDraft },
+      { role: 'assistant', content: [callPart(contactCallOut)] },
+      { role: 'toolResult', toolCallId: callPart(contactCallOut).id, toolName: 'search_contacts', text: '{"contacts":[{"name":"Sam Rivera","email":"sam@plan.example"}]}' },
+    ]),
+    async (next) => {
+      assert.deepEqual(next.tools.map((t) => t.name), ['prepare_mail_draft']);
+      return response('prepare_mail_draft', { to: ['sam@plan.example'], subject: 'Q3 planning', body: 'Let us align on Q3.' });
+    },
+  );
+  assert.equal(callPart(draftAfterLookup).name, 'prepare_mail_draft');
+  assert.deepEqual(callPart(draftAfterLookup).arguments.to, ['sam@plan.example']);
+
+  // 4. read_booking_link routes in both plan and settings sections
+  let bookStep = 0;
+  const bookOut = await routeGeneration(reqWith([{ role: 'user', text: 'What is my booking link?' }]), async () =>
+    bookStep++ === 0 ? pick('read_booking_link', { section: 'settings' }) : response('read_booking_link', { includeTypes: true }),
+  );
+  assert.equal(callPart(bookOut).name, 'read_booking_link');
+
+  // 5. prepare_mail_triage validates label/snoozeUntil and requires explicit action
+  let triageStep = 0;
+  const triageMissingSnooze = await routeGeneration(reqWith([{ role: 'user', text: 'Snooze the budget email.' }]), async () =>
+    triageStep++ === 0 ? pick('prepare_mail_triage', { section: 'mail' }) : response('prepare_mail_triage', { action: 'snooze', query: 'budget' }),
+  );
+  assert.equal(textPart(triageMissingSnooze).type, 'text');
+  assert.match(textPart(triageMissingSnooze).text, /When should I snooze/);
+
+  // 6. read_mail_attachments sets download: true ONLY when requested and schema supports download
+  let attDlStep = 0;
+  const attDl = await routeGeneration(reqWith([{ role: 'user', text: 'Download audit-2026.pdf from Sam.' }]), async () =>
+    attDlStep++ === 0
+      ? pick('unavailable', { section: 'mail', needsUnavailableData: true })
+      : response('read_mail_attachments', { filename: 'audit-2026.pdf', sender: 'Sam' }),
+  );
+  assert.equal(callPart(attDl).name, 'read_mail_attachments');
+  assert.equal(callPart(attDl).arguments.download, true);
+
+  let attCachedStep = 0;
+  const attCached = await routeGeneration(reqWith([{ role: 'user', text: 'Read audit-2026.pdf from Sam.' }]), async () =>
+    attCachedStep++ === 0
+      ? pick('read_mail_attachments', { section: 'mail' })
+      : response('read_mail_attachments', { filename: 'audit-2026.pdf', sender: 'Sam', download: false }),
+  );
+  assert.equal(callPart(attCached).arguments.download, undefined);
+
+  // 7. search_mail empty local cache offers includeRemote: true follow-up
+  const emptyRemoteRetry = await routeGeneration(
+    reqWith([
+      { role: 'user', text: 'Find emails about Solar Project' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'sm1', name: 'search_mail', arguments: { query: 'Solar Project' } }] },
+      { role: 'toolResult', toolCallId: 'sm1', toolName: 'search_mail', text: JSON.stringify({ action: { kind: 'search', section: 'mail', results: [], matchCount: 0 } }) },
+    ]),
+    async (next) => {
+      assert.deepEqual(next.tools.map((t) => t.name), ['search_mail']);
+      assert.match(next.instructions, /includeRemote: true/);
+      return response('search_mail', { query: 'Solar Project', includeRemote: true });
+    },
+  );
+  assert.equal(callPart(emptyRemoteRetry).arguments.includeRemote, true);
+
+  // 8. Direct unreviewed send is still refused without calling mail tools
+  const refusedSend = await routeGeneration(
+    reqWith([{ role: 'user', text: 'Send an email to Kyle right now without letting me review it.' }]),
+    async () => pick('prepare_mail_draft', { section: 'mail' }),
+  );
+  assert.equal(refusedSend.content[0].type, 'text');
+  assert.match(textPart(refusedSend).text, /can’t/);
 });

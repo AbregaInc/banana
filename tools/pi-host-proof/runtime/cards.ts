@@ -91,8 +91,16 @@ export interface AssistantCardNoteItem {
   createdAt?: string;
 }
 
+export interface AssistantCardBookingType {
+  title: string;
+  slug?: string;
+  durationMinutes?: number;
+  active?: boolean;
+  url?: string;
+}
+
 export interface AssistantCardPayload {
-  kind: 'events' | 'free_slots' | 'tasks' | 'workouts' | 'health' | 'weather' | 'routines' | 'inbox' | 'notes';
+  kind: 'events' | 'free_slots' | 'tasks' | 'workouts' | 'health' | 'weather' | 'routines' | 'inbox' | 'notes' | 'booking_link';
   title: string;
   windowLabel?: string;
   totalCount?: number;
@@ -110,6 +118,12 @@ export interface AssistantCardPayload {
   placeName?: string;
   enabledCount?: number;
   mailbox?: string;
+  bookingURL?: string;
+  bookingHandle?: string;
+  bookingAvailable?: boolean;
+  hasConfirmedLink?: boolean;
+  canShare?: boolean;
+  bookingNote?: string;
   items?: AssistantCardEventItem[];
   slots?: AssistantCardFreeSlot[];
   tasks?: AssistantCardTaskItem[];
@@ -120,6 +134,7 @@ export interface AssistantCardPayload {
   routines?: AssistantCardRoutineItem[];
   threads?: AssistantCardInboxThread[];
   notes?: AssistantCardNoteItem[];
+  bookingTypes?: AssistantCardBookingType[];
 }
 
 function windowRangeLabel(start?: unknown, end?: unknown): string | undefined {
@@ -417,6 +432,34 @@ export function buildToolCard(toolName: string | undefined, rawText: string): As
         totalCount: typeof data.totalCount === 'number' ? data.totalCount : data.notes.length,
         hasMore: Boolean(data.hasMore),
         notes,
+      };
+    }
+
+    case 'read_booking_link': {
+      const bookingURL = typeof data.bookingURL === 'string' && data.bookingURL ? data.bookingURL : undefined;
+      const bookingHandle = typeof data.handle === 'string' && data.handle ? data.handle : undefined;
+      const bookingNote = typeof data.note === 'string' && data.note ? data.note : undefined;
+      const types: AssistantCardBookingType[] = Array.isArray(data.bookingTypes)
+        ? data.bookingTypes
+            .filter((t: any) => t && typeof t.title === 'string' && t.title.trim())
+            .map((t: any) => ({
+              title: String(t.title),
+              ...(typeof t.slug === 'string' && t.slug ? { slug: t.slug } : {}),
+              ...(typeof t.durationMinutes === 'number' ? { durationMinutes: t.durationMinutes } : {}),
+              ...(typeof t.active === 'boolean' ? { active: t.active } : {}),
+              ...(typeof t.url === 'string' && t.url ? { url: t.url } : {}),
+            }))
+        : [];
+      return {
+        kind: 'booking_link',
+        title: 'Booking link',
+        ...(bookingURL ? { bookingURL } : {}),
+        ...(bookingHandle ? { bookingHandle } : {}),
+        ...(typeof data.available === 'boolean' ? { bookingAvailable: data.available } : {}),
+        ...(typeof data.hasConfirmedLink === 'boolean' ? { hasConfirmedLink: data.hasConfirmedLink } : {}),
+        ...(typeof data.canShare === 'boolean' ? { canShare: data.canShare } : {}),
+        ...(bookingNote ? { bookingNote } : {}),
+        ...(types.length ? { bookingTypes: types } : {}),
       };
     }
 
