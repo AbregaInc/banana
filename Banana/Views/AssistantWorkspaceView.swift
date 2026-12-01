@@ -121,6 +121,7 @@ struct AssistantWorkspaceView: View {
     #endif
     @State private var noteText = ""
     @State private var eventSubmitted = false
+    @State private var taskSaved = false
     @State private var expandedResult: String?
     #if BANANA_MODULE_FOOD
     @State private var editingSaved: MealEntry?
@@ -208,6 +209,15 @@ struct AssistantWorkspaceView: View {
                     .accessibilityIdentifier("assistant.note.save")
                 }
             #endif
+            case .task:
+                if taskSaved {
+                    Button("Show in Plan") { open("plan") }
+                } else {
+                    NewTaskSheet(assistantDraft: action, embedded: true) { taskSaved = true }
+                        .environmentObject(OccurrenceStore.shared)
+                        .environmentObject(SmartScheduleStore.shared)
+                        .disabled(assistant.busy)
+                }
             case .search:
                 if canShowSearchResults { searchResults }
                 else { Text("Email access changed. Run the search again.").foregroundStyle(.secondary) }
@@ -250,6 +260,7 @@ struct AssistantWorkspaceView: View {
         case .meal: action.title.isEmpty ? "Meal" : action.title
         #endif
         case .event: action.title
+        case .task: action.title
         #if BANANA_MODULE_NOTES
         case .note: savedNote == nil ? "New note" : "Note saved"
         #else
@@ -272,6 +283,7 @@ struct AssistantWorkspaceView: View {
         #else
         case .note: return .draft
         #endif
+        case .task: return taskSaved ? .saved : .draft
         case .event: return eventStatus
         case .search, .navigation: return .results
         }

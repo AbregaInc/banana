@@ -735,6 +735,9 @@ targets:
       - path: Banana/Pi/LocalInferenceTransport.swift
       - path: Banana/Pi/AssistantCalendarIdentity.swift
       - path: Banana/Pi/AssistantCalendarQuery.swift
+      - path: Banana/Pi/AssistantMailQuery.swift
+      - path: Banana/Pi/AssistantHealthQuery.swift
+      - path: Banana/Pi/AssistantDailyQuery.swift
       # Snapshot decode-and-quarantine (the data-safety sweep across every on-disk JSON store) —
       # SnapshotPersistence.swift is the shared, store-agnostic loader; WellnessModels.swift now
       # builds on it. WatchAudioQuality.swift/Podcast.swift and ListenEvent.swift are the pure
@@ -1152,6 +1155,7 @@ targets:
       - path: Banana/Model/GoogleScopes.swift
       - path: Banana/Model/FeatureAccessStore.swift
       - path: Banana/Model/BananaService.swift
+      - path: Banana/Model/CalendarReadProblems.swift
       - path: Banana/Model/PushEnvironment.swift
       - path: BananaTests/PushEnvironmentTests.swift
       # Crash, hang and performance reports for the service (the outbox and the batch).

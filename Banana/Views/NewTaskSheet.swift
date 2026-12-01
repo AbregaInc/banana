@@ -64,6 +64,10 @@ struct NewTaskSheet: View {
     }
     private let missed: Missed?
 
+    private var embedded = false
+    private var onAssistantSave: (() -> Void)? = nil
+    @Environment(\.workspaceChrome) private var workspaceChrome
+
     /// `initialDue` lets a caller that already knows the time — the week grid's "new reminder
     /// here" — open the sheet on that slot instead of an hour from now.
     /// - Parameter title: the reminder's title as the plan shows it, so the sheet opens with it
@@ -80,6 +84,22 @@ struct NewTaskSheet: View {
             initialDue ?? Date().addingTimeInterval(3_600))
         _day = State(initialValue: initial)
         _time = State(initialValue: initial)
+    }
+
+    init(assistantDraft: AssistantAction, embedded: Bool = false, onSave: @escaping () -> Void) {
+        let parsedDate = assistantDraft.start.flatMap { try? Date($0, strategy: .iso8601) }
+        let fallback = FiveMinuteGrid.snapped(Date().addingTimeInterval(3_600))
+        self.reminderID = nil
+        self.tick = nil
+        self.missed = nil
+        self.embedded = embedded
+        self.onAssistantSave = onSave
+        _title = State(initialValue: assistantDraft.title)
+        _notes = State(initialValue: assistantDraft.notes ?? "")
+        _priority = State(initialValue: assistantDraft.priority ?? 0)
+        _hasTime = State(initialValue: assistantDraft.hasTime ?? (assistantDraft.start != nil))
+        _day = State(initialValue: parsedDate ?? Date())
+        _time = State(initialValue: parsedDate.map { FiveMinuteGrid.snapped($0) } ?? fallback)
     }
 
     private var cleanTitle: String {
@@ -116,186 +136,222 @@ struct NewTaskSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    // On as many lines as it needs: this is where a reminder too long for its
-                    // chip or its block is read.
-                    TextField("Reminder title", text: $title, prompt: Text("What needs doing?"), axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(1...5)
-                        .focused($titleFocused)
-                        .accessibilityIdentifier("task.title")
-                    if let selectedList {
-                        NavigationLink {
-                            ReminderDestinationPicker(lists: lists, selection: $listID)
-                        } label: {
-                            LabeledContent("List") {
-                                VStack(alignment: .trailing, spacing: 1) {
-                                    Text(selectedList.title).foregroundStyle(.primary)
-                                    Text(selectedList.sourceTitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("task.list.destination")
-                    }
-                    // With no list to choose there is no List row: a grey "Default" read as a
-                    // control that didn't work, and named nothing.
-                } header: {
-                    Text("Reminder")
-                }
-
-                if let tick {
-                    // Read here, ticked here: where a block is too narrow to carry its own circle
-                    // (a phone's week), this is the tick.
-                    Section {
-                        Button {
-                            dismiss()
-                            tick.toggle()
-                        } label: {
-                            Label(tick.done ? "Mark as not done" : "Mark as done",
-                                  systemImage: tick.done ? "checkmark.circle.fill" : "circle")
-                        }
-                        .accessibilityIdentifier("task.tick")
-                        if let markMissed = missed?.markMissed {
-                            Button {
-                                dismiss()
-                                markMissed()
-                            } label: {
-                                Label("Missed it", systemImage: "xmark.circle")
-                            }
-                            .accessibilityIdentifier("task.missed")
-                        }
-                    } footer: {
-                        if let note = missed?.note { Text(note) }
+        Group {
+            if embedded {
+                VStack(alignment: .leading, spacing: 20) {
+                    InlineEditorSections { taskSections }
+                    if workspaceChrome != .sheetToolbar {
+                        Button("Save reminder") { save() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(cleanTitle.isEmpty || saving || loading)
+                            .accessibilityIdentifier("task.save")
                     }
                 }
-
-                Section {
-                    Toggle("Schedule a time", isOn: $hasTime)
-                    if reminderID == nil {
-                        DatePicker(
-                            "Date",
-                            selection: $day,
-                            in: Calendar.current.startOfDay(for: Date())...,
-                            displayedComponents: .date
-                        )
-                    } else {
-                        DatePicker("Date", selection: $day, displayedComponents: .date)
-                    }
-                    if hasTime {
-                        TimeField("Time", selection: $time)
-                        // How long the calendar is blocked for it, when reminders block time
-                        // (Settings); otherwise how long it takes on the timeline. "Reserve" was
-                        // jargon, and it showed on a reminder with no time to reserve.
-                        Picker(smart.settings.reserveTaskTime ? "Block time" : "Takes", selection: $durationMinutes) {
-                            ForEach(TaskDurationStore.options, id: \.self) { minutes in
-                                Text("\(minutes) min").tag(minutes)
-                            }
-                        }
-                        .accessibilityIdentifier("task.duration")
-                    }
-                    Picker("Priority", selection: $priority) {
-                        Text("None").tag(0)
-                        Text("High").tag(1)
-                        Text("Medium").tag(5)
-                        Text("Low").tag(9)
-                    }
-                    .accessibilityIdentifier("task.priority")
-                    Picker("Repeat", selection: $recurrence) {
-                        ForEach(CalendarItemRecurrence.allCases) { choice in
-                            Text(choice.title).tag(choice)
+                .toolbar {
+                    if workspaceChrome == .sheetToolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") { save() }
+                                .sheetConfirm()
+                                .disabled(cleanTitle.isEmpty || saving || loading)
+                                .accessibilityIdentifier("task.save")
                         }
                     }
-                    .accessibilityIdentifier("task.recurrence")
-                } header: {
-                    Text("When")
                 }
-                // No footer: three sentences on where it's saved and what reserving does. The
-                // List row says where; Block time says what it blocks.
-
-                if recurrence != .never {
-                    Section {
-                        TimingFields(anchor: $anchor, time: $time, others: anchorChoices, showsOwnTime: false)
-                    } header: {
-                        Text("Due around")
+            } else {
+                NavigationStack {
+                    Form {
+                        taskSections
                     }
-                    // The summary line in TimingFields says it in words; a grey paragraph under it
-                    // explained it again.
-                }
-
-                if !conflicts.isEmpty {
-                    AuthoringConflictSection(conflicts: conflicts)
-                }
-
-
-                Section("Notes") {
-                    NotesField(title: "Notes", text: $notes)
-                        .accessibilityIdentifier("task.notes")
-                }
-            }
-            .editingFormStyle()
-            .navigationTitle(reminderID == nil ? "New reminder" : "Edit reminder")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .sheetConfirm()
-                        .disabled(cleanTitle.isEmpty || saving || loading)
-                        .keyboardShortcut(.return, modifiers: .command)
-                }
-            }
-            .interactiveDismissDisabled(saving)
-            .alert(reminderID == nil ? "Couldn’t create reminder" : (couldNotOpen ? "Couldn’t open reminder" : "Couldn’t save reminder"), isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
-            .task {
-                lists = occurrences.writableReminderLists
-                if let reminderID {
-                    loading = true
-                    if let draft = occurrences.editableTask(reminderID) {
-                        title = draft.title
-                        notes = draft.notes
-                        hasTime = draft.hasTime
-                        day = draft.due
-                        time = FiveMinuteGrid.snapped(draft.due)
-                        priority = draft.priority
-                        recurrence = draft.recurrence
-                        anchor = ReminderAnchors.shared.anchor(externalID: externalID(of: reminderID), title: draft.title)
-                        // Tied, today's due may have moved to its moment: the time shown is its own.
-                        if anchor != nil, let usual = ReminderAnchors.shared.usualMinutes(
-                            externalID: externalID(of: reminderID), title: draft.title),
-                           let own = Calendar.current.date(bySettingHour: usual / 60, minute: usual % 60, second: 0, of: draft.due) {
-                            time = own
+                    .editingFormStyle()
+                    .navigationTitle(reminderID == nil ? "New reminder" : "Edit reminder")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { dismiss() }
                         }
-                        durationMinutes = TaskDurationStore.shared.minutes(for: reminderID)
-                        listID = lists.first(where: { $0.id == draft.listID })?.id
-                            ?? lists.first(where: \.isDefault)?.id
-                            ?? lists.first?.id
-                    } else if !isPreviewSample {
-                        couldNotOpen = true
-                        errorMessage = "This reminder no longer exists."
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") { save() }
+                                .sheetConfirm()
+                                .disabled(cleanTitle.isEmpty || saving || loading)
+                                .keyboardShortcut(.return, modifiers: .command)
+                        }
                     }
-                    loading = false
-                } else {
-                    listID = lists.first(where: { $0.id == lastListID })?.id
-                        ?? lists.first(where: \.isDefault)?.id
-                        ?? lists.first?.id
-                    titleFocused = true
                 }
+                .presentationDetents([.medium, .large])
             }
         }
-        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(saving)
+        .alert(reminderID == nil ? "Couldn’t create reminder" : (couldNotOpen ? "Couldn’t open reminder" : "Couldn’t save reminder"), isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+        .task { await loadLists() }
+    }
+
+    @ViewBuilder private var taskSections: some View {
+        Section {
+            // On as many lines as it needs: this is where a reminder too long for its
+            // chip or its block is read.
+            TextField("Reminder title", text: $title, prompt: Text("What needs doing?"), axis: .vertical)
+                .labelsHidden()
+                .lineLimit(1...5)
+                .focused($titleFocused)
+                .accessibilityIdentifier("task.title")
+            if embedded && !lists.isEmpty {
+                Picker("List", selection: $listID) {
+                    Text("Choose list").tag(String?.none)
+                    ForEach(lists) { list in
+                        Text("\(list.title) · \(list.sourceTitle)").tag(Optional(list.id))
+                    }
+                }
+                .accessibilityIdentifier("task.list.destination")
+            } else if let selectedList {
+                NavigationLink {
+                    ReminderDestinationPicker(lists: lists, selection: $listID)
+                } label: {
+                    LabeledContent("List") {
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(selectedList.title).foregroundStyle(.primary)
+                            Text(selectedList.sourceTitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("task.list.destination")
+            }
+            // With no list to choose there is no List row: a grey "Default" read as a
+            // control that didn't work, and named nothing.
+        } header: {
+            if !embedded { Text("Reminder") }
+        }
+
+        if let tick {
+            // Read here, ticked here: where a block is too narrow to carry its own circle
+            // (a phone's week), this is the tick.
+            Section {
+                Button {
+                    dismiss()
+                    tick.toggle()
+                } label: {
+                    Label(tick.done ? "Mark as not done" : "Mark as done",
+                          systemImage: tick.done ? "checkmark.circle.fill" : "circle")
+                }
+                .accessibilityIdentifier("task.tick")
+                if let markMissed = missed?.markMissed {
+                    Button {
+                        dismiss()
+                        markMissed()
+                    } label: {
+                        Label("Missed it", systemImage: "xmark.circle")
+                    }
+                    .accessibilityIdentifier("task.missed")
+                }
+            } footer: {
+                if let note = missed?.note { Text(note) }
+            }
+        }
+
+        Section {
+            Toggle("Schedule a time", isOn: $hasTime)
+            if reminderID == nil {
+                DatePicker(
+                    "Date",
+                    selection: $day,
+                    in: Calendar.current.startOfDay(for: Date())...,
+                    displayedComponents: .date
+                )
+            } else {
+                DatePicker("Date", selection: $day, displayedComponents: .date)
+            }
+            if hasTime {
+                TimeField("Time", selection: $time)
+                // How long the calendar is blocked for it, when reminders block time
+                // (Settings); otherwise how long it takes on the timeline. "Reserve" was
+                // jargon, and it showed on a reminder with no time to reserve.
+                Picker(smart.settings.reserveTaskTime ? "Block time" : "Takes", selection: $durationMinutes) {
+                    ForEach(TaskDurationStore.options, id: \.self) { minutes in
+                        Text("\(minutes) min").tag(minutes)
+                    }
+                }
+                .accessibilityIdentifier("task.duration")
+            }
+            Picker("Priority", selection: $priority) {
+                Text("None").tag(0)
+                Text("High").tag(1)
+                Text("Medium").tag(5)
+                Text("Low").tag(9)
+            }
+            .accessibilityIdentifier("task.priority")
+            Picker("Repeat", selection: $recurrence) {
+                ForEach(CalendarItemRecurrence.allCases) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            .accessibilityIdentifier("task.recurrence")
+        } header: {
+            Text("When")
+        }
+        // No footer: three sentences on where it's saved and what reserving does. The
+        // List row says where; Block time says what it blocks.
+
+        if recurrence != .never {
+            Section {
+                TimingFields(anchor: $anchor, time: $time, others: anchorChoices, showsOwnTime: false)
+            } header: {
+                Text("Due around")
+            }
+            // The summary line in TimingFields says it in words; a grey paragraph under it
+            // explained it again.
+        }
+
+        if !conflicts.isEmpty {
+            AuthoringConflictSection(conflicts: conflicts)
+        }
+
+        Section("Notes") {
+            NotesField(title: "Notes", text: $notes)
+                .accessibilityIdentifier("task.notes")
+        }
+    }
+
+    private func loadLists() async {
+        lists = occurrences.writableReminderLists
+        if let reminderID {
+            loading = true
+            if let draft = occurrences.editableTask(reminderID) {
+                title = draft.title
+                notes = draft.notes
+                hasTime = draft.hasTime
+                day = draft.due
+                time = FiveMinuteGrid.snapped(draft.due)
+                priority = draft.priority
+                recurrence = draft.recurrence
+                anchor = ReminderAnchors.shared.anchor(externalID: externalID(of: reminderID), title: draft.title)
+                if anchor != nil, let usual = ReminderAnchors.shared.usualMinutes(
+                    externalID: externalID(of: reminderID), title: draft.title),
+                   let own = Calendar.current.date(bySettingHour: usual / 60, minute: usual % 60, second: 0, of: draft.due) {
+                    time = own
+                }
+                durationMinutes = TaskDurationStore.shared.minutes(for: reminderID)
+                listID = lists.first(where: { $0.id == draft.listID })?.id
+                    ?? lists.first(where: \.isDefault)?.id
+                    ?? lists.first?.id
+            } else if !isPreviewSample {
+                couldNotOpen = true
+                errorMessage = "This reminder no longer exists."
+            }
+            loading = false
+        } else {
+            listID = lists.first(where: { $0.id == lastListID })?.id
+                ?? lists.first(where: \.isDefault)?.id
+                ?? lists.first?.id
+            if !embedded { titleFocused = true }
+        }
     }
 
     private func save() {
@@ -329,7 +385,9 @@ struct NewTaskSheet: View {
                 }
                 if let listID { lastListID = listID }
                 saveAnchor()
-                dismiss()
+                saving = false
+                if let onAssistantSave { onAssistantSave() }
+                else { dismiss() }
             } catch {
                 errorMessage = error.localizedDescription
                 saving = false

@@ -116,7 +116,8 @@ enum AppleFoundationModel {
 
     @MainActor
     static func generate(_ request: String,
-                         makeSession: (([any Tool], FoundationModels.Transcript) -> LanguageModelSession)? = nil) async throws -> String {
+                         makeSession: (([any Tool], FoundationModels.Transcript) -> LanguageModelSession)? = nil,
+                         onTextDelta: (@MainActor (String) -> Void)? = nil) async throws -> String {
         try Task.checkCancellation()
         guard makeSession != nil || SystemLanguageModel.default.availability == .available else {
             throw AppleProviderFailure("On-device model unavailable: \(SystemLanguageModel.default.availability)")
@@ -187,6 +188,24 @@ enum AppleFoundationModel {
                 let response = try await session.respond(to: prompt, schema: output, options: options)
                 try Task.checkCancellation()
                 return try encoded([["type": "text", "text": response.content.jsonString]])
+            }
+            if let onTextDelta, makeSession == nil, declarations.isEmpty {
+                var finalText = ""
+                var emittedText = ""
+                var lastEmit: ContinuousClock.Instant?
+                let stream = session.streamResponse(to: prompt, options: options)
+                for try await snapshot in stream {
+                    try Task.checkCancellation()
+                    finalText = snapshot.content
+                    let now = ContinuousClock.now
+                    if finalText != emittedText && (lastEmit == nil || lastEmit!.duration(to: now) >= .milliseconds(33)) {
+                        emittedText = finalText
+                        lastEmit = now
+                        onTextDelta(finalText)
+                    }
+                }
+                if finalText != emittedText { onTextDelta(finalText) }
+                return try encoded([["type": "text", "text": finalText]])
             }
             let response = try await session.respond(to: prompt, options: options)
             try Task.checkCancellation()

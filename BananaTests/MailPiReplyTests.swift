@@ -59,6 +59,26 @@ final class MailPiReplyTests: XCTestCase {
         XCTAssertEqual(passages.texts.count, 1, "The calendar answer becomes a checkable passage")
     }
 
+    func testMailComposerDispatchesListCalendarEventsWithinCalendarTools() async throws {
+        var tools = tools()
+        var asked: (String, [String: Any])?
+        tools.calendar = { name, arguments in
+            asked = (name, arguments)
+            return #"{"items":[{"title":"Team Sync","date":"2026-12-03","start":"10:00","end":"11:00"}],"overlaps":[]}"#
+        }
+        let passages = MailPiReply.Passages()
+        let result = try await MailPiReply.handle(
+            try call("list_calendar_events", ["startDate": "2026-12-03", "endDate": "2026-12-10", "query": "Team Sync"]),
+            tools: tools,
+            passages: passages
+        )
+        XCTAssertEqual(asked?.0, "list_calendar_events")
+        XCTAssertEqual(asked?.1["query"] as? String, "Team Sync")
+        XCTAssertEqual((result["items"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual(passages.texts.count, 1)
+        XCTAssertFalse(passages.calendarAuthorized)
+    }
+
     func testCalendarFailureAndAbsenceAreReturnedToTheModel() async throws {
         var result = try await MailPiReply.handle(try call("find_free_time", ["date": "today"]), tools: tools(), passages: .init())
         XCTAssertNotNil(result["error"] as? String, "No calendar: the model is told to ask instead")

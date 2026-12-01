@@ -104,15 +104,64 @@ struct LocalModelDownloadBanner: View {
     }
 }
 
-/// Settings control for downloading, cancelling, retrying, or removing the Mac's pinned local model.
+/// Settings control for selecting, downloading, cancelling, retrying, or removing the Mac's local model.
 struct LocalModelSettingsSection: View {
     @ObservedObject private var model = LocalModel.shared
+    @ObservedObject private var inference = MacLocalInference.shared
     @State private var confirmingRemoval = false
+
+    private var engineLabel: String {
+        guard model.preferredChoiceID != LocalModelSelectionPolicy.appleChoiceID,
+              let manifest = model.manifest else {
+            return "Apple Intelligence"
+        }
+        if MacLocalInference.supportsMlxServe && manifest.profile.serverModel.hasPrefix("mlxserve/") {
+            return "mlx-serve"
+        }
+        return MacLocalInference.supportsMlxServe ? "mlx-serve" : "Python MLX"
+    }
+
+    private var contextLabel: String {
+        guard model.preferredChoiceID != LocalModelSelectionPolicy.appleChoiceID,
+              let window = model.manifest?.profile.contextWindow else {
+            return "4K tokens"
+        }
+        return "\(window / 1024)K tokens"
+    }
+
+    private func metricsSummary(_ metrics: MacLocalInference.InferenceMetrics) -> String {
+        var parts: [String] = []
+        if let tps = metrics.decodeTokensPerSecond {
+            parts.append("\(Int(tps.rounded())) tok/s")
+        }
+        parts.append("\(metrics.ttftMs) ms first token")
+        if let cached = metrics.cachedPromptTokens, cached > 0 {
+            parts.append("\(cached) cached")
+        }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         Section("Local model") {
+            Picker("Active model", selection: Binding(
+                get: { model.preferredChoiceID },
+                set: { model.selectChoice($0) }
+            )) {
+                ForEach(model.availableOptions) { option in
+                    if let bytes = option.totalBytes {
+                        Text("\(option.title) · \(LocalModelDownloadPolicy.formatGigabytes(bytes)) GB\(option.isDownloaded ? "" : " (download)")")
+                            .tag(option.id)
+                    } else {
+                        Text(option.title).tag(option.id)
+                    }
+                }
+            }
+            .accessibilityIdentifier("localModel.settings.picker")
+
+            LabeledContent("Engine", value: engineLabel)
+            LabeledContent("Context", value: contextLabel)
+
             if let manifest = model.manifest {
-                LabeledContent("Model", value: manifest.name)
                 LabeledContent("Status", value: model.statusLine)
                 switch model.state {
                 case .missing:
@@ -146,6 +195,11 @@ struct LocalModelSettingsSection: View {
                 }
             } else {
                 LabeledContent("Status", value: model.statusLine)
+            }
+
+            if let metrics = inference.lastMetrics {
+                LabeledContent("Last response", value: metricsSummary(metrics))
+                    .accessibilityIdentifier("localModel.settings.metrics")
             }
         }
         .confirmationDialog(

@@ -13,10 +13,15 @@ final class DesktopAssistantLink: ObservableObject {
         let contextWindow: Int
         let maxTokens: Int
         let thinkingLevel: String
+        var directToolUse: Bool? = nil
 
         var agent: [String: Any] {
-            ["modelId": modelId, "name": name, "contextWindow": contextWindow,
-             "maxTokens": maxTokens, "thinkingLevel": thinkingLevel]
+            var dict: [String: Any] = [
+                "modelId": modelId, "name": name, "contextWindow": contextWindow,
+                "maxTokens": maxTokens, "thinkingLevel": thinkingLevel,
+            ]
+            if directToolUse == true { dict["directToolUse"] = true }
+            return dict
         }
 
         var status: [String: Any] {
@@ -282,7 +287,7 @@ final class DesktopAssistantLink: ObservableObject {
         }
         if request.operation == Self.describe {
             let model = Model(modelId: config.modelId, name: config.name, contextWindow: config.contextWindow,
-                              maxTokens: config.maxTokens, thinkingLevel: config.thinkingLevel)
+                              maxTokens: config.maxTokens, thinkingLevel: config.thinkingLevel, directToolUse: config.directToolUse)
             return String(decoding: try JSONEncoder().encode(model), as: UTF8.self)
         }
         guard let raw = request.payload,

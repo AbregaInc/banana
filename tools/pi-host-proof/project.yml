@@ -19,6 +19,7 @@ targets:
     sources:
       - App.swift
       - ProofHooks.swift
+      - ../../Banana/Pi/AssistantFailure.swift
       - ../../Banana/Pi/AppleRuntimeHost.swift
       - ../../Banana/Pi/AppleFoundationModel.swift
       - path: ../../.build/sim/pi-host-proof-sources/pi.js

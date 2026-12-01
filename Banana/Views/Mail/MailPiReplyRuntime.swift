@@ -34,7 +34,12 @@ extension MailPiReply {
     /// The owner's included Google calendars, as the assistant reads them.
     @MainActor
     static func ownerCalendar(_ name: String, _ arguments: [String: Any]) async throws -> String {
-        name == "check_time" ? try await AssistantCapabilities.checkTime(arguments) : try await AssistantCapabilities.freeTime(arguments)
+        switch name {
+        case "check_time": try await AssistantCapabilities.checkTime(arguments)
+        case "find_free_time": try await AssistantCapabilities.freeTime(arguments)
+        case "list_calendar_events": try await AssistantCapabilities.listCalendarEvents(arguments)
+        default: throw AssistantFailure(message: "Banana couldn’t read the calendar.")
+        }
     }
 
     /// Run one reply on a dedicated Pi runtime (own JavaScriptCore context, temporary database path).

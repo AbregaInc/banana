@@ -6,7 +6,7 @@ enum AssistantFreeTime {
         case date, period, time
         var errorDescription: String? {
             switch self {
-            case .date: "Choose a day from today through the next 29 days."
+            case .date: "Choose a day within the next year."
             case .period: "Choose one date, this week, next week, or the next seven days."
             case .time: "Choose a valid local time in HH:mm format."
             }

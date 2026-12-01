@@ -296,4 +296,135 @@ final class LocalInferenceTransportTests: XCTestCase {
         XCTAssertEqual(AssistantFailure.message(for: LocalInferenceTransport.EmptyResponseError.empty), "The local model returned an empty response.")
         XCTAssertEqual(String(describing: failure), "The local model returned an empty response.")
     }
+
+    func testStreamingPayloadIncludesStreamOptionsOnlyWhenStreaming() throws {
+        let off = try LocalInferenceTransport.payload(input(), serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe)
+        XCTAssertEqual(off["stream"] as? Bool, false)
+        XCTAssertNil(off["stream_options"])
+
+        let on = try LocalInferenceTransport.payload(input(), serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe, stream: true)
+        XCTAssertEqual(on["stream"] as? Bool, true)
+        XCTAssertEqual((on["stream_options"] as? [String: Any])?["include_usage"] as? Bool, true)
+    }
+
+    func testStreamAccumulatorAssemblesTextReasoningUsageAndTimings() throws {
+        var acc = LocalInferenceTransport.StreamAccumulator()
+        XCTAssertNil(try acc.ingest(sseLine: ""))
+        XCTAssertNil(try acc.ingest(sseLine: ": keepalive"))
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}"#))
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"reasoning_content":"Plan"},"finish_reason":null}]}"#))
+        XCTAssertEqual(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}"#), "Hello")
+        XCTAssertEqual(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"content":" world"},"finish_reason":null}]}"#), " world")
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#))
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":96}},"timings":{"predicted_per_second":84.5,"prompt_ms":112.4,"cached_n":96}}"#))
+        XCTAssertNil(try acc.ingest(sseLine: "data: [DONE]"))
+        XCTAssertTrue(acc.sawDone)
+        XCTAssertFalse(acc.hasToolCalls)
+        XCTAssertEqual(acc.text, "Hello world")
+        XCTAssertEqual(acc.completionTokens, 2)
+        XCTAssertEqual(acc.cachedTokens, 96)
+        XCTAssertEqual(acc.predictedTokensPerSecond, 84.5)
+
+        let raw = try LocalInferenceTransport.content(acc.buildResponse())
+        let blocks = (try JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        XCTAssertEqual(blocks.map { $0["type"] as! String }, ["thinking", "text"])
+        XCTAssertEqual(blocks[0]["thinking"] as? String, "Plan")
+        XCTAssertEqual(blocks[1]["text"] as? String, "Hello world")
+    }
+
+    func testStreamAccumulatorAssemblesChunkedToolCallsAndSuppressesTextPreview() throws {
+        var acc = LocalInferenceTransport.StreamAccumulator()
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_","arguments":"{\"id\":"}}]},"finish_reason":null}]}"#))
+        XCTAssertTrue(acc.hasToolCalls)
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"note","arguments":"\"abc\"}"}}],"content":"Trailing"},"finish_reason":null}]}"#))
+        XCTAssertNil(try acc.ingest(sseLine: #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#))
+
+        let raw = try LocalInferenceTransport.content(acc.buildResponse())
+        let blocks = (try JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: Any])["content"] as! [[String: Any]]
+        let call = try XCTUnwrap(blocks.first { ($0["type"] as? String) == "toolCall" })
+        XCTAssertEqual(call["id"] as? String, "call_1")
+        XCTAssertEqual(call["name"] as? String, "read_note")
+        XCTAssertEqual((call["arguments"] as? [String: Any])?["id"] as? String, "abc")
+    }
+
+    func testStreamAccumulatorRejectsMalformedOrErrorPayloads() {
+        var acc = LocalInferenceTransport.StreamAccumulator()
+        XCTAssertThrowsError(try acc.ingest(sseLine: "data: {not json"))
+        XCTAssertThrowsError(try acc.ingest(sseLine: #"data: {"error":{"message":"Engine overloaded"}}"#))
+    }
+
+    func testDetectsLeakedToolCallMarkupAndNarrowsRecoverySchema() throws {
+        let leaked = "<|tool_call>call:read_mail_inbox()<tool_call|>"
+        XCTAssertTrue(LocalInferenceTransport.containsRawToolCallMarkup(leaked))
+        XCTAssertEqual(LocalInferenceTransport.extractMarkupToolName(from: leaked), "read_mail_inbox")
+        XCTAssertTrue(LocalInferenceTransport.containsRawToolCallMarkup("<tool_call>{\"name\":\"list_tasks\"}</tool_call>"))
+        XCTAssertEqual(LocalInferenceTransport.extractMarkupToolName(from: "<tool_call>{\"name\":\"list_tasks\"}</tool_call>"), "list_tasks")
+        XCTAssertFalse(LocalInferenceTransport.containsRawToolCallMarkup("Your inbox has no unread messages."))
+        XCTAssertNil(LocalInferenceTransport.extractMarkupToolName(from: "call:read_mail_inbox()"))
+
+        let markupResponse: [String: Any] = [
+            "choices": [[
+                "finish_reason": "stop",
+                "message": ["role": "assistant", "content": leaked],
+            ]],
+        ]
+        XCTAssertThrowsError(try LocalInferenceTransport.content(markupResponse, hasTools: true)) { error in
+            XCTAssertEqual(error as? LocalInferenceTransport.ToolRecoveryError, .leakedToolMarkup(toolName: "read_mail_inbox"))
+        }
+
+        let badArgsResponse: [String: Any] = [
+            "choices": [[
+                "finish_reason": "tool_calls",
+                "message": [
+                    "role": "assistant",
+                    "tool_calls": [["id": "c1", "type": "function", "function": ["name": "read_mail_inbox", "arguments": "{bad"]]],
+                ],
+            ]],
+        ]
+        XCTAssertThrowsError(try LocalInferenceTransport.content(badArgsResponse, hasTools: true)) { error in
+            XCTAssertEqual(error as? LocalInferenceTransport.ToolRecoveryError, .malformedToolArguments(toolName: "read_mail_inbox"))
+        }
+
+        let req: [String: Any] = [
+            "instructions": "Help the owner.",
+            "tools": [
+                ["name": "read_mail_inbox", "description": "Read inbox", "parameters": ["type": "object", "properties": [String: Any]()]],
+                ["name": "list_tasks", "description": "List tasks", "parameters": ["type": "object", "properties": [String: Any]()]],
+            ],
+            "messages": [["role": "user", "text": "Check inbox"]],
+        ]
+        let narrowed = try XCTUnwrap(LocalInferenceTransport.toolRecoveryPayload(req, serverModel: "gemma", maxTokens: 512, preferredToolName: "read_mail_inbox"))
+        let format = try XCTUnwrap(narrowed["response_format"] as? [String: Any])
+        let schema = try XCTUnwrap((format["json_schema"] as? [String: Any])?["schema"] as? [String: Any])
+        let props = try XCTUnwrap(schema["properties"] as? [String: Any])
+        XCTAssertNil(schema["anyOf"])
+        XCTAssertEqual((props["name"] as? [String: Any])?["const"] as? String, "read_mail_inbox")
+
+        let leakedEnvelope: [String: Any] = [
+            "choices": [[
+                "finish_reason": "stop",
+                "message": ["role": "assistant", "content": #"{"type":"text","text":"<|tool_call>call:read_mail_inbox()<tool_call|>"}"#],
+            ]],
+        ]
+        XCTAssertThrowsError(try LocalInferenceTransport.recoveredContent(leakedEnvelope, request: req))
+
+        let proseWhenRequired: [String: Any] = [
+            "choices": [[
+                "finish_reason": "stop",
+                "message": ["role": "assistant", "content": "I am busy at that time."],
+            ]],
+        ]
+        XCTAssertNoThrow(try LocalInferenceTransport.content(proseWhenRequired, hasTools: true, requiresToolCall: false))
+        XCTAssertThrowsError(try LocalInferenceTransport.content(proseWhenRequired, hasTools: true, requiresToolCall: true)) { error in
+            XCTAssertEqual(error as? LocalInferenceTransport.ToolRecoveryError, .missingRequiredToolCall)
+        }
+        var requiredReq = req
+        requiredReq["toolChoice"] = "required"
+        let requiredRecovery = try XCTUnwrap(LocalInferenceTransport.toolRecoveryPayload(requiredReq, serverModel: "gemma", maxTokens: 512))
+        let reqFormat = try XCTUnwrap(requiredRecovery["response_format"] as? [String: Any])
+        let reqSchema = try XCTUnwrap((reqFormat["json_schema"] as? [String: Any])?["schema"] as? [String: Any])
+        let variants = try XCTUnwrap(reqSchema["anyOf"] as? [[String: Any]])
+        XCTAssertEqual(variants.count, 2)
+        XCTAssertFalse(variants.contains { ((($0["properties"] as? [String: Any])?["type"] as? [String: Any])?["const"] as? String) == "text" })
+    }
 }

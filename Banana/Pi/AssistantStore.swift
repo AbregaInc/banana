@@ -13,6 +13,7 @@ struct AssistantMessage: Decodable, Identifiable, Equatable {
     var role: String
     var text: String
     var agenda: AssistantAgenda? = nil
+    var card: AssistantCard? = nil
 }
 
 /// Schedule presentation uses native dates, never model-generated clock conversions.
@@ -31,6 +32,8 @@ struct AssistantAgenda: Decodable, Equatable {
     var items: [Item]
     var hasMore: Bool
     var sampleData: Bool?
+    var isComplete: Bool? = nil
+    var coverageNote: String? = nil
 
     var zone: TimeZone { TimeZone(identifier: timeZone) ?? .current }
     var zoneLabel: String { zone.localizedName(for: .generic, locale: .current) ?? timeZone }
@@ -92,6 +95,26 @@ private struct AssistantSnapshot: Decodable {
     var workspace: AssistantWorkspaceState?
 }
 
+/// Live token preview isolated from `AssistantStore` so per-token updates only invalidate the leaf preview row.
+@MainActor
+final class AssistantStreamingState: ObservableObject {
+    static let shared = AssistantStreamingState()
+    @Published private(set) var text = ""
+    @Published private(set) var conversationID: String?
+
+    func update(text: String, for conversationID: String?) {
+        if self.text == text && self.conversationID == conversationID { return }
+        self.text = text
+        self.conversationID = conversationID
+    }
+
+    func clear() {
+        if text.isEmpty && conversationID == nil { return }
+        text = ""
+        conversationID = nil
+    }
+}
+
 /// SwiftUI state is a view of Pi's durable records. Pi owns conversations and execution.
 @MainActor
 final class AssistantStore: ObservableObject {
@@ -140,6 +163,7 @@ final class AssistantStore: ObservableObject {
     private var diagnostic = false
     /// Whether the running Pi was started on the Mac's own model (vs Apple's, while it isn't ready).
     private var hostUsesLocalModel = false
+    private var hostLocalModelId: String? = nil
     #if os(macOS)
     private var refreshHostPending = false
     #endif
@@ -232,6 +256,14 @@ final class AssistantStore: ObservableObject {
                 self.refreshHostIfIdle()
             }
         })
+        observers.append(NotificationCenter.default.addObserver(forName: LocalModel.didChangeSelection,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.active, !self.diagnostic else { return }
+                self.refreshHostPending = true
+                self.refreshHostIfIdle()
+            }
+        })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.host?.stop()
@@ -250,17 +282,21 @@ final class AssistantStore: ObservableObject {
             guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
             #if !BANANA_PUBLIC
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox"].contains(name),
+               let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"].contains(name),
                let args = value["arguments"] as? [String: Any] {
                 #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
                 guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true else {
                     throw AssistantFailure(message: "Select the on-device model to read an email thread.")
                 }
                 #endif
-                if name == "read_mail_inbox" {
-                    return try await AssistantWorkspace.readMailInbox(unread: args["unread"] as? Bool == true)
+                switch name {
+                case "read_mail_inbox":
+                    return try await AssistantWorkspace.readMailInbox(args)
+                case "read_mail_attachments":
+                    return try await AssistantWorkspace.readMailAttachments(args)
+                default:
+                    return try await AssistantWorkspace.readMailThread(args)
                 }
-                return try await AssistantWorkspace.readMailThread(args)
             }
             #endif
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
@@ -274,6 +310,30 @@ final class AssistantStore: ObservableObject {
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "list_calendar_events", let args = value["arguments"] as? [String: Any] {
                 return try await AssistantCapabilities.listCalendarEvents(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_workouts", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readWorkouts(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_sleep_health", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readSleepHealth(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "list_tasks", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.listTasks(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_routines", let args = value["arguments"] as? [String: Any] {
+                return try AssistantCapabilities.readRoutines(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_weather", let args = value["arguments"] as? [String: Any] {
+                return try AssistantCapabilities.readWeather(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_podcasts", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readPodcasts(args)
             }
             #if BANANA_MODULE_FOOD
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
@@ -326,6 +386,7 @@ final class AssistantStore: ObservableObject {
         // The calls and what they returned, for a 👎 on an answer (Report a problem).
         if let tools = host.toolHandler {
             host.toolHandler = { [weak self] request in
+                AssistantStreamingState.shared.clear()
                 do {
                     let result = try await tools(request)
                     self?.noteToolCall(request, result: result)
@@ -337,19 +398,51 @@ final class AssistantStore: ObservableObject {
             }
         }
         host.eventHandler = { [weak self] event in self?.receive(event) }
-        var configuration: [String: Any] = ["testModel": diagnostic, "mailAvailable": ModuleStore.shared.includes(.email)]
+        let workoutsAvailable: Bool = {
+            #if BANANA_MODULE_WORKOUTS
+            return ModuleStore.shared.includes(.workouts)
+            #else
+            return false
+            #endif
+        }()
+        let podcastsAvailable: Bool = {
+            #if BANANA_MODULE_PODCASTS
+            return ModuleStore.shared.includes(.podcasts)
+            #else
+            return false
+            #endif
+        }()
+        var configuration: [String: Any] = [
+            "testModel": diagnostic,
+            "mailAvailable": ModuleStore.shared.includes(.email),
+            "workoutsAvailable": workoutsAvailable,
+            "podcastsAvailable": podcastsAvailable,
+        ]
+        let emitDelta: @MainActor (String) -> Void = { [weak self] text in
+            AssistantStreamingState.shared.update(text: text, for: self?.selected)
+        }
         #if os(macOS)
         // The Mac's own model, once `LocalModel` has verified files on disk; Apple's on-device
         // model until then. Downloads start only when the user asks, never silently at launch.
         hostUsesLocalModel = false
+        hostLocalModelId = nil
         if !diagnostic {
             LocalModel.shared.refreshStatus()
             if let local = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(local) {
                 configuration["localModel"] = local.agent
                 hostUsesLocalModel = true
+                hostLocalModelId = local.modelId
                 if AppSupport.isPiVerification { configuration["compactionKeepRecentTokens"] = 0 }
-                host.modelHandler = { try await MacLocalInference.shared.generate($0) }
+                host.modelHandler = { raw in
+                    defer { AssistantStreamingState.shared.clear() }
+                    return try await MacLocalInference.shared.generate(raw, onTextDelta: emitDelta)
+                }
                 host.modelStatusHandler = { MacLocalInference.shared.status }
+            } else {
+                host.modelHandler = { raw in
+                    defer { AssistantStreamingState.shared.clear() }
+                    return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+                }
             }
         }
         #endif
@@ -360,15 +453,21 @@ final class AssistantStore: ObservableObject {
             configuration["pairedRecipient"] = desktopRecipient
             configuration["deviceModelStatus"] = AppleFoundationModel.availability()
             host.modelHandler = { raw in
+                defer { AssistantStreamingState.shared.clear() }
                 if let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
                    input["backend"] as? String == "mac-local" {
                     do { return try await DesktopAssistantLink.shared.generate(raw) }
                     catch is CancellationError { throw CancellationError() }
                     catch { throw AssistantFailure(message: error.localizedDescription) }
                 }
-                return try await AppleFoundationModel.generate(raw)
+                return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
             }
             host.modelStatusHandler = { desktopModel.status }
+        } else if !diagnostic {
+            host.modelHandler = { raw in
+                defer { AssistantStreamingState.shared.clear() }
+                return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+            }
         }
         #endif
         let config = String(decoding: try JSONSerialization.data(withJSONObject: configuration), as: UTF8.self)
@@ -418,7 +517,8 @@ final class AssistantStore: ObservableObject {
                     if !self.diagnostic {
                         LocalModel.shared.refreshStatus()
                         let inference = MacLocalInference.shared
-                        var local = inference.resolvedConfiguration().map(inference.memoryAllows) ?? false
+                        let resolved = inference.resolvedConfiguration()
+                        var local = resolved.map(inference.memoryAllows) ?? false
                         if local {
                             self.loadingLocalModel = true
                             self.availabilityReason = "Loading local model on this Mac…"
@@ -426,8 +526,9 @@ final class AssistantStore: ObservableObject {
                             do { try await inference.startIfConfigured() }
                             catch is MacLocalInference.MemoryUnavailable { local = false }
                         }
-                        // Rebuild an idle host when eligibility changes, preserving an active turn.
-                        if let host = self.host, local != self.hostUsesLocalModel {
+                        let targetModelId = local ? resolved?.modelId : nil
+                        // Rebuild an idle host when eligibility or selected model changes, preserving an active turn.
+                        if let host = self.host, local != self.hostUsesLocalModel || targetModelId != self.hostLocalModelId {
                             if self.busy || self.sending || self.retryingInput || host.hasPendingRequests {
                                 self.refreshHostPending = true
                             } else {
@@ -475,6 +576,7 @@ final class AssistantStore: ObservableObject {
     private func receive(_ raw: String) {
         guard let data = raw.data(using: .utf8) else { return }
         if let state = try? JSONDecoder().decode(AssistantSnapshot.self, from: data) {
+            if !state.busy { AssistantStreamingState.shared.clear() }
             conversations = state.conversations; messages = state.messages; selected = state.selected
             #if BANANA_MODULE_FOOD
             surface = state.surface
@@ -570,7 +672,7 @@ final class AssistantStore: ObservableObject {
     private func noteToolCall(_ request: String, result: String) {
         guard let conversation = selected else { return }
         if let envelope = try? JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any] {
-            if let name = envelope["name"] as? String, ["read_mail_thread", "read_mail_inbox", "check_calendar_interval"].contains(name) {
+            if let name = envelope["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments", "check_calendar_interval"].contains(name) {
                 return
             }
             if let fields = envelope["arguments"] as? [String: Any] {
@@ -630,9 +732,9 @@ final class AssistantStore: ObservableObject {
         return list[list.count - 1 - index]
     }
 
-    func newConversation() async { await perform("new") }
-    func select(_ id: String) async { await perform("select", ["id": id]) }
-    func stop() async { await perform("stop") }
+    func newConversation() async { AssistantStreamingState.shared.clear(); await perform("new") }
+    func select(_ id: String) async { AssistantStreamingState.shared.clear(); await perform("select", ["id": id]) }
+    func stop() async { AssistantStreamingState.shared.clear(); await perform("stop") }
     func loadEarlier() async { await perform("earlier") }
     func loadMoreConversations() async { await perform("moreConversations") }
     func compact() async { await perform("compact") }

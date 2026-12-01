@@ -879,6 +879,14 @@ struct BananaApp: App {
             #if os(macOS) && BANANA_AI && !BANANA_PUBLIC
             .task { MailOvernightDraftScheduler.shared.start() }
             #endif
+            #if os(macOS) && !BANANA_PUBLIC
+            .task {
+                // A Mac keeps old mail filling in with Mail off screen (MailLiveSource.worksUnseen):
+                // once launch settles, the engine starts where Mail has been used, as a push would.
+                try? await Task.sleep(for: .seconds(10))
+                if MailPushWake.mailWasOpened { _ = await MailPushWake.catchUp() }
+            }
+            #endif
             #if os(macOS) && BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             .task {
                 if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }

@@ -207,6 +207,15 @@ enum AppleFoundationModel {
                 promptCacheGiB: nil, temperature: nil, topP: nil, topK: nil, server: "/usr/bin/true")
             let mlxsArgs = MacLocalInference.mlxServeArguments(for: mcfg)
             precondition(mlxsArgs.contains("--prefix-cache-mem") && mlxsArgs.contains("1GB") && mlxsArgs.contains("--no-pld"))
+            if modelType == "gemma4" {
+                if let idx = mlxsArgs.firstIndex(of: "--kv-quant"), idx + 1 < mlxsArgs.count {
+                    precondition(mlxsArgs[idx + 1] == "8")
+                } else {
+                    preconditionFailure("Expected --kv-quant 8 for gemma4")
+                }
+            } else {
+                precondition(!mlxsArgs.contains("--kv-quant"))
+            }
             if let expectedChunk {
                 precondition(mlxsArgs.contains("--prefill-chunk") && mlxsArgs.contains("--ssm-checkpoint-stride") && mlxsArgs.filter { $0 == expectedChunk }.count >= 2)
             } else {

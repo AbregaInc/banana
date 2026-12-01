@@ -354,8 +354,8 @@ struct MailComposerEvidenceReader: Sendable {
 
     // Bound encoded output as well as the number of user-perceived characters:
     // a single grapheme may contain an arbitrary number of combining marks.
-    private static func boundedText(_ value: String) -> String {
-        var bytes = value.utf8.prefix(4096)
+    private static func boundedText(_ value: String, maxBytes: Int = 4096) -> String {
+        var bytes = value.utf8.prefix(maxBytes)
         while !bytes.isEmpty {
             if let clipped = String(bytes: bytes, encoding: .utf8) { return clipped }
             bytes = bytes.dropLast()
@@ -363,7 +363,9 @@ struct MailComposerEvidenceReader: Sendable {
         return ""
     }
 
-    static func attachmentText(root: URL, account: String, message: String, filename: String, mime: String, path: String) -> String? {
+    static func attachmentText(root: URL, account: String, message: String, filename: String, mime: String, path: String, maxChars: Int = 1000, maxPages: Int = 3) -> String? {
+        let charLimit = max(1, maxChars)
+        let pageLimit = max(1, maxPages)
         let pieces = path.components(separatedBy: "/")
         let owner = SHA256.hash(data: Data(account.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let kind = MailAttachmentKind.of(name: filename, mimeType: mime)
@@ -387,25 +389,25 @@ struct MailComposerEvidenceReader: Sendable {
               data.count == info.st_size else { return nil }
         let text: String
         switch mime.lowercased() {
-        case "text/plain", "text/csv":
+        case "text/plain", "text/csv", "text/markdown":
             guard !data.contains(0), let plain = String(data: data, encoding: .utf8) else { return nil }
-            text = String(plain.prefix(1000))
+            text = String(plain.prefix(charLimit))
         case "application/pdf":
             guard data.starts(with: Data("%PDF-".utf8)), let doc = PDFDocument(data: data),
                   !doc.isLocked else { return nil }
             var excerpt = ""
-            for i in 0..<min(doc.pageCount, 3) where excerpt.count < 1000 {
+            for i in 0..<min(doc.pageCount, pageLimit) where excerpt.count < charLimit {
                 if let page = doc.page(at: i), page.numberOfCharacters > 0,
-                   let selection = page.selection(for: NSRange(location: 0, length: min(1000 - excerpt.count, page.numberOfCharacters))) {
-                    excerpt += (selection.string ?? "").prefix(1000 - excerpt.count)
-                    if excerpt.count < 1000 { excerpt += "\n" }
+                   let selection = page.selection(for: NSRange(location: 0, length: min(charLimit - excerpt.count, page.numberOfCharacters))) {
+                    excerpt += (selection.string ?? "").prefix(charLimit - excerpt.count)
+                    if excerpt.count < charLimit { excerpt += "\n" }
                 }
             }
             text = excerpt
         default: return nil
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : boundedText(trimmed)
+        return trimmed.isEmpty ? nil : boundedText(trimmed, maxBytes: max(4096, charLimit * 4))
     }
 }
 #endif
