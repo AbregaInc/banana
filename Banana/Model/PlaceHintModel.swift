@@ -46,16 +46,18 @@ enum PlaceHintModel {
         if let cached = cache[key] { return cached }
         // One request per question, however many views ask at once.
         if let running = inFlight[key] { return await running.value }
-        let task = Task { await askWithTimeout(title: title, location: location, timeout: timeout) }
-        inFlight[key] = task
-        let found = await task.value
-        inFlight[key] = nil
-        if let found {
-            cache[key] = found
-            if cache.count > 300 { cache.removeAll() }
-            UserDefaults.standard.set(cache, forKey: defaultsKey)
+        let task = Task { @MainActor () -> [String]? in
+            defer { Self.inFlight[key] = nil }
+            let found = await Self.askWithTimeout(title: title, location: location, timeout: timeout)
+            if let found {
+                Self.cache[key] = found
+                if Self.cache.count > 300 { Self.cache.removeAll() }
+                UserDefaults.standard.set(Self.cache, forKey: Self.defaultsKey)
+            }
+            return found
         }
-        return found
+        inFlight[key] = task
+        return await task.value
     }
 
     private static func askWithTimeout(title: String, location: String, timeout: Duration) async -> [String]? {

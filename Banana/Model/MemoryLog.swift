@@ -1,6 +1,9 @@
 import Foundation
+#if os(iOS)
+import os
+#endif
 
-/// Lightweight resident-memory reporting for diagnosing growth. DEBUG-only.
+/// Lightweight resident-memory reporting for diagnosing growth and memory pressure.
 enum MemoryLog {
     /// Current physical footprint (what jetsam measures) in MB.
     static func footprintMB() -> Double {
@@ -13,6 +16,16 @@ enum MemoryLog {
         }
         guard result == KERN_SUCCESS else { return 0 }
         return Double(info.phys_footprint) / 1024 / 1024
+    }
+
+    /// Remaining bytes before Jetsam kills this app (`os_proc_available_memory`), in MB on iOS.
+    static func availableMB() -> Double? {
+        #if os(iOS)
+        let bytes = os_proc_available_memory()
+        return bytes > 0 ? Double(bytes) / 1_048_576 : nil
+        #else
+        return nil
+        #endif
     }
 
     #if DEBUG

@@ -503,7 +503,7 @@ final class TranscriptCoordinator: ObservableObject {
         if creditsUnavailableThisSession.contains(id) { return nil }
         // A second concurrent caller (e.g. the episode-info sheet opening while the transcript
         // screen's own request is still running) rides the same in-flight extraction rather than
-        // starting a second one — only the original caller below bookkeeps the dictionary/cache.
+        // starting a second one; cache bookkeeping runs inside the shared task before it finishes.
         if let inFlight = creditsInFlight[id] {
             let outcome = await inFlight.value
             guard case .credits(let credits) = outcome else { return nil }
@@ -511,20 +511,21 @@ final class TranscriptCoordinator: ObservableObject {
         }
         guard CreditsExtractor.available, let notes = episode.summary, !notes.isEmpty else { return nil }
         let title = episode.title
-        let task = Task<CreditsExtractor.Outcome, Never> {
-            await CreditsExtractor.extract(title: title, showNotes: notes)
+        let task = Task<CreditsExtractor.Outcome, Never> { @MainActor [weak self] in
+            defer { self?.creditsInFlight[id] = nil }
+            let outcome = await CreditsExtractor.extract(title: title, showNotes: notes)
+            switch outcome {
+            case .credits(let credits):
+                if let credits { CreditsCache.save(id, credits) }
+            case .permanentlyUnavailable:
+                self?.creditsUnavailableThisSession.insert(id)
+            }
+            return outcome
         }
         creditsInFlight[id] = task
         let outcome = await task.value
-        creditsInFlight[id] = nil
-        switch outcome {
-        case .credits(let credits):
-            if let credits { CreditsCache.save(id, credits) }
-            return (credits?.isEmpty ?? true) ? nil : credits
-        case .permanentlyUnavailable:
-            creditsUnavailableThisSession.insert(id)
-            return nil
-        }
+        guard case .credits(let credits) = outcome else { return nil }
+        return (credits?.isEmpty ?? true) ? nil : credits
     }
 
     // MARK: - Streamed listens

@@ -22,7 +22,7 @@ final class ImageCache: @unchecked Sendable {
     /// Memory keeps size variants; disk deliberately does not. A 52 pt list thumbnail should not
     /// occupy the same ~4 MB decoded buffer as 280 pt Now Playing art, but storing resized copies
     /// on disk would multiply cache bytes and writes. Every variant decodes from the one original.
-    private struct Variant: Hashable {
+    private struct Variant: Hashable, Sendable {
         var url: URL
         var maxPixel: Int
     }
@@ -85,10 +85,7 @@ final class ImageCache: @unchecked Sendable {
         let variant = variant(for: url, targetPixelSize: targetPixelSize)
         let key = memoryKey(for: variant)
         if let hit = memory.object(forKey: key) { return hit }
-        let shared = sharedTask(for: variant)
-        let result = await shared.task.value
-        removeSharedTask(for: variant, id: shared.id)
-        return result
+        return await sharedTask(for: variant).task.value
     }
 
     /// Keep lock operations in synchronous helpers. Swift 6 deliberately disallows holding an
@@ -98,8 +95,9 @@ final class ImageCache: @unchecked Sendable {
         defer { inFlightLock.unlock() }
         if let existing = inFlight[variant] { return existing }
         let id = UUID()
-        let task = Task.detached(priority: .userInitiated) { [weak self] in
-            await self?.loadImage(for: variant)
+        let task = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
+            defer { self?.removeSharedTask(for: variant, id: id) }
+            return await self?.loadImage(for: variant)
         }
         let entry = InFlight(id: id, task: task)
         inFlight[variant] = entry
@@ -137,6 +135,7 @@ final class ImageCache: @unchecked Sendable {
             if let existing = dataInFlight[url] { return existing }
             let id = UUID()
             let task = Task.detached(priority: .userInitiated) { [weak self] () -> Data? in
+                defer { self?.removeSharedDataTask(for: url, id: id) }
                 guard let (data, response) = try? await URLSession.shared.data(from: url),
                       (response as? HTTPURLResponse)
                         .map({ (200..<300).contains($0.statusCode) }) ?? true
@@ -150,9 +149,7 @@ final class ImageCache: @unchecked Sendable {
             dataInFlight[url] = created
             return created
         }()
-        let data = await shared.task.value
-        removeSharedDataTask(for: url, id: shared.id)
-        return data
+        return await shared.task.value
     }
 
     private func removeSharedDataTask(for url: URL, id: UUID) {

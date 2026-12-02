@@ -753,6 +753,7 @@ final class VoiceNoteStore: ObservableObject {
         syncState = .syncing
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.refreshTask = nil }
             let localAudioDirectory = Self.audioDirectory
             let mayDownloadAudio = NetworkMonitor.shared.isCheap
             let snapshot = await Task.detached(priority: .utility) {
@@ -789,7 +790,6 @@ final class VoiceNoteStore: ObservableObject {
         }
         refreshTask = task
         await task.value
-        refreshTask = nil
     }
 
     private func apply(_ snapshot: VoiceNoteCloudFiles.Snapshot) {

@@ -45,14 +45,26 @@ final class PlaybackDiagnostics: @unchecked Sendable {
         Log.wake.notice("playback: \(event, privacy: .public) \(detail, privacy: .public)")
     }
 
-    private func append(_ line: String) {
+    /// Synchronously append and flush an urgent diagnostic event from an off-main caller
+    /// (e.g. a memory-pressure handler when the main actor may be stalled near Jetsam).
+    func logImmediately(_ event: String, _ detail: String = "") {
+        let at = Date()
+        queue.sync {
+            let line = "\(self.stamp.string(from: at))  \(event)\(detail.isEmpty ? "" : "  \(detail)")\n"
+            self.append(line, synchronize: true)
+        }
+        Log.wake.fault("playback: \(event, privacy: .public) \(detail, privacy: .public)")
+    }
+
+    private func append(_ line: String, synchronize: Bool = false) {
         guard let url = Self.logURL, let data = line.data(using: .utf8) else { return }
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: data)
+            if synchronize { try? handle.synchronize() }
         } else {
-            try? data.write(to: url)
+            try? data.write(to: url, options: synchronize ? .atomic : [])
         }
         trimIfNeeded(url)
     }
