@@ -2941,4 +2941,49 @@ extension MailListModelTests {
         XCTAssertTrue(MailAction.done.wouldChangeNothing(on: plain, in: scope),
                       "out of the inbox, read and not snoozed: nothing")
     }
+
+    func testExternalOpenOutsideRowsSupportsCloseDisposeAndReconcilesOnArrival() {
+        let h = TriageHarness()
+        let externalID = TriageHarness.id("Z")
+
+        h.send(.openExternal(externalID))
+        XCTAssertEqual(h.model.open?.id, externalID)
+        XCTAssertEqual(h.effects.last, .open(externalID, composer: nil, at: nil))
+        XCTAssertFalse(h.model.canStep(.older))
+        XCTAssertFalse(h.model.canStep(.newer))
+        XCTAssertEqual(h.model.cursor, TriageHarness.id("A"))
+
+        h.send(.close)
+        XCTAssertNil(h.model.open)
+        XCTAssertEqual(h.effects.last, .reveal(TriageHarness.id("A"), beyond: nil))
+        XCTAssertEqual(h.model.cursor, TriageHarness.id("A"))
+
+        h.send(.openExternal(externalID))
+        h.send(.act(.done, on: nil))
+        XCTAssertEqual(h.performed.last?.target, .conversations([externalID]))
+        XCTAssertNil(h.model.open)
+        XCTAssertEqual(h.model.cursor, TriageHarness.id("A"))
+
+        h.send(.openExternal(externalID))
+        h.send(.firstRowOnScreen(false))
+        h.mailbox.append(TriageHarness.row("Z", rank: -1, important: true))
+        let arrivalEffects = h.model.handle(.snapshot(h.snapshot(for: h.model.windowScope)))
+        XCTAssertEqual(h.model.rows.first?.id, externalID, "Newly arrived row for open push must join immediately")
+        XCTAssertEqual(h.model.cursor, externalID)
+        XCTAssertTrue(h.model.canStep(.older))
+        let readEffects = arrivalEffects.filter {
+            if case .markReadAfter(externalID, delay: _) = $0 { return true }
+            return false
+        }
+        XCTAssertEqual(readEffects.count, 1)
+
+        // Subsequent snapshot updates must not schedule a duplicate markReadAfter.
+        h.mailbox.append(TriageHarness.row("Y", rank: -2, important: true))
+        let secondEffects = h.model.handle(.snapshot(h.snapshot(for: h.model.windowScope)))
+        let readEffectsAfter = secondEffects.filter {
+            if case .markReadAfter(externalID, delay: _) = $0 { return true }
+            return false
+        }
+        XCTAssertEqual(readEffectsAfter.count, 0)
+    }
 }

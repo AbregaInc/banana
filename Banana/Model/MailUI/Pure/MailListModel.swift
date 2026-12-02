@@ -273,6 +273,9 @@ enum MailListInput {
     case place(MailConversationID)
     /// `Enter`, `→`, a click on a row: open the cursor's conversation, or this one (T10).
     case open(MailConversationID?)
+    /// Open a conversation targeted externally (such as a push notification), even before its row
+    /// arrives in this list snapshot.
+    case openExternal(MailConversationID)
     case openDraft(row: MailConversationID, reading: MailConversationID)
     /// `R` or `F` in the list (T38).
     case openAndReply(MailComposerStart)
@@ -456,7 +459,7 @@ final class MailListModel {
 
     /// Whether the open conversation can go to the next older or newer one (T12, T42).
     func canStep(_ direction: MailDirection) -> Bool {
-        open != nil && neighbour(of: cursorKey, in: direction) != nil
+        open != nil && !openIsExternal && neighbour(of: cursorKey, in: direction) != nil
     }
 
     // MARK: State, private
@@ -501,6 +504,7 @@ final class MailListModel {
     private var visited = false
     /// The subject of the open conversation, for a toast about it once it has left the list.
     private var openSubject: String?
+    private var openIsExternal = false
 
     /// A check he asked for is out, and what it finds is taken in until the session says it has
     /// finished (`checkFinished`) or the list next rests.
@@ -610,6 +614,7 @@ final class MailListModel {
         case .page(let direction): fx.append(.scrollPage(direction))
         case .place(let id): place(id)
         case .open(let id): openConversation(id, composer: nil, &fx)
+        case .openExternal(let id): openExternalConversation(id, &fx)
         case .openDraft(let row, let reading): openConversation(row, reading: reading, composer: nil, &fx)
         case .openAndReply(let start): openAndReply(start, &fx)
         case .close: closeConversation(&fx)
@@ -669,6 +674,7 @@ final class MailListModel {
         guard hasHadAReading else {
             adoptingFrom = nil
             firstReading(snapshot)
+            reconcileOpenAfterRowsChanged(&fx)
             return
         }
         if let from = adoptingFrom {
@@ -685,8 +691,12 @@ final class MailListModel {
         // answers entering the place, or the check he asked for is still out, or when a
         // conversation covers the list: nothing can move under a hand that cannot reach it.
         let free = isIdle || open != nil || awaitingCheck || answersEntry
-        let topShowing = answersEntry ? viewportIsAtTop : firstRowIsOnScreen
+        let openedMissingFromRows = openIsExternal && (open.map { current in
+            snapshot.rows.contains { $0.id == current.id }
+        } ?? false)
+        let topShowing = answersEntry ? viewportIsAtTop : (firstRowIsOnScreen || openedMissingFromRows)
         merge(snapshot, structure: free, top: free && topShowing)
+        reconcileOpenAfterRowsChanged(&fx)
     }
 
     private func updateMeta(_ snapshot: MailListSnapshot) {
@@ -1170,9 +1180,29 @@ final class MailListModel {
         let conversation = reading ?? target
         open = MailOpenConversation(id: conversation, facts: .fresh)
         openSubject = rows[index].subject
+        openIsExternal = false
         fx.append(.open(conversation, composer: composer, at: nil))
         if rows[index].isUnread { fx.append(.markReadAfter(conversation, delay: Self.readDelay)) }
         takeInWhatWaited()
+    }
+
+    private func openExternalConversation(_ id: MailConversationID, _ fx: inout [MailListEffect]) {
+        if indexOf(id) != nil {
+            openConversation(id, composer: nil, &fx)
+            return
+        }
+        open = MailOpenConversation(id: id, facts: .fresh)
+        openSubject = nil
+        openIsExternal = true
+        fx.append(.open(id, composer: nil, at: nil))
+    }
+
+    private func reconcileOpenAfterRowsChanged(_ fx: inout [MailListEffect]) {
+        guard openIsExternal, let current = open, let index = indexOf(current.id) else { return }
+        openIsExternal = false
+        if cursorID != current.id { moveCursor(to: current.id, at: index) }
+        if openSubject == nil { openSubject = rows[index].subject }
+        if rows[index].isUnread { fx.append(.markReadAfter(current.id, delay: Self.readDelay)) }
     }
 
     /// `R` or `F` in the list. With a selection they do nothing (T15).
@@ -1185,6 +1215,7 @@ final class MailListModel {
         guard open != nil else { return }
         open = nil
         openSubject = nil
+        openIsExternal = false
         fx.append(.close)
         // The cursor is on that conversation if it is still in the list, otherwise on its
         // successor (T11); and the list is where it was (T46).
@@ -1197,12 +1228,13 @@ final class MailListModel {
 
     /// J or K with a conversation open: the next older or newer one opens in its place (T12).
     private func step(_ direction: MailDirection, _ fx: inout [MailListEffect]) {
-        guard open != nil, let index = neighbour(of: cursorKey, in: direction) else { return }
+        guard open != nil, !openIsExternal, let index = neighbour(of: cursorKey, in: direction) else { return }
         self.direction = direction
         let id = rows[index].id
         moveCursor(to: id, at: index)
-        open = MailOpenConversation(id: id, facts: .fresh)
+        self.open = MailOpenConversation(id: id, facts: .fresh)
         openSubject = rows[index].subject
+        openIsExternal = false
         fx.append(.open(id, composer: nil, at: nil))
         if rows[index].isUnread { fx.append(.markReadAfter(id, delay: Self.readDelay)) }
         fx.append(.reveal(id, beyond: direction))
@@ -1554,6 +1586,7 @@ final class MailListModel {
             if !resolved.viaMessage, resolved.rows.first?.isUnread == true {
                 open = nil
                 openSubject = nil
+                openIsExternal = false
                 fx.append(.close)
                 if let id = cursorID { fx.append(.reveal(id, beyond: nil)) }
                 return
@@ -1594,6 +1627,7 @@ final class MailListModel {
             // T17's one exception: staying would be reading it.
             open = nil
             openSubject = nil
+            openIsExternal = false
             fx.append(.close)
             if let id = cursorID { fx.append(.reveal(id, beyond: nil)) }
         }
@@ -1673,11 +1707,19 @@ final class MailListModel {
     /// follows it when it lies in the direction of travel, otherwise the view returns to the
     /// list.
     private func settle(excluding targets: Set<MailConversationID>, _ fx: inout [MailListEffect]) {
+        if openIsExternal, open != nil {
+            open = nil
+            openSubject = nil
+            openIsExternal = false
+            fx.append(.close)
+            return
+        }
         let wasOpen = open != nil
         guard let place = cursorKey else {
             if wasOpen {
                 open = nil
                 openSubject = nil
+                openIsExternal = false
                 fx.append(.close)
             }
             return
@@ -1688,12 +1730,14 @@ final class MailListModel {
                 if next.inTravelDirection, let index = indexOf(next.id) {
                     open = MailOpenConversation(id: next.id, facts: .fresh)
                     openSubject = rows[index].subject
+                    openIsExternal = false
                     fx.append(.open(next.id, composer: nil, at: nil))
                     if rows[index].isUnread { fx.append(.markReadAfter(next.id, delay: Self.readDelay)) }
                     takeInWhatWaited()
                 } else {
                     open = nil
                     openSubject = nil
+                    openIsExternal = false
                     fx.append(.close)
                 }
             }
@@ -1706,6 +1750,7 @@ final class MailListModel {
             if wasOpen {
                 open = nil
                 openSubject = nil
+                openIsExternal = false
                 fx.append(.close)
             }
         }
@@ -1778,10 +1823,14 @@ final class MailListModel {
             open = reading
             openSubject = entry.subjects.first
             if let index = indexOf(reading.id) {
+                openIsExternal = false
                 moveCursor(to: reading.id, at: index)
                 if rows[index].isUnread { fx.append(.markReadAfter(reading.id, delay: Self.readDelay)) }
+            } else if entry.rowsBefore.isEmpty && entry.cursor != reading.id {
+                openIsExternal = true
             } else {
                 // Open again, though the list no longer has it: the cursor keeps its place (T13).
+                openIsExternal = false
                 if cursorID != nil { marks.send(.cursor(from: cursorID, to: nil)) }
                 cursorID = reading.id
                 cursorKey = entry.cursorKey ?? cursorKey
@@ -1794,6 +1843,7 @@ final class MailListModel {
             // as recorded, and not a conversation it has moved away from.
             open = nil
             openSubject = nil
+            openIsExternal = false
             fx.append(.close)
         }
         if let viewport = entry.viewport { fx.append(.restoreViewport(resolved(viewport))) }

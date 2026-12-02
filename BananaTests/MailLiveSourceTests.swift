@@ -2192,4 +2192,326 @@ import CoreText
             XCTFail("Disconnected account must not read cached attachments")
         } catch MailAccessError.notGranted {}
     }
+
+    private actor OnDemandProvider: GmailAPI {
+        var profileEmail: String
+        var threads: [String: GmailThread] = [:]
+        var messages: [String: GmailMessage] = [:]
+        var threadError: Error?
+        var messageError: Error?
+        private(set) var threadReads = 0
+        private(set) var fullReads = 0
+
+        init(profileEmail: String = "a@example.com") {
+            self.profileEmail = profileEmail
+        }
+
+        func configure(
+            profileEmail: String? = nil,
+            threads: [String: GmailThread]? = nil,
+            messages: [String: GmailMessage]? = nil,
+            threadError: Error? = nil,
+            messageError: Error? = nil
+        ) {
+            if let profileEmail { self.profileEmail = profileEmail }
+            if let threads { self.threads = threads }
+            if let messages { self.messages = messages }
+            self.threadError = threadError
+            self.messageError = messageError
+        }
+
+        func profile(token: String) async throws -> GmailProfile {
+            GmailProfile(emailAddress: profileEmail, messagesTotal: messages.count, historyId: 500)
+        }
+        func labels(token: String) async throws -> [GmailLabel] { [] }
+        func listMessages(token: String, labelIDs: [String], query: String?, includeSpamTrash: Bool,
+                          pageToken: String?, maxResults: Int) async throws -> GmailIDPage { GmailIDPage() }
+        func history(token: String, start: String, pageToken: String?, maxResults: Int) async throws -> GmailHistoryPage {
+            GmailHistoryPage(historyId: 500)
+        }
+        func message(token: String, id: String, format: GmailFormat) async throws -> GmailMessage {
+            fullReads += 1
+            if let messageError { throw messageError }
+            guard let msg = messages[id] else { throw GmailError.notFound }
+            return msg
+        }
+        func thread(token: String, id: String, format: GmailFormat) async throws -> GmailThread {
+            threadReads += 1
+            if let threadError { throw threadError }
+            guard let thread = threads[id] else { throw GmailError.notFound }
+            return thread
+        }
+        func attachment(token: String, messageID: String, attachmentID: String) async throws -> GmailPartBody {
+            throw GmailError.malformed
+        }
+        func modify(token: String, id: String, add: [String], remove: [String]) async throws {}
+        func trash(token: String, id: String) async throws {}
+        func untrash(token: String, id: String) async throws {}
+    }
+
+    private actor OnDemandFeed: MailCloudFeedSource {
+        var pages: [String: MailCloudFeedPage] = [:]
+        var contentResponses: [String: MailCloudContent] = [:]
+        private(set) var pageAccounts: [String] = []
+        private(set) var contentRequests: [(account: String, ids: [String])] = []
+
+        func setPages(_ value: [String: MailCloudFeedPage]) { pages = value }
+        func setContentResponses(_ value: [String: MailCloudContent]) { contentResponses = value }
+        func resetLog() {
+            pageAccounts.removeAll()
+            contentRequests.removeAll()
+        }
+
+        func page(account: String, after: String?, limit: Int, fresh: Bool) async throws -> MailCloudFeedPage {
+            pageAccounts.append(account)
+            return pages[account.lowercased()]
+                ?? MailCloudFeedPage(epoch: "v1", cursor: "1", more: false, complete: true, entries: [])
+        }
+        func check(account: String, ids: [String]) async throws {}
+        func contents(account: String, ids: [String]) async throws -> [MailCloudContent] {
+            contentRequests.append((account: account.lowercased(), ids: ids))
+            return ids.map { contentResponses[$0] ?? .missing($0) }
+        }
+    }
+
+    private func onDemandWire(
+        id: String,
+        thread: String,
+        subject: String = "Alert Subject",
+        from: String = "Noor Haddad <noor@plan.example>",
+        text: String = "Hello from on-demand test",
+        labels: [String] = ["INBOX", "UNREAD"],
+        history: UInt64 = 200,
+        dateMS: Int64 = 5_000
+    ) throws -> GmailMessage {
+        let base64 = Data(text.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let payload: [String: Any] = [
+            "id": id,
+            "threadId": thread,
+            "historyId": String(history),
+            "internalDate": String(dateMS),
+            "labelIds": labels,
+            "snippet": text,
+            "payload": [
+                "partId": "0",
+                "mimeType": "text/plain",
+                "headers": [
+                    ["name": "From", "value": from],
+                    ["name": "Subject", "value": subject],
+                ],
+                "body": [
+                    "size": text.utf8.count,
+                    "data": base64,
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        return try JSONDecoder().decode(GmailMessage.self, from: data)
+    }
+
+    func testLoadConversationOnDemandFetchesCloudMessageBeforeSyncAndUpdatesObserver() async throws {
+        let stores = try await stores()
+        let access = Access(); access.grant = .granted
+        let api = OnDemandProvider()
+        let feed = OnDemandFeed()
+        let wire = try onDemandWire(id: "m-alert", thread: "t-alert", subject: "Direct Cloud Push", text: "Immediate body")
+        await feed.setContentResponses(["m-alert": .message(wire, text: nil)])
+
+        let source = MailLiveSource(stores: stores, access: access, api: api, cloudFeed: feed)
+        let target = MailConversationID(account: "a@example.com", thread: "t-alert")
+        var observed: [MailConversation?] = []
+        let token = source.observeConversation(target) { observed.append($0) }
+        defer { token.cancel() }
+
+        let result = await source.loadConversationOnDemand(target, hintMessageID: "m-alert", scheduleFollowUp: false)
+        XCTAssertEqual(result, .loaded)
+        let threadReads = await api.threadReads
+        let fullReads = await api.fullReads
+        XCTAssertEqual(threadReads, 0)
+        XCTAssertEqual(fullReads, 0)
+
+        let delivered = try XCTUnwrap(observed.last ?? nil)
+        XCTAssertEqual(delivered.id, target)
+        XCTAssertEqual(delivered.subject, "Direct Cloud Push")
+        XCTAssertEqual(delivered.messages.map(\.id.message), ["m-alert"])
+        XCTAssertEqual(delivered.messages.first?.body, .text)
+    }
+
+    func testLoadConversationOnDemandFetchesNewReplyIntoIndexedThread() async throws {
+        let stores = try await stores()
+        let access = Access(); access.grant = .granted
+        let api = OnDemandProvider()
+        let feed = OnDemandFeed()
+        let m1 = try onDemandWire(id: "m1", thread: "t-reply", subject: "Re: Project Plan", text: "First turn", dateMS: 1_000)
+        let m2 = try onDemandWire(id: "m2", thread: "t-reply", subject: "Re: Project Plan", text: "Second turn reply", dateMS: 2_000)
+        _ = try await MailWriter(stores: stores, sink: nil).transact { db in
+            try MailMessageImporter.apply(
+                FetchedMessage(wire: m1, floor: 100, headers: MessageHeaders(payload: m1.payload), structure: nil),
+                account: "a@example.com", myAddresses: ["a@example.com"], in: db
+            )
+        }
+        await feed.setContentResponses(["m2": .message(m2, text: nil)])
+
+        let source = MailLiveSource(stores: stores, access: access, api: api, cloudFeed: feed)
+        let target = MailConversationID(account: "a@example.com", thread: "t-reply")
+        let result = await source.loadConversationOnDemand(target, hintMessageID: "m2", scheduleFollowUp: false)
+        XCTAssertEqual(result, .loaded)
+
+        let loadedConv = await source.conversation(target)
+        let conv = try XCTUnwrap(loadedConv)
+        XCTAssertEqual(Set(conv.messages.map(\.id.message)), ["m1", "m2"])
+        XCTAssertEqual(conv.messages.first(where: { $0.id.message == "m2" })?.body, .text)
+    }
+
+    func testLoadConversationOnDemandFallsBackToGmailAndReportsNotFoundAndFailure() async throws {
+        let stores = try await stores()
+        let access = Access(); access.grant = .granted
+        let api = OnDemandProvider()
+        let feed = OnDemandFeed()
+        let full = try onDemandWire(id: "m-fb", thread: "t-fb", subject: "Gmail Fallback", text: "Loaded via Gmail")
+        var headerOnly = full
+        headerOnly.payload?.body = nil
+        await api.configure(
+            threads: ["t-fb": GmailThread(id: "t-fb", historyId: 500, messages: [headerOnly])],
+            messages: ["m-fb": full]
+        )
+
+        let source = MailLiveSource(stores: stores, access: access, api: api, cloudFeed: feed)
+        let loaded = await source.loadConversationOnDemand(
+            MailConversationID(account: "a@example.com", thread: "t-fb"),
+            hintMessageID: "m-fb",
+            scheduleFollowUp: false
+        )
+        XCTAssertEqual(loaded, .loaded)
+        let threadReads = await api.threadReads
+        let fullReads = await api.fullReads
+        XCTAssertEqual(threadReads, 1)
+        XCTAssertEqual(fullReads, 1)
+        let loadedConv = await source.conversation(MailConversationID(account: "a@example.com", thread: "t-fb"))
+        let conv = try XCTUnwrap(loadedConv)
+        XCTAssertEqual(conv.messages.first?.body, .text)
+
+        await api.configure(threadError: GmailError.notFound)
+        let missing = await source.loadConversationOnDemand(
+            MailConversationID(account: "a@example.com", thread: "t-404"),
+            hintMessageID: "m-404",
+            scheduleFollowUp: false
+        )
+        XCTAssertEqual(missing, .notFound)
+
+        await api.configure(threadError: URLError(.notConnectedToInternet))
+        let failed = await source.loadConversationOnDemand(
+            MailConversationID(account: "a@example.com", thread: "t-err"),
+            hintMessageID: "m-err",
+            scheduleFollowUp: false
+        )
+        XCTAssertEqual(failed, .failed)
+    }
+
+    func testWantsEnqueuesBodyFallbackWhenCloudReturnsMissing() async throws {
+        let stores = try await stores()
+        let access = Access(); access.grant = .granted
+        let api = OnDemandProvider()
+        let feed = OnDemandFeed()
+        let stubPage = MailCloudFeedPage(
+            epoch: "v1", cursor: "1", more: false, complete: true,
+            entries: [MailCloudFeedPage.Entry(
+                id: "m-stub", thread: "t-stub", history: "200", date: 5_000,
+                labels: ["INBOX", "UNREAD"], content: false
+            )]
+        )
+        await feed.setPages(["a@example.com": stubPage])
+        let full = try onDemandWire(id: "m-stub", thread: "t-stub", subject: "Fallback Stub", text: "Gmail recovered body")
+        await api.configure(messages: ["m-stub": full])
+
+        let source = MailLiveSource(stores: stores, access: access, api: api, cloudFeed: feed)
+        let intent = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
+        try await source.prepareActions(intent: intent)
+        let seeded = await source.catchUpFromPush(budget: .seconds(2), includeContent: false)
+        XCTAssertTrue(seeded)
+
+        source.activate()
+        defer { source.setVisible(false) }
+        let target = MailConversationID(account: "a@example.com", thread: "t-stub")
+        source.wants([target])
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        var prepared = false
+        while !prepared && ContinuousClock.now < deadline {
+            let state = try await stores.index.read { db in
+                try Int.fetchOne(db, sql: "SELECT fetch_state FROM message WHERE gmail_id='m-stub'")
+            }
+            if state == 2 {
+                prepared = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(prepared, "wants(_:) must enqueue .body fallback when cloud returns .missing")
+        let fullReads = await api.fullReads
+        XCTAssertGreaterThanOrEqual(fullReads, 1)
+        let loadedConv = await source.conversation(target)
+        let conv = try XCTUnwrap(loadedConv)
+        XCTAssertEqual(conv.messages.first?.body, .text)
+    }
+
+    func testTargetedPushCatchUpPrioritizesAccountPullsHintMessageAndSkipsArchiveFill() async throws {
+        let stores = try await stores()
+        let access = Access(); access.grant = .granted
+        access.connectedAccountIDs = ["a@example.com", "b@example.com"]
+        let api = OnDemandProvider(profileEmail: "b@example.com")
+        let feed = OnDemandFeed()
+        let archivePage = MailCloudFeedPage(
+            epoch: "v1", cursor: "1", more: false, complete: true,
+            entries: [MailCloudFeedPage.Entry(
+                id: "m-old-archive", thread: "t-old-archive", history: "50", date: 1_000,
+                labels: ["SENT"], content: true
+            )]
+        )
+        await feed.setPages([
+            "a@example.com": MailCloudFeedPage(epoch: "v1", cursor: "1", more: false, complete: true, entries: []),
+            "b@example.com": archivePage,
+        ])
+
+        let source = MailLiveSource(stores: stores, access: access, api: api, cloudFeed: feed)
+        let intent = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
+        try await source.prepareActions(intent: intent)
+        let initial = await source.catchUpFromPush(budget: .seconds(2), includeContent: false)
+        XCTAssertTrue(initial)
+
+        await feed.resetLog()
+        let wireAlert = try onDemandWire(id: "m-alert", thread: "t-alert", subject: "Targeted Alert", text: "Targeted alert body")
+        await feed.setContentResponses(["m-alert": .message(wireAlert, text: nil)])
+        await feed.setPages([
+            "a@example.com": MailCloudFeedPage(epoch: "v1", cursor: "2", more: false, complete: true, entries: []),
+            "b@example.com": MailCloudFeedPage(epoch: "v1", cursor: "2", more: false, complete: true, entries: []),
+        ])
+
+        let ok = await source.catchUpFromPush(
+            budget: .seconds(5),
+            includeContent: true,
+            account: "B@Example.com",
+            thread: "t-alert",
+            message: "m-alert"
+        )
+        XCTAssertTrue(ok)
+
+        let pages = await feed.pageAccounts
+        XCTAssertEqual(pages.first, "b@example.com")
+        XCTAssertEqual(Set(pages), ["a@example.com", "b@example.com"])
+
+        let requests = await feed.contentRequests
+        XCTAssertTrue(requests.contains { $0.account == "b@example.com" && $0.ids == ["m-alert"] })
+        XCTAssertFalse(requests.contains { $0.ids.contains("m-old-archive") })
+
+        let fullReads = await api.fullReads
+        XCTAssertEqual(fullReads, 0)
+        let loadedConv = await source.conversation(MailConversationID(account: "b@example.com", thread: "t-alert"))
+        let conv = try XCTUnwrap(loadedConv)
+        XCTAssertEqual(conv.subject, "Targeted Alert")
+        XCTAssertEqual(conv.messages.first?.body, .text)
+    }
 }

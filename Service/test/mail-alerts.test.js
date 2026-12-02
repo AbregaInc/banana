@@ -121,6 +121,7 @@ test("buildMailAlertPayload sanitizes text, decodes snippet entities, and caps b
   assert.equal(payload.aps.category, "MAIL_INCOMING");
   assert.equal(payload.aps["thread-id"], `mail:${EMAIL}:t-42`);
   assert.equal(payload.aps["mutable-content"], 1);
+  assert.equal(payload.aps["content-available"], 1);
   assert.equal(payload.aps.alert.title, "Noor Haddad");
   assert.equal(payload.aps.alert.subtitle, "Schedule & Lunch");
   assert.equal(payload.aps.alert.body, "It's at 12:30 & ready!");
@@ -159,6 +160,7 @@ test("new email sends alert only to mailAlerts devices, stores zero plaintext, a
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].token, pushToken(1));
   assert.equal(alerts[0].pushType, "alert");
+  assert.equal(alerts[0].payload.aps["content-available"], 1);
   assert.equal(alerts[0].payload.aps.alert.title, "Alex River");
   assert.equal(alerts[0].payload.aps.alert.subtitle, "Confidential Quarter Three Targets");
 
@@ -232,8 +234,10 @@ test("blocked sender and muted thread suppress alert push; burst >3 coalesces", 
 
   const burstAlerts = t.s.apns.sends.slice(beforeBurst).filter((p) => p.payload.b?.k === "mail-alert");
   assert.equal(burstAlerts.length, 5);
+  assert.equal(burstAlerts[0].payload.aps["content-available"], 1);
   assert.equal(burstAlerts[0].payload.aps.alert.title, "Sender 1");
   assert.equal(burstAlerts[2].payload.aps.alert.title, "Sender 3");
+  assert.equal(burstAlerts[3].payload.aps["content-available"], 1);
   assert.equal(burstAlerts[3].payload.aps.alert.title, "New mail");
   assert.equal(burstAlerts[3].payload.aps.alert.body, "4 new messages");
   assert.equal(burstAlerts[4].payload.aps.alert.body, "5 new messages");

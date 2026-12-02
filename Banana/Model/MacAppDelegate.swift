@@ -64,6 +64,10 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
             #endif
             return
         }
+        if let target = BananaService.mailAlertTarget(userInfo) {
+            Task { @MainActor in _ = await MailPushWake.catchUp(target: target) }
+            return
+        }
         if BananaService.isMailPush(userInfo) || BananaService.isMailAlertPush(userInfo) {
             Task { @MainActor in _ = await MailPushWake.catchUp() }
             return

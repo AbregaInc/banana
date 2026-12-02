@@ -127,7 +127,12 @@ struct MailConversationContent: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if reader.conversation != nil {
+                if reader.isWaitingForContent {
+                    ProgressView("Loading message…")
+                        .frame(maxWidth: .infinity)
+                        .padding(DS.Space.xl)
+                        .accessibilityIdentifier("mail.conversation.loading")
+                } else if reader.conversation != nil {
                     VStack(alignment: .leading, spacing: DS.Space.m) {
                         HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
                             Text(reader.title)
@@ -182,6 +187,15 @@ struct MailConversationContent: View {
                     // Message text fills the pane, as in Apple Mail and Gmail: no reading-measure cap.
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DS.Space.l)
+                } else if reader.remoteLoadState == .failed {
+                    VStack(spacing: DS.Space.s) {
+                        Text("Couldn’t load this conversation.")
+                            .foregroundStyle(.secondary)
+                        Button("Retry") { reader.retryRemote() }
+                            .accessibilityIdentifier("mail.conversation.retry")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(DS.Space.xl)
                 } else if !reader.isLoading {
                     Text("This conversation is no longer here.")
                         .foregroundStyle(.secondary)

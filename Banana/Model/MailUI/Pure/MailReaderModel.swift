@@ -47,10 +47,38 @@ final class MailReaderModel: ObservableObject {
         var allowSubjectCode: Bool
     }
     private var verificationBasis: VerificationBasis?
+    enum RemoteLoadState: Equatable, Sendable {
+        case idle, loading, notFound, failed
+    }
+
     /// True until the source has said whether it holds this conversation.
     @Published private(set) var isLoading = true
+    @Published private(set) var remoteLoadState: RemoteLoadState = .idle
+    private var retryRemoteAction: (@MainActor () -> Void)?
     /// Opening an attachment: Quick Look, and nothing else (MAIL-UX 6.2.9).
     let opener: MailAttachmentOpener
+
+    var isWaitingForContent: Bool {
+        guard remoteLoadState == .loading else { return false }
+        if isLoading { return true }
+        guard let conversation else { return true }
+        if !conversation.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        if messages.isEmpty { return true }
+        return messages.allSatisfy {
+            $0.senderAddress.isEmpty && $0.firstLine.isEmpty && (bodies[$0.id] == nil || bodies[$0.id] == .notOnDevice)
+        }
+    }
+
+    func setRemoteLoadState(_ state: RemoteLoadState, retry: (@MainActor () -> Void)? = nil) {
+        if let retry { retryRemoteAction = retry }
+        remoteLoadState = state
+    }
+
+    func retryRemote() {
+        retryRemoteAction?()
+    }
 
     /// Survives the view tree being discarded in the background. Not published: scrolling
     /// must not invalidate the conversation or its message cards.
@@ -129,6 +157,15 @@ final class MailReaderModel: ObservableObject {
         opener.update(messages)
         title = conversation.map { MailToastText.cleanSubject($0.subject) } ?? ""
         isLoading = false
+        if let conversation {
+            let hasSubject = !conversation.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasVisibleMessageContent = visible.contains {
+                !$0.from.address.isEmpty || !$0.firstLine.isEmpty || ($0.body != .notOnDevice && $0.body != .preparing)
+            }
+            if hasSubject || hasVisibleMessageContent {
+                remoteLoadState = .idle
+            }
+        }
         guard let conversation else {
             verificationBasis = nil
             if verificationCode != nil { verificationCode = nil }

@@ -3,6 +3,12 @@ import Foundation
 import CryptoKit
 import GRDB
 
+enum MailOnDemandLoadResult: Equatable, Sendable {
+    case loaded
+    case notFound
+    case failed
+}
+
 /// Production data adapter under integration. Normal app wiring follows conversation/action
 /// coverage; unsupported protocol members still use the explicit not-yet diagnostics.
 @MainActor final class MailLiveSource: MailSource {
@@ -26,6 +32,12 @@ import GRDB
         var delivered = false
     }
     private var conversationSubscriptions: [UUID: ConversationSubscription] = [:]
+    private struct OnDemandKey: Hashable {
+        var conversation: MailConversationID
+        var message: String?
+    }
+    private var onDemandTasks: [OnDemandKey: Task<MailOnDemandLoadResult, Never>] = [:]
+    private var followUpTasks: [MailConversationID: Task<Void, Never>] = [:]
     let stores: MailStores
     let access: any MailAccountAccess
     let api: any GmailAPI
@@ -295,6 +307,8 @@ import GRDB
                 cloudWake?.cancel(); cloudWake = nil
             }
             if pushCatchUp == 0 { reprepareTask?.cancel(); reprepareTask = nil }
+            for task in followUpTasks.values { task.cancel() }
+            followUpTasks.removeAll()
             draftReadTask?.cancel()
             for task in labelTasks.values { task.cancel() }
             labelTasks.removeAll(); labelReadTask?.cancel()
@@ -1861,7 +1875,11 @@ import GRDB
                 for item in fallback { self.enqueue(.body(item.id), priority: true) }
                 // The opened conversation's pull runs now, at the person's priority, beside any
                 // utility-priority batch already in flight.
-                Task(priority: .userInitiated) { _ = try? await pull.step(fill: false) }
+                Task(priority: .userInitiated) { [weak self] in
+                    guard let step = try? await pull.step(fill: false), let self else { return }
+                    self.reportPullProblems(step)
+                    for item in step.fallback { self.enqueue(.body(item.id), priority: item.urgent) }
+                }
                 self.kickCloud()
             }
         }
@@ -1956,15 +1974,229 @@ import GRDB
         reportReadFailure("cloud pull " + kinds.joined(separator: ", "))
     }
 
+    /// Loads a specific conversation (and hinted message) immediately on demand, using Banana Cloud
+    /// bulk content first so an incoming push target opens without waiting on a list or archive sync.
+    func loadConversationOnDemand(_ id: MailConversationID,
+                                  hintMessageID: String? = nil,
+                                  scheduleFollowUp: Bool = true) async -> MailOnDemandLoadResult {
+        let account = id.account.lowercased()
+        let targetID = MailConversationID(account: account, thread: id.thread)
+        let hint = hintMessageID.flatMap { $0.isEmpty ? nil : $0 }
+        let key = OnDemandKey(conversation: targetID, message: hint)
+        if let existing = onDemandTasks[key] {
+            return await existing.value
+        }
+        let task = Task<MailOnDemandLoadResult, Never> { @MainActor [weak self] in
+            guard let self else { return .failed }
+            defer { self.onDemandTasks[key] = nil }
+            do {
+                _ = try await self.access.mailAccessToken(accountID: account)
+            } catch is CancellationError {
+                return .failed
+            } catch {
+                if await self.hasReadableConversation(targetID) {
+                    await self.refreshOpenConversation(targetID)
+                    return .loaded
+                }
+                return .failed
+            }
+
+            if let hint, await self.hasMessagePrepared(MailMessageID(account: account, message: hint)) {
+                await self.refreshOpenConversation(targetID)
+                if scheduleFollowUp { self.scheduleFollowUpAfterOnDemandLoad(targetID) }
+                return .loaded
+            }
+
+            var cloudSaidGone = false
+            var alreadyTriedCloudID: String?
+            if let hint, let feed = self.cloudFeed {
+                alreadyTriedCloudID = hint
+                do {
+                    let items = try await feed.contents(account: account, ids: [hint])
+                    try Task.checkCancellation()
+                    if let matched = items.first(where: { $0.id == hint }) {
+                        switch matched {
+                        case .message(var wire, let text):
+                            if wire.threadId == nil || wire.threadId == targetID.thread {
+                                if wire.threadId == nil { wire.threadId = targetID.thread }
+                                if try await self.conversationLoader.ingestCloudMessage(wire, text: text, account: account) {
+                                    self.recordSyncCompleted(account: account, count: 1)
+                                    await self.refreshOpenConversation(targetID)
+                                    if scheduleFollowUp { self.scheduleFollowUpAfterOnDemandLoad(targetID) }
+                                    return .loaded
+                                }
+                            }
+                        case .gone:
+                            cloudSaidGone = true
+                        case .missing, .later:
+                            break
+                        }
+                    }
+                } catch is CancellationError {
+                    return .failed
+                } catch {
+                    // Fall through to Gmail thread/message loading when bulk content isn't ready or fails.
+                }
+            }
+
+            do {
+                let messageIDs = try await self.conversationLoader.thread(targetID)
+                try Task.checkCancellation()
+                var prioritized: [MailMessageID] = []
+                if let hint, let matched = messageIDs.first(where: { $0.message == hint }) {
+                    prioritized.append(matched)
+                }
+                if let newest = messageIDs.last, !prioritized.contains(newest) {
+                    prioritized.append(newest)
+                }
+                for msgID in prioritized {
+                    try Task.checkCancellation()
+                    if await self.hasMessagePrepared(msgID) { continue }
+                    var ingestedFromCloud = false
+                    if msgID.message != alreadyTriedCloudID, let feed = self.cloudFeed {
+                        if let items = try? await feed.contents(account: account, ids: [msgID.message]),
+                           let matched = items.first(where: { $0.id == msgID.message }),
+                           case .message(var wire, let text) = matched,
+                           wire.threadId == nil || wire.threadId == targetID.thread {
+                            if wire.threadId == nil { wire.threadId = targetID.thread }
+                            ingestedFromCloud = (try? await self.conversationLoader.ingestCloudMessage(wire, text: text, account: account)) == true
+                        }
+                    }
+                    if !ingestedFromCloud {
+                        do {
+                            try await self.conversationLoader.body(msgID)
+                        } catch is CancellationError {
+                            return .failed
+                        } catch {
+                            if case GmailError.limited(_, let hintSeconds) = error {
+                                self.recordReadFailure(error, account: account,
+                                                       minimumDelay: hintSeconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 30)
+                            }
+                            if msgID == prioritized.first, !(await self.hasReadableConversation(targetID)) {
+                                return .failed
+                            }
+                            break
+                        }
+                    }
+                    self.recordSyncCompleted(account: account, count: 1)
+                }
+                await self.refreshOpenConversation(targetID)
+                if messageIDs.count > prioritized.count {
+                    self.wants([targetID])
+                }
+                if scheduleFollowUp { self.scheduleFollowUpAfterOnDemandLoad(targetID) }
+                if messageIDs.isEmpty {
+                    return await self.hasReadableConversation(targetID) ? .loaded : .notFound
+                }
+                return .loaded
+            } catch is CancellationError {
+                return .failed
+            } catch GmailError.notFound {
+                if await self.hasReadableConversation(targetID) {
+                    await self.refreshOpenConversation(targetID)
+                    return .loaded
+                }
+                return .notFound
+            } catch {
+                if await self.hasReadableConversation(targetID) {
+                    await self.refreshOpenConversation(targetID)
+                    return .loaded
+                }
+                if cloudSaidGone {
+                    return .failed
+                }
+                if case GmailError.limited(_, let hintSeconds) = error {
+                    self.recordReadFailure(error, account: account,
+                                           minimumDelay: hintSeconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 30)
+                }
+                return .failed
+            }
+        }
+        onDemandTasks[key] = task
+        return await task.value
+    }
+
+    private func hasMessagePrepared(_ id: MailMessageID) async -> Bool {
+        (try? await stores.index.read { db in
+            try Bool.fetchOne(db, sql: """
+                SELECT EXISTS(
+                    SELECT 1 FROM message m
+                    JOIN account a ON a.account_pk=m.account_pk
+                    WHERE a.email=? AND m.gmail_id=? AND m.fetch_state=2 AND m.prep_state=2 AND m.vis!=4
+                )
+                """, arguments: [id.account.lowercased(), id.message])
+        }) == true
+    }
+
+    private func hasReadableConversation(_ id: MailConversationID) async -> Bool {
+        guard let conv = await conversation(id), !conv.messages.isEmpty else { return false }
+        if !conv.subject.isEmpty { return true }
+        return conv.messages.contains {
+            !$0.from.address.isEmpty || !$0.firstLine.isEmpty
+                || $0.body == .text || $0.body == .designed || $0.body == .tooLarge
+        }
+    }
+
+    private func refreshOpenConversation(_ id: MailConversationID) async {
+        var tasks: [Task<Void, Never>] = []
+        for (token, sub) in conversationSubscriptions where sub.id == id {
+            refreshConversation(token)
+            if let task = conversationSubscriptions[token]?.task {
+                tasks.append(task)
+            }
+        }
+        for task in tasks {
+            await task.value
+        }
+    }
+
+    private func scheduleFollowUpAfterOnDemandLoad(_ id: MailConversationID) {
+        guard let sync = mailboxSync else { return }
+        followUpTasks[id]?.cancel()
+        followUpTasks[id] = Task(priority: .utility) { [weak self] in
+            defer { self?.followUpTasks[id] = nil }
+            guard let self, !Task.isCancelled else { return }
+            if (self.syncRetryAt[id.account] ?? .distantPast) <= self.clock.now {
+                do {
+                    let progress = try await sync.pass(account: id.account, nowMS: Int64(self.clock.now.timeIntervalSince1970 * 1000))
+                    guard !Task.isCancelled else { return }
+                    self.pushFeedFailures[id.account] = nil
+                    self.acceptSyncProgress(progress, account: id.account)
+                    let finished = self.clock.now
+                    self.lastSync[id.account] = finished
+                    if (self.syncRetryAt[id.account] ?? .distantPast) <= finished {
+                        self.syncRetryAt[id.account] = nil
+                        self.failures.remove(id.account)
+                        self.syncHealth[id.account] = progress.hasMore ? .catchingUp : .live
+                    }
+                    self.publishAccounts()
+                } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
+                    // An active sync pass is already running for this account.
+                } catch {
+                    // Background feed refresh is best-effort after on-demand open.
+                }
+            }
+            guard !Task.isCancelled else { return }
+            if self.conversationSubscriptions.values.contains(where: { $0.id == id }) {
+                self.wants([id])
+            }
+            if self.active { self.kickCloud() }
+        }
+    }
+
     /// A silent push said new mail is here (MAIL-CLOUD-SYNC §2a): one feed pass for each account,
     /// then the new messages' text, within `budget`. Runs inside the push's background window;
     /// returns whether the pass got through.
-    func catchUpFromPush(budget: Duration = .seconds(20), includeContent: Bool = true) async -> Bool {
+    func catchUpFromPush(budget: Duration = .seconds(20), includeContent: Bool = true,
+                         account targetAccount: String? = nil,
+                         thread targetThread: String? = nil,
+                         message targetMessage: String? = nil) async -> Bool {
         guard budget > .zero, !Task.isCancelled, let sync = mailboxSync else { return false }
         let deadline = ContinuousClock.now + budget
         return await withTaskGroup(of: Bool.self) { group in
             group.addTask { @MainActor in
-                await self.pullFromPush(sync, until: deadline, includeContent: includeContent)
+                await self.pullFromPush(sync, until: deadline, includeContent: includeContent,
+                                        targetAccount: targetAccount, targetThread: targetThread, targetMessage: targetMessage)
             }
             group.addTask {
                 try? await Task.sleep(until: deadline, clock: .continuous)
@@ -1977,7 +2209,10 @@ import GRDB
     }
 
     private func pullFromPush(_ sync: GmailMailboxSync, until deadline: ContinuousClock.Instant,
-                              includeContent: Bool) async -> Bool {
+                              includeContent: Bool,
+                              targetAccount: String? = nil,
+                              targetThread: String? = nil,
+                              targetMessage: String? = nil) async -> Bool {
         pushCatchUp += 1
         paceGauge.enterWindow()
         defer { pushCatchUp -= 1; paceGauge.leaveWindow() }
@@ -1986,10 +2221,29 @@ import GRDB
         // elsewhere the pull stops with the window (`worksUnseen`).
         defer { kickCloud() }
         var ok = false
+        let normalizedTarget = targetAccount?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if includeContent, let account = normalizedTarget, !account.isEmpty,
+           let thread = targetThread, !thread.isEmpty {
+            let loaded = await loadConversationOnDemand(
+                MailConversationID(account: account, thread: thread),
+                hintMessageID: targetMessage,
+                scheduleFollowUp: false
+            )
+            if loaded == .loaded { ok = true }
+        }
         let connected = accounts.filter { $0.state == .connected }
         let split = lastPushAccount.flatMap { last in connected.firstIndex { $0.id == last } }.map { $0 + 1 } ?? 0
-        // Resume after the last attempted account if the previous window expired partway.
-        for account in connected[split...] + connected[..<split] {
+        // Resume after the last attempted account if the previous window expired partway,
+        // putting any pushed account first.
+        let rotated = connected[split...] + connected[..<split]
+        let ordered: [MailAccount]
+        if let normalizedTarget, !normalizedTarget.isEmpty {
+            ordered = rotated.filter { $0.id.lowercased() == normalizedTarget }
+                + rotated.filter { $0.id.lowercased() != normalizedTarget }
+        } else {
+            ordered = Array(rotated)
+        }
+        for account in ordered {
             guard !Task.isCancelled, ContinuousClock.now < deadline else { return ok }
             guard (syncRetryAt[account.id] ?? .distantPast) <= clock.now else { continue }
             lastPushAccount = account.id
@@ -2016,9 +2270,10 @@ import GRDB
             }
         }
         guard includeContent, let pull = cloudPull else { return ok }
+        let fillArchive = normalizedTarget == nil || normalizedTarget?.isEmpty == true
         while ContinuousClock.now < deadline, !Task.isCancelled {
             let step: MailCloudPull.Step
-            do { step = try await pull.step(fill: true) }
+            do { step = try await pull.step(fill: fillArchive) }
             catch { reportReadFailure("cloud pull " + Self.failureDetail(error)); break }
             reportPullProblems(step)
             for item in step.fallback where item.urgent { enqueue(.body(item.id), priority: true) }

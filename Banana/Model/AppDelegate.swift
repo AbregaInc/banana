@@ -106,6 +106,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             return
             #endif
         }
+        if let target = BananaService.mailAlertTarget(userInfo) {
+            let done = UncheckedSendableBox(completionHandler)
+            MainActor.assumeIsolated { MailPushWake.handle(target: target) { done.value($0) } }
+            return
+        }
         if BananaService.isMailPush(userInfo) || BananaService.isMailAlertPush(userInfo) {
             // A cloud mailbox stored new mail: one feed pull and its text, under a background task.
             let done = UncheckedSendableBox(completionHandler)

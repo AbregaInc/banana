@@ -155,6 +155,7 @@ final class MailSession {
     let places: MailPlacesModel
     let pane: MailPaneModel
     var onConversationNotificationClear: ((_ account: String, _ thread: String?, _ message: String?) -> Void)?
+    var onRequestConversationLoad: ((_ id: MailConversationID, _ hintMessageID: String?, _ reader: MailReaderModel) -> Void)?
     /// Scroll requests for the list host, which subscribes while it is on screen.
     let hostCommands = PassthroughSubject<MailHostCommand, Never>()
 
@@ -296,7 +297,6 @@ final class MailSession {
     }
 
     private var pendingOpenRestore: MailConversationID?
-    private var pendingPushOpen: MailConversationID?
 
     /// A live list can deliver its saved first page asynchronously after the screen appears.
     func restoreOpen(_ id: MailConversationID) {
@@ -308,22 +308,18 @@ final class MailSession {
         }
     }
 
-    /// Opens a conversation from a push notification, showing its reader even before list rows land.
-    func openFromPush(_ id: MailConversationID) {
+    /// Opens a conversation from a push notification immediately and requests direct content loading.
+    func openFromPush(_ id: MailConversationID, hintMessageID: String? = nil) {
         leaveNewMessage()
         if scope.isWriting || scope.place != .mailbox(.inbox) {
             show(.inbox)
         }
         onConversationNotificationClear?(id.account, id.thread, nil)
-        if model.rows.contains(where: { $0.id == id }) {
-            pendingPushOpen = nil
-            send(.open(id))
-        } else {
-            pendingPushOpen = id
-            if navigation.open != id {
-                navigation.reader = MailReaderModel(id: id, source: source)
-                closeComposer()
-            }
+        send(.openExternal(id))
+        if let reader = navigation.reader, reader.id == id {
+            onRequestConversationLoad?(id, hintMessageID, reader)
+        }
+        if !model.rows.contains(where: { $0.id == id }) {
             source.askGmail(scope)
         }
     }
@@ -335,12 +331,6 @@ final class MailSession {
         if marked, let id = pendingOpenRestore {
             pendingOpenRestore = nil
             restoreOpen(id)
-        }
-        if let pushID = pendingPushOpen, snapshot.rows.contains(where: { $0.id == pushID }) {
-            pendingPushOpen = nil
-            if navigation.open == pushID || navigation.open == nil {
-                send(.open(pushID))
-            }
         }
     }
 
@@ -565,7 +555,7 @@ final class MailSession {
                 present(MailToast(text: targetRestriction, action: nil, lasts: nil), {})
                 return
             }
-        case .open, .close, .place:
+        case .open, .openExternal, .close, .place:
             pendingOpenRestore = nil
         case .openAndReply:
             pendingOpenRestore = nil

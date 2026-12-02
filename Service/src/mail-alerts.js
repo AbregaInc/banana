@@ -90,6 +90,7 @@ export function buildMailAlertPayload({ accountEmail, threadId, messageId, sende
       "thread-id": `mail:${accountEmail}:${threadId}`,
       category: MAIL_ALERT_CATEGORY,
       "mutable-content": 1,
+      "content-available": 1,
     },
     b: {
       k: "mail-alert",
@@ -107,6 +108,7 @@ export function buildMailBurstPayload({ accountEmail, count }) {
       sound: "default",
       "thread-id": `mail:${accountEmail}`,
       category: MAIL_ALERT_CATEGORY,
+      "content-available": 1,
     },
     b: {
       k: "mail-alert",

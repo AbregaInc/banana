@@ -260,4 +260,38 @@ final class GmailConversationLoaderTests: XCTestCase {
         let content = try await MailBlobStore(stores: stores).content(account: message.account, messageID: message.message)
         XCTAssertEqual(state, 1); XCTAssertNil(content)
     }
+
+    func testIngestCloudMessageCreatesPreparedThreadAndAttachmentTextIdempotently() async throws {
+        let (stores, api, loader) = try await setup()
+        let json = #"{"id":"m-cloud","threadId":"t-cloud","historyId":"250","internalDate":"5000","labelIds":["INBOX","UNREAD"],"snippet":"Hello from cloud","payload":{"partId":"0","mimeType":"text/plain","headers":[{"name":"From","value":"Noor Haddad <noor@plan.example>"},{"name":"Subject","value":"Direct Cloud Alert"}],"body":{"size":16,"data":"SGVsbG8gZnJvbSBjbG91ZA"}}}"#
+        let wire = try JSONDecoder().decode(GmailMessage.self, from: Data(json.utf8))
+        let cloudText = [MailCloudText.Part(partId: "2", name: "brief.txt", text: "Quarter revenue plan")]
+
+        let ingested = try await loader.ingestCloudMessage(wire, text: cloudText, account: "A@Example.com")
+        XCTAssertTrue(ingested)
+        let fullReads = await api.fullReads
+        let attachmentReads = await api.attachments
+        XCTAssertEqual(fullReads, 0)
+        XCTAssertTrue(attachmentReads.isEmpty)
+
+        let conv = try await MailConversationReader(stores: stores).conversation(
+            MailConversationID(account: "a@example.com", thread: "t-cloud")
+        )
+        XCTAssertEqual(conv?.subject, "Direct Cloud Alert")
+        XCTAssertEqual(conv?.messages.first?.body, .text)
+        let prepared = try await MailBlobStore(stores: stores).prepared(account: "a@example.com", messageID: "m-cloud")
+        XCTAssertEqual(prepared?.text.blocks.first?.runs.first?.text, "Hello from cloud")
+        let storedText = try await stores.blobs.read { try MailCloudText.text(account: "a@example.com", gmailID: "m-cloud", in: $0) }
+        XCTAssertTrue(storedText.contains("Quarter revenue plan"))
+        let states = try await stores.index.read { db -> (Int, Int, Int)? in
+            guard let row = try Row.fetchOne(db, sql: "SELECT fetch_state,prep_state,cloud_text FROM message WHERE gmail_id='m-cloud'") else { return nil }
+            return (row[0], row[1], row[2])
+        }
+        XCTAssertEqual(states?.0, 2)
+        XCTAssertEqual(states?.1, 2)
+        XCTAssertEqual(states?.2, 2)
+
+        let second = try await loader.ingestCloudMessage(wire, text: cloudText, account: "a@example.com")
+        XCTAssertTrue(second)
+    }
 }
