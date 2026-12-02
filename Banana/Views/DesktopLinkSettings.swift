@@ -126,10 +126,12 @@ struct DesktopLinkSettings: View {
                 if link.isPaired {
                     Button("Check connection") { run { try await link.checkConnection() } }
                         .disabled(waiting)
+                    #if !BANANA_PUBLIC
                     Toggle("Allow email with Mac model", isOn: Binding(
                         get: { link.allowPeerMail },
                         set: { enabled in link.setPeerMailAllowed(enabled) }))
                         .disabled(waiting)
+                    #endif
                     Button("Forget Mac", role: .destructive) {
                         update {
                             try link.forget()
