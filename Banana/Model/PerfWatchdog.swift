@@ -136,6 +136,11 @@ enum PerfWatchdog {
     nonisolated(unsafe) private static var powerSampleCount = 0
     nonisolated(unsafe) private static var lastPowerRollupAt = Date()
     nonisolated(unsafe) private static var lastKernel = kernelCounters()
+    private static let memoryPressureQueue = DispatchQueue(
+        label: "com.boris.banana.memory-pressure", qos: .userInitiated)
+    nonisolated(unsafe) private static var memoryPressureSource: DispatchSourceMemoryPressure?
+    nonisolated(unsafe) private static var lastMemoryPressureLogAt: Date = .distantPast
+    nonisolated(unsafe) private static var lastMemoryPressureWasCritical = false
 
     /// Most recent process sample for the playback heartbeat. Reading this does no
     /// measurement work; the watchdog timer has already paid for the sample.
@@ -146,6 +151,7 @@ enum PerfWatchdog {
     @MainActor
     static func start() {
         guard timer == nil else { return }
+        MainThreadSampler.remember()
 
         // TodayView re-rendered 154×/second on a bike ride and iOS killed the app for it. Three
         // things can invalidate TodayView without touching RootView — which is exactly the
@@ -222,6 +228,7 @@ enum PerfWatchdog {
         lastPowerRollupAt = now
         lastKernel = kernelCounters()
         scheduleNextSample()
+        installMemoryPressureMonitor()
     }
 
     /// AlarmStore, SmartScheduleStore, OnboardingStore and AppSettings are not singletons — unlike
@@ -383,6 +390,95 @@ enum PerfWatchdog {
             "physicalMB": .number((Double(ProcessInfo.processInfo.physicalMemory) / 1_048_576).rounded()),
             "foreground": .flag(isForeground),
         ])
+    }
+
+    /// Listen to kernel memory-pressure warnings off `@MainActor`: a 1-second runaway allocation
+    /// kills the process well before the 15-second watchdog timer fires (and often while the main
+    /// thread is pinned). Zero polling when memory is healthy.
+    private static func installMemoryPressureMonitor() {
+        guard memoryPressureSource == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical], queue: memoryPressureQueue)
+        source.setEventHandler { [weak source] in
+            guard let source else { return }
+            handleMemoryPressure(source.data)
+        }
+        memoryPressureSource = source
+        source.resume()
+    }
+
+    private static func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        let critical = event.contains(.critical)
+        let level = critical ? "critical" : "warning"
+        let now = Date()
+        let cooldown: TimeInterval = critical ? 5 : 10
+        let escalating = critical && !lastMemoryPressureWasCritical
+        guard escalating || now.timeIntervalSince(lastMemoryPressureLogAt) >= cooldown else {
+            return
+        }
+        lastMemoryPressureLogAt = now
+        lastMemoryPressureWasCritical = critical
+
+        ImageCache.shared.clearMemory()
+
+        let footprint = MemoryLog.footprintMB()
+        let available = MemoryLog.availableMB()
+        let stack = MainThreadSampler.sample(most: 32)
+        let signature = stack.flatMap(MainThreadSampler.signature(of:))
+        let topFrames = compactFrames(from: stack, limit: 6)
+        let imageSlide = appImageSlide(from: stack)
+        let availText = available.map { " avail=\(Int($0.rounded()))MB" } ?? ""
+        let imageText = imageSlide.map { " image=\($0)" } ?? ""
+        let framesText = topFrames.isEmpty ? "" : " frames=\(topFrames)"
+
+        PlaybackDiagnostics.shared.logImmediately(
+            "🧠 MEMORY PRESSURE \(level)",
+            "footprint=\(Int(footprint.rounded()))MB\(availText) sig=\(signature ?? "unknown")\(imageText)\(framesText)")
+
+        if critical || footprint >= memoryAlarmMB {
+            Task { @MainActor in
+                var numbers: [String: ProblemReport.Value] = [
+                    "footprintMB": .number(footprint.rounded()),
+                    "alarmMB": .number(memoryAlarmMB.rounded()),
+                    "physicalMB": .number((Double(ProcessInfo.processInfo.physicalMemory) / 1_048_576).rounded()),
+                    "critical": .flag(critical),
+                    "foreground": .flag(isForeground),
+                ]
+                if let available { numbers["availableMB"] = .number(available.rounded()) }
+                ProblemReporter.shared.spike(
+                    .memory,
+                    signature: signature ?? latestActivity,
+                    numbers: numbers,
+                    stack: stack)
+            }
+        }
+    }
+
+    private static func compactFrames(from stack: String?, limit: Int) -> String {
+        guard let stack else { return "" }
+        let frames = stack
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .prefix(while: { !$0.isEmpty && !$0.hasPrefix("Binary images:") })
+            .prefix(limit)
+            .map { line -> String in
+                let parts = line.split(separator: "\t")
+                guard parts.count >= 3 else { return String(line) }
+                return "\(parts[0]):\(parts[1]) \(parts[2])"
+            }
+        return frames.joined(separator: " | ")
+    }
+
+    private static func appImageSlide(from stack: String?) -> String? {
+        guard let stack,
+              let executable = Bundle.main.executableURL?.lastPathComponent,
+              let marker = stack.range(of: "\nBinary images:\n") else { return nil }
+        for line in stack[marker.upperBound...].split(separator: "\n") {
+            let parts = line.split(separator: "\t")
+            if parts.count >= 3, parts[0] == executable[...] {
+                return "\(parts[0])@\(parts[2])(\(parts[1]))"
+            }
+        }
+        return nil
     }
 
     /// Diagnostics must not become the battery problem they are diagnosing. A five-second

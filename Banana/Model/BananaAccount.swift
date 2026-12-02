@@ -273,7 +273,7 @@ final class BananaAccount: ObservableObject {
         await refresh()
     }
 
-    private var sharedRefresh: Task<Bool, Never>?
+    private var sharedRefresh: (id: UUID, task: Task<Bool, Never>)?
     private var sharedRefreshFailedAt: Date?
 
     /// One refresh for everyone waiting on the account at the same moment: at launch the account
@@ -281,14 +281,20 @@ final class BananaAccount: ObservableObject {
     /// after one fails it answers at once, so work that waits on it offline is not held each time.
     @discardableResult
     func refreshShared() async -> Bool {
-        if let sharedRefresh { return await sharedRefresh.value }
+        if let running = sharedRefresh { return await running.task.value }
         if let failed = sharedRefreshFailedAt, Date().timeIntervalSince(failed) < 60 { return false }
-        let task = Task { await self.refresh() }
-        sharedRefresh = task
-        let answered = await task.value
-        sharedRefresh = nil
-        sharedRefreshFailedAt = answered ? nil : Date()
-        return answered
+        let id = UUID()
+        let task = Task { @MainActor [weak self] () -> Bool in
+            guard let self else { return false }
+            defer {
+                if self.sharedRefresh?.id == id { self.sharedRefresh = nil }
+            }
+            let answered = await self.refresh()
+            if self.isSignedIn { self.sharedRefreshFailedAt = answered ? nil : Date() }
+            return answered
+        }
+        sharedRefresh = (id, task)
+        return await task.value
     }
 
     /// True when the service answered with the account.
@@ -354,25 +360,23 @@ final class BananaAccount: ObservableObject {
     }
 
     /// What the service last accepted from this device, under which session, and when.
-    private var registered: (device: BananaService.Device, session: String, at: Date)?
-    private var registering: Task<Void, Never>?
+    private let registrar = BananaService.DeviceRegistrar()
     private func registerDevice() async {
-        guard isSignedIn, let session else { return }
-        if let inFlight = registering {
-            await inFlight.value
-            return await registerDevice()
-        }
-        let device = device()
-        guard BananaService.registrationDue(device, session: session, last: registered, now: Date()) else { return }
-        let task = Task { [weak self] in
-            guard let self, case let (_, status)? = await self.send(.device(device)), status == 204 else { return }
-            self.registered = (device, session, Date())
-            self.pushRegistered = device.push != nil
-            PlaybackDiagnostics.shared.log("☁️ account", "device registered, push \(device.push == nil ? "no" : "yes") (\(device.pushEnv))")
-        }
-        registering = task
-        await task.value
-        registering = nil
+        await registrar.registerIfDue(
+            current: { [weak self] in
+                guard let self, self.isSignedIn, let session = self.session else { return nil }
+                return (session, self.device())
+            },
+            send: { [weak self] device in
+                guard let self, case let (_, status)? = await self.send(.device(device)) else { return false }
+                return status == 204
+            },
+            onRegistered: { [weak self] device in
+                guard let self else { return }
+                self.pushRegistered = device.push != nil
+                PlaybackDiagnostics.shared.log("☁️ account", "device registered, push \(device.push == nil ? "no" : "yes") (\(device.pushEnv))")
+            }
+        )
     }
 
     /// This install's id, as the service knows the device; the data platform's clocks carry it.
@@ -832,7 +836,8 @@ final class BananaAccount: ObservableObject {
         FeatureAccessStore.shared.bind(session: nil, host: BananaService.host)
         account = nil
         pushRegistered = false
-        registered = nil
+        registrar.reset()
+        sharedRefreshFailedAt = nil
         reportedHeld = nil
         reportedAlertSettings = nil
         if let refused {

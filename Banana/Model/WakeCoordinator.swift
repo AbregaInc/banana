@@ -67,11 +67,11 @@ final class WakeCoordinator {
         }
 
         let task = Task { @MainActor [self] in
+            defer { self.wakeStartTask = nil }
             await performStartWake(reason: reason)
         }
         wakeStartTask = task
         await task.value
-        wakeStartTask = nil
     }
 
     private func performStartWake(reason: String) async {

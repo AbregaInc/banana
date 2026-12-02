@@ -368,11 +368,11 @@ final class WeatherStore: NSObject, ObservableObject {
         }
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.refreshTask = nil }
             await self.performRefresh()
         }
         refreshTask = task
         await task.value
-        refreshTask = nil
     }
 
     private func performRefresh() async {

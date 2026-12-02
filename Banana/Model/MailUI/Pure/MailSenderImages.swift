@@ -177,16 +177,17 @@ actor MailSenderImages {
         }
         if let running = downloads[id] { return await running.value }
         let service = self.service
-        let task = Task<Data?, Never> { try? await service.bytes(id) }
-        downloads[id] = task
-        let data = await task.value
-        downloads[id] = nil
-        if let data {
+        let directory = self.directory
+        let task = Task<Data?, Never> {
+            defer { self.downloads[id] = nil }
+            guard let data = try? await service.bytes(id) else { return nil }
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try? data.write(to: file, options: .atomic)
-            trimDisk()
+            self.trimDisk()
+            return data
         }
-        return data
+        downloads[id] = task
+        return await task.value
     }
 
     /// Keeps the folder under `diskLimit`, removing the files shown longest ago.

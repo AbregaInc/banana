@@ -48,7 +48,50 @@ enum BananaService {
         return now.timeIntervalSince(last.at) >= registrationLasts
     }
 
-    struct Device: Codable, Equatable {
+    /// Serializes device registration requests on the main actor without recursive re-entry:
+    /// an in-flight registration clears its own slot before returning, so any waiter that wakes
+    /// first (Swift resumes `Task.value` waiters LIFO) never observes a finished task as still
+    /// running. When the device description changes mid-flight (e.g. a push token arrives),
+    /// waiting callers re-check `registrationDue` after the active request finishes.
+    @MainActor
+    final class DeviceRegistrar {
+        private(set) var last: (device: Device, session: String, at: Date)?
+        private var inFlight: (id: UUID, task: Task<Void, Never>)?
+        private var generation: UInt64 = 0
+
+        func reset() {
+            generation &+= 1
+            last = nil
+        }
+
+        func registerIfDue(
+            current: @escaping @MainActor () -> (session: String, device: Device)?,
+            now: @escaping @MainActor () -> Date = Date.init,
+            send: @escaping @MainActor (Device) async -> Bool,
+            onRegistered: @escaping @MainActor (Device) -> Void
+        ) async {
+            while let running = inFlight {
+                await running.task.value
+            }
+            guard let (session, device) = current() else { return }
+            guard BananaService.registrationDue(device, session: session, last: last, now: now()) else { return }
+            let id = UUID()
+            let startGeneration = generation
+            let task = Task { @MainActor [weak self] in
+                defer {
+                    if self?.inFlight?.id == id { self?.inFlight = nil }
+                }
+                guard await send(device) else { return }
+                guard let self, self.generation == startGeneration, current()?.session == session else { return }
+                self.last = (device, session, now())
+                onRegistered(device)
+            }
+            inFlight = (id, task)
+            await task.value
+        }
+    }
+
+    struct Device: Codable, Equatable, Sendable {
         var id: String
         /// iphone, ipad or mac.
         var platform: String

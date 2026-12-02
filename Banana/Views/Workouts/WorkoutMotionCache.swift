@@ -41,15 +41,19 @@ final class WorkoutMotionCache: ObservableObject {
     private func rawMotionSamples(for workout: FitnessSessionSummary, fitness: FitnessStore) async -> [FitnessSample] {
         if let cached = rawCache[workout.id] { return cached }
         if let running = rawInFlight[workout.id] { return await running.value }
-        let task = Task<[FitnessSample], Never> {
-            guard fitness.hasLocalSamples(workout.id) else { return [] }
-            return await fitness.samples(for: workout.id, kinds: [.accel, .distance, .strokeCount, .speed, .strideLength])
+        let task = Task<[FitnessSample], Never> { @MainActor [weak self] in
+            defer { self?.rawInFlight[workout.id] = nil }
+            let raw: [FitnessSample]
+            if fitness.hasLocalSamples(workout.id) {
+                raw = await fitness.samples(for: workout.id, kinds: [.accel, .distance, .strokeCount, .speed, .strideLength])
+            } else {
+                raw = []
+            }
+            self?.rawCache[workout.id] = raw
+            return raw
         }
         rawInFlight[workout.id] = task
-        let raw = await task.value
-        rawInFlight[workout.id] = nil
-        rawCache[workout.id] = raw
-        return raw
+        return await task.value
     }
 
     /// Returns `nil` when there is no local raw-sample file (`FitnessStore.hasLocalSamples` is
@@ -77,7 +81,8 @@ final class WorkoutMotionCache: ObservableObject {
     private func entry(for workout: FitnessSessionSummary, fitness: FitnessStore) async -> WorkoutMotionCacheEntry {
         if let cached = cache[workout.id] { return cached }
         if let running = inFlight[workout.id] { return await running.value }
-        let task = Task<WorkoutMotionCacheEntry, Never> {
+        let task = Task<WorkoutMotionCacheEntry, Never> { @MainActor [weak self] in
+            defer { self?.inFlight[workout.id] = nil }
             let sampleFileSize = fitness.samplesFileSize(workout.id)
             let cacheURL = fitness.motionCacheURL(workout.id)
             // `Task.detached`, not a direct call: decoding a multi-megabyte cache file (measured
@@ -88,8 +93,14 @@ final class WorkoutMotionCache: ObservableObject {
                     WorkoutMotionDiskCache.load(from: cacheURL, sampleFileSize: sampleFileSize)
                 }
                 if let disk = await diskLoad.value {
+                    self?.cache[workout.id] = disk
                     return disk
                 }
+            }
+            guard let self else {
+                return WorkoutMotionCacheEntry(version: WorkoutMotionDiskCache.version,
+                                               sampleFileSize: sampleFileSize ?? -1,
+                                               result: nil, handPath: nil)
             }
 
             let raw = await self.rawMotionSamples(for: workout, fitness: fitness)
@@ -153,13 +164,11 @@ final class WorkoutMotionCache: ObservableObject {
                     WorkoutMotionDiskCache.save(fresh, to: cacheURL)
                 }.value
             }
+            self.cache[workout.id] = fresh
             return fresh
         }
         inFlight[workout.id] = task
-        let fresh = await task.value
-        inFlight[workout.id] = nil
-        cache[workout.id] = fresh
-        return fresh
+        return await task.value
     }
 
     /// Lap-start timestamps, cumulative seconds since the workout start — `boundaries[i]` is the

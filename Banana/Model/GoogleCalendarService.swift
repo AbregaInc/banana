@@ -395,11 +395,11 @@ final class GoogleCalendarService: ObservableObject {
         }
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.restorationTask = nil }
             await self.performRestore()
         }
         restorationTask = task
         await task.value
-        restorationTask = nil
     }
 
     /// Connect a Google account, asking for every scope (`GoogleScopes.all`). The calendar is

@@ -583,11 +583,11 @@ final class HealthKitStore: ObservableObject {
         }
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.refreshTask = nil }
             await self.performRefresh()
         }
         refreshTask = task
         await task.value
-        refreshTask = nil
     }
 
     private func performRefresh() async {
@@ -897,16 +897,16 @@ final class HealthKitStore: ObservableObject {
             return cached.value
         }
         if let task = rhythmTasks[key] { return await task.value }
-        let task = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] () -> RhythmHealth in
             guard let self else { return RhythmHealth() }
-            return await self.fetchRhythmHealth(from: start, to: end, bucket: bucket)
+            defer { self.rhythmTasks[key] = nil }
+            let value = await self.fetchRhythmHealth(from: start, to: end, bucket: bucket)
+            self.rhythmCache[key] = Cached(value: value, fetchedAt: Date())
+            self.pruneRangeCaches()
+            return value
         }
         rhythmTasks[key] = task
-        let value = await task.value
-        rhythmTasks[key] = nil
-        rhythmCache[key] = Cached(value: value, fetchedAt: Date())
-        pruneRangeCaches()
-        return value
+        return await task.value
     }
 
     private func fetchRhythmHealth(
@@ -941,15 +941,15 @@ final class HealthKitStore: ObservableObject {
         if let task = metricTasks[key] { return await task.value }
         let task: Task<[MetricPoint], Never> = Task { @MainActor [weak self] in
             guard let self else { return [MetricPoint]() }
-            return await self.fetchMetricSeries(
+            defer { self.metricTasks[key] = nil }
+            let value = await self.fetchMetricSeries(
                 kind, from: start, to: end, bucket: bucket)
+            self.metricCache[key] = Cached(value: value, fetchedAt: Date())
+            self.pruneRangeCaches()
+            return value
         }
         metricTasks[key] = task
-        let value = await task.value
-        metricTasks[key] = nil
-        metricCache[key] = Cached(value: value, fetchedAt: Date())
-        pruneRangeCaches()
-        return value
+        return await task.value
     }
 
     private func fetchMetricSeries(

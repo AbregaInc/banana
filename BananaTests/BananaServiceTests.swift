@@ -317,4 +317,237 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(CalendarReadProblems.summary([("Work", "Not found"), ("Family", signedOut), ("Fitness", signedOut)], calendars: 5),
                        ["Not found (Work)", signedOut + " (Family, Fitness)"])
     }
+
+    @MainActor
+    func testConcurrentDeviceRegistrationsShareOneInFlightRequestWithoutRecursing() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var firstDevice = device
+        firstDevice.push = "token-1"
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", firstDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+        XCTAssertEqual(sent.count, 1)
+
+        let waiter = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", firstDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return true
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        await Task.yield()
+
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+        await waiter.value
+
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(registered, [firstDevice])
+    }
+
+    @MainActor
+    func testDeviceChangeMidFlightTriggersFollowUpRegistrationAfterInFlightCompletes() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var currentDevice = device
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", currentDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+
+        currentDevice.push = "abcd"
+        let waiter = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", currentDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return true
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        await Task.yield()
+
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+        await waiter.value
+
+        XCTAssertEqual(sent.map(\.push), [nil, "abcd"])
+        XCTAssertEqual(registered.map(\.push), [nil, "abcd"])
+    }
+
+    @MainActor
+    func testManyConcurrentDeviceRegistrationsCompleteWithOneRequest() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", self.device) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+
+        let waiters = (0..<10).map { _ in
+            Task { @MainActor in
+                await registrar.registerIfDue(
+                    current: { ("s1", self.device) },
+                    send: { candidate in
+                        sent.append(candidate)
+                        return true
+                    },
+                    onRegistered: { registered.append($0) }
+                )
+            }
+        }
+        await Task.yield()
+
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+        for waiter in waiters { await waiter.value }
+
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(registered.count, 1)
+    }
+
+    @MainActor
+    func testSignOutMidFlightIgnoresLateRegistrationSuccess() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var signedIn = true
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { signedIn ? ("s1", self.device) : nil },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+
+        signedIn = false
+        registrar.reset()
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertNil(registrar.last)
+        XCTAssertTrue(registered.isEmpty)
+    }
+
+    @MainActor
+    func testCancelledCreatorStillClearsInFlightForWaiters() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var currentDevice = device
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", currentDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+
+        currentDevice.push = "new-token"
+        let waiter = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", currentDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return true
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        await Task.yield()
+
+        first.cancel()
+        await Task.yield()
+
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+        await waiter.value
+
+        XCTAssertEqual(sent.map(\.push), [nil, "new-token"])
+        XCTAssertEqual(registered.map(\.push), [nil, "new-token"])
+    }
 }
