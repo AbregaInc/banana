@@ -126,6 +126,9 @@ struct MenuBarAgendaPanel: View {
                 // The booking link, copied from wherever the Mac is (⇧⌘L in the app).
                 CopyBookingLinkButton(confirm: false)
                     .buttonStyle(.inline)
+                #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                DesktopLinkMenuStatusRow()
+                #endif
                 HStack {
                     Button("Open Banana") { activateMainWindow() }
                     Spacer()
@@ -215,6 +218,27 @@ struct MenuBarAgendaPanel: View {
         }
     }
 }
+
+#if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+private struct DesktopLinkMenuStatusRow: View {
+    @ObservedObject private var link = DesktopAssistantLink.shared
+
+    var body: some View {
+        if link.isPaired {
+            let summary: String = {
+                if link.activePeerRequests > 0 { return "Desktop Link · Serving" }
+                if link.cloudEnabled {
+                    return link.cloudConnected ? "Desktop Link · Ready · Cloud" : "Desktop Link · Ready"
+                }
+                return link.hosting ? "Desktop Link · Ready" : "Desktop Link · Starting"
+            }()
+            Label(summary, systemImage: link.activePeerRequests > 0 ? "bolt.horizontal.fill" : "desktopcomputer")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+#endif
 
 /// ⌃⌘J from any app: join the meeting in progress, or the next one within the hour.
 ///

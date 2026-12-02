@@ -406,6 +406,34 @@ test('macLocalProvider dispatches guardrailedGeneration for directToolUse, keeps
       )
       .result();
     assert.equal(fallbackSawSelect, true);
+
+    // 4. allowPeerMail: true preserves deviceOnlyMailTools when paired.
+    const observedMailPeerTools: string[][] = [];
+    models.setProvider(
+      macLocalProvider(
+        { modelId: 'gemma-paired-mail', name: 'Gemma Paired Mail', contextWindow: 32768, maxTokens: 3072, directToolUse: true },
+        async (input) => {
+          observedMailPeerTools.push(input.tools.map((t) => t.name));
+          return { content: [{ type: 'text', text: 'Paired Mac mail answer.' }] };
+        },
+        async (sessionId) => (sessionId === 'allowed-session' ? 'mac-peer' : undefined),
+        { allowPeerMail: true },
+      ),
+    );
+    await models
+      .streamSimple(
+        models.getModel('mac-local', 'gemma-paired-mail')!,
+        normalizeContext({
+          messages: [{ role: 'user', content: 'Read email', timestamp: 5 }],
+          tools: [
+            { name: 'read_mail_thread', description: 'Mail', parameters: defaultTools[0].parameters as any },
+            { name: 'list_calendar_events', description: 'Cal', parameters: defaultTools[4].parameters as any },
+          ],
+        }),
+        { sessionId: 'allowed-session' } as any,
+      )
+      .result();
+    assert.deepEqual(observedMailPeerTools, [['read_mail_thread', 'list_calendar_events']]);
   } finally {
     cleanup();
   }

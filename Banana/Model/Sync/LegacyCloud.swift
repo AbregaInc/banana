@@ -564,7 +564,7 @@ enum LegacyInventory {
     /// Types that never lived in iCloud (booking types and where the owner will be, the service's
     /// own): no legacy channel carries them, so no tier's coverage waits for them (`MoveOver`
     /// counts only channel types).
-    static let withoutLegacy: Set<String> = ["plan.bookingType", "plan.whereabouts"]
+    static let withoutLegacy: Set<String> = ["plan.bookingType", "plan.whereabouts", "assistant.conversation"]
 
     /// The key-value keys and their types; `keptKeys` aren't here.
     static let keys: [String: String] = [

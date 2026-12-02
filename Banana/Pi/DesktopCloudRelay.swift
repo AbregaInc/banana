@@ -48,6 +48,44 @@ enum DesktopCloudRelay {
         Data((challenge + id + (response ? "response" : "request")).utf8)
     }
 
+    private static func chunkContext(_ id: String, _ challenge: String) -> Data {
+        Data((challenge + id + "chunk").utf8)
+    }
+
+    static func sealChunk(_ value: DesktopPeerLink.Response, id: String, challenge: String,
+                          pairing: DesktopPeerLink.Pairing) throws -> Data {
+        guard valid(id), valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
+        let encoded = try JSONEncoder().encode(value)
+        let sealed = try ChaChaPoly.seal(encoded, using: key(pairing), authenticating: chunkContext(id, challenge))
+        var frame = Data([0x2b])
+        frame.append(contentsOf: id.utf8)
+        frame.append(sealed.combined)
+        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
+        return frame
+    }
+
+    static func openChunk(frame: Data, id: String, challenge: String,
+                          pairing: DesktopPeerLink.Pairing) throws -> DesktopPeerLink.Response {
+        guard (61...maximumFrame).contains(frame.count),
+              frame.first == 0x2b,
+              let frameID = String(data: frame.subdata(in: 1..<33), encoding: .ascii),
+              frameID == id, valid(challenge) else {
+            throw DesktopPeerLink.Failure.invalidMessage
+        }
+        let sealed = try ChaChaPoly.SealedBox(combined: frame.dropFirst(33))
+        return try JSONDecoder().decode(
+            DesktopPeerLink.Response.self,
+            from: ChaChaPoly.open(sealed, using: key(pairing), authenticating: chunkContext(id, challenge))
+        )
+    }
+
+    private final class ActivityClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last = ContinuousClock.now
+        func touch() { lock.withLock { last = .now } }
+        func deadline(after timeout: Duration) -> ContinuousClock.Instant { lock.withLock { last + timeout } }
+    }
+
     private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -78,24 +116,46 @@ enum DesktopCloudRelay {
 
     static func exchange(_ request: DesktopPeerLink.Request, over url: URLRequest, pairing: DesktopPeerLink.Pairing,
                          timeout: Duration) async throws -> DesktopPeerLink.Response {
+        try await exchangeStream(request, over: url, pairing: pairing, timeout: timeout) { _ in }
+    }
+
+    static func exchangeStream(_ request: DesktopPeerLink.Request, over url: URLRequest, pairing: DesktopPeerLink.Pairing,
+                               timeout: Duration,
+                               onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void) async throws -> DesktopPeerLink.Response {
         let socket = Socket(url)
         defer { socket.close() }
+        let clock = ActivityClock()
         return try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: DesktopPeerLink.Response.self) { group in
                 group.addTask {
                     guard case .string(let challenge) = try await socket.task.receive(), valid(challenge) else {
                         throw DesktopPeerLink.Failure.invalidMessage
                     }
+                    clock.touch()
                     let id = nonce()
                     try await socket.task.send(.data(try seal(request, id: id, challenge: challenge, pairing: pairing, response: false)))
-                    guard case .data(let frame) = try await socket.task.receive() else {
-                        throw DesktopPeerLink.Failure.invalidMessage
+                    while true {
+                        guard case .data(let frame) = try await socket.task.receive() else {
+                            throw DesktopPeerLink.Failure.invalidMessage
+                        }
+                        clock.touch()
+                        if frame.first == 0x2b {
+                            let chunk = try openChunk(frame: frame, id: id, challenge: challenge, pairing: pairing)
+                            await onChunk(chunk)
+                            continue
+                        }
+                        return try open(DesktopPeerLink.Response.self, frame: frame, id: id, challenge: challenge,
+                                        pairing: pairing, response: true)
                     }
-                    return try open(DesktopPeerLink.Response.self, frame: frame, id: id, challenge: challenge,
-                                    pairing: pairing, response: true)
                 }
                 group.addTask {
-                    try await Task.sleep(for: timeout)
+                    while true {
+                        let deadline = clock.deadline(after: timeout)
+                        let now = ContinuousClock.now
+                        if now >= deadline { break }
+                        let step = min(now.duration(to: deadline), .seconds(5))
+                        try await Task.sleep(for: max(step, .milliseconds(50)))
+                    }
                     socket.close()
                     throw DesktopPeerLink.Failure.timeout
                 }
