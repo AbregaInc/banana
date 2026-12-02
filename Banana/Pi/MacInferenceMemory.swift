@@ -2,8 +2,9 @@
 import Darwin
 import Foundation
 
-/// A lower-bound estimate of headroom. Inactive anonymous pages may require swapping;
-/// the system's speculative pages are already included in free_count on Darwin.
+/// macOS-native reclaimable headroom from Darwin VM statistics: free non-speculative
+/// pages, volatile purgeable memory, and reclaimable file-backed cache (`external_page_count`),
+/// excluding non-purgeable anonymous app memory, wired memory, and compressed pages.
 struct MacInferenceMemory {
     let pressure: Int32
     let headroom: UInt64
@@ -19,6 +20,17 @@ struct MacInferenceMemory {
     static let runtimeScratch = gib
     var reserve: UInt64 { min(8 * Self.gib, max(2 * Self.gib, physicalBytes / 16)) }
 
+    /// Reclaimable bytes from a `vm_statistics64` snapshot without double-counting
+    /// speculative pages (present in both `free_count` and `external_page_count` on Darwin).
+    static func headroomBytes(from vm: vm_statistics64, pageSize: UInt64, physicalBytes: UInt64) -> UInt64 {
+        let free = UInt64(vm.free_count)
+        let speculative = UInt64(vm.speculative_count)
+        let freeNonSpeculative = free > speculative ? free - speculative : 0
+        let pages = freeNonSpeculative + UInt64(vm.purgeable_count) + UInt64(vm.external_page_count)
+        let (bytes, overflow) = pages.multipliedReportingOverflow(by: pageSize)
+        return overflow ? physicalBytes : min(bytes, physicalBytes)
+    }
+
     static func current() -> Self? {
         var level: Int32 = 0
         var size = MemoryLayout.size(ofValue: level)
@@ -33,14 +45,12 @@ struct MacInferenceMemory {
             }
         }
         guard status == KERN_SUCCESS else { return nil }
-        // At least this many inactive pages must be file-backed, even if every anonymous
-        // page is inactive. Purgeable anonymous memory is independently reclaimable.
-        let inactive = UInt64(vm.inactive_count)
-        let anonymous = UInt64(vm.internal_page_count)
-        let inactiveFiles = inactive > anonymous ? inactive - anonymous : 0
-        let pages = UInt64(vm.free_count) + UInt64(vm.purgeable_count) + inactiveFiles
-        return Self(pressure: level, headroom: pages * UInt64(vm_kernel_page_size),
-                    physicalBytes: ProcessInfo.processInfo.physicalMemory, swapoutBytes: vm.swapouts * UInt64(vm_kernel_page_size))
+        let pageSize = UInt64(vm_kernel_page_size)
+        let physicalBytes = ProcessInfo.processInfo.physicalMemory
+        let headroom = headroomBytes(from: vm, pageSize: pageSize, physicalBytes: physicalBytes)
+        let (swapoutBytes, swapOverflow) = vm.swapouts.multipliedReportingOverflow(by: pageSize)
+        return Self(pressure: level, headroom: headroom, physicalBytes: physicalBytes,
+                    swapoutBytes: swapOverflow ? .max : swapoutBytes)
     }
 
     /// Detect a burst in the machine-wide swap counter. It does not identify the

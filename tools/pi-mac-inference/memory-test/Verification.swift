@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MacLocalInference runs its normal native launch, readiness and generation paths. Only
@@ -33,6 +34,52 @@ enum AppleFoundationModel {
         precondition(!warm.admits(weightBytes: 1, resident: false))
         precondition(!MacInferenceMemory(pressure: 4, headroom: 100 * gib, physicalBytes: 16 * gib).admits(weightBytes: 1, resident: true))
         precondition(MacInferenceMemory.current() != nil)
+        let pageSize: UInt64 = 16_384
+        var snapshot = vm_statistics64()
+        snapshot.free_count = 80_370
+        snapshot.speculative_count = 10_000
+        snapshot.purgeable_count = 21_363
+        snapshot.active_count = 1_663_796
+        snapshot.inactive_count = 1_649_973
+        snapshot.internal_page_count = 1_815_750
+        snapshot.external_page_count = 1_511_960
+        let reportedHeadroom = MacInferenceMemory.headroomBytes(from: snapshot, pageSize: pageSize, physicalBytes: 64 * gib)
+        precondition(reportedHeadroom == (70_370 + 21_363 + 1_511_960) * pageSize)
+        let reportedMem = MacInferenceMemory(pressure: 1, headroom: reportedHeadroom, physicalBytes: 64 * gib)
+        precondition(reportedMem.admits(weightBytes: 3_100_000_000, resident: false))
+        precondition(reportedMem.admits(weightBytes: 14_300_000_000, resident: false))
+        precondition(!reportedMem.admits(weightBytes: 18 * gib, resident: false))
+        precondition(!MacInferenceMemory(pressure: 2, headroom: reportedHeadroom, physicalBytes: 64 * gib).admits(weightBytes: 3_100_000_000, resident: false))
+
+        var dedupVM = vm_statistics64()
+        dedupVM.free_count = 1_000
+        dedupVM.speculative_count = 400
+        dedupVM.purgeable_count = 200
+        dedupVM.external_page_count = 500
+        precondition(MacInferenceMemory.headroomBytes(from: dedupVM, pageSize: pageSize, physicalBytes: 16 * gib) == (600 + 200 + 500) * pageSize)
+
+        var underflowVM = vm_statistics64()
+        underflowVM.free_count = 100
+        underflowVM.speculative_count = 500
+        underflowVM.purgeable_count = 200
+        underflowVM.external_page_count = 500
+        precondition(MacInferenceMemory.headroomBytes(from: underflowVM, pageSize: pageSize, physicalBytes: 16 * gib) == (0 + 200 + 500) * pageSize)
+
+        var hugeVM = vm_statistics64()
+        hugeVM.free_count = 2_000_000
+        hugeVM.external_page_count = 1_000_000
+        precondition(MacInferenceMemory.headroomBytes(from: hugeVM, pageSize: pageSize, physicalBytes: 16 * gib) == 16 * gib)
+        precondition(MacInferenceMemory.headroomBytes(from: hugeVM, pageSize: .max, physicalBytes: 16 * gib) == 16 * gib)
+
+        var busy16VM = vm_statistics64()
+        busy16VM.free_count = 12_800
+        busy16VM.speculative_count = 1_000
+        busy16VM.purgeable_count = 12_800
+        busy16VM.external_page_count = 183_500
+        busy16VM.internal_page_count = 589_824
+        let busy16Headroom = MacInferenceMemory.headroomBytes(from: busy16VM, pageSize: pageSize, physicalBytes: 16 * gib)
+        precondition(!MacInferenceMemory(pressure: 1, headroom: busy16Headroom, physicalBytes: 16 * gib).admits(weightBytes: 3 * gib, resident: false))
+        print("Passed vm_statistics64 headroom checks (file cache, speculative dedup, clamp, busy 16 GiB)")
         var swap = MacInferenceMemory.SwapWindow()
         let start = ContinuousClock.now
         let limit = MacInferenceMemory.SwapWindow.limit
