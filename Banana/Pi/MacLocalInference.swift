@@ -439,6 +439,7 @@ final class MacLocalInference: ObservableObject {
             _ = startInFlight
             return
         }
+        let generation = stopGeneration
         let task = Task { try await self.performStartIfConfigured() }
         startInFlight = task
         let result: Result<Void, Error>
@@ -446,12 +447,18 @@ final class MacLocalInference: ObservableObject {
             try await task.value
             result = .success(())
         } catch {
-            result = .failure(error)
+            if error is CancellationError, stopGeneration != generation, stoppedForMemory {
+                result = .failure(MemoryUnavailable())
+            } else {
+                result = .failure(error)
+            }
         }
-        startInFlight = nil
-        let waiters = startWaiters
-        startWaiters.removeAll()
-        for waiter in waiters { waiter.resume(with: result) }
+        if startInFlight == task {
+            startInFlight = nil
+            let waiters = startWaiters
+            startWaiters.removeAll()
+            for waiter in waiters { waiter.resume(with: result) }
+        }
         try result.get()
     }
 
@@ -481,11 +488,11 @@ final class MacLocalInference: ObservableObject {
             if config.usesMlxServe { await Self.stopOrphanedServer(config) }
             let generation = stopGeneration
             let occupied = await portAnswers(config)
-            try Task.checkCancellation()
             if stopGeneration != generation {
                 if stoppedForMemory { throw MemoryUnavailable() }
                 throw CancellationError()
             }
+            try Task.checkCancellation()
             // Another caller may have started our worker while the probe was suspended.
             if occupied && process?.isRunning != true {
                 throw AssistantFailure(message: "Another program is using Banana's inference port. Quit it, or restart the Mac, and try again.")
@@ -539,8 +546,8 @@ final class MacLocalInference: ObservableObject {
         guard let child = process else { throw MemoryUnavailable() }
         let deadline = ContinuousClock.now.advanced(by: .seconds(240))
         while ContinuousClock.now < deadline {
-            try Task.checkCancellation()
             try requireCurrent(child)
+            try Task.checkCancellation()
             if let ids = try? await models(config) {
                 try requireCurrent(child)
                 try checkMemory(config)
