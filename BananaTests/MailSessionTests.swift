@@ -1183,5 +1183,27 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(text, "noor@plan.example|q3")
         XCTAssertEqual(text.flatMap(MailConversationID.init(text:)), id("q3"))
     }
+
+    func testOpenFromPushOpensImmediatelyRequestsLoadAndSupportsBack() {
+        let h = Harness()
+        let external = id("unlisted-push-thread")
+        var requested: [(MailConversationID, String?)] = []
+        h.session.onRequestConversationLoad = { conv, hint, reader in
+            XCTAssertEqual(reader.id, conv)
+            requested.append((conv, hint))
+        }
+
+        h.session.openFromPush(external, hintMessageID: "msg-99")
+        XCTAssertEqual(h.session.scope, MailSession.inbox)
+        XCTAssertEqual(h.session.openConversation, external)
+        XCTAssertEqual(h.session.navigation.reader?.id, external)
+        XCTAssertEqual(requested.count, 1)
+        XCTAssertEqual(requested.first?.0, external)
+        XCTAssertEqual(requested.first?.1, "msg-99")
+
+        h.session.close()
+        XCTAssertNil(h.session.openConversation)
+        XCTAssertNil(h.session.navigation.reader)
+    }
 }
 #endif

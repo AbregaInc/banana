@@ -16,7 +16,7 @@ import UIKit
     }
 
     /// Pulls what the push announced. True when a pass got through.
-    static func catchUp(budget: Duration = .seconds(20)) async -> Bool {
+    static func catchUp(budget: Duration = .seconds(20), target: BananaService.MailPushTarget? = nil) async -> Bool {
         #if BANANA_PUBLIC
         return false
         #else
@@ -47,7 +47,12 @@ import UIKit
             return result
         }
         guard let source, !Task.isCancelled else { return false }
-        let ok = await source.catchUpFromPush(budget: ContinuousClock.now.duration(to: deadline))
+        let ok = await source.catchUpFromPush(
+            budget: ContinuousClock.now.duration(to: deadline),
+            account: target?.account,
+            thread: target?.thread,
+            message: target?.message
+        )
         PlaybackDiagnostics.shared.log("☁️ push", "mail \(ok ? "pulled" : "not pulled")")
         return ok
         #endif
@@ -56,17 +61,22 @@ import UIKit
     #if os(iOS)
     /// iOS gives a background push about 30 s: the completion goes at the pass's end or after 25 s,
     /// and the work runs under a background task until then.
-    static func handle(completion: @escaping (UIBackgroundFetchResult) -> Void) {
-        Window(completion).start()
+    static func handle(target: BananaService.MailPushTarget? = nil,
+                       completion: @escaping (UIBackgroundFetchResult) -> Void) {
+        Window(target: target, completion).start()
     }
 
     @MainActor private final class Window {
+        private let target: BananaService.MailPushTarget?
         private var completion: ((UIBackgroundFetchResult) -> Void)?
         private var assertion: AppBackgroundTask?
         private var worker: Task<Void, Never>?
         private var timeout: Task<Void, Never>?
 
-        init(_ completion: @escaping (UIBackgroundFetchResult) -> Void) { self.completion = completion }
+        init(target: BananaService.MailPushTarget? = nil, _ completion: @escaping (UIBackgroundFetchResult) -> Void) {
+            self.target = target
+            self.completion = completion
+        }
 
         func start() {
             // iOS's own expiry is final: report and let go now.
@@ -75,7 +85,7 @@ import UIKit
                 self?.release()
             }
             worker = Task {
-                let ok = await MailPushWake.catchUp()
+                let ok = await MailPushWake.catchUp(target: target)
                 finish(ok ? .newData : .noData)
                 // The assertion covers the work until it has unwound, including after a
                 // timeout: suspending mid-write would hold the store's file lock.

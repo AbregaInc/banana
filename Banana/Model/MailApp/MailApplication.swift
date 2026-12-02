@@ -4,10 +4,16 @@ import Combine
 
 /// One asynchronous startup for every Mail window. Disk migration never runs on the UI queue.
 @MainActor final class MailApplication: ObservableObject {
+    struct PendingPushOpen {
+        let conversation: MailConversationID
+        let messageID: String?
+    }
+
     static let shared = MailApplication()
     @Published private(set) var session: MailSession?
     @Published private(set) var failed = false
     @Published private(set) var loading = false
+    var pendingPushOpen: PendingPushOpen?
     private var startup: Task<Void, Never>?
     private var accessObservation: AnyCancellable?
     private var accessRefresh: Task<Void, Never>?
@@ -114,7 +120,35 @@ import Combine
                 tellService: true
             )
         }
+        created.onRequestConversationLoad = { [weak self, weak created] id, hintMessageID, reader in
+            guard let self, let created else { return }
+            self.loadConversation(in: created, id: id, hintMessageID: hintMessageID, reader: reader)
+        }
+        if let pending = pendingPushOpen {
+            pendingPushOpen = nil
+            created.openFromPush(pending.conversation, hintMessageID: pending.messageID)
+        }
         session = created
+    }
+
+    private func loadConversation(in session: MailSession, id: MailConversationID, hintMessageID: String?, reader: MailReaderModel) {
+        guard let source = session.source as? MailLiveSource else { return }
+        reader.setRemoteLoadState(.loading) { [weak self, weak session, weak reader] in
+            guard let self, let session, let reader else { return }
+            self.loadConversation(in: session, id: id, hintMessageID: hintMessageID, reader: reader)
+        }
+        Task { @MainActor [weak reader] in
+            let result = await source.loadConversationOnDemand(id, hintMessageID: hintMessageID)
+            guard let reader else { return }
+            switch result {
+            case .loaded:
+                reader.setRemoteLoadState(.idle)
+            case .notFound:
+                reader.setRemoteLoadState(.notFound)
+            case .failed:
+                reader.setRemoteLoadState(.failed)
+            }
+        }
     }
 }
 

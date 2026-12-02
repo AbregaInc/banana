@@ -201,6 +201,61 @@ actor GmailConversationLoader {
         return result
     }
 
+    /// Directly ingests one full message returned by Banana Cloud (`contents`) even if its feed row
+    /// has not landed on this device yet. Safe to call on an already-indexed or newly-arrived message.
+    func ingestCloudMessage(_ message: GmailMessage, text: [MailCloudText.Part]? = nil,
+                            account rawAccount: String) async throws -> Bool {
+        let account = rawAccount.lowercased()
+        guard let messageID = message.id, !messageID.isEmpty,
+              let expectedThread = message.threadId, !expectedThread.isEmpty,
+              let floor = message.historyId else { return false }
+        try Task.checkCancellation()
+        let resolved = try await writer.transactValue { db -> (row: (rowID: Int64, thread: String, complete: Bool)?, change: MailStoreChange) in
+            let headerChange = try MailMessageImporter.apply(
+                FetchedMessage(wire: message, floor: floor, headers: MessageHeaders(payload: message.payload), structure: nil),
+                account: account, myAddresses: [account], in: db
+            )
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT m.msg_pk, t.gmail_id, (m.fetch_state=2 AND m.prep_state=2)
+                FROM message m
+                JOIN thread t ON t.thread_pk=m.thread_pk
+                JOIN account a ON a.account_pk=m.account_pk
+                WHERE a.email=? AND m.gmail_id=? AND m.vis!=4
+                """, arguments: [account, messageID]) else {
+                return (nil, headerChange)
+            }
+            let rowID: Int64 = row[0]
+            let threadID: String = row[1]
+            let complete: Bool = row[2]
+            return ((rowID, threadID, complete), headerChange)
+        }
+        guard let row = resolved, row.thread == expectedThread else { return false }
+        let id = MailMessageID(account: account, message: messageID)
+        let hasPrepared: Bool
+        if row.complete {
+            hasPrepared = try await MailBlobStore(stores: stores).prepared(account: account, messageID: messageID) != nil
+        } else {
+            hasPrepared = false
+        }
+        if !hasPrepared {
+            let fetched = try await complete(message, id: id, thread: row.thread, rowID: row.rowID, floor: floor,
+                                             access: { [token] in try await token(account) })
+            try await commit([(fetched, row.rowID, row.thread)], account: account)
+        }
+        if let text, !text.isEmpty {
+            try await stores.blobs.write { db in
+                try MailCloudText.store([(account: account, gmailID: messageID, parts: text)], in: db)
+            }
+            try await stores.index.write { db in
+                try db.execute(sql: """
+                    UPDATE message SET cloud_text=2
+                    WHERE msg_pk=? AND gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)
+                    """, arguments: [row.rowID, messageID, account])
+            }
+        }
+        return true
+    }
+
     /// What `storeCloud` did with a batch: text stored, headers only, and why any could not be stored
     /// (error kinds only: no ids, addresses or content).
     struct CloudStored: Equatable, Sendable {

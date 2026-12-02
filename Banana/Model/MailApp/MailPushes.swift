@@ -67,6 +67,10 @@ enum MailPushes {
     }
 
     private static func openInApp(_ target: BananaService.MailPushTarget) {
+        if let thread = target.thread {
+            let id = MailConversationID(account: target.account, thread: thread)
+            MailApplication.shared.pendingPushOpen = .init(conversation: id, messageID: target.message)
+        }
         #if os(macOS)
         MacNavigator.shared.section = .mail
         NSApp.activate(ignoringOtherApps: true)
@@ -74,10 +78,13 @@ enum MailPushes {
         ShellNavigation.shared.state.tab = .mail
         #endif
         Task {
-            _ = await MailPushWake.catchUp()
-            if let session = await MailApplication.shared.readySession(),
-               let thread = target.thread {
-                session.openFromPush(MailConversationID(account: target.account, thread: thread))
+            if let session = await MailApplication.shared.readySession() {
+                if let pending = MailApplication.shared.pendingPushOpen {
+                    MailApplication.shared.pendingPushOpen = nil
+                    session.openFromPush(pending.conversation, hintMessageID: pending.messageID)
+                } else if target.thread == nil {
+                    _ = await MailPushWake.catchUp(target: target)
+                }
             }
             cleared(target, tellService: true)
         }

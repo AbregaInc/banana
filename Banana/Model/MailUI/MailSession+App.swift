@@ -106,7 +106,9 @@ extension MailSession {
     func finishLaunch() {
         guard !Self.launched else { return }
         Self.launched = true
-        if let text = ShellNavigation.shared.state.mail?.open, let id = MailConversationID(text: text) {
+        if navigation.open == nil,
+           MailApplication.shared.pendingPushOpen == nil,
+           let text = ShellNavigation.shared.state.mail?.open, let id = MailConversationID(text: text) {
             restoreOpen(id)
         }
         #if DEBUG
