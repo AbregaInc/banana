@@ -153,14 +153,12 @@ final class AssistantSyncCrypto: @unchecked Sendable {
         self.keys = map
     }
 
-    #if DEBUG
     func registerTestKey(_ key: SymmetricKey) {
         guard !keychainBacked else { return }
         lock.withLock {
             keys[Self.keyID(for: key)] = key
         }
     }
-    #endif
 
     func canSeal() -> Bool {
         lock.withLock {
