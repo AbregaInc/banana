@@ -62,6 +62,48 @@ def next_build_number(tag_names: list[str], apple_builds: list[int]) -> tuple[in
     return highest + 1, where if highest else "nothing yet"
 
 
+def _load_deploy_log():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("deploy_log", Path(__file__).resolve().with_name("deploy_log.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def latest_site_deploy(entries: list[dict] | None = None) -> dict | None:
+    """Return the most recent successful LandingPage (`target == 'site'`) deploy entry."""
+    if entries is None:
+        log = _load_deploy_log()
+        try:
+            lines = log.path().read_text().splitlines()
+        except OSError:
+            return None
+        entries = []
+        for line in lines:
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                continue
+    for entry in reversed(entries):
+        if entry.get("target") == "site" and entry.get("status") == "ok":
+            return entry
+    return None
+
+
+def site() -> None:
+    print("\nSITE")
+    entry = latest_site_deploy()
+    if not entry:
+        print("  bananatheapp.com  (no deploy recorded yet via LandingPage/publish.sh)")
+        return
+    rev = entry.get("revision", "")
+    subject = git("log", "-1", "--format=%s", rev)[:70] if rev and git_ok("cat-file", "-e", f"{rev}^{{commit}}") else ""
+    at = entry.get("at", "")[:16].replace("T", " ")
+    print(f"  bananatheapp.com  {rev[:8] or '?':8}  {relation(rev)} (deployed {at})")
+    if subject:
+        print(f"                    “{subject}”")
+
+
 def services() -> None:
     print("SERVICES")
     for target, host in HOSTS.items():
@@ -128,6 +170,7 @@ def main(argv: list[str]) -> int:
     git("fetch", "-q", "origin")
     print(f"main is {git('rev-parse', '--short', 'origin/main')}; this checkout is {git('rev-parse', '--short', 'HEAD')} on {git('rev-parse', '--abbrev-ref', 'HEAD')}\n")
     services()
+    site()
     built = [] if args.no_apple else apple()
     tags()
     number, where = next_build_number(git("tag", "--list", "mac-v*", "mac-beta-v*").splitlines(), built)

@@ -35,11 +35,12 @@ except ImportError:
 SITE = Path(__file__).resolve().parent / "site"
 from store_links import TESTFLIGHT
 import store_links
-# Outside pages the Privacy Policy points to on purpose: Google's rules for its user data, and
-# where a Google account's access to Banana is taken away.
+# Outside pages the Privacy Policy or home page points to on purpose: Google's rules for its user data,
+# where a Google account's access to Banana is taken away, and NVIDIA Inception for the member badge.
 OUTSIDE = {"https://app.bananatheapp.com/", "https://github.com/AbregaInc/banana",
            "https://developers.google.com/terms/api-services-user-data-policy",
-           "https://myaccount.google.com/permissions"}
+           "https://myaccount.google.com/permissions",
+           "https://www.nvidia.com/en-us/startups/"}
 
 # Switched off or removed on 8 Oct 2026 (the list StoreListingTests keeps), plus what the
 # handoff's "Claims to avoid" and "Open marketing decisions" rule out.
