@@ -576,6 +576,10 @@ final class GoogleCalendarService: ObservableObject {
         lastError = nil
         defer { isWorking = false }
         for account in accounts { await BananaAccount.shared.googleDisconnected(email: account.email) }
+        // The service keeps the last account's session so it can still sign in and delete the
+        // account; with no Google account left here, nothing would use it. Signed out, as the
+        // dialog says, on every device.
+        await BananaAccount.shared.signOut()
         #if !PI_DEVELOPMENT
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

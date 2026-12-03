@@ -479,6 +479,12 @@ function updateAccount() {
   };
 
 }
+// A deliberate sign-out forgets what this browser saved (the server also sends Clear-Site-Data).
+function forgetSavedViews() {
+  try{for(let i=localStorage.length-1;i>=0;i--){const key=localStorage.key(i);let name=null;try{name=JSON.parse(key)?.[0];}catch{}
+    if(key==='banana.plan.mode'||name==='banana.web.view'||name==='banana.health.metrics')localStorage.removeItem(key);}}catch{}
+  planMode='day';
+}
 function signedOut() {
   sharing.clear(); receivedFeeds.clear();
   hiddenMetrics=new Set();$('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
@@ -695,7 +701,7 @@ $('#close-detail').addEventListener('click',()=>$('#detail').close());
 $('#detail').addEventListener('close',()=>{detailGeneration++;currentHealthMetric=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;$('#detail-content').replaceChildren();});
 $('#detail').addEventListener('click',(e)=>{if(e.target===$('#detail')){const b=$('#detail').getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)$('#detail').close();}});
 $('#refresh').addEventListener('click',()=>refresh());
-$('#signout').addEventListener('click',async()=>{try{await request('/app/auth/logout',{method:'POST'});signedOut();}catch(e){if(account)showNotice(e.message,true);}});
+$('#signout').addEventListener('click',async()=>{try{await request('/app/auth/logout',{method:'POST'});forgetSavedViews();signedOut();}catch(e){if(account)showNotice(e.message,true);}});
 document.addEventListener('error',(e)=>{const img=e.target;if(img instanceof HTMLImageElement&&img.closest('.meal-thumbnail')){const holder=img.parentElement;holder.textContent='Photo pending';holder.classList.add('photo-pending');}},true);
 let searchTimer;
 $('#search').addEventListener('input',event=>{

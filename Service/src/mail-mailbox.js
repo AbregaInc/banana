@@ -68,6 +68,9 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS text_todo (id TEXT PRIMARY KEY, parts TEXT, tries INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID",
   "CREATE INDEX IF NOT EXISTS text_todo_order ON text_todo (length(id), id)",
   "CREATE TABLE IF NOT EXISTS text (id TEXT PRIMARY KEY, state INTEGER NOT NULL, bytes INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID",
+  // Senders this mailbox has stored mail from: the SHA-256 of the lower-cased From address (the
+  // key src/sender-images.js uses). Only these may make the service look a sender's image up.
+  "CREATE TABLE IF NOT EXISTS sender_seen (hash TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID",
 ];
 
 export function migrate(port) {
@@ -91,6 +94,25 @@ export function migrate(port) {
     port.exec("UPDATE text_todo SET tries = 0");
     setMeta(port, "text_requeued_media", 1);
   }
+}
+
+// ---- senders seen (sender images may look up only these) ----
+
+export function noteSender(port, hash, now) {
+  port.exec("INSERT INTO sender_seen (hash, at) VALUES (?, ?) ON CONFLICT (hash) DO UPDATE SET at = MAX(sender_seen.at, excluded.at)", hash, now);
+}
+/** The subset of `hashes` this mailbox has stored mail from. */
+export function seenSenders(port, hashes) {
+  const out = [];
+  for (let i = 0; i < hashes.length; i += 90) {
+    const part = hashes.slice(i, i + 90);
+    out.push(...port.exec(`SELECT hash FROM sender_seen WHERE hash IN (${part.map(() => "?").join(",")})`, ...part).map((r) => r.hash));
+  }
+  return out;
+}
+/** Stored messages after `after` (a msg rowid), for the one-time sender backfill from stored content. */
+export function senderBackfillNext(port, { after, limit }) {
+  return port.exec("SELECT rowid AS r, id FROM msg WHERE rowid > ? AND cached > 0 AND gone = 0 ORDER BY rowid LIMIT ?", after, limit);
 }
 
 export function getMeta(port, key) { return port.exec("SELECT value FROM meta WHERE key = ?", key)[0]?.value ?? null; }
@@ -544,7 +566,7 @@ export function contentStates(port, ids) {
 
 /** Everything goes: the caller has removed the content first. */
 export function drop(port) {
-  for (const table of ["meta", "msg", "mark", "verify", "fetch", "label", "snooze", "snooze_dirty", "sender_policy", "sender_policy_applied"]) port.exec(`DROP TABLE IF EXISTS ${table}`);
+  for (const table of ["meta", "msg", "mark", "verify", "fetch", "label", "snooze", "snooze_dirty", "sender_policy", "sender_policy_applied", "sender_seen"]) port.exec(`DROP TABLE IF EXISTS ${table}`);
   banana.delete(port);
 }
 

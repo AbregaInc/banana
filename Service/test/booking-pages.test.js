@@ -389,3 +389,22 @@ test("a move's Undo goes to POST /b/undo, never as a move back", () => {
   assert.ok(!/U\.move/.test(revert), "the undo of a move doesn't post a move");
   assert.match(revert, /Your old time went\. You keep /);
 });
+
+test("same-site links and returns: no backslash, so \"/\\host\" never reaches another host", () => {
+  for (const bad of ["/\\evil.example/x", "/\\/evil.example", "\\\\evil.example", "/m/a\\b", "//evil.example"]) {
+    assert.equal(K.href(bad), "#", bad);
+    assert.equal(K.samePath(bad), false, bad);
+  }
+  assert.equal(K.href("/m/a.b"), "/m/a.b");
+  assert.equal(K.href("https://meet.google.com/abc"), "https://meet.google.com/abc");
+  assert.equal(JSON.parse(/<script type="application\/json" id="bk">([\s\S]*?)<\/script>/.exec(pages.code({ email: "a@b.co", returnTo: "/\\evil.example" }).html)[1]).u.ret, "/");
+  assert.equal(JSON.parse(/<script type="application\/json" id="bk">([\s\S]*?)<\/script>/.exec(pages.code({ email: "a@b.co", returnTo: "/noor/intro" }).html)[1]).u.ret, "/noor/intro");
+});
+
+test("the code page carries the Turnstile site key and a place for it", () => {
+  const html = pages.code({ email: "a@b.co", turnstileSiteKey: "1x00000000000000000000AA" }).html;
+  const data = JSON.parse(/<script type="application\/json" id="bk">([\s\S]*?)<\/script>/.exec(html)[1]);
+  assert.equal(data.ts, "1x00000000000000000000AA");
+  assert.match(html, /<div id="ts"><\/div>/);
+  assert.equal(JSON.parse(/<script type="application\/json" id="bk">([\s\S]*?)<\/script>/.exec(pages.code({ email: "a@b.co" }).html)[1]).ts, null);
+});

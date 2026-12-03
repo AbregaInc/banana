@@ -15,10 +15,11 @@ import { cacheAge, cacheable, withFreshNonce } from "./guard.js";
 import {
   bookingView, cancel, complete, findRetry, icsFor, liveRow, mail, manageRef, move, pushHost, readHost, refusal, reserve, slotsOf, undo, upcomingWith,
 } from "./book.js";
-import { CONNECT_COOKIE, checkCode, endSession, forgetGuest, guestAccount, guestOf, guestView, newCode, rememberProfile, startSession } from "./guests.js";
+import { CONNECT_COOKIE, checkCode, cookieOptions, knownFor, endSession, forgetGuest, guestAccount, guestOf, guestView, newCode, rememberProfile, startSession } from "./guests.js";
 import { codeEmail } from "./email.js";
 import { accessToken } from "../calendar.js";
 import { GoogleRefused } from "../google.js";
+import { base64url, constantTimeEqual, sha256Hex } from "../crypto.js";
 
 const DAY = 24 * 60 * MINUTE;
 const FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.events.freebusy";
@@ -97,7 +98,7 @@ export function bookingApp(deps, { vault, signer, push }) {
       c.set("guest", guest);
       if (guest) {
         const token = c.req.header("x-csrf-token") ?? "";
-        if (token !== (await signer.csrf(guest.hash))) return json(c, { error: "csrf" }, 403);
+        if (!constantTimeEqual(token, await signer.csrf(guest.hash))) return json(c, { error: "csrf" }, 403);
       }
     }
     await next();
@@ -343,7 +344,7 @@ export function bookingApp(deps, { vault, signer, push }) {
 
     // Turnstile is for a browser we don't know; one that booked with this email before books with a
     // tap. Another email from a remembered browser is a first time again.
-    const known = guest && (guest.profile?.email === email || (guest.verifiedAt && guest.guest?.email === email));
+    const known = knownFor(guest, email);
     if (!known && !(await deps.turnstile.verify(body.turnstile, ip))) return json(c, { field: "turnstile", error: "turnstile" }, 400);
 
     // The hourly and daily limits, beyond the binding's minute.
@@ -502,16 +503,23 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (!emailOn()) return notFound(c);
     const guest = await guestFor(c);
     const email = typeof c.req.query("email") === "string" ? c.req.query("email").trim().toLowerCase() : guest?.profile?.email ?? "";
-    return page(c, pages.code({ email: validEmail(email) ? email : "", csrf: await signer.csrf(guest?.hash), returnTo: safeReturn(c.req.query("return")) }));
+    return page(c, pages.code({ email: validEmail(email) ? email : "", csrf: await signer.csrf(guest?.hash), returnTo: safeReturn(c.req.query("return")),
+      turnstileSiteKey: config.turnstileSiteKey || null }));
   });
 
-  // Always 204: whether the email is known is nobody's business.
+  // Always 204 for a valid email: whether it is known is nobody's business. A code is mail to an
+  // address the request names (and a lookup of its domain by the mail provider), so a browser we
+  // don't know passes Turnstile first, as a booking does; one that booked or proved this email
+  // before asks with a tap. The address's own limit stays silent; the browser's says "rate".
   app.post("/b/code", async (c) => {
     if (!emailOn()) return json(c, { error: "unavailable" }, 404);
+    const ip = ipOf(c);
     const body = await readBody(c, 1024);
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     if (!validEmail(email)) return json(c, { field: "email", error: "invalid" }, 400);
-    if ((await deps.limit("code", ipOf(c))) && (await deps.limit("code", email))) {
+    if (!(await deps.limit("code", ip))) return json(c, { error: "rate" }, 429);
+    if (!knownFor(await guestFor(c), email) && !(await deps.turnstile.verify(body.turnstile, ip))) return json(c, { field: "turnstile", error: "turnstile" }, 400);
+    if (await deps.limit("code", email)) {
       const code = await newCode(deps, signer, email);
       if (code) deps.defer(deps.email.send(codeEmail(email, code, { from: config.emailFrom })).catch((error) => console.log(`booking: code email failed (${error.code ?? error.name})`)));
     }
@@ -544,7 +552,8 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (!guest?.verifiedAt) {
       if (!emailOn()) return notFound(c);
       const email = guest?.profile?.email ?? "";
-      return page(c, pages.code({ email: validEmail(email) ? email : "", csrf: await signer.csrf(guest?.hash), returnTo: "/b/forget" }));
+      return page(c, pages.code({ email: validEmail(email) ? email : "", csrf: await signer.csrf(guest?.hash), returnTo: "/b/forget",
+        turnstileSiteKey: config.turnstileSiteKey || null }));
     }
     const n = await deps.db.first("SELECT COUNT(*) AS n FROM bookings WHERE guest_account_id = ? AND status IN ('pending', 'confirmed') AND end_at > ?", guest.accountId, deps.now());
     return page(c, pages.forget({ guest: await guestView(deps, guest), upcomingCount: Number(n?.n ?? 0), csrf: await signer.csrf(guest.hash) }));
@@ -576,15 +585,18 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (!config.googleClientId) return notFound(c);
     const guest = await guestFor(c);
     const returnTo = safeReturn(c.req.query("return"));
-    const nonce = Array.from(deps.random(16), (b) => b.toString(16).padStart(2, "0")).join("");
+    // PKCE (S256): the verifier stays in this browser's cookie; the state carries only its hash, so a
+    // code taken from the redirect is useless without the cookie.
+    const verifier = base64url(deps.random(32));
     // A grant is held when this browser's Google account has one, or (not proven yet) the guest
     // account has any: then Google is asked only who this is, and the callback checks it is them.
     const held = guest?.verifiedAt ? await deps.db.first(
       "SELECT 1 AS x FROM guest_grants WHERE account_id = ? AND status = 'ok' AND (? IS NULL OR sub = ?)", guest.accountId, guest.sub, guest.sub) : null;
-    const state = await signer.seal("connect", { r: returnTo, n: nonce }, deps.now() + 10 * MINUTE);
-    setCookie(c, CONNECT_COOKIE, nonce, { path: "/", secure: true, httpOnly: true, sameSite: "Lax", maxAge: 600 });
+    const state = await signer.seal("connect", { r: returnTo, n: await sha256Hex(verifier) }, deps.now() + 10 * MINUTE);
+    setCookie(c, CONNECT_COOKIE, verifier, { ...cookieOptions, maxAge: 600 });
     const params = new URLSearchParams({
       client_id: config.googleClientId, redirect_uri: `${config.bookUrl}/b/connect/callback`, response_type: "code", state,
+      code_challenge: base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)))), code_challenge_method: "S256",
       scope: held ? "openid email" : `openid email profile ${FREEBUSY_SCOPE}`,
       ...(held ? { prompt: "select_account" } : { access_type: "offline", prompt: "consent", include_granted_scopes: "true" }),
       ...(guest?.guest?.email && guest.verifiedAt ? { login_hint: guest.guest.email } : {}),
@@ -594,14 +606,14 @@ export function bookingApp(deps, { vault, signer, push }) {
 
   app.get("/b/connect/callback", async (c) => {
     const state = await signer.unseal("connect", c.req.query("state"), deps.now());
-    const nonce = getCookie(c, CONNECT_COOKIE);
-    deleteCookie(c, CONNECT_COOKIE, { path: "/", secure: true });
-    if (!state || !nonce || state.n !== nonce) return notFound(c);
+    const verifier = getCookie(c, CONNECT_COOKIE);
+    deleteCookie(c, CONNECT_COOKIE, cookieOptions);
+    if (!state || !verifier || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier) || !constantTimeEqual(String(state.n), await sha256Hex(verifier))) return notFound(c);
     const back = safeReturn(state.r);
     const code = c.req.query("code");
     if (!code || code.length > 2048) return c.redirect(back, 303);   // they said no: back to the times
     let who;
-    try { who = await deps.google.exchangeCode(code, { redirectUri: `${config.bookUrl}/b/connect/callback` }); }
+    try { who = await deps.google.exchangeCode(code, { redirectUri: `${config.bookUrl}/b/connect/callback`, codeVerifier: verifier }); }
     catch (error) { console.log(`booking: connect exchange failed (${error.name})`); return c.redirect(back, 303); }
     const account = await guestAccount(deps, who.email, { name: who.name, verified: true });
     await linkPerson(account, who.sub);

@@ -433,7 +433,7 @@ test("guests: remembered by a cookie the API never takes; one tap books; Turnsti
   assert.equal((await s.page("POST", "/b/undo", { body: { manage: "x" }, csrf: "wrong" })).status, 403);
   // The cookie's flags.
   const set = (await s.book(slots[12].start, { email: "new@example.com", cookies: new Map(), turnstile: "ok" })).headers.getSetCookie()[0];
-  assert.match(set, /^__Host-bk=[A-Za-z0-9_-]+; Max-Age=31536000; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
+  assert.match(set, /^__Host-bk=[A-Za-z0-9_-]+; Max-Age=15552000; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
 });
 
 test("inputs are checked: caps, a real email, a phone when the host calls, control characters gone", async () => {
@@ -1335,4 +1335,135 @@ test("hours follow travel: off for a type, or a record older than 14 days, is th
   // The phone went quiet 15 days ago: nobody knows where the owner is.
   await publishWhereabouts(s, { ...LONDON_WEEK(s.now()), updatedAt: s.now() - 15 * DAY }, 2);
   assert.equal(monday(await s.slots("/noor/moves")), "2026-10-19T13:00:00.000Z");
+});
+
+test("POST /b/code: an unknown browser passes Turnstile first; one that booked with or proved the email asks with a tap", async () => {
+  const s = await hostReady({ deps: { turnstile: { enabled: true, async verify(token) { return token === "ok"; } } } });
+  const stranger = new Map();
+  const refused = await s.page("POST", "/b/code", { body: { email: "victim@example.com" }, cookies: stranger });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.json.field, "turnstile");
+  assert.equal(s.mails("code").length, 0, "nothing mailed without the check");
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "victim@example.com", turnstile: "bad" }, cookies: stranger })).status, 400);
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "victim@example.com", turnstile: "ok" }, cookies: stranger })).status, 204);
+  assert.equal(s.mails("code").length, 1);
+  // A browser that booked with sam@ (passing Turnstile then) asks for sam@'s code with a tap, not for another address's.
+  const slots = await s.slots();
+  const jar = new Map();
+  assert.equal((await s.book(slots[0].start, { cookies: jar, turnstile: "ok" })).status, 200);
+  await s.settle();
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "sam@example.com" }, cookies: jar })).status, 204);
+  assert.equal(s.mails("code").length, 2);
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "other@example.com" }, cookies: jar })).json.field, "turnstile");
+  // The browser's own limit answers "rate"; the address's stays silent.
+  let last;
+  for (let i = 0; i < 6; i++) last = await s.page("POST", "/b/code", { body: { email: `x${i}@example.com`, turnstile: "ok" }, cookies: new Map() });
+  assert.equal(last.status, 429);
+});
+
+test("rate limits: a failed Workers binding refuses codes and sender lookups, and falls back to the isolate's window elsewhere", async () => {
+  const { workersLimits, LIMITS, FAIL_CLOSED } = await import("../src/booking/guard.js");
+  const broken = { async limit() { throw new Error("limiter down"); } };
+  const logs = [];
+  const limit = workersLimits({ RL_CODE: broken, RL_SENDERS: broken, RL_SLOTS: broken, RL_BOOK: broken }, { log: (m) => logs.push(m) });
+  assert.deepEqual([...FAIL_CLOSED].sort(), ["code", "senders"]);
+  assert.equal(await limit("code", "1.2.3.4"), false);
+  assert.equal(await limit("code", "a@example.com"), false);
+  assert.equal(await limit("senders", "acct"), false);
+  // Elsewhere: still bounded, by this isolate's window.
+  for (let i = 0; i < LIMITS.book.limit; i++) assert.equal(await limit("book", "1.2.3.4"), true);
+  assert.equal(await limit("book", "1.2.3.4"), false);
+  assert.equal(await limit("slots", "1.2.3.4"), true);
+  assert.equal(logs.length, 4, "told once per limit");
+  assert.ok(logs.every((m) => !m.includes("1.2.3.4") && !m.includes("@")), "no keys in the log");
+  // A working binding decides.
+  const ok = workersLimits({ RL_CODE: { async limit({ key }) { return { success: key === "code:1.2.3.4" }; } } });
+  assert.equal(await ok("code", "1.2.3.4"), true);
+  assert.equal(await ok("code", "5.6.7.8"), false);
+  // Through the route: codes refused with "rate" while the limiter is down.
+  const s = await hostReady({ deps: { limit: workersLimits({ RL_CODE: broken }, { log: () => {} }) } });
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "sam@example.com" }, cookies: new Map() })).status, 429);
+  assert.equal((await s.page("POST", "/b/code/verify", { body: { email: "sam@example.com", code: "123456" }, cookies: new Map() })).status, 429);
+  assert.equal(s.mails("code").length, 0);
+});
+
+test("a guest session ends 180 days after it began, used or not; the sweep removes it", async () => {
+  const s = await hostReady();
+  const { GUEST_SESSION_MAX, GUEST_SESSION_SQL } = await import("../src/booking/guests.js");
+  const { GUEST_SESSIONS_SWEEP_SQL } = await import("../src/booking/jobs.js");
+  assert.equal(GUEST_SESSION_MAX, 180 * DAY);
+  const slots = await s.slots();
+  const jar = new Map();
+  assert.equal((await s.book(slots[0].start, { cookies: jar })).status, 200);
+  await s.settle();
+  const state = async () => pageData((await s.page("GET", "/noor/meeting", { cookies: jar })).text).g?.state ?? "none";
+  assert.equal(await state(), "remembered");
+  // Used every month: still ends at 180 days.
+  for (let d = 30; d < 180; d += 30) { s.advance(30 * DAY); assert.equal(await state(), "remembered", `day ${d}`); await s.settle(); }
+  s.advance(29 * DAY);
+  assert.equal(await state(), "remembered", "day 179");
+  s.advance(2 * DAY);
+  assert.equal(await state(), "none", "day 181: the browser is a stranger again");
+  assert.equal(await s.count("sessions", "kind = 'guest'"), 1);
+  await bookingQuarter(s.work);
+  assert.equal(await s.count("sessions", "kind = 'guest'"), 0, "the sweep removes it");
+  // The lookup is one primary-key read; the sweep reads only the guest range of the (kind, created_at) index.
+  const plan = async (sql, ...args) => (await s.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map((r) => r.detail).join("\n");
+  const lookup = await plan(GUEST_SESSION_SQL, "h", 0);
+  assert.match(lookup, /SEARCH s USING INDEX sqlite_autoindex_sessions_1 \(token_hash=\?\)/);
+  assert.doesNotMatch(lookup, /SCAN s\b/);
+  const sweep = await plan(GUEST_SESSIONS_SWEEP_SQL, 0);
+  assert.match(sweep, /SEARCH sessions USING (COVERING )?INDEX sessions_kind_created \(kind=\? AND created_at<\?\)/);
+  assert.doesNotMatch(sweep, /SCAN sessions\b/);
+});
+
+test("Google connect: PKCE S256, and the connect cookie deleted with the attributes it was set with", async () => {
+  const s = await hostReady();
+  const seen = [];
+  const exchange = s.google.exchangeCode.bind(s.google);
+  s.google.exchangeCode = async (code, options) => { seen.push(options); return exchange(code, options); };
+  s.google.person("pkce-code", "sub-pkce", "pkce@example.com", "refresh-pkce", { scopes: "openid email" });
+  const jar = new Map();
+  const go = await s.page("GET", "/b/connect?return=/noor/meeting", { cookies: jar });
+  const url = new URL(go.headers.get("location"));
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  const challenge = url.searchParams.get("code_challenge");
+  assert.match(challenge, /^[A-Za-z0-9_-]{43}$/);
+  const set = go.headers.getSetCookie().find((c) => c.startsWith("__Host-bkc="));
+  assert.match(set, /; Max-Age=600; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
+  const verifier = jar.get("__Host-bkc");
+  assert.ok(!go.headers.get("location").includes(verifier), "the verifier never travels in the URL");
+  const back = await s.page("GET", `/b/connect/callback?code=pkce-code&state=${encodeURIComponent(url.searchParams.get("state"))}`, { cookies: jar });
+  assert.equal(back.status, 303);
+  assert.equal(seen.at(-1).codeVerifier, verifier);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  assert.equal(Buffer.from(digest).toString("base64url"), challenge);
+  const gone = back.headers.getSetCookie().find((c) => c.startsWith("__Host-bkc="));
+  for (const flag of ["Max-Age=0", "Path=/", "HttpOnly", "Secure", "SameSite=Lax"]) assert.ok(gone.includes(flag), `${flag} in ${gone}`);
+  // Another browser's cookie (a verifier that isn't the state's): nothing.
+  const go2 = new URL((await s.page("GET", "/b/connect?return=/noor/meeting", { cookies: new Map() })).headers.get("location"));
+  assert.equal((await s.page("GET", `/b/connect/callback?code=pkce-code&state=${encodeURIComponent(go2.searchParams.get("state"))}`, { cookies: new Map(jar).set("__Host-bkc", verifier) })).status, 404);
+  // "Not you?" deletes the guest cookie with its own attributes too.
+  const out = await s.page("POST", "/b/not-me", { cookies: jar });
+  const del = out.headers.getSetCookie().find((c) => c.startsWith("__Host-bk="));
+  for (const flag of ["Max-Age=0", "Path=/", "HttpOnly", "Secure", "SameSite=Lax"]) assert.ok(del.includes(flag), `${flag} in ${del}`);
+});
+
+test(".ics TEXT values escape semicolons and commas (RFC 5545)", async () => {
+  const { icsFile } = await import("../src/booking/ics.js");
+  const ics = icsFile({ id: "e1", start: 0, end: 60000, now: 0, title: "Plan; budget, Q3", location: "Room 1; floor 2" });
+  assert.ok(ics.includes("\r\nSUMMARY:Plan\\; budget\\, Q3\r\n"), ics);
+  assert.ok(ics.includes("\r\nLOCATION:Room 1\\; floor 2\r\n"), ics);
+});
+
+test("a guest cookie's POST: the CSRF token must match exactly", async () => {
+  const s = await hostReady();
+  const slots = await s.slots();
+  const jar = new Map();
+  await s.book(slots[0].start, { cookies: jar });
+  const right = await signer.csrf(await sha256Hex(jar.get("__Host-bk")));
+  for (const bad of [right.slice(0, -1), `${right}x`, right.toUpperCase() === right ? right.toLowerCase() : right.toUpperCase(), ""]) {
+    assert.equal((await s.page("POST", "/b/undo", { body: { manage: "x" }, cookies: jar, csrf: bad || "-" })).status, 403);
+  }
+  assert.equal((await s.page("POST", "/b/undo", { body: { manage: "x" }, cookies: jar, csrf: right })).status, 404);
 });

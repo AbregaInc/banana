@@ -62,7 +62,7 @@ emailed you" (the code routes answer 404).
 | `cancelled(view)` | `{host, type, booking}` | after a cancel |
 | `notTaking(view)` | `{host}` | type off, host link refused |
 | `notFound()` | | any bad handle, slug or manage link |
-| `code(view)` | `{email, csrf, returnTo}`: the 6-digit code entry | `GET /b/code?email=&return=`, and `GET /b/forget` for a guest not yet verified |
+| `code(view)` | `{email, csrf, returnTo, turnstileSiteKey}`: the 6-digit code entry | `GET /b/code?email=&return=`, and `GET /b/forget` for a guest not yet verified |
 | `forget(view)` | `{guest, upcomingCount, csrf}` | `GET /b/forget` (verified guests) |
 
 The script in the page posts JSON to the routes below and renders their answers without reloading.
@@ -75,10 +75,10 @@ On a phone the sheet slides up. A recognised guest's tap books at once. The answ
 | `POST /b/undo` | `{manage: "<id>.<sig>"}` | Undoes whatever `undoes` names. `204`: undone (a booking is off; a move is back at its old time, and Google and the host never heard of it). `409 {error: "taken", kept: true, booking}`: a move's old time went meanwhile, so the new time stands (say so). `409 {error: "too_late"}` once the window has passed |
 | `POST /m/<id>.<sig>/move` | `{start, zone}` | `200 {booking}` with `undoMs` 5000 and `undoes: "move"`: the move stands at once; Google and the host hear of it when the window ends (retried if Google is down). Or `409 {taken, nearest}`, or `503 {error: "try_again"}` (Google couldn't be asked to check the day; nothing changed) |
 | `POST /m/<id>.<sig>/cancel` | `{reason?}` | `204` |
-| `GET /b/connect?return=<path>` | | redirect to Google |
+| `GET /b/connect?return=<path>` | | redirect to Google, with a PKCE `code_challenge` (S256); the verifier stays in the `__Host-bkc` cookie and the state carries only its hash |
 | `GET /b/connect/callback` | | redirect back to `return`; the guest is verified and their busy is in the page from then on. When Google kept the refresh token back, the redirect carries `?fb=<sealed>` once: the page passes it on to `/slots?fb=` |
-| `POST /b/code` | `{email}` | `204` (always, whether the email is known or not); `404` without an email provider |
-| `POST /b/code/verify` | `{email, code}` | `204` and a verified cookie, or `400` |
+| `POST /b/code` | `{email, turnstile?}` | `204` (always, whether the email is known or not); `400 {field: "turnstile"}` for a browser that hasn't booked with or proved this email and sent no passing token; `429 {error: "rate"}` past the browser's limit (or while the limiter is down); `404` without an email provider |
+| `POST /b/code/verify` | `{email, code}` | `204` and a verified cookie, or `400`, or `429` |
 | `POST /b/forget` | | `204` |
 | `POST /b/not-me` | | `204`: this browser forgets who it was (its cookie and session go; the guest's account and times stay). For "not you?" |
 | `GET /<handle>/<slug>/slots` | | `{slots, busy}` (and `taking: false` when the host can't take bookings), for a page left open (revalidated when a time is tapped) |
@@ -92,7 +92,13 @@ On a phone the sheet slides up. A recognised guest's tap books at once. The answ
 - **Turnstile** is sent only by a browser the page doesn't recognise. A recognised guest's tap posts
   at once with `turnstile: ""`: the book route skips the check only when the email posted is the one
   this browser booked with (or verified). Any other email answers `400 {field: "turnstile"}`, so the
-  page solves Turnstile for it.
+  page solves Turnstile for it. `POST /b/code` follows the same rule (a code is mail to an address the
+  request names), and the code page loads Turnstile the same way.
+- **Rate limits** fail closed for codes (`code`) and sender-image lookups (`senders`) when the
+  Workers binding itself fails; every other limit falls back to the isolate's own window (guard.js).
+- **Cookies** (`__Host-bk`, `__Host-bkc`) are HttpOnly, Secure, SameSite=Lax, Path=/, and deleted with
+  the same attributes. A guest session lasts 180 days from its start, used or not, and ends sooner
+  after a year unused.
 - **The follow-up** (`statusUrl`) is fetched 2 s after the `200`, again just after `undoUntil`, then
   every 3 s, five times at most. Anything but `200 {booking}` (such as `409 not_yet`) is asked again.
   The card reads `invite` (`sent` → "Invite sent to …"; `failed` → "Invite didn't go out", plus

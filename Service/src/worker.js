@@ -6,6 +6,7 @@ import { DurableObject } from "cloudflare:workers";
 import { createApp, pushTo } from "./app.js";
 import { createApns, sharedProviderTokens } from "./apns.js";
 import { configFrom } from "./config.js";
+import { createVault } from "./crypto.js";
 import { createGoogle } from "./google.js";
 import { runJob } from "./job.js";
 import { runOperationSweep } from "./operation-sweep.js";
@@ -44,7 +45,8 @@ function shared(env) {
   if (!ports) {
     const config = configFrom(env);
     const fetcher = (...args) => fetch(...args);
-    ports = { config, google: createGoogle(config, fetcher), apns: createApns(config, fetcher, Date.now, sharedProviderTokens(d1(env.DB))), turnstile: createTurnstile(config.turnstileSecret, fetcher, { required: config.turnstileRequired }) };
+    const vault = createVault(config.tokenKey, (n) => crypto.getRandomValues(new Uint8Array(n)));
+    ports = { config, google: createGoogle(config, fetcher), apns: createApns(config, fetcher, Date.now, sharedProviderTokens(d1(env.DB), vault)), turnstile: createTurnstile(config.turnstileSecret, fetcher, { required: config.turnstileRequired }) };
   }
   return ports;
 }

@@ -510,7 +510,7 @@ export function codePart() {
     i.disabled = true;
     api(U.verify, { email: D.email, code: i.value }).then((r) => {
       i.disabled = false;
-      if (ok(r)) return location.replace(U.ret || "/");
+      if (ok(r)) return location.replace(K.samePath(U.ret || "") ? U.ret : "/");
       i.value = "";
       put();
       i.focus();
@@ -519,11 +519,29 @@ export function codePart() {
   }
   i.addEventListener("input", put);
   put();
+  // Turnstile as the booking form has it: solved on the page by the time a code is asked for, shown
+  // only when it wants a tap. The service skips it for a browser that booked with or proved this
+  // email; when it can't load, or takes more than 5 s, the request goes without it and the service decides.
+  let ts = null, tsId = null, tok = null;
+  const waiting = [], got = (v) => { tok = v; waiting.splice(0).forEach((f) => f(v)); };
+  window.bkTs = () => {
+    ts = window.turnstile;
+    try { tsId = ts.render("#ts", { sitekey: D.ts, appearance: "interaction-only", callback: got, "expired-callback": () => { tok = null; }, "error-callback": () => got("") }); } catch (e) { got(""); }
+  };
+  if (D.ts) addEventListener("load", () => setTimeout(() => {
+    const sc = doc.createElement("script");
+    sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=bkTs";
+    sc.async = true;
+    sc.onerror = () => got("");
+    doc.head.appendChild(sc);
+  }, 0));
+  const token = () => (!D.ts ? Promise.resolve("") : tok != null ? Promise.resolve(tok) : new Promise((res) => { waiting.push(res); setTimeout(() => res(""), 5000); }))
+    .then((v) => { tok = null; try { if (ts && tsId != null) ts.reset(tsId); } catch (e) { /* gone */ } return v; });
   H.push((t) => {
     if (t.id !== "resend") return;
     t.disabled = true;
-    api(U.code, { email: D.email }).then((r) => {
-      t.textContent = ok(r) ? "Sent" : oops(r);
+    token().then((tk) => api(U.code, { email: D.email, turnstile: tk || undefined })).then((r) => {
+      t.textContent = ok(r) ? "Sent" : r.s === 400 && r.j && r.j.field === "turnstile" ? "That check didn't pass. Try again." : oops(r);
       say(t.textContent);
       if (!ok(r)) t.disabled = false;
     });

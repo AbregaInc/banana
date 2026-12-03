@@ -113,7 +113,10 @@ export function kit() {
     return h;
   };
   const firstName = (n) => String(n || "").trim().split(/\s+/)[0];
-  const href = (u) => (/^(https?:|mailto:|tel:|\/(?!\/))/i.test(String(u || "")) ? esc(u) : "#");
+  // A same-site path is "/" then not a second slash or a backslash (browsers read "/\host" as
+  // "//host"), and carries no backslash anywhere.
+  const samePath = (u) => /^\/(?![\/\\])/.test(u) && u.indexOf("\\") < 0;
+  const href = (u) => { const s = String(u || ""); return /^(https?:|mailto:|tel:)/i.test(s) || samePath(s) ? esc(s) : "#"; };
   const CHECK = '<svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   /** Where they meet, as the card shows it. */
   const place = (p, detail, host, pending) => {
@@ -154,5 +157,5 @@ export function kit() {
       '<p class="acts">' + (b.icsUrl ? '<a class="btn" href="' + href(b.icsUrl) + '">Add to calendar</a>' : '<span class="btn off">Add to calendar</span>') +
       (o.head || o.moved ? "" : ready ? '<a href="' + href(b.manageUrl) + '">Change</a><a href="' + href(b.manageUrl) + '#cancel">Cancel</a>' : "<span>Change</span><span>Cancel</span>") + "</p>";
   };
-  return { NB, esc, zoneOk, city, zoneName, time, range, offset, key, step, noon, dayName, day, when, free, pack, unpack, days, cal, grid, firstName, href, place, card, fmt };
+  return { NB, esc, samePath, zoneOk, city, zoneName, time, range, offset, key, step, noon, dayName, day, when, free, pack, unpack, days, cal, grid, firstName, href, place, card, fmt };
 }

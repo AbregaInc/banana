@@ -140,6 +140,8 @@ test('web: logout checks origin, revokes only this browser, and sessions expire 
   const other=await fixture();other.s.advance(31*DAY);assert.equal((await other.get('/app/api/account')).status,401);
   const out=await s.app.request('/app/auth/logout',{method:'POST',headers:{cookie:auth.cookie,origin:'https://service.test'}});
   assert.equal(out.status,204);assert.equal((await get('/app/api/account')).status,401);
+  assert.equal(out.headers.get('clear-site-data'),'"cache", "storage"','saved views and filters leave the browser too');
+  assert.doesNotMatch(out.headers.get('clear-site-data'),/cookies/,'other cookies on the host are left alone');
   assert.equal((await s.call('GET','/v1/account',{session:who.session})).status,200);
 });
 
@@ -329,4 +331,64 @@ test('web: the owner reads what the space holds (sizes only) with ?usage=1; it i
   let last;for(let i=0;i<8;i++)last=await f.get('/app/api/account?usage=1');
   assert.equal(last.status,429);
   assert.equal((await f.get('/app/api/account')).status,200);
+});
+
+test('web sign-in uses PKCE: the challenge is in the request, the verifier stays in the browser cookie and reaches the token exchange',async()=>{
+  const {s,auth}=await fixture();
+  const challenge=auth.redirect.searchParams.get('code_challenge');
+  assert.equal(auth.redirect.searchParams.get('code_challenge_method'),'S256');
+  assert.match(challenge,/^[A-Za-z0-9_-]{43}$/);
+  const seen=[],exchange=s.google.exchangeCode.bind(s.google);
+  s.google.exchangeCode=async(code,options)=>{seen.push(options);return exchange(code,options);};
+  const start=await s.app.request('/app/auth/google');
+  const google=new URL(start.headers.get('location')),cookie=start.headers.get('set-cookie').split(';')[0];
+  const state=google.searchParams.get('state');
+  assert.doesNotMatch(Buffer.from(state.split('.')[0],'base64url').toString(),new RegExp(cookie.split('.')[1]),'the verifier is never in the state');
+  const end=await s.app.request(`/v1/google/callback?${new URLSearchParams({state,code:'ann'})}`,{headers:{cookie}});
+  assert.equal(end.status,303);assert.doesNotMatch(end.headers.get('location'),/error/);
+  const verifier=seen[0].codeVerifier;
+  assert.match(verifier,/^[A-Za-z0-9_-]{43,128}$/);
+  const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))).toString('base64url');
+  assert.equal(digest,google.searchParams.get('code_challenge'));
+  // A cookie that lost its verifier cannot finish a PKCE sign-in.
+  const again=await s.app.request('/app/auth/google');
+  const nonceOnly=again.headers.get('set-cookie').split(';')[0].split('.')[0];
+  const stripped=await s.app.request(`/v1/google/callback?${new URLSearchParams({state:new URL(again.headers.get('location')).searchParams.get('state'),code:'ann'})}`,{headers:{cookie:nonceOnly}});
+  assert.match(stripped.headers.get('location'),/error=expired/);
+  // A sign-in started before PKCE (no challenge sent, nonce-only cookie) still completes, without a verifier.
+  const nonce='n'.repeat(43);
+  const legacy=await createSigner(s.deps.config.tokenKey).seal('web-login',{n:nonce},s.now()+600_000);
+  const old=await s.app.request(`/v1/google/callback?${new URLSearchParams({state:legacy,code:'ann'})}`,{headers:{cookie:`__Host-banana-web-login=${nonce}`}});
+  assert.doesNotMatch(old.headers.get('location'),/error/);
+  assert.equal(seen.at(-1).codeVerifier,undefined);
+});
+
+test('a new web sign-in ends the session the browser held before, on both sign-in paths',async()=>{
+  const {s,auth}=await fixture();
+  const hash=async cookie=>sha256Hex(cookie.split('=')[1]);
+  const before=await hash(auth.cookie);
+  const start=await s.app.request('/app/auth/google');
+  const nonce=start.headers.get('set-cookie').split(';')[0];
+  const end=await s.app.request(`/v1/google/callback?${new URLSearchParams({state:new URL(start.headers.get('location')).searchParams.get('state'),code:'ann'})}`,{headers:{cookie:`${nonce}; ${auth.cookie}`}});
+  assert.equal(end.status,303);
+  assert.equal(await s.count('sessions','token_hash = ?',before),0);
+  assert.equal(await s.count('sessions',"kind = 'web'"),1);
+  const d=setup({config:{publicUrl:'https://api.service.test',webUrl:'https://app.service.test'}});
+  d.google.person('ann','ann-sub','ann@example.com',null);await d.signIn('ann',device('phone-ann-handoff'));
+  async function signIn(held=''){
+    const start=await d.app.request('https://app.service.test/app/auth/google');
+    const appNonce=start.headers.get('set-cookie').split(';')[0];
+    const atApi=await d.app.request(start.headers.get('location'));
+    const google=new URL(atApi.headers.get('location'));
+    const callback=await d.app.request(`https://api.service.test/v1/google/callback?${new URLSearchParams({state:google.searchParams.get('state'),code:'ann'})}`,{headers:{cookie:atApi.headers.get('set-cookie').split(';')[0]}});
+    const finish=await d.app.request(callback.headers.get('location'),{headers:{cookie:[appNonce,held].filter(Boolean).join('; ')}});
+    return finish.headers.getSetCookie().find(c=>c.startsWith('__Host-banana-web=')).split(';')[0];
+  }
+  const first=await signIn();
+  // An expired session's cookie is ended too: the row goes now, not only when the job runs.
+  await d.db.run("UPDATE sessions SET created_at = ? WHERE token_hash = ?",d.now()-31*DAY,await hash(first));
+  const second=await signIn(first);
+  assert.equal(await d.count('sessions','token_hash = ?',await hash(first)),0);
+  assert.equal(await d.count('sessions',"kind = 'web'"),1);
+  assert.equal((await d.app.request('https://app.service.test/app/api/account',{headers:{cookie:second}})).status,200);
 });

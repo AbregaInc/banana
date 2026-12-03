@@ -13,6 +13,10 @@
 // logo → Gravatar → the site's icon (automated senders) → none, and the device keeps the monogram.
 // Mail-provider domains (gmail.com, outlook.com…) never get a brand logo or site icon.
 //
+// A source is asked only for a sender the owner knows: one his synced mailbox holds mail from
+// (src/mailbox.js notes each From), or one of his contacts. Any other address the request names
+// gets an image already kept, or none: a request alone never makes the service reach a domain.
+//
 // Never logged: an address, a hash of one, a URL.
 
 import { featureAllowed } from "./feature-access.js";
@@ -92,11 +96,13 @@ export function senderImages(deps, vault) {
 
   /**
    * A shared source's image id, or null: from the row while it is fresh, else asked of the source
-   * (once per isolate at a time). `ask` returns a source answer.
+   * (once per isolate at a time) when `mayAsk`, else whatever the row still holds. `ask` returns a
+   * source answer.
    */
-  async function shared(rows, key, ask) {
+  async function shared(rows, key, ask, mayAsk) {
     const row = rows.get(key);
     if (row && Number(row.expires_at) > now()) return row.image ?? null;
+    if (!mayAsk) return row?.image ?? null;
     let flight = flights.get(key);
     if (!flight) {
       flight = (async () => writeShared(key, await ask()))().finally(() => flights.delete(key));
@@ -208,7 +214,18 @@ export function senderImages(deps, vault) {
 
   // ---- one address ----
 
-  async function resolve(account, parts, hash, rows, contacts) {
+  /** The hashes among `hashes` the account knows: his mailboxes hold mail from them, or they are his contacts. */
+  async function knownSenders(account, hashes, contacts) {
+    const seen = new Set(contacts.map((c) => c.address_hash));
+    if (!deps.mailboxes) return seen;
+    for (const { google_sub } of await db.all("SELECT google_sub FROM mail_mailboxes WHERE account_id = ?", account)) {
+      try { for (const h of await deps.mailboxes.get(google_sub).knownSenders(hashes)) seen.add(h); }
+      catch (error) { console.log(`senders: mailbox unreadable (${error.name})`); }
+    }
+    return seen;
+  }
+
+  async function resolve(account, parts, hash, rows, contacts, mayAsk) {
     const mine = contacts.filter((c) => c.address_hash === hash);
     for (const row of mine.filter((c) => c.source === "contact")) {
       const image = await contactPhoto(account, row);
@@ -220,20 +237,20 @@ export function senderImages(deps, vault) {
     const pKey = `p:${hash}`;
     const pRow = rows.get(pKey);
     if (profile) {
-      const image = await shared(rows, pKey, () => googlePhoto(sources, profile.photo_url));
+      const image = await shared(rows, pKey, () => googlePhoto(sources, profile.photo_url), mayAsk);
       if (image) return image;
     } else if (pRow?.image) return pRow.image;   // someone else's contacts found it; it is public
     const brandable = !isProvider(parts);
     const domainHash = await sha256Hex(parts.domain);
     if (brandable) {
-      const image = await shared(rows, `b:${domainHash}`, () => bimiLogo(sources, parts));
+      const image = await shared(rows, `b:${domainHash}`, () => bimiLogo(sources, parts), mayAsk);
       if (image) return image;
     }
-    const g = await shared(rows, `g:${hash}`, () => gravatar(sources, hash));
+    const g = await shared(rows, `g:${hash}`, () => gravatar(sources, hash), mayAsk);
     if (g) return g;
     if (brandable && isAutomated(parts)) {
       const organisationHash = await sha256Hex(parts.organisation);
-      const image = await shared(rows, `i:${organisationHash}`, () => siteIcon(sources, parts));
+      const image = await shared(rows, `i:${organisationHash}`, () => siteIcon(sources, parts), mayAsk);
       if (image) return image;
     }
     return null;
@@ -264,11 +281,12 @@ export function senderImages(deps, vault) {
       keys.push(`p:${k.hash}`, `g:${k.hash}`, `b:${await sha256Hex(k.parts.domain)}`, `i:${await sha256Hex(k.parts.organisation)}`);
     }
     const rows = await sharedRows([...new Set(keys)]);
+    const seen = await knownSenders(account, hashes, contacts);
     const finished = new Map();
     const queue = [...valid];
     const workers = Array.from({ length: Math.min(AT_ONCE, queue.length) }, async () => {
       for (let k = queue.shift(); k; k = queue.shift()) {
-        const image = await resolve(account, k.parts, k.hash, rows, contacts).catch((error) => {
+        const image = await resolve(account, k.parts, k.hash, rows, contacts, seen.has(k.hash)).catch((error) => {
           console.log(`senders: resolve failed (${error.name})`);
           return null;
         });

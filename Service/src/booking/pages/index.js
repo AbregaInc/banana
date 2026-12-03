@@ -254,14 +254,14 @@ export function notFound() {
 
 /** The 6-digit code: one field (paste and AutoFill work), drawn as six boxes. */
 export function code(view) {
-  const { email = "", csrf = "", returnTo = null } = view || {};
+  const { email = "", csrf = "", returnTo = null, turnstileSiteKey = null } = view || {};
   const body = `<main class="w narrow"><h1>Check your email</h1><p class="meta">Code sent to ${esc(email)}</p>` +
     `<div class="code"><input id="cd" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="6-digit code" aria-describedby="cerr" autofocus>` +
     `<div class="bx" aria-hidden="true">${"<span></span>".repeat(6)}</div></div><p class="err" id="cerr" role="alert"></p>` +
-    `<p><button type="button" class="lk" id="resend">Send a new code</button></p></main>${footer(null)}`;
-  const ret = typeof returnTo === "string" && /^\/(?!\/)/.test(returnTo) ? returnTo : "/";
+    `<p><button type="button" class="lk" id="resend">Send a new code</button></p><div id="ts"></div></main>${footer(null)}`;
+  const ret = typeof returnTo === "string" && K.samePath(returnTo) ? returnTo : "/";
   return shell({ title: "Check your email", body, started: Date.now(), extra: { "cache-control": "no-store" },
-    data: { p: "code", email, c: csrf, u: { verify: "/b/code/verify", code: "/b/code", ret } } });
+    data: { p: "code", email, c: csrf, ts: turnstileSiteKey || null, u: { verify: "/b/code/verify", code: "/b/code", ret } } });
 }
 
 /** Forget me: what it costs, in one line, and the button. */

@@ -241,6 +241,22 @@ thread as it arrives (`MailAttributedText.blocks`), so drawing builds no attribu
 are applied by the view, so nothing depends on the pane width. Layout of the text for the width
 still happens on the main thread, in SwiftUI.
 
+### 5c. Senders seen
+
+Sender images (MAIL-UX "Sender images", `src/sender-images.js`) look a sender's image up (DNS for
+BIMI, Gravatar, a site's icon) only for an address the owner knows. The mailbox keeps
+`sender_seen`: the SHA-256 of each lower-cased From address of a message it stored (`content()`)
+or read with its From header (the verify pass while a sender rule is on). `knownSenders(hashes)`
+answers which of a request's addresses are among them; his Google contacts count as known too. Any
+other address gets an image some user's lookup already kept, or none, and causes no outbound
+request (CASA 5.1.5).
+
+Content stored before this existed is read once from its stored copy, 50 messages a step after the
+scan, with no Gmail read (`sender_backfill` in `meta` holds the last `msg` rowid, then `done`). At an
+estimated 10–30 ms a stored read (not measured), a mailbox of 100,000 stored messages is covered
+within about an hour of the deploy, while no scan is running; until then those senders show the monogram unless their image is already
+kept. Messages the fill has not stored yet are noted when it stores them.
+
 ## 6. Device actions
 
 The outbox is unchanged: shown at once, durable in `intent.sqlite`, delivered through

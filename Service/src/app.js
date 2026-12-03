@@ -396,6 +396,26 @@ export function createApp(deps) {
 
   app.get("/v1/account", signedIn, async (c) => c.json(await summary(c.get("account"))));
 
+  // Sign out: this session ends on the server; {everywhere: true} ends every app and web session of the account.
+  app.delete("/v1/session", signedIn, async (c) => {
+    const text = await readText(c, 1024);
+    if (text === TOO_LARGE) return c.body(null, 413);
+    let body = {};
+    if (text.trim()) { try { body = JSON.parse(text); } catch { return c.json({ error: "bad_request" }, 400); } }
+    // Everywhere ends the account's browser sessions too: the person asked for every sign-in to end.
+    // Ended app sessions go to deleted_sessions like a deleted account's, so a device still holding one
+    // hears "stay signed out" ({deleted: true}) instead of signing straight back in with its Google
+    // account (and handing the new session back through iCloud Keychain) until the person signs in.
+    const where = body?.everywhere === true
+      ? { sql: "account_id = ? AND kind IN ('person', 'web')", param: c.get("account") }
+      : { sql: "token_hash = ? AND kind = 'person'", param: c.get("sessionHash") };
+    await db.batch([
+      { sql: `INSERT OR IGNORE INTO deleted_sessions (token_hash, deleted_at) SELECT token_hash, ? FROM sessions WHERE ${where.sql} AND kind = 'person'`, params: [now(), where.param] },
+      { sql: `DELETE FROM sessions WHERE ${where.sql}`, params: [where.param] },
+    ]);
+    return c.body(null, 204);
+  });
+
   app.get("/v1/desktop/:link/:role", signedIn, async (c) => {
     const link = c.req.param("link"), role = c.req.param("role"), nonce = c.req.query("nonce");
     if (!deps.desktopRelay) return c.body(null, 404);
