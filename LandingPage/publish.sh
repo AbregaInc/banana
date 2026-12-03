@@ -3,7 +3,8 @@
 #
 #   LandingPage/publish.sh [--dry-run]
 set -euo pipefail
-cd "$(dirname "$0")/.."
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$ROOT"
 
 dry_run=0
 while [ $# -gt 0 ]; do
@@ -53,13 +54,15 @@ deploy_recorded=0
 finish_deploy() {
   local rc=$?
   if [ "$deploy_recorded" = 1 ]; then
-    python3 tools/release/deploy_log.py record site "$rev" "$([ "$rc" = 0 ] && echo ok || echo failed)" --branch "$branch" || true
+    python3 "$ROOT/tools/release/deploy_log.py" record site "$rev" "$([ "$rc" = 0 ] && echo ok || echo failed)" --branch "$branch" || true
   fi
 }
 trap 'finish_deploy' EXIT
 
-python3 tools/release/deploy_log.py record site "$rev" started --branch "$branch" || true
+python3 "$ROOT/tools/release/deploy_log.py" record site "$rev" started --branch "$branch" || true
 deploy_recorded=1
 
-cd LandingPage
-volta run --node 24.22.1 --bundled-npm npx --yes wrangler@4.81.1 deploy
+(
+  cd "$ROOT/LandingPage"
+  volta run --node 24.22.1 --bundled-npm npx --yes wrangler@4.81.1 deploy
+)
