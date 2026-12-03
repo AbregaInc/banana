@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (207)</title>
-      <description>Desktop Link UX &amp; E2EE Pi sync, launch memory-spike fix, and on-demand Mail notification open.</description>
+      <title>Banana Beta 1.0.8 (208)</title>
+      <description>Readable remote Mac memory status, improved large-RAM Mac headroom estimation, and production service parity.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-207/Banana.dmg" length="387871223" type="application/octet-stream" sparkle:version="207" sparkle:shortVersionString="1.0.8" sparkle:edSignature="RokbfXiiBY7zimmPL8rGXk+uv3fGeJfaMXW19QKW9GRU4JzJsATDTPvG6bo69k3UrGeT6hCK+SSeKVy7GdNQBw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-208/Banana.dmg" length="387872141" type="application/octet-stream" sparkle:version="208" sparkle:shortVersionString="1.0.8" sparkle:edSignature="ZyUrQn54XL8XHS1ifBJtbQjnBfr3J4DGWaU6QUi5yKjYTMbRvCFQj98NGcGoYEWNSVtoyHYP5NNJYkExHLFBDw==" />
     </item>
   </channel>
 </rss>
