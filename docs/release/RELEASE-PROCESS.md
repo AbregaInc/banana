@@ -98,17 +98,9 @@ installing a build on his devices.
 **Migrations** are additive, and the script refuses one that is not. A destructive one is its own reviewed
 step, applied *after* the code that no longer needs the old shape is live.
 
-### Converging production onto `main` (not yet done)
+### Production baseline converged onto `main` (done, 2 Dec 2026)
 
-Production still serves `00eff112`, a commit that is **not on `main`** (curated backports made production a
-copy of a branch). It is missing migrations 0032 to 0036 and 0038. The one-time move:
-
-1. The owner approves the plan: `deploy prod`, and `--replace-baseline` once.
-2. Apply 0032 to 0036 and 0039 (additive) and deploy `main`. The new code no longer reads `mail_grants`.
-3. Apply `0038_drop_mail_grants` by hand as its own step; production's table is empty, so nothing is lost.
-4. From then on every production deploy is a commit on `main`, with no `--replace-baseline`.
-
-Until then a production deploy is refused unless it is a `--hotfix` that contains `00eff112`.
+Production (`api`) converged from the curated `00eff112` baseline onto `main` at `236a0dd1` on 2 Dec 2026: migrations `0032` to `0036` and `0039` were applied before deploy, `236a0dd1` shipped with `--replace-baseline --defer-migration 0038_drop_mail_grants.sql` after restoring `GET /v1/assistant/model-catalog`, and `0038_drop_mail_grants.sql` was applied immediately after. From now on every production deploy ships directly from `main` with no `--replace-baseline`.
 
 ## 6. Releasing an app
 
