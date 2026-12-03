@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (208)</title>
-      <description>Readable remote Mac memory status, improved large-RAM Mac headroom estimation, and production service parity.</description>
+      <title>Banana Beta 1.0.8 (209)</title>
+      <description>Keep Banana accounts signed in across builds and prevent false Mac memory-pressure pauses on high-RAM Macs.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-208/Banana.dmg" length="387872141" type="application/octet-stream" sparkle:version="208" sparkle:shortVersionString="1.0.8" sparkle:edSignature="ZyUrQn54XL8XHS1ifBJtbQjnBfr3J4DGWaU6QUi5yKjYTMbRvCFQj98NGcGoYEWNSVtoyHYP5NNJYkExHLFBDw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-209/Banana.dmg" length="387958509" type="application/octet-stream" sparkle:version="209" sparkle:shortVersionString="1.0.8" sparkle:edSignature="M6JtEL84Nnw3YdEDvl/cMq2ht2/HB5QcLzarUvAjj32Flbdq9VghBZmTZpfanIGpdppTPjQx/dU2eEijAnvEDQ==" />
     </item>
   </channel>
 </rss>
