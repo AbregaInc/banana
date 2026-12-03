@@ -2,6 +2,7 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
+import os
 
 /// Owns a loopback-only inference worker; Pi and all application effects stay in Banana.
 ///
@@ -207,17 +208,105 @@ final class MacLocalInference: ObservableObject {
     private var stopGeneration: UInt64 = 0
     private var stoppedForMemory = false
     private var lastMemoryStopDetail: String?
+    private var lastLoggedDenial: (detail: String, at: ContinuousClock.Instant)?
+    private var lastLoggedWarningAt: ContinuousClock.Instant?
+    private static let memoryLogger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.boris.banana",
+        category: "MacLocalInference"
+    )
+
+    private func logMemoryEvent(
+        _ event: String,
+        detail: String? = nil,
+        sample: MacInferenceMemory? = nil,
+        weightBytes: UInt64? = nil,
+        modelId: String? = nil
+    ) {
+        var parts = [Date.now.ISO8601Format(), event]
+        if let model = modelId ?? configuration?.modelId, !model.isEmpty {
+            parts.append("model=\(model)")
+        }
+        if let detail, !detail.isEmpty {
+            parts.append("detail=\"\(detail)\"")
+        }
+        if let weightBytes, weightBytes > 0 {
+            parts.append("weights=\(MacInferenceMemory.formatGiB(weightBytes))")
+            if let sample, let required = sample.requiredColdHeadroom(weightBytes: weightBytes) {
+                parts.append("required=\(MacInferenceMemory.formatGiB(required))")
+            }
+        }
+        if let sample {
+            parts.append(sample.diagnosticSummary)
+        }
+        let line = parts.joined(separator: " ")
+        Self.memoryLogger.notice("\(line, privacy: .public)")
+
+        let logURL = Self.directory.appendingPathComponent("memory.log")
+        do {
+            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: logURL.path),
+               let size = (attrs[.size] as? NSNumber)?.uint64Value,
+               size > 256 * 1024 {
+                if let existing = try? Data(contentsOf: logURL), existing.count > 128 * 1024 {
+                    let tail = existing.suffix(128 * 1024)
+                    let trimmed = tail.firstIndex(of: 10).map { tail.suffix(from: tail.index(after: $0)) } ?? tail
+                    try? Data(trimmed).write(to: logURL, options: .atomic)
+                } else {
+                    try? FileManager.default.removeItem(at: logURL)
+                }
+            }
+            if !FileManager.default.fileExists(atPath: logURL.path) {
+                FileManager.default.createFile(atPath: logURL.path, contents: nil)
+            }
+            let handle = try FileHandle(forWritingTo: logURL)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data((line + "\n").utf8))
+        } catch {
+            // Diagnostic logging must never affect inference admission.
+        }
+    }
+
+    private func logThrottledDenial(
+        _ detail: String,
+        sample: () -> MacInferenceMemory?,
+        weightBytes: UInt64?,
+        modelId: String?
+    ) {
+        let currentTime = now()
+        if let last = lastLoggedDenial,
+           last.detail == detail,
+           last.at.duration(to: currentTime) < .seconds(30) {
+            return
+        }
+        lastLoggedDenial = (detail, currentTime)
+        logMemoryEvent("denied", detail: detail, sample: sample(), weightBytes: weightBytes, modelId: modelId)
+    }
 
     func memoryDenialDetail(_ config: Configuration) -> String? {
         if let retryAfter, now() < retryAfter {
-            return lastMemoryStopDetail ?? "cooling down after a recent memory pause"
+            let detail = lastMemoryStopDetail ?? "cooling down after a recent memory pause"
+            logThrottledDenial(detail, sample: { currentMemory() }, weightBytes: nil, modelId: config.modelId)
+            return detail
         }
         let alive = process?.isRunning == true
         if alive && stopping {
-            return lastMemoryStopDetail ?? "stopping after a memory pause"
+            let detail = lastMemoryStopDetail ?? "stopping after a memory pause"
+            logThrottledDenial(detail, sample: { currentMemory() }, weightBytes: nil, modelId: config.modelId)
+            return detail
         }
-        guard let state = currentMemory() else { return "unable to read macOS memory status" }
-        return state.denialReason(weightBytes: alive ? 0 : weightBytes(config), resident: alive)
+        guard let state = currentMemory() else {
+            let detail = "unable to read macOS memory status"
+            logThrottledDenial(detail, sample: { nil }, weightBytes: nil, modelId: config.modelId)
+            return detail
+        }
+        let weights = alive ? 0 : weightBytes(config)
+        if let detail = state.denialReason(weightBytes: weights, resident: alive) {
+            logThrottledDenial(detail, sample: { state }, weightBytes: alive ? nil : weights, modelId: config.modelId)
+            return detail
+        }
+        lastLoggedDenial = nil
+        return nil
     }
 
     func memoryAllows(_ config: Configuration) -> Bool {
@@ -233,7 +322,7 @@ final class MacLocalInference: ObservableObject {
         guard let state else { return "unable to read macOS memory status" }
         if let reason = state.denialReason(weightBytes: 0, resident: true) { return reason }
         guard !ready || activeGenerations > 0 else { swapWindow.clear(); return nil }
-        return swapWindow.exceedsLimit(state.swapoutBytes, at: now()) ? "system swap spike while running" : nil
+        return swapWindow.denialReason(for: state, at: now())
     }
 
     private func checkMemory(_ config: Configuration) throws {
@@ -242,8 +331,9 @@ final class MacLocalInference: ObservableObject {
             throw AssistantFailure(message: "The local inference worker is stopping. Try again.")
         }
         if process?.isRunning == true {
-            if let detail = residentMemoryDenial(currentMemory()) {
-                stopForMemory(detail: detail)
+            let sample = currentMemory()
+            if let detail = residentMemoryDenial(sample) {
+                stopForMemory(detail: detail, sample: sample)
                 throw MemoryUnavailable(detail: detail)
             }
         } else if let detail = memoryDenialDetail(config) {
@@ -259,10 +349,20 @@ final class MacLocalInference: ObservableObject {
         source.setEventHandler { [weak self, weak child, weak source] in
             MainActor.assumeIsolated {
                 guard let self, let child, self.process === child else { return }
-                let detail = source?.data.contains(.critical) == true
-                    ? "macOS memory pressure critical"
-                    : "macOS memory pressure warning"
-                self.stopForMemory(detail: detail)
+                if source?.data.contains(.critical) == true {
+                    self.stopForMemory(detail: "macOS memory pressure critical")
+                    return
+                }
+                let state = self.currentMemory()
+                if let detail = self.residentMemoryDenial(state) {
+                    self.stopForMemory(detail: detail, sample: state)
+                    return
+                }
+                let currentTime = self.now()
+                if self.lastLoggedWarningAt.map({ $0.duration(to: currentTime) >= .seconds(30) }) ?? true {
+                    self.lastLoggedWarningAt = currentTime
+                    self.logMemoryEvent("pressure-warning-tolerated", sample: state, modelId: self.configuration?.modelId)
+                }
             }
         }
         pressureEvents = source
@@ -271,21 +371,29 @@ final class MacLocalInference: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, let child, self.process === child, child.isRunning else { return }
-                if let detail = self.residentMemoryDenial(self.currentMemory()) {
-                    self.stopForMemory(detail: detail)
+                let state = self.currentMemory()
+                if let detail = self.residentMemoryDenial(state) {
+                    self.stopForMemory(detail: detail, sample: state)
                     return
                 }
             }
         }
     }
 
-    private func stopForMemory(detail: String? = nil) {
+    private func stopForMemory(detail: String? = nil, sample: MacInferenceMemory? = nil) {
         let shouldNotify = !stoppedForMemory
         if !stopping, process?.isRunning == true {
             retryAfter = now().advanced(by: .seconds(30))
         }
         if let detail { lastMemoryStopDetail = detail }
         stoppedForMemory = true
+        logMemoryEvent(
+            "stop-for-memory",
+            detail: lastMemoryStopDetail ?? detail,
+            sample: sample ?? currentMemory(),
+            weightBytes: nil,
+            modelId: configuration?.modelId
+        )
         stop(immediate: true)
         if shouldNotify { NotificationCenter.default.post(name: Self.memoryStopped, object: self) }
     }
@@ -568,10 +676,12 @@ final class MacLocalInference: ObservableObject {
                 let detail = "unable to read macOS memory status"
                 stopForMemory(detail: detail); throw MemoryUnavailable(detail: detail)
             }
-            if let detail = sample.denialReason(weightBytes: weightBytes(config), resident: false) {
-                stopForMemory(detail: detail); throw MemoryUnavailable(detail: detail)
+            let weights = weightBytes(config)
+            if let detail = sample.denialReason(weightBytes: weights, resident: false) {
+                stopForMemory(detail: detail, sample: sample); throw MemoryUnavailable(detail: detail)
             }
-            _ = swapWindow.exceedsLimit(sample.swapoutBytes, at: now())
+            _ = swapWindow.denialReason(for: sample, at: now())
+            logMemoryEvent("start", sample: sample, weightBytes: weights, modelId: config.modelId)
             try child.run()
             if config.usesMlxServe {
                 try? Data("\(child.processIdentifier)".utf8).write(to: Self.serverPIDFile, options: .atomic)
@@ -595,6 +705,9 @@ final class MacLocalInference: ObservableObject {
                 guard config.usesMlxServe ? !ids.isEmpty : ids.contains(config.serverModel) else {
                     stop()
                     throw AssistantFailure(message: "The local worker loaded a different model than this build expects. Update Banana and try again.")
+                }
+                if !ready {
+                    logMemoryEvent("ready", sample: currentMemory(), modelId: config.modelId)
                 }
                 ready = true
                 if activeGenerations == 0 { scheduleIdleUnload() }
@@ -889,6 +1002,8 @@ final class MacLocalInference: ObservableObject {
         stoppedForMemory = false
         lastMemoryStopDetail = nil
         retryAfter = nil
+        lastLoggedDenial = nil
+        lastLoggedWarningAt = nil
     }
 
     private func stop(immediate: Bool) {
