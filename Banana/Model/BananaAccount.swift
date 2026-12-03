@@ -220,10 +220,10 @@ final class BananaAccount: ObservableObject {
     /// sign-in sheet, no button, every account (The author, 18 Oct 2026: "Why is it not just auto
     /// triggered?"). Only the accounts not yet in the Banana account are sent.
     private func signInByIdentity() async {
-        // The account was deleted, here or on another device: nothing signs in again by itself,
-        // which would start a new account and upload this device's data to it. A sign-in the
-        // person makes (googleSignedIn) does.
-        if !isSignedIn && deletedHere { return }
+        // Signed out on purpose, or the account was deleted, here or on another device: nothing
+        // signs in again by itself (after a deletion that would start a new account and upload this
+        // device's data to it). A sign-in the person makes (googleSignedIn) does.
+        if !isSignedIn && staysSignedOut { return }
         let google = GoogleCalendarService.shared
         let linked = Set((account?.google ?? []).map { $0.email.lowercased() })
         let mintable = google.accounts.filter(\.hasLocalRefreshToken).map(\.id)
@@ -287,7 +287,7 @@ final class BananaAccount: ObservableObject {
         guard case let (data, status)? = await send(.signIn(code: code, device: device())) else { return }
         switch status {
         case 200:
-            deletedHere = false   // signed in on purpose: joining by itself is fine again
+            staysSignedOut = false   // signed in on purpose: joining by itself is fine again
             guard let answer = try? JSONDecoder().decode(BananaService.SignInAnswer.self, from: data) else { return }
             if let new = answer.session { keep(session: new) }
             else if let current = session { ensureSessionPersisted(current, forceCheck: true) }
@@ -385,7 +385,7 @@ final class BananaAccount: ObservableObject {
         switch status {
         case 204:
             let deleted = account?.id
-            deletedHere = true
+            staysSignedOut = true
             signedOut()
             // The data platform's mirror of the deleted account goes with it.
             if let deleted { SpaceSyncLaunch.forget(account: deleted) }
@@ -401,6 +401,23 @@ final class BananaAccount: ObservableObject {
             lastError = "Couldn\u{2019}t delete the account. Try again."
         }
         return false
+    }
+
+    /// Signs out (CASA 2.2.1): every session of the account ends on the service, and this device
+    /// forgets its own at once, the synced iCloud Keychain item with it. The person's other devices
+    /// share that item, so they are signed out too: the service refuses them from then on. Nothing
+    /// signs in again by itself until the person does (`staysSignedOut`). The Google accounts stay
+    /// connected; "Sign in" in Settings brings the session back.
+    func signOut() async {
+        guard let ending = session else { return }
+        staysSignedOut = true
+        retry?.cancel()
+        guard let host = BananaService.host else { signedOut(); return }
+        let status = await BananaService.signOut(session: ending, host: host, everywhere: true) { signedOut() }
+        if status != 204 {
+            // Signed out here all the same; the service ends sessions nobody uses.
+            PlaybackDiagnostics.shared.log("☁️ account", "DELETE /v1/session \(status.map { "answered \($0)" } ?? "failed")")
+        }
     }
 
     // MARK: - This device
@@ -833,7 +850,7 @@ final class BananaAccount: ObservableObject {
 
     private func keep(session new: String) {
         session = new
-        deletedHere = false
+        staysSignedOut = false
         if refusedSessionKey != nil { refusedSessionKey = nil }
         sessionNeedsKeychainRepair = false
         lastSessionVerifiedAt = Date()
@@ -844,7 +861,7 @@ final class BananaAccount: ObservableObject {
 
     private func ensureSessionPersisted(_ verifiedSession: String, forceCheck: Bool = false) {
         guard session == verifiedSession else { return }
-        deletedHere = false
+        staysSignedOut = false
         if refusedSessionKey != nil { refusedSessionKey = nil }
         let checkInterval: TimeInterval = 10 * 60
         let due = forceCheck || sessionNeedsKeychainRepair
@@ -871,9 +888,10 @@ final class BananaAccount: ObservableObject {
 
     private var provingAgain = false
 
-    /// The account was deleted (here, or on another device that told this one through the service):
-    /// until the person signs in on purpose, the app doesn't sign in again by itself.
-    private var deletedHere: Bool {
+    /// The person signed out here, or the account was deleted (here, or on another device that told
+    /// this one through the service): until the person signs in on purpose, the app doesn't sign in
+    /// again by itself. The key keeps its first name, so installed devices keep what they set.
+    private var staysSignedOut: Bool {
         get { defaults.bool(forKey: "bananaAccountDeleted") }
         set { defaults.set(newValue, forKey: "bananaAccountDeleted") }
     }
@@ -934,21 +952,9 @@ final class BananaAccount: ObservableObject {
         lastSessionVerifiedAt = nil
         reportedHeld = nil
         reportedAlertSettings = nil
-        let service = AppVariant.current.googleKeychainService
-        let accountsToClear = Array(Set([sessionAccount, BananaService.legacySessionKeychainAccount]))
-        for accountName in accountsToClear {
-            if let refused {
-                SyncedKeychain.deleteLocal(service: service, account: accountName, ifHolding: refused)
-                if includeSynced {
-                    SyncedKeychain.deleteSynced(service: service, account: accountName, ifHolding: refused)
-                }
-            } else {
-                SyncedKeychain.deleteLocal(service: service, account: accountName)
-                if includeSynced {
-                    SyncedKeychain.deleteSynced(service: service, account: accountName)
-                }
-            }
-        }
+        SyncedKeychain.forgetSession(service: AppVariant.current.googleKeychainService,
+                                     accounts: Array(Set([sessionAccount, BananaService.legacySessionKeychainAccount])),
+                                     refused: refused, includeSynced: includeSynced)
         defaults.removeObject(forKey: "bananaWatchLists")   // what build 56 kept; no longer used
         PlaybackDiagnostics.shared.log("☁️ account", includeSynced ? "signed out" : "signed out locally")
     }
@@ -979,7 +985,7 @@ final class BananaAccount: ObservableObject {
             if status == 401, let requestSession, session == requestSession, BananaService.failure(in: data) == "signed_out" {
                 if BananaService.reproves(in: data) { proveAgain(after: requestSession) }
                 else if BananaService.wasDeleted(in: data) {
-                    deletedHere = true
+                    staysSignedOut = true
                     signedOut(removing: Data(requestSession.utf8), includeSynced: true)
                 } else {
                     refused(requestSession)

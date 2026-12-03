@@ -189,6 +189,21 @@ enum SyncedKeychain {
         #endif
     }
 
+    /// Forgets a stored session (`BananaAccount`) under each of `accounts`: the device-local item,
+    /// and the synced one unless `includeSynced` is false. With `refused`, only items still holding
+    /// it go.
+    static func forgetSession(service: String, accounts: [String], refused: Data?, includeSynced: Bool) {
+        for account in accounts {
+            if let refused {
+                deleteLocal(service: service, account: account, ifHolding: refused)
+                if includeSynced { deleteSynced(service: service, account: account, ifHolding: refused) }
+            } else {
+                deleteLocal(service: service, account: account)
+                if includeSynced { deleteSynced(service: service, account: account) }
+            }
+        }
+    }
+
     /// Deletes the synced and the device-local item only where it still holds `value`: a refused
     /// copy never takes a newer one with it.
     static func delete(service: String, account: String, ifHolding value: Data) {

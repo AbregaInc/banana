@@ -244,6 +244,8 @@ enum BananaService {
         case serverCalendars(email: String, ids: [String])
         /// Deleting needs a fresh Google sign-in's one-time code: a session alone never deletes.
         case deleteAccount(code: String)
+        /// Signing out: the service ends this session, or every session of the account.
+        case endSession(everywhere: Bool)
         case device(Device)
         /// The watches devices opened for this account.
         case channels
@@ -433,6 +435,8 @@ enum BananaService {
                 return ("DELETE", "/v1/google/channels/\(id)", nil)
             case .deleteAccount(let code):
                 return ("DELETE", "/v1/account", encode(["code": code]))
+            case .endSession(let everywhere):
+                return ("DELETE", "/v1/session", everywhere ? encode(["everywhere": true]) : nil)
             case .device(let device):
                 var json = deviceJSON(device)
                 json["id"] = nil
@@ -501,6 +505,19 @@ enum BananaService {
         }
         if let session { request.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization") }
         return request
+    }
+
+    /// Signing out (`BananaAccount.signOut`): what this device holds goes first, at once, then the
+    /// service is asked to end the session. A request that fails changes nothing here: the token is
+    /// of no use to this device any more, and the service ends sessions nobody uses. The status, or
+    /// nil when the service couldn't be reached.
+    @MainActor
+    static func signOut(session: String, host: String, everywhere: Bool, transport: URLSession = .shared,
+                        clearLocal: () -> Void) async -> Int? {
+        clearLocal()
+        let ending = request(.endSession(everywhere: everywhere), host: host, session: session)
+        guard let (_, response) = try? await transport.data(for: ending) else { return nil }
+        return (response as? HTTPURLResponse)?.statusCode
     }
 
     private static func deviceJSON(_ device: Device) -> [String: Any] {

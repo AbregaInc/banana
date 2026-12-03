@@ -155,6 +155,7 @@ struct SettingsView: View {
     @ObservedObject private var modules = ModuleStore.shared
     @ObservedObject private var booking = BookingCenter.shared
     @State private var confirmingAccountDelete = false
+    @State private var confirmingSignOut = false
     #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
     @AppStorage(LocalTranscriptionEngine.defaultsKey)
     private var transcriptionEngine: LocalTranscriptionEngine = .apple
@@ -1901,7 +1902,7 @@ struct SettingsView: View {
             Section {
                 // The account and its calendar watches look after themselves (BananaAccount);
                 // there is nothing to turn on. One line says what that gives: changes as they
-                // happen, or at the next ask. Deleting is the one thing to do here.
+                // happen, or at the next ask. Signing out and deleting are the things to do here.
                 LabeledContent("Calendar changes", value: bananaAccount.updatesAreInstant ? "Instant" : "Every 2 minutes")
                     .accessibilityIdentifier("settings.bananaAccount.updates")
                 // The move off iCloud, while it's under way here: one line, nothing to press.
@@ -1922,6 +1923,17 @@ struct SettingsView: View {
                     Button("Sync this device") { spaceQuestions.askAgain() }
                         .accessibilityIdentifier("settings.bananaAccount.syncDevice")
                 }
+                Button("Sign out") { confirmingSignOut = true }
+                    .disabled(bananaAccount.working)
+                    .accessibilityIdentifier("settings.bananaAccount.signOut")
+                    // One sign-in is shared by the person's devices (iCloud Keychain): signing out
+                    // here signs out the others, so a stray tap must not do it unasked.
+                    .confirmationDialog("Sign out of Banana?", isPresented: $confirmingSignOut,
+                                        titleVisibility: .visible) {
+                        Button("Sign out, on every device", role: .destructive) {
+                            Task { await bananaAccount.signOut() }
+                        }
+                    }
                 Button("Delete account", role: .destructive) { confirmingAccountDelete = true }
                     .disabled(bananaAccount.working)
                     .accessibilityIdentifier("settings.bananaAccount.delete")
