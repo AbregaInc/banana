@@ -550,4 +550,151 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(sent.map(\.push), [nil, "new-token"])
         XCTAssertEqual(registered.map(\.push), [nil, "new-token"])
     }
+
+    func testSessionKeychainAccountScopesByNormalizedHost() {
+        XCTAssertEqual(BananaService.sessionKeychainAccount(for: "beta-api.bananatheapp.com"),
+                       "banana-session:beta-api.bananatheapp.com")
+        XCTAssertEqual(BananaService.sessionKeychainAccount(for: "  API.BananaTheApp.com \n"),
+                       "banana-session:api.bananatheapp.com")
+        XCTAssertNotEqual(BananaService.sessionKeychainAccount(for: "beta-api.bananatheapp.com"),
+                          BananaService.sessionKeychainAccount(for: "api.bananatheapp.com"))
+        XCTAssertEqual(BananaService.sessionKeychainAccount(for: nil), BananaService.legacySessionKeychainAccount)
+        XCTAssertEqual(BananaService.sessionKeychainAccount(for: "   "), BananaService.legacySessionKeychainAccount)
+    }
+
+    func testResolveStoredSessionPrefersScopedSyncedFallsBackToLocalAndSurvivesTombstone() {
+        let host = "beta-api.bananatheapp.com"
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "synced-token",
+                scopedLocal: "stale-local",
+                legacySynced: "legacy-token",
+                legacyLocal: nil,
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "synced-token", source: .scopedSynced, needsKeychainRepair: true)
+        )
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "matching-token",
+                scopedLocal: "matching-token",
+                legacySynced: nil,
+                legacyLocal: nil,
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "matching-token", source: .scopedSynced, needsKeychainRepair: false)
+        )
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: nil,
+                scopedLocal: "local-token",
+                legacySynced: "legacy-token",
+                legacyLocal: nil,
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "local-token", source: .scopedLocal, needsKeychainRepair: true),
+            "if iCloud Keychain deletes the synced copy, the device stays signed in from its local copy and repairs synced"
+        )
+    }
+
+    func testResolveStoredSessionSkipsRefusedTokenButAdoptsNewerSyncedToken() {
+        let host = "beta-api.bananatheapp.com"
+        let refusedKey = BananaService.sessionRefusalKey(host: host, session: "bad-token")
+
+        XCTAssertNil(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "bad-token",
+                scopedLocal: "bad-token",
+                legacySynced: "bad-token",
+                legacyLocal: nil,
+                refusedKey: refusedKey
+            ),
+            "a refused token in synced or legacy storage must not re-sign in into a 401 loop"
+        )
+
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "fresh-token",
+                scopedLocal: "bad-token",
+                legacySynced: nil,
+                legacyLocal: nil,
+                refusedKey: refusedKey
+            ),
+            BananaService.StoredSessionResolution(session: "fresh-token", source: .scopedSynced, needsKeychainRepair: true)
+        )
+
+        let prodRefusedKey = BananaService.sessionRefusalKey(host: "api.bananatheapp.com", session: "shared-token")
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "shared-token",
+                scopedLocal: "shared-token",
+                legacySynced: nil,
+                legacyLocal: nil,
+                refusedKey: prodRefusedKey
+            ),
+            BananaService.StoredSessionResolution(session: "shared-token", source: .scopedSynced, needsKeychainRepair: false),
+            "a refusal recorded for another host must not reject this host's session"
+        )
+    }
+
+    func testResolveStoredSessionMigratesLegacyKeyOnlyWhenScopedMissing() {
+        let host = "beta-api.bananatheapp.com"
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: nil,
+                scopedLocal: nil,
+                legacySynced: "legacy-token",
+                legacyLocal: nil,
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "legacy-token", source: .legacy, needsKeychainRepair: true)
+        )
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: nil,
+                scopedLocal: nil,
+                legacySynced: nil,
+                legacyLocal: "legacy-local",
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "legacy-local", source: .legacy, needsKeychainRepair: true)
+        )
+        let refusedLegacy = BananaService.sessionRefusalKey(host: host, session: "legacy-token")
+        XCTAssertNil(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: nil,
+                scopedLocal: nil,
+                legacySynced: "legacy-token",
+                legacyLocal: nil,
+                refusedKey: refusedLegacy
+            )
+        )
+    }
+
+    func testGoogleAccountCredentialLocalRefreshTokenEligibility() {
+        XCTAssertFalse(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "rt-1", grantedScopes: [], cloudOnly: true).hasLocalRefreshToken
+        )
+        XCTAssertFalse(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "", grantedScopes: [], cloudOnly: nil).hasLocalRefreshToken
+        )
+        XCTAssertFalse(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "  \n ", grantedScopes: [], cloudOnly: false).hasLocalRefreshToken
+        )
+        XCTAssertTrue(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "rt-1", grantedScopes: [], cloudOnly: nil).hasLocalRefreshToken
+        )
+        XCTAssertTrue(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "rt-1", grantedScopes: [], cloudOnly: false).hasLocalRefreshToken
+        )
+    }
 }

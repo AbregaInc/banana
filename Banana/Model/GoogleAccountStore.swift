@@ -13,6 +13,12 @@ struct GoogleAccountCredential: Codable, Equatable, Identifiable, Sendable {
     var cloudOnly: Bool? = nil
 
     var id: String { email.lowercased() }
+
+    /// Whether this device holds a local Google refresh token capable of minting an ID token.
+    /// Cloud-only accounts intentionally retire local refresh tokens once cloud reads succeed.
+    var hasLocalRefreshToken: Bool {
+        cloudOnly != true && !refreshToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 /// Keychain-backed store of every connected Google account.
@@ -84,18 +90,32 @@ enum GoogleAccountStore {
 }
 
 /// One keychain item that iCloud Keychain carries between this person's devices, with a
-/// device-local fallback where syncing is refused. Used for the Google credentials and the Banana
-/// session (`BananaAccount`).
+/// device-local copy in the Data Protection keychain (and legacy keychain fallback on macOS).
+/// Used for the Google credentials and the Banana session (`BananaAccount`).
 enum SyncedKeychain {
-    /// The synced item first, then a device-local one (which only exists where syncing was
-    /// refused): the first that `decode` can read.
+    /// The synced item first, then a device-local one: the first that `decode` can read.
     static func read<Value>(service: String, account: String, _ decode: (Data) -> Value?) -> Value? {
-        read(service: service, account: account, synchronizable: true).flatMap(decode)
-            ?? read(service: service, account: account, synchronizable: false).flatMap(decode)
+        readSynced(service: service, account: account, decode)
+            ?? readLocal(service: service, account: account, decode)
     }
 
-    private static func read(service: String, account: String, synchronizable: Bool) -> Data? {
-        var query = baseQuery(service: service, account: account, synchronizable: synchronizable)
+    static func readSynced<Value>(service: String, account: String, _ decode: (Data) -> Value?) -> Value? {
+        read(service: service, account: account, synchronizable: true, dataProtection: true).flatMap(decode)
+    }
+
+    static func readLocal<Value>(service: String, account: String, _ decode: (Data) -> Value?) -> Value? {
+        if let value = read(service: service, account: account, synchronizable: false, dataProtection: true).flatMap(decode) {
+            return value
+        }
+        #if os(macOS)
+        return read(service: service, account: account, synchronizable: false, dataProtection: false).flatMap(decode)
+        #else
+        return nil
+        #endif
+    }
+
+    private static func read(service: String, account: String, synchronizable: Bool, dataProtection: Bool) -> Data? {
+        var query = baseQuery(service: service, account: account, synchronizable: synchronizable, dataProtection: dataProtection)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -108,44 +128,102 @@ enum SyncedKeychain {
         // Syncing is the point, but it is not worth losing the item over: if the synchronized
         // item cannot be written — iCloud Keychain off, or an entitlement the build does not
         // carry — fall back to a device-local item so it still works here.
-        if write(data, service: service, account: account, synchronizable: true) { return true }
-        return write(data, service: service, account: account, synchronizable: false)
+        if writeSynced(data, service: service, account: account) { return true }
+        return writeLocal(data, service: service, account: account)
     }
 
-    private static func write(_ data: Data, service: String, account: String, synchronizable: Bool) -> Bool {
-        let query = baseQuery(service: service, account: account, synchronizable: synchronizable)
+    @discardableResult
+    static func writeSynced(_ data: Data, service: String, account: String) -> Bool {
+        write(data, service: service, account: account, synchronizable: true, dataProtection: true)
+    }
+
+    @discardableResult
+    static func writeLocal(_ data: Data, service: String, account: String) -> Bool {
+        if write(data, service: service, account: account, synchronizable: false, dataProtection: true) {
+            return true
+        }
+        #if os(macOS)
+        return write(data, service: service, account: account, synchronizable: false, dataProtection: false)
+        #else
+        return false
+        #endif
+    }
+
+    @discardableResult
+    static func writeSyncedAndLocal(_ data: Data, service: String, account: String) -> Bool {
+        let localOK = writeLocal(data, service: service, account: account)
+        let syncedOK = writeSynced(data, service: service, account: account)
+        return localOK || syncedOK
+    }
+
+    private static func write(_ data: Data, service: String, account: String,
+                              synchronizable: Bool, dataProtection: Bool) -> Bool {
+        let query = baseQuery(service: service, account: account, synchronizable: synchronizable, dataProtection: dataProtection)
         let attributes: [String: Any] = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecSuccess { return true }
         guard status == errSecItemNotFound else { return false }
         var insert = query
         insert[kSecValueData as String] = data
-        // Available once the device has been unlocked after boot. Not `ThisDeviceOnly`, which
-        // would refuse to sync.
-        insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        // Available once the device has been unlocked after boot. Local items stay on this device
+        // (`ThisDeviceOnly`) so they never mirror or collide with the iCloud Keychain entry.
+        insert[kSecAttrAccessible as String] = synchronizable
+            ? kSecAttrAccessibleAfterFirstUnlock
+            : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(insert as CFDictionary, nil) == errSecSuccess
     }
 
     static func delete(service: String, account: String) {
-        SecItemDelete(baseQuery(service: service, account: account, synchronizable: true) as CFDictionary)
-        SecItemDelete(baseQuery(service: service, account: account, synchronizable: false) as CFDictionary)
+        deleteSynced(service: service, account: account)
+        deleteLocal(service: service, account: account)
+    }
+
+    static func deleteSynced(service: String, account: String) {
+        SecItemDelete(baseQuery(service: service, account: account, synchronizable: true, dataProtection: true) as CFDictionary)
+    }
+
+    static func deleteLocal(service: String, account: String) {
+        SecItemDelete(baseQuery(service: service, account: account, synchronizable: false, dataProtection: true) as CFDictionary)
+        #if os(macOS)
+        SecItemDelete(baseQuery(service: service, account: account, synchronizable: false, dataProtection: false) as CFDictionary)
+        #endif
     }
 
     /// Deletes the synced and the device-local item only where it still holds `value`: a refused
     /// copy never takes a newer one with it.
     static func delete(service: String, account: String, ifHolding value: Data) {
-        for synchronizable in [true, false] where read(service: service, account: account, synchronizable: synchronizable) == value {
-            SecItemDelete(baseQuery(service: service, account: account, synchronizable: synchronizable) as CFDictionary)
+        deleteSynced(service: service, account: account, ifHolding: value)
+        deleteLocal(service: service, account: account, ifHolding: value)
+    }
+
+    static func deleteSynced(service: String, account: String, ifHolding value: Data) {
+        if read(service: service, account: account, synchronizable: true, dataProtection: true) == value {
+            SecItemDelete(baseQuery(service: service, account: account, synchronizable: true, dataProtection: true) as CFDictionary)
         }
     }
 
-    private static func baseQuery(service: String, account: String, synchronizable: Bool) -> [String: Any] {
-        [
+    static func deleteLocal(service: String, account: String, ifHolding value: Data) {
+        if read(service: service, account: account, synchronizable: false, dataProtection: true) == value {
+            SecItemDelete(baseQuery(service: service, account: account, synchronizable: false, dataProtection: true) as CFDictionary)
+        }
+        #if os(macOS)
+        if read(service: service, account: account, synchronizable: false, dataProtection: false) == value {
+            SecItemDelete(baseQuery(service: service, account: account, synchronizable: false, dataProtection: false) as CFDictionary)
+        }
+        #endif
+    }
+
+    private static func baseQuery(service: String, account: String, synchronizable: Bool, dataProtection: Bool) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: (synchronizable ? kCFBooleanTrue : kCFBooleanFalse) as Any,
         ]
+        if dataProtection {
+            query[kSecUseDataProtectionKeychain as String] = true
+        }
+        return query
     }
 }
 

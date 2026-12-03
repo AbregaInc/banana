@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The Banana service's address and calls (docs/design/ACCOUNTS.md), with no state of its own:
@@ -533,6 +534,74 @@ enum BananaService {
     static func afterRefusal(refused: String, stored: String?) -> AfterRefusal {
         if let stored, !stored.isEmpty, stored != refused { return .use(stored) }
         return .signOut
+    }
+
+    static let legacySessionKeychainAccount = "banana-session"
+
+    private static func normalizedHost(_ host: String?) -> String {
+        (host ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// Scopes the stored session item to its service host so production, beta, and custom-host
+    /// builds sharing one bundle family never overwrite or delete another environment's session.
+    static func sessionKeychainAccount(for host: String?) -> String {
+        let normalized = normalizedHost(host)
+        return normalized.isEmpty ? legacySessionKeychainAccount : "\(legacySessionKeychainAccount):\(normalized)"
+    }
+
+    /// Stable, secret-free key identifying a refused session for a specific service host.
+    static func sessionRefusalKey(host: String?, session: String) -> String {
+        let payload = "\(normalizedHost(host))\n\(session)"
+        return SHA256.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    struct StoredSessionResolution: Equatable, Sendable {
+        enum Source: Equatable, Sendable { case scopedSynced, scopedLocal, legacy }
+        var session: String
+        var source: Source
+        var needsKeychainRepair: Bool
+    }
+
+    /// Resolves which stored session to use at launch: host-scoped synced first, host-scoped local
+    /// next (survives synced-item tombstones from other devices), then legacy unscoped fallback.
+    static func resolveStoredSession(
+        host: String?,
+        scopedSynced: String?,
+        scopedLocal: String?,
+        legacySynced: String?,
+        legacyLocal: String?,
+        refusedKey: String?
+    ) -> StoredSessionResolution? {
+        func usable(_ candidate: String?) -> String? {
+            guard let candidate, !candidate.isEmpty else { return nil }
+            if let refusedKey, !refusedKey.isEmpty,
+               sessionRefusalKey(host: host, session: candidate) == refusedKey {
+                return nil
+            }
+            return candidate
+        }
+        if let synced = usable(scopedSynced) {
+            return StoredSessionResolution(
+                session: synced,
+                source: .scopedSynced,
+                needsKeychainRepair: scopedLocal != synced
+            )
+        }
+        if let local = usable(scopedLocal) {
+            return StoredSessionResolution(
+                session: local,
+                source: .scopedLocal,
+                needsKeychainRepair: scopedSynced != local
+            )
+        }
+        if let legacy = usable(legacySynced) ?? usable(legacyLocal) {
+            return StoredSessionResolution(
+                session: legacy,
+                source: .legacy,
+                needsKeychainRepair: true
+            )
+        }
+        return nil
     }
 
     /// The service's word for what went wrong (`{"error": "other_account"}`), if it said one.
