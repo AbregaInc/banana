@@ -80,6 +80,7 @@ For local weather and travel times. Forecasts come from Apple Weather and travel
 
 iPhone and iPad: iOS 26.1+. Mac: Apple silicon, macOS 26+. Beta: [TestFlight](https://testflight.apple.com/join/47yxmU8U). Calendar features need a Google account.
 
+[![Member of NVIDIA Inception](https://bananatheapp.com/assets/img/nvidia-inception-badge.svg)](https://www.nvidia.com/en-us/startups/)
 © 2026 Abrega, Inc. Apple, iPhone, iPad, Mac, iCloud and TestFlight are trademarks of Apple Inc. Google Calendar is a trademark of Google LLC.
 
 [Canonical HTML page](https://bananatheapp.com/)

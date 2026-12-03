@@ -31,6 +31,7 @@ python3 tools/release/status.py        # what is live where, what is approved, w
 |---|---|---|---|---|
 | **Beta service** (`beta-api`) | any commit that contains the live revision | all capabilities | `tools/release/deploy-service.sh beta` | contains-live, lock, log: **enforced** |
 | **Production service** (`api`) | a commit **on `main`** | all capabilities; features gated per account on the server | `tools/release/deploy-service.sh prod --yes-prod` | on-main, contains-live, owner's approval, lock, log: **enforced** |
+| **Website** (`bananatheapp.com`) | **clean `main`** | static assets (`LandingPage/store.json`) | `LandingPage/publish.sh` | on-main, clean tree, `check_site.py`, log: **enforced** |
 | **Beta apps** (iPhone, iPad, Mac direct) | `main` | `BANANA_UNRELEASED=YES`: every module, Email included | `tools/release/ship-beta.sh` | the owner's word to install on his devices (convention) |
 | **Stable** (TestFlight, Mac direct) | `main` | every module except Email | `tools/testflight.sh ios\|mac N upload`, `ship-stable.sh` | owner's approval to upload: **enforced** |
 | **App Store** (iOS and Mac) | `main` | **no optional module**, Email off, Assistant (mlx) on | `tools/testflight.sh ios\|mac N upload appstore`, then `tools/asc-submit.py N --apply` | owner's approval to upload and to submit: **enforced**; no module: **enforced** |
@@ -125,3 +126,4 @@ Production (`api`) converged from the curated `00eff112` baseline onto `main` at
 | An unindexed query overloaded the database for every account | A query plan test per new query |
 | A PR merged with an admin override | Owner's word, by convention, named in section 4 |
 | App Store builds lined up as "1.0.5" in TestFlight and "1.0.1" at Apple, with separate build counters | One build sequence across channels; `status.py` prints the next |
+| `LandingPage/publish.sh` had no branch or clean-tree check, so running it from an old checkout could overwrite the live site | `publish.sh` requires clean `main` matching `origin/main`, runs content/site checks with zero diff, and records every deploy in `deploy_log.py` |
