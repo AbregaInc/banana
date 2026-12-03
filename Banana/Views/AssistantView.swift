@@ -270,16 +270,22 @@ struct AssistantView: View {
                             }
                         } else {
                             Button("Reconnect Mac") {
-                                Task { await assistant.reconnectDesktopLink() }
+                                Task { await assistant.reconnectDesktopLink(presentError: true) }
                             }
                             if let issue = assistant.desktopUnavailableReason {
-                                Text(issue)
+                                Button("Why Mac is unavailable…") {
+                                    assistant.error = issue
+                                }
                             }
                         }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: assistant.usesDesktopPeer ? "desktopcomputer" : DeviceRole.current == .pad ? "ipad" : "iphone")
                             Text(assistant.modelPillLabel)
+                            if !assistant.usesDesktopPeer && !assistant.hasConnectedDesktopModel && assistant.desktopUnavailableReason != nil {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                            }
                             Image(systemName: "chevron.up.chevron.down")
                         }
                         .font(.caption)
@@ -287,6 +293,7 @@ struct AssistantView: View {
                     }
                     .disabled(assistant.busy)
                     .accessibilityLabel("Assistant model. \(assistant.modelLocation)")
+                    .accessibilityHint(!assistant.usesDesktopPeer && !assistant.hasConnectedDesktopModel && assistant.desktopUnavailableReason != nil ? "Mac model unavailable. Open to reconnect or view details." : "")
                     .accessibilityIdentifier("assistant.model.location")
                 } else {
                     Text(assistant.modelLocation)

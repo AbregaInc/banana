@@ -153,8 +153,19 @@ struct DesktopLinkSettings: View {
                     ProgressView(link.isPaired ? "Checking connection…" : "Connecting…")
                 } else if let checkResult {
                     if let issue = checkResult.modelIssue {
-                        Label(connectionMessage(checkResult) + " · " + issue, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(connectionMessage(checkResult))
+                                    .foregroundStyle(.primary)
+                                Text(issue)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     } else {
                         Label(connectionMessage(checkResult), systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)

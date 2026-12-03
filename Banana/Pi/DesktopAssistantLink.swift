@@ -346,8 +346,8 @@ final class DesktopAssistantLink: ObservableObject {
         guard let config = MacLocalInference.shared.resolvedConfiguration() else {
             throw DesktopPeerLink.Failure.rejected("The model on your Mac is still getting ready.")
         }
-        guard MacLocalInference.shared.memoryAllows(config) else {
-            throw DesktopPeerLink.Failure.rejected(MacLocalInference.MemoryUnavailable().localizedDescription)
+        if let message = MacLocalInference.shared.memoryUnavailableMessage(config, remote: true) {
+            throw DesktopPeerLink.Failure.rejected(message)
         }
         if request.operation == Self.describe {
             MacLocalInference.shared.warmInBackground()

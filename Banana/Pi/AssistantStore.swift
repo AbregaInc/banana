@@ -903,12 +903,16 @@ final class AssistantStore: ObservableObject {
         await perform("setPeer", ["usePeer": usePeer])
     }
 
-    func reconnectDesktopLink() async {
+    func reconnectDesktopLink(presentError: Bool = false) async {
         setActive(true)
         await transitions?.value
         if desktopModel == nil {
-            desktopUnavailableReason = DesktopAssistantLink.shared.lastModelError
+            let reason = DesktopAssistantLink.shared.lastModelError
                 ?? DesktopPeerLink.Failure.unavailable.localizedDescription
+            desktopUnavailableReason = reason
+            if presentError {
+                error = reason
+            }
         }
     }
 
