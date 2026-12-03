@@ -168,6 +168,17 @@ class DeployScriptTests(unittest.TestCase):
         self.assertIn("--hotfix) hotfix=1", self.script)
         self.assertIn("guard_flags+=(--hotfix)", self.script)
 
+    def test_defer_migration_rejects_bad_or_missing_names(self):
+        for bad in (["--defer-migration", "../bad.sql"], ["--defer-migration", "9999_missing.sql"], ["--defer-migration"]):
+            run = subprocess.run(["tools/release/deploy-service.sh", "beta", "--dry-run", *bad],
+                                 cwd=ROOT, capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(run.returncode, 0, bad)
+            self.assertIn("defer-migration", run.stdout + run.stderr)
+
+    def test_defer_migration_refuses_to_run_wrangler_apply_alongside_deferred_migrations(self):
+        self.assertIn("--defer-migration)", self.script)
+        self.assertIn("cannot run wrangler d1 migrations apply while deferred migrations remain pending", self.script)
+
 
 if __name__ == "__main__":
     unittest.main()
