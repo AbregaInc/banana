@@ -44,7 +44,7 @@ test/              node:test, the whole service on in-memory SQLite with fake Go
 | `POST /v1/google` | `{code, device}`, signed in or not | `200 {session?, account}`; `400 bad_request`, `401 google_refused`, `409 other_account`, `502 google_unavailable` |
 | `GET /v1/account` | | `200 account`: `{id, google: [{email, status, watching, access}], devices}`; `access` = the service holds its own working Google token for that link |
 | `DELETE /v1/account` | | `204`: watches stopped, tokens revoked, every row gone (one audit row `delete` stays) |
-| `DELETE /v1/session` | none, or `{everywhere: true}` | `204`: this session ends on the server (the same bearer then gets `401 signed_out`); with `everywhere`, every app and web session of the account ends |
+| `DELETE /v1/session` | none, or `{everywhere: true}` | `204`: this session ends on the server (an ended app session then gets `401 signed_out` with `deleted: true`: stay signed out); with `everywhere`, every app and web session of the account ends |
 | `PUT /v1/devices/:id` | `{platform, push, pushEnv, bundle}` | `204` |
 | `DELETE /v1/devices/:id` | | `204` |
 | `POST /v1/google/identity` | `{idToken, device}`, signed in or not | as `POST /v1/google`, with Google's identity token for one of the app's own clients (`GOOGLE_APP_CLIENT_IDS`); no Google access for the service |

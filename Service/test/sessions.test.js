@@ -18,13 +18,16 @@ test("sign out: DELETE /v1/session ends this session on the server, and only thi
   const { s, phone, mac, bob } = await twoPeople();
   assert.equal((await s.call("DELETE", "/v1/session", { session: phone })).status, 204);
   const after = await s.call("GET", "/v1/account", { session: phone });
-  assert.deepEqual([after.status, after.json], [401, { error: "signed_out" }], "a plain sign-out, not a deleted account or a re-proof");
+  assert.deepEqual([after.status, after.json], [401, { error: "signed_out", deleted: true }],
+    "a device still holding the token is told to stay signed out, not to sign straight back in");
   assert.equal(await s.count("sessions", "token_hash = ?", await sha256Hex(phone)), 0);
   assert.equal((await s.call("GET", "/v1/account", { session: mac })).status, 200);
   assert.equal((await s.call("GET", "/v1/account", { session: bob })).status, 200);
   assert.equal((await s.call("DELETE", "/v1/session", { session: phone })).status, 401, "a second sign-out with the same token is refused");
   assert.equal((await s.call("DELETE", "/v1/session")).status, 401);
   assert.equal(await s.count("accounts"), 2, "signing out keeps the account");
+  const again = (await s.signIn("ann", device("phone-ann-0001"))).json.session;
+  assert.equal((await s.call("GET", "/v1/account", { session: again })).status, 200, "signing in on purpose works again");
 });
 
 test("sign out everywhere ends every app and web session of the account, not another account's", async () => {
@@ -37,7 +40,8 @@ test("sign out everywhere ends every app and web session of the account, not ano
   const r = await s.call("DELETE", "/v1/session", { session: phone, body: { everywhere: true } });
   assert.equal(r.status, 204);
   assert.equal((await s.call("GET", "/v1/account", { session: phone })).status, 401);
-  assert.equal((await s.call("GET", "/v1/account", { session: mac })).status, 401);
+  assert.deepEqual((await s.call("GET", "/v1/account", { session: mac })).json, { error: "signed_out", deleted: true },
+    "the account's other devices stay signed out too");
   assert.equal((await s.call("GET", "/v1/account", { session: bob })).status, 200);
   assert.equal(await s.db.first("SELECT 1 AS x FROM sessions WHERE token_hash = ?", "a".repeat(64)), null, "the account's web session ended");
   assert.ok(await s.db.first("SELECT 1 AS x FROM sessions WHERE token_hash = ?", "b".repeat(64)), "another account's web session stays");

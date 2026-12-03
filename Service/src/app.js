@@ -403,8 +403,16 @@ export function createApp(deps) {
     let body = {};
     if (text.trim()) { try { body = JSON.parse(text); } catch { return c.json({ error: "bad_request" }, 400); } }
     // Everywhere ends the account's browser sessions too: the person asked for every sign-in to end.
-    if (body?.everywhere === true) await db.run("DELETE FROM sessions WHERE account_id = ? AND kind IN ('person', 'web')", c.get("account"));
-    else await db.run("DELETE FROM sessions WHERE token_hash = ? AND kind = 'person'", c.get("sessionHash"));
+    // Ended app sessions go to deleted_sessions like a deleted account's, so a device still holding one
+    // hears "stay signed out" ({deleted: true}) instead of signing straight back in with its Google
+    // account (and handing the new session back through iCloud Keychain) until the person signs in.
+    const where = body?.everywhere === true
+      ? { sql: "account_id = ? AND kind IN ('person', 'web')", param: c.get("account") }
+      : { sql: "token_hash = ? AND kind = 'person'", param: c.get("sessionHash") };
+    await db.batch([
+      { sql: `INSERT OR IGNORE INTO deleted_sessions (token_hash, deleted_at) SELECT token_hash, ? FROM sessions WHERE ${where.sql} AND kind = 'person'`, params: [now(), where.param] },
+      { sql: `DELETE FROM sessions WHERE ${where.sql}`, params: [where.param] },
+    ]);
     return c.body(null, 204);
   });
 
