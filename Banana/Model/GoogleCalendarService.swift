@@ -503,7 +503,9 @@ final class GoogleCalendarService: ObservableObject {
     /// Google's identity token for a connected account, minted with the refresh token already held:
     /// no sign-in sheet. Fresh each time (it lasts an hour and is used at once).
     func identityToken(forEmail email: String) async throws -> String {
-        guard let account = accounts.first(where: { $0.id == email.lowercased() }), let clientID else {
+        guard let account = accounts.first(where: { $0.id == email.lowercased() }),
+              account.hasLocalRefreshToken,
+              let clientID else {
             throw GoogleCalendarError.notConnected
         }
         let minted = try await GoogleTokenMinter.mint(refreshToken: account.refreshToken, clientID: clientID)

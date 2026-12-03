@@ -174,7 +174,11 @@ final class AssistantStore: ObservableObject {
     /// Whether the running Pi was started on the Mac's own model (vs Apple's, while it isn't ready).
     private var hostUsesLocalModel = false
     private var hostLocalModelId: String? = nil
+    private var hostMailAvailable = false
+    private var hostWorkoutsAvailable = false
+    private var hostPodcastsAvailable = false
     private var refreshHostPending = false
+    private var moduleObservation: AnyCancellable?
     private var syncMirror: [String: AssistantSyncedConversation] = [:]
     private var pendingCloudImports: [AssistantSyncedConversation] = []
     private var pendingCloudRemovals: Set<String> = []
@@ -316,6 +320,36 @@ final class AssistantStore: ObservableObject {
             }
         })
         #endif
+        moduleObservation = ModuleStore.shared.$choice.map { _ in () }
+            .merge(with: FeatureAccessStore.shared.$emailOffered.removeDuplicates().map { _ in () })
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.started, self.active, !self.diagnostic, self.host != nil else { return }
+                    let availability = self.currentModuleAvailability
+                    guard availability != (self.hostMailAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) else { return }
+                    self.refreshHostPending = true
+                    self.refreshHostIfIdle()
+                }
+            }
+    }
+
+    private var currentModuleAvailability: (mail: Bool, workouts: Bool, podcasts: Bool) {
+        let workouts: Bool = {
+            #if BANANA_MODULE_WORKOUTS
+            return ModuleStore.shared.includes(.workouts)
+            #else
+            return false
+            #endif
+        }()
+        let podcasts: Bool = {
+            #if BANANA_MODULE_PODCASTS
+            return ModuleStore.shared.includes(.podcasts)
+            #else
+            return false
+            #endif
+        }()
+        return (ModuleStore.shared.includes(.email), workouts, podcasts)
     }
 
     private func makeHost() throws -> AppleRuntimeHost {
@@ -462,25 +496,15 @@ final class AssistantStore: ObservableObject {
             }
         }
         host.eventHandler = { [weak self] event in self?.receive(event) }
-        let workoutsAvailable: Bool = {
-            #if BANANA_MODULE_WORKOUTS
-            return ModuleStore.shared.includes(.workouts)
-            #else
-            return false
-            #endif
-        }()
-        let podcastsAvailable: Bool = {
-            #if BANANA_MODULE_PODCASTS
-            return ModuleStore.shared.includes(.podcasts)
-            #else
-            return false
-            #endif
-        }()
+        let availability = currentModuleAvailability
+        hostMailAvailable = availability.mail
+        hostWorkoutsAvailable = availability.workouts
+        hostPodcastsAvailable = availability.podcasts
         var configuration: [String: Any] = [
             "testModel": diagnostic,
-            "mailAvailable": ModuleStore.shared.includes(.email),
-            "workoutsAvailable": workoutsAvailable,
-            "podcastsAvailable": podcastsAvailable,
+            "mailAvailable": availability.mail,
+            "workoutsAvailable": availability.workouts,
+            "podcastsAvailable": availability.podcasts,
         ]
         let emitDelta: @MainActor (String) -> Void = { [weak self] text in
             AssistantStreamingState.shared.update(text: text, for: self?.selected)
@@ -638,6 +662,15 @@ final class AssistantStore: ObservableObject {
                         }
                     }
                     #endif
+                    if let host = self.host, !self.diagnostic,
+                       self.currentModuleAvailability != (self.hostMailAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) {
+                        if self.busy || self.sending || self.retryingInput || host.hasPendingRequests {
+                            self.refreshHostPending = true
+                        } else {
+                            self.refreshHostPending = false
+                            host.stop(); self.host = nil
+                        }
+                    }
                     if self.host?.isStopped == true { self.host?.stop(); self.host = nil }
                     if self.host == nil { self.host = try self.makeHost() }
                     self.active = true

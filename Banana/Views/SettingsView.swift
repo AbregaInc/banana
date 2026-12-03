@@ -693,11 +693,19 @@ struct SettingsView: View {
         return others > 0 ? "\(first.email) + \(others) more" : first.email
     }
 
+    private var needsBananaSignIn: Bool {
+        #if DEBUG
+        if SmartScheduleStore.isStoreCapture { return false }
+        #endif
+        return BananaService.isAvailable && !bananaAccount.isSignedIn && googleCalendar.isConnected
+    }
+
     private var accountStatus: (status: ConnectionStatus, word: String) {
         // A sign-in the Banana account refused (say, that Google account was disconnected from it):
         // said on the first screen, where a signed-out person looks; the page says what to do.
         if !bananaAccount.isSignedIn, bananaAccount.lastError != nil { return (.attention, "Couldn\u{2019}t sign in") }
         if !googleCalendar.isConnected { return (.off, "Not connected") }
+        if needsBananaSignIn { return (.attention, "Signed out") }
         if !googleCalendar.accountsToSignInAgain.isEmpty { return (.attention, "Reconnect needed") }
         if googleCalendar.isWorking { return (.working, "Syncing") }
         let calendars = googleCalendar.calendars.count
@@ -1225,7 +1233,7 @@ struct SettingsView: View {
                     Text(error)
                         .font(.footnote)
                         .foregroundStyle(DS.Palette.danger)
-                } else if !bananaAccount.isSignedIn, let error = bananaAccount.lastError {
+                } else if !bananaAccount.isSignedIn, !needsBananaSignIn, let error = bananaAccount.lastError {
                     // The Banana account refused this Google account (disconnected from it): said
                     // here, beside the sign-in, since the account section shows only once signed in.
                     Text(error)
@@ -1935,6 +1943,26 @@ struct SettingsView: View {
             }
             .task { await bananaAccount.refresh() }
             .task { if SpaceSyncFlag.isOn { await moveProgress.watch() } }
+        } else if needsBananaSignIn, let email = googleCalendar.accounts.first?.email {
+            Section {
+                HStack(spacing: DS.Space.m) {
+                    StatusDot(status: .attention)
+                    Text("Signed out")
+                    Spacer(minLength: DS.Space.s)
+                    Button("Sign in") { reconnect(email) }
+                        .buttonStyle(.secondary)
+                        .disabled(googleCalendar.isWorking || bananaAccount.working)
+                        .accessibilityIdentifier("settings.bananaAccount.signIn")
+                }
+                if let error = bananaAccount.lastError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(DS.Palette.danger)
+                        .accessibilityIdentifier("settings.bananaAccount.error")
+                }
+            } header: {
+                Text("Banana account")
+            }
         }
     }
 

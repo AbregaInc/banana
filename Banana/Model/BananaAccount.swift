@@ -54,7 +54,7 @@ final class BananaAccount: ObservableObject {
     var updatesAreInstant: Bool { BananaService.updatesAreInstant(pushRegistered: pushRegistered, account: account) }
 
     private static let log = Logger(subsystem: "com.boris.banana", category: "account")
-    private static let keychainAccount = "banana-session"
+    private static let refusedSessionKeyDefaults = "bananaAccountRefusedSessionKey"
     private static let deviceSecretAccount = "banana-device-secret"
     /// How long after a failed pass the next try is: a minute, then five.
     static let retryDelays: [TimeInterval] = [60, 5 * 60]
@@ -64,6 +64,8 @@ final class BananaAccount: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private var session: String?
+    private var sessionNeedsKeychainRepair = false
+    private var lastSessionVerifiedAt: Date?
     private var pushToken: String?
     private var started = false
     private var watching: AnyCancellable?
@@ -77,10 +79,58 @@ final class BananaAccount: ObservableObject {
     /// A call didn't reach the service during the current pass.
     private var transportFailed = false
 
+    private var sessionAccount: String {
+        BananaService.sessionKeychainAccount(for: BananaService.host)
+    }
+
+    private var refusedSessionKey: String? {
+        get { defaults.string(forKey: Self.refusedSessionKeyDefaults) }
+        set {
+            if let newValue { defaults.set(newValue, forKey: Self.refusedSessionKeyDefaults) }
+            else { defaults.removeObject(forKey: Self.refusedSessionKeyDefaults) }
+        }
+    }
+
+    private func loadStoredSession() -> BananaService.StoredSessionResolution? {
+        let service = AppVariant.current.googleKeychainService
+        let scoped = sessionAccount
+        let host = BananaService.host
+        let refused = refusedSessionKey
+        let scopedSynced = SyncedKeychain.readSynced(service: service, account: scoped) { String(data: $0, encoding: .utf8) }
+        let scopedLocal = SyncedKeychain.readLocal(service: service, account: scoped) { String(data: $0, encoding: .utf8) }
+        if let resolved = BananaService.resolveStoredSession(
+            host: host,
+            scopedSynced: scopedSynced,
+            scopedLocal: scopedLocal,
+            legacySynced: nil,
+            legacyLocal: nil,
+            refusedKey: refused
+        ) {
+            return resolved
+        }
+        guard scoped != BananaService.legacySessionKeychainAccount else { return nil }
+        let legacySynced = SyncedKeychain.readSynced(service: service, account: BananaService.legacySessionKeychainAccount) {
+            String(data: $0, encoding: .utf8)
+        }
+        let legacyLocal = SyncedKeychain.readLocal(service: service, account: BananaService.legacySessionKeychainAccount) {
+            String(data: $0, encoding: .utf8)
+        }
+        return BananaService.resolveStoredSession(
+            host: host,
+            scopedSynced: scopedSynced,
+            scopedLocal: scopedLocal,
+            legacySynced: legacySynced,
+            legacyLocal: legacyLocal,
+            refusedKey: refused
+        )
+    }
+
     private init() {
         FeatureAccessStore.shared.reportTransition = { PlaybackDiagnostics.shared.log("feature access", $0) }
-        session = SyncedKeychain.read(service: AppVariant.current.googleKeychainService,
-                                      account: Self.keychainAccount) { String(data: $0, encoding: .utf8) }
+        if let resolved = loadStoredSession() {
+            session = resolved.session
+            sessionNeedsKeychainRepair = resolved.needsKeychainRepair
+        }
         FeatureAccessStore.shared.bind(session: session, host: BananaService.host)
     }
 
@@ -89,9 +139,10 @@ final class BananaAccount: ObservableObject {
     /// keep the watched calendars current.
     func start() {
         guard BananaService.isAvailable else { return }
-        if session == nil {
-            session = SyncedKeychain.read(service: AppVariant.current.googleKeychainService,
-                                          account: Self.keychainAccount) { String(data: $0, encoding: .utf8) }
+        if session == nil, let resolved = loadStoredSession() {
+            session = resolved.session
+            sessionNeedsKeychainRepair = resolved.needsKeychainRepair
+            if refusedSessionKey != nil { refusedSessionKey = nil }
         }
         FeatureAccessStore.shared.bind(session: session, host: BananaService.host)
         if !started {
@@ -175,7 +226,8 @@ final class BananaAccount: ObservableObject {
         if !isSignedIn && deletedHere { return }
         let google = GoogleCalendarService.shared
         let linked = Set((account?.google ?? []).map { $0.email.lowercased() })
-        let missing = BananaService.accountsToLink(connected: google.accounts.map(\.id), linked: linked, signedIn: isSignedIn)
+        let mintable = google.accounts.filter(\.hasLocalRefreshToken).map(\.id)
+        let missing = BananaService.accountsToLink(connected: mintable, linked: linked, signedIn: isSignedIn)
         var disconnected = false
         for email in missing {
             let idToken: String
@@ -194,6 +246,7 @@ final class BananaAccount: ObservableObject {
             }
             if status == 200, let answer = try? JSONDecoder().decode(BananaService.SignInAnswer.self, from: data) {
                 if let new = answer.session { keep(session: new) }
+                else if let current = session { ensureSessionPersisted(current, forceCheck: true) }
                 account = answer.account
                 lastError = nil
                 PlaybackDiagnostics.shared.log("☁️ account", "joined: \(answer.account.google.count) Google account(s), \(answer.account.devices) device(s)")
@@ -237,6 +290,7 @@ final class BananaAccount: ObservableObject {
             deletedHere = false   // signed in on purpose: joining by itself is fine again
             guard let answer = try? JSONDecoder().decode(BananaService.SignInAnswer.self, from: data) else { return }
             if let new = answer.session { keep(session: new) }
+            else if let current = session { ensureSessionPersisted(current, forceCheck: true) }
             account = answer.account
             lastError = nil
             if answer.account.google.contains(where: { $0.access == false }) {
@@ -304,6 +358,7 @@ final class BananaAccount: ObservableObject {
               case let (data, status)? = await send(.account), session == requestedSession else { return false }
         guard status == 200, let described = try? JSONDecoder().decode(BananaService.Account.self, from: data) else { return false }
         account = described
+        ensureSessionPersisted(requestedSession)
         return true
     }
 
@@ -778,9 +833,40 @@ final class BananaAccount: ObservableObject {
 
     private func keep(session new: String) {
         session = new
+        deletedHere = false
+        if refusedSessionKey != nil { refusedSessionKey = nil }
+        sessionNeedsKeychainRepair = false
+        lastSessionVerifiedAt = Date()
         FeatureAccessStore.shared.bind(session: new, host: BananaService.host)
-        SyncedKeychain.write(Data(new.utf8), service: AppVariant.current.googleKeychainService,
-                             account: Self.keychainAccount)
+        SyncedKeychain.writeSyncedAndLocal(Data(new.utf8), service: AppVariant.current.googleKeychainService,
+                                           account: sessionAccount)
+    }
+
+    private func ensureSessionPersisted(_ verifiedSession: String, forceCheck: Bool = false) {
+        guard session == verifiedSession else { return }
+        deletedHere = false
+        if refusedSessionKey != nil { refusedSessionKey = nil }
+        let checkInterval: TimeInterval = 10 * 60
+        let due = forceCheck || sessionNeedsKeychainRepair
+            || (lastSessionVerifiedAt.map { Date().timeIntervalSince($0) >= checkInterval } ?? true)
+        guard due else { return }
+        lastSessionVerifiedAt = Date()
+        let service = AppVariant.current.googleKeychainService
+        let scoped = sessionAccount
+        let data = Data(verifiedSession.utf8)
+        let local = SyncedKeychain.readLocal(service: service, account: scoped) { String(data: $0, encoding: .utf8) }
+        let synced = SyncedKeychain.readSynced(service: service, account: scoped) { String(data: $0, encoding: .utf8) }
+        var repaired: [String] = []
+        if local != verifiedSession, SyncedKeychain.writeLocal(data, service: service, account: scoped) {
+            repaired.append("local")
+        }
+        if (synced ?? "").isEmpty, SyncedKeychain.writeSynced(data, service: service, account: scoped) {
+            repaired.append("synced")
+        }
+        sessionNeedsKeychainRepair = false
+        if !repaired.isEmpty {
+            PlaybackDiagnostics.shared.log("☁️ account", "repaired session storage (\(repaired.joined(separator: ", ")))")
+        }
     }
 
     private var provingAgain = false
@@ -798,10 +884,13 @@ final class BananaAccount: ObservableObject {
     private func proveAgain(after ended: String) {
         guard !provingAgain else { return }
         // Another device may have proven the account again already: its session is in the keychain.
-        if let stored = SyncedKeychain.read(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount,
-                                            { String(data: $0, encoding: .utf8) }), stored != ended {
-            session = stored
-            FeatureAccessStore.shared.bind(session: stored, host: BananaService.host)
+        if let stored = SyncedKeychain.readSynced(service: AppVariant.current.googleKeychainService, account: sessionAccount,
+                                                  { String(data: $0, encoding: .utf8) }),
+           !stored.isEmpty,
+           stored != ended,
+           BananaService.sessionRefusalKey(host: BananaService.host, session: stored) != refusedSessionKey {
+            keep(session: stored)
+            runPass(reason: "adopted stored session")
             return
         }
         provingAgain = true
@@ -817,36 +906,51 @@ final class BananaAccount: ObservableObject {
     }
 
     /// The service doesn't know this session (`BananaService.afterRefusal`): a newer one in the
-    /// shared item is used; otherwise this device signs out, removing only the refused session.
+    /// synced item is used; otherwise this device clears only its local session and never deletes
+    /// the synced iCloud Keychain item for other devices.
     private func refused(_ refused: String) {
-        let stored = SyncedKeychain.read(service: AppVariant.current.googleKeychainService,
-                                         account: Self.keychainAccount) { String(data: $0, encoding: .utf8) }
+        let stored = SyncedKeychain.readSynced(service: AppVariant.current.googleKeychainService,
+                                               account: sessionAccount) { String(data: $0, encoding: .utf8) }
         switch BananaService.afterRefusal(refused: refused, stored: stored) {
-        case .use(let current):
-            session = current
-            FeatureAccessStore.shared.bind(session: current, host: BananaService.host)
+        case .use(let current)
+            where BananaService.sessionRefusalKey(host: BananaService.host, session: current) != refusedSessionKey:
+            keep(session: current)
             PlaybackDiagnostics.shared.log("☁️ account", "a refused session was not the stored one: the stored one is used")
-        case .signOut:
-            signedOut(removing: Data(refused.utf8))
+            runPass(reason: "adopted stored session")
+        default:
+            refusedSessionKey = BananaService.sessionRefusalKey(host: BananaService.host, session: refused)
+            signedOut(removing: Data(refused.utf8), includeSynced: false)
         }
     }
 
-    private func signedOut(removing refused: Data? = nil) {
+    private func signedOut(removing refused: Data? = nil, includeSynced: Bool = true) {
         session = nil
         FeatureAccessStore.shared.bind(session: nil, host: BananaService.host)
         account = nil
         pushRegistered = false
         registrar.reset()
         sharedRefreshFailedAt = nil
+        sessionNeedsKeychainRepair = false
+        lastSessionVerifiedAt = nil
         reportedHeld = nil
         reportedAlertSettings = nil
-        if let refused {
-            SyncedKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount, ifHolding: refused)
-        } else {
-            SyncedKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount)
+        let service = AppVariant.current.googleKeychainService
+        let accountsToClear = Array(Set([sessionAccount, BananaService.legacySessionKeychainAccount]))
+        for accountName in accountsToClear {
+            if let refused {
+                SyncedKeychain.deleteLocal(service: service, account: accountName, ifHolding: refused)
+                if includeSynced {
+                    SyncedKeychain.deleteSynced(service: service, account: accountName, ifHolding: refused)
+                }
+            } else {
+                SyncedKeychain.deleteLocal(service: service, account: accountName)
+                if includeSynced {
+                    SyncedKeychain.deleteSynced(service: service, account: accountName)
+                }
+            }
         }
         defaults.removeObject(forKey: "bananaWatchLists")   // what build 56 kept; no longer used
-        PlaybackDiagnostics.shared.log("☁️ account", "signed out")
+        PlaybackDiagnostics.shared.log("☁️ account", includeSynced ? "signed out" : "signed out locally")
     }
 
     #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -876,7 +980,7 @@ final class BananaAccount: ObservableObject {
                 if BananaService.reproves(in: data) { proveAgain(after: requestSession) }
                 else if BananaService.wasDeleted(in: data) {
                     deletedHere = true
-                    signedOut()
+                    signedOut(removing: Data(requestSession.utf8), includeSynced: true)
                 } else {
                     refused(requestSession)
                 }
