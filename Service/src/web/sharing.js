@@ -2,7 +2,8 @@ import { readText, TOO_LARGE } from "../body.js";
 import { sharingFeeds } from "./sharing-feeds.js";
 import { contentVersion } from "./status.js";
 import { CATALOG } from '../catalog.js';
-import { hmacHex, newId } from '../crypto.js';
+import { newId } from '../crypto.js';
+import { derivedKey, purposeHmac } from '../derived-keys.js';
 import { personalSpace } from '../sync-routes.js';
 import { canRead } from '../booking/busy.js';
 import { calendarSettings } from './calendar.js';
@@ -240,7 +241,7 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
       const message = reason === 'reconnect' ? 'The owner needs to reconnect this Google account in Banana.'
         : reason === 'unavailable' ? 'Google no longer provides access to this calendar. The owner must restore access or remove it from the share.'
         : 'Google could not read this calendar. Retry later.';
-      const calendarRef = await hmacHex(deps.config.tokenKey, JSON.stringify(['calendar-issue', row.id, cal.sub, cal.id]));
+      const calendarRef = await purposeHmac(deps.config.tokenKey, 'shared calendar issue', JSON.stringify(['calendar-issue', row.id, cal.sub, cal.id]));
       unavailable.push({email:'Shared calendars',calendar,calendarIndex:index,calendarRef,reason,message,
         ...(c.get('share').preview ? {ownerCalendarID:cal.id,ownerAccount:link?.email??null} : {})});
     }
@@ -271,7 +272,7 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
       } catch (error) { for(const cal of selected)await problem(cal,reason(error),link); }
     }
     const settings = await spaceFor(row.owner_id).read('core.smartSettings', 'smart-settings');
-    return c.json({ events: await sharedCalendar(fetched, policy, { secret: deps.config.tokenKey, shareID: row.id, settings }), unavailable: unavailable.sort((a, b) => a.calendarIndex - b.calendarIndex),
+    return c.json({ events: await sharedCalendar(fetched, policy, { secret: await derivedKey(deps.config.tokenKey, 'shared busy id'), shareID: row.id, settings }), unavailable: unavailable.sort((a, b) => a.calendarIndex - b.calendarIndex),
       weekStartWeekday: calendarSettings(settings).weekStartWeekday });
   }
   app.get('/app/api/shared/:id/calendar', signedIn, shared, calendarResponse);

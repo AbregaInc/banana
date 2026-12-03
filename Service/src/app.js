@@ -396,6 +396,18 @@ export function createApp(deps) {
 
   app.get("/v1/account", signedIn, async (c) => c.json(await summary(c.get("account"))));
 
+  // Sign out: this session ends on the server; {everywhere: true} ends every app and web session of the account.
+  app.delete("/v1/session", signedIn, async (c) => {
+    const text = await readText(c, 1024);
+    if (text === TOO_LARGE) return c.body(null, 413);
+    let body = {};
+    if (text.trim()) { try { body = JSON.parse(text); } catch { return c.json({ error: "bad_request" }, 400); } }
+    // Everywhere ends the account's browser sessions too: the person asked for every sign-in to end.
+    if (body?.everywhere === true) await db.run("DELETE FROM sessions WHERE account_id = ? AND kind IN ('person', 'web')", c.get("account"));
+    else await db.run("DELETE FROM sessions WHERE token_hash = ? AND kind = 'person'", c.get("sessionHash"));
+    return c.body(null, 204);
+  });
+
   app.get("/v1/desktop/:link/:role", signedIn, async (c) => {
     const link = c.req.param("link"), role = c.req.param("role"), nonce = c.req.query("nonce");
     if (!deps.desktopRelay) return c.body(null, 404);

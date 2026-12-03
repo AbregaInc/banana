@@ -81,6 +81,7 @@ export function projectHealthSnapshot(payload, policy) {
   };
 }
 
+// `secret` names busy blocks: a key for that purpose alone (derived-keys.js), never TOKEN_KEY itself.
 export async function sharedCalendar(fetched, policy, { secret, shareID, settings }) {
   const modes = new Map(policy.calendars.map(c => [calendarKey(c.sub, c.id), c.access]));
   const full = fetched.filter(r => modes.get(calendarKey(r.sub, r.calendar.id)) === 'details');

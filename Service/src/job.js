@@ -11,7 +11,7 @@ import { KEEP as KEEP_DIAGNOSTICS } from "./diagnostics.js";
 import { forgetOldReports } from "./reports.js";
 import { forgetShares } from "./anonymous-shares.js";
 import { forgetOldOperations } from "./provider-operation.js";
-import { SESSION_PROOF } from "./sessions.js";
+import { SESSION_PROOF, WEB_HANDOFF_LIFE, WEB_SESSION_LIFE } from "./sessions.js";
 
 const RENEW_BEFORE = 24 * 60 * 60 * 1000;
 const MAIL_WATCH_RENEW_BEFORE = 24 * 60 * 60 * 1000;
@@ -20,6 +20,8 @@ const CHECKS_PER_RUN = 200;
 const STALE_DEVICE = 30 * 24 * 60 * 60 * 1000;
 const KEEP_COUNTS = 400 * 24 * 60 * 60 * 1000;
 const KEEP_ENDED_SESSIONS = 30 * 24 * 60 * 60 * 1000;
+export const EXPIRED_WEB_SESSIONS =
+  "DELETE FROM sessions WHERE (kind = 'web' AND created_at < ?) OR (kind = 'web-handoff' AND created_at < ?)";
 const MOST_RENEWALS_PER_RUN = 200;   // Google calls a minute from the job; the rest wait a minute
 
 /** @param {import("./app.js").Deps} deps */
@@ -66,6 +68,8 @@ export async function runJob(deps) {
        AND NOT EXISTS (SELECT 1 FROM google_links g WHERE g.sub = sessions.google_sub AND g.account_id = sessions.account_id AND g.refresh_token IS NOT NULL)))`,
     t - KEEP_ENDED_SESSIONS, t - SESSION_PROOF - KEEP_ENDED_SESSIONS);
   await deps.db.run("DELETE FROM deleted_sessions WHERE deleted_at < ?", t - KEEP_ENDED_SESSIONS);
+  // Browser sessions the web app already refuses: past their life, or a handoff never redeemed.
+  await deps.db.run(EXPIRED_WEB_SESSIONS, t - WEB_SESSION_LIFE, t - WEB_HANDOFF_LIFE);
   // Once a day per working link: does Google still say yes?
   result.checked = 0;
   const stale = await deps.db.all(

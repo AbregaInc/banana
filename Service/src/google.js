@@ -157,11 +157,13 @@ export function createGoogle(config, fetchImpl, now = Date.now) {
      * @param {string} code
      * @returns {Promise<{sub: string, email: string, refreshToken: string|null, scopes: string}>}
      */
-    async exchangeCode(code, { redirectUri } = {}) {
+    async exchangeCode(code, { redirectUri, codeVerifier } = {}) {
       // An iOS serverAuthCode is redeemed with an empty redirect_uri (it wasn't issued through a
       // redirect). To be confirmed at the first real sign-in; GOOGLE_REDIRECT_URI changes it. The
-      // booking pages' own sign-in (a guest connecting) names its callback.
-      const body = await token({ code, grant_type: "authorization_code", redirect_uri: redirectUri ?? config.googleRedirectUri ?? "" });
+      // booking pages' own sign-in (a guest connecting) names its callback. A browser flow that
+      // sent a PKCE challenge passes its verifier.
+      const body = await token({ code, grant_type: "authorization_code", redirect_uri: redirectUri ?? config.googleRedirectUri ?? "",
+        ...(codeVerifier ? { code_verifier: codeVerifier } : {}) });
       // The id_token came straight from Google's token endpoint over TLS, so its signature isn't
       // checked; its claims are.
       let claims;

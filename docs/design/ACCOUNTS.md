@@ -159,6 +159,7 @@ All JSON. Signed-in calls carry `Authorization: Bearer <session>`.
 | `POST /v1/google` | `{code, device}`; signed in or not | `200 {session?, account}`. Not signed in: the account the Google account belongs to, or a new one, and a session. Signed in: links it to this account. `401 {error:"google_refused"}`, `409 {error:"other_account"}` |
 | `GET /v1/account` | | `200 account` |
 | `DELETE /v1/account` | `{code}`: a fresh Google sign-in's; a session is optional | `204`, everything gone. `401 {error:"google_sign_in_required"\|"google_refused"}`, `404 {error:"no_account"}`, `409 {error:"other_account"}` |
+| `DELETE /v1/session` | none, or `{everywhere: true}` | `204`: sign out. This session ends on the server; with `everywhere`, every app (`person`) and web session of the account. The same bearer then gets `401 {error:"signed_out"}` |
 | `PUT /v1/devices/:id` | `{platform, push, pushEnv, bundle}` | `204` |
 | `DELETE /v1/devices/:id` | | `204` |
 | `POST /v1/google/identity` | `{idToken, device}`; signed in or not | as `POST /v1/google`, with Google's identity token for the app's own client: no Google access granted to the service |

@@ -5,6 +5,7 @@ import { CATALOG } from '../catalog.js';
 import { contentVersion } from './status.js';
 import { createSigner } from '../booking/sign.js';
 import { feedQuery } from './feed-query.js';
+import { purposeHmac } from '../derived-keys.js';
 
 const HOUR = 3_600_000;
 const parse = text => { try { return JSON.parse(text); } catch { return null; } };
@@ -17,7 +18,14 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
   const fail = (c, status = 404, error = 'feed_unavailable') => c.json({ error }, status);
   const published = row => row && ['invited', 'active'].includes(row.status) && row.policy
     && !policyExpired(parse(row.policy), now()) && parse(row.policy)?.allowFeeds === true;
-  const urlSignature = feed => hmacHex(deps.config.tokenKey, JSON.stringify(['share-feed-url-v1', feed.id, feed.token_hash]));
+  // Signatures are made with a key per purpose. Ones made before (with TOKEN_KEY itself) still
+  // verify: feed URLs already handed to subscribers, and blob links for their last hour.
+  const sign = (purpose, text) => purposeHmac(deps.config.tokenKey, purpose, text);
+  const signedBy = async (purpose, text, sig) => typeof sig === 'string'
+    && (constantTimeEqual(sig, await sign(purpose, text)) || constantTimeEqual(sig, await hmacHex(deps.config.tokenKey, text)));
+  const urlText = feed => JSON.stringify(['share-feed-url-v1', feed.id, feed.token_hash]);
+  const urlSignature = feed => sign('share feed url', urlText(feed));
+  const blobText = (feed, type, id, field, expires) => JSON.stringify(['share-feed-blob-v1', feed, type, id, field, expires]);
   const baseURL = id => `${webOrigin}/app/feeds/${id}`;
   function issuedURLs(url) {
     const manifest = new URL(url), data = new URL(url);
@@ -154,7 +162,7 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     if (authorization) {
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization)?.[1];
       valid = Boolean(token && constantTimeEqual(await sha256Hex(token), value.feed.token_hash));
-    } else if (signature) valid = constantTimeEqual(signature, await urlSignature(value.feed));
+    } else if (signature) valid = await signedBy('share feed url', urlText(value.feed), signature);
     if (!valid) { c.header('WWW-Authenticate', 'Bearer realm="Banana share feed"'); return fail(c, 401); }
     if (!await deps.limit('share', value.personal ? `personal:${value.row.owner_id}` : value.row.id)) { c.header('Retry-After', '60'); return fail(c, 429, 'rate'); }
     c.set('feed', value.feed); c.set('share', value);
@@ -217,7 +225,7 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
       return { type, id, field, url: url.href, expiresAt: null };
     }
     const expires = Math.min(now() + HOUR, policy.expiresOn ? Date.parse(policy.expiresOn) + 24 * HOUR : Infinity), feed = c.get('feed');
-    const sig = await hmacHex(deps.config.tokenKey, JSON.stringify(['share-feed-blob-v1', feed.id, type, id, field, expires]));
+    const sig = await sign('share feed blob', blobText(feed.id, type, id, field, expires));
     const url = new URL(baseURL(feed.id) + '/blob');
     for (const [k, v] of Object.entries({ type, id, field, expires, sig })) url.searchParams.set(k, v);
     return { type, id, field, url: url.href, expiresAt: new Date(expires).toISOString() };
@@ -357,8 +365,7 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     const expires = Number(c.req.query('expires')), sig = c.req.query('sig');
     if (!Number.isSafeInteger(expires) || expires <= now() || expires > now() + HOUR
       || !allowedTypes(value.policy).has(type) || !id || id.length > 200 || !field || field.length > 200) return fail(c);
-    const expected = await hmacHex(deps.config.tokenKey, JSON.stringify(['share-feed-blob-v1', value.feed.id, type, id, field, expires]));
-    if (!constantTimeEqual(sig, expected)) return fail(c, 401);
+    if (!await signedBy('share feed blob', blobText(value.feed.id, type, id, field, expires), sig)) return fail(c, 401);
     if (!await deps.limit('share', value.personal ? `personal:${value.row.owner_id}` : value.row.id)) { c.header('Retry-After', '60'); return fail(c, 429, 'rate'); }
     c.set('share', value);
     return blobResponse(c);
