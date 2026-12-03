@@ -10,25 +10,34 @@ import { constantTimeEqual, newId, newSessionToken, sha256Hex } from "../crypto.
 
 export const COOKIE = "__Host-bk";
 export const CONNECT_COOKIE = "__Host-bkc";
-const YEAR = 365 * 24 * 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
+/**
+ * A guest session ends 180 days after it began, used or not; the jobs delete it then. Longer than a person's web session (30 days): it opens far less (no API, no account data,
+ * only this guest's own upcoming times and free/busy), and guests come back rarely, so a quarterly
+ * meeting still books with a tap. After it, the browser books as a stranger once (Turnstile), and
+ * a verified guest proves the email again.
+ */
+export const GUEST_SESSION_MAX = 180 * DAY;
 const CODE_TTL = 10 * 60 * 1000;
 const CODE_WINDOW = 15 * 60 * 1000;
 const CODES_PER_WINDOW = 3;
 const CODE_TRIES = 5;
 
-const cookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "Lax" };
+/** Every booking cookie, set or deleted, carries these (a deletion with the same attributes as the cookie). */
+export const cookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "Lax" };
+
+/** The session lookup: one primary-key read, and a session past its absolute lifetime is none. */
+export const GUEST_SESSION_SQL = `SELECT s.account_id, s.profile, s.verified_at, s.last_used_at, s.google_sub, g.email, g.name, g.phone, g.zone, g.person_account_id, g.verified_at AS guest_verified_at
+     FROM sessions s LEFT JOIN guests g ON g.account_id = s.account_id WHERE s.token_hash = ? AND s.kind = 'guest' AND s.created_at > ?`;
 
 /** The guest session the browser carries, or null: {hash, accountId, profile, verifiedAt, guest}. */
 export async function guestOf(deps, c) {
   const token = getCookie(c, COOKIE);
   if (!token || !/^[A-Za-z0-9_-]{20,200}$/.test(token)) return null;
   const hash = await sha256Hex(token);
-  const row = await deps.db.first(
-    `SELECT s.account_id, s.profile, s.verified_at, s.last_used_at, s.google_sub, g.email, g.name, g.phone, g.zone, g.person_account_id, g.verified_at AS guest_verified_at
-     FROM sessions s LEFT JOIN guests g ON g.account_id = s.account_id WHERE s.token_hash = ? AND s.kind = 'guest'`, hash);
-  if (!row) return null;
   const t = deps.now();
+  const row = await deps.db.first(GUEST_SESSION_SQL, hash, t - GUEST_SESSION_MAX);
+  if (!row) return null;
   if (t - Number(row.last_used_at) >= DAY) {
     deps.defer(deps.db.batch([
       { sql: "UPDATE sessions SET last_used_at = ? WHERE token_hash = ?", params: [t, hash] },
@@ -91,9 +100,15 @@ export async function startSession(deps, c, accountId, { profile, verified, sub 
   }];
   if (old && /^[A-Za-z0-9_-]{20,200}$/.test(old)) statements.push({ sql: "DELETE FROM sessions WHERE token_hash = ? AND kind = 'guest'", params: [await sha256Hex(old)] });
   await deps.db.batch(statements);
-  setCookie(c, COOKIE, token, { ...cookieOptions, maxAge: YEAR / 1000 });
+  setCookie(c, COOKIE, token, { ...cookieOptions, maxAge: GUEST_SESSION_MAX / 1000 });
   return await sha256Hex(token);
 }
+
+/**
+ * Whether this browser already showed it holds `email`: it booked with it (and passed Turnstile
+ * then), or proved it. Such a browser skips Turnstile for that email, and only that one.
+ */
+export const knownFor = (guest, email) => Boolean(guest && (guest.profile?.email === email || (guest.verifiedAt && guest.guest?.email === email)));
 
 /** What this browser typed, kept on its session (the next form is filled with it). */
 export const rememberProfile = (deps, hash, profile) =>

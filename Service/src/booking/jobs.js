@@ -10,14 +10,16 @@ import { GoogleRefused } from "../google.js";
 import { MINUTE } from "./slots.js";
 import { STALE, rebuildSnapshot } from "./busy.js";
 import { complete, deleteAtGoogle, liveRow, mail, patchTime, readHost, releaseInvite } from "./book.js";
-import { forgetGuest } from "./guests.js";
+import { GUEST_SESSION_MAX, forgetGuest } from "./guests.js";
 
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const KEEP_BOOKINGS = 30 * DAY;      // the guest's details, after the meeting
 const KEEP_GUESTS = 730 * DAY;       // a guest account with no use
-const KEEP_GUEST_SESSIONS = 365 * DAY;
 const BATCH = 25;
+/** Guest sessions past their absolute lifetime (guests.js already refuses those). A session is never used before
+ * it is made, so this also covers every one left unused that long; it reads the (kind, created_at) index. */
+export const GUEST_SESSIONS_SWEEP_SQL = "DELETE FROM sessions WHERE kind = 'guest' AND created_at < ?";
 
 /** Every minute. */
 export async function bookingMinute(ctx) {
@@ -122,7 +124,7 @@ export async function bookingQuarter(ctx) {
   const swept = await db.run("DELETE FROM bookings WHERE end_at < ?", t - KEEP_BOOKINGS);
   out.swept = swept.changes;
   await db.batch([
-    { sql: "DELETE FROM sessions WHERE kind = 'guest' AND last_used_at < ?", params: [t - KEEP_GUEST_SESSIONS] },
+    { sql: GUEST_SESSIONS_SWEEP_SQL, params: [t - GUEST_SESSION_MAX] },
     { sql: "DELETE FROM email_codes WHERE expires_at < ? AND window_at < ?", params: [t, t - DAY] },
   ]);
   for (const g of await db.all("SELECT account_id FROM guests WHERE last_seen_at < ? LIMIT ?", t - KEEP_GUESTS, BATCH)) {

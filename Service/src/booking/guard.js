@@ -14,14 +14,31 @@ export const LIMITS = {
   senders: { limit: 60, period: 60 },  // Mail sender-image lookups (up to 50 addresses each), per account
 };
 
+/**
+ * When the binding itself fails (a Cloudflare limiter outage), no limit is ever simply let through.
+ * The rule: a limit that is the only bound on something request input makes us do to a third party
+ * or guess at a secret fails closed, as refusing costs one person a retry in a minute:
+ *   code     6-digit codes mailed to any address the request names, and the guesses at them;
+ *   senders  Mail sender-image lookups, outbound fetches to domains the request names.
+ * Every other limit falls back to this isolate's own window, a smaller bound but still one, because
+ * refusing there would stop everyone at once: page views (slots), bookings (book: Turnstile and the
+ * database's 10 an hour per address and 50 a day per host bound them anyway), manage links (signed),
+ * and the signed-in or Google-signed routes (api, notify, share, reconcile).
+ */
+export const FAIL_CLOSED = new Set(["code", "senders"]);
+
 /** deps.limit on Workers: one binding per limit (wrangler.toml [[ratelimits]]). */
-export function workersLimits(env) {
+export function workersLimits(env, { log = console.log } = {}) {
   const bindings = { slots: env.RL_SLOTS, book: env.RL_BOOK, code: env.RL_CODE, api: env.RL_API, notify: env.RL_NOTIFY, share: env.RL_SHARE, reconcile: env.RL_RECONCILE, senders: env.RL_SENDERS };
   const memory = memoryLimits();
+  const told = new Set();
   return async (name, key) => {
     const binding = bindings[name];
     if (!binding) return memory(name, key);
-    try { return (await binding.limit({ key: `${name}:${key}` })).success; } catch { return true; }
+    try { return (await binding.limit({ key: `${name}:${key}` })).success; } catch (error) {
+      if (!told.has(name)) { told.add(name); log(`limit: ${name} binding failed (${error?.name ?? "error"}), ${FAIL_CLOSED.has(name) ? "refusing" : "this isolate's window"}`); }
+      return FAIL_CLOSED.has(name) ? false : memory(name, key);
+    }
   };
 }
 
