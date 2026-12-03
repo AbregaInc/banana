@@ -1,7 +1,10 @@
 """tools/release/status.py says, in words, how what a service serves sits against main."""
 import importlib.util
+import json
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -108,6 +111,32 @@ class PublishGuardTests(unittest.TestCase):
             res = subprocess.run([str(work / "LandingPage/publish.sh"), "--dry-run"], capture_output=True, text=True)
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("does not match origin/main", res.stderr)
+
+    def test_publish_records_started_and_ok_after_wrangler_subdir_cd(self):
+        tmp, work, _ = self._make_repo()
+        with tmp:
+            tools_dir = work / "tools/release"
+            tools_dir.mkdir(parents=True)
+            shutil.copy2(ROOT / "tools/release/deploy_log.py", tools_dir / "deploy_log.py")
+            (work / "LandingPage/site").mkdir()
+            for script in ("build_content.py", "check_site.py", "mac_release.py"):
+                (work / "LandingPage" / script).write_text("import sys; sys.exit(0)\n")
+            bin_dir = Path(tmp.name) / "bin"
+            bin_dir.mkdir()
+            for tool in ("uv", "volta"):
+                p = bin_dir / tool
+                p.write_text("#!/bin/sh\nexit 0\n")
+                p.chmod(0o755)
+            subprocess.run(["git", "-C", str(work), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(work), "commit", "-q", "-m", "fixtures"], check=True)
+            subprocess.run(["git", "-C", str(work), "push", "-q", "origin", "main"], check=True)
+            sha = subprocess.run(["git", "-C", str(work), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+            log_file = Path(tmp.name) / "deploys.jsonl"
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "BANANA_DEPLOY_LOG": str(log_file)}
+            res = subprocess.run([str(work / "LandingPage/publish.sh")], capture_output=True, text=True, env=env)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            rows = [(json.loads(line)["target"], json.loads(line)["revision"], json.loads(line)["status"]) for line in log_file.read_text().splitlines()]
+            self.assertEqual(rows, [("site", sha, "started"), ("site", sha, "ok")])
 
 
 if __name__ == "__main__":
