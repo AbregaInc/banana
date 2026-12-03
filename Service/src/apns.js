@@ -1,7 +1,7 @@
 // The APNs port: silent pushes with token-based auth (a .p8 key), WebCrypto only.
 // APNs speaks HTTP/2 only, so the `fetch` given here must do HTTP/2 (src/adapters/http2.js on Node).
 
-import { base64url, fromBase64 } from "./crypto.js";
+import { base64url, fromBase64, sha256Hex } from "./crypto.js";
 
 const HOSTS = { production: "api.push.apple.com", development: "api.sandbox.push.apple.com" };
 const JWT_LIFETIME = 50 * 60 * 1000; // Apple wants a new one at most every 20 min, at least every 60
@@ -16,21 +16,37 @@ export function pemBytes(pem) {
   return fromBase64(body);
 }
 
-/** The provider token every isolate shares, in the database (migration 0028). */
 /** Apple's 403 reasons that are about the provider token itself. */
 const TOKEN_REFUSALS = new Set(["ExpiredProviderToken", "InvalidProviderToken", "MissingProviderToken", "UnrelatedKeyIdInToken"]);
 
-export function sharedProviderTokens(db) {
-  const read = (keyId) => db.first("SELECT token, issued_at AS issuedAt FROM apns_provider_tokens WHERE key_id = ?", keyId);
+/**
+ * The provider token every isolate shares, in the database (migrations 0028, 0041). It is a bearer
+ * credential, so it is stored sealed with the vault; offers compare the SHA-256 of the plain token.
+ * A row without that hash (stored plain, before 0041) counts as none and is removed.
+ * @param {{first: Function, run: Function}} db
+ * @param {ReturnType<typeof import("./crypto.js").createVault>} vault
+ */
+export function sharedProviderTokens(db, vault) {
+  const aad = (keyId) => `apns:${keyId}`;
+  async function read(keyId) {
+    const row = await db.first("SELECT token, token_sha256 AS hash, issued_at AS issuedAt FROM apns_provider_tokens WHERE key_id = ?", keyId);
+    if (!row) return null;
+    if (!row.hash) {
+      await db.run("DELETE FROM apns_provider_tokens WHERE key_id = ? AND token_sha256 IS NULL", keyId);
+      return null;
+    }
+    try { return { token: await vault.open(aad(keyId), row.token), issuedAt: row.issuedAt }; }
+    catch { return null; }   // sealed under another key: a new token replaces it (no hash matches, so by age)
+  }
   return {
     read,
     /** Stores `token` unless the one stored is younger than `gap` (and is not `replacing`, a token
      * Apple refused). Returns the token in force afterwards: concurrent makers settle on one. */
     async offer(keyId, token, issuedAt, { gap, replacing = null }) {
-      await db.run(`INSERT INTO apns_provider_tokens (key_id, token, issued_at) VALUES (?, ?, ?)
-        ON CONFLICT (key_id) DO UPDATE SET token = excluded.token, issued_at = excluded.issued_at
-        WHERE apns_provider_tokens.issued_at <= ? OR apns_provider_tokens.token = ?`,
-        keyId, token, issuedAt, issuedAt - gap, replacing ?? "");
+      await db.run(`INSERT INTO apns_provider_tokens (key_id, token, token_sha256, issued_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (key_id) DO UPDATE SET token = excluded.token, token_sha256 = excluded.token_sha256, issued_at = excluded.issued_at
+        WHERE apns_provider_tokens.issued_at <= ? OR apns_provider_tokens.token_sha256 = ? OR apns_provider_tokens.token_sha256 IS NULL`,
+        keyId, await vault.seal(aad(keyId), token), await sha256Hex(token), issuedAt, issuedAt - gap, replacing ? await sha256Hex(replacing) : "");
       return read(keyId);
     },
   };

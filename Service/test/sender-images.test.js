@@ -7,6 +7,11 @@ import { setup, device, DAY, HOUR } from "./helpers.js";
 import { TTL, contactPhotos } from "../src/sender-images.js";
 import { addressParts, isAutomated, isProvider, svgProblem, fetchable, bestIconLink, sniff, sha256Hex, tags } from "../src/sender-sources.js";
 import { nodeSvgRasterizer } from "../src/svg-raster.js";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { fakeGmail } from "./fake-gmail.js";
+import * as box from "../src/mail-mailbox.js";
+import { sqlitePort } from "../src/adapters/spaces-sqlite.js";
 
 const MAIL = "openid email https://www.googleapis.com/auth/gmail.modify";
 const CONTACTS = `${MAIL} https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly`;
@@ -46,10 +51,25 @@ async function owner(s, code, sub, email, scopes = MAIL) {
   s.google.person(code, sub, email, `refresh-${sub}`, { scopes });
   const a = (await s.signIn(code, device(`device-${sub}`))).json;
   await s.db.run("INSERT INTO feature_access VALUES (?,?,1,NULL,?)", a.account.id, "email", s.now());
-  return a;
+  return { ...a, sub, email };
 }
 
-const ask = (s, who, addresses) => s.call("POST", "/v1/mail/senders", { session: who.session, body: { addresses } });
+/** As if his synced mailbox held mail from each address (what src/mailbox.js notes from a From). */
+async function mailFrom(s, who, addresses) {
+  await s.mailboxes.get(who.sub).ensure({ sub: who.sub, email: who.email, account: who.account.id });
+  const file = new DatabaseSync(join(s.dir, "mailboxes", `${await sha256Hex(who.sub)}.sqlite`));
+  for (const a of addresses) {
+    const parts = addressParts(a);
+    if (parts) file.prepare("INSERT OR IGNORE INTO sender_seen (hash, at) VALUES (?, ?)").run(await sha256Hex(parts.address), s.now());
+  }
+  file.close();
+}
+
+/** Asks for `addresses`; unless `known: false`, each is first a sender his mailbox holds mail from. */
+async function ask(s, who, addresses, { known = true } = {}) {
+  if (known && who.sub && Array.isArray(addresses)) await mailFrom(s, who, addresses);
+  return s.call("POST", "/v1/mail/senders", { session: who.session, body: { addresses } });
+}
 const imageOf = async (s, who, id) => s.app.request(`/v1/mail/sender-image/${id}`, { headers: { authorization: `Bearer ${who.session}` } });
 
 function world(options = {}) {
@@ -369,4 +389,85 @@ test("a tall SVG is not drawn: a logo is square, at most twice as tall as wide",
   await assert.rejects(raster(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="100000"><rect width="1" height="100000"/></svg>`, 128));
   const png = await raster(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>`, 128);
   assert.ok(png.length > 0);
+});
+
+test("an address his mail never came from is never looked up: no DNS, no fetch; a kept image is still served", async () => {
+  const { s, w } = world();
+  const noor = await owner(s, "a", "sub-noor", "noor@plan.example");
+  const sam = await owner(s, "b", "sub-sam", "sam@plan.example");
+  w.dns.set("_dmarc.collab.example", ["v=DMARC1; p=reject"]);
+  w.routes.set("https://collab.example/apple-touch-icon.png", w.image(png(180, 180, "icon")));
+  const before = w.asked.length;
+  const r = await ask(s, noor, ["noreply@collab.example", "x@collab.example"], { known: false });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.senders.map((x) => x.image), [null, null]);
+  assert.equal(w.asked.length, before, "zero outbound requests for senders his mailbox never held");
+  assert.equal(await s.db.first("SELECT COUNT(*) AS n FROM sender_images").then((x) => x.n), 0, "and nothing is remembered for them");
+
+  // The same address, once his mailbox holds mail from it, is looked up.
+  const hash = await sha256Hex("ann@gmail.com");
+  w.routes.set(`https://gravatar.com/avatar/${hash}?d=404&s=128`, w.image(png(128, 128, "ann")));
+  const unseen = await ask(s, noor, ["ann@gmail.com"], { known: false });
+  assert.equal(unseen.json.senders[0].image, null);
+  assert.equal(w.asked.length, before);
+  const seen = await ask(s, noor, ["ann@gmail.com"]);
+  assert.ok(seen.json.senders[0].image);
+  assert.ok(w.asked.length > before);
+
+  // Another user who never had mail from Ann still gets the kept image, without a request.
+  const asked = w.asked.length;
+  const theirs = await ask(s, sam, ["ann@gmail.com"], { known: false });
+  assert.equal(theirs.json.senders[0].image, seen.json.senders[0].image);
+  assert.equal(w.asked.length, asked);
+  // A kept answer past its time is not asked again for him either.
+  s.advance(TTL.found + DAY);
+  assert.equal((await ask(s, sam, ["ann@gmail.com"], { known: false })).json.senders[0].image, seen.json.senders[0].image);
+  assert.equal(w.asked.length, asked);
+});
+
+test("the mailbox notes each stored message's sender, and stored mail from before is read once for it", async () => {
+  const { s, w } = world();
+  const noor = await owner(s, "a", "sub-noor", "noor@plan.example");
+  const gmail = fakeGmail();
+  Object.assign(s.google, { mailRead: gmail.mailRead, mailMessage: gmail.mailMessage, mailMutation: gmail.mailMutation });
+  s.deps.sleep = async (ms) => s.advance(ms);
+  const hash = await sha256Hex("ann@gmail.com");
+  w.routes.set(`https://gravatar.com/avatar/${hash}?d=404&s=128`, w.image(png(128, 128, "ann")));
+  gmail.add("m1");
+  gmail.messages.get("m1").from = "Ann <Ann@Gmail.com>";
+  assert.equal((await s.call("POST", "/v1/mail/feed", { session: noor.session, body: { email: noor.email, limit: 100 } })).status, 200);
+  const mailbox = s.mailboxes.get(noor.sub);
+  for (let i = 0; i < 50 && ((await mailbox.status()).counts.cached < 1 || !(await mailbox.status()).complete); i++) {
+    await s.mailboxes.due();
+    const wakes = Object.values(s.mailboxes.wakes()).filter((x) => x !== null);
+    if (wakes.length && Math.min(...wakes) > s.now()) s.advance(Math.min(...wakes) - s.now());
+  }
+  assert.deepEqual(await mailbox.knownSenders([hash, await sha256Hex("bo@gmail.com")]), [hash]);
+  const r = await ask(s, noor, ["ann@gmail.com"], { known: false });
+  assert.ok(r.json.senders[0].image, "a sender from his own mail is looked up");
+
+  // Content stored before senders were noted: the backfill reads the stored copy, not Gmail.
+  const file = new DatabaseSync(join(s.dir, "mailboxes", `${await sha256Hex(noor.sub)}.sqlite`));
+  file.exec("DELETE FROM sender_seen; DELETE FROM meta WHERE key = 'sender_backfill'");
+  file.close();
+  assert.deepEqual(await mailbox.knownSenders([hash]), []);
+  const reads = gmail.reads("message");
+  await mailbox.arm(s.now());
+  await s.mailboxes.due();
+  assert.deepEqual(await mailbox.knownSenders([hash]), [hash]);
+  assert.equal(gmail.reads("message"), reads, "no Gmail read for the backfill");
+});
+
+test("query plans: seen senders by key, the backfill by rowid, an account's mailboxes by index", async () => {
+  const { s } = world();
+  const port = sqlitePort(new DatabaseSync(":memory:"));
+  box.migrate(port);
+  const plan = (sql, ...args) => port.exec(`EXPLAIN QUERY PLAN ${sql}`, ...args).map((r) => r.detail).join("\n");
+  const hashes = ["a".repeat(64), "b".repeat(64)];
+  assert.match(plan("SELECT hash FROM sender_seen WHERE hash IN (?,?)", ...hashes), /SEARCH sender_seen USING PRIMARY KEY \(hash=\?\)/);
+  box.noteSender(port, hashes[0], 1);
+  assert.deepEqual(box.seenSenders(port, hashes), [hashes[0]]);
+  assert.match(plan("SELECT rowid AS r, id FROM msg WHERE rowid > ? AND cached > 0 AND gone = 0 ORDER BY rowid LIMIT ?", 0, 50), /SEARCH msg USING INTEGER PRIMARY KEY \(rowid>\?\)/);
+  const d1 = (await s.db.all("EXPLAIN QUERY PLAN SELECT google_sub FROM mail_mailboxes WHERE account_id = ?", "x")).map((r) => r.detail).join("\n");
+  assert.match(d1, /USING INDEX mail_mailboxes_account/);
 });

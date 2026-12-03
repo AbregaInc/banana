@@ -13,7 +13,7 @@ import { sha256Hex, hex } from "./crypto.js";
 import { pushTo } from "./push.js";
 import { snoozeAssertions } from "./mail-snooze.js";
 import { buildMailClearPayload, consumeClearedAlerts, planMailAlert } from "./mail-alerts.js";
-import { hasBlockedSenders, matchingSenderPolicy, senderRuleWasApplied, recordSenderRuleApplied, senderPolicy, setSenderPolicy } from "./sender-policy.js";
+import { senderAddress, hasBlockedSenders, matchingSenderPolicy, senderRuleWasApplied, recordSenderRuleApplied, senderPolicy, setSenderPolicy } from "./sender-policy.js";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, DAY = 24 * 60 * MINUTE;
 // Larger content is passed through, not stored. A stored read holds the sealed bytes, the opened
@@ -50,6 +50,7 @@ const FILL_AGAIN = 6 * 60 * MINUTE;             // a finished fill looks again (
 export const PUSH_GAP = 15 * SECOND;
 export const MAIL_PUSH = { aps: { "content-available": 1 }, b: { k: "mail" } };
 const SNOOZE_THREADS = 5;                        // conversations a step wakes at most
+const SENDER_BACKFILL_BATCH = 50;                // stored messages a step reads for their sender
 
 class Retry extends Error { constructor(at) { super("retry"); this.at = at; } }
 class Unauthorized extends Error {}
@@ -368,7 +369,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         query: q({ format: checkSenders ? "metadata" : "minimal", ...(checkSenders ? { metadataHeaders: "From" } : {}) }) });
       if (answer.status === 200 && answer.body?.id === id) {
         const value = await enforceSenderPolicy(who, answer.body);
-        box.applyRead(port, value, { floor, now: now() });
+        if (!box.applyRead(port, value, { floor, now: now() }).gone) await noteFrom(answer.body);
       }
       else if (answer.status === 404 && notFound(answer.body)) {
         if (box.applyGone(port, id, { now: now() }).cached) await dropContent([id]);
@@ -377,6 +378,24 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     }
     if (next.length > 0) await flushClearedMailAlerts();
     return next.length > 0;
+  }
+
+  /** The message's sender is one this mailbox holds mail from (sender images may look it up). */
+  async function noteFrom(message) {
+    const from = message?.payload?.headers?.find((h) => String(h?.name).toLowerCase() === "from");
+    const address = senderAddress(from?.value);
+    if (address) box.noteSender(port, await sha256Hex(address), now());
+  }
+
+  /** Once per mailbox: the senders of content stored before sender_seen existed, read from the
+   * stored copies (no Gmail read). A batch a step; false when there is nothing left. */
+  async function senderBackfill(who) {
+    const state = box.getMeta(port, "sender_backfill");
+    if (state === "done") return false;
+    const rows = box.senderBackfillNext(port, { after: Number(state ?? 0), limit: SENDER_BACKFILL_BATCH });
+    for (const r of rows) await noteFrom(await storedMessage(who, r.id));
+    box.setMeta(port, "sender_backfill", rows.length < SENDER_BACKFILL_BATCH ? "done" : rows.at(-1).r);
+    return rows.length > 0;
   }
 
   async function enforceSenderPolicy(who, message) {
@@ -489,6 +508,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     if (await verifyBatch(who)) return now();
     const scan = box.scanState(port);
     if (scan) return (await scanStep(who, scan)) ? now() : Math.max(now() + 100, await nextMailReadAt(deps, who.sub));
+    if (await senderBackfill(who)) return now();
     const textAt = await textStep(who);
     if (textAt !== null && textAt <= now()) return now();
     const fillAt = await fillStep(who);
@@ -792,6 +812,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
           await flushClearedMailAlerts();
           return { status: 404, body: { error: { code: 404, status: "NOT_FOUND", message: "Not Found" } } };
         }
+        await noteFrom(body);
         inspectedMessage = value;
       } else if (!box.contentState(port, id)) {
         return { passthrough: true, status: 200, body };   // an attachment of a message this mailbox doesn't know: served, not stored
@@ -947,6 +968,12 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     /** A stored copy that could not be read back: forget it; the next read fetches it again. */
     async lost(id) { setup(); box.uncache(port, id); },
     async status() { setup(); return box.identity(port).sub ? box.status(port) : null; },
+    /** Which of these sender hashes (SHA-256 of the lower-cased address) this mailbox holds mail from. */
+    async knownSenders(hashes) {
+      setup();
+      if (!box.identity(port).sub || !Array.isArray(hashes)) return [];
+      return box.seenSenders(port, [...new Set(hashes.filter((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h)))].slice(0, 500));
+    },
     arm,
   };
 }

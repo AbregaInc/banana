@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApns, sharedProviderTokens } from "../src/apns.js";
@@ -11,6 +11,9 @@ import { base64url, constantTimeEqual, createVault, fromBase64 } from "../src/cr
 import { sqlite } from "../src/adapters/sqlite.js";
 
 const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+// Every migration file, in name order: each is applied once.
+const MIGRATION_FILES = readdirSync(new URL("../migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort();
+const tokenVault = createVault(base64url(new Uint8Array(32).fill(9)), random);
 
 function fakeFetch(answer) {
   const calls = [];
@@ -126,7 +129,7 @@ test("apns: the provider JWT is ES256 and verifies with the matching public key"
 test("apns: every isolate shares one provider token, replaced at most once per 20 minutes", async () => {
   const { pem } = await p8();
   const db = sqlite(":memory:");
-  const tokens = sharedProviderTokens(db);
+  const tokens = sharedProviderTokens(db, tokenVault);
   let clock = NOW;
   const config = { apnsKey: pem, apnsKeyId: "KEY123ABCD", apnsTeamId: "TEAM123456" };
   const fetch = fakeFetch({ status: 200, body: {} });
@@ -162,7 +165,7 @@ test("apns: every isolate shares one provider token, replaced at most once per 2
 test("apns: Apple's TooManyProviderTokenUpdates makes an isolate read the shared token again", async () => {
   const { pem } = await p8();
   const db = sqlite(":memory:");
-  const tokens = sharedProviderTokens(db);
+  const tokens = sharedProviderTokens(db, tokenVault);
   const config = { apnsKey: pem, apnsKeyId: "K", apnsTeamId: "T" };
   let clock = NOW;
   // An isolate that made its own token while the store was briefly unreadable.
@@ -209,7 +212,7 @@ test("sqlite: migrations apply once, and a database exported from D1 isn't migra
     const path = join(dir, "a.db");
     sqlite(path).close();
     const again = sqlite(path);
-    assert.deepEqual(again.raw.prepare("SELECT name FROM migrations_applied").all().map((r) => r.name), ["0001_init.sql", "0002_link_lifecycle.sql", "0003_device_channels.sql", "0004_push_record.sql", "0005_event_alerts.sql", "0006_alert_devices.sql", "0007_plan_ahead.sql", "0008_diagnostics.sql", "0009_spaces.sql", "0010_booking.sql", "0011_web_sharing.sql", "0012_series_invites.sql", "0013_booking_hardening.sql", "0014_feature_access.sql", "0015_provider_operations.sql", "0016_mail_grants.sql", "0017_provider_protocol.sql", "0018_busy_block_identity.sql", "0019_mail_drafts.sql", "0020_mail_uploads.sql", "0021_mail_read_pacing.sql", "0022_mail_mailboxes.sql", "0023_mail_watch.sql", "0024_mail_snooze_wake.sql", "0025_problem_reports.sql", "0026_device_capabilities.sql", "0027_booking_whereabouts.sql", "0028_apns_provider_token.sql", "0029_sender_images.sql", "0030_web_share_feeds.sql", "0031_web_personal_feeds.sql", "0032_session_identity.sql", "0033_sender_profile_pairs.sql", "0034_device_secret.sql", "0035_anonymous_shares.sql", "0036_deleted_sessions.sql", "0037_signup_welcomes.sql", "0038_drop_mail_grants.sql", "0039_provider_operations_item.sql"]);
+    assert.deepEqual(again.raw.prepare("SELECT name FROM migrations_applied").all().map((r) => r.name), MIGRATION_FILES);
     again.close();
 
     // As `wrangler d1 export` leaves it: the tables and wrangler's own record of the migration.
@@ -225,7 +228,7 @@ test("sqlite: migrations apply once, and a database exported from D1 isn't migra
     raw.close();
     const moved = sqlite(exported);
     // 0001 came with the export; 0002 to 0004 are applied here.
-    assert.deepEqual(moved.raw.prepare("SELECT name FROM migrations_applied").all().map((r) => r.name), ["0001_init.sql", "0002_link_lifecycle.sql", "0003_device_channels.sql", "0004_push_record.sql", "0005_event_alerts.sql", "0006_alert_devices.sql", "0007_plan_ahead.sql", "0008_diagnostics.sql", "0009_spaces.sql", "0010_booking.sql", "0011_web_sharing.sql", "0012_series_invites.sql", "0013_booking_hardening.sql", "0014_feature_access.sql", "0015_provider_operations.sql", "0016_mail_grants.sql", "0017_provider_protocol.sql", "0018_busy_block_identity.sql", "0019_mail_drafts.sql", "0020_mail_uploads.sql", "0021_mail_read_pacing.sql", "0022_mail_mailboxes.sql", "0023_mail_watch.sql", "0024_mail_snooze_wake.sql", "0025_problem_reports.sql", "0026_device_capabilities.sql", "0027_booking_whereabouts.sql", "0028_apns_provider_token.sql", "0029_sender_images.sql", "0030_web_share_feeds.sql", "0031_web_personal_feeds.sql", "0032_session_identity.sql", "0033_sender_profile_pairs.sql", "0034_device_secret.sql", "0035_anonymous_shares.sql", "0036_deleted_sessions.sql", "0037_signup_welcomes.sql", "0038_drop_mail_grants.sql", "0039_provider_operations_item.sql"]);
+    assert.deepEqual(moved.raw.prepare("SELECT name FROM migrations_applied").all().map((r) => r.name), MIGRATION_FILES);
     moved.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -320,7 +323,7 @@ test("development OAuth audience extends existing clients without changing produ
 test("apns: a 403 that isn't about the provider token (a topic the key doesn't sign for) keeps the shared token", async () => {
   const { pem } = await p8();
   const db = sqlite(":memory:");
-  const tokens = sharedProviderTokens(db);
+  const tokens = sharedProviderTokens(db, tokenVault);
   const config = { apnsKey: pem, apnsKeyId: "KEYTOPIC01", apnsTeamId: "T" };
   const clock = NOW;
   const forbidden = fakeFetch({ status: 403, body: { reason: "Forbidden" } });
@@ -328,4 +331,30 @@ test("apns: a 403 that isn't about the provider token (a topic the key doesn't s
   await apns.send({ token: "ab".repeat(32), env: "production", topic: "com.someone.else", payload: {} });
   await apns.send({ token: "ab".repeat(32), env: "production", topic: "com.someone.else", payload: {} });
   assert.equal(forbidden.calls[1].headers.authorization, forbidden.calls[0].headers.authorization);
+});
+
+test("apns: the shared provider token is stored sealed; a plain row from before is none, and goes", async () => {
+  const { pem } = await p8();
+  const db = sqlite(":memory:");
+  const tokens = sharedProviderTokens(db, tokenVault);
+  const config = { apnsKey: pem, apnsKeyId: "KEYSEALED1", apnsTeamId: "T" };
+  const fetch = fakeFetch({ status: 200, body: {} });
+  await createApns(config, fetch, () => NOW, tokens).send({ token: "ab".repeat(32), env: "production", topic: "t", payload: {} });
+  const jwt = fetch.calls[0].headers.authorization.replace(/^bearer /, "");
+  const row = await db.first("SELECT token, token_sha256 FROM apns_provider_tokens WHERE key_id = ?", "KEYSEALED1");
+  assert.match(row.token, /^v1\./);
+  assert.ok(!row.token.includes(jwt) && !row.token.includes(jwt.split(".")[2]), "the JWT is not in the row");
+  assert.equal((await tokens.read("KEYSEALED1")).token, jwt);
+  // Sealed for this key id: another id's row can't stand in for it.
+  await db.run("INSERT INTO apns_provider_tokens (key_id, token, token_sha256, issued_at) SELECT 'OTHERKEY01', token, token_sha256, issued_at FROM apns_provider_tokens WHERE key_id = ?", "KEYSEALED1");
+  assert.equal(await tokens.read("OTHERKEY01"), null);
+  // A plain row (stored before 0041): treated as absent and removed; a fresh token is made and kept.
+  await db.run("INSERT INTO apns_provider_tokens (key_id, token, issued_at) VALUES (?, ?, ?)", "KEYPLAIN01", "plain.jwt.value", NOW);
+  assert.equal(await tokens.read("KEYPLAIN01"), null);
+  assert.ok(!(await db.first("SELECT 1 AS x FROM apns_provider_tokens WHERE key_id = ?", "KEYPLAIN01")));
+  await db.run("INSERT INTO apns_provider_tokens (key_id, token, issued_at) VALUES (?, ?, ?)", "KEYPLAIN01", "plain.jwt.value", NOW);
+  const other = fakeFetch({ status: 200, body: {} });
+  await createApns({ ...config, apnsKeyId: "KEYPLAIN01" }, other, () => NOW + 1000, tokens).send({ token: "ab".repeat(32), env: "production", topic: "t", payload: {} });
+  assert.notEqual(other.calls[0].headers.authorization, "bearer plain.jwt.value");
+  assert.equal(`bearer ${(await tokens.read("KEYPLAIN01")).token}`, other.calls[0].headers.authorization, "the fresh token replaced the plain row");
 });

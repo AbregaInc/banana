@@ -20,7 +20,7 @@ export class Mailbox extends DurableObject {
     const deps = {
       config, db: d1(env.DB), google: createGoogle(config, (...args) => fetch(...args)),
       // Silent pushes (new mail, a snooze woken), with the provider token every isolate shares.
-      apns: createApns(config, (...args) => fetch(...args), Date.now, sharedProviderTokens(d1(env.DB))),
+      apns: createApns(config, (...args) => fetch(...args), Date.now, sharedProviderTokens(d1(env.DB), createVault(config.tokenKey, random))),
       now: Date.now, random, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       // Workers AI: attachment text (toMarkdown). Absent: only text attachments are read.
       ai: env.AI,
@@ -56,6 +56,7 @@ export class Mailbox extends DurableObject {
   stopWatch() { return this.mailbox.stopWatch(); }
   lost(id) { return this.mailbox.lost(id); }
   status() { return this.mailbox.status(); }
+  knownSenders(hashes) { return this.mailbox.knownSenders(hashes); }
   wipe() { return this.mailbox.wipe(); }
   arm(at) { return this.mailbox.arm(at); }
   async alarm() { await this.mailbox.run(); }
@@ -73,7 +74,7 @@ export function doMailboxes(namespace) {
         poke: () => stub.poke(), profile: () => stub.profile(),
         content: (request) => stub.content(request), contents: (ids) => stub.contents(ids), wake: () => stub.wake(),
         watch: () => stub.watch(), stopWatch: () => stub.stopWatch(),
-        lost: (id) => stub.lost(id), status: () => stub.status(),
+        lost: (id) => stub.lost(id), status: () => stub.status(), knownSenders: (hashes) => stub.knownSenders(hashes),
         wipe: () => stub.wipe(), arm: (at) => stub.arm(at),
       };
     },
