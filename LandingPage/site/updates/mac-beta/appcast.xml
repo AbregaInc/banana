@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (206)</title>
-      <description>Calendar &amp; Email actions in Pi Assistant, Mail reader links and selectable text, incoming mail alert pushes, and rich Calendar HTML notes.</description>
+      <title>Banana Beta 1.0.8 (207)</title>
+      <description>Desktop Link UX &amp; E2EE Pi sync, launch memory-spike fix, and on-demand Mail notification open.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-206/Banana.dmg" length="387775275" type="application/octet-stream" sparkle:version="206" sparkle:shortVersionString="1.0.8" sparkle:edSignature="EIj2cgDuAet3G44aCHqQLBBdpxvvDsA9TeZEnZcRXdU2fqkn+9LAmL5wosq4LJqe9NQO2B6iSqUg2xvazpjhAg==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-207/Banana.dmg" length="387871223" type="application/octet-stream" sparkle:version="207" sparkle:shortVersionString="1.0.8" sparkle:edSignature="RokbfXiiBY7zimmPL8rGXk+uv3fGeJfaMXW19QKW9GRU4JzJsATDTPvG6bo69k3UrGeT6hCK+SSeKVy7GdNQBw==" />
     </item>
   </channel>
 </rss>
