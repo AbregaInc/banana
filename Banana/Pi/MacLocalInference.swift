@@ -161,7 +161,19 @@ final class MacLocalInference: ObservableObject {
         return configuration
     }
     struct MemoryUnavailable: LocalizedError, CustomStringConvertible {
-        var description: String { "The local model is paused because this Mac needs more available memory." }
+        let detail: String?
+        let remote: Bool
+        init(detail: String? = nil, remote: Bool = false) {
+            self.detail = detail
+            self.remote = remote
+        }
+        var description: String {
+            let base = remote
+                ? "Your Mac’s local model is paused because it needs more available memory"
+                : "The local model is paused because this Mac needs more available memory"
+            guard let detail, !detail.isEmpty else { return "\(base)." }
+            return "\(base) (\(detail))."
+        }
         var errorDescription: String? { description }
     }
     private var measuredWeights: (directory: String, revision: String, bytes: UInt64)?
@@ -194,30 +206,49 @@ final class MacLocalInference: ObservableObject {
     private var stopping = false
     private var stopGeneration: UInt64 = 0
     private var stoppedForMemory = false
+    private var lastMemoryStopDetail: String?
 
-    func memoryAllows(_ config: Configuration) -> Bool {
-        if let retryAfter, now() < retryAfter { return false }
+    func memoryDenialDetail(_ config: Configuration) -> String? {
+        if let retryAfter, now() < retryAfter {
+            return lastMemoryStopDetail ?? "cooling down after a recent memory pause"
+        }
         let alive = process?.isRunning == true
-        guard !(alive && stopping), let state = currentMemory() else { return false }
-        return state.admits(weightBytes: alive ? 0 : weightBytes(config), resident: alive)
+        if alive && stopping {
+            return lastMemoryStopDetail ?? "stopping after a memory pause"
+        }
+        guard let state = currentMemory() else { return "unable to read macOS memory status" }
+        return state.denialReason(weightBytes: alive ? 0 : weightBytes(config), resident: alive)
     }
 
-    private func residentMemoryAllows(_ state: MacInferenceMemory?) -> Bool {
-        guard let state, state.admits(weightBytes: 0, resident: true) else { return false }
-        guard !ready || activeGenerations > 0 else { swapWindow.clear(); return true }
-        return !swapWindow.exceedsLimit(state.swapoutBytes, at: now())
+    func memoryAllows(_ config: Configuration) -> Bool {
+        memoryDenialDetail(config) == nil
+    }
+
+    func memoryUnavailableMessage(_ config: Configuration, remote: Bool = false) -> String? {
+        guard let detail = memoryDenialDetail(config) else { return nil }
+        return MemoryUnavailable(detail: detail, remote: remote).localizedDescription
+    }
+
+    private func residentMemoryDenial(_ state: MacInferenceMemory?) -> String? {
+        guard let state else { return "unable to read macOS memory status" }
+        if let reason = state.denialReason(weightBytes: 0, resident: true) { return reason }
+        guard !ready || activeGenerations > 0 else { swapWindow.clear(); return nil }
+        return swapWindow.exceedsLimit(state.swapoutBytes, at: now()) ? "system swap spike while running" : nil
     }
 
     private func checkMemory(_ config: Configuration) throws {
         if stopping, process?.isRunning == true {
-            if stoppedForMemory { throw MemoryUnavailable() }
+            if stoppedForMemory { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
             throw AssistantFailure(message: "The local inference worker is stopping. Try again.")
         }
         if process?.isRunning == true {
-            guard residentMemoryAllows(currentMemory()) else { stopForMemory(); throw MemoryUnavailable() }
-        } else if !memoryAllows(config) {
-            stopForMemory()
-            throw MemoryUnavailable()
+            if let detail = residentMemoryDenial(currentMemory()) {
+                stopForMemory(detail: detail)
+                throw MemoryUnavailable(detail: detail)
+            }
+        } else if let detail = memoryDenialDetail(config) {
+            stopForMemory(detail: detail)
+            throw MemoryUnavailable(detail: detail)
         }
     }
 
@@ -225,10 +256,13 @@ final class MacLocalInference: ObservableObject {
         pressureEvents?.cancel()
         memoryCheck?.cancel()
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        source.setEventHandler { [weak self, weak child] in
+        source.setEventHandler { [weak self, weak child, weak source] in
             MainActor.assumeIsolated {
                 guard let self, let child, self.process === child else { return }
-                self.stopForMemory()
+                let detail = source?.data.contains(.critical) == true
+                    ? "macOS memory pressure critical"
+                    : "macOS memory pressure warning"
+                self.stopForMemory(detail: detail)
             }
         }
         pressureEvents = source
@@ -237,19 +271,20 @@ final class MacLocalInference: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, let child, self.process === child, child.isRunning else { return }
-                guard self.residentMemoryAllows(self.currentMemory()) else {
-                    self.stopForMemory()
+                if let detail = self.residentMemoryDenial(self.currentMemory()) {
+                    self.stopForMemory(detail: detail)
                     return
                 }
             }
         }
     }
 
-    private func stopForMemory() {
+    private func stopForMemory(detail: String? = nil) {
         let shouldNotify = !stoppedForMemory
         if !stopping, process?.isRunning == true {
             retryAfter = now().advanced(by: .seconds(30))
         }
+        if let detail { lastMemoryStopDetail = detail }
         stoppedForMemory = true
         stop(immediate: true)
         if shouldNotify { NotificationCenter.default.post(name: Self.memoryStopped, object: self) }
@@ -354,7 +389,7 @@ final class MacLocalInference: ObservableObject {
         return URLSession(configuration: config)
     }()
     var status: [String: Any] {
-        ["available": ready, "reason": ready ? "\(configuration?.name ?? "Local model") · On this Mac" : (stoppedForMemory ? MemoryUnavailable().localizedDescription : "Local model unavailable. Try again."),
+        ["available": ready, "reason": ready ? "\(configuration?.name ?? "Local model") · On this Mac" : (stoppedForMemory ? MemoryUnavailable(detail: lastMemoryStopDetail).localizedDescription : "Local model unavailable. Try again."),
          "contextWindow": configuration?.contextWindow ?? 32768, "modelName": configuration?.name ?? "Local Mac model"]
     }
 
@@ -448,7 +483,7 @@ final class MacLocalInference: ObservableObject {
             result = .success(())
         } catch {
             if error is CancellationError, stopGeneration != generation, stoppedForMemory {
-                result = .failure(MemoryUnavailable())
+                result = .failure(MemoryUnavailable(detail: lastMemoryStopDetail))
             } else {
                 result = .failure(error)
             }
@@ -489,7 +524,7 @@ final class MacLocalInference: ObservableObject {
             let generation = stopGeneration
             let occupied = await portAnswers(config)
             if stopGeneration != generation {
-                if stoppedForMemory { throw MemoryUnavailable() }
+                if stoppedForMemory { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
                 throw CancellationError()
             }
             try Task.checkCancellation()
@@ -529,8 +564,12 @@ final class MacLocalInference: ObservableObject {
             }
             child.standardOutput = output; child.standardError = output
             swapWindow.clear()
-            guard let sample = currentMemory(), sample.admits(weightBytes: weightBytes(config), resident: false) else {
-                stopForMemory(); throw MemoryUnavailable()
+            guard let sample = currentMemory() else {
+                let detail = "unable to read macOS memory status"
+                stopForMemory(detail: detail); throw MemoryUnavailable(detail: detail)
+            }
+            if let detail = sample.denialReason(weightBytes: weightBytes(config), resident: false) {
+                stopForMemory(detail: detail); throw MemoryUnavailable(detail: detail)
             }
             _ = swapWindow.exceedsLimit(sample.swapoutBytes, at: now())
             try child.run()
@@ -541,9 +580,10 @@ final class MacLocalInference: ObservableObject {
             ready = false
             stopping = false
             stoppedForMemory = false
+            lastMemoryStopDetail = nil
             monitorMemory(of: child)
         }
-        guard let child = process else { throw MemoryUnavailable() }
+        guard let child = process else { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
         let deadline = ContinuousClock.now.advanced(by: .seconds(240))
         while ContinuousClock.now < deadline {
             try requireCurrent(child)
@@ -833,7 +873,7 @@ final class MacLocalInference: ObservableObject {
     }
 
     private func requireCurrent(_ child: Process) throws {
-        if stoppedForMemory { throw MemoryUnavailable() }
+        if stoppedForMemory { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
         guard process === child, child.isRunning, !stopping else {
             throw AssistantFailure(message: "The local inference worker stopped. Try again.")
         }
@@ -847,6 +887,7 @@ final class MacLocalInference: ObservableObject {
         configuration = nil
         measuredWeights = nil
         stoppedForMemory = false
+        lastMemoryStopDetail = nil
         retryAfter = nil
     }
 
@@ -858,7 +899,7 @@ final class MacLocalInference: ObservableObject {
         startInFlight = nil
         let waiters = startWaiters
         startWaiters.removeAll()
-        let stopError: Error = stoppedForMemory ? MemoryUnavailable() : CancellationError()
+        let stopError: Error = stoppedForMemory ? MemoryUnavailable(detail: lastMemoryStopDetail) : CancellationError()
         for waiter in waiters { waiter.resume(with: .failure(stopError)) }
         pressureEvents?.cancel()
         pressureEvents = nil

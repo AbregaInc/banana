@@ -79,7 +79,38 @@ enum AppleFoundationModel {
         busy16VM.internal_page_count = 589_824
         let busy16Headroom = MacInferenceMemory.headroomBytes(from: busy16VM, pageSize: pageSize, physicalBytes: 16 * gib)
         precondition(!MacInferenceMemory(pressure: 1, headroom: busy16Headroom, physicalBytes: 16 * gib).admits(weightBytes: 3 * gib, resident: false))
-        print("Passed vm_statistics64 headroom checks (file cache, speculative dedup, clamp, busy 16 GiB)")
+        for busyLevel in [Int32(25), Int32(45)] {
+            let h = MacInferenceMemory.headroomBytes(from: busy16VM, pageSize: pageSize, physicalBytes: 16 * gib, memorystatusLevel: busyLevel)
+            precondition(!MacInferenceMemory(pressure: 1, headroom: h, physicalBytes: 16 * gib).admits(weightBytes: 3 * gib, resident: false))
+        }
+
+        // 128 GiB Mac with 18 GiB file cache + healthy kernel memorystatusLevel (55%) admits 14.29 GiB Gemma weights.
+        let gemmaWeights = UInt64(14.29 * Double(gib))
+        var mac128HealthyVM = vm_statistics64()
+        mac128HealthyVM.external_page_count = UInt32((18 * gib) / pageSize)
+        let mac128WithoutKernel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib)
+        precondition(!MacInferenceMemory(pressure: 1, headroom: mac128WithoutKernel, physicalBytes: 128 * gib).admits(weightBytes: gemmaWeights, resident: false))
+        let mac128WithKernel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 55)
+        precondition(MacInferenceMemory(pressure: 1, headroom: mac128WithKernel, physicalBytes: 128 * gib).admits(weightBytes: gemmaWeights, resident: false))
+
+        // 128 GiB Mac near warning (30%, 10 GiB file cache) still rejects 14.29 GiB weights with readable GB detail.
+        var mac128NearWarningVM = vm_statistics64()
+        mac128NearWarningVM.external_page_count = UInt32((10 * gib) / pageSize)
+        let mac128NearWarningHeadroom = MacInferenceMemory.headroomBytes(from: mac128NearWarningVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 30)
+        let mac128NearWarningMem = MacInferenceMemory(pressure: 1, headroom: mac128NearWarningHeadroom, physicalBytes: 128 * gib)
+        precondition(!mac128NearWarningMem.admits(weightBytes: gemmaWeights, resident: false))
+        let reason128 = mac128NearWarningMem.denialReason(weightBytes: gemmaWeights, resident: false) ?? ""
+        precondition(reason128.contains("available") && reason128.contains("needed"))
+
+        // Pressure warning still rejects even when memorystatusLevel is high.
+        let pressuredHighLevel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 80)
+        precondition(!MacInferenceMemory(pressure: 2, headroom: pressuredHighLevel, physicalBytes: 128 * gib).admits(weightBytes: 3 * gib, resident: false))
+
+        let remoteUnavailable = MacLocalInference.MemoryUnavailable(detail: "18.2 GB available, 25.3 GB needed", remote: true)
+        precondition(remoteUnavailable.localizedDescription.hasPrefix("Your Mac’s local model is paused"))
+        precondition(String(describing: remoteUnavailable) == remoteUnavailable.localizedDescription)
+        precondition(remoteUnavailable.localizedDescription.contains("18.2 GB available, 25.3 GB needed"))
+        print("Passed vm_statistics64 headroom checks (file cache, speculative dedup, clamp, busy 16 GiB, 128 GiB kernel level)")
         var swap = MacInferenceMemory.SwapWindow()
         let start = ContinuousClock.now
         let limit = MacInferenceMemory.SwapWindow.limit

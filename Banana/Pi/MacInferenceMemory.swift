@@ -2,9 +2,10 @@
 import Darwin
 import Foundation
 
-/// macOS-native reclaimable headroom from Darwin VM statistics: free non-speculative
-/// pages, volatile purgeable memory, and reclaimable file-backed cache (`external_page_count`),
-/// excluding non-purgeable anonymous app memory, wired memory, and compressed pages.
+/// macOS-native reclaimable headroom from Darwin VM statistics and `kern.memorystatus_level`:
+/// free non-speculative pages, volatile purgeable memory, and reclaimable file-backed cache
+/// (`external_page_count`), or the kernel's headroom above its ~25% pressure warning threshold
+/// when VM page counts underreport reclaimable caches on large-memory Macs.
 struct MacInferenceMemory {
     let pressure: Int32
     let headroom: UInt64
@@ -20,21 +21,41 @@ struct MacInferenceMemory {
     static let runtimeScratch = gib
     var reserve: UInt64 { min(8 * Self.gib, max(2 * Self.gib, physicalBytes / 16)) }
 
+    /// Conservative headroom above macOS's ~25% warning pressure threshold from
+    /// `kern.memorystatus_level` (0...100, sandbox-readable via container.sb).
+    static func kernelHeadroomBytes(memorystatusLevel: Int32?, physicalBytes: UInt64) -> UInt64 {
+        guard let level = memorystatusLevel, level > 25 else { return 0 }
+        let usablePercent = UInt64(min(level, 100) - 25)
+        return (physicalBytes / 100) * usablePercent
+    }
+
     /// Reclaimable bytes from a `vm_statistics64` snapshot without double-counting
-    /// speculative pages (present in both `free_count` and `external_page_count` on Darwin).
-    static func headroomBytes(from vm: vm_statistics64, pageSize: UInt64, physicalBytes: UInt64) -> UInt64 {
+    /// speculative pages (present in both `free_count` and `external_page_count` on Darwin),
+    /// taking the greater of direct reclaimable pages and kernel `kern.memorystatus_level` headroom.
+    static func headroomBytes(
+        from vm: vm_statistics64,
+        pageSize: UInt64,
+        physicalBytes: UInt64,
+        memorystatusLevel: Int32? = nil
+    ) -> UInt64 {
         let free = UInt64(vm.free_count)
         let speculative = UInt64(vm.speculative_count)
         let freeNonSpeculative = free > speculative ? free - speculative : 0
         let pages = freeNonSpeculative + UInt64(vm.purgeable_count) + UInt64(vm.external_page_count)
         let (bytes, overflow) = pages.multipliedReportingOverflow(by: pageSize)
-        return overflow ? physicalBytes : min(bytes, physicalBytes)
+        let direct = overflow ? physicalBytes : min(bytes, physicalBytes)
+        let kernel = kernelHeadroomBytes(memorystatusLevel: memorystatusLevel, physicalBytes: physicalBytes)
+        return min(physicalBytes, max(direct, kernel))
     }
 
     static func current() -> Self? {
         var level: Int32 = 0
         var size = MemoryLayout.size(ofValue: level)
         guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 else { return nil }
+        var statusLevelValue: Int32 = 0
+        var statusLevelSize = MemoryLayout.size(ofValue: statusLevelValue)
+        let statusLevel: Int32? = sysctlbyname("kern.memorystatus_level", &statusLevelValue, &statusLevelSize, nil, 0) == 0
+            ? statusLevelValue : nil
         var vm = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: vm) / MemoryLayout<integer_t>.stride)
         let host = mach_host_self()
@@ -47,7 +68,7 @@ struct MacInferenceMemory {
         guard status == KERN_SUCCESS else { return nil }
         let pageSize = UInt64(vm_kernel_page_size)
         let physicalBytes = ProcessInfo.processInfo.physicalMemory
-        let headroom = headroomBytes(from: vm, pageSize: pageSize, physicalBytes: physicalBytes)
+        let headroom = headroomBytes(from: vm, pageSize: pageSize, physicalBytes: physicalBytes, memorystatusLevel: statusLevel)
         let (swapoutBytes, swapOverflow) = vm.swapouts.multipliedReportingOverflow(by: pageSize)
         return Self(pressure: level, headroom: headroom, physicalBytes: physicalBytes,
                     swapoutBytes: swapOverflow ? .max : swapoutBytes)
@@ -73,15 +94,36 @@ struct MacInferenceMemory {
         }
     }
 
-    func admits(weightBytes: UInt64, resident: Bool) -> Bool {
-        guard pressure == Int32(DispatchSource.MemoryPressureEvent.normal.rawValue) else { return false }
+    func requiredColdHeadroom(weightBytes: UInt64) -> UInt64? {
+        guard weightBytes > 0 else { return nil }
+        let base = reserve + Self.coldCacheAllowance + Self.runtimeScratch
+        let (total, overflow) = base.addingReportingOverflow(weightBytes)
+        return overflow ? nil : total
+    }
+
+    func denialReason(weightBytes: UInt64, resident: Bool) -> String? {
+        guard pressure == Int32(DispatchSource.MemoryPressureEvent.normal.rawValue) else {
+            return "macOS memory pressure is elevated"
+        }
         // Once the weights are loaded, macOS pressure and active swapout govern yielding.
         // Keep the foreground reserve for cold allocation so reclaimed file cache can serve the app.
-        if resident { return true }
-        guard headroom >= reserve else { return false }
-        let available = headroom - reserve
-        let overhead = Self.coldCacheAllowance + Self.runtimeScratch
-        return weightBytes > 0 && available >= overhead && weightBytes <= available - overhead
+        if resident { return nil }
+        guard weightBytes > 0 else { return "model files could not be sized" }
+        guard let required = requiredColdHeadroom(weightBytes: weightBytes) else {
+            return "insufficient headroom"
+        }
+        guard headroom >= required else {
+            return "\(Self.formatGiB(headroom)) available, \(Self.formatGiB(required)) needed"
+        }
+        return nil
+    }
+
+    func admits(weightBytes: UInt64, resident: Bool) -> Bool {
+        denialReason(weightBytes: weightBytes, resident: resident) == nil
+    }
+
+    private static func formatGiB(_ bytes: UInt64) -> String {
+        String(format: "%.1f GB", Double(bytes) / Double(gib))
     }
 }
 #endif
