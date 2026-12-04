@@ -1,34 +1,11 @@
 #if os(macOS)
 import Foundation
 
-/// Headless probes against the real Google Calendar API with the real credentials. Each runs from
-/// `init`, before any window exists, writes its findings to a file as it goes, and exits — so it
-/// can be run on a machine nobody is sitting at, and a hang still leaves evidence.
-///
-/// A probe launch never reconciles the real calendars as a side effect: `CalendarWriteBack`
-/// refuses to sync while any of these arguments is present (`isDiagnosticLaunch`).
-///
-///  - `--google-roundtrip`: write one private block far in the future, find it by its ownership
-///    marker, move it, delete it, confirm it is gone. Self-cleaning.
-///  - `--google-window`: READ-ONLY. What Banana would plan with right now — accounts, calendars,
-///    whether the read was complete, what counts as meetings/busy/travel — and how many blocks
-///    this build owns on each writable calendar.
-///  - `--google-repeat`: the event editor's writes, for real, on one private test event far in
-///    the future: make it repeat Mon/Wed/Fri, undo that, change the days from an occurrence,
-///    rename one occurrence, split the series ("This and following") and undo it, end the series
-///    and undo it, and refuse a save over a changed event. Self-cleaning.
-///  - `--google-search <words>`: READ-ONLY. Search or ask's calendar search for those words: the
-///    request it builds, each page Google answers, and what Plan's group would list once the
-///    pages are joined (ShellSearchRules.joinPlan). Dates and counts; titles only of the top five.
-///  - `--adopt-legacy-blocks`: DRY RUN. What adopting the blocks written through Apple Calendar
-///    would do. Needs Apple Calendar access already granted to this app.
 enum GoogleRoundTripProbe {
 
     static let argument = "--google-roundtrip"
     static let reportPath = "/tmp/banana-google-roundtrip.txt"
 
-    /// This probe's own flags. Other diagnostic launches (previews) also suppress write-back, but
-    /// must not start a probe that exits the app.
     static let probeArguments: Set<String> = ["--google-roundtrip", "--google-window",
                                               "--google-dump", "--google-sharing", "--adopt-legacy-blocks", "--google-sync",
                                               "--google-repeat", "--google-search"]
@@ -37,7 +14,6 @@ enum GoogleRoundTripProbe {
         !probeArguments.isDisjoint(with: ProcessInfo.processInfo.arguments)
     }
 
-    /// Kick the requested probe off. Returns immediately; the probe exits the process.
     static func runIfRequested() {
         guard isRequested else { return }
         let arguments = ProcessInfo.processInfo.arguments
@@ -79,7 +55,6 @@ enum GoogleRoundTripProbe {
         func note(_ line: String) {
             Log.writeBack.notice("[probe] \(line, privacy: .public)")
             lines.append(line)
-            // Written as it goes, so a hang still leaves evidence of how far it got.
             PrivateReport.write(text, toPath: GoogleRoundTripProbe.reportPath)
         }
 
@@ -91,7 +66,6 @@ enum GoogleRoundTripProbe {
             #endif
         }
 
-        /// Accounts and calendars, shared by every probe. False when there is nothing to probe.
         func connect() async -> Bool {
             let accounts = GoogleAccountStore.load()
             note("connected accounts: \(accounts.count) — \(accounts.map(\.email).joined(separator: ", "))")
@@ -113,8 +87,6 @@ enum GoogleRoundTripProbe {
             return true
         }
 
-        /// READ-ONLY. Incremental sync against the real calendars: does each calendar get a sync
-        /// token, how long do follow-up reads take, and does the synced copy match a direct read.
         func sync() async {
             note("Google incremental sync")
             note("")
@@ -129,8 +101,6 @@ enum GoogleRoundTripProbe {
             let google = await GoogleCalendarService.shared
             let candidates = await google.writeBackCandidates
             note("writable Google calendars: \(candidates.count) — \(candidates.map { "\($0.titles.first ?? "?") [\($0.accountEmail)]\($0.isOwner ? "" : " shared")" }.joined(separator: "; "))")
-            // A named calendar when one is given, so a run can be aimed at a calendar nothing
-            // depends on; otherwise the first one the account owns.
             let wanted = ProcessInfo.processInfo.environment["BANANA_PROBE_CALENDAR"]
             guard let target = candidates.first(where: { wanted != nil && $0.titles.contains(wanted!) })
                     ?? candidates.first(where: \.isOwner),
@@ -161,8 +131,6 @@ enum GoogleRoundTripProbe {
                 createdID = eventID
                 note("create: OK")
 
-                // Found by the ownership marker rather than by a remembered id — the property that
-                // survives every sync layer, and the thing that makes a block deletable anywhere.
                 let afterCreate = try await google.ownedBusyBlocks(
                     calendarID: rawID, variant: variant, from: windowStart, to: windowEnd)
                 if afterCreate[itemID] == [eventID] {
@@ -200,7 +168,6 @@ enum GoogleRoundTripProbe {
                 failed = true
             }
 
-            // Nothing left behind, whatever happened above.
             if let createdID {
                 try? await google.deleteBusyBlock(calendarID: rawID, eventID: createdID)
                 note("cleaned up the probe block")
@@ -208,8 +175,6 @@ enum GoogleRoundTripProbe {
             note(failed ? "RESULT: FAILED" : "RESULT: PASSED — write, find, move and delete all work")
         }
 
-        /// The editor's writes against the real API (`GoogleCalendarService.updateEvent` and its
-        /// Undo paths), each checked by reading the occurrences back from Google.
         func repeatRoundTrip() async {
             note("Google repeat round trip")
             note("")
@@ -225,8 +190,6 @@ enum GoogleRoundTripProbe {
             }
             note("calendar: \(target.titles.first ?? "?") [\(target.accountEmail)]")
 
-            // Monday 18 January 2027, 03:30: months past every planning horizon (nothing mirrors or
-            // plans travel for it), at an hour nothing else is booked.
             let calendar = Calendar.current
             guard let start = calendar.date(from: DateComponents(year: 2027, month: 1, day: 18, hour: 3, minute: 30)),
                   let windowEnd = calendar.date(from: DateComponents(year: 2027, month: 2, day: 1)) else {
@@ -277,18 +240,15 @@ enum GoogleRoundTripProbe {
                 seriesInfoIDs.append(createdID)
                 _ = try await expect("create a single event", [18])
 
-                // 1. Make it repeat: the rule goes on the event itself, which becomes the series.
                 let single = try await google.event(infoID: createdID)
                 note("access: \(single.access == .full ? "full" : "NOT FULL"), notifies guests: \(single.notifiesGuests)")
                 if single.access != .full || single.notifiesGuests { failed = true }
                 _ = try await google.updateEvent(single, recurrence: .setRule(monWedFri), fieldsChanged: false)
                 _ = try await expect("repeat Mon, Wed, Fri", all)
 
-                // 2. Undo: back to the one event, as it was.
                 _ = try await google.updateEvent(single, recurrence: .restore([]), checkUnchanged: false)
                 _ = try await expect("undo the repeat", [18])
 
-                // 3. A save over a version that changed since it was opened is refused.
                 do {
                     var stale = single
                     stale.title = title + " (stale)"
@@ -303,7 +263,6 @@ enum GoogleRoundTripProbe {
                 _ = try await google.updateEvent(fresh, recurrence: .setRule(monWedFri), fieldsChanged: false)
                 var list = try await expect("repeat again", all)
 
-                // 4. Change the days from an occurrence: written to the series, then undone.
                 let wednesday = try await occurrence(on: 20, in: list)
                 let changed = try await google.updateEvent(
                     wednesday, recurrence: .setRule("RRULE:FREQ=WEEKLY;BYDAY=MO,WE"), fieldsChanged: false)
@@ -311,14 +270,11 @@ enum GoogleRoundTripProbe {
                 try await google.restoreRecurrence(changed)
                 list = try await expect("undo the change of days", all)
 
-                // 5. Rename one occurrence only.
                 var friday = try await occurrence(on: 22, in: list)
                 friday.title = title + " once"
                 _ = try await google.updateEvent(friday, scope: .occurrence)
                 list = try await expect("rename Friday's occurrence only", all, titled: [22: title + " once", 20: title])
 
-                // 6. This and following, from Monday the 25th: a new series from there, the old one
-                //    cut short before it. Then undone.
                 var monday = try await occurrence(on: 25, in: list)
                 monday.title = title + " B"
                 let split = try await google.updateEvent(monday, scope: .thisAndFollowing)
@@ -330,7 +286,6 @@ enum GoogleRoundTripProbe {
                 try await google.undoFollowing(split)
                 list = try await expect("undo this-and-following", all, titled: [25: title, 29: title])
 
-                // 7. End the series after Wednesday the 20th, then undo.
                 let endAt = try await occurrence(on: 20, in: list)
                 let ended = try await google.updateEvent(endAt, recurrence: .endAfterOccurrence, fieldsChanged: false)
                 _ = try await expect("end the series after Wednesday 20th", [18, 20])
@@ -341,7 +296,6 @@ enum GoogleRoundTripProbe {
                 failed = true
             }
 
-            // Nothing left behind, whatever happened above.
             for id in seriesInfoIDs.reversed() {
                 do {
                     try await google.deleteEvent(eventInfoID: id, scope: .series)
@@ -360,7 +314,6 @@ enum GoogleRoundTripProbe {
             note(failed ? "RESULT: FAILED" : "RESULT: PASSED — repeat, undo, change days, rename one, split, end, and refuse a stale save")
         }
 
-        /// Read-only: exactly the read the timeline and write-back make.
         func window() async {
             note("Google calendar window (read-only)")
             note("")
@@ -404,8 +357,6 @@ enum GoogleRoundTripProbe {
             note("RESULT: read-only, nothing written")
         }
 
-        /// READ-ONLY. What Search or ask asks Google for these words, page by page, and what Plan's
-        /// group would list from Google's answers alone.
         func search(_ words: String) async {
             note("Search or ask, calendar search (read-only): \(words.count) characters")
             guard !words.isEmpty, await connect() else { return }
@@ -449,9 +400,6 @@ enum GoogleRoundTripProbe {
             note("RESULT: read-only, nothing written")
         }
 
-        /// READ-ONLY. Every event on every calendar over the core window, reduced to what a
-        /// coverage check needs — calendar, id, span, busy or free, attendee count, Banana
-        /// ownership — to /tmp/banana-google-dump.json. No titles, no descriptions.
         func dump() async {
             note("Google dump (read-only)")
             guard await connect() else { return }
@@ -476,8 +424,6 @@ enum GoogleRoundTripProbe {
             }
         }
 
-        /// Dry run unless `--apply`. `BANANA_LEDGER_PATH` points it at another device's ledger
-        /// (copied off that device); otherwise it uses this Mac's own.
         func adoptionDryRun() async {
             let apply = ProcessInfo.processInfo.arguments.contains("--apply")
             let path = ProcessInfo.processInfo.environment["BANANA_LEDGER_PATH"]

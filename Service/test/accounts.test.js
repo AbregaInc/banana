@@ -24,7 +24,6 @@ test("sign-in makes an account and a session", async () => {
   assert.equal(r.status, 200);
   assert.match(r.json.session, /^[A-Za-z0-9_-]{43}$/);
   assert.deepEqual(r.json.account, { id: r.json.account.id, google: [{ email: "ann@example.com", status: "ok", watching: 0, access: true, capabilities: { calendarRead: true, calendarWrite: true, calendarList: true, mailRead: false, mailModify: false, mailSend: false }, permissionScopes: { calendar: ["email", "https://www.googleapis.com/auth/calendar", "openid"], mail: ["email", "https://www.googleapis.com/auth/calendar", "openid"] } }], devices: 1, featureAccess: { version: 1, issuedAt: s.deps.now(), expiresAt: s.deps.now() + 15 * 60 * 1000, enabled: [] }, seeded: [], flipped: false, icloud: "keep" });
-  // Only the session's hash is kept.
   const row = await s.db.first("SELECT * FROM sessions");
   assert.equal(row.token_hash, await sha256Hex(r.json.session));
   assert.equal(row.account_id, r.json.account.id);
@@ -115,8 +114,6 @@ test("devices: upsert, move between accounts, delete only your own", async () =>
   assert.equal((await s.call("GET", "/v1/account", { session: ann.session })).json.devices, 2);
   assert.equal((await put("ipad-0001", ann.session, { platform: "ipad" })).status, 400);
 
-  // A session cannot take another account's device row by naming its id (audit run-1: a stranger
-  // knowing a device id could cut it off); the same device signing in as Bob moves it, on the record.
   assert.equal((await put("ipad-0001", bob.session)).status, 409);
   row = await s.db.first("SELECT * FROM devices WHERE id = 'ipad-0001'");
   assert.equal(row.account_id, ann.account.id);
@@ -125,7 +122,6 @@ test("devices: upsert, move between accounts, delete only your own", async () =>
   assert.equal(row.account_id, bob.account.id);
   assert.equal(await s.count("audit", "action = 'device_moved'"), 1);
 
-  // Ann can't delete Bob's device; Bob can.
   assert.equal((await s.call("DELETE", "/v1/devices/ipad-0001", { session: ann.session })).status, 204);
   assert.equal(await s.count("devices", "id = 'ipad-0001'"), 1);
   assert.equal((await s.call("DELETE", "/v1/devices/ipad-0001", { session: bob.session })).status, 204);
@@ -177,7 +173,6 @@ test("deleting the account removes every row and revokes every token", async () 
   await s.call("POST", "/v1/usage", { body: usage, session: ann.session });
   await s.call("POST", "/v1/usage", { body: usage, session: bob.session });
 
-  // A fresh sign-in with one of Ann's Google accounts (the work one) deletes it; its new token is revoked too.
   s.google.person("fresh", "sub-2", "ann@work.example", "refresh-sub-2-fresh");
   const r = await s.call("DELETE", "/v1/account", { body: { code: "fresh" }, session: ann.session });
   assert.equal(r.status, 204);
@@ -190,12 +185,10 @@ test("deleting the account removes every row and revokes every token", async () 
     assert.equal(await s.count(table, `${column} = ?`, id), 0, table);
   }
   assert.deepEqual(await s.db.all("SELECT account_id, action FROM audit WHERE account_id = ?", id), [{ account_id: id, action: "delete" }]);
-  // Bob and the anonymous totals are untouched; Ann's session is gone.
   assert.equal(await s.count("google_links", "sub = 'sub-3'"), 1);
   assert.equal(await s.count("account_usage", "account_id = ?", bob.account.id), 1);
   assert.equal((await s.db.first("SELECT count FROM counts")).count, 2);
   assert.equal((await s.call("GET", "/v1/account", { session: ann.session })).status, 401);
-  // Signing in again with the same Google account makes a new account.
   s.google.person("c4", "sub-1", "ann@example.com");
   const again = (await s.signIn("c4", device("phone-0001"))).json;
   assert.notEqual(again.account.id, id);
@@ -212,15 +205,12 @@ test("deleting needs a fresh Google sign-in to that account; a session alone nev
   assert.deepEqual([(await del({}, ann.session)).status, (await del({}, ann.session)).json], [401, { error: "google_sign_in_required" }]);
   assert.equal((await s.call("DELETE", "/v1/account", { session: ann.session })).status, 401);
   assert.deepEqual((await del({ code: "used-or-made-up" }, ann.session)).json, { error: "google_refused" });
-  // Bob's Google account can't delete Ann's account from Ann's device.
   s.google.person("bob-fresh", "sub-2", "bob@example.com");
   assert.deepEqual((await del({ code: "bob-fresh" }, ann.session)).json, { error: "other_account" });
-  // A Google account Banana has never seen has nothing to delete.
   s.google.person("new", "sub-9", "new@example.com");
   assert.deepEqual((await del({ code: "new" })).json, { error: "no_account" });
   assert.equal(await s.count("accounts"), 2);
 
-  // Without any session (the website, or a device whose session ended), the fresh sign-in is enough.
   s.google.person("ann-fresh", "sub-1", "ann@example.com");
   assert.equal((await del({ code: "ann-fresh" })).status, 204);
   assert.equal(await s.count("accounts"), 1);
@@ -233,11 +223,9 @@ test("disconnecting keeps who the Google account is, so it signs in to the same 
   assert.equal((await s.call("DELETE", "/v1/google", { body: { email: "ann@example.com" }, session: ann.session })).status, 204);
   const link = await s.db.first("SELECT status, refresh_token FROM google_links");
   assert.deepEqual([link.status, link.refresh_token], ["unlinked", null]);
-  // Still signed in, with no Google account listed and none to watch.
   const me = await s.call("GET", "/v1/account", { session: ann.session });
   assert.deepEqual([me.status, me.json.google], [200, []]);
   assert.equal((await s.call("PUT", "/v1/google/calendars", { body: { email: "ann@example.com", ids: ["primary"] }, session: ann.session })).status, 404);
-  // Signing in again from another device finds the same account.
   s.google.person("c2", "sub-1", "ann@example.com", "refresh-sub-1-new");
   const again = (await s.signIn("c2", device("mac-00000001", { platform: "mac" }))).json;
   assert.equal(again.account.id, ann.account.id);
@@ -251,25 +239,21 @@ test("access: an identity link has none, a code sign-in gives it, a code without
   const { session } = first.json;
   assert.deepEqual(first.json.account.google.map((g) => [g.status, g.access]), [["ok", false]]);
 
-  // Signing in again with a code: the service now holds a token, the link is 'ok' with access.
   s.google.person("c1", "sub-1", "ann@example.com");
   const again = await s.signIn("c1", device("phone-0001"), session);
   assert.deepEqual(again.json.account.google.map((g) => [g.status, g.access]), [["ok", true]]);
   assert.ok((await s.db.first("SELECT refresh_token FROM google_links")).refresh_token);
 
-  // Google leaves the refresh token out of a later exchange (already granted): the held one stays.
   s.google.person("c2", "sub-1", "ann@example.com", null);
   const kept = await s.signIn("c2", device("phone-0001"), session);
   assert.deepEqual(kept.json.account.google.map((g) => [g.status, g.access]), [["ok", true]]);
 
-  // A second Google account, by identity: no access; a code without a token for it: still 'ok', no access, not 'refused'.
   s.google.identity("t-work", "sub-2", "ann@work.example");
   await s.call("POST", "/v1/google/identity", { body: { idToken: "t-work", device: device("phone-0001") }, session });
   s.google.person("c3", "sub-2", "ann@work.example", null);
   const work = await s.signIn("c3", device("phone-0001"), session);
   assert.deepEqual(work.json.account.google.map((g) => [g.email, g.status, g.access]),
     [["ann@example.com", "ok", true], ["ann@work.example", "ok", false]]);
-  // Identity sign-ins never take access away.
   const back = await s.call("POST", "/v1/google/identity", { body: { idToken: "t-ann", device: device("phone-0001") }, session });
   assert.equal(back.json.account.google[0].access, true);
 });
@@ -286,12 +270,9 @@ test("an account holds a handful of device rows, not thousands (audit run-1)", a
   assert.equal(last.status, 409);
   assert.equal(last.json.error, "too_many_devices");
   assert.equal(await s.count("devices"), 25);
-  // One of its own again is fine.
   assert.equal((await s.call("PUT", "/v1/devices/dev-00002", { session, body: { platform: "ipad", pushEnv: "production", bundle: "app.banana.Banana" } })).status, 204);
 });
 
-// A Google account's authority over a Banana account ends when it is disconnected, unless it is
-// the account's only identity (which must stay able to come back and delete).
 async function twoIdentities() {
   const s = setup();
   s.google.person("c1", "sub-1", "ann@example.com");
@@ -315,7 +296,6 @@ test("a disconnected Google account cannot sign in or delete while another ident
   const gone = await s.call("DELETE", "/v1/account", { body: { code: "c4" } });
   assert.deepEqual([gone.status, gone.json.error], [403, "disconnected"]);
   assert.equal(await s.count("accounts"), 1);
-  // A signed-in device adds it back.
   s.google.person("c5", "sub-2", "ann@work.example", "refresh-sub-2-back");
   assert.equal((await s.signIn("c5", device("phone-0001"), ann.session)).status, 200);
   assert.equal((await s.db.first("SELECT status FROM google_links WHERE sub = 'sub-2'")).status, "ok");
@@ -373,18 +353,15 @@ test("an ended session tells the app to prove itself again; a deleted account ju
   assert.equal((await s.call("DELETE", "/v1/google", { body: { email: "ann@work.example" }, session: ann.session })).status, 204);
   const ended = await s.call("GET", "/v1/account", { session: ann.session });
   assert.deepEqual([ended.status, ended.json], [401, { error: "signed_out", reprove: true }]);
-  // The app proves itself again with the Google account still linked: a new session, same account.
   s.google.identity("t-ann", "sub-1", "ann@example.com");
   const again = await s.call("POST", "/v1/google/identity", { body: { idToken: "t-ann", device: device("phone-0001") } });
   assert.equal(again.status, 200);
   assert.equal(again.json.account.id, ann.account.id);
   assert.equal((await s.call("GET", "/v1/account", { session: again.json.session })).status, 200);
-  // Deleting the account: no proving again, the account is gone.
   s.google.person("del", "sub-1", "ann@example.com", "refresh-del");
   assert.equal((await s.call("DELETE", "/v1/account", { body: { code: "del" } })).status, 204);
   const gone = await s.call("GET", "/v1/account", { session: again.json.session });
   assert.deepEqual([gone.status, gone.json], [401, { error: "signed_out", deleted: true }], "told it was deleted: no signing back in by itself");
-  // A month on, only a plain signed out; an unknown token never says more.
   s.advance(31 * DAY);
   await runJob(s.deps);
   assert.deepEqual((await s.call("GET", "/v1/account", { session: again.json.session })).json, { error: "signed_out" });
@@ -397,14 +374,12 @@ test("a session proven by a Google account the service holds no token for needs 
   const ann = (await s.call("POST", "/v1/google/identity", { body: { idToken: "t-ann", device: device("phone-0001") } })).json;
   s.advance(29 * DAY);
   assert.equal((await s.call("GET", "/v1/account", { session: ann.session })).status, 200);
-  // Proven again with the same Google account while signed in: 30 more days.
   assert.equal((await s.call("POST", "/v1/google/identity", { body: { idToken: "t-ann", device: device("phone-0001") }, session: ann.session })).status, 200);
   s.advance(29 * DAY);
   assert.equal((await s.call("GET", "/v1/account", { session: ann.session })).status, 200);
   s.advance(2 * DAY);
   const late = await s.call("GET", "/v1/account", { session: ann.session });
   assert.deepEqual([late.status, late.json.reprove], [401, true]);
-  // Ended or expired sessions are kept a month for that answer, then go.
   s.advance(31 * DAY);
   await runJob(s.deps);
   assert.equal(await s.count("sessions"), 0);
@@ -426,18 +401,15 @@ test("a device row moves to another account only with its install's secret", asy
   s.google.person("bob2", "sub-bob", "bob@example.com", "refresh-bob-2");
   s.google.person("bob3", "sub-bob", "bob@example.com", "refresh-bob-3");
   const ann = (await s.signIn("ann", device("phone-0001", { secret: SECRET }))).json;
-  // Someone who knows only the id (or a wrong secret) can't take the row.
   for (const [code, dev] of [["bob", device("phone-0001")], ["bob2", device("phone-0001", { secret: OTHER })]]) {
     const taken = await s.signIn(code, dev);
     assert.deepEqual([taken.status, taken.json.error], [409, "device_taken"]);
   }
   assert.equal((await s.db.first("SELECT account_id FROM devices WHERE id = 'phone-0001'")).account_id, ann.account.id);
   assert.equal(await s.count("sessions"), 1, "no session for the refused sign-in");
-  // The install itself, signed in as someone else, keeps its row.
   const bob = await s.signIn("bob3", device("phone-0001", { secret: SECRET }));
   assert.equal(bob.status, 200);
   assert.equal((await s.db.first("SELECT account_id FROM devices WHERE id = 'phone-0001'")).account_id, bob.json.account.id);
-  // Only the hash is kept.
   assert.equal(JSON.stringify(await s.db.all("SELECT * FROM devices")).includes(SECRET), false);
 });
 
@@ -450,7 +422,6 @@ test("a device row from before secrets moves as before, and its owner's next reg
   assert.equal((await s.call("PUT", "/v1/devices/phone-0001", { body: device("phone-0001", { secret: "s".repeat(43) }), session: ann.session })).status, 204);
   assert.notEqual((await s.db.first("SELECT secret_hash FROM devices")).secret_hash, null);
   assert.equal((await s.signIn("bob", device("phone-0001"))).status, 409);
-  // A bad secret is a bad device.
   assert.equal((await s.call("PUT", "/v1/devices/phone-0001", { body: device("phone-0001", { secret: "short" }), session: ann.session })).status, 400);
 });
 
@@ -470,7 +441,6 @@ test("deleting the account ends its sessions before its data goes, and a write a
   const ann = (await s.signIn("c1", device("phone-0001"))).json;
   const change = (id) => ({ device: "phone-0001", changes: [{ type: "core.smartSettings", id, set: { v: { a: 1 } }, clocks: { v: `${s.now()}.0000.phone-0001` } }] });
   assert.equal((await s.call("POST", "/v2/sync", { session: ann.session, body: change("smart-settings") })).status, 200);
-  // A write that passed its session check just before the delete reaches a space being wiped.
   const stub = s.deps.spaces.get(`sp_${ann.account.id}`);
   s.google.person("del", "sub-1", "ann@example.com", "refresh-del");
   assert.equal((await s.call("DELETE", "/v1/account", { body: { code: "del" } })).status, 204);

@@ -1,14 +1,7 @@
 #if BANANA_MODULE_NOTES
 import SwiftUI
 
-/// Writing a note instead of speaking it, or changing a note's text — a written note, or a voice
-/// note whose transcription got words wrong. A new note written while a podcast plays is anchored
-/// to the episode and moment, as a spoken one is, with a switch to leave that off.
-///
-/// What's typed lives in `Drafts` and which composer is open lives in `ShellNavigation`, so a trip
-/// to another app (which rebuilds the phone's views) comes back to the same half-written note.
 struct NoteComposer: View {
-    /// "new", or the id of the note being edited.
     let target: String
 
     @ObservedObject private var store = VoiceNoteStore.shared
@@ -38,7 +31,6 @@ struct NoteComposer: View {
             VStack(alignment: .leading, spacing: DS.Space.m) {
                 if let context {
                     Toggle(isOn: $attachContext) {
-                        // The symbol on its tile, as every symbol beside a line (owner call 14).
                         HStack(spacing: DS.Space.s) {
                             IconTile(systemImage: "headphones", tint: DS.Palette.Feature.podcasts)
                             Text(Self.contextLine(context))
@@ -104,7 +96,6 @@ struct NoteComposer: View {
     }
 }
 
-/// `ShellState.noteComposer` as a sheet item.
 struct NoteComposerTarget: Identifiable {
     let id: String
 }

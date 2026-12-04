@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Gmail's label directory, separate from message membership and durable local intent.
-/// A missing/invalid response never replaces the last successful directory.
 enum MailLabelCatalog {
     enum Failure: Error { case invalidResponse, wrongAccount, transactionRequired }
     struct Reading: Equatable, Sendable {
@@ -35,13 +33,9 @@ enum MailLabelCatalog {
         let owner = account.lowercased()
         try db.execute(sql: "INSERT OR IGNORE INTO account(email) VALUES (?)", arguments: [owner])
         let pk = try Int64.fetchOne(db, sql: "SELECT account_pk FROM account WHERE email=?", arguments: [owner])!
-        // Absence from a directory is not deletion evidence. Keep prior entries until
-        // an account-verified, per-label request confirms notFound (MAIL-ENGINE 5.3).
         var named: [String] = []
         for label in labels {
             let kind = label.type == "system" ? 0 : label.name!.hasPrefix("Banana/") ? 2 : 1
-            // A Banana label first seen on messages, by id, before the directory named it: its
-            // conversations are summarised again once it reads as what it is (section 8).
             if kind == 2, try Int.fetchOne(db, sql: "SELECT kind FROM label WHERE account_pk=? AND gmail_id=?", arguments: [pk, label.id]) ?? 2 != 2 {
                 named.append(label.id!)
             }
@@ -80,7 +74,6 @@ enum MailLabelCatalog {
             let account: String = row[0], pk: Int64 = row[1], id: String = row[2]
             let ref = MailLabelRef(id: id, name: row[3], colorHex: row[4])
             result.refs[pk] = ref
-            // Preserve full Gmail paths; every label is reachable even without a parent label.
             result.places[account, default: []].append(MailLabelNode(id: account + "|" + id, ref: ref, children: []))
         }
         return result

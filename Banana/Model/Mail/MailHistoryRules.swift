@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// A page plan must be computed and applied against the same index transaction.
-/// Deletions still require the removal hold policy; this value never authorizes a purge.
 struct MailHistoryPlan: Equatable, Sendable {
     var createStubs: [NewStub] = []
     var setLabels: [LabelChange] = []
@@ -15,8 +13,6 @@ struct MailHistoryPlan: Equatable, Sendable {
 enum MailHistoryRules {
     enum Failure: Error { case incomplete, unordered, conflictingLabels }
 
-    /// Initial implementation for the live source's `everything` retention policy.
-    /// Delta membership never makes an unknown message's complete label set known.
     static func plan(_ records: [GmailHistoryRecord], account: String,
                      known: (String) -> StoredMessageState?, knownLabel: (String) -> Bool,
                      tombstoned: (String) -> Bool) throws -> MailHistoryPlan {
@@ -65,7 +61,6 @@ enum MailHistoryRules {
                     deltas[message] = delta
                 }
             }
-            // Both sides of one record compare against its starting history position.
             for message in deltas.keys.sorted() {
                 let delta = deltas[message]!
                 versions[message] = version

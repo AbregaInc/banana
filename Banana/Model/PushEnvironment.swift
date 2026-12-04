@@ -3,8 +3,6 @@ import Foundation
 import Security
 #endif
 
-/// A Developer ID Mac app has a provisioning profile just like a local build,
-/// but its token belongs to production APNs. Signing decides the push route.
 enum PushEnvironment {
     private static let signedEntitlement: String? = {
         #if os(macOS)
@@ -24,8 +22,6 @@ enum PushEnvironment {
         if let signedEntitlement, ["development", "production"].contains(signedEntitlement) {
             return signedEntitlement
         }
-        // iOS has no public SecTask API. Preserve its installed-profile/receipt
-        // classification; unsigned Mac test hosts use the same fallback.
         return isDevelopmentInstall ? "development" : "production"
     }
 }

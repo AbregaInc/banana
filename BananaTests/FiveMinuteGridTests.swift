@@ -32,9 +32,6 @@ final class FiveMinuteGridTests: XCTestCase {
         XCTAssertEqual(result, DateParts(day: 1, hour: 9, minute: 10))
     }
 
-    /// No integer minute lands exactly halfway between two 5-minute marks (the halfway point
-    /// is :x2.5), so :x2 and :x3 bracket it — the last minute that still rounds down and the
-    /// first that rounds up.
     func testMinutesBracketingTheMidpointRoundInOppositeDirections() {
         XCTAssertEqual(parts(FiveMinuteGrid.snapped(date(9, 2), calendar: calendar)),
                         DateParts(day: 1, hour: 9, minute: 0))
@@ -50,8 +47,6 @@ final class FiveMinuteGridTests: XCTestCase {
         }
     }
 
-    /// :58 rounds toward :60 — the next hour, not backward to :55 — and that has to carry
-    /// forward into the next day when the hour itself is 23.
     func testRoundingPastTheTopOfTheHourCarriesIntoTheNextHour() {
         let result = parts(FiveMinuteGrid.snapped(date(9, 58), calendar: calendar))
         XCTAssertEqual(result, DateParts(day: 1, hour: 10, minute: 0))
@@ -66,8 +61,6 @@ final class FiveMinuteGridTests: XCTestCase {
         let result = parts(FiveMinuteGrid.snapped(date(23, 56), calendar: calendar))
         XCTAssertEqual(result, DateParts(day: 1, hour: 23, minute: 55))
     }
-
-    // MARK: - A field that only steps by single minutes (the Mac's)
 
     private func at(_ hour: Int, _ minute: Int, day: Int = 11) -> Date {
         var calendar = Calendar(identifier: .gregorian)
@@ -87,7 +80,6 @@ final class FiveMinuteGridTests: XCTestCase {
     }
 
     func testTheArrowCarriesAcrossTheHourWhereTheFieldWraps() {
-        // The field shows 9:59 → 9:00 for "up"; that is five minutes on, into the next hour.
         XCTAssertEqual(FiveMinuteGrid.stepped(from: at(9, 55), to: at(9, 56), calendar: utc), at(10, 0))
         XCTAssertEqual(FiveMinuteGrid.stepped(from: at(9, 59), to: at(9, 0), calendar: utc), at(10, 5))
         XCTAssertEqual(FiveMinuteGrid.stepped(from: at(9, 0), to: at(9, 59), calendar: utc), at(8, 55))

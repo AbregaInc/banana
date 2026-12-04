@@ -26,7 +26,6 @@ from usearch.index import Index
 
 replay = importlib.import_module("fielded-mail")
 first = importlib.import_module("mail-first-query")
-# Evaluation questions only. Retrieval receives the first column verbatim.
 PURPOSE = [
     (
         "delta receipt",
@@ -129,7 +128,6 @@ def prepare(root, collection, blobfile):
     passages.execute("CREATE TABLE passage(pk INTEGER PRIMARY KEY,text TEXT NOT NULL)")
     with (root / "documents.jsonl").open("x") as out:
         for pk, subject, sender, snippet, text in docs:
-            # Shared evidence budget. Keep mail headers and the opening of the newest retained message.
             doc = {
                 "id": pk,
                 "subject": subject[:300],
@@ -275,8 +273,6 @@ def scored_results(root):
 
 
 def recent_comparison(root):
-    # Apply the earlier 90-day recency preference to the Swift result order.
-    # The ID-only replay has ranks rather than raw BM25 scores at this boundary.
     db, _ = replay.open_readers(root / "Cache")
     native = {v["id"]: v for v in json.loads((root / "full-results.json").read_text())}
     output = {}

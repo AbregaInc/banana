@@ -1,19 +1,10 @@
 import XCTest
 
-/// A message's headers: found by name in the order the message has them, read under limits,
-/// and honest about what a limit cut (MAIL-ENGINE 5.6, 10.8).
-///
-/// The failure that matters is the quiet one: a header Gmail sent and a limit removed looking
-/// like a header the message does not have. `isComplete` is how a reader knows the difference —
-/// and the named headers are looked for past the cut, so that hiding a `From` behind five
-/// thousand lines of padding costs the sender nothing and gains him nothing.
 final class MailHeadersTests: XCTestCase {
 
     private func headers(_ pairs: [(String, String)], complete: Bool = true) -> MessageHeaders {
         MessageHeaders(pairs, isComplete: complete)
     }
-
-    // MARK: - Lookup
 
     func testAutomaticReplyHeadersDistinguishHumanMachineAndUnknown() {
         let from = ("From", "editor@plan.example")
@@ -43,9 +34,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertEqual(h.pairs.map { $0.1 }, ["1", "a@x.com", "2", "S", "3"])
     }
 
-    /// Two `From` headers are how one message shows two senders to two readers. Both are kept, the
-    /// first is what a plain lookup gives, neither is merged into the other, and **there is no
-    /// sender**: the first of two is the one a forger chose to put there.
     func testAHeaderWrittenTwiceKeepsBothAndALookupGivesTheFirstAndThereIsNoSender() {
         let h = headers([("From", "Real <real@example.com>"), ("From", "Fake <fake@evil.example>")])
         XCTAssertEqual(h.value("From"), "Real <real@example.com>")
@@ -56,16 +44,12 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertNil(h.sender)
     }
 
-    /// Only ASCII upper case is folded. The Kelvin sign is a "k" under full case folding, and a
-    /// header named with it is not the header named with a "k".
     func testNamesAreFoldedAsASCIIOnly() {
         let h = headers([("X-Ban\u{212A}", "kelvin"), ("X-BANK", "ascii")])
         XCTAssertEqual(h.value("x-bank"), "ascii")
         XCTAssertEqual(h.values("x-bank"), ["ascii"])
         XCTAssertEqual(h.value("X-Ban\u{212A}"), "kelvin")
     }
-
-    // MARK: - What Gmail sent, and what it did not
 
     func testAPayloadWithNoHeadersKeyIsUnknownAndOneWithAnEmptyListIsNot() {
         let none = MessageHeaders(payload: GmailPart(partId: "0"))
@@ -91,8 +75,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertEqual(h.value("Subject"), "")
     }
 
-    /// The first `Authentication-Results` must stay the first: a header Gmail sent without a value
-    /// is not removed to let a second one take its place.
     func testAnAuthenticationHeaderWithNoValueKeepsItsPlaceSoASecondIsNotTheFirst() {
         let part = GmailPart(headers: [GmailHeader(name: "Authentication-Results", value: nil),
                                        GmailHeader(name: "Authentication-Results",
@@ -107,8 +89,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertTrue(headers([("From", "a@x.com")]).isComplete)
     }
 
-    // MARK: - Limits: 1,000 lines, and what is known past them
-
     func testAThousandHeadersAreKeptAndTheThousandAndFirstIsCutAndSaid() {
         let thousand = (0..<1_000).map { ("X-\($0)", "v") }
         let kept = headers(thousand)
@@ -121,8 +101,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertFalse(over.isComplete)
     }
 
-    /// A limit bounds what is kept, not what is known (5.6): the headers read by name are looked
-    /// for past it, so a `From` after five thousand lines of padding is still the sender.
     func testAHeaderReadByNameIsFoundPastTheLineLimit() {
         let padding = (0..<1_000).map { ("Received", "hop \($0)") }
         let h = headers(padding + [("From", "Sam <sam@plan.example>"), ("Subject", "Hi"), ("X-Other", "v")])
@@ -149,7 +127,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertEqual(h.fields.count, 1_000 + names.count)
     }
 
-    /// The first of each that the kept part *lacks*: a name already kept is not added to.
     func testANamedHeaderPastTheCutIsNotAddedWhenTheKeptPartHasOne() {
         let padding = (0..<999).map { ("Received", "hop \($0)") }
         let h = headers([("Subject", "kept")] + padding + [("Subject", "past the cut"), ("To", "a@x.com")])
@@ -157,7 +134,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertEqual(h.value("To"), "a@x.com")
     }
 
-    /// Count them all: a second `From` past the cut is still a second `From`.
     func testASecondFromPastTheCutIsStillCountedAndThereIsNoSender() {
         let padding = (0..<1_000).map { ("Received", "hop \($0)") }
         let h = headers(padding + [("From", "Sam <sam@plan.example>"), ("From", "Other <other@evil.example>")])
@@ -179,8 +155,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertNil(h.value("ARC-Authentication-Results"))
     }
 
-    // MARK: - Limits: 16 KB a value
-
     func testAValueOfExactly16KBIsKeptWhole() {
         let value = String(repeating: "a", count: 16 * 1_024)
         let h = headers([("Subject", value)])
@@ -197,8 +171,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertFalse(h.isComplete)
     }
 
-    /// Cut on a character boundary: two-byte and three-byte characters, and a four-byte one,
-    /// are never split into a replacement character.
     func testAValueIsNeverCutInTheMiddleOfACharacter() {
         for character in ["é", "€", "😀"] {
             let value = String(repeating: character, count: 20_000)
@@ -211,11 +183,7 @@ final class MailHeadersTests: XCTestCase {
         }
     }
 
-    // MARK: - Limits: 256 KB
-
     func testHeadersAreKeptUntilTheirNamesAndValuesFill256KBAndNoFurther() {
-        // Twenty values of 15 KB is 300 KB: the budget runs out inside the eighteenth. A header
-        // nobody reads by name is then cut; one that is read by name is still found.
         let big = String(repeating: "v", count: 15 * 1_024)
         let pairs = (0..<20).map { ("X-\($0)", big) } + [("From", "a@x.com"), ("X-Late", "v")]
         let h = headers(pairs)
@@ -235,11 +203,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertFalse(h.isComplete)
     }
 
-    // MARK: - header-1mb
-
-    /// "A 1 MB Subject and 5,000 Received lines; limits hold." Gmail's own header is on top and
-    /// is kept; the first thousand fields are kept; and the sender, the subject and the rest of
-    /// the named headers are found past them. The subject is cut at 16 KB.
     func testTheHeader1MBFixtureIsCutAtTheLimitsAndItsSenderIsStillFound() throws {
         let json = MailHostileMessages.header1MB()
         XCTAssertGreaterThan(json.utf8.count, 1_048_576 + 5_000 * 60, "it is a megabyte of subject and the lines")
@@ -265,7 +228,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertNil(h.sender)
     }
 
-    /// The same message with the subject early: now it is the value limit that cuts.
     func testAOneMegabyteSubjectNearTheTopIsCutTo16KBAndTheRestIsRead() {
         let h = headers([("From", "Sender <sender@example.com>"),
                          ("Subject", String(repeating: "S", count: 1_048_576)),
@@ -275,8 +237,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertEqual(h.value("Date"), "Tue, 06 Oct 2026 09:18:00 +0000")
         XCTAssertFalse(h.isComplete)
     }
-
-    // MARK: - Readers
 
     func testTheAddressReadersCoverEveryAddressHeader() {
         let h = headers([("From", "Ann <ann@x.com>"), ("Sender", "sec@x.com"), ("Reply-To", "Ann <ann.r@x.com>"),
@@ -294,8 +254,6 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertTrue(headers([]).to.items.isEmpty)
     }
 
-    /// A value that was cut may end in half an address ("…, bo"): that last piece is left out
-    /// rather than read as the address "bo@…", and the list says it is not complete.
     func testACutAddressListLeavesOutItsLastPieceAndSaysItIsIncomplete() {
         let entry = "person@example.com, "
         let count = (16 * 1_024) / entry.utf8.count + 50

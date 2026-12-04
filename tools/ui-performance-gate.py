@@ -54,8 +54,6 @@ def evaluate(report):
                             targetMet=target_met, preferred32MSMet=p95 <= 32 if kind == 'ui' else None,
                             passed=not violations and (target_met if kind == 'direct' else True)))
         seen.add((kind, scenario['cache']))
-    # Cold and warm interactive response plus sustained frame evidence are required. Mixed
-    # samples are retained, but cannot substitute for explicitly identified cold/warm checks.
     missing = [f'{kind}:{cache}' for kind in ('direct', 'ui') for cache in ('cold', 'warm')
                if (kind, cache) not in seen]
     if not any(kind == 'frame' for kind, _ in seen):

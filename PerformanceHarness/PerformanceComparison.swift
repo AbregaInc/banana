@@ -3,7 +3,6 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-// Minimal compile seam matching AppSettings.swift; the full settings object pulls in the app graph.
 enum WatchAudioQuality: String, Codable {
     case original
     case medium
@@ -551,8 +550,6 @@ private func cloudCadence(
     periodicSeconds: Int?
 ) -> CloudCadenceResult {
     let sessionDuration = 3_600
-    // The representative session starts in-app, locks after one minute, and finishes at one hour.
-    // These are the existing start/background/finish commit points.
     var commits: Set<Int> = [0, 60, sessionDuration]
     if let periodicSeconds {
         for second in stride(from: periodicSeconds, through: sessionDuration, by: periodicSeconds) {
@@ -560,8 +557,6 @@ private func cloudCadence(
         }
     }
     let orderedCommits = commits.sorted()
-    // The source keeps playing while another iCloud device starts. A normal pause-first handoff is
-    // handled separately below because the pause itself adds an exact commit at the handoff time.
     let staleness = (61..<sessionDuration).map { handoff in
         handoff - orderedCommits.last(where: { $0 <= handoff })!
     }.sorted()
@@ -607,9 +602,6 @@ private func runCrossDeviceComparison() {
     print("  pause-first handoff: 0s stale with the current event commit")
     print("  local crash safety remains a 30s disk checkpoint and requests no CloudKit radio")
 
-    // The current phone→Watch order starts the Watch from its stored position, then asks the phone
-    // to pause. That pause queues the newer position, but receiving it updates the Watch store, not
-    // the AVAudioPlayer that is already running. Model that order independently of cloud cadence.
     let phoneLivePosition = 1_234
     let watchStoredPosition = 900
     let currentPhoneToWatchStart = watchStoredPosition

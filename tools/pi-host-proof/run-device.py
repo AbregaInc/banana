@@ -39,8 +39,6 @@ for mode in args.modes:
     console = result.stdout + result.stderr
     (reports / f'{args.label}-{mode}.console.txt').write_text(console)
     if mode in ['crash-first', 'foundation-crash-first']:
-        # CoreDevice sometimes reports exit 0 for this native exit(42). Verify the
-        # exact interruption point, saved effect and subsequent recovery instead.
         if (result.returncode not in [0, 42] or 'Exiting process during native tool, after Pi committed execution intent' not in console
                 or 'PI_PROOF_' in console or 'The app terminated' not in console):
             raise RuntimeError('Expected abrupt exit at the native effect boundary, got:\n' + console)

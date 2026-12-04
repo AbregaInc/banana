@@ -28,8 +28,6 @@ check(layout.layoutAttributesForItem(at: IndexPath(item: 240, section: 0)) == ni
 check(layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 1)) == nil)
 layout.replaceItems([])
 check(layout.layoutAttributesForElements(in: top).isEmpty)
-// Windowless initial-mount checks exercise the actual adapter, without claiming that
-// off-window scroll notifications model a visible AppKit window's lifecycle.
 let coordinator = CalendarMacCollectionViewport.Coordinator()
 coordinator.scroll.frame = CGRect(x: 0, y: 0, width: 900, height: 600)
 var made = 0
@@ -67,8 +65,6 @@ check(scrollEnds == 11)
 coordinator.stopObserving()
 NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: coordinator.scroll)
 check(scrollEnds == 11)
-// A page can replace all identities while preserving its geometry. A content update must
-// still rebind the visible cells, even if it reuses every layout attribute.
 let updates = CalendarMacCollectionViewport.Coordinator()
 updates.scroll.frame = CGRect(x: 0, y: 0, width: 500, height: 250)
 let updatedCollection = updates.scroll.documentView as! NSCollectionView
@@ -111,7 +107,6 @@ applyRows(rows(page: 0))
 applyRows([])
 check(updateLayout.attributes.isEmpty)
 updates.stopObserving()
-// SwiftUI can update the coordinator before AppKit has given the viewport a size.
 let opening = CalendarMacCollectionViewport.Coordinator()
 opening.scroll.frame = .zero
 func updateOpening(offset: CGFloat) {
@@ -139,8 +134,6 @@ wheel.stopScrollCallbacks()
 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
 check(wheelEnds == 1)
 
-// Background chrome must keep the event descriptor coordinate space even when
-// AppKit independently narrows its native host to make room for a scrollbar.
 func settle(_ view: NSView, until ready: () -> Bool) {
     let deadline = Date(timeIntervalSinceNow: 2)
     repeat {
@@ -182,8 +175,6 @@ for style in [NSScroller.Style.legacy, .overlay] {
     print("style=\(style.rawValue) hostWidth=\(nativeBackground.frame.width) gridFrame=\(backgroundFrame)")
     check(backgroundFrame.width == 1200)
     check(backgroundFrame.minX == 0)
-    // Shrinking and expanding repeatedly should keep the document ruler attached
-    // to the event geometry and leave the selected vertical range in place.
     host.scroll.contentView.scroll(to: CGPoint(x: 0, y: 400))
     host.scroll.reflectScrolledClipView(host.scroll.contentView)
     for width in [640.0, 1080, 680, 1200] {
@@ -193,8 +184,6 @@ for style in [NSScroller.Style.legacy, .overlay] {
     }
     host.stopObserving()
 }
-// Momentum can outlast the dominant axis, while resting fingers can pause a precise gesture.
-// Neither starts another day or week. Wheels that supply no phase keep their timeout fallback.
 var paging = CalendarMacPeriodSwipe()
 check(paging.page(x: 35, y: 1, phase: .began, momentum: [], timestamp: 1) == nil)
 check(paging.page(x: 30, y: 1, phase: .changed, momentum: [], timestamp: 1.02) == 1)

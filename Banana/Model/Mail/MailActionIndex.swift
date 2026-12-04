@@ -2,7 +2,6 @@
 import Foundation
 import GRDB
 
-/// Disposable projection of durable intent. Provider labels are never overwritten here.
 enum MailActionIndex {
     enum Failure: Error { case transactionRequired, invalidProjection }
     static func register(in migrator: inout DatabaseMigrator) {
@@ -37,7 +36,6 @@ enum MailActionIndex {
               assertions.allSatisfy({ $0.assertion.account == account && ids.contains($0.assertion.messageID) }) else { throw Failure.invalidProjection }
         let slots = Array(repeating: "?", count: messages.count).joined(separator: ",")
         let rows = try Row.fetchAll(db, sql: "SELECT m.gmail_id,m.msg_pk,m.thread_pk,m.account_pk FROM message m JOIN account a ON a.account_pk=m.account_pk WHERE a.email=? AND m.gmail_id IN (\(slots))", arguments: StatementArguments([account] + messages))
-        // Prepared once per connection, not once per message: preparing was most of the cost.
         let deleteOverlay = try db.cachedStatement(sql: "DELETE FROM overlay WHERE msg_pk=?")
         let insertLabel = try db.cachedStatement(sql: "INSERT OR IGNORE INTO label(account_pk,gmail_id,name,kind) VALUES(?,?,?,?)")
         let insertOverlay = try db.cachedStatement(sql: """
@@ -53,10 +51,7 @@ enum MailActionIndex {
         var labelsChanged = false
         for stored in assertions {
             let value = stored.assertion
-            // A deleted/rebuilding cache may not yet contain this durable message.
             guard let (message, owner) = found[value.messageID] else { continue }
-            // A label named, not yet created (6.5 step 2): a row of its own until delivery has its id,
-            // under its real name, so Banana's own labels read as themselves at once (section 8).
             let named = value.labelRef.hasPrefix(BananaLabelRules.namePrefix)
             let name = named ? String(value.labelRef.dropFirst(BananaLabelRules.namePrefix.count)) : value.labelRef
             let kind = named && name.hasPrefix(BananaLabelRules.prefix) ? 2 : SystemLabel(rawValue: value.labelRef) == nil ? 1 : 0
@@ -71,8 +66,6 @@ enum MailActionIndex {
         }
         return change
     }
-    /// Delivery has Gmail's id for a label the outbox named (6.5 step 2): the label's own row, as
-    /// `labels` would have written it, and the stand-in row dropped once no overlay holds it.
     static func adopt(account: String, name: String, id: String, in db: Database) throws {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
         guard let owner = try Int64.fetchOne(db, sql: "SELECT account_pk FROM account WHERE email=?", arguments: [account]) else { return }

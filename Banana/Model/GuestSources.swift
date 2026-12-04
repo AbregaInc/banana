@@ -1,13 +1,8 @@
 import Contacts
 import Foundation
 
-/// Where the people an event can be with come from (`GuestDirectory`): your calendars — every
-/// guest on the events Banana has read, counted, which is what makes someone a favourite — and
-/// your contacts, for names, once you've allowed it.
 @MainActor
 enum GuestSources {
-    /// Everyone, merged. Contacts only when access was already given: asking happens where it
-    /// makes sense (`requestContactsIfNeeded`), not on opening a form.
     static func people() async -> [GuestPerson] {
         #if DEBUG
         if let fixture { return fixture }
@@ -18,8 +13,6 @@ enum GuestSources {
     }
 
     #if DEBUG
-    /// `--guest-fixtures`: people to match without calendars or contacts — two Sams, one of them
-    /// met often.
     static var fixture: [GuestPerson]? {
         guard ProcessInfo.processInfo.arguments.contains("--guest-fixtures") else { return nil }
         return [
@@ -31,9 +24,6 @@ enum GuestSources {
     }
     #endif
 
-    // MARK: Calendars
-
-    /// The guests on every calendar's saved read, off the main actor.
     static func calendarPeople() async -> [GuestPerson] {
         let google = GoogleCalendarService.shared
         let calendarIDs = google.calendars.map(\.id)
@@ -44,7 +34,6 @@ enum GuestSources {
             for id in calendarIDs {
                 guard let snapshot = GoogleEventDiskCache.load(calendarID: id) else { continue }
                 for event in snapshot.events where event.status != "cancelled" {
-                    // The same meeting on two of your calendars is one meeting.
                     let key = event.iCalUID ?? event.id ?? UUID().uuidString
                     let when = event.start?.dateTime ?? event.start?.date ?? ""
                     guard seen.insert(key + when).inserted else { continue }
@@ -61,8 +50,6 @@ enum GuestSources {
         }.value
     }
 
-    // MARK: Contacts
-
     static var contactsAllowed: Bool {
         #if DEBUG
         if fixture != nil { return true }
@@ -74,7 +61,6 @@ enum GuestSources {
         return status == .authorized
     }
 
-    /// Asks for contacts the first time names have to be matched; true when they can be read.
     static func requestContactsIfNeeded() async -> Bool {
         if contactsAllowed { return true }
         #if DEBUG
@@ -84,7 +70,6 @@ enum GuestSources {
         return (try? await CNContactStore().requestAccess(for: .contacts)) ?? false
     }
 
-    /// Every contact with an address, one person per address.
     static func contactPeople() async -> [GuestPerson] {
         await Task.detached(priority: .utility) {
             let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactNicknameKey,
@@ -105,8 +90,6 @@ enum GuestSources {
     }
 }
 
-/// Who you meant by a name before — "Sam" was sam.lee@… — so the next "Sam" is them without
-/// asking. In iCloud key-value storage, so a name learned on the phone works on the Mac.
 @MainActor
 enum GuestPicks {
     private static let key = "guestPicks.v1"
@@ -117,7 +100,6 @@ enum GuestPicks {
             ?? (UserDefaults.standard.dictionary(forKey: key) as? [String: [String: Int]]) ?? [:]
     }
 
-    /// Times each address was chosen for these words.
     static func picks(for name: String) -> [String: Int] { all[GuestDirectory.key(name)] ?? [:] }
 
     static func record(name: String, email: String) {
@@ -130,14 +112,10 @@ enum GuestPicks {
         SyncReport.changed(syncType, [nameKey])
     }
 
-    // MARK: - The data platform (docs/design/DATA-PLATFORM.md, `KeyValueAdapters`): one record
-    // per name, a field per address
-
     static let syncType = "core.guestPick"
 
     static var syncEntries: [String: [String: Int]] { all }
 
-    /// Other devices' picks (nil: forgotten there), kept the usual way.
     static func applySynced(_ changes: [String: [String: Int]?]) {
         var picks = all
         for (name, counts) in changes { picks[name] = counts }

@@ -1,14 +1,3 @@
-// The booking pages' one stylesheet, inlined in every page (one round trip fewer on a first visit,
-// as the landing page does). The landing page's tokens: cream, ink, banana, IBM Plex Mono, the
-// yellow button with its hard shadow and its hover lift. Light only. Rows are 44 px; the grid's
-// height is set from the count of the day it shows, so nothing moves as it fills. The day is picked
-// on a month grid, one month at a time, on every width (Calendly's and Cal.com's layout, 30 Oct
-// 2026); the times run two to a row on a phone, three from 768 px and four from 1024 px.
-//
-// The fallback faces carry Plex Mono's metrics (advance 600/1000, ascent 1025, descent 275) onto
-// Menlo, Consolas and Courier-like fonts, so the swap to Plex doesn't move a line. Tile edges are
-// --edge, 3.4:1 on the cream; the focus ring is ink.
-
 export const CSS = `
 @font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(/book/fonts/IBMPlexMono-400.woff2) format("woff2")}
 @font-face{font-family:"IBM Plex Mono";font-weight:700;font-display:swap;src:url(/book/fonts/IBMPlexMono-700.woff2) format("woff2")}

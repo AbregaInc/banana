@@ -1,7 +1,5 @@
 import XCTest
 
-/// Send, Undo, Send and Done, keeping a draft and discarding one (MAIL-UX 4.2.6, 6.3.7-6.3.8, T25,
-/// T26, T38). Every message is the sample's: nothing is sent anywhere.
 final class MailSendKeysTests: MacMailTestCase {
 
     private func writeAReply(_ text: String = "Thanks will do") {

@@ -1,10 +1,5 @@
 import Foundation
 
-/// Per-task duration *estimates* — how long to reserve when the scheduler places a task.
-/// Reminders has no duration field, so this is the one thing that lives app-side. It's only
-/// an input: once a task is placed and written to the calendar, the calendar block's
-/// start→end is the source of truth (this is not a second copy of the schedule).
-/// Keyed by the reminder's identifier. Plain (non-isolated) so producers can read it.
 final class TaskDurationStore {
     static let shared = TaskDurationStore()
 
@@ -12,7 +7,6 @@ final class TaskDurationStore {
     static let options = [15, 30, 45, 60, 90, 120]
 
     private var map: [String: Int] = [:]
-    /// One task's estimate as every device has it, by the reminder's stable id (`plan.taskDuration`).
     struct SyncedDuration: Codable, Equatable {
         var minutes: Int
         var updatedAt: Date
@@ -31,30 +25,23 @@ final class TaskDurationStore {
             object: LegacyKVS.ubiquitous,
             queue: nil
         ) { [weak self] _ in
-            // Off (every device moved to the Banana service): nothing more comes in.
             guard LegacyCloud.mayRead(.personal) else { return }
-            // Late arrivals for the data platform (§3 seeding rule 6), off the main thread.
             if let arrived = self?.mergeCloud(), !arrived.isEmpty { SyncReport.arrived(Self.syncType, arrived) }
         }
     }
 
-    // MARK: - The data platform (docs/design/DATA-PLATFORM.md, `KeyValueAdapters`)
-
     static let syncType = "plan.taskDuration"
 
-    /// Every task's estimate, by the reminder's stable id.
     var syncEntries: [String: SyncedDuration] {
         lock.lock(); defer { lock.unlock() }
         return synced
     }
 
-    /// One task's estimate, without copying the rest.
     func syncEntry(_ id: String) -> SyncedDuration? {
         lock.lock(); defer { lock.unlock() }
         return synced[id]
     }
 
-    /// Other devices' estimates (nil: removed there), kept the usual way.
     func applySynced(_ changes: [String: SyncedDuration?]) {
         lock.lock()
         for (id, value) in changes { synced[id] = value }
@@ -124,7 +111,6 @@ final class TaskDurationStore {
         map = m
     }
 
-    /// The ids it took.
     @discardableResult
     private func mergeCloud() -> [String] {
         guard let data = cloud.data(forKey: cloudKey),

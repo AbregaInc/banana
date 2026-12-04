@@ -37,8 +37,6 @@ with tempfile.TemporaryDirectory(prefix='banana-memory-test-') as tmp:
         subprocess.run([binary, '--assistant-inference-configuration', config], check=True,
                        env={**os.environ, 'TEST_DIRECTORY': tmp, 'EXPECTED_PROMPT_CACHE': '0.25'}, timeout=30)
     finally:
-        # A crashed verifier must not leave the fake child running. Recheck its unique
-        # temporary executable path before signalling a PID that might already be reused.
         if (root / 'pid').exists():
             pid = int((root / 'pid').read_text())
             command = subprocess.run(['ps', '-p', str(pid), '-o', 'command='], capture_output=True, text=True)

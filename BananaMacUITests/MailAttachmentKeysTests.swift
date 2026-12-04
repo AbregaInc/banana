@@ -1,12 +1,8 @@
 import XCTest
 import AppKit
 
-/// Files: Shift-Cmd-A opens the file panel (and the case stops there: it cancels), a chip in the
-/// composer and one on a received message each open Quick Look, a file on the pasteboard is pasted
-/// from the Attach menu. Nothing is ever chosen in the panel and nothing leaves the Mac.
 final class MailAttachmentKeysTests: MacMailTestCase {
 
-    /// Quick Look's panel is a window of the app besides the main one.
     private func quickLookIsUp() -> Bool { app.windows.count > 1 }
 
     private func closeQuickLook() {
@@ -28,7 +24,6 @@ final class MailAttachmentKeysTests: MacMailTestCase {
             self.app.sheets.count > 0 || self.app.windows.count > 1
         }
         shot("file panel")
-        // Stop here: Escape cancels. Never Open.
         press(.escape)
         eventually("the panel to close") { self.app.sheets.count == 0 && self.app.windows.count == 1 }
         XCTAssertFalse(has(MailID.attachments), "a file was attached")

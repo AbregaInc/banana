@@ -166,7 +166,6 @@ final class MailIntentStoreTests: XCTestCase {
         let secondKey = SentKey(account: "a@example.com", messageID: "other", labelRef: "STARRED", sentSeq: seq)
         try await initial.markInFlight([key(seq), secondKey])
         try await initial.refused([key(seq)], failure: .notAllowedByAdmin)
-        // A separate newly opened reader must see committed data, without relying on RAM state.
         let reopened = try await Task.detached { try MailIntentStore(directories: directories) }.value
         try await reopened.recoverInterruptedDelivery()
         var rows = try await reopened.assertions()
@@ -176,7 +175,6 @@ final class MailIntentStoreTests: XCTestCase {
         try await reopened.retry(group: seq)
         rows = try await reopened.assertions()
         XCTAssertTrue(rows.allSatisfy { $0.state == .pending && $0.failure == nil })
-        // Cache deletion cannot remove durable user intent.
         try FileManager.default.removeItem(at: directories.cache)
         rows = try await reopened.assertions()
         XCTAssertEqual(rows.count, 2)
@@ -211,7 +209,6 @@ final class MailIntentStoreTests: XCTestCase {
         let (directories, store) = try await setup()
         let first = try await store.nextSequence()
         XCTAssertEqual(first, 1)
-        // Failed/no-op commands may leave gaps in the UI's receipt sequence.
         let committed = try await store.record(.star(true), account: "a@example.com",
             assertions: [assertion("m")], conversations: 1, at: 1, sequence: 7)
         XCTAssertEqual(committed, 7)

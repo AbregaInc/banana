@@ -5,32 +5,10 @@ import os
 import UIKit
 #endif
 
-/// Keeps a person's availability covered across their included writable Google calendars.
-/// Scheduled Banana work, travel, and real meetings are mirrored as privacy-safe busy blocks; an
-/// existing foreign event that already covers the interval (including Reclaim/Motion-style
-/// placeholders) is reused instead of creating another layer.
-///
-/// Every block is written through Google's API and carries Banana's ownership in its private
-/// extended properties (`GoogleBusyBlocks`). That marker is stored by Google and reads back
-/// identically on every device, which is what the Apple Calendar path never had: a block written
-/// through CalDAV came back with its marker stripped, so no device could prove it owned it.
-///
-/// SAFETY RULES — enforced in code, not just intent (learned from real data loss):
-///  1. **Never touch a foreign event.** Only events carrying this variant's private marker are
-///     ever updated or deleted. The marker is set by Banana alone.
-///  2. **Never remove on partial data.** Removal needs every source readable (`sourcesHealthy`),
-///     every owned-block read on that calendar to have succeeded, and two healthy passes at least
-///     `BlockRemovalGate.confirmationDelay` apart agreeing (`BlockRemovalGate`).
-///  3. **Hold mass removals.** A pass that would remove a large share of Banana's blocks is held
-///     until the person confirms it (`MassRemovalGuard`).
-///  4. **Private mirrors.** Cross-calendar copies are titled “Busy”; a scheduled task keeps its
-///     title only on the selected task calendar.
-///  5. **Someone else's calendar is opt-in.** See `WriteBackDestinations.destinations`.
 @MainActor
 final class CalendarWriteBack: ObservableObject {
     static let shared = CalendarWriteBack()
 
-    /// Master switch. Automatically enabled on first Google connection; user changes persist.
     @Published private(set) var cleanupRunning = false
     @Published private(set) var cleanupRemovedCount = 0
     @Published private(set) var cleanupPending = UserDefaults.standard.bool(forKey: "banana.busyCleanupPending")
@@ -38,12 +16,9 @@ final class CalendarWriteBack: ObservableObject {
     @Published var enabled = false {
         didSet { defaults.set(enabled, forKey: DefaultsKey.enabled) }
     }
-    /// When false, writes target the dedicated "Banana" test calendar only. Production is true;
-    /// the false path remains for testing against a throwaway calendar.
     @Published var goLive = false {
         didSet { defaults.set(goLive, forKey: DefaultsKey.goLive) }
     }
-    /// The calendar where scheduled tasks keep their title. A Google calendar info id.
     @Published var liveCalendarID: String? {
         didSet {
             if let liveCalendarID {
@@ -53,29 +28,20 @@ final class CalendarWriteBack: ObservableObject {
             }
         }
     }
-    /// A Google account is connected, so there is somewhere to write.
     @Published private(set) var calendarAuthorized = false
     @Published private(set) var writableCalendars: [WritableCalendar] = []
     #if DEBUG
-    /// Snapshot fixtures only: the harness never starts the Google graph.
     func injectPreviewCalendars(_ calendars: [WritableCalendar]) { writableCalendars = calendars }
     #endif
-    /// Latest "Reserve time for tasks" setting, captured per sync (see desiredBlocks).
     private var reserveTaskTime = true
     @Published private(set) var lastError: String?
     @Published private(set) var lastSyncDate: Date?
 
-    /// Removals the last pass held back for confirmation (`MassRemovalGuard`). Zero when none.
     @Published private(set) var heldRemovalCount = 0
-    /// Where legacy (Apple-Calendar-written) blocks stand. Write-back waits for this.
     @Published private(set) var adoption: AdoptionState = .notStarted
 
     private var approveHeldRemovalsOnNextPass = false
-    /// Writes the service refused, not sent again until something changed (`BusyCopyRefusals`).
     private var refusals = BusyCopyRefusals()
-    /// One pass at a time. Google calls suspend, so without this a recompute arriving mid-pass
-    /// would run a second reconcile against the same server state — both see a block missing and
-    /// both create it. (The EventKit path was synchronous and could not overlap.)
     private var passInFlight = false
     private var passRequestedWhileBusy = false
     private var removalGate: BlockRemovalGate {
@@ -86,7 +52,6 @@ final class CalendarWriteBack: ObservableObject {
         }
     }
 
-    /// The same two-pass rule for the sweep of copies at every date (`sweepCopies`).
     private var sweepRemovalGate: BlockRemovalGate {
         didSet {
             if let data = try? JSONEncoder().encode(sweepRemovalGate) {
@@ -98,15 +63,9 @@ final class CalendarWriteBack: ObservableObject {
     private let defaults = UserDefaults.standard
     private nonisolated static let log = Logger(subsystem: "com.boris.banana", category: "calendarWriteBack")
     private var ledger: [AppItemID: LedgerEntry] = [:] { didSet { ledgerDirty = true } }
-    /// Set by every `ledger` mutation (via `didSet`, which fires for subscript writes too).
-    /// `saveLedger()` clears it only after a successful write, so a sync that changed nothing
-    /// skips the encode+atomic-write, while a transient write failure still self-heals.
     private var ledgerDirty = false
-    /// Set when `calendar-writeback-ledger.json` failed to decode AND could not even be
-    /// quarantined. `saveLedger()` then refuses to run rather than overwrite the only copy.
     private var ledgerSaveIsUnsafe = false
     private var hasWriteBackPreference = false
-    /// Whether the busy-block question has been answered on this device (`WriteBackStart`).
     @Published private(set) var questionAnswered = false
 
     struct WritableCalendar: Identifiable, Hashable {
@@ -114,7 +73,6 @@ final class CalendarWriteBack: ObservableObject {
         let title: String
         let sourceTitle: String
         var provider: CalendarSourceInfo.Provider = .google
-        /// Owned by the connected account, as opposed to someone else's calendar it may edit.
         var isOwner = true
 
         var displayName: String {
@@ -124,32 +82,22 @@ final class CalendarWriteBack: ObservableObject {
 
     enum AdoptionState: Equatable {
         case notStarted
-        /// A dry run found what adoption would do; waiting for the person to confirm it.
         case awaitingConfirmation(LegacyAdoptionReport)
         case running(done: Int, total: Int)
         case finished(LegacyAdoptionReport)
-        /// The person chose to leave old blocks unmanaged.
         case skipped
     }
 
-    /// A name-based exclusion made against Apple Calendar, kept so it can be carried over to the
-    /// same calendar reached through Google. See `migratedExclusionIdentities`.
     private struct CalendarIdentity: Codable, Hashable {
         let sourceTitle: String
         let calendarTitle: String
     }
 
-    /// Kept for SmartScheduleStore's change debounce; Google has no change notification, so there
-    /// are no self-authored echoes to wait out any more.
     private(set) var lastSelfCommit: Date?
     var eventStoreChangeDebounceDelay: TimeInterval {
         CalendarChangeEchoPolicy.debounceDelay(lastSelfCommit: lastSelfCommit)
     }
 
-    /// Every field is load-bearing identity; see `loadLedger()` for why the decoder stays strict.
-    /// For a Google block `eventIdentifier` is the Google event id and `calendarID` the Google
-    /// calendar info id. Entries whose `calendarID` is an EventKit id are legacy, waiting for
-    /// adoption; nothing but adoption reads them.
     struct LedgerEntry: Codable {
         var appItemID: AppItemID
         var eventIdentifier: String
@@ -161,7 +109,6 @@ final class CalendarWriteBack: ObservableObject {
     private static let variant = CalendarWriteBackVariant.current
     private static var scheme: String { variant.markerScheme }
 
-    /// This install's opaque writer id, stamped on every copy it writes (`GoogleBusyBlocks.writerKey`).
     private var writerID: String {
         if let id = defaults.string(forKey: DefaultsKey.writerID), !id.isEmpty { return id }
         let id = UUID().uuidString.lowercased()
@@ -176,7 +123,6 @@ final class CalendarWriteBack: ObservableObject {
         static let goLive = "calendarWriteBack.goLive"
         static let calendarID = "calendarWriteBack.calendarID"
         static let userConfigured = "calendarWriteBack.userConfigured"
-        /// The person has seen "Keep your calendars in step" and pressed Continue.
         static let questionAnswered = "calendarWriteBack.questionAnswered"
         static let excludedCalendarIdentities = "calendarWriteBack.excludedCalendarIdentities"
         static let removalGate = "calendarWriteBack.removalGate.v1"
@@ -185,8 +131,6 @@ final class CalendarWriteBack: ObservableObject {
         static let lastVariantSweep = "calendarWriteBack.lastVariantSweep.v1"
         static let adoption = "calendarWriteBack.legacyAdoption.v1"
         static let adoptionCalendars = "calendarWriteBack.legacyAdoption.calendars.v1"
-        /// Set the moment the person confirms. Adoption that is interrupted — the app suspended or
-        /// killed part way — resumes from here on the next pass without asking again.
         static let adoptionConfirmed = "calendarWriteBack.legacyAdoption.confirmed.v1"
     }
 
@@ -205,9 +149,6 @@ final class CalendarWriteBack: ObservableObject {
         loadLedger()
         adoption = loadAdoptionState()
         refreshCalendars()
-        // The same as tapping "Remove them" in Settings, for a launch made on the person's
-        // behalf: the next pass may carry out removals the mass-removal guard is holding. Still
-        // only what two healthy passes agreed on — this lifts the size check, nothing else.
         if ProcessInfo.processInfo.arguments.contains("--approve-held-removals") {
             approveHeldRemovalsOnNextPass = true
         }
@@ -218,7 +159,6 @@ final class CalendarWriteBack: ObservableObject {
         return writableCalendars.first { $0.id == liveCalendarID }
     }
 
-    /// Re-read the destinations from the Google calendar list. Cheap: no network.
     func refreshCalendars() {
         let google = GoogleCalendarService.shared
         calendarAuthorized = google.isConnected
@@ -239,9 +179,6 @@ final class CalendarWriteBack: ObservableObject {
         }
         .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
 
-
-        // The task-title calendar used to be an Apple Calendar id. Carry it to the same calendar in
-        // Google when the name identifies it; otherwise fall back like a lost destination.
         if let current = liveCalendarID, !GoogleCalendarIDs.isCalendarInfoID(current) {
             liveCalendarID = nil
         }
@@ -258,8 +195,6 @@ final class CalendarWriteBack: ObservableObject {
         GoogleCalendarService.shared.allCalendarInfos.first { $0.id == infoID }?.isDefault == true
     }
 
-    /// Kept for the screens that ask for "calendar access": for Google that is connecting an
-    /// account, which happens through the Google sign-in flow.
     func requestCalendarAccess() async {
         if !GoogleCalendarService.shared.isConnected {
             await GoogleCalendarService.shared.connect()
@@ -277,14 +212,7 @@ final class CalendarWriteBack: ObservableObject {
 
     private var syncedObserver: AnyCancellable?
 
-    /// On/off and the task calendar are one synced setting for every device
-    /// (`SmartScheduleSettings.writeBackEnabled/writeBackCalendarID`); every device writes and
-    /// reconciles. Seeds the synced value from this device when it's unset and this device has
-    /// been set up; from then on adopts whatever any device sets.
     func bindToSyncedSettings(_ smart: SmartScheduleStore) {
-        // Seed only "on": seeding "off" would have every other device withdraw its blocks on first
-        // contact, just because this one happened to launch first. And only a Google calendar id —
-        // an older build's Apple Calendar id means nothing on another device (or, soon, here).
         if smart.settings.writeBackEnabled == nil, enabled {
             smart.settings.writeBackEnabled = true
             smart.settings.writeBackCalendarID = liveCalendarID.flatMap(Self.syncableCalendarID)
@@ -295,7 +223,6 @@ final class CalendarWriteBack: ObservableObject {
             .sink { [weak self] in self?.adopt($0) }
     }
 
-    /// A task calendar worth syncing: a Google calendar info id, the same on every device.
     private static func syncableCalendarID(_ id: String) -> String? {
         GoogleCalendarIDs.isCalendarInfoID(id) ? id : nil
     }
@@ -305,18 +232,13 @@ final class CalendarWriteBack: ObservableObject {
         var calendarID: String?
     }
 
-    /// Another device's choice. Turned off elsewhere: withdraw the blocks here too — every device
-    /// reconciles, and deleting one another device already removed counts as done. Turned on
-    /// elsewhere: write here too.
     private func adopt(_ choice: WriteBackChoice) {
         if let calendarID = choice.calendarID.flatMap(Self.syncableCalendarID), calendarID != liveCalendarID {
             liveCalendarID = calendarID
             goLive = true
         }
         guard let wanted = choice.enabled else { return }
-        recordUserPreference()   // a choice exists; never auto-enable over it
-        // Live, as production always is: left in test mode, a device that adopted "on" would
-        // write only to a calendar named "Banana" — or nowhere.
+        recordUserPreference()
         if wanted && (cleanupPending || cleanupRunning) { return }
         if wanted { goLive = true }
         if wanted != enabled {
@@ -330,15 +252,12 @@ final class CalendarWriteBack: ObservableObject {
         }
     }
 
-    /// Turning sync off removes the blocks Banana wrote — an explicit request to withdraw them.
     @discardableResult
     func setEnabled(_ newValue: Bool) -> Bool {
         recordUserPreference()
         if !newValue {
             enabled = false
             lastError = nil
-            // Off everywhere: every device withdraws the blocks, whichever gets there first — a
-            // block another already deleted counts as done.
             SmartScheduleStore.shared.settings.writeBackEnabled = false
             markCleanupPending()
             Task { await retryCleanup() }
@@ -370,16 +289,8 @@ final class CalendarWriteBack: ObservableObject {
         return true
     }
 
-    /// Remove every busy block this variant wrote, on every writable Google calendar, then let
-    /// the next sync write them again. Found by the private marker, so it covers blocks written by
-    /// any of this person's devices.
-    ///
-    /// - Returns: how many blocks were removed.
     @discardableResult
     func purgeMarkedBlocks() async -> Int {
-        // "Remove and rewrite" is only safe when the rewrite will happen. While write-back is
-        // paused for adoption nothing is rewritten, so a rebuild then is a pure deletion — which
-        // is how 85 blocks on bo@acme.example went on 2026-09-25 and stayed gone.
         guard adoptionPermitsWriting else {
             lastError = "Busy blocks can’t be rebuilt until older blocks have been taken over (or skipped) — nothing would write them back."
             return 0
@@ -398,7 +309,6 @@ final class CalendarWriteBack: ObservableObject {
         return removed
     }
 
-    /// Let the removals held by `MassRemovalGuard` go ahead on the next pass.
     func approveHeldRemovals() {
         approveHeldRemovalsOnNextPass = true
         heldRemovalCount = 0
@@ -409,7 +319,6 @@ final class CalendarWriteBack: ObservableObject {
         UserDefaults.standard.set(true, forKey: "banana.busyCleanupPending")
     }
 
-    /// Explicit recovery remains available after restart or reconnect, while copying stays off.
     func retryCleanup() async {
         guard !enabled, !cleanupRunning else { return }
         markCleanupPending()
@@ -464,8 +373,6 @@ final class CalendarWriteBack: ObservableObject {
                 var removedAllCopies = true
                 for block in blocks {
                     let eventID = block.eventID
-                    // Shared manager access does not prove this account wrote a marked block.
-                    // On someone else's calendar, only remove the exact locally recorded copy.
                     guard BusyBlockCleanupPolicy.mayDelete(calendarIsOwner: calendar.isOwner,
                         recordedEventID: ledger[ledgerKey(appItemID: itemID, calendarID: calendar.infoID)]?.eventIdentifier,
                         eventID: eventID, creatorEmail: block.creatorEmail,
@@ -493,14 +400,12 @@ final class CalendarWriteBack: ObservableObject {
         defaults.set(true, forKey: DefaultsKey.userConfigured)
     }
 
-    /// Whether busy blocks already have an answer (`WriteBackStart.settled`).
     var questionSettled: Bool {
         WriteBackStart.settled(questionAnswered: questionAnswered,
                                hasPreference: hasWriteBackPreference,
                                sharedChoice: SmartScheduleStore.shared.settings.writeBackEnabled)
     }
 
-    /// Whether the plan should ask which calendars keep each other busy.
     var needsAnswer: Bool {
         WriteBackStart.needsAnswer(connected: calendarAuthorized,
                                    ownsACalendar: writableCalendars.contains(where: \.isOwner),
@@ -509,19 +414,13 @@ final class CalendarWriteBack: ObservableObject {
                                    sharedChoice: SmartScheduleStore.shared.settings.writeBackEnabled)
     }
 
-    /// The person pressed Continue on "Keep your calendars in step": busy blocks may start, on
-    /// the calendars left ticked there.
     func answerQuestion() {
         questionAnswered = true
         defaults.set(true, forKey: DefaultsKey.questionAnswered)
         refreshCalendars()
     }
 
-    /// A first connection syncs availability once the person has said yes to it (it used to
-    /// start the moment an account connected). The primary calendar is the one place scheduled
-    /// tasks may retain their title; mirrors elsewhere remain private.
     private func enableDefaultWriteBackIfNeeded() {
-        // Only when no device has chosen yet: otherwise that choice stands (see `adopt`).
         guard WriteBackStart.mayStartByDefault(questionAnswered: questionAnswered,
                                                hasPreference: hasWriteBackPreference,
                                                sharedChoice: SmartScheduleStore.shared.settings.writeBackEnabled),
@@ -537,32 +436,19 @@ final class CalendarWriteBack: ObservableObject {
         SmartScheduleStore.shared.settings.writeBackCalendarID = destination.id
     }
 
-    // MARK: - Sync
-
     private struct DesiredBlock {
         let appItemID: AppItemID
         let calendarID: String
         let title: String
         let start: Date
         let end: Date
-        /// The copy of a day blocked all day: written as an all-day Busy event on its date, not
-        /// a 24-hour bar.
         var isAllDay = false
-        /// The calendar the copied meeting is on; nil for Banana's own work. Not written: it only
-        /// names the source on the first run's preview.
         var sourceCalendarID: String? = nil
-        /// The source events' keys, written into the copy so its readers can trace it.
         var sources: [String] = []
-        /// What a travel block is derived from, besides its id (place, mode, origin); nil for
-        /// copies and task blocks, whose inputs are what they say (`inputs`).
         var travelInputs: [String]? = nil
 
         var ledgerKey: String { "\(appItemID)\u{1F}\(calendarID)" }
-        /// A travel block: its times move with traffic (`CopyRefresh`).
         var refreshable: Bool { travelInputs != nil }
-        /// The stamp written on the copy (`GoogleBusyBlocks.inputsHash`). For a travel block its
-        /// identity (the trip's kind and the meeting edge it hangs on) and `travelInputs`, never
-        /// its computed minutes; for anything else what it says and what it stands for.
         var inputs: String {
             if let travelInputs { return GoogleBusyBlocks.inputsHash([appItemID, calendarID, title] + travelInputs) }
             return GoogleBusyBlocks.inputsHash([appItemID, calendarID,
@@ -570,8 +456,6 @@ final class CalendarWriteBack: ObservableObject {
         }
     }
 
-    /// What a travel occurrence is derived from, besides its id: where it goes, how, and from where,
-    /// at about a hundred metres. Nil for anything that isn't travel.
     private static func travelInputs(of occurrence: Occurrence) -> [String]? {
         guard occurrence.id.hasPrefix("travel-") else { return nil }
         func place(_ latitude: Double?, _ longitude: Double?) -> String {
@@ -583,13 +467,6 @@ final class CalendarWriteBack: ObservableObject {
                 place(detail.latitude, detail.longitude), place(detail.originLatitude, detail.originLongitude)]
     }
 
-    /// Reconcile privacy-safe busy coverage across every included writable Google calendar.
-    /// Foreign busy intervals come from the occurrence engine's calendar read: if Reclaim (or a
-    /// real duplicate event) already covers a destination, our block there is omitted/removed.
-    ///
-    /// - Parameter sourcesHealthy: every calendar the occurrences were computed from was read
-    ///   successfully. When false, this pass creates and updates but removes nothing.
-    /// - Returns: blocks created or updated this pass.
     @discardableResult
     func sync(
         _ occurrences: [Occurrence],
@@ -601,17 +478,12 @@ final class CalendarWriteBack: ObservableObject {
         sourceExcluding sourceExcludedCalendarIDs: Set<String>? = nil
     ) async -> Int {
         self.reserveTaskTime = reserveTaskTime
-        // What a pass would plan from, kept whether or not it writes: the first run's preview
-        // plans from exactly these (`previewCopies`).
         capture(PlanInputs(occurrences: occurrences, existingBusyIntervals: existingBusyIntervals,
                            excluded: excludedCalendarIDs, includedShared: includedSharedCalendarIDs,
                            reserveTaskTime: reserveTaskTime, sourcesHealthy: sourcesHealthy))
         guard enabled else { return 0 }
-        // A diagnostic launch reads; it never writes to a real calendar as a side effect.
         guard !Self.isDiagnosticLaunch else { return 0 }
         guard !passInFlight else {
-            // Coalesce: the running pass finishes on its own inputs, then one more recompute runs
-            // with whatever changed meanwhile.
             passRequestedWhileBusy = true
             return 0
         }
@@ -630,8 +502,6 @@ final class CalendarWriteBack: ObservableObject {
         refreshCalendars()
         guard calendarAuthorized else { return 0 }
 
-        // Old blocks first: until they are adopted they are invisible to ownership, and writing
-        // alongside them only stacks new blocks on top of stale ones.
         await adoptLegacyBlocksIfNeeded()
         guard adoptionPermitsWriting else {
             Log.writeBack.notice("[writeback] paused — legacy blocks need adopting first")
@@ -682,23 +552,8 @@ final class CalendarWriteBack: ObservableObject {
         return written
     }
 
-    // MARK: - Copies whose source no longer qualifies, at any date
-
-    /// How often the whole history is swept when nothing is waiting for a second look.
     private static let sweepInterval: TimeInterval = 6 * 3600
 
-    /// Removes this person's Busy copies of events, at every date, whose event no longer calls for
-    /// a copy (`BusyCopySweep`): a calendar that stopped blocking time, an event made Free,
-    /// deleted or renamed. The pass already does this for copies that are current or ahead; this
-    /// covers the ones whose event is over, which the pass never judges because it plans from
-    /// today on.
-    ///
-    /// Same safety as the pass: only this person's copies (`ours`), only after two complete reads
-    /// at least `BlockRemovalGate.confirmationDelay` apart agree, and a removal that is a large
-    /// share of every copy is held for the person to confirm (`MassRemovalGuard`). No date limit:
-    /// copies are found with one filtered query per calendar over all dates, and the events are
-    /// read back to the earliest copy judged. It runs every `sweepInterval`, and on the next pass
-    /// while removals wait for their second look.
     private func sweepCopiesIfDue(sourceExcluding excluded: Set<String>) async {
         let now = Date()
         let last = defaults.object(forKey: DefaultsKey.lastSweep) as? Date
@@ -709,7 +564,7 @@ final class CalendarWriteBack: ObservableObject {
         else { return }
         let google = GoogleCalendarService.shared
         var copies: [String: [BusyCopyPlanner.Owned]] = [:]
-        var calendarOf: [String: String] = [:]   // event id → calendar info id
+        var calendarOf: [String: String] = [:]
         var ownedTotal = 0
         var variantSweepComplete = true
         for calendarID in google.writeBackCandidates.map(\.infoID).sorted() {
@@ -744,7 +599,6 @@ final class CalendarWriteBack: ObservableObject {
             let read = await google.windowFetch(from: Calendar.current.startOfDay(for: earliest), to: now,
                                                 excluding: excluded,
                                                 allDay: SmartScheduleStore.shared.settings.allDayChoice)
-            // A calendar that could not be read would make its events' copies look unwanted.
             guard read.isComplete else {
                 Log.writeBack.notice("[writeback] sweep skipped: the events could not all be read")
                 return
@@ -812,13 +666,11 @@ final class CalendarWriteBack: ObservableObject {
                 return coverage.contains(copy)
             }
             var removed = 0
-            // Keep a large cleanup from monopolizing write-back. Another healthy pass resumes it.
             for block in shadows.sorted(by: {
                 let leftPast = $0.end < now, rightPast = $1.end < now
                 if leftPast != rightPast { return !leftPast }
                 return $0.start < $1.start
             }).prefix(40) {
-                // Ownership was read from Google on this very calendar. Refuse a changed copy.
                 do {
                     try await google.deleteBusyBlock(calendarID: rawCalendarID, eventID: block.eventID, expectedETag: block.etag)
                     lastSelfCommit = Date()
@@ -837,32 +689,18 @@ final class CalendarWriteBack: ObservableObject {
         }
     }
 
-    /// The window blocks are looked for in: a week back to beyond the travel horizon. Must cover
-    /// everything `desiredBlocks` can produce, or a wanted block outside it would be re-created
-    /// every pass.
     private static func ownershipWindow(now: Date = Date()) -> (Date, Date) {
         (now.addingTimeInterval(-7 * 86_400),
          now.addingTimeInterval(Double(OccurrenceStore.writeBackTravelHorizonDays + 14) * 86_400))
     }
 
-    /// Create, update and remove, per calendar, against what Google says Banana owns there.
-    ///
-    /// Ownership is read from the server every pass, so it does not depend on this device's ledger
-    /// being complete — a block written by the phone is updated or removed by the Mac, and vice
-    /// versa. The ledger only remembers what was last written, to skip unchanged blocks.
     private func reconcile(_ desired: [DesiredBlock], destinations: [String],
                            sourcesHealthy: Bool) async -> Int {
         let google = GoogleCalendarService.shared
         let variant = Self.scheme
         let byCalendar = Dictionary(grouping: desired, by: \.calendarID)
-        // Every writable calendar, not just destinations: an excluded calendar still holds the
-        // blocks written before it was excluded, and those are ours to clean up.
         var calendarIDs = Set(destinations)
         calendarIDs.formUnion(google.writeBackCandidates.map(\.infoID))
-        // Calendars the ledger remembers but Google no longer lists — deleted, or no longer
-        // shared — are gone, and so are the blocks on them. Asking about them only fails, and a
-        // failed read suspends every removal. Forget them, but only when the list is complete: a
-        // signed-out account's calendars are missing from it without being gone.
         let ledgerCalendars = Set(ledger.values.map(\.calendarID).filter(GoogleCalendarIDs.isCalendarInfoID))
         let listed = Set(google.allCalendarInfos.map(\.id))
         let vanished = WriteBackDestinations.vanishedCalendars(
@@ -874,7 +712,6 @@ final class CalendarWriteBack: ObservableObject {
         }
         calendarIDs.formUnion(ledgerCalendars.subtracting(vanished).intersection(listed))
         if !goLive {
-            // Test mode never looks beyond the test calendars.
             calendarIDs = Set(destinations)
         }
         let (windowStart, windowEnd) = Self.ownershipWindow()
@@ -893,30 +730,19 @@ final class CalendarWriteBack: ObservableObject {
                 ownedDetails = try await ours(google.ownedBusyBlockDetails(
                     calendarID: raw, variant: variant, from: windowStart, to: windowEnd), on: calendarID)
             } catch where GoogleCalendarService.isCalendarGone(error) {
-                // Deleted between the list and this read. Nothing of ours can be on a calendar
-                // that does not exist, so this is an answer, not a failure.
                 google.noteCalendarGone()
                 ledger = ledger.filter { $0.value.calendarID != calendarID }
                 continue
             } catch {
-                // Without knowing what is already there, writing risks a duplicate and removing
-                // is out of the question. Skip the calendar for this pass.
                 everyOwnedReadSucceeded = false
                 lastError = "Couldn’t read Banana’s blocks on a Google calendar: \(error.localizedDescription)"
                 continue
             }
-            // The share a removal is measured against: blocks still protecting time.
             ownedTotal += ownedDetails.values.reduce(0) { $0 + $1.filter { $0.end > now }.count }
 
-            // What to do here comes from the planner the first run's preview uses too
-            // (`BusyCopyPlanner`), so what a person was shown is what a pass does.
             let wanted = byCalendar[calendarID] ?? []
             let plan = Self.plan(wanted, owned: ownedDetails, recorded: recordedWrites(on: calendarID), now: now)
             heldTravel += plan.held.count
-            // Any extra copies of a wanted block — two devices writing it at once, or copies
-            // adopted from Apple Calendar — go. Every device keeps the SAME copy: keeping "the one
-            // my ledger knows" let the phone keep A and delete B while the iPad kept B and
-            // deleted A, and the block vanished.
             for extra in plan.duplicates {
                 do {
                     try await google.deleteBusyBlock(calendarID: raw, eventID: extra.eventID, expectedETag: extra.etag)
@@ -924,7 +750,6 @@ final class CalendarWriteBack: ObservableObject {
                     lastError = "Couldn’t remove a duplicate busy block: \(error.localizedDescription)"
                 }
             }
-            // Already as wanted: remember the version so a later pass need not read it again.
             for match in plan.matches {
                 let block = wanted[match.index]
                 let known = ledger[block.ledgerKey]
@@ -974,7 +799,6 @@ final class CalendarWriteBack: ObservableObject {
                 }
             }
 
-            // Only current and future blocks go: every removal is a chance to be wrong.
             for (itemID, planned) in plan.unwanted {
                 let removableIDs = Set(planned.map(\.eventID))
                 let current = (ownedDetails[itemID] ?? []).filter { removableIDs.contains($0.eventID) }
@@ -986,7 +810,6 @@ final class CalendarWriteBack: ObservableObject {
         if heldTravel > 0 {
             Log.writeBack.notice("[writeback] left \(heldTravel, privacy: .public) travel block(s) as written: same inputs, recently updated or moved under five minutes")
         }
-        // Removal: only what two healthy passes agree on, and never a suspiciously large share.
         let healthy = sourcesHealthy && everyOwnedReadSucceeded
         var confirmed = removalGate.review(unwanted: Set(unwanted.keys), sourcesHealthy: healthy,
                                            now: Date())
@@ -1025,8 +848,6 @@ final class CalendarWriteBack: ObservableObject {
         }
         removalGate.forget(confirmed)
         if !unwanted.isEmpty || !removedIDs.isEmpty {
-            // WHICH items, not just how many: a count cannot distinguish cleaning up after deleted
-            // meetings from creating and deleting the same block forever.
             Log.writeBack.notice("[writeback] unwanted \(unwanted.count, privacy: .public), removed \(removedIDs.count, privacy: .public), awaiting confirmation \(self.removalGate.pendingSince.count, privacy: .public)")
             if !removedIDs.isEmpty {
                 Log.writeBack.notice("[writeback] removed item ids: \(Array(Set(removedIDs)).sorted().joined(separator: ","), privacy: .public)")
@@ -1036,9 +857,6 @@ final class CalendarWriteBack: ObservableObject {
         return writtenCount
     }
 
-    /// What Google says Banana owns on `calendarID`, kept to this person's copies
-    /// (`BusyBlockCleanupPolicy`). On a calendar the account doesn't own, another person's Banana
-    /// carries the same marker: its copies are theirs, never updated, merged or removed here.
     private func ours(_ owned: [String: [GoogleCalendarService.OwnedBlock]],
                       on calendarID: String) -> [String: [GoogleCalendarService.OwnedBlock]] {
         let google = GoogleCalendarService.shared
@@ -1054,8 +872,6 @@ final class CalendarWriteBack: ObservableObject {
         }
     }
 
-    /// The planner's view of one calendar: what is wanted there, what Google says Banana owns
-    /// there (with what each copy says), and what this device last wrote.
     private static func plan(_ wanted: [DesiredBlock], owned: [String: [GoogleCalendarService.OwnedBlock]],
                              recorded: [String: BusyCopyPlanner.Recorded], now: Date) -> BusyCopyPlanner.CalendarPlan {
         BusyCopyPlanner.plan(
@@ -1076,7 +892,6 @@ final class CalendarWriteBack: ObservableObject {
     }
 
     private static func hash(_ block: DesiredBlock) -> Int {
-        // Swift's Hasher is randomized per process; FNV-1a gives a stable cross-launch fingerprint.
         let fingerprint = [
             block.title,
             String(block.start.timeIntervalSinceReferenceDate.bitPattern),
@@ -1092,7 +907,6 @@ final class CalendarWriteBack: ObservableObject {
         return Int(bitPattern: UInt(value))
     }
 
-    /// What this device last wrote on `calendarID`, by ledger key, as the planner reads it.
     private func recordedWrites(on calendarID: String) -> [String: BusyCopyPlanner.Recorded] {
         var recorded: [String: BusyCopyPlanner.Recorded] = [:]
         for (key, entry) in ledger where entry.calendarID == calendarID {
@@ -1102,9 +916,6 @@ final class CalendarWriteBack: ObservableObject {
         return recorded
     }
 
-    // MARK: - The first run's preview
-
-    /// The inputs of a pass, whether or not it wrote: what `previewCopies` plans from.
     struct PlanInputs {
         let occurrences: [Occurrence]
         let existingBusyIntervals: [CalendarBusyInterval]
@@ -1114,7 +925,6 @@ final class CalendarWriteBack: ObservableObject {
         let sourcesHealthy: Bool
     }
 
-    /// Why there is no preview, in the words the consent screen shows. Each comes with Retry.
     enum PreviewFailure: Error, Equatable {
         case notConnected, noCalendars, notReady, unreadable
 
@@ -1129,9 +939,7 @@ final class CalendarWriteBack: ObservableObject {
     }
 
     enum CopyAnswer: Equatable {
-        /// Copies are on: the next pass writes what the preview showed.
         case enabled
-        /// The plan changed since it was shown: show this one and ask again.
         case changed(BusyCopyPreview)
         case failed(String)
     }
@@ -1145,8 +953,6 @@ final class CalendarWriteBack: ObservableObject {
         for continuation in waiting.values { continuation.resume(returning: inputs) }
     }
 
-    /// The inputs of the next pass, after asking for one: the settings just chosen on the
-    /// calendar step (which calendars show and count as busy) are in them. Nil after `timeout`.
     private func nextInputs(timeout: Duration) async -> PlanInputs? {
         let id = UUID()
         return await withCheckedContinuation { continuation in
@@ -1159,9 +965,6 @@ final class CalendarWriteBack: ObservableObject {
         }
     }
 
-    /// What turning copies on would do now, planned by the pass that would do it
-    /// (`BusyCopyPlanner` over `desiredBlocks`, against what Google says Banana owns on each
-    /// calendar). Reads Google; writes nothing.
     func previewCopies() async -> Result<BusyCopyPreview, PreviewFailure> {
         #if DEBUG
         if let sample = Self.samplePreview { return .success(sample) }
@@ -1170,7 +973,6 @@ final class CalendarWriteBack: ObservableObject {
         guard calendarAuthorized else { return .failure(.notConnected) }
         guard let inputs = await nextInputs(timeout: .seconds(20)) else { return .failure(.notReady) }
         guard inputs.sourcesHealthy else { return .failure(.unreadable) }
-        // Copies are written live once on: plan for that, not for the test calendar.
         let destinations = targetCalendarIDs(excluding: inputs.excluded, includingShared: inputs.includedShared, live: true)
         guard !destinations.isEmpty else { return .failure(.noCalendars) }
         let desired = desiredBlocks(from: inputs.occurrences, destinations: destinations,
@@ -1213,8 +1015,6 @@ final class CalendarWriteBack: ObservableObject {
         return .success(preview)
     }
 
-    /// The yes on the consent screen. The plan is made again first; if it is not what was
-    /// shown, nothing is turned on and the new plan comes back to be shown.
     func turnOnCopies(shown: BusyCopyPreview) async -> CopyAnswer {
         #if DEBUG
         if Self.samplePreview != nil { questionAnswered = true; return .enabled }
@@ -1230,8 +1030,6 @@ final class CalendarWriteBack: ObservableObject {
         return .enabled
     }
 
-    /// "Keep viewing only": an answer, and a success. Nothing was ever written here, so there is
-    /// nothing to withdraw; copies that are already on elsewhere are turned off the usual way.
     func keepViewingOnly() {
         if enabled {
             setEnabled(false)
@@ -1245,8 +1043,6 @@ final class CalendarWriteBack: ObservableObject {
     }
 
     #if DEBUG
-    /// A simulator has no Google account: `--onboarding-sample` shows the consent screen with
-    /// this plan, labelled as the sample it is everywhere it is used.
     static var samplePreview: BusyCopyPreview? {
         guard ProcessInfo.processInfo.arguments.contains("--onboarding-sample") else { return nil }
         let start = Calendar.current.startOfDay(for: Date())
@@ -1257,15 +1053,12 @@ final class CalendarWriteBack: ObservableObject {
     }
     #endif
 
-    // MARK: - Coverage plan and target calendars
-
     static let testCalendarTitles: Set<String> = [
         "Banana", "Banana (test)",
         "Daypart", "Daypart (test)",
         "Quarters", "Quarters (test)",
     ]
 
-    /// Google calendar info ids blocks are written to this pass.
     private func targetCalendarIDs(excluding excludedCalendarIDs: Set<String>,
                                    includingShared includedShared: Set<String>,
                                    live: Bool? = nil) -> [String] {
@@ -1280,9 +1073,6 @@ final class CalendarWriteBack: ObservableObject {
             excludedIdentities: migratedExclusionIdentities, includedShared: includedShared)
     }
 
-    /// Exclusions recorded against Apple Calendar by name — `(account, calendar title)` — which
-    /// is how the Family calendar and colleagues' shared calendars stay excluded now that they are
-    /// reached through Google under different identifiers.
     private var migratedExclusionIdentities: Set<WriteBackDestinations.Identity> {
         guard let data = defaults.data(forKey: DefaultsKey.excludedCalendarIdentities),
               let stored = try? JSONDecoder().decode(Set<CalendarIdentity>.self, from: data)
@@ -1292,11 +1082,6 @@ final class CalendarWriteBack: ObservableObject {
         })
     }
 
-    /// Turn the name-based exclusions carried over from Apple Calendar into Google calendar ids,
-    /// removing each identity once it has found its calendar — after that the id in the person's
-    /// exclusion list is the single source of truth, so turning the calendar back on in the
-    /// picker actually turns it on. Identities that match nothing yet (their account is not
-    /// connected) are kept and tried again later.
     func consumeLegacyExclusionIdentities(_ candidates: [WriteBackDestinations.Calendar]) -> Set<String> {
         guard let data = defaults.data(forKey: DefaultsKey.excludedCalendarIdentities),
               let stored = try? JSONDecoder().decode(Set<CalendarIdentity>.self, from: data),
@@ -1329,17 +1114,11 @@ final class CalendarWriteBack: ObservableObject {
 
         for occurrence in occurrences {
             var isAuthoredWork = occurrence.isWritable && occurrence.writePolicy == .busy
-            // "Reserve time for tasks" off: tasks stay visual-only in Banana — no real
-            // calendar blocks. Reconciliation then deletes any previously written ones.
             if !reserveTaskTime && occurrence.behavior == .task { isAuthoredWork = false }
-            // A free-marked event is visible on the timeline but must never be mirrored as a busy
-            // block: that would contradict the availability the person set on their own event.
             let isExternalMeeting = occurrence.source == .external
                 && occurrence.behavior == .event
                 && occurrence.hasScheduledTime
                 && occurrence.meeting?.shouldMirrorBusyTime != false
-            // A day blocked all day on one calendar is blocked on the others too — Calendly reads
-            // one of them. Only one marked Busy: a Free all-day event blocks nothing anywhere.
             let isBlockedDay = occurrence.source == .external && occurrence.blocksWholeDay
             guard isAuthoredWork || isExternalMeeting || isBlockedDay else { continue }
 
@@ -1353,7 +1132,6 @@ final class CalendarWriteBack: ObservableObject {
 
             for calendarID in destinations {
                 if calendarID == sourceCalendarID { continue }
-                // Already covered there: the same event (an invitation that reached two accounts).
                 if isExternalMeeting || isBlockedDay, occurrence.meeting?.alsoOnCalendarIDs.contains(calendarID) == true { continue }
                 if hasForeignCoverage(
                     start: occurrence.start,
@@ -1380,8 +1158,6 @@ final class CalendarWriteBack: ObservableObject {
                     String(end.timeIntervalSinceReferenceDate.bitPattern),
                 ].joined(separator: "\u{1F}")
                 if let existing = byExactSlot[slotKey] {
-                    // One block covers simultaneous commitments. Prefer the titled task on its
-                    // task calendar; every other exact duplicate remains a single private Busy.
                     var kept = existing
                     if existing.title == "Busy", block.title != "Busy" {
                         kept = block
@@ -1389,7 +1165,6 @@ final class CalendarWriteBack: ObservableObject {
                               block.appItemID < existing.appItemID {
                         kept = block
                     }
-                    // The one copy names every commitment it stands for.
                     kept.sources = Array(Set(existing.sources).union(block.sources)).sorted()
                     byExactSlot[slotKey] = kept
                 } else {
@@ -1433,11 +1208,8 @@ final class CalendarWriteBack: ObservableObject {
         "\(appItemID)\u{1F}\(calendarID)"
     }
 
-    /// Launch arguments that run a headless probe and exit. The app around the probe still starts
-    /// up, so without this a probe launch would reconcile the real calendars as a side effect.
     nonisolated static let diagnosticArguments: Set<String> = ["--google-roundtrip", "--google-window", "--google-dump", "--google-sharing", "--snapshot-app-store",
                                                    "--adopt-legacy-blocks", "--google-sync", "--google-repeat", "--google-search",
-                                                   // The offscreen key driver (MailKeyDriver.swift): no write, no hot key, no menu-bar item.
                                                    "--mail-key-script", "--assistant-test", "--assistant-test-navigation", "--assistant-real-test"]
     nonisolated static var isDiagnosticLaunch: Bool {
         #if PI_DEVELOPMENT
@@ -1447,10 +1219,6 @@ final class CalendarWriteBack: ObservableObject {
         #endif
     }
 
-    // MARK: - Legacy blocks written through Apple Calendar
-
-    /// Whether write-back may run: old blocks have been adopted, there were none, or the person
-    /// chose to leave them.
     var adoptionPermitsWriting: Bool {
         switch adoption {
         case .finished, .skipped: return true
@@ -1458,21 +1226,18 @@ final class CalendarWriteBack: ObservableObject {
         }
     }
 
-    /// Ledger entries for blocks written through Apple Calendar that have not been adopted.
     private var legacyEntries: [(key: String, entry: LedgerEntry)] {
         ledger.filter { !GoogleCalendarIDs.isCalendarInfoID($0.value.calendarID) }
             .map { ($0.key, $0.value) }
             .sorted { $0.key < $1.key }
     }
 
-    /// Leave old blocks unmanaged and start writing through Google anyway.
     func skipLegacyAdoption() {
         defaults.removeObject(forKey: DefaultsKey.adoptionConfirmed)
         adoption = .skipped
         saveAdoptionState()
     }
 
-    /// The person confirmed the dry run: tag the blocks for real.
     func confirmLegacyAdoption() async {
         guard case .awaitingConfirmation = adoption else { return }
         defaults.set(true, forKey: DefaultsKey.adoptionConfirmed)
@@ -1483,16 +1248,10 @@ final class CalendarWriteBack: ObservableObject {
         saveAdoptionState()
     }
 
-    /// Adopt before writing. Runs once, and again whenever the set of Google calendars changes
-    /// while unadopted blocks remain — a block on a calendar whose account was signed out when
-    /// adoption first ran is adopted when that account comes back, before anything is written to
-    /// that calendar.
     private func adoptLegacyBlocksIfNeeded() async {
         let google = GoogleCalendarService.shared
         let signature = google.writeBackCandidates.map(\.infoID).sorted().joined(separator: ",")
         if case .finished = adoption {
-            // Not gated on every account being healthy: blocks on a signed-out account's
-            // calendars stay pending, and the signature changes when it returns.
             guard !legacyEntries.isEmpty,
                   defaults.string(forKey: DefaultsKey.adoptionCalendars) != signature else { return }
             let report = await adoptLegacyBlocks(dryRun: false)
@@ -1510,8 +1269,6 @@ final class CalendarWriteBack: ObservableObject {
             return
         }
         if defaults.bool(forKey: DefaultsKey.adoptionConfirmed) {
-            // Confirmed earlier and interrupted before it finished: carry on. Blocks already
-            // tagged are recognised as ours and simply re-pointed, so resuming repeats nothing.
             let report = await adoptLegacyBlocks(dryRun: false)
             guard report.errors.isEmpty else { adoption = .notStarted; return }
             defaults.set(signature, forKey: DefaultsKey.adoptionCalendars)
@@ -1519,13 +1276,9 @@ final class CalendarWriteBack: ObservableObject {
             saveAdoptionState()
             return
         }
-        // First time: a dry run only. Nothing is tagged until the person has seen what would be.
         adoption = .running(done: 0, total: 0)
         let preview = await adoptLegacyBlocks(dryRun: true)
         guard preview.errors.isEmpty else { adoption = .notStarted; return }
-        // A question is only for something a yes would change. A dry run that would tag nothing
-        // (every old block already gone from Google) is finished: asking about it kept both Macs
-        // paused, writing and removing nothing, from 3 Nov 2026 until someone found the prompt.
         if LegacyAdoptionDecision.isNothingToConfirm(preview) {
             defaults.set(signature, forKey: DefaultsKey.adoptionCalendars)
             adoption = .finished(preview)
@@ -1535,28 +1288,12 @@ final class CalendarWriteBack: ObservableObject {
         adoption = .awaitingConfirmation(preview)
     }
 
-    /// Find the Google copy of every block written through Apple Calendar, and tag it with
-    /// Banana's ownership marker so the Google path manages it from here on.
-    ///
-    /// Needs no Apple Calendar access: each ledger entry's EventKit identifier ends in the event's
-    /// iCalendar UID, which CalDAV carried to Google unchanged, so the Google copy is found by
-    /// matching UIDs against one read of the writable calendars (`LegacyBlockMatcher`). The only
-    /// change made to Google is adding the two private ownership properties — nothing is moved,
-    /// retitled or deleted. An event with attendees, another build's marker, or a UID naming more
-    /// than one event is left alone and counted.
-    ///
-    /// - Parameter foreignLedger: another device's ledger entries (its file, copied here). Their
-    ///   blocks are tagged, but this device's ledger is not changed for them. Ownership lives on
-    ///   the server, so whichever device tags a block, every device manages it afterwards.
-    /// With `dryRun` nothing is written anywhere; the report says what would happen.
     func adoptLegacyBlocks(dryRun: Bool, foreignLedger: [LedgerEntry]? = nil) async -> LegacyAdoptionReport {
         var report = LegacyAdoptionReport()
         report.dryRun = dryRun
         let google = GoogleCalendarService.shared
         let read = await google.writableCalendarEvents()
         guard read.complete else {
-            // A calendar we could not read would turn its blocks into "not found" — and a later
-            // run would find them. Nothing is decided on a partial read.
             report.errors.append("Not every writable Google calendar could be read; try again when all accounts are connected")
             return report
         }
@@ -1575,7 +1312,6 @@ final class CalendarWriteBack: ObservableObject {
             switch LegacyBlockMatcher.match(eventKitIdentifier: entry.eventIdentifier, in: index,
                                             variant: Self.scheme) {
             case .notFound:
-                // Most often a block whose time has passed out of the window read.
                 report.notFoundInGoogle += 1
             case .unsafe:
                 report.failedChecks += 1
@@ -1599,8 +1335,6 @@ final class CalendarWriteBack: ObservableObject {
             return report
         }
 
-        // In batches, several requests in flight at once, the ledger saved after every batch, so
-        // an interrupted run loses nothing: a block already tagged is "already ours" next time.
         adoption = .running(done: 0, total: toTag.count)
         let batchSize = 8
         for batchStart in stride(from: 0, to: toTag.count, by: batchSize) {
@@ -1619,8 +1353,6 @@ final class CalendarWriteBack: ObservableObject {
                     if let key = item.key {
                         let infoID = GoogleCalendarIDs.calendarInfoID(item.calendarID)
                         ledger[key] = nil
-                        // Hash 0: the first sync rewrites it once through Google, which also
-                        // applies the private visibility and empty reminders Apple never set.
                         ledger[ledgerKey(appItemID: item.entry.appItemID, calendarID: infoID)] =
                             LedgerEntry(appItemID: item.entry.appItemID, eventIdentifier: item.eventID,
                                         calendarID: infoID, writtenHash: 0)
@@ -1636,7 +1368,6 @@ final class CalendarWriteBack: ObservableObject {
         return report
     }
 
-    /// For the headless probe, after it has run the takeover on this device's own ledger.
     func recordAdoptionFinished(_ report: LegacyAdoptionReport) {
         defaults.set(true, forKey: DefaultsKey.adoptionConfirmed)
         defaults.set(GoogleCalendarService.shared.writeBackCandidates.map(\.infoID).sorted()
@@ -1669,15 +1400,10 @@ final class CalendarWriteBack: ObservableObject {
         let report: LegacyAdoptionReport
     }
 
-    // MARK: - Ledger persistence
-
     private var ledgerURL: URL {
         AppSupport.directory.appendingPathComponent("calendar-writeback-ledger.json")
     }
 
-    /// One corrupt entry costs one entry; a wholly unparseable file is quarantined before anything
-    /// can overwrite it (`SnapshotLoader`/`LossyArray`). Losing the ledger loses the only record of
-    /// which Apple-Calendar-written blocks this device owns — the input to adoption.
     private func loadLedger() {
         switch SnapshotLoader.load(from: ledgerURL, as: LossyArray<LedgerEntry>.self) {
         case .empty:
@@ -1711,7 +1437,6 @@ final class CalendarWriteBack: ObservableObject {
             try data.write(to: ledgerURL, options: .atomic)
             ledgerDirty = false
         } catch {
-            // Leave ledgerDirty set so the next sync retries the write.
         }
     }
 }

@@ -1,11 +1,5 @@
 import XCTest
 
-/// Photographs every state of the Pi workspace for the design climb (tools/design-climb).
-/// `TEST_RUNNER_DESIGN_SHOTS=<folder>` names where the pictures go, as `<device>-<name>.png`.
-/// Uses the fixture model, so every run shows the same states with the same words.
-///
-/// A camera, not a check: a state it can't reach is recorded and the walk goes on. It does
-/// fail at the end, naming each state it missed, so a capture never silently shows the wrong screen.
 final class PiDesignTourUITest: XCTestCase {
     private let folder = ProcessInfo.processInfo.environment["DESIGN_SHOTS"].map { URL(fileURLWithPath: $0) }
     private var missed: [String] = []
@@ -19,8 +13,6 @@ final class PiDesignTourUITest: XCTestCase {
     override func tearDown() {
         XCTAssertTrue(missed.isEmpty, "not reached: \(missed.joined(separator: ", "))")
     }
-
-    // MARK: - Walks
 
     func testAdd() {
         let app = launch()
@@ -76,7 +68,7 @@ final class PiDesignTourUITest: XCTestCase {
         result.tap()
         guard wait(app, "assistant.workspace.searchDetail", step: "search detail") else { return }
         keep("11-answer-search-detail", app)
-        app.navigationBars.buttons.element(boundBy: 0).tap()   // Back to Review
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         if wait(app, "agent.input", step: "back to review") { keep("14-review-recent", app) }
     }
 
@@ -93,8 +85,6 @@ final class PiDesignTourUITest: XCTestCase {
         let app = launch()
         if tap(app, label: "Notes", step: "notes tab") { keep("13-notes", app) }
     }
-
-    // MARK: - Helpers
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -121,7 +111,6 @@ final class PiDesignTourUITest: XCTestCase {
         target.tap(); return true
     }
 
-    /// The + sheet, on every device.
     private func openAdd(_ app: XCUIApplication) -> Bool {
         tap(app, label: "Add", step: "add button")
     }
@@ -136,7 +125,6 @@ final class PiDesignTourUITest: XCTestCase {
     }
 
     private func keep(_ name: String, _ app: XCUIApplication) {
-        // Let animations and lazy layout settle on the screen being photographed.
         _ = waitUntil(timeout: 3) { app.state == .runningForeground }
         usleep(700_000)
         let shot = XCUIScreen.main.screenshot()

@@ -33,8 +33,6 @@ check(SystemSettingsLink.reminders.url.absoluteString.hasSuffix("?Privacy_Remind
 check(SystemSettingsLink.location.url.absoluteString.hasSuffix("?Privacy_LocationServices"))
 check(SystemSettingsLink.music.url.absoluteString.hasSuffix("?Privacy_Media"))
 check(SystemSettingsLink.photos.url.absoluteString.hasSuffix("?Privacy_Photos"))
-// Controlled ablation: the frame-by-frame control asks 120 times per quiet
-// second; the production schedule asks four. Active input keeps every frame.
 for active in [false, true] {
     var lastRead = -Double.infinity
     var reads = 0
@@ -79,7 +77,6 @@ Task { @MainActor in
     await model.activate(entry)
     check(requests == 1 && opened == 1 && model.states[.reminders] == .checking)
     subscription.cancel()
-    // A slow notification daemon cannot block another permission's refresh.
     var pending: CheckedContinuation<MacPermissionState, Never>?
     var slowReads = 0
     let fastState = FastState()
@@ -99,7 +96,6 @@ Task { @MainActor in
     pending!.resume(returning: .settings)
     await first.value
     check(independent.states[.notifications] == nil)
-    // An earlier refresh must not overwrite the result of a newer native request.
     var oldRead: CheckedContinuation<MacPermissionState, Never>?
     var readCount = 0
     var granted = false
@@ -117,7 +113,6 @@ Task { @MainActor in
     oldRead!.resume(returning: .requestable)
     await stale.value
     check(race.states[.location] == .allowed)
-    // Render the actual guide with injected state, without opening or focusing a window.
     state = .settings
     await model.refresh()
     var visibilityUpdates = 0

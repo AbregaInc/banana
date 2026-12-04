@@ -15,7 +15,6 @@ struct Source {
         return x..<(x + w)
     }
 }
-// Frozen independent production scans. Keep the filtered arrays and date projection here.
 @inline(never) func reference(_ rows: [Source], width: CGFloat, clock: CalendarDayClockGeometry) -> [CalendarMobileNeighbors.Result] {
     let visibleStart = clock.boundary(clock.startHour)
     return rows.map { row in
@@ -36,7 +35,6 @@ struct Source {
             end: row.end.addingTimeInterval(row.shown.timeIntervalSince(row.start)), lane: row.lane,
             span: row.span(width), top: clock.y(max(row.shown, visibleStart)))
     }
-    // Include the production ID index and lookups, not just the arithmetic kernel.
     guard let index = CalendarMobileNeighbors.indexed(inputs) else {
         return reference(rows, width: width, clock: clock)
     }
@@ -99,7 +97,6 @@ struct Source {
                 }
             }
         }
-        // Strict starts, five-minute joining boundary, touching spans, repeated wall-clock hour.
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "America/New_York")!
         let day = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1))!
         let clock = CalendarDayClockGeometry(day: day, calendar: calendar, startHour: 0, hourHeight: 56)
@@ -108,8 +105,6 @@ struct Source {
             let b = Source(id: "b", start: a.end.addingTimeInterval(gap), end: a.end.addingTimeInterval(gap+600), shift: 0, lane: 0, lanes: 1)
             check([a,b],390,clock)
         }
-        // A shared source ID can have distinct placement geometry. Never trap or use the
-        // first placement's result for both; the production caller retains its reference scans.
         let duplicateStart = day.addingTimeInterval(9 * 3600)
         let duplicates: [CalendarMobileNeighbors.Input] = [
             .init(id: "same-source", start: duplicateStart, end: duplicateStart.addingTimeInterval(900),
@@ -123,9 +118,6 @@ struct Source {
         precondition(CalendarMobileNeighbors.indexed([duplicates[0]])?["same-source"] ==
                      CalendarMobileNeighbors.make([duplicates[0]])[0])
         checks += 4
-        // Identical start groups never truncate each other's height. Lanes can
-        // contain a zero-duration item or two events with the same start, and the
-        // next strictly later block can project higher during a repeated hour.
         let crowded = (0..<64).map { i in
             let start = day.addingTimeInterval(Double(i / 4) * 300)
             return Source(id: "group-\(i)", start: start,

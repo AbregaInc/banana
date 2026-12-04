@@ -1,4 +1,3 @@
-// A small shell; all personal content comes from authenticated, non-cacheable reads.
 export function page({ homePath = "/app/" } = {}) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">

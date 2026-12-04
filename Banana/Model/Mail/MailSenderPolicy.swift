@@ -6,8 +6,6 @@ enum MailSenderPolicyTarget {
         return String(normalized[separator...])
     }
 
-    // Shared personal mailbox providers have unrelated customers on the same domain.
-    // Match the complete domain so an organization on its own custom domain retains both actions.
     private static let personalDomains: Set<String> = [
         "@gmail.com", "@googlemail.com", "@outlook.com", "@hotmail.com", "@live.com",
         "@icloud.com", "@me.com", "@mac.com", "@yahoo.com", "@ymail.com", "@aol.com",
@@ -43,7 +41,6 @@ struct MailSenderPolicyRecord: Codable, Equatable, Sendable {
 }
 
 extension MailSenderPolicyRecord {
-    /// A matching value at the old revision can still be changed by a delayed older request.
     func confirmsEffect(_ value: MailSenderPolicyRemote) -> Bool {
         guard value.blocked == want else { return false }
         if value.operation == operation { return true }
@@ -62,8 +59,6 @@ extension MailSenderPolicyStatus {
     }
 }
 
-/// SQL is committed before acknowledging an intent. A retry first reconciles the
-/// provider's revision so a lost response cannot overwrite a later unblock.
 actor MailSenderPolicyDriver {
     let store: MailIntentStore
     let api: any MailSenderPolicyAPI

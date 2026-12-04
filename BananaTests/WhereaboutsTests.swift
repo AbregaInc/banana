@@ -1,7 +1,5 @@
 import XCTest
 
-/// Where the owner will be (`Whereabouts`, `WhereaboutsBuilder`, `WhereaboutsAdapter`;
-/// docs/design/BOOKING.md §13): what the phone publishes so booking hours follow travel.
 final class WhereaboutsBuilderTests: XCTestCase {
     private let newYork = TimeZone(identifier: "America/New_York")!
     private let london = TimeZone(identifier: "Europe/London")!
@@ -10,8 +8,6 @@ final class WhereaboutsBuilderTests: XCTestCase {
         WhereaboutsBuilder.Event(title: title, location: location, notes: "Seat 14C, confirmation ABC123", start: at(start), end: at(end))
     }
 
-    // Thursday 15 Oct 2026, a week in London from Saturday night, and two copies of the outbound
-    // flight (the airline's and Google's own).
     private var now: Date { at("2026-10-15T12:00:00Z") }
     private var trip: [WhereaboutsBuilder.Event] {
         [event("Flight: New York (JFK) – London (LHR)", "2026-10-17T22:00:00Z", "2026-10-18T07:00:00Z"),
@@ -33,14 +29,13 @@ final class WhereaboutsBuilderTests: XCTestCase {
     }
 
     func testTheRecordCoversTheLongestBookingHorizonAndNoMore() {
-        let flights = [TripTimeZone.Flight(departs: at("2026-10-14T08:00:00Z"), arrives: at("2026-10-14T16:00:00Z"), zone: london),   // yesterday
-                       TripTimeZone.Flight(departs: at("2026-10-12T08:00:00Z"), arrives: at("2026-10-12T16:00:00Z"), zone: london),   // long gone
-                       TripTimeZone.Flight(departs: at("2027-01-10T08:00:00Z"), arrives: at("2027-01-10T16:00:00Z"), zone: london),   // day 87
-                       TripTimeZone.Flight(departs: at("2027-01-20T08:00:00Z"), arrives: at("2027-01-20T16:00:00Z"), zone: london)]   // day 97
+        let flights = [TripTimeZone.Flight(departs: at("2026-10-14T08:00:00Z"), arrives: at("2026-10-14T16:00:00Z"), zone: london),
+                       TripTimeZone.Flight(departs: at("2026-10-12T08:00:00Z"), arrives: at("2026-10-12T16:00:00Z"), zone: london),
+                       TripTimeZone.Flight(departs: at("2027-01-10T08:00:00Z"), arrives: at("2027-01-10T16:00:00Z"), zone: london),
+                       TripTimeZone.Flight(departs: at("2027-01-20T08:00:00Z"), arrives: at("2027-01-20T16:00:00Z"), zone: london)]
         let built = WhereaboutsBuilder.build(flights: flights, current: newYork, home: newYork, now: now)
         XCTAssertEqual(built.flights.map(\.departs), [at("2026-10-14T08:00:00Z"), at("2027-01-10T08:00:00Z")])
         XCTAssertGreaterThanOrEqual(WhereaboutsBuilder.horizonDays, 91, "the booking horizon is up to 90 days, from today")
-        // The window reaches the 90th day's end wherever "now" falls in a day.
         XCTAssertGreaterThan(now.addingTimeInterval(Double(WhereaboutsBuilder.horizonDays) * 86_400), now.addingTimeInterval(91 * 86_400 - 1))
     }
 
@@ -62,7 +57,6 @@ final class WhereaboutsBuilderTests: XCTestCase {
         XCTAssertTrue(WhereaboutsBuilder.shouldPublish(cancelled, over: first), "a flight went")
     }
 
-    /// The record says when and in which zone, nothing else: no airport, city, title or place.
     func testThePayloadIsOnlyTimesAndZones() throws {
         let built = WhereaboutsBuilder.build(flights: WhereaboutsBuilder.flights(from: trip), current: newYork, home: newYork, now: now)
         let encoded = try SyncShape.wrapped.encode(built)
@@ -78,15 +72,10 @@ final class WhereaboutsBuilderTests: XCTestCase {
         }
         let zones = Set(text.matches(of: /"(?:zone|current|home)":"([^"]+)"/).map { String($0.1) })
         XCTAssertEqual(zones, ["America/New_York", "Europe/London"])
-        // Times are milliseconds, as the service reads them.
         XCTAssertTrue(text.contains("\"updatedAt\":\(Int64(now.timeIntervalSince1970 * 1000))"))
         XCTAssertEqual(try SyncShape.wrapped.decode(Whereabouts.self, from: outer), built)
     }
 
-    /// Two thousand located events over three months (far more than a heavy calendar has: only
-    /// events with a location reach the builder) — measured, not budgeted: the app builds on a
-    /// utility-priority detached task, debounced, never on the main thread. Debug simulator,
-    /// 9 Nov 2026: 0.185 s average for the 2,000.
     func testBuildingFromAHeavyCalendarIsCheap() {
         var events: [WhereaboutsBuilder.Event] = []
         for day in 0..<92 {

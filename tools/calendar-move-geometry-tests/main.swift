@@ -4,7 +4,6 @@ func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
 func calendar(_ zone: String) -> Calendar {
     var result = Calendar(identifier: .gregorian); result.timeZone = TimeZone(identifier: zone)!; return result
 }
-// Frozen drag calculation from both mobile and Mac WeekView before this correction.
 func reference(original: Date, visibleDay: Date, shift: Int, minutes: Double, cal: Calendar) -> Date? {
     guard let target = cal.date(byAdding: .day, value: shift, to: visibleDay) else { return nil }
     let parts = cal.dateComponents([.hour, .minute], from: original)

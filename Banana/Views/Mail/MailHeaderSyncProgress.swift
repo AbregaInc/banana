@@ -2,7 +2,6 @@
 #if os(iOS)
 import SwiftUI
 
-/// Real content work, beside the list count. Unknown mailbox sizes never become percentages.
 struct MailHeaderSyncProgress: View {
     @ObservedObject var progress: MailSyncProgress
     @State private var observation: MailObservation?
@@ -10,7 +9,6 @@ struct MailHeaderSyncProgress: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Keep the observation alive while idle; the status element itself is removed.
             Color.clear.frame(width: 0, height: 22).accessibilityHidden(true)
             if progress.value.isVisible { indicator(progress.value) }
         }

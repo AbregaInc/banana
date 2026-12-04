@@ -1,4 +1,3 @@
-/** Small bounded serializer, not a CSV parser. Arrays remain JSON; scalar fields are columns. */
 export function feedCSV(records, { typed = records.some(r => r.type != null) } = {}) {
   function flatten(value, prefix = '', result = Object.create(null), depth = 0) {
     for (const [key, item] of Object.entries(value ?? {})) {
@@ -17,7 +16,6 @@ export function feedCSV(records, { typed = records.some(r => r.type != null) } =
   if (headers.length > 1024) throw new Error('csv_too_wide');
   const cell = v => {
     let text = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
-    // Keep numeric values numeric, but do not turn untrusted strings into spreadsheet formulas.
     if (typeof v === 'string' && /^[\s\u0000-\u001f]*[=+@-]/.test(text)) text = "'" + text;
     return '"' + text.replaceAll('"', '""') + '"';
   };

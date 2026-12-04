@@ -1,4 +1,3 @@
-// Dependency-free importer for browsers and Node 24. No credentials enter logs or saved metadata.
 import {normalizeAnalysis} from './analysis-model.js';
 export class FeedImportError extends Error {constructor(message,status=0){super(message);this.name='FeedImportError';this.status=status;}}
 const delay=(ms,signal)=>new Promise((resolve,reject)=>{signal?.throwIfAborted();const done=()=>{signal?.removeEventListener('abort',abort);resolve();};const id=setTimeout(done,ms);const abort=()=>{clearTimeout(id);reject(new DOMException('Cancelled','AbortError'));};signal?.addEventListener('abort',abort,{once:true});});
@@ -28,7 +27,6 @@ export async function collectFeed(url,{fetcher=fetch,signal,onProgress=()=>{},wa
       }
       if(!response.ok)throw new FeedImportError(messages[response.status]??`Feed request failed (HTTP ${response.status}).`,response.status);
       const declared=Number(response.headers.get('Content-Length'));if(declared>maxBytes-bytes)throw new FeedImportError('The export exceeds the 64 MiB browser download limit. Select fewer types or use the developer importer with a larger maxBytes limit.');
-      // Bound streamed reads before decoding/parsing a response; servers may omit Content-Length.
       const chunks=[];let length=0;
       const reader=response.body?.getReader();
       if(reader){try{for(;;){const {value,done}=await reader.read();if(done)break;length+=value.byteLength;if(bytes+length>maxBytes){await reader.cancel();throw new FeedImportError('The export exceeds the configured size limit. Select fewer types or increase maxBytes in the developer importer.');}chunks.push(value);}}finally{reader.releaseLock();}}
@@ -58,7 +56,6 @@ export async function collectFeed(url,{fetcher=fetch,signal,onProgress=()=>{},wa
     result.warnings.push('Calendar is incomplete. Preserve existing data for unavailable calendars when reconciling this export.');
   }
   result.collection={pages,records:records.length,bytes,verifiedAt:result.generatedAt};
-  // request() remains closed over the auth/session context for optional asset downloads.
   return {result,request,verify:async()=>{const page=await request(verifyURL.href);if(signature(page)!==expected)throw new FeedImportError(messages[409],409);},get bytes(){return bytes;}};
 }
 export async function importFeed(url,options={}){return (await collectFeed(url,options)).result;}

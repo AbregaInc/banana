@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// Independent diagnosis: no CalendarArtworkRasterCache is linked into this executable.
 @main struct RepeatProbe {
     @MainActor static func main() throws {
         let path = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -47,7 +46,6 @@ import AppKit
         for trial in 0..<60 {
             a.tint = trial.isMultiple(of: 2) ? .blue : .purple
             _ = render(b)
-            // Restore the exact original paint before the comparison.
             a.tint = .blue
             let actualImage = render(a), actual = bytes(actualImage)
             var differences = 0, maximum = 0

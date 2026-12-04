@@ -2,16 +2,6 @@
 import Foundation
 import MetricKit
 
-/// MetricKit → the playback journal.
-///
-/// The background-CPU kills that stopped playback were diagnosed by hand: pull crash reports over
-/// devicectl, read the `cpu_resource_fatal` .ips, correlate with playback.log. MetricKit delivers
-/// the same evidence to the app itself — daily CPU/battery rollups and, critically, diagnostic
-/// payloads for CPU-exception kills, hangs, and crashes. Writing them into the journal means the
-/// day after a bad ride, the log *leads* with the verdict instead of hiding it in Settings.
-///
-/// Registration is cheap (one subscriber object); payloads arrive at most daily (metrics) or on
-/// next launch after an incident (diagnostics). This is the cheapest wattage instrument we have.
 final class Metrics: NSObject, MXMetricManagerSubscriber {
     static let shared = Metrics()
 
@@ -27,7 +17,6 @@ final class Metrics: NSObject, MXMetricManagerSubscriber {
             }
             if let exits = payload.applicationExitMetrics {
                 let bg = exits.backgroundExitData
-                // The kill counter. Anything non-zero here is the exact event that stops playback.
                 if bg.cumulativeCPUResourceLimitExitCount > 0 {
                     parts.append("⚠️ CPU-LIMIT KILLS=\(bg.cumulativeCPUResourceLimitExitCount)")
                     DiagnosticJournal.shared.record(
@@ -84,17 +73,11 @@ final class Metrics: NSObject, MXMetricManagerSubscriber {
                     ])
             }
             for d in payload.crashDiagnostics ?? [] {
-                // Every field we can get: "reason unknown" (07-15) left a real crash undiagnosable.
                 var parts: [String] = []
                 if let r = d.terminationReason { parts.append(r) }
                 if let e = d.exceptionType { parts.append("exceptionType=\(e)") }
                 if let s = d.signal { parts.append("signal=\(s)") }
                 if let c = d.exceptionCode { parts.append("code=\(c)") }
-                // The call stack, which is the only field that says WHERE. Without it a crash
-                // report gives a signal number and a timestamp and leaves you correlating against
-                // the playback log to guess at the frame — which is exactly how the skip-recheck
-                // seek storm stayed invisible through several crashes. Written to its own file per
-                // crash rather than inlined: the tree is tens of KB and would swamp both journals.
                 if let tree = d.callStackTree.jsonRepresentation() as Data? {
                     let name = "crash-\(Int(Date().timeIntervalSince1970)).json"
                     let url = AppSupport.directory.appendingPathComponent(name)
@@ -121,8 +104,6 @@ final class Metrics: NSObject, MXMetricManagerSubscriber {
         }
     }
 
-    /// Keep the newest few crash stacks and drop the rest. A crash loop could otherwise write one
-    /// file per relaunch, and this directory holds the app's real data.
     private static func pruneCrashStacks(keeping limit: Int = 5) {
         let fm = FileManager.default
         guard let all = try? fm.contentsOfDirectory(at: AppSupport.directory,

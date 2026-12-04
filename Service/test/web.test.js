@@ -163,7 +163,6 @@ test('web: browser LZFSE decoder reads actual Apple-compressed snapshots and tra
 
 test('web: agenda reads only the signed-in account’s calendars, skips cancelled events, and retains no event data',async()=>{
   const {s,get,who}=await fixture();
-  // Give Ann a server-side calendar grant, as the native app does. Bob's grant stays isolated.
   s.google.person('ann-grant','ann-sub','ann@example.com','ann-refresh');
   await s.signIn('ann-grant',device('phone-ann-0001'));
   s.google.calendars.set('ann-refresh',[{id:'ann-cal',summary:'Personal',selected:true},{id:'hidden-cal',summary:'Hidden',hidden:true}]);
@@ -193,7 +192,6 @@ test('web: Google identity and moved occurrence fields survive the real agenda r
   ]);
   const list=s.google.listEvents.bind(s.google);
   s.google.listEvents=async(access,id,params)=>{
-    // Google omits fields outside the requested mask; the usual fake returns everything.
     const result=await list(access,id,params);
     const names=new Set(params.fields.match(/[A-Za-z]+/g));
     return {...result,events:result.events.map(e=>Object.fromEntries(Object.entries(e).filter(([key])=>names.has(key))))};
@@ -350,12 +348,10 @@ test('web sign-in uses PKCE: the challenge is in the request, the verifier stays
   assert.match(verifier,/^[A-Za-z0-9_-]{43,128}$/);
   const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))).toString('base64url');
   assert.equal(digest,google.searchParams.get('code_challenge'));
-  // A cookie that lost its verifier cannot finish a PKCE sign-in.
   const again=await s.app.request('/app/auth/google');
   const nonceOnly=again.headers.get('set-cookie').split(';')[0].split('.')[0];
   const stripped=await s.app.request(`/v1/google/callback?${new URLSearchParams({state:new URL(again.headers.get('location')).searchParams.get('state'),code:'ann'})}`,{headers:{cookie:nonceOnly}});
   assert.match(stripped.headers.get('location'),/error=expired/);
-  // A sign-in started before PKCE (no challenge sent, nonce-only cookie) still completes, without a verifier.
   const nonce='n'.repeat(43);
   const legacy=await createSigner(s.deps.config.tokenKey).seal('web-login',{n:nonce},s.now()+600_000);
   const old=await s.app.request(`/v1/google/callback?${new URLSearchParams({state:legacy,code:'ann'})}`,{headers:{cookie:`__Host-banana-web-login=${nonce}`}});
@@ -385,7 +381,6 @@ test('a new web sign-in ends the session the browser held before, on both sign-i
     return finish.headers.getSetCookie().find(c=>c.startsWith('__Host-banana-web=')).split(';')[0];
   }
   const first=await signIn();
-  // An expired session's cookie is ended too: the row goes now, not only when the job runs.
   await d.db.run("UPDATE sessions SET created_at = ? WHERE token_hash = ?",d.now()-31*DAY,await hash(first));
   const second=await signIn(first);
   assert.equal(await d.count('sessions','token_hash = ?',await hash(first)),0);

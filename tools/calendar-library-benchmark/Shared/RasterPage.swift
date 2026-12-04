@@ -11,12 +11,7 @@ struct RasterKey: Hashable, Sendable {
     var height: Double = 1920
 }
 
-// Immutable pixels only cross the worker boundary. UI objects never enter this renderer.
 struct RasterPage: @unchecked Sendable {
-    // The concurrent rectangle repro on macOS 26.6.2 (25G83) produces wrong
-    // antialiased fill colors across independent CGContext instances. Serialize
-    // only event fills; geometry and text preparation remain worker-local/parallel.
-    // Keep the exact-pixel oracle: neither format changes nor flush solved this.
     private static let fillLock = NSLock()
     struct Style: @unchecked Sendable {
         let text: PreparedText.Style
@@ -27,8 +22,6 @@ struct RasterPage: @unchecked Sendable {
         var cullTileText = false
         var nativeText = false
         var pixelBuffer = false
-        // Experimental: lower medians, but a worse retained eviction tail.
-        // Keep single-pass ordering as the default and exact-pixel reference.
         var batchEventFills = CalendarFixtureConfiguration().args.contains("--batch-event-fills")
         var memoText = CalendarFixtureConfiguration().args.contains("--memo-raster-text")
         func textMemo(reusing tileCount: Int) -> RasterTextMemo? {
@@ -40,8 +33,6 @@ struct RasterPage: @unchecked Sendable {
     }
     private let bitmap: CGImage?
     let pixelBuffer: CVPixelBuffer?
-    /// CALayer accepts a surface-backed CVPixelBuffer directly. Never construct a
-    /// CGImage snapshot on that presentation path; snapshots are for pixel oracles.
     var layerContents: Any { if let pixelBuffer { return pixelBuffer }; return bitmap! }
     var image: CGImage {
         if let bitmap { return bitmap }
@@ -51,7 +42,6 @@ struct RasterPage: @unchecked Sendable {
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
         let sourceRow = CVPixelBufferGetBytesPerRow(buffer)
         let source = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-        // Canonical RGBA snapshot; the live native surface stays immutable BGRA.
         let rowBytes = ((width * 4 + 63) / 64) * 64
         var bytes = Data(count: rowBytes * height)
         bytes.withUnsafeMutableBytes { raw in
@@ -125,14 +115,10 @@ struct RasterPage: @unchecked Sendable {
             context.move(to: CGPoint(x: x, y: 0)); context.addLine(to: CGPoint(x: x, y: height))
         }
         context.strokePath()
-        // Benchmark labels use ASCII with these exact fonts. Arbitrary user titles
-        // would require conservative bounds for every fallback font before culling.
         let hourInk = style.cullTileText ? CTFontGetBoundingBox(style.hours.font) : .zero
         let titleInk = style.cullTileText ? CTFontGetBoundingBox(style.text.font) : .zero
         func drawText(_ text: String, style textStyle: PreparedText.Style, maxWidth: CGFloat? = nil, hours: Bool = false) {
             if style.nativeText {
-                // Raster jobs own their context and line on one worker. No glyph arrays need
-                // to cross threads, so Core Text can draw its native line directly.
                 let attributes = [kCTFontAttributeName: textStyle.font,
                     kCTForegroundColorAttributeName: textStyle.color] as [CFString: Any]
                 let string = CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!
@@ -159,9 +145,6 @@ struct RasterPage: @unchecked Sendable {
         }
         var ids = Set<String>()
         if style.batchEventFills {
-            // DayGeometry assigns non-overlapping event lanes. Batch backgrounds
-            // under one lock, then prepare/draw clipped labels concurrently.
-            // Pixel tests compare this ordering with the original interleaved path.
             var visible: [(key: String, item: EventPlacement, rect: CGRect)] = []
             for (day, geometry) in days.enumerated() {
                 for item in geometry.placements {
@@ -211,8 +194,6 @@ struct RasterPage: @unchecked Sendable {
                 }
             }
         }
-        // All drawing completes before the buffer is unlocked and returned. Published
-        // buffers are never mutated or recycled while a layer/cache can retain them.
         let image = buffer == nil ? context.makeImage() : nil
         guard buffer != nil || image != nil else { return nil }
         return RasterPage(bitmap: image, pixelBuffer: buffer, ids: ids,
@@ -220,8 +201,6 @@ struct RasterPage: @unchecked Sendable {
     }
 }
 
-// An experiment-specific retention limit, not a product/device memory budget.
-// Also bound entry count so small images cannot retain unbounded history.
 final class RasterCache {
     let byteLimit: Int
     let countLimit: Int

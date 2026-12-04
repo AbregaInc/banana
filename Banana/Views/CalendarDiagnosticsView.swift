@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// A read-only view of the calendar inputs that feed Banana's timeline: which Google accounts are
-/// connected and readable, which calendars they list, and whether the last read was complete —
-/// the thing that decides whether write-back is allowed to remove anything.
 struct CalendarDiagnosticsView: View {
     private struct Snapshot {
         var eventCount = 0

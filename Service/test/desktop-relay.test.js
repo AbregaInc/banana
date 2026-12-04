@@ -81,7 +81,6 @@ test("host streams + chunks before final delivery, rejects partial client frames
   const client = new Socket("client", nonce);
   const room = new DesktopRelayRoom({ getWebSockets: (role) => role === "host" ? [host] : [client] });
 
-  // Client cannot send a '+' partial frame.
   room.webSocketMessage(client, partialFrame(id));
   assert.equal(client.closed[0][0], 1008);
 
@@ -100,7 +99,6 @@ test("host streams + chunks before final delivery, rejects partial client frames
   assert.deepEqual(client2.sent, [c1, c2, done]);
   assert.equal(client2.closed[0][0], 1000);
 
-  // Mid-stream disconnect cancels host work and chunk cap rejects flood.
   const host3 = new Socket("host", nonce);
   const client3 = new Socket("client", nonce);
   const room3 = new DesktopRelayRoom({ getWebSockets: (role) => role === "host" ? [host3] : [client3] });

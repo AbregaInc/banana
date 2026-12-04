@@ -1,5 +1,4 @@
 #!/bin/sh
-# Usage: run.sh MAC_RELEASE_DERIVED_DATA NEW_RESULT_JSON
 set -eu
 root=$(git rev-parse --show-toplevel)
 products="$1/Build/Products/Release"

@@ -1,21 +1,14 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Plain facts about one conversation, prepared once when the conversation arrives, for the
-/// details column: who is in it, when, how many messages, what was attached. The column draws
-/// these and works nothing out; this is where enrichment (the calendar, a contact's history)
-/// will join later.
 struct MailConversationFacts: Equatable, Sendable {
 
     struct Participant: Equatable, Identifiable, Sendable {
-        /// The address, lower-cased.
         var id: String
-        /// Nil when the engine withheld a name that looked like an address.
         var name: String?
         var address: String
         var isMe: Bool
         var isUnverified: Bool = false
-        /// How many of the messages this person wrote.
         var wrote: Int
     }
 
@@ -23,19 +16,15 @@ struct MailConversationFacts: Equatable, Sendable {
         var id: MailAttachmentID
         var name: String
         var bytes: Int
-        /// "412 KB", for the row.
         var sizeText: String
     }
 
-    /// In order of first appearance: the people who wrote, then the people written to.
     var participants: [Participant]
     var messageCount: Int
     var unreadCount: Int
     var first: Date?
     var last: Date?
-    /// "3 messages, 1 unread", for the row.
     var messageLine: String
-    /// The first and the latest message's dates, as a message header writes them.
     var firstText: String?
     var lastText: String?
     var attachments: [Attachment]

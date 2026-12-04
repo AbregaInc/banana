@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Gmail owns the draft; these IDs survive edits while the message version changes.
 struct GmailDraftReference: Codable, Equatable, Sendable {
     struct Message: Codable, Equatable, Sendable { var id: String; var threadId: String? }
     var id: String
@@ -64,7 +63,6 @@ protocol GmailDraftAPI: Sendable {
     func uploadDraftPart(token: String, operationID: String, hash: String, data: Data) async throws
     func drafts(token: String, pageToken: String?) async throws -> GmailDraftPage
     func draft(token: String, id: String) async throws -> GmailDraftValue
-    /// The caller must persist this exact operation before dispatch and reuse it after a lost reply.
     func mutateDraft(token: String, request: GmailDraftMutation) async throws -> Data
 }
 extension GmailDraftAPI {

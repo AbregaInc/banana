@@ -1,11 +1,8 @@
 import XCTest
 
-/// Adding a food by searching for it (`FoodSearchView`), driven for real: typed words find the
-/// bundled USDA food, its amount is chosen, and it lands in the meal as a row.
 final class FoodSearchUITest: XCTestCase {
     private func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        // No iCloud from an unsigned Simulator app (see MealEditorUITest).
         let layout = arguments.contains("--meal-editor-preview") ? ["--ui-audit"] : ["--ui-preview", "--tab", "nutrition"]
         app.launchArguments = arguments + layout + ["--disable-icloud", "--no-space-sync", "-onboardingCompleted", "YES"]
         app.withoutSpaceSync()
@@ -13,7 +10,6 @@ final class FoodSearchUITest: XCTestCase {
         return app
     }
 
-    /// Open Search from the food page’s add controls.
     private func searchFoods(_ app: XCUIApplication) -> XCUIElement {
         let add = app.plus("wellness.add")
         if add.waitForExistence(timeout: 8) { add.tap() }
@@ -38,10 +34,9 @@ final class FoodSearchUITest: XCTestCase {
 
         let addButton = app.buttons["foodAmount.add"]
         XCTAssertTrue(addButton.waitForExistence(timeout: 3), "a food opens on how much")
-        // The meal's own rows, under the sheet, have the same amount control: the one on screen.
         let more = app.buttons.matching(identifier: "foodAmount.stepper-Increment").allElementsBoundByIndex.first { $0.isHittable }
         XCTAssertNotNil(more)
-        more?.tap()   // 100 g → 110 g
+        more?.tap()
         XCTAssertTrue(app.staticTexts["110 g"].waitForExistence(timeout: 2))
         addButton.tap()
 
@@ -65,7 +60,7 @@ final class FoodSearchUITest: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 3))
         XCTAssertTrue(save.isEnabled, "a searched food needs no \u{201C}I reviewed this\u{201D}")
         XCTAssertTrue(app.staticTexts["1 item"].exists)
-        app.navigationBars["New meal"].buttons["Cancel"].tap()   // nothing logged by a test
+        app.navigationBars["New meal"].buttons["Cancel"].tap()
     }
 
     func testCancellingTheFirstSearchLeavesNoEmptyMeal() {
@@ -80,7 +75,6 @@ final class FoodSearchUITest: XCTestCase {
         XCTAssertFalse(app.navigationBars["New meal"].waitForExistence(timeout: 2))
     }
 
-    /// The list is lazy and the estimated row opens itself above: a row can start below the fold.
     private func scrolledTo(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
         if element.waitForExistence(timeout: 8) { return true }
         app.swipeUp(velocity: .slow)

@@ -7,8 +7,6 @@ private let complicationLog = Logger(
     category: "timeline"
 )
 
-/// A watch-face complication that shows the next one or two calendar events in the rectangular
-/// slot and retains Banana's compact launcher treatment in the other accessory families.
 @main
 struct BananaComplicationBundle: WidgetBundle {
     var body: some Widget { BananaComplication() }
@@ -68,8 +66,6 @@ struct BananaProvider: TimelineProvider {
 }
 
 struct BananaComplication: Widget {
-    /// Version the kind when the archived view itself changes. The original kind had a `.never`
-    /// timeline and can remain blank on the live face even after the extension is replaced.
     private static let kind = WatchCalendarSnapshotStore.widgetKind
 
     var body: some WidgetConfiguration {
@@ -81,8 +77,6 @@ struct BananaComplication: Widget {
         #if os(watchOS)
         .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryInline, .accessoryRectangular])
         #else
-        // Xcode also type-checks embedded extensions against the iOS simulator SDK when it
-        // builds the phone host. `accessoryCorner` only exists on watchOS.
         .supportedFamilies([.accessoryCircular, .accessoryInline, .accessoryRectangular])
         #endif
     }
@@ -166,11 +160,6 @@ struct BananaComplicationView: View {
     }
 }
 
-/// The brand mark, per rendering mode. The live face's hard-won constraints: rasters over
-/// ~120px are dropped (grey disc), opaque bitmaps flatten to their alpha mask when tinted
-/// (grey blob), and symbols always render. So full-color faces get the real logo as a 100px
-/// circular RGBA raster — small enough to render, transparent corners so nothing can blob —
-/// and tinted/monochrome faces get a feature-shaped alpha template that takes the face color.
 struct BananaLogo: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
 

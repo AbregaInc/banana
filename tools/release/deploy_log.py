@@ -42,7 +42,7 @@ def recent(count: int = 5) -> list[dict]:
     except OSError:
         return []
     out = []
-    for line in lines:   # a damaged line is skipped before the last few are taken, so N valid ones come back
+    for line in lines:
         try:
             out.append(json.loads(line))
         except ValueError:

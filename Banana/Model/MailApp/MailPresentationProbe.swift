@@ -1,8 +1,6 @@
 #if STRESS_DEVICE_AUDIT && os(iOS) && !BANANA_PUBLIC
 import UIKit
 
-/// Matches the physical XCTest recording to UIKit's touch clock in the isolated app.
-/// The colored squares stop changing before the measured input.
 @MainActor
 final class StressPresentationClock: UIView {
     enum Surface: String {
@@ -133,8 +131,6 @@ private final class StressPresentationTouch: UIGestureRecognizer {
     }
 }
 
-/// The synthetic inbox and row run the normal UI. This opt-in fixture serves the selected
-/// message through the same compressed SQLite representation as a downloaded conversation.
 @MainActor
 enum MailDiskReaderFixture {
     private(set) static var reads: [[String: Double]] = []

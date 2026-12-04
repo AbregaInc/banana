@@ -41,8 +41,6 @@ let cases = [
 ]
 
 func fixture(_ multiplier: Int) -> [Occurrence] {
-    // Beta's cached calendar rows are a size reference, not its loaded timeline.
-    // Repeat a fixed profile at 4x. Use synthetic strings and no account identifiers.
     var rows = (0..<(3823 * multiplier)).map { index in
         let i = index % 3823
         return Occurrence(id: index, title: i < 3094 ? "Project \(i % 25)" : "",
@@ -92,7 +90,6 @@ for scale in [1, 4] {
     }
     runs.append(["rows": OccurrenceStore.shared.occurrences.count, "cases": casesData])
 }
-// Cross-field matches, title priority and availability redaction on the actual selector.
 var controls = fixture(1)
 controls[0].meeting?.searchDetails = "hiddenword"
 controls[0].meeting?.isAvailabilityOnly = true

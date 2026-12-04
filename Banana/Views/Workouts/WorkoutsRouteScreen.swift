@@ -1,14 +1,8 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
-/// The screen a Workouts route stands for. One mapping for the phone's list, the iPad's wide page
-/// and the Mac's, so a place saved in one opens in the others: an iPad window narrowed or widened,
-/// or the app coming back, lands where it was. (The wide page kept no place at all, and the Mac's
-/// had its own stack that could open only a workout Banana recorded.)
 struct WorkoutsRouteScreen: View {
     let route: ShellState.WorkoutsRoute
-    /// The wide page — the Mac's, and an iPad's at full width — opens a workout Banana recorded
-    /// in its wide detail.
     var wide = false
     @EnvironmentObject private var fitness: FitnessStore
     @EnvironmentObject private var health: HealthKitStore
@@ -21,7 +15,6 @@ struct WorkoutsRouteScreen: View {
             if let entry = entries.first(where: { $0.matches(routeID: id) }) {
                 detail(entry)
             } else {
-                // Restored before Health's copy has loaded: wait a moment before calling it gone.
                 RestoreGrace {
                     ContentUnavailableView("Workout unavailable", systemImage: "figure.run",
                                            description: Text("It was deleted, or merged with another recording."))
@@ -32,8 +25,6 @@ struct WorkoutsRouteScreen: View {
         case .plan where Features.guidedPlans, .coach where Features.guidedPlans:
             GuidedPlanRoute(route: route)
         case .guidedPlans, .plan, .coach:
-            // Switched off (`Features.guidedPlans`); a saved place that pointed here is dropped
-            // on restore, so this is only what's left if one slips through.
             ContentUnavailableView("Guided plans are off", systemImage: "figure.strengthtraining.traditional")
         case .sleep:
             SleepView()
@@ -56,7 +47,6 @@ struct WorkoutsRouteScreen: View {
             #if os(iOS)
             WorkoutDetailScreen(entry: entry)
             #else
-            // The Mac has the wide detail and no other.
             if let summary = entry.summary { WideWorkoutDetailView(workout: summary) }
             #endif
         case .healthOnly:
@@ -65,9 +55,6 @@ struct WorkoutsRouteScreen: View {
     }
 }
 
-/// A spinner for the first few seconds, then `content`. A screen restored after a trip to the
-/// background can be asked for before its store has loaded; "unavailable" flashed for a moment
-/// and then the real screen replaced it.
 private struct RestoreGrace<Content: View>: View {
     @ViewBuilder let content: Content
     @State private var waited = false
@@ -83,7 +70,6 @@ private struct RestoreGrace<Content: View>: View {
     }
 }
 
-/// A guided plan or its coach, looked up by id so the route can be stored.
 private struct GuidedPlanRoute: View {
     @EnvironmentObject private var wellness: WellnessStore
     let route: ShellState.WorkoutsRoute
@@ -109,9 +95,6 @@ private struct GuidedPlanRoute: View {
     }
 }
 
-/// A workout that's only in Apple Health — an Apple Watch session Banana never recorded: its
-/// numbers, and nothing else to show. One screen for the phone, the iPad and the Mac; on the Mac
-/// the row had no screen at all.
 struct HealthOnlyWorkoutDetail: View {
     let workout: HealthWorkout
     @State private var showReview = false
@@ -142,14 +125,12 @@ struct HealthOnlyWorkoutDetail: View {
     }
 }
 
-/// The card of a Health-only workout's numbers.
 struct HealthOnlyWorkoutCard: View {
     let workout: HealthWorkout
     @EnvironmentObject private var settings: AppSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // The bar's title names the activity; when, and where it came from, under it.
             VStack(alignment: .leading, spacing: 2) {
                 Text(workout.start.formatted(date: .complete, time: .shortened))
                     .font(WorkoutType.heroWhen)

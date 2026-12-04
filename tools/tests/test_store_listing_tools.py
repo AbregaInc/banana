@@ -49,7 +49,7 @@ class UploadPlanTests(unittest.TestCase):
                     ("ios", "APP_SCREENSHOT", "WATCH"): ["01-workout"],
                     ("ios", "PRODUCT_PAGE_HEADER_ASSET", "DEFAULT"): ["header"]}
         rows = {r["group"]: r["action"] for r in upload.draft_diff(desired, existing, True, {"APP_SCREENSHOT"})}
-        self.assertEqual(rows, {"IPHONE": "replace", "WATCH": "clear"})  # the header is another kind: untouched
+        self.assertEqual(rows, {"IPHONE": "replace", "WATCH": "clear"})
 
     def test_one_platform_run_clears_nothing_else(self):
         desired = {("ios", "APP_SCREENSHOT", "IPHONE"): ["01-plan.png"]}

@@ -2,8 +2,6 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// Read-only local outgoing content while the durable send waits, runs, or awaits its provider copy.
-/// Stable ids prevent a provider draft rewrite from replacing the visible card during Undo.
 enum MailOutgoingDraft {
     private static let prefix = "local:outgoing:"
     static func draftID(_ message: MailMessageID) -> MailDraftID? {
@@ -12,8 +10,6 @@ enum MailOutgoingDraft {
     }
     static func message(_ draft: MailDraft) -> MailMessage {
         let id = MailMessageID(account: draft.account, message: prefix + draft.id.raw)
-        // Scheduled cards retain their existing Change/Cancel actions without
-        // restoring the conversation's editable-draft notice.
         let scheduledDraft: MailDraftID?
         if case .scheduled? = draft.delivery { scheduledDraft = draft.id } else { scheduledDraft = nil }
         return MailMessage(id: id,

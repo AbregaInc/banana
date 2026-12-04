@@ -13,7 +13,6 @@ const timed = (id, start, overrides = {}) => ({
 const notify = (s, channel, token) =>
   s.call("POST", "/v1/google/notify", { headers: { "x-goog-channel-id": channel, "x-goog-channel-token": token, "x-goog-resource-state": "exists" } });
 
-/** Ann signs in with a code (the service has access), two devices with tokens, one live watch on her calendar. */
 async function ready(s) {
   s.google.person("c1", "sub-1", "ann@example.com");
   const { session } = (await s.signIn("c1", device("phone-0001", { push: pushToken(1) }))).json;
@@ -36,13 +35,12 @@ test("a notice reads the calendar with the link's token, plans lead alerts, and 
   assert.equal((await s.db.first("SELECT sync_token FROM calendar_sync")).sync_token, "tok-1");
   const alerts = await s.db.all("SELECT id, kind, status, due_at FROM alerts ORDER BY due_at");
   assert.deepEqual(alerts.map((a) => [a.id, a.kind, a.status]), [
-    ["ann@example.com|e2|0", "lead", "pending"],          // 3 minutes out: its at-start alert still ahead, no 'now' on a baseline
+    ["ann@example.com|e2|0", "lead", "pending"],
     ["ann@example.com|e1|5", "lead", "pending"],
     ["ann@example.com|e1|0", "lead", "pending"],
   ]);
   assert.equal(visible(s).length, 0);
   assert.equal(await s.count("event_state"), 2);
-  // Without access (an identity-only link) nothing is read.
   const t = setup();
   t.google.identity("t-bob", "sub-2", "bob@example.com");
   const bob = (await t.call("POST", "/v1/google/identity", { body: { idToken: "t-bob", device: device("phone-0002", { push: pushToken(3) }) } })).json;
@@ -59,25 +57,22 @@ test("the dispatcher sends a lead alert at its second to the devices that don't 
   s.google.events.set("ann@example.com", [timed("e1", s.now() + 10 * MIN)]);
   await notify(s, channel, token);
   await s.settle();
-  // The phone holds its own copy of the 5-minute alert; the Mac holds nothing.
   await s.call("PUT", "/v1/alerts/held", { body: { device: "phone-0001", ids: ["ann@example.com|e1|5"], calendars: ["ann@example.com"] }, session });
 
   const slept = [];
   const sleep = async (ms) => { slept.push(ms); s.advance(ms); };
-  assert.deepEqual((await dispatchAlerts(s.deps, sleep)).due, 0);     // 5 minutes out: not within the minute
+  assert.deepEqual((await dispatchAlerts(s.deps, sleep)).due, 0);
   s.advance(4 * MIN + 30 * 1000);
   const r = await dispatchAlerts(s.deps, sleep);
-  assert.deepEqual([r.due, slept], [1, [30 * 1000]]);                   // waited to the exact second
+  assert.deepEqual([r.due, slept], [1, [30 * 1000]]);
   const sent = visible(s);
   assert.deepEqual(sent.map((p) => [p.token, p.priority, p.payload.aps.alert.body, p.payload.b.id]),
     [[pushToken(2), 10, "Starts in 5 minutes, at 12:10 PM.", "ann@example.com|e1|5"]]);
   assert.equal(sent[0].payload.aps.category, "EVENT_ALERT");
   assert.equal((await s.db.first("SELECT status FROM alerts WHERE id = 'ann@example.com|e1|5'")).status, "sent");
-  // Again: nothing more for that id.
   await dispatchAlerts(s.deps, sleep);
   assert.equal(visible(s).length, 1);
 
-  // Ann moves the meeting an hour later: the next notice is a sync read; pending alerts are re-planned.
   s.google.changed.set("ann@example.com", [timed("e1", s.now() + 70 * MIN)]);
   await notify(s, channel, token);
   await s.settle();
@@ -85,7 +80,6 @@ test("the dispatcher sends a lead alert at its second to the devices that don't 
   const rows = await s.db.all("SELECT id, status, due_at FROM alerts ORDER BY id");
   assert.deepEqual(rows.map((a) => [a.id, a.status]), [["ann@example.com|e1|0", "pending"], ["ann@example.com|e1|5", "sent"]]);
   assert.equal(rows[0].due_at, s.now() + 70 * MIN);
-  // A gone sync token: read in full again, no ring for what is already known.
   s.google.tokenGone = true;
   s.google.events.set("ann@example.com", [timed("e1", s.now() + 70 * MIN)]);
   await notify(s, channel, token);
@@ -98,7 +92,7 @@ test("someone else's new meeting rings at once on every device; cleared on one, 
   const s = setup();
   const { session, channel, token } = await ready(s);
   s.google.events.set("ann@example.com", []);
-  await notify(s, channel, token);                        // the baseline
+  await notify(s, channel, token);
   await s.settle();
   s.advance(5000);
   s.google.changed.set("ann@example.com", [timed("e9", s.now() + 2 * DAY, { creator: { email: "bob@y.com", displayName: "Bob" } })]);
@@ -110,15 +104,12 @@ test("someone else's new meeting rings at once on every device; cleared on one, 
   assert.equal((await s.db.first("SELECT status FROM alerts WHERE kind = 'changed'")).status, "sent");
   assert.equal(await s.count("alerts", "kind = 'lead' AND status = 'pending'"), 2);
 
-  // Dismissed on the phone: the Mac is told to take it down.
   const before = s.apns.sends.length;
   const r = await s.call("POST", "/v1/alerts/clear", { body: { id: "ann@example.com|e9|changed", device: "phone-0001" }, session });
   assert.deepEqual(r.json, { cleared: true, told: 1 });
   const clear = s.apns.sends[before];
   assert.deepEqual([clear.token, clear.pushType ?? "background", clear.payload], [pushToken(2), "background", { aps: { "content-available": 1 }, b: { k: "alert-clear", id: "ann@example.com|e9|changed" } }]);
-  // Clearing the 'changed' alert leaves the lead alerts pending.
   assert.equal(await s.count("alerts", "kind = 'lead' AND status = 'pending'"), 2);
-  // A day later the dispatcher sweeps what was sent or cleared.
   s.advance(DAY + MIN);
   await dispatchAlerts(s.deps, async () => {});
   assert.equal(await s.count("alerts", "status IN ('sent', 'cleared')"), 0);
@@ -172,7 +163,6 @@ test("what was read for alerts goes with the last watch of its calendar, with th
   };
   const held = async (s) => Promise.all(["alerts", "event_state", "calendar_sync"].map((t) => s.count(t)));
 
-  // The device closes its only channel on the calendar.
   let s = setup();
   let r = await ready(s);
   await read(s, r.channel, r.token);
@@ -180,14 +170,12 @@ test("what was read for alerts goes with the last watch of its calendar, with th
   await s.call("DELETE", `/v1/google/channels/${r.channel}`, { session: r.session });
   assert.deepEqual(await held(s), [0, 0, 0]);
 
-  // The Google account is disconnected.
   s = setup();
   r = await ready(s);
   await read(s, r.channel, r.token);
   assert.equal((await s.call("DELETE", "/v1/google", { body: { email: "ann@example.com" }, session: r.session })).status, 204);
   assert.deepEqual(await held(s), [0, 0, 0]);
 
-  // The account is deleted: everything goes, held alerts included, and the foreign keys hold.
   s = setup();
   r = await ready(s);
   await read(s, r.channel, r.token);
@@ -203,10 +191,9 @@ test("a watched calendar never read is read silently within the minute, so its f
   s.google.events.set("ann@example.com", [timed("e1", s.now() + 2 * HOUR, { creator: { email: "bob@y.com", displayName: "Bob" } })]);
   const r = await dispatchAlerts(s.deps, async () => {});
   assert.equal(r.first, 1);
-  assert.equal(visible(s).length, 0);                                   // what was there rings for nothing
+  assert.equal(visible(s).length, 0);
   assert.equal(await s.count("alerts", "kind = 'lead' AND status = 'pending'"), 2);
-  assert.equal((await dispatchAlerts(s.deps, async () => {})).first, 0); // read once
-  // The very first notice is already a change: Bob's new meeting rings.
+  assert.equal((await dispatchAlerts(s.deps, async () => {})).first, 0);
   s.advance(5000);
   s.google.changed.set("ann@example.com", [timed("e2", s.now() + DAY, { creator: { email: "bob@y.com", displayName: "Bob" } })]);
   await notify(s, channel, token);
@@ -215,7 +202,6 @@ test("a watched calendar never read is read silently within the minute, so its f
 });
 
 const dispatch = (s) => dispatchAlerts(s.deps, async () => {});
-/** A second watched calendar of Ann's (a team calendar), read once. */
 async function second(s, session, calendarId) {
   const open = (await s.call("POST", "/v1/google/channels", { body: { email: "ann@example.com", calendarId }, session })).json;
   await s.call("PUT", `/v1/google/channels/${open.id}`, { body: { resourceId: `r-${calendarId}`, expiration: s.now() + 6 * DAY }, session });
@@ -231,7 +217,6 @@ test("a device rings only for the calendars it says it alerts for and not for an
     await notify(s, ch.id, ch.token);
     await s.settle();
   }
-  // The phone skips e2; the Mac reports like build 60, without its calendars.
   await s.call("PUT", "/v1/alerts/held", { body: { device: "phone-0001", ids: [], calendars: ["ann@example.com"], quiet: ["ann@example.com|e2"] }, session });
   await s.call("PUT", "/v1/alerts/held", { body: { device: "mac-00000001", ids: [] }, session });
   s.advance(5000);
@@ -241,7 +226,6 @@ test("a device rings only for the calendars it says it alerts for and not for an
   for (const ch of [{ id: channel, token }, launches]) await notify(s, ch.id, ch.token);
   await s.settle();
   assert.deepEqual(visible(s).map((p) => [p.token, p.payload.b.id]), [[pushToken(1), "ann@example.com|e1|changed"]]);
-  // And clears go only to devices that have said.
   const before = s.apns.sends.length;
   assert.deepEqual((await s.call("POST", "/v1/alerts/clear", { body: { id: "ann@example.com|e1|changed", device: "mac-00000001" }, session })).json, { cleared: true, told: 1 });
   assert.deepEqual(s.apns.sends.slice(before).map((p) => p.token), [pushToken(1)]);
@@ -257,13 +241,12 @@ test("the same meeting on two calendars rings once on a device: not where it hol
   s.google.events.set("ann@work.example", [timed("w1", start, { summary: "design  Review" })]);
   for (const ch of [{ id: channel, token }, work]) await notify(s, ch.id, ch.token);
   await s.settle();
-  // The phone holds its own 5-minute alert for the work copy; the Mac holds nothing.
   const calendars = ["ann@example.com", "ann@work.example"];
   await s.call("PUT", "/v1/alerts/held", { body: { device: "phone-0001", ids: ["ann@work.example|w1|5"], calendars }, session });
   await s.call("PUT", "/v1/alerts/held", { body: { device: "mac-00000001", ids: [], calendars }, session });
   s.advance(start - 5 * MIN - s.now());
   await dispatch(s);
-  assert.deepEqual(visible(s).map((p) => p.token), [pushToken(2)]);   // the Mac, once; the phone rings its own
+  assert.deepEqual(visible(s).map((p) => p.token), [pushToken(2)]);
   s.advance(5 * MIN);
   await dispatch(s);
   assert.deepEqual(visible(s).map((p) => [p.token, p.payload.b.id.endsWith("|0")]).slice(1).sort(), [[pushToken(1), true], [pushToken(2), true]]);
@@ -278,25 +261,22 @@ test("nothing waits more than a month ahead: years of a changed series plan noth
   await s.settle();
   assert.equal(await s.count("alerts"), 0);
   assert.equal(await s.count("event_state"), 1);
-  // A change to a weekly series: Google hands out every instance, years of them.
   s.advance(5000);
   s.google.changed.set("ann@example.com", Array.from({ length: 200 }, (_, i) => timed(`s_${i}`, s.now() + (i + 1) * 7 * DAY)));
   await notify(s, channel, token);
   await s.settle();
   assert.equal(await s.count("alerts", `due_at > ${s.now() + 30 * DAY}`), 0);
-  assert.equal(await s.count("alerts", "kind = 'lead'"), 8);           // the four weeks within the month
-  // An older row from before is swept.
+  assert.equal(await s.count("alerts", "kind = 'lead'"), 8);
   await s.db.run(`INSERT INTO alerts (id, account_id, google_sub, calendar_id, event_id, kind, due_at, title, body, status, created_at)
                   SELECT 'old|x|5', id, 'sub-1', 'ann@example.com', 'x', 'lead', ?, 't', 'b', 'pending', 0 FROM accounts`, s.now() + 400 * DAY);
-  assert.equal((await dispatch(s)).planned, 0);                        // read today already
+  assert.equal((await dispatch(s)).planned, 0);
   assert.equal(await s.count("alerts", "id = 'old|x|5'"), 0);
-  // Fifteen days on, the daily plan reads the month again: the far event is within it now.
   s.advance(15 * DAY);
   s.google.events.set("ann@example.com", [far, { ...timed("new1", s.now() + 2 * DAY), updated: iso(s.now() + 1) }]);
   assert.equal((await dispatch(s)).planned, 1);
   assert.deepEqual((await s.db.all("SELECT id FROM alerts WHERE event_id IN ('f1', 'new1') ORDER BY id")).map((r) => r.id),
-    ["ann@example.com|f1|0", "ann@example.com|f1|5"]);                 // one changed since the last feed read is the feed's
-  assert.equal(visible(s).filter((p) => /\|(f1|new1)\|/.test(p.payload.b.id)).length, 0);  // planned silently
+    ["ann@example.com|f1|0", "ann@example.com|f1|5"]);
+  assert.equal(visible(s).filter((p) => /\|(f1|new1)\|/.test(p.payload.b.id)).length, 0);
   assert.equal((await dispatch(s)).planned, 0);
 });
 
@@ -351,7 +331,6 @@ test('recurring invitations ring once for the earliest occurrence, say series, a
   const invite = (i) => timed(`series_${i}`, s.now() + i * DAY, { recurringEventId: 'series', iCalUID: 'series@example.com',
     organizer: { email: 'coach@example.com' }, creator: { email: 'coach@example.com' },
     attendees: [{ email: 'ann@example.com', self: true, responseStatus: 'needsAction' }] });
-  // A Google delta can return historical instances alongside the upcoming ones.
   s.google.changed.set('ann@example.com', [invite(4), invite(-400), invite(2), invite(3)]);
   await notify(s, channel, token); await s.settle();
   assert.equal(visible(s).length, 2, 'one notification on each of the two devices');
@@ -411,7 +390,6 @@ test("the sync token moves only once the whole delta is processed: a read that f
   s.deps.db.first = first;
   assert.equal((await s.db.first("SELECT sync_token FROM calendar_sync")).sync_token, "tok-1", "the old token stays");
   assert.equal(await s.count("alerts", "event_id IN ('e2', 'e3')"), 0);
-  // Google serves the delta again for the old token: now every change is announced.
   s.google.changed.set("ann@example.com", delta);
   await notify(s, channel, token);
   await s.settle();
@@ -428,22 +406,19 @@ test("one calendar's flood of instances neither sets the size of a run nor holds
   await s.settle();
   s.google.events.set("A", []);
   s.google.events.set("B", []);
-  await dispatchAlerts(s.deps, async () => {});   // the first reads: both calendars hold a sync token now
+  await dispatchAlerts(s.deps, async () => {});
   const mark = (cal, ago) => s.db.run("UPDATE watches SET dirty_at = ? WHERE calendar_id = ?", s.now() - ago, cal);
   await mark("A", 10 * MIN);
   await mark("B", MIN);
   s.advance(5000);
-  // A changed series: Google hands out every instance, more than one page of them.
   const flood = Array.from({ length: MOST_EVENTS_PER_READ + 500 }, (_, i) => ({ ...timed(`series-1_${i}`, s.now() + 31 * DAY + i * MIN), recurringEventId: "series-1" }));
   s.google.changed.set("A", flood);
   s.google.changed.set("B", [timed("b1", s.now() + 2 * DAY)]);
   assert.equal(await dirtyReads(s.deps), 2);
-  // One page of the earliest instances is kept, the token still moves, and B is read in the same run.
   assert.equal(await s.count("event_state", "calendar_id = 'A'"), MOST_EVENTS_PER_READ);
   assert.notEqual((await s.db.first("SELECT sync_token FROM calendar_sync WHERE calendar_id = 'A'")).sync_token, "tok-1");
   assert.equal(await s.count("event_state", "calendar_id = 'B'"), 1);
   assert.equal(await s.count("watches", "dirty_at IS NOT NULL"), 0);
-  // A read that fails loses its place: the mark is taken before the read and goes to the back on failure.
   await mark("A", 10 * MIN);
   await mark("B", MIN);
   const listEvents = s.google.listEvents.bind(s.google);
@@ -479,7 +454,6 @@ test("a calendar whose plan read keeps failing goes to the back, so other calend
   const { planAhead } = await import("../src/events.js");
   const s = setup();
   await ready(s);
-  // Five other accounts' calendars that always fail, older than Ann's.
   for (let i = 0; i < 5; i++) {
     await s.db.run("INSERT INTO accounts (id, created_at) VALUES (?, 0)", `acct-${i}`);
     await s.db.run("INSERT INTO google_links (sub, account_id, email, refresh_token, status, scopes, created_at, updated_at) VALUES (?, ?, ?, 'sealed-junk', 'ok', '', 0, 0)", `sub-x${i}`, `acct-${i}`, `x${i}@example.com`);
@@ -488,6 +462,6 @@ test("a calendar whose plan read keeps failing goes to the back, so other calend
       `ch-x${i}`, `acct-${i}`, `sub-x${i}`, s.now() + DAY);
   }
   await s.db.run("INSERT INTO calendar_sync (google_sub, calendar_id, read_at, planned_at) VALUES ('sub-1', 'ann@example.com', 0, 1) ON CONFLICT (google_sub, calendar_id) DO UPDATE SET planned_at = 1");
-  await planAhead(s.deps);   // the five fail
+  await planAhead(s.deps);
   assert.equal(await planAhead(s.deps), 1, "Ann's calendar is planned on the next run");
 });

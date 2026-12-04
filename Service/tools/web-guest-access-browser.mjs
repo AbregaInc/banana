@@ -1,4 +1,3 @@
-// Fictional local preview only. No invitation email is sent.
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const origin = process.env.PREVIEW_URL || 'http://localhost:18999';
@@ -39,7 +38,6 @@ try {
   await page.locator('.share-invitation').waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  // Simulate the genuine empty-list response to verify first-guest discovery.
   await page.route('**/app/api/shares', async route => {
     if (route.request().method() === 'GET') await route.fulfill({ json: { shares: [], emailEnabled: true } });
     else await route.continue();

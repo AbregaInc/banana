@@ -59,8 +59,6 @@ def main():
                  WHEN 'calendar' THEN 3 WHEN 'otherCalendar' THEN 4 ELSE 5 END""", a.local),
         ["step", "shown", "continued", "skipped"])
 
-    # A copy counts as active once a day, with its days since first opened: the copies first opened
-    # in a week are its day-0 count, and day 1/7/30 counts over that are who came back.
     table("Coming back, by the week first opened", query(f"""
         SELECT cohort, SUM(CASE WHEN since = 0 THEN count ELSE 0 END) AS new,
                SUM(CASE WHEN since = 1 THEN count ELSE 0 END) AS day1,
@@ -75,7 +73,6 @@ def main():
         WHERE event = 'feature' AND {where} GROUP BY name, detail ORDER BY times DESC""", a.local),
         ["feature", "detail", "times"])
 
-    # Each copy reports its setup once a day: a fact's answers as shares of the copies reporting it.
     table("How copies are set up (share of reports)", query(f"""
         SELECT name AS fact, detail AS answer, SUM(count) AS reports,
                ROUND(100.0 * SUM(count) / SUM(SUM(count)) OVER (PARTITION BY name), 1) AS percent
@@ -87,7 +84,6 @@ def main():
         WHERE event = 'failure' AND {where} GROUP BY name ORDER BY times DESC""", a.local),
         ["failure", "times"])
 
-    # One row per account a day it was active (account_usage), whatever its devices sent.
     table("Signed-in accounts active per day (last 14 days)", query("""
         SELECT day, COUNT(DISTINCT account_id) AS accounts FROM account_usage
         WHERE event = 'active' AND day >= date('now', '-14 days') GROUP BY day ORDER BY day DESC""", a.local),

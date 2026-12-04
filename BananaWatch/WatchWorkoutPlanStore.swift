@@ -10,10 +10,6 @@ final class WatchWorkoutPlanStore: ObservableObject {
 
     private let defaultsKey = "cachedWorkoutPlan"
 
-    /// The raw bytes last applied (from `init`'s defaults read, or a prior `apply`), so a
-    /// context push carrying the same plan we already hold can skip the decode + UserDefaults
-    /// write entirely — it rides along on every unrelated applicationContext push (play/pause,
-    /// settings, calendar) since WatchConnectivity always resends the whole merged dict.
     private var lastAppliedData: Data?
 
     private init() {

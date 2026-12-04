@@ -7,35 +7,23 @@ import UIKit
 import AppKit
 #endif
 
-/// The body of a message and what goes with it (MAIL-UX 6.3.4, 6.3.5): the editor, the files
-/// attached, and the format bar (bold, italic, underline, a link, bullets, numbers, a quote), which
-/// Aa in the footer (`MailComposerTools`) shows and hides.
-///
-/// **The text is the model's.** The editor is the system's (`TextEditor` over an
-/// `AttributedString`); the only state here is where the caret is and what the bar shows of it, so
-/// the view tree being thrown away behind a backgrounded phone loses nothing he typed.
 struct MailComposerBodyArea: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     @ObservedObject private var formatModel: MailComposerFormat
     var focused: FocusState<MailComposerModel.Field?>.Binding
-    /// The card is too narrow for the footer to hold the paperclip and Aa: they are here instead.
     let toolsBelow: Bool
 
     @State private var selection = AttributedTextSelection()
     @State private var format = MailFormatState()
-    /// How many lines the body has, so that the editor grows with them, to the most it may.
     @State private var lines = 1
-    /// The bar is shown until it is hidden; a sheet and a card remember it alike.
     @AppStorage("mailFormatBarShown") private var showsCardBar = true
-    /// In the box (direction A) it is hidden until Aa asks for it.
     @AppStorage(MailComposerBoxStyle.formatBarKey) private var showsBoxBar = false
     @Environment(\.mailComposerBox) private var box
     private var showsBar: Bool { box == nil ? showsCardBar : showsBoxBar }
     @Binding var linking: Bool
     @State private var linkText = ""
     @State private var linkTarget = AttributedTextSelection()
-    /// Who registered this view's chords on the Mac (`MailComposerChords`).
     @State private var chordOwner = UUID()
 
     init(session: MailSession, model: MailComposerModel, focused: FocusState<MailComposerModel.Field?>.Binding,
@@ -71,7 +59,6 @@ struct MailComposerBodyArea: View {
             model.format.bodyFocused = field == .body
         }
         .onChange(of: model.caretToEnd) { _, _ in
-            // Text was put in for him while the caret was on its way: it is after it.
             guard focused.wrappedValue == .body else { return }
             selection = AttributedTextSelection(insertionPoint: model.rich.endIndex)
         }
@@ -96,21 +83,6 @@ struct MailComposerBodyArea: View {
         #endif
     }
 
-    // MARK: The keys
-
-    /// The editor's keys that the editor does not take itself: ⌘K, the lists and the quote, a plain
-    /// paste, and on the Mac ⌘B, ⌘I and ⌘U. UIKit's editor takes those three; an `NSTextView`
-    /// takes them through the Format menu's key equivalents, and the Mac app has no Format menu
-    /// (`MacCommands`), so they are bound here, to the toggle the format bar's buttons run, and
-    /// the bar's highlight follows as it does for a click. (`TextFormattingCommands` was the other
-    /// way: a Format menu with fonts, spacing and alignment, none of which the draft can keep, on
-    /// every section of the app, acting on any text field's attributes behind the model's back.)
-    ///
-    /// On a touch device these are hidden buttons, as the composer's others are, on only while the
-    /// body has the caret. On the Mac the chords are read from the event's exact modifiers
-    /// (`MailComposerChord`: SwiftUI's own match does not count Shift, and every one of these has
-    /// a twin one Shift away) and this view registers what each does (`registerChords`). ⌘K is
-    /// the exception on both: it has no twin, and without selected words it is the command menu's.
     private var keys: some View {
         let inBody = focused.wrappedValue == .body
         return Group {
@@ -134,8 +106,6 @@ struct MailComposerBodyArea: View {
     }
 
     #if os(macOS)
-    /// What the Mac's chords do in the body: only while the caret is in it. In To or Subject a
-    /// chord is the composer's and does nothing; it is not passed on to File ▸ Library or the like.
     private func registerChords() {
         let chords = model.chords, owner = chordOwner
         func register(_ chord: MailComposerChord, _ run: @escaping () -> Void) {
@@ -150,8 +120,6 @@ struct MailComposerBodyArea: View {
         register(.pastePlain) { pastePlain() }
     }
     #endif
-
-    // MARK: Doing
 
     enum Action {
         case trait(MailFormatting.Trait)
@@ -187,7 +155,6 @@ struct MailComposerBodyArea: View {
             linkText = existing.absoluteString
             linking = true
         } else if MailFormatting.looksLikeAnAddress(words), let url = MailFormatting.link(from: words) {
-            // The words are the address: nothing to ask.
             MailFormatting.setLink(url, in: &model.rich, selection: &selection)
             refresh()
         } else {
@@ -232,10 +199,6 @@ struct MailComposerBodyArea: View {
     }
 }
 
-// MARK: - The editor
-
-/// The system's text editor over the body. Return in a list or a quote goes on with the same mark,
-/// and ends the list on an empty item.
 private struct MailRichEditor: View {
     @ObservedObject var model: MailComposerModel
     var focused: FocusState<MailComposerModel.Field?>.Binding
@@ -243,18 +206,12 @@ private struct MailRichEditor: View {
     let lines: Int
     @ScaledMetric(relativeTo: .body) private var lineHeight = DS.Space.xl
     @Environment(\.mailComposerBox) private var box
-    /// The height the body's text takes at this width, four lines at most: the docked box grows
-    /// with what he types, wrapped lines included, to that and no further.
     @State private var written: CGFloat = 0
 
-    /// Ignore selection-only writes. The model retains changed text immediately and defers
-    /// its view notification until the native editor's storage callback has unwound.
     private var text: Binding<AttributedString> {
         Binding(get: { model.rich }, set: { new in if new != model.rich { model.rich = new } })
     }
 
-    /// At least as tall as its lines, a line more for the one being written, and no taller than the
-    /// composer allows; the editor scrolls past that.
     private var height: CGFloat {
         min(max(DS.Mail.composerBodyMin, lineHeight * CGFloat(lines + 1)), DS.Mail.composerBodyMax)
     }
@@ -272,8 +229,6 @@ private struct MailRichEditor: View {
             }
     }
 
-    /// The card's editor grows by lines to its most; the docked box's by what the text takes, one
-    /// line to four; the box at full height gives it all the room there is.
     @ViewBuilder private func sized(_ editor: some View) -> some View {
         switch box {
         case nil:
@@ -298,7 +253,6 @@ private struct MailRichEditor: View {
     }
 }
 
-/// Quick Look for the files on the draft.
 private struct MailFilePreview: ViewModifier {
     @ObservedObject var files: MailComposerFiles
 
@@ -307,10 +261,6 @@ private struct MailFilePreview: ViewModifier {
     }
 }
 
-// MARK: - The format bar
-
-/// Bold, italic, underline, a link; bullets, numbers, a quote. A button is on when all of the
-/// selection has it (or, with nothing selected, when what is typed next will).
 private struct MailFormatBar: View {
     let state: MailFormatState
     let linking: Bool
@@ -360,7 +310,6 @@ private struct MailFormatBar: View {
         .help(label)
     }
 
-    /// Where the link goes, for words that are not an address themselves.
     private var linkField: some View {
         HStack(spacing: DS.Space.s) {
             TextField("Link address", text: $linkText)
@@ -386,8 +335,6 @@ private struct MailFormatBar: View {
                 .accessibilityLabel("Cancel")
         }
         .buttonStyle(.borderless)
-        // Made in the update that shows it, so on the Mac the first assignment finds no field and
-        // the caret stays where it was: chased until the field has it (`MailCaretChase`).
         .task {
             linkFocused = true
             await MailCaretChase.run(isWanted: { !Task.isCancelled }, isThere: { linkFocused },

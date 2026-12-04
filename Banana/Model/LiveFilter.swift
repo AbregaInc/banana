@@ -1,14 +1,11 @@
 import Foundation
 
-/// Versioned query meaning shared by the Apple clients and web. Interpretation never executes
-/// query fragments: each adapter accepts only fields it supports and binds values as parameters.
 struct LiveFilter: Codable, Hashable, Sendable {
     struct Term: Codable, Hashable, Identifiable, Sendable {
         var field: String
         var op: String
         var value: String
         var label: String? = nil
-        /// What the chip calls the field when the scope gives it a plainer word ("From" in Mail).
         var heading: String? = nil
         var id: String { field + ":" + op + ":" + value }
         var title: String {
@@ -23,7 +20,6 @@ struct LiveFilter: Codable, Hashable, Sendable {
     var scope: String
     var terms: [Term] = []
     var firstWeekday: Int? = nil
-    // Clarifications are ephemeral, never persisted as an executable query.
     var issues: [String] = []
     var text: String { terms.filter { $0.field == "text" }.map(\.value).joined(separator: " ") }
     func value(_ field: String) -> String? { terms.first { $0.field == field }?.value }
@@ -64,7 +60,6 @@ struct LiveFilter: Codable, Hashable, Sendable {
             return DateInterval(start: add(component, offset, current.start), end: add(component, offset, current.end))
         }
     }
-    /// Prepare validation, date boundaries and aliases once for a result set, not once per row.
     func predicate(now: Date = Date(), calendar: Calendar = .current) -> @Sendable (Date, String, String?, Double?) -> Bool {
         let valid = canRun, range = interval(now: now, calendar: calendar), conditions = terms
         let aliases = ["strength":["strength", "weight", "resistance"], "running":["running", "run"], "walking":["walking", "walk"], "cycling":["cycling", "bike", "biking"], "swimming":["swimming", "swim"]]
@@ -78,7 +73,7 @@ struct LiveFilter: Codable, Hashable, Sendable {
                     guard let kind else { return false }
                     return (aliases[term.value] ?? [term.value]).contains { kind.localizedCaseInsensitiveContains($0) }
                 case "duration": guard let duration, let n = Double(term.value) else { return false }; return term.op == "gt" ? duration > n * 60 : duration < n * 60
-                default: return true // Other fields are enforced by the scope's query adapter.
+                default: return true
                 }
             }
         }
@@ -112,7 +107,6 @@ enum LiveFilterParser {
                 rest = (rest as NSString).replacingCharacters(in: match.range, with: " ")
             }
         }
-        // Quoted text is literal, even when it contains words such as "today" or "archived".
         take(try! NSRegularExpression(pattern: "\"([^\"]+)\"")) { m, s in result.terms.append(.init(field: "text", op: "contains", value: s.substring(with: m.range(at: 1)))) }
         if rest.range(of: #"\b(?:or|either)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
             result.issues.append("Use one set of conditions at a time; alternatives joined by ‘or’ are not supported yet.")
@@ -137,11 +131,9 @@ enum LiveFilterParser {
             }
         }
         if scope == "mail" || scope == "plan" {
-            // A visible contains predicate, never a guess at a unique contact's identity.
             let pattern = #"\b(?:from|with)\s+([^,;]+?)(?=\s+(?:about|excluding|except)\b|[,;]|$)"#
             take(try! NSRegularExpression(pattern: pattern, options: .caseInsensitive)) { m, s in
                 let value = s.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-                // Mail matches the sender; Plan matches anyone at the event.
                 if !value.isEmpty { result.terms.append(.init(field: "person", op: "contains", value: value, heading: scope == "mail" ? "From" : "With")) }
             }
         }
@@ -161,8 +153,6 @@ enum LiveFilterParser {
 }
 
 extension LiveFilter {
-    /// MailPlace keeps its independent String query contract; this versioned grammar is decoded
-    /// only at the adapter boundary. Invalid/future structured queries fail closed.
     var searchExpression: String {
         "banana-filter:" + ((try? JSONEncoder().encode(self).base64EncodedString()) ?? "invalid")
     }

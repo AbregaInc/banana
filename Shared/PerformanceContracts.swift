@@ -34,8 +34,6 @@ public struct PerformanceScenarioRequest: Codable, Equatable, Sendable {
     public var gitCommit: String
     public var fixtureDigest: String
 
-    /// Tethered runs intentionally keep the device connected to power and networking. They are
-    /// useful for unattended CPU/wakeup/memory comparisons, but not battery-drain measurements.
     public var isTetheredMeasurement: Bool {
         variant == "tethered" || variant.hasPrefix("tethered-")
     }

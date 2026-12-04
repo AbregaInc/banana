@@ -43,14 +43,12 @@ final class CatalogFoodLinkTests: XCTestCase {
     }
 }
 
-/// What an agent's event draft takes from the words when the model left the place out.
 final class EventWordsLocationTests: XCTestCase {
     func testThePlaceSaidAfterTheTimeIsRead() {
         XCTAssertEqual(EventPhrase.parse("Dinner with Noor at 5 at Taco Bell").location, "Taco Bell")
     }
 }
 
-/// One field for where: a link is the video call, a place is a place.
 final class EventWhereTests: XCTestCase {
     func testLinksAreVideoCallsAndPlacesArePlaces() {
         XCTAssertEqual(EventWhere.link(in: "meet.google.com/abc-defg-hij"), "meet.google.com/abc-defg-hij")

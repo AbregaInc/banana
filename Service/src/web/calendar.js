@@ -1,5 +1,3 @@
-// Port of GoogleEventWindowBuilder, CalendarEventTitlePolicy and AllDayEvents.
-// Keep these decisions aligned with Banana/Model; web-calendar.test.js mirrors their native cases.
 import { calendarSettings, isAccountOwnedCalendar } from '../calendar-preferences.js';
 export { calendarSettings } from '../calendar-preferences.js';
 import { externalSyncCopy, isBananaWritten, isPrivacyPlaceholder, sourceKey } from '../external-sync-copy.js';
@@ -19,7 +17,6 @@ for(const code of Object.keys(flightData.airports).sort()){
 }
 for(const [city,code]of Object.entries(flightData.mainAirport))if(flightData.airports[code])cities.set(city,code);
 const airlineCodes=new Set(flightData.airlineCodes),ordinary=new Set(flightData.everydayCapitals),months=new Set(flightData.months),weekdays=new Set(flightData.weekdays);
-// The native parser's confidence gate. Flights at the same times key by destination, not title.
 export function flightDestination(title,location='',notes=''){
   const hay=`${title}\n${notes}\n${location}`,low=hay.toLowerCase();
   let confidence=/http:\/\/|https:\/\/|zoom\.|meet\.google|teams\.microsoft|webex/i.test(location)?-5:0;
@@ -48,7 +45,6 @@ export function flightDestination(title,location='',notes=''){
 }
 export function includesCalendar(cal,email,record){
   const {settings,excludedCalendars}=calendarSettings(record);
-  // A write-back exclusion only stops writing; it must not hide the calendar from Plan.
   const encoded='google-calendar:'+btoa(String.fromCharCode(...new TextEncoder().encode(cal.id)));
   if((settings.excludedCalendarIDs??[]).includes(encoded))return false;
   if ((record?.v ?? record)?.calendarIDsAreGoogle === true) return true;
@@ -58,7 +54,6 @@ export function includesCalendar(cal,email,record){
 export function isViewerOwnedCalendar(cal,email){
   return isAccountOwnedCalendar(cal,email);
 }
-// Keep the writer's exact legacy FNV fingerprint, including Foundation's reference-date bits.
 export function mirrorID(title,start,end){
   const bits=value=>{const b=new ArrayBuffer(8),v=new DataView(b);v.setFloat64(0,value/1000-978307200);return v.getBigUint64(0).toString();};
   const text=[trim(title).toLowerCase(),bits(start),bits(end)].join('\u001f');
@@ -75,8 +70,6 @@ const copySources=e=>{
 };
 export function calendarAgenda(fetched,record,options={}){
   const {settings}=calendarSettings(record),events=[];
-  // Only the original is listed: a Busy copy whose source is in this read is hidden, whoever wrote
-  // it, and the source names the calendars it blocks (GoogleEventWindowBuilder.hidingVisibleCopies).
   const visible=new Set(),blocksOn=new Map(),hidden=new Set();
   for(const {event:e,calendar:cal} of fetched)if(e.status!=='cancelled'&&e.id&&!copySources(e).size)visible.add(sourceKey(cal.id,e.id));
   for(const {event:e,calendar:cal} of fetched){
@@ -134,7 +127,6 @@ export function calendarAgenda(fetched,record,options={}){
       const key=e._placeholder?`placeholder:${normalizedTitle(e.title)}`:flight?`✈${flight}`:e._uid?e._uid:`title:${e._ownCalendar?'':scope}:${normalizedTitle(e.title)}`;
       add(key,e);
       if(hasMirrors&&!e.showsAsFree){
-        // A writer copies what it can see, a calendar shared with it included: register under the owner and under anyone.
         const mirror=mirrorID(e.title,e._start,e._end);
         for(const source of [e._owner?`${e._owner}\u001f${mirror}`:null,`*\u001f${mirror}`].filter(Boolean)){if(!sources.has(source))sources.set(source,new Set());sources.get(source).add(key);}
       }
@@ -143,7 +135,6 @@ export function calendarAgenda(fetched,record,options={}){
       let key=`availability:${e.calendarID}:${e.id}`;
       if(e._uid&&merged.has(e._uid))key=e._uid;
       else if(e._mirror?.startsWith('mirror-')){
-        // The one visible event with the mirror's fingerprint: the same owner's first, then anyone's (GoogleEventWindowBuilder.mirrorSource).
         const own=e._owner?sources.get(`${e._owner}\u001f${e._mirror}`):null,any=sources.get(`*\u001f${e._mirror}`);
         if(own?.size===1)key=[...own][0];
         else if(any?.size===1)key=[...any][0];

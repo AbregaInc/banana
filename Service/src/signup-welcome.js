@@ -1,4 +1,3 @@
-// Claim before contacting the provider. A lost acknowledgement must not send a second welcome.
 export async function deliverSignupWelcomes({ db, config, email, now }) {
   if (!config.welcomeReplyTo || !email?.enabled) return;
   const rows = await db.all(
@@ -22,7 +21,6 @@ export async function deliverSignupWelcomes({ db, config, email, now }) {
         subject: "Welcome to Banana", text: paragraphs.join("\n\n"),
       });
     } catch (error) {
-      // An explicit rate limit means the provider rejected the send. Other outcomes may be ambiguous.
       const retry = Number(error?.status ?? error?.statusCode) === 429;
       await db.run("UPDATE signup_welcomes SET state = ?, available_at = ? WHERE account_id = ?",
         retry ? "pending" : "unknown", now() + 15 * 60_000, row.account_id);

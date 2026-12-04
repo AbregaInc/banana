@@ -1,17 +1,9 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The composer's header rows (MAIL-UX 6.3.1, 6.3.3): To, then Cc and Bcc once asked for, then
-/// From when there is more than one address to send as, with the suggestions under the row they are
-/// for. Every row completes against the people in his mail, makes chips, and takes them back to be
-/// changed; "Cc Bcc" at the end of the To row asks for the other two, and so do ⇧⌘C and ⇧⌘B.
-///
-/// It observes the composer's model and nothing else, as the composer does.
 struct MailRecipientsView: View {
     @ObservedObject var model: MailComposerModel
     var focused: FocusState<MailComposerModel.Field?>.Binding
-    /// The box (direction A): one "Cc" at the end of To that brings Cc and Bcc, and From folded into
-    /// To's own menu, shown only when there is more than one address to send as.
     var compact = false
 
     @State private var toSelection: TextSelection?
@@ -34,7 +26,6 @@ struct MailRecipientsView: View {
         }
         .background { MailRecipientShortcuts(model: model) }
         .onChange(of: model.caretToEnd) { _, _ in
-            // Text was put in for him: the caret is after it.
             switch focused.wrappedValue {
             case .to: toSelection = TextSelection(insertionPoint: model.toText.endIndex)
             case .cc: ccSelection = TextSelection(insertionPoint: model.ccText.endIndex)
@@ -53,8 +44,6 @@ struct MailRecipientsView: View {
     }
 }
 
-/// ⇧⌘O, ⇧⌘C and ⇧⌘B (MAIL-UX 4.2.6): the caret goes to the row, which appears if it was not there.
-/// Always in the tree, hidden, because the visible words are gone once the row is shown.
 private struct MailRecipientShortcuts: View {
     @ObservedObject var model: MailComposerModel
 
@@ -70,8 +59,6 @@ private struct MailRecipientShortcuts: View {
     }
 }
 
-/// The words in front of a row: To, Cc, From, Subject. Their column grows with the text size, so
-/// that at an accessibility size "Subject" is still one word and not one letter a line.
 struct MailRowLabel: View {
     let text: String
     @ScaledMetric(relativeTo: .subheadline) private var width = DS.Mail.composerLabel
@@ -85,8 +72,6 @@ struct MailRowLabel: View {
     }
 }
 
-/// How far a list under a row is set in, to start where the row's text does: the label's column
-/// at the text size in force, and the gap after it.
 struct MailRowIndent: ViewModifier {
     @ScaledMetric(relativeTo: .subheadline) private var width = DS.Mail.composerLabel
 
@@ -94,8 +79,6 @@ struct MailRowIndent: ViewModifier {
         content.padding(.leading, width + DS.Space.s)
     }
 }
-
-// MARK: - One row of people
 
 private struct MailRecipientRow: View {
     @ObservedObject var model: MailComposerModel
@@ -141,8 +124,6 @@ private struct MailRecipientRow: View {
                   selection: $selection)
             .textFieldStyle(.plain)
             .focused(focused, equals: field.field)
-            // In the box the field keeps to the chips' line and takes what is left of it: a full
-            // width of its own pushed an empty line between the people and the text.
             .frame(minWidth: compact ? DS.Mail.composerTypingCompact : DS.Mail.composerTyping)
             .layoutValue(key: MailFlowFills.self, value: true)
             .layoutValue(key: MailFlowStaysOnLine.self,
@@ -179,10 +160,6 @@ private struct MailRecipientRow: View {
     }
 }
 
-/// The start of a reply's To line in the box: "Reply all ⌄", and the menu switches between Reply
-/// all, Reply and Forward without losing the text (`MailComposerModel.switchReply`). With one other
-/// person on the thread Reply all and Reply are the same answer, so it says Reply and offers only
-/// Reply and Forward. Several addresses to send as add From to the same menu.
 struct MailReplyStyleMenu: View {
     @ObservedObject var model: MailComposerModel
 
@@ -197,7 +174,6 @@ struct MailReplyStyleMenu: View {
                     choice("Reply all", .replyAll, current: style)
                     choice("Reply", .reply, current: style)
                 } else {
-                    // One answer for both: Reply, whichever of the two the draft was made as.
                     choice("Reply", style == .forward ? .replyAll : style, current: style == .forward ? .forward : style)
                 }
                 choice("Forward", .forward, current: style)
@@ -234,8 +210,6 @@ struct MailReplyStyleMenu: View {
     }
 }
 
-/// The box's To label when there are several addresses to send as: a menu of them, the one in use
-/// ticked, so From takes no row of its own.
 private struct MailFromInToMenu: View {
     @ObservedObject var model: MailComposerModel
 
@@ -265,7 +239,6 @@ private struct MailFromInToMenu: View {
     }
 }
 
-/// "Cc  Bcc" at the end of the To row: the rows that are not there yet, asked for by name.
 private struct MailRevealWords: View {
     @ObservedObject var model: MailComposerModel
 
@@ -284,9 +257,6 @@ private struct MailRevealWords: View {
     }
 }
 
-/// A person he is writing to: their name if he has written to them before, their address if not,
-/// and a way to take them off. Choosing the name puts it back to be changed; an address that matches
-/// nobody he knows has a thin outline, so it is seen to be a new one.
 private struct MailRecipientChip: View {
     @ObservedObject var model: MailComposerModel
     let person: MailPerson
@@ -327,8 +297,6 @@ private struct MailRecipientChip: View {
     }
 }
 
-/// Up to six people under a row, name and then address, the first highlighted. The people he has
-/// only had mail from are by address, and say so.
 private struct MailSuggestionList: View {
     @ObservedObject var model: MailComposerModel
 
@@ -354,16 +322,11 @@ private struct MailSuggestionList: View {
             }
         }
         .modifier(MailRowIndent())
-        // A container, so each suggestion keeps its own identifier (by address) under this one.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.composerSuggestions)
     }
 }
 
-// MARK: - From
-
-/// From: the address it goes from, and when there are others, a list of them under it. Choosing one
-/// changes the signature with it. Not drawn at all when there is nothing to choose.
 private struct MailFromRow: View {
     @ObservedObject var model: MailComposerModel
 
@@ -419,7 +382,6 @@ private struct MailFromRow: View {
     }
 }
 
-/// Copying an address, from a chip's menu.
 enum MailClipboard {
     @discardableResult static func copy(_ text: String) -> Bool {
         #if os(macOS)

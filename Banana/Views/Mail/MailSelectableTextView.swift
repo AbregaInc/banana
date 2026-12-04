@@ -10,9 +10,6 @@ private enum MailSelectableAttributes {
     static let quoteDepth = NSAttributedString.Key("banana.mailQuoteDepth")
 }
 
-/// Native selectable rich text for a contiguous segment of `MailTextBlock` items.
-/// Preserves active selection across unrelated SwiftUI re-renders by updating text storage only
-/// when content or typography inputs actually change.
 struct MailSelectableTextView: View {
     let blocks: ArraySlice<MailTextBlock>
     let styled: [AttributedString?]?
@@ -86,8 +83,6 @@ struct MailSelectableTextView: View {
     }
 }
 
-// MARK: - TextKit Quote Bar Layout Manager
-
 private final class MailQuoteBarLayoutManager: NSLayoutManager {
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
@@ -122,8 +117,6 @@ private final class MailQuoteBarLayoutManager: NSLayoutManager {
         }
     }
 }
-
-// MARK: - Attributed String Builder
 
 private enum MailSelectableRenderer {
     #if os(iOS)
@@ -439,8 +432,6 @@ private enum MailSelectableRenderer {
     #endif
 }
 
-// MARK: - iOS UITextView Representable
-
 #if os(iOS)
 private struct MailUIKitTextRepresentable: UIViewRepresentable {
     let contentKey: MailSelectableTextView.ContentKey
@@ -542,8 +533,6 @@ private struct MailUIKitTextRepresentable: UIViewRepresentable {
     }
 }
 #endif
-
-// MARK: - macOS NSTextView Representable
 
 #if os(macOS)
 private struct MailAppKitTextRepresentable: NSViewRepresentable {

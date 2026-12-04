@@ -5,20 +5,16 @@ import UIKit
 import AppKit
 #endif
 
-/// Captures a stuck foreground main thread while Share usage is enabled, then reports
-/// the duration and live stack when the thread recovers.
 final class HangDetector: @unchecked Sendable {
     static let shared = HangDetector()
     static let threshold: TimeInterval = 1.5
 
-    /// Called on the detector queue when the main thread resumes.
     var onHang: (@Sendable (_ seconds: Double, _ stack: String?) -> Void)?
     private var observers: [NSObjectProtocol] = []
     @MainActor private lazy var watch = MainRunLoopHangMonitor(threshold: Self.threshold, sample: {
         MainThreadSampler.sample()
     }) { [weak self] seconds, stack in self?.onHang?(seconds, stack) }
 
-    /// Follows the app coming forward and going back. `enabled` is asked each time it comes forward.
     @MainActor
     func install(enabled: @escaping @MainActor () -> Bool) {
         guard observers.isEmpty else { return }
@@ -39,8 +35,6 @@ final class HangDetector: @unchecked Sendable {
         let arguments = ProcessInfo.processInfo.arguments
         if enabled(), let option = arguments.firstIndex(of: "--stress-test-hang-recovery"),
            let token = arguments.dropFirst(option + 1).first.flatMap(UUID.init(uuidString:)) {
-            // Keep the deliberate fixture hang local. The observer still captures its
-            // live thread stack, but the normal problem-report outbox receives nothing.
             let mode = "run-loop"
             let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             let file = folder.appendingPathComponent("stress-hang-recovery-" + mode + ".json")

@@ -1,6 +1,5 @@
 import XCTest
 
-/// Selection must survive iPad rotation, with creation actions reachable in both arrangements.
 final class NotesAdaptiveUITest: XCTestCase {
     private var app: XCUIApplication!
     private let second = "99A5F6E1-9D7D-4D98-A8EA-610EF6E13B02"
@@ -50,7 +49,6 @@ final class NotesAdaptiveUITest: XCTestCase {
         shot("notes-portrait-detail")
 
         if UIDevice.current.userInterfaceIdiom == .pad {
-            // Adding is the toolbar's field, tapped with nothing typed (BOTTOM-BAR-SHELL.md).
             let add = app.plus("notes.add")
             XCTAssertTrue(add.isHittable)
             add.tap()

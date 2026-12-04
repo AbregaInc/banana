@@ -1,18 +1,6 @@
 import Foundation
 import os
 
-/// Events the user has created that are not yet confirmed present on a calendar.
-///
-/// Creating an event used to mean waiting: the write goes to EventKit or across the network to
-/// Google, then a 300 ms debounce, then a full recompute that re-reads the calendar. Until all of
-/// that lands, the grid looks exactly as it did before, so the event you just typed appears to
-/// have gone nowhere.
-///
-/// Two things follow from holding the write here instead. The event can be drawn immediately, as
-/// itself, marked as still syncing. And when a write fails — no network, revoked access, the app
-/// killed halfway — what the user typed is not lost with it, because this is a durable record of
-/// their intent rather than a transient in-flight task. That is the half worth having: optimistic
-/// rendering is a nicety, and not silently dropping someone's event is not.
 struct PendingCalendarWrite: Codable, Identifiable, Sendable {
     typealias State = PendingWriteState
 
@@ -21,7 +9,6 @@ struct PendingCalendarWrite: Codable, Identifiable, Sendable {
     var calendarID: String?
     var createdAt: Date
     var state: State = .writing
-    /// Set once the calendar has accepted the write; this is what a later read is matched against.
     var remoteID: String?
     var lastError: String?
     var attempts: Int = 0
@@ -46,8 +33,6 @@ final class PendingCalendarWriteStore: ObservableObject {
     private let url: URL
     private let assistantReceiptsURL: URL
     private var assistantReceipts: [UUID] = []
-    /// Set when the stored file could not be read AND could not be copied aside. Saving would
-    /// then destroy the only copy of whatever was in there, so we refuse to save at all.
     private var mustRefuseSaves = false
 
     init(directory: URL = AppSupport.directory, now: Date = Date()) {
@@ -58,7 +43,6 @@ final class PendingCalendarWriteStore: ObservableObject {
             assistantReceipts = Array(receipts.suffix(128))
         }
         load(now: now)
-        // A previous build may already have an acknowledged write awaiting read-back.
         for entry in pending where entry.state == .awaitingReadBack {
             recordAssistantReceipt(for: entry)
         }
@@ -69,9 +53,6 @@ final class PendingCalendarWriteStore: ObservableObject {
         case .empty:
             pending = []
         case .loaded(let stored):
-            // Anything still claiming to be in flight cannot be: this process just started, so
-            // nothing is writing. Present them as failures so they can be retried rather than
-            // sitting as placeholders nothing will ever resolve.
             pending = stored.map { entry in
                 let recoveredState: PendingWriteState
                 if let operation = entry.input.assistantOperationID, hasAssistantReceipt(operation) {
@@ -97,7 +78,6 @@ final class PendingCalendarWriteStore: ObservableObject {
                     \(quarantinedTo.lastPathComponent, privacy: .public)
                     """)
             } else {
-                // The copy failed too, so the bytes at `url` are the only ones left. Do not write.
                 mustRefuseSaves = true
                 log.error("[pending-events] unreadable and could not be quarantined; refusing to save over it")
             }
@@ -121,16 +101,10 @@ final class PendingCalendarWriteStore: ObservableObject {
         }
     }
 
-    // MARK: - Lifecycle of one write
-
     func enqueue(input: CalendarEventInput, calendarID: String?, now: Date = Date()) throws -> UUID {
         var entry = PendingCalendarWrite(input: input, calendarID: calendarID, createdAt: now)
-        // Persist the identity before the first provider request. Do not invent one on recovery
-        // for legacy drafts: an earlier version may already have created an unmarked event.
         if entry.input.clientOperationID == nil { entry.input.clientOperationID = entry.id }
         let next = pending + [entry]
-        // A successful return permits the composer to dismiss and the provider write to begin.
-        // Publish only after the atomic disk write succeeds; otherwise the draft remains its owner.
         try persist(next)
         pending = next
         log.notice("[pending-events] enqueued; count=\(self.pending.count, privacy: .public)")
@@ -178,8 +152,6 @@ final class PendingCalendarWriteStore: ObservableObject {
         }
     }
 
-    /// Give up on one entry. The only route by which a pending event legitimately disappears
-    /// without reaching a calendar, and it is always the user's decision, never a timeout's.
     func discard(_ id: UUID) {
         pending.removeAll { $0.id == id }
         save()
@@ -195,17 +167,6 @@ final class PendingCalendarWriteStore: ObservableObject {
         save()
     }
 
-    // MARK: - Retiring confirmed writes
-
-    /// Drop placeholders whose real event has now been read back from a calendar.
-    ///
-    /// Matching prefers the identifier the calendar handed back. The fallback compares title and
-    /// start instant, for providers that do not return a usable id — deliberately strict, because
-    /// retiring a placeholder that has NOT actually arrived would make a lost event look like a
-    /// saved one, which is the failure this whole type exists to prevent.
-    ///
-    /// Takes plain identifiers rather than occurrences so the rule is pure and can be tested
-    /// without the timeline's dependency graph; the occurrence-shaped wrapper lives alongside it.
     @discardableResult
     func reconcile(confirmedRemoteIDs: Set<String>,
                    confirmedSignatures: Set<String>,
@@ -221,10 +182,6 @@ final class PendingCalendarWriteStore: ObservableObject {
                 expandedIDs.insert(master)
             }
         }
-        // Drop placeholders that have waited too long to be confirmed by a read that actually
-        // covered their calendar and date range. The write was accepted, so there is nothing to
-        // recover; what is left is a block nobody can delete because it is not an event. Logged
-        // because it means a read-back never matched, which is worth knowing.
         pending.removeAll { entry in
             let expired = PendingCalendarWriteRules.shouldExpire(
                 state: entry.state,

@@ -1,13 +1,5 @@
 import XCTest
 
-/// Covers the data-safety fix for `FitnessStore`'s `summaries.json` — the workout index sitting
-/// on top of years of the owner's recorded workouts. Exercises the pure model types
-/// (`FitnessIndexSnapshot`/`FitnessIndexLoader`/`FitnessSessionSummary`, all in
-/// `Shared/FitnessModels.swift`) and the shared `SnapshotLoader`/`LossyArray` directly, entirely
-/// against throwaway temp files — never `FitnessStore` itself, which would pull in
-/// `CloudFitnessSync`/`AppSupport`'s real Application Support directory on first
-/// singleton touch (see `SnapshotPersistenceTests`'s doc comment for the same reasoning applied to
-/// `ListenHistoryStore`/`PodcastLibrary`). Never touches the real `summaries.json`.
 final class FitnessIndexPersistenceTests: XCTestCase {
     private func makeTempDirectory(_ label: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -15,8 +7,6 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
-
-    // MARK: - Fixture helpers
 
     private func makeSession(id: UUID = UUID(), start: Date = Date(timeIntervalSince1970: 1_700_000_000)) -> FitnessSession {
         var samples: [FitnessSample] = []
@@ -35,11 +25,6 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         FitnessSessionSummary(session: makeSession(id: id, start: start))
     }
 
-    /// Round-trips a summary through the real encoder so date/UUID fields land in their actual
-    /// on-disk shape, then hands back a mutable JSON object a test can selectively corrupt —
-    /// avoids hand-guessing Foundation's default `Date` encoding (a raw `timeIntervalSinceReferenceDate`
-    /// double, not an ISO string, since neither `FitnessStore` nor this test configures a custom
-    /// `dateEncodingStrategy`).
     private func jsonObject(from summary: FitnessSessionSummary) throws -> [String: Any] {
         let data = try JSONEncoder().encode(summary)
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -49,8 +34,6 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: object)
     }
 
-    // MARK: - Index level: FitnessIndexLoader / FitnessIndexSnapshot
-
     func testIndex_oneCorruptSummaryAmongSeveralLoadsTheGoodOnesAndReportsDroppedCount() throws {
         let dir = try makeTempDirectory("FitnessIndex")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -58,8 +41,6 @@ final class FitnessIndexPersistenceTests: XCTestCase {
 
         let good1 = makeSummary()
         let good2 = makeSummary()
-        // `id` is FitnessSessionSummary's one hard requirement besides `start` — a non-UUID string
-        // fails exactly like a corrupted on-disk value would.
         var corrupt = try jsonObject(from: makeSummary())
         corrupt["id"] = "not-a-uuid"
 
@@ -100,12 +81,7 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         }
     }
 
-    // MARK: - Summary level: FitnessSessionSummary.init(from:)
-
     func testSummary_missingNewlyAddedKeysStillLoads() throws {
-        // Only the two required fields present — every other key, including series added this
-        // session (speedSeries, derivedCadenceSeries, …), absent entirely, as a summary saved
-        // before those fields existed would be.
         let id = UUID()
         let json = #"{"id":"\#(id.uuidString)","start":0}"#
         let decoded = try JSONDecoder().decode(FitnessSessionSummary.self, from: Data(json.utf8))
@@ -124,25 +100,16 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         XCTAssertNil(decoded.end)
     }
 
-    /// `id` is the identity `FitnessStore` uses to find this session's raw `<id>.samples` file — a
-    /// summary that can't produce one must be dropped (by the enclosing `LossyArray`), never kept
-    /// under a fabricated fresh id that would silently orphan the real file forever.
     func testSummary_missingRequiredIDFailsToDecode() {
         let json = #"{"start":0}"#
         XCTAssertThrowsError(try JSONDecoder().decode(FitnessSessionSummary.self, from: Data(json.utf8)))
     }
 
-    /// `start` is the workout's place in every chronological list and chart — defaulting it (the
-    /// old behavior defaulted to `.distantPast`) would misplace a real workout at the dawn of time
-    /// rather than dropping the unreadable record.
     func testSummary_missingRequiredStartFailsToDecode() {
         let json = #"{"id":"\#(UUID().uuidString)"}"#
         XCTAssertThrowsError(try JSONDecoder().decode(FitnessSessionSummary.self, from: Data(json.utf8)))
     }
 
-    /// A round trip of a realistic summary — populated `route`/`heartRateSeries`/`speedSeries`/
-    /// `insights`/etc. from `FitnessSessionSummary(session:)`, the same path `FitnessStore.install`
-    /// uses — must be byte-for-byte unchanged, not just individually-tolerant of missing keys.
     func testSummary_roundTripOfARealisticSummaryIsUnchanged() throws {
         let original = makeSummary()
         XCTAssertFalse(original.route.isEmpty)
@@ -155,11 +122,6 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         XCTAssertEqual(decoded, original)
     }
 
-    /// One malformed point inside a downsampled series (here `route`, missing `lon`) costs that
-    /// one point, not the whole summary — and, at the index level, not the whole workout's
-    /// multi-megabyte `.samples` companion file's only reference. Before wrapping these series in
-    /// `LossyArray`, this exact JSON would have failed `FitnessSessionSummary.init(from:)`
-    /// entirely.
     func testSummary_corruptPointWithinNestedSeriesIsDroppedNotFatal() throws {
         let id = UUID()
         let json = """
@@ -177,10 +139,6 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         XCTAssertEqual(decoded.route.map(\.lat), [37.0, 37.2])
     }
 
-    /// A malformed VALUE at a present key (as opposed to an absent key, which plain
-    /// `decodeIfPresent` already tolerates) must also not sink the whole summary —
-    /// `FailableDecodable` is what closes that gap for single-value optional fields like
-    /// `insights`/`outdoorConditions`.
     func testSummary_malformedInsightsValueIsDroppedNotFatal() throws {
         let id = UUID()
         let json = #"{"id":"\#(id.uuidString)","start":0,"insights":"not an object"}"#
@@ -188,36 +146,18 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         XCTAssertNil(decoded.insights)
     }
 
-    // MARK: - Plausibility guard: FitnessSessionSummary.hasPlausibleStart
-    //
-    // Covers the second hole in the CloudFitnessSync routing-guard fix: a record named
-    // `workout-<uuid>` whose payload decodes cleanly (a syntactically valid `Date`) but whose
-    // `start` is `.distantPast` — the sentinel value a corrupt/misrouted payload falls back to.
-    // `CloudFitnessSync.apply` isn't reachable from this test target (see this file's own doc
-    // comment), so these tests exercise the shared, pure rule the cloud-adopt path calls
-    // (`hasPlausibleStart`) directly, plus its enforcement at the local-disk load path
-    // (`FitnessIndexSnapshot`/`FitnessIndexLoader`), which IS reachable here.
-
     func testPlausibility_distantPastStartIsNotPlausible() {
         var summary = makeSummary()
         summary.start = .distantPast
         XCTAssertFalse(summary.hasPlausibleStart)
     }
 
-    /// A real, old-but-genuine workout — e.g. one HealthKit backfill imports from years before
-    /// this app existed — must not be caught by the same guard that rejects the sentinel. The
-    /// floor sits years before this fixture's date, comfortably below any real workout, but the
-    /// rejection is on `start` alone, so age by itself is never disqualifying.
     func testPlausibility_legitimatelyOldStartIsPlausible() {
         var summary = makeSummary()
-        summary.start = Date(timeIntervalSince1970: 1_420_070_400)   // 2015-01-01 UTC
+        summary.start = Date(timeIntervalSince1970: 1_420_070_400)
         XCTAssertTrue(summary.hasPlausibleStart)
     }
 
-    /// Zero samples and empty series must not, by themselves, make an otherwise-plausible record
-    /// look corrupt — see `hasPlausibleStart`'s doc comment for why a real but sparse record (a
-    /// manual Health app entry, a summary-only third-party import) can legitimately look like
-    /// this. The guard is `start`-only, so a recent-but-empty record stays plausible.
     func testPlausibility_emptyButPlausibleRecordIsNotRejected() throws {
         let id = UUID()
         let json = #"{"id":"\#(id.uuidString)","start":1700000000}"#
@@ -234,10 +174,6 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         XCTAssertTrue(summary.hasPlausibleStart)
     }
 
-    /// The index-load half of the guard: a distant-past summary reaching `summaries.json` (e.g.
-    /// adopted by a build that predates this fix, or restored from an old backup) must not
-    /// repopulate the in-memory index, and must be reported separately from a genuine decode
-    /// failure so a caller can log it with its id.
     func testIndex_distantPastSummaryIsRejectedAndReportedSeparatelyFromDecodeFailures() throws {
         let dir = try makeTempDirectory("FitnessIndex")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -258,15 +194,13 @@ final class FitnessIndexPersistenceTests: XCTestCase {
         XCTAssertEqual(snapshot.rejectedImplausibleIDs, [phantom.id])
     }
 
-    /// A legitimately old-but-plausible summary on disk must load normally — the guard must never
-    /// cost a real workout its place in the index.
     func testIndex_legitimatelyOldSummaryOnDiskLoadsNormally() throws {
         let dir = try makeTempDirectory("FitnessIndex")
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("summaries.json")
 
         var old = makeSummary()
-        old.start = Date(timeIntervalSince1970: 1_420_070_400)   // 2015-01-01 UTC
+        old.start = Date(timeIntervalSince1970: 1_420_070_400)
         let array: [Any] = [try jsonObject(from: old)]
         try data(from: array).write(to: url)
 

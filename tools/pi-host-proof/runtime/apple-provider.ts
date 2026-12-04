@@ -32,7 +32,6 @@ type RequestPart = TextContent | ThinkingContent | ImageContent | ToolCall;
 
 export type NativeRequestContext = TranscriptContext | { readonly messages: ReadonlyArray<{ role: string; [key: string]: unknown }> };
 
-// Each native call is one generation. It never executes application capabilities.
 export function requestNativeGeneration(request: NativeModelRequest | Record<string, unknown>, signal?: AbortSignal): Promise<NativeModelResult> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -111,8 +110,6 @@ export function nativeRequest(
       .map((message): NativeMessage => {
         if (message.role === 'assistant') {
           const msg = message as unknown as AssistantMessage;
-          // On a switch back to Apple, keep the other model's answer and tool calls.
-          // Its private reasoning is provider-specific and cannot enter Apple's transcript.
           const content =
             !allowReasoning && msg.provider === 'mac-local'
               ? msg.content.filter((part) => part.type !== 'thinking')
@@ -135,7 +132,6 @@ export function nativeRequest(
         };
       }),
     ...(allowReasoning ? { reasoning: options.reasoning ?? 'off' } : {}),
-    // A task that always ends in a tool: the native model constrains every turn to a tool call.
     ...(options.toolChoice === 'required' ? { toolChoice: 'required' as const } : {}),
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
     ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
@@ -168,7 +164,6 @@ export function appleFoundationProvider({
   return nativeModelProvider({ model, generate, buildRequest: appleRequest, name: 'Apple Foundation Models' });
 }
 
-// Banana's application policy is separate from the generic Apple provider used by host proofs.
 export function bananaFoundationProvider({
   generate = requestNativeGeneration,
   ...options
@@ -179,8 +174,6 @@ export function bananaFoundationProvider({
   return appleFoundationProvider({ ...options, generate: (request, signal) => routeGeneration(request, generate, signal) });
 }
 
-// Public Pi provider adapter shared by Apple's model and the separate local Mac engine.
-// toolChoice is a provider-level option: 'required' makes every generation from this provider a tool call.
 export function nativeModelProvider({
   model,
   generate = requestNativeGeneration,
@@ -269,7 +262,6 @@ export function nativeModelProvider({
             events.push({ type: 'toolcall_end', contentIndex: index, toolCall: part as ToolCall, partial: message });
           }
         }
-        // Token usage is unknown on the capture/error path. Zero means unreported, never an estimate.
         const doneReason: Extract<StopReason, 'toolUse' | 'stop'> = ids.size ? 'toolUse' : 'stop';
         message.stopReason = doneReason;
         events.push({ type: 'done', reason: doneReason, message });

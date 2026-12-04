@@ -1,4 +1,3 @@
-// Pure component comparison against a retained pre-optimization module.
 import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
 import assert from 'node:assert/strict';

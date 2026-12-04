@@ -49,7 +49,6 @@ final class GmailIntentDeliveryTests: XCTestCase {
         let pausedUntil = await worker.pausedUntil(account: "a@example.com")
         XCTAssertEqual(pausedUntil, 6_000, "the first pause is five seconds")
         let (profiles, writes) = (await api.profiles, await api.writes)
-        // The other message is not tried while the account is paused: no read, no write.
         for at: Int64 in [1_001, 3_000, 5_999] {
             let idle = try await worker.deliverNext(account: "a@example.com", at: at)
             XCTAssertEqual(idle, .idle)
@@ -57,7 +56,6 @@ final class GmailIntentDeliveryTests: XCTestCase {
         let (profilesAfter, writesAfter) = (await api.profiles, await api.writes)
         XCTAssertEqual(profilesAfter, profiles)
         XCTAssertEqual(writesAfter, writes)
-        // When it ends the account tries again.
         let again = try await worker.deliverNext(account: "a@example.com", at: 6_001)
         XCTAssertEqual(again, .deferred)
         let writesThen = await api.writes
@@ -93,14 +91,12 @@ final class GmailIntentDeliveryTests: XCTestCase {
         try await record(store)
         await api.configure(error: .limited(.user, retryAfter: nil), applies: false)
         _ = try await worker.deliverNext(account: "a@example.com", at: 1_000)
-        _ = try await worker.deliverNext(account: "a@example.com", at: 6_001)   // refused again: 10 s
+        _ = try await worker.deliverNext(account: "a@example.com", at: 6_001)
         await api.configure()
         let confirmed = try await worker.deliverNext(account: "a@example.com", at: 40_000)
         XCTAssertEqual(confirmed, .confirmed)
         let cleared = await worker.pausedUntil(account: "a@example.com")
         XCTAssertNil(cleared)
-        // The next refusal starts from five seconds again. The fake provider's labels are shared by every message and
-        // the first change cleared UNREAD, so this one asks for it back: it disagrees with the provider and is refused.
         try await record(store, want: true, message: "n")
         await api.configure(error: .limited(.user, retryAfter: nil), applies: false)
         _ = try await worker.deliverNext(account: "a@example.com", at: 50_000)

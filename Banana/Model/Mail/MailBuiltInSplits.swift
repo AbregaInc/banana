@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Matching order differs from display order: custom splits, Calendar, Important, Other.
-/// A custom query has no match until the query engine supplies one (MAIL-ENGINE 9.3).
 enum MailBuiltInSplits {
     static func matching(_ messages: [MessageFacts], splits: [MailSplit],
                          matches: (MailSplit, [MessageFacts]) -> Bool = { _, _ in false }) -> String? {

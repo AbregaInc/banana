@@ -1,7 +1,5 @@
 import XCTest
 
-/// A workout removed on an iPad or the Mac is finished by the phone, which owns Apple Health
-/// (`HealthRemovalRequests`): the other devices ask, and the phone never guesses.
 final class HealthRemovalRequestsTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
 
@@ -17,16 +15,12 @@ final class HealthRemovalRequestsTests: XCTestCase {
                                    health: health, summaryStarts: summaries, now: now)
     }
 
-    // MARK: A Banana workout deleted on another device
-
     func testItsHealthHalfIsRemovedOnceTheDeleteHasArrived() {
         let half = workout(startedAgo: 7_200)
         XCTAssertEqual(step(.pairedWith(start: half.start.addingTimeInterval(4)), health: [half]), .remove(half.id))
     }
 
     func testItWaitsWhileTheWorkoutStillStandsOnThePhone() {
-        // The request came by one road and the delete by another: until the workout is gone
-        // here, nothing in Health is touched.
         let half = workout(startedAgo: 7_200)
         XCTAssertEqual(step(.pairedWith(start: half.start), health: [half], summaries: [half.start.addingTimeInterval(2)]), .wait)
     }
@@ -44,8 +38,6 @@ final class HealthRemovalRequestsTests: XCTestCase {
                        "its own half hasn't come from the Watch yet: remove that when it does")
     }
 
-    // MARK: A workout that's only in Health
-
     func testAHealthOnlyWorkoutIsRemovedByItsID() {
         let one = workout(startedAgo: 7_200)
         XCTAssertEqual(step(.healthWorkout(one.id), health: [one, workout(startedAgo: 90_000)]), .remove(one.id))
@@ -55,15 +47,11 @@ final class HealthRemovalRequestsTests: XCTestCase {
         XCTAssertEqual(step(.healthWorkout(UUID()), health: [workout(startedAgo: 7_200)]), .drop)
     }
 
-    // MARK: Age
-
     func testAnOldRequestIsDroppedNotCarriedOut() {
         let half = workout(startedAgo: 7_200)
         XCTAssertEqual(step(.pairedWith(start: half.start), askedAgo: HealthRemovalRequest.lifetime + 1, health: [half]), .drop)
         XCTAssertEqual(step(.healthWorkout(half.id), askedAgo: HealthRemovalRequest.lifetime + 1, health: [half]), .drop)
     }
-
-    // MARK: The list
 
     func testAddingKeepsOneOfEachAndDropsTheOld() {
         let start = now.addingTimeInterval(-7_200)
@@ -90,8 +78,6 @@ final class HealthRemovalRequestsTests: XCTestCase {
         XCTAssertEqual(received, sent)
     }
 
-    // MARK: A snapshot from before the phone heard
-
     func testAWorkoutRemovedHereStaysHiddenWhenAnOlderSnapshotBringsItBack() {
         let removed = workout(startedAgo: 7_200)
         let kept = workout(startedAgo: 90_000)
@@ -100,7 +86,6 @@ final class HealthRemovalRequestsTests: XCTestCase {
     }
 
     func testAWorkoutStartedAfterTheDeleteIsNotSweptUp() {
-        // Deleted a mis-tap, then started the real session within the match window.
         let tombstone = PendingRemoval(start: now.addingTimeInterval(-300), now: now.addingTimeInterval(-280))
         let fresh = workout(startedAgo: 270, lasting: 200)
         XCTAssertEqual(HealthRemovalRequests.removedHere(in: [fresh], tombstones: [tombstone], now: now), [])

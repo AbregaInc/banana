@@ -1,9 +1,7 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Membership is prepared in the writer transaction, never joined with pending intent in a list read.
 enum ViewMembershipRules {
-    /// Year 10000 in ms: no `Snoozed/<yyyy…>` label can name a time after it.
     static let snoozedKeyCeiling: Int64 = 253_402_300_800_000
     static func memberships(_ messages: [MessageFacts], account: String,
                             splits: [MailSplit], matches: (MailSplit, [MessageFacts]) -> Bool,
@@ -20,10 +18,7 @@ enum ViewMembershipRules {
         func append(_ view: MailViewKey, _ subset: [MessageFacts], backAt: Int64? = nil) {
             guard !subset.isEmpty else { return }
             let fetched = subset.filter { $0.fetchState > 0 }
-            // A source without local row IDs uses -1 for unknown ordering. Stubs never
-            // enter dated page queries; the stable conversation tie disambiguates them.
             var key = fetched.map(\.internalDate).max() ?? -max(1, subset.map(\.rowID).max() ?? 0)
-            // Back from snooze: at the top of the place it left, as of the time it was due (8.3).
             if let backAt, !fetched.isEmpty { key = max(key, backAt) }
             result.append(ViewMembership(view: view, sortKey: key, unread: unread))
         }
@@ -46,8 +41,6 @@ enum ViewMembershipRules {
         } else if let split = MailBuiltInSplits.matching(visible, splits: splits, matches: matches) {
             append(.split(id: split), inbox, backAt: backAt)
         }
-        // Snoozed: soonest back first. Lists read the largest key first and only keys above zero, so
-        // the key is the time reversed against a day after any time a label can name.
         if banana.isSnoozed, let wake = banana.wakeAt, !visible.isEmpty {
             result.append(ViewMembership(view: .snoozed, sortKey: snoozedKeyCeiling - wake, unread: unread))
         }

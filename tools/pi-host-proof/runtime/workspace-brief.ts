@@ -1,6 +1,5 @@
 import type { WorkspaceAction } from './types.ts';
 
-// The native card retains all matches; model context needs only a bounded preview.
 export function brief(action: WorkspaceAction | null | undefined): Record<string, unknown> | null | undefined {
   if (!action) return action;
   const { sourceRequest, ...descriptor } = action;

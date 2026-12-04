@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { alertId, alertPayload, collapseId, decide, leadBody, when } from "../src/alerts.js";
 
-const NOW = Date.UTC(2026, 9, 19, 14, 0, 0);   // 10:00 New York
+const NOW = Date.UTC(2026, 9, 19, 14, 0, 0);
 const MIN = 60 * 1000;
 const iso = (ms) => new Date(ms).toISOString();
 const timed = (id, start, overrides = {}) => ({
@@ -26,14 +26,12 @@ test("his own timed event ahead: a lead alert per lead, nothing immediate, and t
 
 test("added inside the lead window: 'Starting now' at once, and only then", () => {
   const d = decide(args(timed("e2", NOW + 3 * MIN)));
-  assert.deepEqual(ids(d), ["0", "now"]);        // the at-start one is still ahead; the 5-minute one is past
+  assert.deepEqual(ids(d), ["0", "now"]);
   assert.equal(d.alerts.find((a) => a.kind === "now").body, "Starts in 3 minutes, at 10:03 AM.");
   const onlyLate = decide(args(timed("e2", NOW + 3 * MIN), { leads: [5] }));
   assert.deepEqual(ids(onlyLate), ["now"]);
-  // Known already and not moved: no second 'now'.
   const known = decide(args(timed("e2", NOW + 3 * MIN), { leads: [5], previous: { start_at: NOW + 3 * MIN, end_at: NOW + 33 * MIN, status: "confirmed", response: null, title_hash: "x" } }));
   assert.deepEqual(ids(known), []);
-  // A first full read never rings for what is already there.
   assert.deepEqual(ids(decide(args(timed("e2", NOW + 3 * MIN), { leads: [5], baseline: true }))), []);
 });
 
@@ -46,11 +44,9 @@ test("an upcoming invitation he hasn't answered rings once and gets no lead aler
   assert.deepEqual(ids(d), ["invite"]);
   assert.equal(d.alerts[0].body, "Invitation from Ann · Thu 22 Oct, 10:00 AM");
   assert.equal(alertPayload(d.alerts[0], { calendarId: "c", eventId: "e3", email: "noor@x.com" }).aps.category, "EVENT_INVITE");
-  // Accepted: the lead alerts, and no 'changed' (his reply is his own change).
   const accepted = { ...invite, attendees: [invite.attendees[0], { email: "noor@x.com", self: true, responseStatus: "accepted" }] };
   const a = decide(args(accepted, { previous: { start_at: invite.start && Date.parse(invite.start.dateTime), end_at: Date.parse(invite.end.dateTime), status: "confirmed", response: "needsAction", title_hash: "x" } }));
   assert.deepEqual(ids(a), ["0", "5"]);
-  // Declined: nothing, and pending ones go.
   const declined = { ...invite, attendees: [invite.attendees[0], { email: "noor@x.com", self: true, responseStatus: "declined" }] };
   assert.deepEqual(ids(decide(args(declined))), []);
   assert.ok(decide(args(declined)).dropPending);
@@ -64,9 +60,7 @@ test("someone else adds or moves an upcoming event: visible at once; his own cha
   const prev = { start_at: NOW + 5 * 24 * 60 * MIN, end_at: NOW + 5 * 24 * 60 * MIN + 30 * MIN, status: "confirmed", response: null, title_hash: "x" };
   const moved = decide(args({ ...byAnn, start: { dateTime: iso(NOW + 6 * 24 * 60 * MIN) }, end: { dateTime: iso(NOW + 6 * 24 * 60 * MIN + 30 * MIN) } }, { previous: prev }));
   assert.equal(moved.alerts.find((a) => a.kind === "changed").body, "Moved by Ann · Sun 25 Oct, 10:00 AM");
-  // Same event, nothing about its time changed (a guest replied): no 'changed'.
   assert.deepEqual(ids(decide(args(byAnn, { previous: prev }))), ["0", "5"]);
-  // His own: only the lead alerts.
   assert.deepEqual(ids(decide(args(timed("e5", NOW + 5 * 24 * 60 * MIN)))), ["0", "5"]);
 });
 
@@ -104,12 +98,10 @@ test("Gmail-made events ring at once; cancellations by others ring once; Banana'
   assert.deepEqual(ids(cancelled), ["cancelled"]);
   assert.equal(cancelled.alerts[0].body, "Cancelled by Ann · was Today 11:00 AM");
   assert.equal(cancelled.state, null);
-  // His own cancellation: silent, pending ones dropped.
   const mine = decide(args({ id: "e7", status: "cancelled", creator: { self: true } }, { previous: prev }));
   assert.deepEqual([ids(mine), mine.dropPending], [[], true]);
   const block = decide(args(timed("e8", NOW + 60 * MIN, { extendedProperties: { private: { bananaVariant: "banana", bananaItemID: "x" } } })));
   assert.deepEqual([block.alerts, block.state], [[], null]);
-  // Reclaim sync placeholders never generate alerts; connected-calendar real events, standalone Busy, and real-titled Reclaim copies do.
   const reclaimSync = decide(args(timed("r1", NOW + 60 * MIN, {
     summary: "Busy",
     creator: { self: true },
@@ -133,7 +125,6 @@ test("Gmail-made events ring at once; cancellations by others ring once; Banana'
     creator: { self: true },
   })));
   assert.deepEqual(ids(standaloneBusy), ["0", "5"]);
-  // All-day: no lead alerts.
   assert.deepEqual(ids(decide(args({ id: "e9", summary: "Holiday", status: "confirmed", start: { date: "2026-10-20" }, end: { date: "2026-10-21" }, creator: { self: true } }))), []);
 });
 

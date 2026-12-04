@@ -3,9 +3,6 @@ import SwiftUI
 import MapKit
 import CoreLocation
 
-/// Clean up a recorded workout: crop a stationary lead-in / tail-out (e.g. you left
-/// the recording running). Drag the handles or take the one-tap suggestion; the map
-/// shows what's kept (orange) vs cropped (grey). Trim keeps an undoable original.
 struct TrimWorkoutView: View {
     @EnvironmentObject var fitness: FitnessStore
     @EnvironmentObject var settings: AppSettings
@@ -21,7 +18,6 @@ struct TrimWorkoutView: View {
     @State private var suggestion: (start: TimeInterval, end: TimeInterval)?
     @State private var loading = true
     @State private var applying = false
-    /// Whether this device has the workout's recording. A summary can arrive before it.
     @State private var hasRecording = true
 
     private struct DisplayData: Sendable {
@@ -86,14 +82,12 @@ struct TrimWorkoutView: View {
                                        description: Text("This workout\u{2019}s recording hasn\u{2019}t reached this \(DeviceRole.current.name) yet."))
             }
 
-            // Offered wherever the workout is shown as edited, not only where the edit was made.
             if summary.edit != nil || fitness.hasOriginal(summary.id) {
                 Button("Revert to original", role: .destructive) { revert() }
                     .buttonStyle(.secondary)
                     .accessibilityIdentifier("trim.revert")
             }
             if !DeviceRole.current.isHub {
-                // Apple Health is the phone's: say so, where a trim is made somewhere else.
                 Text("Your iPhone updates Apple Health the next time Banana is open on it.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -104,8 +98,6 @@ struct TrimWorkoutView: View {
         .padding()
     }
 
-    /// Here at once when this device holds the original. Otherwise another of your devices
-    /// does: ask it (`WorkoutRevertInbox`).
     private func revert() {
         if !fitness.revertTrim(summary.id) {
             WorkoutRevertInbox.shared.ask(summary)
@@ -201,15 +193,9 @@ struct TrimWorkoutView: View {
             )
     }
 
-    // MARK: - Data
-
     private func load() async {
         let samples = await fitness.samples(for: summary.id)
         let workoutDuration = max(1, summary.duration)
-        // Raw sessions are intentionally retained at full fidelity and can hold hundreds of
-        // thousands of motion samples. The old view filtered and sorted that entire array several
-        // times on the main actor just as the sheet opened. Extract both tiny display series in one
-        // off-main pass, then sort only those series.
         let display = await Task.detached(priority: .userInitiated) {
             var located: [LocatedPoint] = []
             var distances: [DistancePoint] = []
@@ -248,14 +234,10 @@ struct TrimWorkoutView: View {
     private func apply() {
         applying = true
         Task {
-            // The same on every device. Apple Health follows on the phone, at once when the
-            // trim is made there and when it arrives otherwise (`WorkoutHealthFollow`).
             await fitness.trim(summary.id, startOffset: startOffset, endOffset: endOffset)
             dismiss()
         }
     }
-
-    // MARK: - Formatting
 
     private func clock(_ offset: TimeInterval) -> String {
         summary.start.addingTimeInterval(offset).formatted(.dateTime.hour().minute())

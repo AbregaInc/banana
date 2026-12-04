@@ -1,7 +1,5 @@
 import XCTest
 
-/// Today's reminders line carries everything outstanding (`OutstandingReminders`): what the Plan
-/// badge counts is in the Day view, not only in List.
 final class OutstandingRemindersTests: XCTestCase {
     private struct Reminder: Equatable {
         let id: String
@@ -43,7 +41,7 @@ final class OutstandingRemindersTests: XCTestCase {
     }
 
     func testHowLateReadsByHowLongAgo() {
-        let now = at(5, 14)   // Monday 5 October
+        let now = at(5, 14)
         XCTAssertEqual(OutstandingReminders.since(at(5, 8), now: now, calendar: calendar), "Overdue")
         XCTAssertEqual(OutstandingReminders.since(at(4, 23), now: now, calendar: calendar), "since yesterday")
         XCTAssertEqual(OutstandingReminders.since(at(3, 9), now: now, calendar: calendar), "since Sat")

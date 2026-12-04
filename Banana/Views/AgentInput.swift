@@ -1,7 +1,6 @@
 #if BANANA_AI
 import SwiftUI
 
-/// One input line: words in, Send; Stop in the same place while Pi works.
 struct AgentInputField: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
@@ -17,14 +16,11 @@ struct AgentInputField: View {
                 .focused(focused)
                 .submitLabel(.send)
                 .onSubmit(send)
-                // A field that grows to several lines takes Return as a new line and never
-                // submits: here Return sends, as its key says.
                 .onChange(of: text) { _, value in
                     guard value.hasSuffix("\n") else { return }
                     text = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
                     send()
                 }
-                // Read-only while Pi works on what's in it.
                 .disabled(assistant.busy)
                 .accessibilityIdentifier("agent.input")
             if assistant.busy {
@@ -35,7 +31,6 @@ struct AgentInputField: View {
                 .accessibilityLabel("Stop")
                 .accessibilityIdentifier("agent.stop")
             } else {
-                // The sparkle is the button: it says what sending does, and the line keeps the room.
                 Button(action: send) { AgentSendGlyph() }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Ask")
@@ -47,7 +42,6 @@ struct AgentInputField: View {
     }
 }
 
-/// Review's question line opens the shared Assistant conversation.
 struct AgentAskRow: View {
     let asked: () -> Void
     @ObservedObject private var assistant = AssistantStore.shared
@@ -73,13 +67,11 @@ struct AgentAskRow: View {
     }
 }
 
-/// Questions asked before, under Review's ask line: each reopens its answer.
 struct AgentRecentQuestions: View {
     let open: () -> Void
     @ObservedObject private var assistant = AssistantStore.shared
 
     var body: some View {
-        // Only conversations that asked something; a fresh one is titled "New conversation".
         ForEach(assistant.conversations.filter { !$0.title.isEmpty && $0.title != "New conversation" }.prefix(3)) { conversation in
             Button {
                 Task { await assistant.select(conversation.id); open() }
@@ -95,7 +87,6 @@ struct AgentRecentQuestions: View {
     }
 }
 
-/// The agent's send button: a sparkle on the accent, the size of a send arrow.
 struct AgentSendGlyph: View {
     @Environment(\.isEnabled) private var enabled
 

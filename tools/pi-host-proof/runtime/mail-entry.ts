@@ -1,5 +1,3 @@
-// Entry for Banana's mail reply runtime (pi-mail.js). Each request opens its own Pi Harness on
-// MemoryStorage with the banana-mail extension; Pi owns the step loop, Banana supplies tools and a model.
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
 import type { Api, Model, TranscriptContext } from '@earendil-works/pi-ai';
 import { createModels } from '@earendil-works/pi-ai/models';
@@ -81,7 +79,6 @@ function nativeTool(request: Record<string, unknown>, signal?: AbortSignal): Pro
   });
 }
 
-/// The model this request runs on. Mac-local requests carry reasoning and its budget; Apple's model has neither.
 export function mailProvider(
   request: MailReplyRequest,
   generate: NativeGenerateFn = requestNativeGeneration,
@@ -135,7 +132,6 @@ function emailText(email: MailEmailContext): string {
   });
 }
 
-/// One reply: resolves to {body} | {questions, reply} | {note} | {noReply, reason} | {error}.
 export async function runMailReply(
   request: MailReplyRequest,
   {
@@ -158,7 +154,6 @@ export async function runMailReply(
   registry.install(mailExtension(native, outcome, request.picker !== false, { mode, exhaustedTools }));
   const harness = await Harness.open(new MemoryStorage(), { models, registry, onReport: (report) => console.error(String(report.error)) }, context);
   try {
-    // The composer runs in the background: the native side chooses the level (off while the owner waits).
     const thinkingLevel = thinkingFor(model, { interactive: request.interactive === true, requested: request.thinking ?? 'off' });
     const baseInstructions = mode === 'new' ? composeInstructions : request.picker !== false ? pickerInstructions : mailInstructions;
     const instructions = thinkingLevel !== 'off' ? `${baseInstructions}\nKeep your reasoning brief and direct.` : baseInstructions;

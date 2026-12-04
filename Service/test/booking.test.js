@@ -1,5 +1,3 @@
-// Booking end to end (docs/design/BOOKING.md §5, §12; src/booking/CONTRACT.md): the routes on the
-// booking host, a fake Google and a memory outbox. No real account is ever used.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, pushToken, DAY, HOUR, TOKEN_KEY } from "./helpers.js";
@@ -13,7 +11,6 @@ const BOOK = "https://book.test";
 const MIN = 60 * 1000;
 const signer = createSigner(TOKEN_KEY);
 
-/** A service with the booking host, a host account with handle "noor" and an iPhone that takes pushes. */
 async function hostReady({ scopes, name = "Noor Haddad", deps = {}, handle = "noor", config = {} } = {}) {
   const email = memoryEmail({ log: false, enabled: true });
   const s = setup({ config: { bookUrl: BOOK, ...config }, deps: { email, pageCache: null, ...deps } });
@@ -28,7 +25,6 @@ async function hostReady({ scopes, name = "Noor Haddad", deps = {}, handle = "no
     await s.settle();
   }
   s.jar = new Map();
-  /** A call on the booking host, keeping cookies like a browser. */
   s.page = async (method, path, { body, origin = BOOK, csrf, cookies = s.jar, headers = {} } = {}) => {
     const init = { method, headers: { ...headers } };
     if (body !== undefined) { init.body = JSON.stringify(body); init.headers["content-type"] = "application/json"; }
@@ -67,10 +63,8 @@ const pageData = (html) => JSON.parse(/<script type="application\/json" id="bk">
 test("a booking: reserved in the answer, the event made after it, the invite after the Undo window, our email, the host's push", async () => {
   const s = await hostReady();
   const slots = await s.slots();
-  // Thu 15 Oct 08:00 in New York, four hours' notice: noon is the first time.
   assert.equal(slots[0].start, "2026-10-15T16:00:00.000Z");
   assert.equal(slots.length, 22 * 16 - 6, "Mon–Fri 9–5 for 30 days; today from noon");
-  // Google is held back: the answer comes before the event exists.
   let open;
   s.google.gate = new Promise((resolve) => { open = resolve; });
   const r = await s.book(slots[0].start, { note: "About <b>the plan</b>\nthanks" });
@@ -114,7 +108,6 @@ test("a booking: reserved in the answer, the event made after it, the invite aft
   assert.equal(state.json.booking.invite, "sent");
   assert.match(state.json.booking.placeDetail, /^https:\/\/meet\.google\.com\//);
   assert.equal(state.json.booking.undoUntil, null);
-  // The slot is gone from the page.
   assert.notEqual((await s.slots())[0].start, slots[0].start);
   const ics = await s.page("GET", state.json.booking.icsUrl);
   assert.equal(ics.headers.get("content-type"), "text/calendar; charset=utf-8");
@@ -175,7 +168,6 @@ test("a time not offered is refused with the three nearest; one taken at Google 
   const off = await s.book("2026-10-15T16:10:00.000Z");
   assert.equal(off.status, 409);
   assert.deepEqual(off.json.nearest.map((x) => x.start), slots.slice(0, 3).map((x) => x.start));
-  // Something lands on the calendar after the snapshot: the booking's own re-read finds it.
   s.events().push({ id: "busy1", status: "confirmed", start: { dateTime: slots[0].start }, end: { dateTime: slots[0].end } });
   const r = await s.book(slots[0].start);
   assert.equal(r.status, 200);
@@ -216,7 +208,6 @@ test("Undo inside the window: nobody is ever invited or emailed, whether the eve
   s.deps.sleep = () => new Promise((r) => wakes.push(r));
   const drain = async () => { while (queued.length) await queued.shift(); };
   const slots = await s.slots();
-  // Undo while Google is still making the event: it is deleted again as soon as it exists.
   let open;
   s.google.gate = new Promise((r) => { open = r; });
   const early = await s.book(slots[0].start, { email: "early@example.com", cookies: new Map() });
@@ -228,9 +219,8 @@ test("Undo inside the window: nobody is ever invited or emailed, whether the eve
   assert.equal(s.events().length, 0);
   s.google.gate = null;
 
-  // Undo after the event is made, the guest still held back: it goes, quietly.
   const r = await s.book(slots[2].start, { cookies: new Map() });
-  await queued.shift();                               // made; the invite waits for the window
+  await queued.shift();
   assert.equal(s.google.booking.insert.length, 2);
   assert.equal((await s.page("POST", "/b/undo", { body: { manage: ref(r.json.booking) }, cookies: new Map() })).status, 204);
   s.advance(5000);
@@ -241,7 +231,6 @@ test("Undo inside the window: nobody is ever invited or emailed, whether the eve
   assert.equal(s.mails().length, 0);
   assert.equal(s.alerts().length, 0);
   assert.equal((await s.row("guest_email = 'sam@example.com'")).status, "cancelled");
-  // After the window, Undo is refused.
   const late = await s.book(slots[6].start, { email: "late@example.com", cookies: new Map() });
   s.advance(6000);
   assert.equal((await s.page("POST", "/b/undo", { body: { manage: ref(late.json.booking) }, cookies: new Map() })).status, 409);
@@ -249,7 +238,7 @@ test("Undo inside the window: nobody is ever invited or emailed, whether the eve
 
 test("the minute job is the safety net: an invite held past the window goes out", async () => {
   const s = await hostReady();
-  s.deps.sleep = async () => { throw new Error("the isolate went"); };   // it died during the wait
+  s.deps.sleep = async () => { throw new Error("the isolate went"); };
   const [first] = await s.slots();
   await s.book(first.start);
   await s.settle();
@@ -318,7 +307,6 @@ test("move and cancel from the manage link; the host is pushed; Google tells the
   assert.match(s.alerts().at(-1).payload.aps.alert.body, /Sam Lee cancelled Meeting, .*: Sick$/);
   assert.equal((await s.page("GET", `/m/${m}`)).status, 200);
   assert.match((await s.page("GET", `/m/${m}`)).text, /Cancelled/);
-  // A forged or broken link is a plain 404.
   assert.equal((await s.page("GET", `/m/${m.slice(0, -1)}${m.endsWith("A") ? "B" : "A"}`)).status, 404);
   assert.equal((await s.page("GET", "/m/nonsense")).status, 404);
 });
@@ -329,7 +317,6 @@ test("the host deletes the event: the manage page shows it cancelled; a watch no
   const one = await s.book(slots[0].start);
   const two = await s.book(slots[3].start, { email: "kim@example.com", cookies: new Map() });
   await s.settle();
-  // One deleted, the other moved by the host at Google.
   const events = s.events();
   const id2 = (await s.row("guest_email = 'kim@example.com'")).id;
   s.google.events.set("primary-refresh-noor", events.filter((e) => e.extendedProperties?.private?.bananaBooking === id2));
@@ -340,7 +327,6 @@ test("the host deletes the event: the manage page shows it cancelled; a watch no
   assert.match(page.text, /Cancelled/);
   assert.equal((await s.row("guest_email = 'sam@example.com'")).cancelled_by, "host");
 
-  // A notice on a watched calendar rebuilds the snapshot and tells the moved guest once.
   await s.db.run(`INSERT INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, failures, created_at, managed_by)
     VALUES ('chan-1', ?, 'sub-noor', 'primary-refresh-noor', 'res', 'secret', ?, 'live', 0, ?, 'device')`, s.account, s.now() + DAY, s.now());
   s.advance(1000);
@@ -356,7 +342,7 @@ test("reminders: 24 h and 1 h once each; skipped inside their window; moved or g
   const s = await hostReady();
   const slots = await s.slots();
   const later = slots.find((x) => Date.parse(x.start) >= s.now() + 3 * DAY);
-  const soon = slots.find((x) => Date.parse(x.start) >= s.now() + 6 * HOUR);   // today, 6 hours ahead
+  const soon = slots.find((x) => Date.parse(x.start) >= s.now() + 6 * HOUR);
   await s.book(later.start, { email: "far@example.com", cookies: new Map() });
   await s.book(soon.start, { email: "near@example.com", cookies: new Map() });
   await s.settle();
@@ -372,7 +358,6 @@ test("reminders: 24 h and 1 h once each; skipped inside their window; moved or g
   await s.minute();
   assert.deepEqual(s.mails("reminder24").map((m) => m.to), ["far@example.com"]);
   assert.match(s.mails("reminder24")[0].html, /Change or cancel/);
-  // Google refuses the host's token: the 1-hour one still goes, from the row.
   s.google.refused.add("refresh-noor");
   s.advance(Date.parse(later.start) - HOUR + MIN - s.now());
   await s.minute();
@@ -412,26 +397,21 @@ test("guests: remembered by a cookie the API never takes; one tap books; Turnsti
   const page = await s.page("GET", "/noor/meeting");
   assert.equal(page.status, 200);
   assert.deepEqual(pageData(page.text).g, { state: "remembered", name: "Sam Lee", email: "sam@example.com", phone: "" });
-  // A second time, one tap: no Turnstile.
   await s.settle();
   const again = await s.page("POST", "/noor/meeting/book", { body: { key: "second-key", start: slots[6].start, name: "Sam Lee", email: "sam@example.com", zone: "Europe/London" } });
   assert.equal(again.status, 409, "the browser that booked is asked: move it, or book another");
   assert.ok(again.json.existing);
   assert.equal(checks, 2, "Turnstile wasn't asked for the remembered email");
-  // Another email from the same browser is a first time: Turnstile again.
   const other = await s.page("POST", "/noor/meeting/book", { body: { key: "third-key", start: slots[6].start, name: "Sam Lee", email: "sam.work@example.com", zone: "Europe/London" } });
   assert.equal(other.json.field, "turnstile");
   const other2 = await s.page("POST", "/noor/meeting/book", { body: { key: "third-key", start: slots[6].start, name: "Sam Lee", email: "sam.work@example.com", zone: "Europe/London", turnstile: "ok" } });
   assert.equal(other2.status, 200);
-  // The cookie is no API session, whichever way it is sent.
   assert.equal((await s.call("GET", "/v1/account", { session: cookie })).status, 401);
   assert.equal((await s.call("GET", "/v1/account", { headers: { cookie: `__Host-bk=${cookie}` } })).status, 401);
   assert.equal((await s.call("POST", "/v2/sync", { session: cookie, body: { device: "x", changes: [] } })).status, 401);
-  // POSTs need our Origin; with a cookie, the page's CSRF token.
   assert.equal((await s.page("POST", "/b/undo", { body: { manage: "x" }, origin: "https://evil.example" })).status, 403);
   assert.equal((await s.page("POST", "/b/undo", { body: { manage: "x" }, origin: null })).status, 403);
   assert.equal((await s.page("POST", "/b/undo", { body: { manage: "x" }, csrf: "wrong" })).status, 403);
-  // The cookie's flags.
   const set = (await s.book(slots[12].start, { email: "new@example.com", cookies: new Map(), turnstile: "ok" })).headers.getSetCookie()[0];
   assert.match(set, /^__Host-bk=[A-Za-z0-9_-]+; Max-Age=15552000; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
 });
@@ -456,7 +436,6 @@ test("inputs are checked: caps, a real email, a phone when the host calls, contr
 
 test("the 6-digit code: always 204, single use, five tries; a verified guest sees their times; Forget me", async (t) => {
   const s = await hostReady();
-  // Keep the page's clock aligned with the service fixture, independent of the real date.
   t.mock.timers.enable({ apis: ["Date"], now: s.now() });
   const slots = await s.slots();
   const future = slots.find((x) => Date.parse(x.start) > Date.now() + DAY);
@@ -473,14 +452,12 @@ test("the 6-digit code: always 204, single use, five tries; a verified guest see
   assert.equal(page.g.state, "verified");
   const html = (await s.page("GET", "/noor/meeting")).text;
   assert.match(html, /Your next time/);
-  // Five wrong tries end a code (the per-address limit, reset in between, is not what refuses it).
   s.advance(MIN);
   await s.page("POST", "/b/code", { body: { email: "kim@example.com" }, cookies: new Map() });
   const kim = /^(\d{6})/.exec(s.mails("code").at(-1).subject)[1];
   for (let i = 0; i < 5; i++) assert.equal((await s.page("POST", "/b/code/verify", { body: { email: "kim@example.com", code: kim === "123456" ? "654321" : "123456" }, cookies: new Map() })).status, 400);
   s.advance(MIN);
   assert.equal((await s.page("POST", "/b/code/verify", { body: { email: "kim@example.com", code: kim }, cookies: new Map() })).status, 400);
-  // Unknown emails get the same answer.
   assert.equal((await s.page("POST", "/b/code", { body: { email: "nobody@example.com" }, cookies: new Map() })).status, 204);
 
   const forget = await s.page("GET", "/b/forget");
@@ -507,7 +484,6 @@ test("Google connect: offline access asked once, the grant kept apart from host 
   assert.equal(url.searchParams.get("prompt"), "consent");
   assert.equal(url.searchParams.get("redirect_uri"), `${BOOK}/b/connect/callback`);
   assert.match(url.searchParams.get("scope"), /calendar\.events\.freebusy/);
-  // A state that isn't ours, or without its cookie: nothing.
   assert.equal((await s.page("GET", `/b/connect/callback?code=guest-code&state=${url.searchParams.get("state")}`, { cookies: new Map() })).status, 404);
   const back = await s.page("GET", `/b/connect/callback?code=guest-code&state=${encodeURIComponent(url.searchParams.get("state"))}`);
   assert.equal(back.status, 303);
@@ -518,9 +494,7 @@ test("Google connect: offline access asked once, the grant kept apart from host 
   const slots = await s.page("GET", "/noor/meeting/slots");
   assert.deepEqual(slots.json.busy, [{ start: "2026-10-16T14:00:00Z", end: "2026-10-16T15:00:00Z" }]);
   assert.equal(slots.headers.get("cache-control"), "private, no-store");
-  // Connected: the page offers no connect, and asks identity only the next time.
   assert.equal((await s.page("GET", "/b/connect?return=/noor")).headers.get("location").includes("access_type"), false);
-  // Without a refresh token (Google had granted before): the busy rides in the link, once.
   s.google.person("again-code", "sub-two", "two@example.com", null, { scopes: "openid email https://www.googleapis.com/auth/calendar.events.freebusy", accessToken: "access-two" });
   const jar2 = new Map();
   const go2 = new URL((await s.page("GET", "/b/connect?return=/noor/meeting", { cookies: jar2 })).headers.get("location"));
@@ -529,7 +503,6 @@ test("Google connect: offline access asked once, the grant kept apart from host 
   assert.match(loc, /^\/noor\/meeting\?fb=/);
   assert.deepEqual((await s.page("GET", `${loc.replace("/noor/meeting", "/noor/meeting/slots")}`, { cookies: jar2 })).json.busy,
     [{ start: "2026-10-16T14:00:00.000Z", end: "2026-10-16T15:00:00.000Z" }]);
-  // Forget me revokes the grant at Google.
   assert.equal((await s.page("POST", "/b/forget")).status, 204);
   assert.ok(s.google.calls.revoke.includes("refresh-guest"));
   assert.equal(await s.count("guest_grants"), 0);
@@ -545,18 +518,15 @@ test("a guest who is a Banana person: their own calendars count", async () => {
   await s.call("PUT", "/v1/booking", { session: ann.json.session, body: { handle: "ann-lee" } });
   s.advance(11 * MIN);
   await bookingQuarter(s.work);
-  // An emailed code proves the address, not the Google account: her calendar stays closed.
   await s.page("POST", "/b/code", { body: { email: "ann@example.com" } });
   const code = /^(\d{6})/.exec(s.mails("code").at(-1).subject)[1];
   await s.page("POST", "/b/code/verify", { body: { email: "ann@example.com", code } });
   assert.equal((await s.page("GET", "/noor/meeting/slots")).json.busy, null);
-  // Proving the Google account opens it.
   await connectAs(s, "sub-ann", "ann@example.com");
   const slots = await s.page("GET", "/noor/meeting/slots");
   assert.deepEqual(slots.json.busy, [{ start: "2026-10-16T14:00:00.000Z", end: "2026-10-16T15:00:00.000Z" }]);
 });
 
-/** The browser proves a Google account on the booking pages (identity only: no free/busy grant). */
 async function connectAs(s, sub, email, options = {}) {
   const code = `connect-${sub}-${Math.random()}`;
   s.google.person(code, sub, email, options.refreshToken ?? null, { scopes: options.scopes ?? "openid email", ...(options.extra ?? {}) });
@@ -566,7 +536,6 @@ async function connectAs(s, sub, email, options = {}) {
 
 test("an address that changed hands: the new holder's emailed code or Google account opens nothing of the former holder's", async () => {
   const s = await hostReady();
-  // Ann, a Banana person, and her busy time.
   s.google.person("code-ann", "sub-ann", "ann@example.com", "refresh-ann");
   const ann = await s.signIn("code-ann", device("mac-00000001", { platform: "mac" }));
   await s.call("PUT", "/v1/booking", { session: ann.json.session, body: { handle: "ann-lee", timeZone: "America/New_York" } });
@@ -575,13 +544,11 @@ test("an address that changed hands: the new holder's emailed code or Google acc
   await s.call("PUT", "/v1/booking", { session: ann.json.session, body: { handle: "ann-lee" } });
   s.advance(11 * MIN);
   await bookingQuarter(s.work);
-  // Ann connected once as a guest, with a free/busy grant of her own.
   const annJar = new Map();
   await connectAs(s, "sub-ann", "ann@example.com", { cookies: annJar, refreshToken: "refresh-guest-ann",
     scopes: "openid email https://www.googleapis.com/auth/calendar.events.freebusy" });
   assert.equal(await s.count("guest_grants", "sub = 'sub-ann' AND status = 'ok'"), 1);
   s.google.freeBusyAnswer = [{ start: "2026-10-17T14:00:00Z", end: "2026-10-17T15:00:00Z" }];
-  // Someone else now receives mail at the address.
   const jar = new Map();
   await s.page("POST", "/b/code", { body: { email: "ann@example.com" }, cookies: jar });
   const code = /^(\d{6})/.exec(s.mails("code").at(-1).subject)[1];
@@ -589,7 +556,6 @@ test("an address that changed hands: the new holder's emailed code or Google acc
   const refreshes = s.google.calls.refresh.length;
   assert.equal((await s.page("GET", "/noor/meeting/slots", { cookies: jar })).json.busy, null);
   assert.equal(s.google.calls.refresh.length, refreshes, "Ann's grant was not spent");
-  // And proves a different Google account at the same address: still nothing of Ann's.
   await connectAs(s, "sub-other", "ann@example.com", { cookies: jar });
   assert.equal((await s.page("GET", "/noor/meeting/slots", { cookies: jar })).json.busy, null);
   assert.equal(s.google.calls.refresh.length, refreshes);
@@ -641,7 +607,6 @@ test("the handle API: suggested from the Google name, checked, one per handle", 
   const after = await s.call("GET", "/v1/booking", { session: s.session });
   assert.equal(after.json.timeZone, "America/New_York");
   assert.deepEqual(after.json.types, [{ slug: "meeting", title: "Meeting", active: true, link: "https://book.test/noor/meeting" }]);
-  // A new handle: the old one's pages are gone.
   await s.call("PUT", "/v1/booking", { session: s.session, body: { handle: "bk" } });
   await s.call("PUT", "/v1/booking", { session: s.session, body: { handle: "noor-k" } });
   assert.equal((await s.page("GET", "/noor")).status, 404);
@@ -718,8 +683,6 @@ test("a type's own calendar takes its events, through the link of its email, eve
   assert.equal((await s.row()).status, "confirmed");
 });
 
-// ---- after Fable's review (20 Oct) ----
-
 test("handles: two accounts racing for one: one gets it, the other 409; a handle change can't take someone's", async () => {
   const s = await hostReady({ handle: null });
   s.google.person("code-x", "sub-x", "x@example.com", "refresh-x");
@@ -739,7 +702,6 @@ test("handles: two accounts racing for one: one gets it, the other 409; a handle
 test("busy: another account's booking event stays busy; only this account's live rows stand in for their events", async () => {
   const s = await hostReady();
   const slots = await s.slots();
-  // An event some other Banana booking put on this calendar (the host is someone else's guest).
   s.events().push({ id: "x", status: "confirmed", start: { dateTime: slots[4].start }, end: { dateTime: slots[4].end }, extendedProperties: { private: { bananaBooking: "f".repeat(32) } } });
   s.advance(11 * MIN);
   await bookingQuarter(s.work);
@@ -795,7 +757,7 @@ test("a move: 5 s to undo it, and Google and the host hear nothing of an undone 
   const r = await s.book(slots[2].start);
   await s.settle();
   s.deps.defer = (w) => queued.push(w);
-  s.deps.sleep = async () => {};                          // the window's wait; the claim itself checks the clock
+  s.deps.sleep = async () => {};
   const m = ref(r.json.booking);
   const patches = s.google.booking.patch.length, alerts = s.alerts().length;
   const moved = await s.page("POST", `/m/${m}/move`, { body: { start: slots[5].start } });
@@ -819,7 +781,7 @@ test("a move's Undo when its old time went meanwhile: the new time stands, the a
   const r = await s.book(slots[2].start);
   await s.settle();
   s.deps.defer = (w) => queued.push(w);
-  s.deps.sleep = async () => {};                          // the window's wait; the claim itself checks the clock
+  s.deps.sleep = async () => {};
   const m = ref(r.json.booking);
   await s.page("POST", `/m/${m}/move`, { body: { start: slots[5].start } });
   await s.db.run(`INSERT INTO bookings (id, manage_id, account_id, type_id, type_title, start_at, end_at, block_start, block_end, status, invite, created_at, timed_at, updated_at)
@@ -844,7 +806,6 @@ test("a move Google refuses stands here and is retried; the manage page's live r
   assert.equal((await s.page("POST", `/m/${m}/move`, { body: { start: slots[5].start } })).status, 200);
   await s.settle();
   assert.equal(Number((await s.row()).patch_pending), 1);
-  // Google still has the old time: the manage page reads it, and must not call that a host move.
   const page = await s.page("GET", `/m/${m}`);
   assert.equal(page.status, 200);
   assert.equal(Number((await s.row()).start_at), Date.parse(slots[5].start));
@@ -865,8 +826,8 @@ test("the host deletes the event before the guest is invited: the guest is email
   s.deps.sleep = () => new Promise((r) => { wake = r; });
   const [first] = await s.slots();
   const r = await s.book(first.start);
-  await queued.shift();                                  // made, the guest held back
-  s.google.events.set("primary-refresh-noor", []);       // the host deletes it in the window
+  await queued.shift();
+  s.google.events.set("primary-refresh-noor", []);
   s.advance(5000);
   wake();
   while (queued.length) await queued.shift();
@@ -881,8 +842,8 @@ test("a cancel frees the time at once, before Google and the snapshot catch up",
   const r = await s.book(slots[2].start);
   await s.settle();
   s.advance(11 * MIN);
-  await bookingQuarter(s.work);                           // the snapshot now holds the booking's event
-  s.deps.defer = () => {};                                // Google's delete never happens here
+  await bookingQuarter(s.work);
+  s.deps.defer = () => {};
   await s.page("POST", `/m/${ref(r.json.booking)}/cancel`, { body: {} });
   assert.ok((await s.slots()).some((x) => x.start === slots[2].start));
 });
@@ -951,7 +912,6 @@ test("without an email provider: no codes, and no 'we emailed you'", async () =>
   assert.equal((await s.page("POST", "/b/code", { body: { email: "a@b.co" } })).status, 404);
   const [first, second] = await s.slots();
   await s.book(first.start);
-  // A second time from the same browser is asked about on the page, not by email.
   const again = await s.book(second.start, { key: "another-key-1" });
   assert.equal(again.status, 409);
   assert.ok(again.json.existing);
@@ -999,7 +959,6 @@ test("perDay counts the whole host day, finished bookings too", async () => {
   ] } });
   await s.settle();
   assert.equal((await s.slots("/noor/one"))[0].start.slice(0, 10), "2026-10-15");
-  // This morning's, already over.
   await s.db.run(`INSERT INTO bookings (id, manage_id, account_id, type_id, type_title, start_at, end_at, block_start, block_end, status, invite, created_at, timed_at, updated_at)
     VALUES ('morning', 'morning-manage-id-0000', ?, 't-one', 'One', ?, ?, ?, ?, 'confirmed', 'sent', 1, 1, 1)`,
     s.account, s.now() - 4 * HOUR, s.now() - 3.5 * HOUR, s.now() - 4 * HOUR, s.now() - 3.5 * HOUR);
@@ -1041,15 +1000,13 @@ test("the host's pushes open the event: calendar and event ids in b, the event l
   assert.deepEqual(s.alerts().at(-1).payload.b, { k: "booking", cal: "noor@example.com", start: Date.parse(slots[5].start), cancelled: true });
 });
 
-// ---- security audit run-1 (needs-validation leads turned into regression tests) ----
-
 test("code guesses sent together share the five tries: the right code past the fifth is refused", async () => {
   const s = await hostReady();
   await s.page("POST", "/b/code", { body: { email: "kim@example.com" }, cookies: new Map() });
   const kim = /^(\d{6})/.exec(s.mails("code").at(-1).subject)[1];
   const wrong = kim === "123456" ? "654321" : "123456";
   const limit = s.deps.limit;
-  s.deps.limit = async () => true;   // the per-address limit is its own test; here the counter alone must hold
+  s.deps.limit = async () => true;
   const results = await Promise.all([
     ...Array.from({ length: 49 }, () => s.page("POST", "/b/code/verify", { body: { email: "kim@example.com", code: wrong }, cookies: new Map() })),
     s.page("POST", "/b/code/verify", { body: { email: "kim@example.com", code: kim }, cookies: new Map() }),
@@ -1082,7 +1039,6 @@ test("the host's daily cap counts live bookings only: undone or cancelled rows c
   assert.equal(await s.count("bookings", "status = 'cancelled'"), 50);
   const victim = await s.book(slots[0].start, { email: "victim@example.com", cookies: new Map() });
   assert.equal(victim.status, 200, JSON.stringify(victim.json));
-  // Live bookings do count.
   await s.db.run("UPDATE bookings SET status = 'confirmed' WHERE id LIKE 'dead-%'");
   const next = await s.book(slots[1].start, { email: "other@example.com", cookies: new Map() });
   assert.equal(next.status, 429);
@@ -1093,13 +1049,11 @@ test("someone who types an address that holds a time books as anyone does, learn
   const slots = await s.slots();
   assert.equal((await s.book(slots[0].start, { email: "bob@example.com", name: "Bob" })).status, 200);
   await s.settle();
-  // Another browser, the same address: booked, with no word of the first time.
   const stranger = await s.book(slots[6].start, { email: "bob@example.com", name: "Bob", cookies: new Map() });
   assert.equal(stranger.status, 200);
   assert.equal(JSON.stringify(stranger.json).includes(slots[0].start), false);
   assert.equal("existing" in stranger.json, false);
   await s.settle();
-  // The address's own inbox has both, each with its link.
   const second = s.mails("confirmed").at(-1);
   assert.match(second.html, /You also have:/);
   assert.match(second.text, /You also have:\n.+: https:\/\/[^\s]+\/m\//);
@@ -1112,17 +1066,14 @@ test("the browser that booked a time, or one that proved the address, is asked f
   assert.equal((await s.book(slots[0].start, { email: "bob@example.com", name: "Bob" })).status, 200);
   await s.settle();
   await s.minute();
-  // The same browser books Wednesday: the question, with Tuesday and its link.
   const asked = await s.book(slots[6].start, { email: "bob@example.com", name: "Bob" });
   assert.equal(asked.status, 409);
   assert.equal(asked.json.existing.start, new Date(Date.parse(slots[0].start)).toISOString());
   assert.equal(asked.json.existing.title, "Meeting");
   assert.match(asked.json.existing.manage, /^[A-Za-z0-9._-]+$/);
-  // "Book Wednesday too": a second time.
   const too = await s.book(slots[6].start, { email: "bob@example.com", name: "Bob", also: true });
   assert.equal(too.status, 200);
   assert.equal(await s.count("bookings", "guest_email = 'bob@example.com' AND status IN ('pending', 'confirmed')"), 2);
-  // A browser that proved the address by code is asked too.
   const jar = new Map();
   await s.page("POST", "/b/code", { body: { email: "bob@example.com" }, cookies: jar });
   const code = /^(\d{6})/.exec(s.mails("code").at(-1).subject)[1];
@@ -1145,7 +1096,6 @@ test("'Move Tuesday here' moves the existing time to the one picked", async () =
 
 test("Turnstile without its secret refuses unknown browsers where the pages are deployed; TURNSTILE_SKIP=1 is for local runs only", async () => {
   const strict = await hostReady({ deps: { turnstile: undefined }, });
-  // hostReady's setup() marks tests as local; a deployed Worker reads TURNSTILE_SKIP, unset there.
   const { createTurnstile } = await import("../src/booking/guard.js");
   const required = createTurnstile("", fetch, { required: true });
   assert.equal(required.enabled, false);
@@ -1177,11 +1127,9 @@ test("what a stranger typed never becomes a verified guest's profile; a verified
   const g = pageData((await s.page("GET", "/noor/meeting", { cookies: owner })).text).g;
   assert.equal(g.state, "verified");
   assert.equal(g.name, null);
-  // Mallory's browser is 'known' for the email, yet changes nothing of the verified guest.
   await s.db.run("UPDATE bookings SET status = 'cancelled'");
   assert.equal((await s.book(slots[3].start, { email: "owner@example.com", name: "Mallory", zone: "Pacific/Auckland", cookies: mallory })).status, 200);
   assert.deepEqual(await s.db.first("SELECT name, zone FROM guests WHERE email = 'owner@example.com'"), { name: null, zone: null });
-  // The owner's own verified browser does.
   await s.db.run("UPDATE bookings SET status = 'cancelled'");
   assert.equal((await s.book(slots[4].start, { email: "owner@example.com", name: "Olive Owner", zone: "Europe/Paris", cookies: owner })).status, 200);
   assert.deepEqual(await s.db.first("SELECT name, zone FROM guests WHERE email = 'owner@example.com'"), { name: null, zone: null },
@@ -1241,7 +1189,7 @@ test("a header the client wrote is not the client's address: x-forwarded-for is 
 
 test("a stale snapshot whose Google reads keep failing is tried once a minute, not once per anonymous view (audit run-1, snapshot)", async () => {
   const s = await hostReady();
-  s.google.failList = true;                 // one read fails each time: the old snapshot is kept, and stays stale
+  s.google.failList = true;
   s.advance(11 * MIN);
   const before = s.google.calls.refresh.length;
   for (let i = 0; i < 20; i++) {
@@ -1250,7 +1198,7 @@ test("a stale snapshot whose Google reads keep failing is tried once a minute, n
     s.advance(1000);
   }
   assert.equal(s.google.calls.refresh.length - before, 1, "one rebuild, however many views find the snapshot stale");
-  s.advance(MIN + 1);                       // the claim is taken over once it is older than a minute
+  s.advance(MIN + 1);
   await s.page("GET", "/noor/meeting", { cookies: new Map() });
   await s.settle();
   assert.equal(s.google.calls.refresh.length - before, 2, "tried again after a minute");
@@ -1265,7 +1213,6 @@ test("a stale snapshot whose Google reads keep failing is tried once a minute, n
 test("pages that find no snapshot yet wait for the one build in flight instead of each building their own (audit run-1, snapshot)", async () => {
   const s = await hostReady({ handle: null });
   assert.equal((await s.call("PUT", "/v1/booking", { session: s.session, body: { handle: "noor", timeZone: "America/New_York" } })).status, 200);
-  // The deferred first build has not run: five visitors arrive at once.
   const before = s.google.calls.refresh.length;
   const pages = await Promise.all(Array.from({ length: 5 }, () => s.page("GET", "/noor", { cookies: new Map() })));
   assert.deepEqual(pages.map((p) => p.status), [200, 200, 200, 200, 200]);
@@ -1273,7 +1220,6 @@ test("pages that find no snapshot yet wait for the one build in flight instead o
   assert.ok(Number((await s.db.first("SELECT computed_at FROM busy_snapshot WHERE account_id = ?", s.account)).computed_at) > 0);
 });
 
-/** Where the owner will be, as the phone publishes it (plan.whereabouts). */
 async function publishWhereabouts(s, fields, n = 1) {
   const clock = `${String(s.now()).padStart(13, "0")}.000${n}.phone`;
   const sync = await s.call("POST", "/v2/sync", { session: s.session, body: { device: "phone-0001", changes: [
@@ -1283,7 +1229,6 @@ async function publishWhereabouts(s, fields, n = 1) {
   assert.deepEqual(sync.json.rejected ?? [], []);
   await s.settle();
 }
-// A week in London: out Saturday 17th at night, back Wednesday 28th at 11:00 London (15:00 New York).
 const LONDON_WEEK = (now) => ({
   current: "America/New_York", home: "America/New_York", updatedAt: now,
   stays: [{ from: Date.parse("2026-10-18T07:00:00Z"), to: Date.parse("2026-10-28T11:00:00Z"), zone: "Europe/London" }],
@@ -1305,7 +1250,6 @@ test("hours follow where the owner is: the trip's days in London, nothing in the
   ], "the flight day: London's morning, New York's afternoon, nothing in the air");
   assert.equal(pageData((await s.page("GET", "/noor/meeting")).text).ty.hostZone, "America/New_York", "the caption: where the owner is now");
 
-  // A booking on the flight day matches exactly, and its event is in London's zone.
   const r = await s.book("2026-10-28T09:30:00.000Z");
   assert.equal(r.status, 200, r.text);
   await s.settle();
@@ -1313,7 +1257,6 @@ test("hours follow where the owner is: the trip's days in London, nothing in the
   const [insert] = s.google.booking.insert;
   assert.deepEqual(insert.event.start, { dateTime: "2026-10-28T09:30:00.000Z", timeZone: "Europe/London" });
 
-  // In London, the page says so.
   s.advance(5 * DAY);
   assert.equal(pageData((await s.page("GET", "/noor/meeting")).text).ty.hostZone, "Europe/London");
 });
@@ -1332,7 +1275,6 @@ test("hours follow travel: off for a type, or a record older than 14 days, is th
   const monday = (slots) => slots.find((x) => x.start.startsWith("2026-10-19")).start;
   assert.equal(monday(await s.slots("/noor/fixed")), "2026-10-19T13:00:00.000Z");
   assert.equal(monday(await s.slots("/noor/moves")), "2026-10-19T08:00:00.000Z");
-  // The phone went quiet 15 days ago: nobody knows where the owner is.
   await publishWhereabouts(s, { ...LONDON_WEEK(s.now()), updatedAt: s.now() - 15 * DAY }, 2);
   assert.equal(monday(await s.slots("/noor/moves")), "2026-10-19T13:00:00.000Z");
 });
@@ -1347,7 +1289,6 @@ test("POST /b/code: an unknown browser passes Turnstile first; one that booked w
   assert.equal((await s.page("POST", "/b/code", { body: { email: "victim@example.com", turnstile: "bad" }, cookies: stranger })).status, 400);
   assert.equal((await s.page("POST", "/b/code", { body: { email: "victim@example.com", turnstile: "ok" }, cookies: stranger })).status, 204);
   assert.equal(s.mails("code").length, 1);
-  // A browser that booked with sam@ (passing Turnstile then) asks for sam@'s code with a tap, not for another address's.
   const slots = await s.slots();
   const jar = new Map();
   assert.equal((await s.book(slots[0].start, { cookies: jar, turnstile: "ok" })).status, 200);
@@ -1355,7 +1296,6 @@ test("POST /b/code: an unknown browser passes Turnstile first; one that booked w
   assert.equal((await s.page("POST", "/b/code", { body: { email: "sam@example.com" }, cookies: jar })).status, 204);
   assert.equal(s.mails("code").length, 2);
   assert.equal((await s.page("POST", "/b/code", { body: { email: "other@example.com" }, cookies: jar })).json.field, "turnstile");
-  // The browser's own limit answers "rate"; the address's stays silent.
   let last;
   for (let i = 0; i < 6; i++) last = await s.page("POST", "/b/code", { body: { email: `x${i}@example.com`, turnstile: "ok" }, cookies: new Map() });
   assert.equal(last.status, 429);
@@ -1370,17 +1310,14 @@ test("rate limits: a failed Workers binding refuses codes and sender lookups, an
   assert.equal(await limit("code", "1.2.3.4"), false);
   assert.equal(await limit("code", "a@example.com"), false);
   assert.equal(await limit("senders", "acct"), false);
-  // Elsewhere: still bounded, by this isolate's window.
   for (let i = 0; i < LIMITS.book.limit; i++) assert.equal(await limit("book", "1.2.3.4"), true);
   assert.equal(await limit("book", "1.2.3.4"), false);
   assert.equal(await limit("slots", "1.2.3.4"), true);
   assert.equal(logs.length, 4, "told once per limit");
   assert.ok(logs.every((m) => !m.includes("1.2.3.4") && !m.includes("@")), "no keys in the log");
-  // A working binding decides.
   const ok = workersLimits({ RL_CODE: { async limit({ key }) { return { success: key === "code:1.2.3.4" }; } } });
   assert.equal(await ok("code", "1.2.3.4"), true);
   assert.equal(await ok("code", "5.6.7.8"), false);
-  // Through the route: codes refused with "rate" while the limiter is down.
   const s = await hostReady({ deps: { limit: workersLimits({ RL_CODE: broken }, { log: () => {} }) } });
   assert.equal((await s.page("POST", "/b/code", { body: { email: "sam@example.com" }, cookies: new Map() })).status, 429);
   assert.equal((await s.page("POST", "/b/code/verify", { body: { email: "sam@example.com", code: "123456" }, cookies: new Map() })).status, 429);
@@ -1398,7 +1335,6 @@ test("a guest session ends 180 days after it began, used or not; the sweep remov
   await s.settle();
   const state = async () => pageData((await s.page("GET", "/noor/meeting", { cookies: jar })).text).g?.state ?? "none";
   assert.equal(await state(), "remembered");
-  // Used every month: still ends at 180 days.
   for (let d = 30; d < 180; d += 30) { s.advance(30 * DAY); assert.equal(await state(), "remembered", `day ${d}`); await s.settle(); }
   s.advance(29 * DAY);
   assert.equal(await state(), "remembered", "day 179");
@@ -1407,7 +1343,6 @@ test("a guest session ends 180 days after it began, used or not; the sweep remov
   assert.equal(await s.count("sessions", "kind = 'guest'"), 1);
   await bookingQuarter(s.work);
   assert.equal(await s.count("sessions", "kind = 'guest'"), 0, "the sweep removes it");
-  // The lookup is one primary-key read; the sweep reads only the guest range of the (kind, created_at) index.
   const plan = async (sql, ...args) => (await s.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map((r) => r.detail).join("\n");
   const lookup = await plan(GUEST_SESSION_SQL, "h", 0);
   assert.match(lookup, /SEARCH s USING INDEX sqlite_autoindex_sessions_1 \(token_hash=\?\)/);
@@ -1440,10 +1375,8 @@ test("Google connect: PKCE S256, and the connect cookie deleted with the attribu
   assert.equal(Buffer.from(digest).toString("base64url"), challenge);
   const gone = back.headers.getSetCookie().find((c) => c.startsWith("__Host-bkc="));
   for (const flag of ["Max-Age=0", "Path=/", "HttpOnly", "Secure", "SameSite=Lax"]) assert.ok(gone.includes(flag), `${flag} in ${gone}`);
-  // Another browser's cookie (a verifier that isn't the state's): nothing.
   const go2 = new URL((await s.page("GET", "/b/connect?return=/noor/meeting", { cookies: new Map() })).headers.get("location"));
   assert.equal((await s.page("GET", `/b/connect/callback?code=pkce-code&state=${encodeURIComponent(go2.searchParams.get("state"))}`, { cookies: new Map(jar).set("__Host-bkc", verifier) })).status, 404);
-  // "Not you?" deletes the guest cookie with its own attributes too.
   const out = await s.page("POST", "/b/not-me", { cookies: jar });
   const del = out.headers.getSetCookie().find((c) => c.startsWith("__Host-bk="));
   for (const flag of ["Max-Age=0", "Path=/", "HttpOnly", "Secure", "SameSite=Lax"]) assert.ok(del.includes(flag), `${flag} in ${del}`);

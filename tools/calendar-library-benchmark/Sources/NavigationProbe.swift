@@ -1,6 +1,5 @@
 import UIKit
 
-/// Programmatic race/cancellation correctness, not input/display timing.
 @MainActor
 enum NavigationProbe {
     static func run(_ native: NativeController) async -> [String: Any] {
@@ -27,8 +26,6 @@ enum NavigationProbe {
             let started = await wait { native.surface.tiles.isPreparingForeground }
             check(started, "Foreground preparation did not start in trial \(trial)")
             check(native.model.date == date(start), "Pending work changed the published model")
-            // Cancel a running request, allow its continuation to run, then append input.
-            // An obsolete defer must not clear the newer request's accumulated intent.
             native.moveInteractive(1)
             await Task.yield()
             native.moveInteractive(1)

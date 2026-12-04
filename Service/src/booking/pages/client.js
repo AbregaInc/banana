@@ -1,13 +1,5 @@
-// The page's behaviour, in parts. None of it runs on the server: tools/build-book-scripts.mjs joins
-// the bodies of the parts a page needs into one function and minifies it with esbuild into
-// scripts.gen.js, so a later part uses what `core` declares. Each part refers to nothing outside
-// that function except the kit (K) and the page's data (D, from <script type="application/json"
-// id="bk">).
-//
-// One delegated click listener; every tap changes the screen first and lets the network catch up.
 /* eslint-disable no-undef, no-unused-vars */
 
-/** Every page: labels in the zone, the days and the times, the one listener, past times dropped. */
 export function core(K, D) {
   const doc = document, $ = (s) => doc.querySelector(s), U = D.u || {}, ty = D.ty || {}, host = D.h || {};
   const dur = (ty.minutes || 30) * 60000, spots = ty.places || [], H = [];
@@ -43,7 +35,6 @@ export function core(K, D) {
     const none = $("#none");
     if (none) none.hidden = !!starts.length;
   }
-  // The month shown follows the day picked; the arrows turn it without picking.
   function month(m, focusLabel) {
     if (!calEl) return;
     calEl.innerHTML = K.cal(ds, sel, loc, m);
@@ -67,7 +58,6 @@ export function core(K, D) {
   const on0 = $(".d[aria-pressed=true]");
   sel = on0 ? on0.dataset.k : null;
   try { if (zone !== D.z || Intl.DateTimeFormat().resolvedOptions().locale !== D.l) { relabel(); draw(); } } finally { doc.documentElement.classList.remove("rz"); }
-  // A page left open: past times drop out each minute.
   setInterval(() => {
     const n = starts.filter((s) => s > Date.now() || s === D.cur);
     if (n.length !== starts.length) { starts = n; draw(); }
@@ -78,8 +68,6 @@ export function core(K, D) {
     if (t.tagName === "DIALOG") { if (e.target === t) t.close(); return; }
     for (const h of H) if (h(t, t.dataset)) return;
   });
-  // A day tapped on a phone brings its times up under the top, as Calendly's second step does; a
-  // wider screen has them beside the month already.
   H.push((t, d) => {
     if (d.k) { pick(d.k); if (innerWidth < 768) $("#day").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); return 1; }
     if (d.m) return month(d.m, t.getAttribute("aria-label")), 1;
@@ -87,7 +75,6 @@ export function core(K, D) {
     if (d.copy) return navigator.clipboard.writeText(d.copy).then(() => { t.textContent = "Copied"; say("Copied"); setTimeout(() => { t.textContent = "Copy"; }, 2000); }), 1;
     if (t.id === "notyou") { g = null; api(U.notMe || "/b/not-me", {}); $("#as").remove(); const s = $("#soon") || $("#grid .t"); if (s) s.focus(); return 1; }
   });
-  // Arrows move to the next day with times, and by a week up and down the month grid.
   doc.addEventListener("keydown", (e) => {
     const n = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 7, ArrowUp: -7 }[e.key];
     if (!n || !e.target.dataset || !e.target.dataset.k) return;
@@ -98,10 +85,8 @@ export function core(K, D) {
   });
 }
 
-/** The zone picker: major cities by offset before typing; search by city, country or abbreviation. */
 export function zones() {
   const zd = $("#zones"), zl = [];
-  // The aliases come in the page's data and the major cities by offset in its HTML (zones.js).
   const ALIAS = {}, base = $("#zl").innerHTML;
   (D.za || "").split("|").forEach((x) => { const i = x.indexOf(":"); ALIAS[x.slice(0, i)] = x.slice(i + 1); });
   const off = (z) => { const m = K.offset(Date.now(), z), a = Math.abs(m); return "GMT" + (m ? (m < 0 ? "-" : "+") + Math.floor(a / 60) + (a % 60 ? ":" + String(a % 60).padStart(2, "0") : "") : ""); };
@@ -120,14 +105,11 @@ export function zones() {
       h = (device ? '<li class="og">This device</li>' + row(device, off(device)) : "") +
         (ty.hostZone && ty.hostZone !== device ? '<li class="og">' + K.esc(K.firstName(host.name)) + "</li>" + row(ty.hostZone, off(ty.hostZone)) : "") + base;
     } else {
-      // Whole words of a city or an alias first ("india" is Kolkata), then their beginnings
-      // (Indianapolis), then any part of the zone's name.
       const top = (x) => " " + K.city(x.z).toLowerCase() + " " + (ALIAS[x.z] || "") + " ";
       const rank = (x) => (w.every((s) => top(x).indexOf(" " + s + " ") >= 0) ? 0 : w.every((s) => top(x).indexOf(" " + s) >= 0) ? 1 : w.every((s) => x.h.indexOf(" " + s) >= 0) ? 2 : 3);
       for (const x of zl.map((x) => [rank(x), x]).filter((a) => a[0] < 3).sort((a, b) => a[0] - b[0]).map((a) => a[1])) if (n++ < 60) h += row(x.z, x.o);
     }
     $("#zl").innerHTML = h || '<li class="none">No match</li>';
-    // This device's zone and the host's lead the list, so they go from the cities below.
     for (const z of [device, ty.hostZone]) [].slice.call(doc.querySelectorAll('#zl [data-z="' + z + '"]'), 1).forEach((x) => x.parentNode.remove());
     const b = $('#zl [data-z="' + zone + '"]');
     if (b) b.setAttribute("aria-current", "true");
@@ -146,8 +128,6 @@ export function zones() {
   doc.addEventListener("input", (e) => { if (e.target.id === "zq") search(e.target.value); });
 }
 
-/** The sheet: the booked card and the nearest times, in one <dialog>. Each page says what a tap
- * on a time does (`tap`), on a nearest time (`retry`), and what Undo puts back (`revert`). */
 export function sheetPart() {
   function pop(html) {
     sheet.innerHTML = html;
@@ -159,8 +139,6 @@ export function sheetPart() {
     if (v && sheet.open) sheet.style.marginBottom = Math.max(0, innerHeight - v.height - v.offsetTop) + "px";
   }
   if (window.visualViewport) visualViewport.addEventListener("resize", fit);
-  // Undo shows from the tap; its countdown starts once the reservation is held, for as long as the
-  // service says. While Undo is open the card has no ×.
   function shown(o) {
     const b = o.b, left = o.state === "held" && b.status !== "cancelled" ? o.until - Date.now() : 0, open = (o.state === "sending" || left > 0) && b.status !== "cancelled";
     pop('<div class="sh card" id="c">' + (open ? "" : '<button type="button" class="x" data-x aria-label="Close">×</button>') +
@@ -196,7 +174,6 @@ export function sheetPart() {
   });
 }
 
-/** Booking: the form, one tap for a recognised guest, Turnstile, a page left open. */
 export function bookPart() {
   const ikeys = {};
   let draft = null;
@@ -205,7 +182,6 @@ export function bookPart() {
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
   const ERR = { name: "Add your name", email: "Check your email", phone: "Add your number" };
   const typed = (f) => { const v = {}; for (const kv of new FormData(f)) v[kv[0]] = String(kv[1]).trim(); return v; };
-  // The form is a <template> in the page; this fills it in. What was typed survives a close.
   sheet.addEventListener("close", () => { const f = $("#f"); if (f) draft = typed(f); });
   function form(s, v, err) {
     v = v || {};
@@ -229,7 +205,6 @@ export function bookPart() {
     (first || f.querySelector(".book")).focus();
     tsInto("#ts2");
   }
-  // The phone field shows, and is asked for, only for a place where the host calls them.
   function phone() {
     const f = $("#f"), l = $("#pl");
     if (!l) return;
@@ -257,8 +232,6 @@ export function bookPart() {
     const b = s && gridEl.querySelector('[data-s="' + s + '"]');
     if (b) b.classList.add("on");
   }
-  // A recognised browser skips Turnstile only with the email it booked with; any other email, or the
-  // service asking (400 turnstile), solves it.
   function reserve(s, det, oneTap, check, also) {
     const skip = !check && g && det.email.toLowerCase() === g.email.toLowerCase();
     if (D.ts && !skip && !dead && needs && !tok) return form(s, det, { all: "Pass the check first" });
@@ -290,7 +263,6 @@ export function bookPart() {
       form(s, det, e);
     });
   }
-  // The invite goes out once Undo has passed; the follow-up says so and brings the Meet link.
   function follow(o, n) {
     const url = o.b.statusUrl, wait = n ? n === 1 ? Math.max(1000, o.until - Date.now() + 1000) : 3000 : 2000;
     if (!url || n > 4) return;
@@ -312,8 +284,6 @@ export function bookPart() {
     draw();
   }
   const unbook = (b) => api(U.undo, { manage: String(b.manageUrl || "").split("/").pop() });
-  // Undo after the window (even one tapped during "Booking…" whose answer came late): the booking
-  // stands, and the card says so.
   const undoLate = (o) => unbook(o.b).then((r) => { if (r.s === 409) { o.state = "held"; o.until = 0; cur = o; shown(o); say("Too late to undo"); } });
   function revert(o, edit) {
     if (o.b.manageUrl) undoLate(o);
@@ -322,8 +292,6 @@ export function bookPart() {
     cur = null;
     sheet.close();
   }
-  // This guest already has a time with the host (the service tells only a browser that booked it or
-  // proved the address): move that one here, or book this one as well.
   function ask(s, det, oneTap, ex) {
     const at = Date.parse(ex.start), when = (x) => K.day(x, zone, loc) + ", " + K.time(x, zone, loc);
     pop('<div class="sh"><header><h2 id="card-t" tabindex="-1">You already have ' + K.esc(ex.title || "a meeting") + " on " + K.esc(when(at)) +
@@ -373,9 +341,6 @@ export function bookPart() {
     if (Object.keys(err).length) return form(s, v, err);
     reserve(s, v, false);
   });
-  // Turnstile, loaded once the page has painted and solved on the page by the time Book is pressed.
-  // Only when it wants a tap does it move into the open form. If it can't load, or takes more than
-  // 5 s, the booking goes without it and the service decides.
   let ts = null, tsId = null, tok = null, waiting = [], needs = false, where = null, dead = !D.ts;
   const flush = (t) => waiting.splice(0).forEach((f) => f(t));
   function token() {
@@ -401,8 +366,6 @@ export function bookPart() {
     sc.onerror = () => { dead = true; flush(""); };
     doc.head.appendChild(sc);
   }, 0));
-  // A page left open asks again for the times when it comes back; a calendar just connected
-  // hands its busy times over once (?fb=).
   let at = Date.now();
   function fresh(q) {
     at = Date.now();
@@ -422,7 +385,6 @@ export function bookPart() {
   addEventListener("focus", back);
 }
 
-/** The manage page: move with one tap and Undo; cancel with an optional reason. */
 export function managePart() {
   function moveTo(s) {
     const was = D.cur, o = (cur = { s, back: was, state: "sending", moved: true, b: Object.assign({}, D.b, { start: iso(s), end: iso(s + dur) }) });
@@ -447,9 +409,6 @@ export function managePart() {
     });
   }
   const tap = moveTo, retry = moveTo;
-  // Undo waits for the move it undoes to settle, then asks the service to undo it (POST /b/undo: the
-  // move hasn't reached Google or the host yet). If the old time went meanwhile, or the window
-  // closed, the booking stays where the service has it, and the page says so.
   function revert(o) {
     const kept = Object.assign({}, D.b, o.b);
     D.cur = o.back;
@@ -485,7 +444,6 @@ export function managePart() {
   if (location.hash === "#cancel") $("#cx").focus();
 }
 
-/** The confirmation page: Undo while the window lasts, and what the service says about it. */
 export function confirmedPart() {
   const left = D.b && D.b.undoUntil ? Date.parse(D.b.undoUntil) - Date.now() : 0;
   setTimeout(() => { const u = $(".undo"); if (u) u.remove(); }, Math.max(0, left));
@@ -500,7 +458,6 @@ export function confirmedPart() {
   });
 }
 
-/** The code page: one field shown as six boxes, sent when the sixth digit arrives. */
 export function codePart() {
   const i = $("#cd"), bx = doc.querySelectorAll(".bx span");
   function put() {
@@ -519,9 +476,6 @@ export function codePart() {
   }
   i.addEventListener("input", put);
   put();
-  // Turnstile as the booking form has it: solved on the page by the time a code is asked for, shown
-  // only when it wants a tap. The service skips it for a browser that booked with or proved this
-  // email; when it can't load, or takes more than 5 s, the request goes without it and the service decides.
   let ts = null, tsId = null, tok = null;
   const waiting = [], got = (v) => { tok = v; waiting.splice(0).forEach((f) => f(v)); };
   window.bkTs = () => {
@@ -536,7 +490,7 @@ export function codePart() {
     doc.head.appendChild(sc);
   }, 0));
   const token = () => (!D.ts ? Promise.resolve("") : tok != null ? Promise.resolve(tok) : new Promise((res) => { waiting.push(res); setTimeout(() => res(""), 5000); }))
-    .then((v) => { tok = null; try { if (ts && tsId != null) ts.reset(tsId); } catch (e) { /* gone */ } return v; });
+    .then((v) => { tok = null; try { if (ts && tsId != null) ts.reset(tsId); } catch (e) { } return v; });
   H.push((t) => {
     if (t.id !== "resend") return;
     t.disabled = true;
@@ -549,7 +503,6 @@ export function codePart() {
   });
 }
 
-/** Forget me. */
 export function forgetPart() {
   H.push((t) => {
     if (t.id !== "fg") return;

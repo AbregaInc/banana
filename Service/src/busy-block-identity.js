@@ -9,10 +9,6 @@ export const busyIdentity=body=>{
   ?{item:p.bananaItemID,variant:p.bananaVariant}:null;
 };
 
-/** Use the existing durable-operation claim to serialize a logical block, not a device's UUID.
- * Reserve its provider identity before dispatch. An uncertain insert is never repeated merely
- * because a provider read has not yet found it. Explicit deletion permits a fresh generation.
- */
 export async function busyBlockIdentity(deps,vault,account,request) {
  const calendar=request.calendarID==='primary'?request.email:request.calendarID;
  const eventKey=id=>sha256Hex(canonical([calendar,id]));
@@ -54,8 +50,6 @@ export async function busyBlockIdentity(deps,vault,account,request) {
     if(!row.established&&row.owner_operation===request.operationID)return {eventID};
     const event=await deps.google.getEvent(token,request.calendarID,eventID);
     if(event?.status==='cancelled')return {eventID:await reserve(crypto.randomUUID().replaceAll('-',''),false)};
-    // Null can be an eventually consistent read after another device's successful insertion.
-    // Neither null nor a foreign marker is permission to create another copy.
     return {eventID,existing:true};
    }
    if(!row) {
@@ -89,7 +83,6 @@ export async function busyBlockIdentity(deps,vault,account,request) {
    }else if(identity&&answer.status>=200&&answer.status<300&&answer.body?.id) {
     await deps.db.run('UPDATE busy_block_identities SET established=1 WHERE account_id=? AND event_key=?',account,await eventKey(answer.body.id));
    }else if(identity&&answer.body?.bananaOperation?.state==='done') {
-    // A persisted definitive refusal is safe to abandon; an unknown outcome is not.
     await deps.db.run('UPDATE busy_block_identities SET retired=1 WHERE account_id=? AND logical_key=? AND owner_operation=? AND established=0',account,key,request.operationID);
    }
    return answer;

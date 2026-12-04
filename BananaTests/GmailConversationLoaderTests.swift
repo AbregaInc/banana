@@ -103,7 +103,7 @@ final class GmailConversationLoaderTests: XCTestCase {
         try await loader.body(message)
         try await stores.blobs.write { try $0.execute(sql: "DELETE FROM prepared") }
         try await stores.index.write { try $0.execute(sql: "UPDATE message SET fetch_state=1,prep_state=0") }
-        await api.wrongAccount() // Any provider request would fail identity validation.
+        await api.wrongAccount()
         try await loader.body(message)
         let prepared = try await MailBlobStore(stores: stores).prepared(account: message.account, messageID: message.message)
         XCTAssertEqual(prepared?.text.blocks.first?.runs.first?.text, "Hello")
@@ -118,7 +118,6 @@ final class GmailConversationLoaderTests: XCTestCase {
         _ = try await loader.thread(conversation)
         try await loader.body(message)
         try await stores.index.write { db in
-            // Reproduce the earlier cache and its actual migration ledger.
             try db.execute(sql: "UPDATE message SET from_addr=NULL,from_name=NULL")
             try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier='sender-domain-recovery-v3'")
             let thread = try XCTUnwrap(Int64.fetchOne(db, sql: "SELECT thread_pk FROM message"))

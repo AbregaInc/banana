@@ -1,27 +1,11 @@
 #if DEBUG && os(macOS) && !BANANA_PUBLIC
 import AppKit
 
-// How the driver makes a key, and how it gets to the app.
-//
-// REAL: an `NSEvent` of type keyDown/keyUp, with a US keyboard's key code, characters,
-// charactersIgnoringModifiers (the shifted character when Shift is held, as AppKit documents),
-// modifier flags and the window's number, handed to the application with `NSApp.postEvent`: the
-// application's own event queue, which its run loop empties through `NSApplication.sendEvent` and so
-// through every local monitor (`MacKeyMonitor`'s, whose answer decides whether the window sees
-// the key) and then `NSWindow.sendEvent`: first responder, `interpretKeyEvents`, key equivalents
-// (`performKeyEquivalent`: the main menu's and SwiftUI's hidden-button shortcuts). Keys are separated
-// by `gap` milliseconds on the real clock, so "R then Each at once" is a few milliseconds apart and
-// the run loop turns between them, as it does for a typist.
-//
-// NOT REAL: the events do not come from the HID system, so `isARepeat` is false unless a step says
-// otherwise (`repeat`), the keyboard layout is fixed (US), no input method is involved, and the
-// window answers `isKeyWindow` itself. A key the window does not take is silent (no beep).
 extension MailKeyDriver {
 
     struct Key {
         var code: UInt16
         var base: String
-        /// What Shift makes of `base`.
         var shifted: String
     }
 
@@ -56,11 +40,9 @@ extension MailKeyDriver {
         return table
     }()
 
-    /// "cmd+shift+return", "e", "shift+e", "\\", "]".
     func parse(spec: String) -> (key: Key, flags: NSEvent.ModifierFlags)? {
         var flags: NSEvent.ModifierFlags = []
         var words = spec.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
-        // "cmd+," and "cmd++" keep their last word as the key.
         while words.count > 1 {
             let word = words[0].lowercased()
             switch word {
@@ -82,13 +64,10 @@ extension MailKeyDriver {
         let command = flags.contains(.command) || flags.contains(.control)
         var produced = shift ? key.shifted : key.base
         var ignoring = produced
-        // With Command held the key is named by its base character, whatever Shift made of it: that
-        // is what a key equivalent is written in (`.keyboardShortcut(",", modifiers: [.command, .shift])`).
         if command {
             produced = key.base
             ignoring = key.base
         }
-        // Keys go to the key window: a sheet, when one is attached.
         let keyWindow = window.attachedSheet ?? window!
         return NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: keyWindow.windowNumber,
@@ -96,7 +75,6 @@ extension MailKeyDriver {
                                 isARepeat: isRepeat, keyCode: key.code)
     }
 
-    /// One key, down and up.
     func press(spec: String, isRepeat: Bool = false) async {
         guard let parsed = parse(spec: spec.trimmingCharacters(in: .whitespaces)) else {
             failures.append("cannot read the key '\(spec)'")
@@ -104,13 +82,11 @@ extension MailKeyDriver {
         }
         pressedKeys += 1
         let flags = parsed.flags
-        // The modifier keys themselves are not sent: a chord arrives as one key with its flags.
         if let down = event(.keyDown, key: parsed.key, flags: flags, isRepeat: isRepeat) { await deliver(down) }
         await pause(0.004)
         if let up = event(.keyUp, key: parsed.key, flags: flags) { await deliver(up) }
     }
 
-    /// A string, one key per character, `gap` milliseconds apart, no longer between them than that.
     func type(_ text: String) async {
         for character in text {
             let string = String(character)
@@ -133,13 +109,10 @@ extension MailKeyDriver {
         return nil
     }
 
-    // MARK: Delivering
-
     func deliver(_ event: NSEvent) async {
         switch delivery {
         case .post:
             NSApp.postEvent(event, atStart: false)
-            // The run loop takes it, and whatever it starts.
             await pause(0.012)
         case .send:
             NSApp.sendEvent(event)
@@ -150,11 +123,6 @@ extension MailKeyDriver {
         }
     }
 
-    // MARK: The mouse
-
-    /// `identifier` is an accessibility identifier, or `label:<start of the label>`: a container's
-    /// identifier replaces its buttons' own in this tree (`mail.control` for all five places), so
-    /// those are found by what they say.
     func click(identifier: String, count: Int) async {
         let all = accessibilityNodes()
         let nodes: [AXNode]
@@ -168,14 +136,11 @@ extension MailKeyDriver {
             failures.append("click: no element '\(identifier)' (the tree has \(all.count) elements)")
             return
         }
-        // The frame is in screen coordinates (origin bottom left); the window's are too.
         let screenPoint = NSPoint(x: node.frame.midX, y: node.frame.midY)
         let inWindow = window.convertPoint(fromScreen: screenPoint)
         await clickAt(inWindow, count: count)
     }
 
-    /// The assistive "press" action on the element (`axpress <id|label:...>`): what VoiceOver does,
-    /// not a mouse. SwiftUI buttons in a window that is never shown do not take a mouse event.
     func axPress(identifier: String) {
         let all = accessibilityNodes()
         let nodes: [AXNode]
@@ -192,9 +157,6 @@ extension MailKeyDriver {
         _ = object.perform(Selector(("accessibilityPerformPress")))
     }
 
-    /// `refocus [to|cc|bcc|subject|body]`: asks the open composer for the caret again, as a second
-    /// typed key does (`MailSession.typing`). Stands in for a click into a field, which reaches
-    /// SwiftUI's focus (the AppKit-level `focus` does not tell `@FocusState`).
     func refocus(field: String) {
         guard let composer = MailSession.existing?.composer else {
             failures.append("refocus: no composer is open")
@@ -210,11 +172,7 @@ extension MailKeyDriver {
         }
     }
 
-    /// `focus <identifier>`: what a click into a text field does to the first responder, done at
-    /// the AppKit level (`makeFirstResponder`), because a mouse event does not reach SwiftUI
-    /// content in a window that is never shown. Finds the text view or field by its identifier.
     func focus(identifier: String) {
-        // `label:To`: by what the field says, since a container's identifier replaces its fields' own.
         let byLabel = identifier.hasPrefix("label:") ? String(identifier.dropFirst("label:".count)) : nil
         func find(_ view: NSView) -> NSView? {
             if view is NSTextView || view is NSTextField {
@@ -231,7 +189,6 @@ extension MailKeyDriver {
         if !window.makeFirstResponder(target) { failures.append("focus: '\(identifier)' refused the first responder") }
     }
 
-    /// `point` is in window coordinates, origin bottom left.
     func clickAt(_ point: NSPoint, count: Int) async {
         if let content = window.contentView {
             let hit = content.hitTest(point)
@@ -244,8 +201,6 @@ extension MailKeyDriver {
                                                      windowNumber: window.windowNumber, context: nil,
                                                      eventNumber: index, clickCount: index, pressure: type == .leftMouseDown ? 1 : 0)
                 else { continue }
-                // How a mouse event arrives is the `delivery` the script chose (default: the window's
-                // own `sendEvent`, which is where AppKit hands a mouse event it has routed).
                 if delivery == .post { NSApp.postEvent(event, atStart: false) }
                 else if delivery == .send { NSApp.sendEvent(event) }
                 else { window.sendEvent(event) }

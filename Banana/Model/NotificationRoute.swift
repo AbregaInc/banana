@@ -1,26 +1,16 @@
 import Foundation
 import UserNotifications
 
-/// What a notification is, and what a response to it does: the one rule both of the app's
-/// notification delegates follow (the iPhone's `MealPhotoNotificationDelegate`, the Mac's
-/// `MacNotificationDelegate`), so a kind added on one device can't go missing on the other. Pure,
-/// over the request's identifier, category and payload, for tests.
 enum NotificationRoute: Equatable, Sendable {
-    /// An event alert or invitation, the service's or this device's own (`EventAlerts`).
     case eventAlert
-    /// A Taken reminder (`SupplementSchedule`, `DoseReminders`).
     case dose
-    /// A guest booked, moved or cancelled (`BookingPushes`).
     case booking
-    /// "What did you eat?" (`MealPhotoNotifications`, the iPhone's).
     case mealPhoto
-    /// Incoming email alert from the service (`MailPushes`, Mail builds only).
     case mail
     case other
 
     static let eventAlertCategory = "EVENT_ALERT"
     static let eventInviteCategory = "EVENT_INVITE"
-    /// This device's own event alerts are `banana.event.<shared id>`.
     static let eventLocalPrefix = "banana.event."
     static let doseCategory = "TAKEN_DOSE"
     static let doseTakenAction = "TAKEN_DOSE_TAKEN"
@@ -28,7 +18,6 @@ enum NotificationRoute: Equatable, Sendable {
     static let mailCategory = "MAIL_INCOMING"
     static let mailDoneAction = "MAIL_DONE"
     static let mailReadAction = "MAIL_MARK_READ"
-    /// A tap on the notification itself.
     static let tap = UNNotificationDefaultActionIdentifier
 
     static func of(identifier: String, category: String, userInfo: [AnyHashable: Any]) -> NotificationRoute {
@@ -44,13 +33,9 @@ enum NotificationRoute: Equatable, Sendable {
         return .other
     }
 
-    /// Shown while Banana is in front: a meeting starting, a dose due (ticking "Workout" makes
-    /// Creatine due right then), a booking, and incoming mail are worth a banner wherever you are.
     var showsInFront: Bool { [.eventAlert, .dose, .booking, .mail].contains(self) }
 
-    /// What answering it does.
     enum Action: Equatable, Sendable {
-        /// `EventAlerts.handle`: Accept, Decline, opened or dismissed, cleared everywhere.
         case eventAlert
         case markDoseTaken
         case openTakenList

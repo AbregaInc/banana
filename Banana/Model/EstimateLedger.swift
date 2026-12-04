@@ -1,22 +1,13 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// How each estimate turned out: every food Banana first proposed, paired with what was logged
-/// (docs/design/MEAL-LEARNING.md §1). Read off the meal log whenever it's needed, like My foods'
-/// uses: nothing to store or sync, so it can't drift from the meals. Pure.
 enum EstimateLedger {
     enum Outcome: String, Sendable {
-        /// Logged as proposed.
         case accepted
-        /// Its amount, numbers or name were changed.
         case edited
-        /// Replaced by a package that was scanned (`MyFood`).
         case scanned
-        /// Its amount given when asked (`PortionQuestion`), whether or not it moved.
         case answered
-        /// Taken out: the estimate named a food that wasn't there.
         case removed
-        /// Put in by the person: the estimate missed it.
         case added
     }
 
@@ -26,31 +17,24 @@ enum EstimateLedger {
         var from: MealEstimate.From
         var estimator: Int?
         var measured: Bool
-        /// Nil when the person added the food.
         var estimated: EstimatedFood?
-        /// Nil when the food was taken out.
         var logged: MealItem?
         var outcome: Outcome
 
-        /// The person changed it — the only rows that teach. An estimate left alone may be right,
-        /// or may just not have been looked at.
         var teaches: Bool { outcome == .edited || outcome == .scanned || outcome == .answered }
 
-        /// The model's own gram guess, before any learned factor.
         var guessedGrams: Double? {
             guard let estimated, let grams = estimated.grams, grams > 0 else { return nil }
             if estimated.amount == .learned, let factor = estimated.factor, factor > 0 { return grams / factor }
             return estimated.amount == .guess ? grams : nil
         }
 
-        /// Logged grams ÷ the model's guess: how much more or less was really eaten.
         var guessRatio: Double? {
             guard let guess = guessedGrams, let grams = logged?.grams, grams > 0 else { return nil }
             return grams / guess
         }
     }
 
-    /// Changes smaller than this are rounding, not a correction.
     static let tolerance = 0.03
 
     static func rows(_ meals: [MealEntry]) -> [Row] {
@@ -90,22 +74,15 @@ enum EstimateLedger {
         return .accepted
     }
 
-    // MARK: - How it's going
-
     struct Summary: Equatable, Sendable {
         var meals = 0
-        /// Meals whose calories the person changed.
         var changedMeals = 0
-        /// The middle of how far each meal's calories moved, as a fraction of what was logged.
         var medianChange: Double?
-        /// The middle of the signed change: below zero, estimates ran low.
         var medianBias: Double?
-        /// Foods the estimate missed, and named that weren't there, per food logged.
         var missedRate = 0.0
         var removedRate = 0.0
     }
 
-    /// The last `meals` estimated meals: how much they were changed, and which way.
     static func summary(_ rows: [Row], meals limit: Int = 30) -> Summary {
         let byMeal = Dictionary(grouping: rows, by: \.mealID)
         let recent = byMeal.values.sorted { ($0.first?.date ?? .distantPast) > ($1.first?.date ?? .distantPast) }
@@ -133,8 +110,6 @@ enum EstimateLedger {
                        removedRate: foods > 0 ? Double(removed) / Double(foods) : 0)
     }
 
-    /// "Last 30 meals: you changed 9, by 18% in the middle; estimates ran 12% low. 1 in 8 foods
-    /// missed." Nil before there's anything to say.
     static func line(_ summary: Summary) -> String? {
         guard summary.meals > 0, let change = summary.medianChange else { return nil }
         var parts = ["Last \(summary.meals) meal\(summary.meals == 1 ? "" : "s"): you changed \(summary.changedMeals)"]

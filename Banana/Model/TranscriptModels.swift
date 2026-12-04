@@ -1,19 +1,16 @@
 #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
 import Foundation
 
-/// One timestamped token of a transcript — the unit we highlight during playback.
 struct TranscriptWord: Codable, Hashable, Sendable {
     var text: String
-    var start: TimeInterval   // seconds from episode start
+    var start: TimeInterval
     var end: TimeInterval
-    var speaker: Int?         // diarization speaker index, if known
+    var speaker: Int?
 }
 
-/// A full episode transcript with word-level timing, optionally speaker-labelled.
 struct Transcript: Codable, Hashable, Sendable {
     enum Source: String, Codable, Sendable {
         case feed
-        /// Apple's SpeechAnalyzer. The raw value is retained so old saved transcripts still decode.
         case onDevice
         case parakeet
 
@@ -29,12 +26,8 @@ struct Transcript: Codable, Hashable, Sendable {
     var episodeID: String
     var source: Source
     var words: [TranscriptWord]
-    /// Diarization speaker index → display name (from metadata), when known.
     var speakerNames: [Int: String] = [:]
 
-    /// What each speaker is called in the transcript: the name the publisher gave, or "Speaker 1",
-    /// "Speaker 2" in the order they first speak. Empty when the transcript doesn't tell two
-    /// people apart: one voice needs no name over every line.
     var speakerLabels: [Int: String] {
         var order: [Int] = []
         var seen = Set<Int>()
@@ -50,11 +43,6 @@ struct Transcript: Codable, Hashable, Sendable {
         return labels
     }
 
-    /// Index of the word active at playback time `t` (binary search; nil before the first
-    /// or in a gap). Used to drive karaoke highlighting each tick.
-    /// The spoken text around a moment — what you'd just heard when you reached for the record
-    /// button. Defaults to the ~30s leading up to `t` plus a few seconds after, so a note captures
-    /// the thought's trigger, not just the instant.
     func excerpt(around t: TimeInterval, before: TimeInterval = 30, after: TimeInterval = 4) -> String {
         guard !words.isEmpty else { return "" }
         let lo = t - before, hi = t + after
@@ -72,7 +60,6 @@ struct Transcript: Codable, Hashable, Sendable {
             else if t > w.end { lo = mid + 1 }
             else { found = mid; break }
         }
-        // In a gap between words → snap to the most recent one that has started.
         if found == nil {
             let i = lo - 1
             if words.indices.contains(i) { found = i }
@@ -81,14 +68,11 @@ struct Transcript: Codable, Hashable, Sendable {
     }
 }
 
-/// A short run of words rendered as one line and highlighted as a unit.
 struct Phrase: Identifiable, Sendable, Equatable {
     let id: Int
-    let range: Range<Int>       // indices into the transcript's words
+    let range: Range<Int>
     let start: TimeInterval
-    /// Who says it, when the transcript tells speakers apart.
     var speaker: Int? = nil
-    /// The first phrase of a speaker's turn: their name goes above it.
     var startsTurn = false
 
     func contains(_ wordIndex: Int?) -> Bool {
@@ -96,8 +80,6 @@ struct Phrase: Identifiable, Sendable, Equatable {
         return range.contains(wordIndex)
     }
 
-    /// Break words into phrases on sentence punctuation, ~12-word runs, and a change of speaker
-    /// (a phrase is one person's). A word with no speaker belongs to whoever was speaking.
     static func segment(_ words: [TranscriptWord]) -> [Phrase] {
         var phrases: [Phrase] = []
         var start = 0
@@ -125,7 +107,6 @@ struct Phrase: Identifiable, Sendable, Equatable {
     }
 }
 
-/// One diarized speech turn: who spoke, from when to when.
 struct SpeakerTurn: Hashable {
     var speaker: Int
     var start: TimeInterval
@@ -133,8 +114,6 @@ struct SpeakerTurn: Hashable {
 }
 
 enum Diarization {
-    /// A diarizer's segments as turns: its speaker ids become 0, 1, 2… in the order the speakers
-    /// first speak, so "Speaker 1" is whoever opens the episode.
     static func turns(_ segments: [(speaker: String, start: TimeInterval, end: TimeInterval)]) -> [SpeakerTurn] {
         var index: [String: Int] = [:]
         return segments.sorted { $0.start < $1.start }.compactMap { segment in
@@ -145,8 +124,6 @@ enum Diarization {
         }
     }
 
-    /// Assign each word a speaker index by the turn its midpoint falls into.
-    /// Non-destructive: words outside every turn keep `speaker == nil`.
     static func label(_ words: [TranscriptWord], with turns: [SpeakerTurn]) -> [TranscriptWord] {
         guard !turns.isEmpty else { return words }
         let sorted = turns.sorted { $0.start < $1.start }

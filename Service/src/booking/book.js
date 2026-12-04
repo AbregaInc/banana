@@ -1,10 +1,3 @@
-// Booking, end to end (docs/design/BOOKING.md §5 and §12): reserve in D1 and answer, then make the
-// event at Google after the answer; the Undo window, the invite, moving, cancelling, the manage page's
-// live read, and the host's push. The conditional insert is the lock: it never holds across an
-// await, and two guests racing for one time get one booking.
-//
-// Never logged: names, emails, notes, event or calendar ids, links.
-
 import { accessToken } from "../calendar.js";
 import { GoogleError, GoogleRefused } from "../google.js";
 import { newId, hex } from "../crypto.js";
@@ -16,24 +9,17 @@ import { bookingEmail } from "./email.js";
 import { icsFile } from "./ics.js";
 
 const DAY = 24 * 60 * MINUTE;
-export const UNDO = 5000;                  // the Undo window after a booking
-const LEASE = 2 * MINUTE;                  // the minute job takes over work not done by then
-const TRIES = 3;                           // Google tries before a booking is marked failed, and for each step after
+export const UNDO = 5000;
+const LEASE = 2 * MINUTE;
+const TRIES = 3;
 const BEYOND = 400 * DAY;
 const LIVE = ["pending", "confirmed"];
-
-// ---- the host, as one read ----
 
 const HOST_SQL = `SELECT h.handle, h.account_id, h.time_zone AS handle_zone, a.display_name, a.time_zone AS account_zone,
     s.horizon_json, s.types_json, s.whereabouts_json, s.computed_at, s.told_at,
     (SELECT g.name FROM google_links g WHERE g.account_id = h.account_id AND g.status <> 'unlinked' ORDER BY g.created_at LIMIT 1) AS google_name,
     (SELECT g.email FROM google_links g WHERE g.account_id = h.account_id AND g.status <> 'unlinked' ORDER BY g.created_at LIMIT 1) AS google_email
   FROM booking_handles h JOIN accounts a ON a.id = h.account_id LEFT JOIN busy_snapshot s ON s.account_id = h.account_id`;
-// The live bookings, and today's finished ones (perDay counts the whole host day): a day starts at
-// most 26 hours before now in any zone.
-// Every row of the account (live, cancelled, failed) whose meeting isn't long over: its events at
-// Google count by the row, so a cancel frees the time at once, before Google and the snapshot
-// catch up.
 const BOOKINGS_SQL = `SELECT b.id, b.type_id, b.status, b.start_at, b.end_at, b.block_start, b.block_end FROM bookings b
   JOIN booking_handles h ON h.account_id = b.account_id WHERE b.end_at > ?`;
 const TODAY_BACK = 26 * 60 * MINUTE;
@@ -48,10 +34,9 @@ function hostFrom(row, bookings, now) {
   const zone = row.handle_zone ?? row.account_zone ?? null;
   return {
     handle: row.handle, account: row.account_id, zone, accountZone: row.account_zone ?? zone,
-    name: row.display_name || row.google_name || null, email: row.google_email ?? null,   // the handle is an address, never a name
+    name: row.display_name || row.google_name || null, email: row.google_email ?? null,
     computedAt: Number(row.computed_at ?? 0), toldAt: Number(row.told_at ?? 0),
     horizon: horizon && Number.isFinite(horizon.from) ? horizon : null,
-    // Each type knows where the owner will be when its hours follow travel (`type.where`).
     types: placed(typesFrom(row.types_json ? records : [], zone), where),
     where,
     bookings: bookings.filter((b) => LIVE.includes(b.status ?? "confirmed"))
@@ -61,11 +46,6 @@ function hostFrom(row, bookings, now) {
   };
 }
 
-/**
- * The host behind a handle (or an account), with its snapshot and live bookings: two D1 reads in
- * parallel on the read replica. A host with no snapshot yet waits for its first build; a stale one
- * is served and rebuilt after the answer.
- */
 export async function readHost(ctx, { handle, account }) {
   const { deps } = ctx;
   const read = deps.replica ?? deps.db;
@@ -86,7 +66,6 @@ export async function readHost(ctx, { handle, account }) {
   return host;
 }
 
-/** Why the host can't take bookings of this type now, or null. */
 export function refusal(host, type) {
   if (!host?.horizon) return "unknown";
   if (host.horizon.unknown > 0) return "unknown";
@@ -95,12 +74,9 @@ export function refusal(host, type) {
   return null;
 }
 
-/** The Google link and calendar a type's events go to. */
 export function writerOf(host, type) {
   const write = host.horizon?.write ?? null;
   if (type.calendar) {
-    // The calendar the app picked: through the link that reads it, or the link of its email (a
-    // calendar left out of busy time can still take the events).
     const cal = host.horizon?.calendars?.find((c) => c.id === type.calendar.id) ?? null;
     if (cal && (host.horizon.writers ?? [host.horizon.write]).some((w) => w?.sub === cal.sub)) return { sub: cal.sub, id: cal.id };
     const link = (host.horizon?.writers ?? []).find((w) => w.email === type.calendar.email);
@@ -109,26 +85,19 @@ export function writerOf(host, type) {
   return write ? { sub: write.sub, id: "primary" } : null;
 }
 
-/** The free slots of a type: the snapshot, the bookings, the engine. `except` leaves one booking's row out (a move). */
 export function slotsOf(host, type, { now = host.now, except = null, days = null, live = null } = {}) {
   const busy = [];
-  // An event a booking of this account made counts by its row in D1, the truth for it: a move or a
-  // cancel shows at once, before Google and the snapshot catch up (cancelled rows are among
-  // ownIds). Any other booking's event (another account's, a row long gone) is busy like any event,
-  // unless it is marked Free.
   const own = new Set([...(host.ownIds ?? []), ...host.bookings.map((r) => r.id)]);
   if (except) own.add(except);
   for (const b of live ?? host.horizon?.busy ?? []) {
     if (b[2] && (own.has(b[2]) || b[3] === 0)) continue;
     busy.push([b[0], b[1]]);
   }
-  if (!live && host.horizon) busy.push([host.horizon.to, host.horizon.to + BEYOND]);   // past the snapshot: unknown
+  if (!live && host.horizon) busy.push([host.horizon.to, host.horizon.to + BEYOND]);
   for (const r of host.bookings) if (r.id !== except) busy.push([r.block_start, r.block_end]);
   const booked = host.bookings.filter((r) => r.type_id === type.id && r.id !== except).map((r) => r.start_at);
   return generateSlots({ type, now, busy, booked, days });
 }
-
-// ---- views ----
 
 export async function manageRef(ctx, manageId) { return `${manageId}.${await ctx.signer.manage(manageId)}`; }
 
@@ -137,11 +106,9 @@ function placeDetail(row) {
   return row.place_detail ?? null;
 }
 
-/** The booking as the pages take it (CONTRACT.md's confirmed.view.booking, plus its state). */
 export async function bookingView(ctx, row, { nearestSlots = null } = {}) {
   const ref = await manageRef(ctx, row.manage_id);
   const t = ctx.deps.now();
-  // Undo: the booking's own window while nobody is invited yet, or a move's while Google hasn't heard of it.
   const end = row.invite === "held" && Number(row.undo_until) > t && LIVE.includes(row.status) ? Number(row.undo_until)
     : row.status === "confirmed" && Number(row.move_undo_until) > t ? Number(row.move_undo_until) : null;
   const until = end ? new Date(end).toISOString() : null;
@@ -155,7 +122,7 @@ export async function bookingView(ctx, row, { nearestSlots = null } = {}) {
     statusUrl: `/m/${ref}/state`,
     guestEmail: row.guest_email ?? null,
     undoUntil: until,
-    undoMs: end ? end - t : 0,                           // what's left of it, by the service's clock
+    undoMs: end ? end - t : 0,
     undoes: end ? (Number(row.move_undo_until) === end ? "move" : "booking") : null,
     status: row.status,
     invite: row.invite,
@@ -165,7 +132,6 @@ export async function bookingView(ctx, row, { nearestSlots = null } = {}) {
 }
 const placeLabel = (kind) => ({ meet: "Google Meet", zoom: "Zoom", phone_host_calls: "Phone call", phone_guest_calls: "Phone call", in_person: "In person", link: "Video call" })[kind] ?? null;
 
-/** What a booking email needs beyond the row. */
 async function mailFields(ctx, row, host) {
   const ref = await manageRef(ctx, row.manage_id);
   const base = ctx.config.bookUrl;
@@ -176,7 +142,6 @@ async function mailFields(ctx, row, host) {
   };
 }
 
-/** A guest's upcoming times with a host (soonest first), each with its manage link and title. */
 export async function upcomingWith(ctx, account, email, { except = null, limit = 5 } = {}) {
   const rows = await ctx.deps.db.all(
     `SELECT * FROM bookings WHERE account_id = ? AND guest_email = ? AND status IN ('pending', 'confirmed') AND end_at > ? AND id IS NOT ?
@@ -185,7 +150,6 @@ export async function upcomingWith(ctx, account, email, { except = null, limit =
     ref: await manageRef(ctx, r.manage_id) })));
 }
 
-/** Sends one booking email; failures are logged, never thrown. */
 export async function mail(ctx, kind, row, host, extra = {}) {
   if (!row.guest_email) return false;
   try {
@@ -197,15 +161,6 @@ export async function mail(ctx, kind, row, host, extra = {}) {
   }
 }
 
-/** A visible push to the host's devices, in the host's zone. */
-/**
- * A visible push to the host's devices, in the host's zone. With `row`, a tap opens the booking's
- * event: `b.cal` is its calendar's Google id ("primary" named by the link's email, which is that
- * calendar's id) and `b.event` the event's id, left out when the event is deleted (`gone`).
- * `b.start` is the booking's start (ms) whenever there is a row, and `b.cancelled` is true on the
- * pushes about a cancel, so the app can open the Plan on that day.
- * Payload: {aps: {alert: {title, body}, sound, thread-id}, b: {k: "booking", cal?, event?, start?, cancelled?}}.
- */
 export async function pushHost(ctx, account, body, collapse, { row = null, gone = false, cancelled = false } = {}) {
   const b = { k: "booking" };
   try {
@@ -226,11 +181,8 @@ export async function pushHost(ctx, account, body, collapse, { row = null, gone 
   } catch (error) { console.log(`push(booking): failed (${error.name})`); }
 }
 
-// ---- the event at Google ----
-
 const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** The event's description: the note, the phone, and the change link. HTML, as Google renders it. */
 function description(row, manageUrl) {
   const lines = [];
   if (row.note) lines.push(escapeHtml(row.note).replace(/\n/g, "<br>"));
@@ -260,7 +212,6 @@ function eventBody(row, type, manageUrl, { withGuest }) {
   return event;
 }
 
-/** The Meet link and state from an event Google returned. */
 function meetOf(event) {
   const status = event?.conferenceData?.createRequest?.status?.statusCode;
   const video = event?.conferenceData?.entryPoints?.find((e) => e.entryPointType === "video")?.uri ?? null;
@@ -275,18 +226,10 @@ async function linkAccess(ctx, sub) {
   return accessToken(ctx.deps, ctx.vault, link);
 }
 
-// ---- reserve (the answer) ----
-
 const BOOKING_COLUMNS = `id, manage_id, account_id, type_id, type_title, start_at, end_at, block_start, block_end, status, invite, undo_until,
   place_id, place_kind, place_detail, meet_state, guest_account_id, guest_name, guest_email, guest_phone, guest_zone, note, idem_key,
   ip_hash, calendar_sub, calendar_id, attempts, next_at, created_at, timed_at, updated_at`;
 
-/**
- * Reserves a slot: the exact start must be one the engine offers now, then one conditional insert
- * takes it, unless another booking (padded by buffers) overlaps or the day is full. A guest may
- * hold several times with a host. The event is made after the answer (`complete`).
- * @returns {Promise<{kind: "booked"|"taken"|"full", row?: object, nearest?: object[]}>}
- */
 export async function reserve(ctx, host, type, input) {
   const { deps } = ctx;
   const t = deps.now();
@@ -320,7 +263,6 @@ export async function reserve(ctx, host, type, input) {
     host.account, blockEnd, blockStart,
     type.perDay ? 1 : 0, host.account, type.id, day?.from ?? 0, day?.to ?? 0, type.perDay ?? 0);
   if (inserted.changes) return { kind: "booked", row, fresh: true };
-  // Why not: the same request again (a retry racing its first try), or the slot.
   const again = await findRetry(ctx, input);
   if (again) return { kind: "booked", row: again };
   const live = await deps.db.all("SELECT id, type_id, start_at, end_at, block_start, block_end FROM bookings WHERE account_id = ? AND status IN ('pending', 'confirmed') AND end_at > ?", host.account, t);
@@ -328,19 +270,9 @@ export async function reserve(ctx, host, type, input) {
   return { kind: "taken", nearest: nearest(slotsOf(fresh, type, { now: t }), start) };
 }
 
-/** A post seen before: the same key, email and start. */
 export const findRetry = (ctx, input) => ctx.deps.db.first(
   "SELECT * FROM bookings WHERE idem_key = ? AND guest_email = ? AND start_at = ?", input.key, input.email, Date.parse(input.start));
 
-// ---- complete (after the answer, and the minute job's retries) ----
-
-/**
- * Makes the event for a pending booking: the slot's day is read again from Google (the snapshot may
- * be behind), the event is inserted with the guest held back while Undo is open, Meet is asked for,
- * and the booking is confirmed. A failure is tried again by the minute job, three times in all; then
- * the booking fails, the guest is emailed and the host pushed.
- * @param {{first?: boolean}} options first: right after the answer (the reservation's own try)
- */
 export async function complete(ctx, id, { first = false } = {}) {
   const { deps } = ctx;
   const t = deps.now();
@@ -352,7 +284,6 @@ export async function complete(ctx, id, { first = false } = {}) {
   const host = await readHost(ctx, { account: row.account_id });
   const type = host?.types.find((x) => x.id === row.type_id) ?? null;
   try {
-    // The day, read again, live. The booking itself isn't in the way (a retry after an insert got through).
     if (type && host.horizon?.calendars?.length) {
       const day = dayAround(Number(row.start_at), zoneOf(type, Number(row.start_at)));
       const from = day.from - type.bufferBefore * MINUTE - DAY, to = day.to + type.bufferAfter * MINUTE + DAY;
@@ -362,7 +293,6 @@ export async function complete(ctx, id, { first = false } = {}) {
       if (!offered.some((s) => Date.parse(s.start) === Number(row.start_at))) {
         const gone = await deps.db.run("UPDATE bookings SET status = 'taken', next_at = NULL, updated_at = ? WHERE id = ? AND status = 'pending'", deps.now(), id);
         if (gone.changes) await mail(ctx, "taken", row, host);
-        // The snapshot was behind: it catches up, so the next page doesn't offer the time again.
         deps.defer(rebuildSnapshot(deps, row.account_id, { vault: ctx.vault }).catch(() => {}));
         console.log("booking: the time was taken at Google meanwhile");
         return "taken";
@@ -376,7 +306,7 @@ export async function complete(ctx, id, { first = false } = {}) {
       event = await deps.google.insertEvent(access, row.calendar_id, eventBody(row, type, manageUrl, { withGuest: false }), { sendUpdates: "none" });
     } catch (error) {
       if (!(error instanceof GoogleError && error.status === 409)) throw error;
-      event = await deps.google.getEvent(access, row.calendar_id, row.id);   // made by an earlier try
+      event = await deps.google.getEvent(access, row.calendar_id, row.id);
       if (!event || event.extendedProperties?.private?.bananaBooking !== row.id) throw new GoogleError("event id taken", 409);
     }
     let meet = row.place_kind === "meet" ? meetOf(event) : null;
@@ -390,7 +320,6 @@ export async function complete(ctx, id, { first = false } = {}) {
          next_at = undo_until, updated_at = ? WHERE id = ? AND status = 'pending'`,
       deps.now(), meet?.url ?? null, meet?.state ?? null, deps.now(), id);
     if (!confirmed.changes) {
-      // Undone or cancelled while the event was being made: it goes, quietly (nobody was invited).
       await deps.google.deleteEvent(access, row.calendar_id, row.id, { sendUpdates: "none" }).catch(() => {});
       await deps.db.run("UPDATE bookings SET google_pending = 0 WHERE id = ?", id);
       return "undone";
@@ -403,7 +332,7 @@ export async function complete(ctx, id, { first = false } = {}) {
     }
     return "confirmed";
   } catch (error) {
-    const tries = Number(row.attempts);   // this one included (the claim counted it)
+    const tries = Number(row.attempts);
     console.log(`booking: try ${tries} failed (${error.name} ${error.status ?? ""})`.trim());
     if (tries >= TRIES || error instanceof GoogleRefused) {
       const failed = await deps.db.run("UPDATE bookings SET status = 'failed', next_at = NULL, updated_at = ? WHERE id = ? AND status = 'pending'", deps.now(), id);
@@ -418,12 +347,6 @@ export async function complete(ctx, id, { first = false } = {}) {
   }
 }
 
-/**
- * After the Undo window: the guest goes on the event with sendUpdates=all (Google's invite), our
- * own confirmation goes, and the host is pushed. An Undo inside the window never sent anything.
- * Three tries; past them, or once the meeting is over, or when Google refuses the host's token,
- * the invite is given up (invite = failed): our own confirmation still goes, and the host is told.
- */
 export async function releaseInvite(ctx, id) {
   const { deps } = ctx;
   const t = deps.now();
@@ -439,8 +362,6 @@ export async function releaseInvite(ctx, id) {
       const patched = await deps.google.patchEvent(access, row.calendar_id, row.id,
         { attendees: [{ email: row.guest_email, displayName: row.guest_name ?? undefined }] }, { sendUpdates: "all" });
       if (!patched) {
-        // The host deleted it before the guest was invited: the booking is off, and as Google
-        // never told the guest, we do.
         const gone = await deps.db.run("UPDATE bookings SET status = 'cancelled', cancelled_by = 'host', invite = 'held', sequence = sequence + 1, next_at = NULL, updated_at = ? WHERE id = ? AND status = 'confirmed'", deps.now(), id);
         if (gone.changes && deps.email?.enabled) await mail(ctx, "cancelled", { ...row, status: "cancelled" }, host);
         return false;
@@ -461,15 +382,12 @@ export async function releaseInvite(ctx, id) {
   return true;
 }
 
-/** Our confirmation email and the host's push, once per booking. */
 async function confirmedNews(ctx, id, host) {
   const sent = await ctx.deps.db.run("UPDATE bookings SET confirmed_mail = 1 WHERE id = ? AND confirmed_mail = 0", id);
   if (!sent.changes) return;
   const fresh = await ctx.deps.db.first("SELECT * FROM bookings WHERE id = ?", id);
   const type = host?.types.find((x) => x.id === fresh.type_id);
   const ref = await manageRef(ctx, fresh.manage_id);
-  // The guest's other upcoming times with this host, each with its own link: whoever typed the
-  // email, its owner sees everything booked under it and can change any of it.
   const others = await upcomingWith(ctx, fresh.account_id, fresh.guest_email, { except: fresh.id });
   await mail(ctx, "confirmed", fresh, host, { ics: icsFor(ctx, fresh, host, type, ref), others });
   if (fresh.invite === "sent") {
@@ -478,7 +396,6 @@ async function confirmedNews(ctx, id, host) {
   }
 }
 
-/** The booking's calendar file. */
 export function icsFor(ctx, row, host, type, ref) {
   const manageUrl = `${ctx.config.bookUrl}/m/${ref}`;
   const location = row.place_kind === "phone_host_calls" ? `Phone: ${row.guest_phone ?? ""}` : row.status === "confirmed" ? row.place_detail : null;
@@ -490,14 +407,6 @@ export function icsFor(ctx, row, host, type, ref) {
   });
 }
 
-// ---- undo, move, cancel ----
-
-/**
- * Undo inside a window. A booking's: cancelled, the event (if made) deleted without a word to
- * anyone. A move's: back to the time before it (if nobody has taken it meanwhile), and Google and
- * the host never hear of the move. Returns "undone", "taken" (the move's old time went: the new
- * one stands) or "too_late".
- */
 export async function undo(ctx, manageId) {
   const { deps } = ctx;
   const t = deps.now();
@@ -521,17 +430,11 @@ export async function undo(ctx, manageId) {
     from.start_at, from.end_at, from.block_start, from.block_end, from.reminded_24, from.reminded_1, from.timed_at,
     from.patch_pending ? 1 : 0, t, row.id, t, row.account_id, row.id, from.block_end, from.block_start);
   if (back.changes) return "undone";
-  // Someone took the old time in the moment between: the new time stands, and Google hears of it now.
   await deps.db.run("UPDATE bookings SET move_undo_until = NULL, moved_from = NULL, next_at = ? WHERE id = ? AND status = 'confirmed'", t, row.id);
   deps.defer(patchTime(ctx, row.id, null, { fromJob: true }).catch(() => {}));
   return "taken";
 }
 
-/**
- * Deletes a cancelled booking's event at Google (the guest told only once they were invited).
- * Three tries; past them, once the meeting is over, or when Google refuses the host's token, it is
- * given up and the host is told to delete the event themselves.
- */
 export async function deleteAtGoogle(ctx, id) {
   const { deps } = ctx;
   const claimed = await deps.db.run(
@@ -558,7 +461,6 @@ export async function deleteAtGoogle(ctx, id) {
   }
 }
 
-/** The guest cancels: off at once here, the event deleted after the answer (Google tells everyone). */
 export async function cancel(ctx, row, host, { by = "guest", reason = null } = {}) {
   const { deps } = ctx;
   const t = deps.now();
@@ -575,12 +477,6 @@ export async function cancel(ctx, row, host, { by = "guest", reason = null } = {
   return true;
 }
 
-/**
- * The guest moves their booking to another offered time: checked against the snapshot and the day
- * read again, taken with a conditional update (the same lock as a booking), then the same event is
- * moved at Google. A move Google refuses is put back.
- * @returns {Promise<{kind: "moved"|"taken"|"unavailable", row?: object, nearest?: object[]}>}
- */
 export async function move(ctx, row, host, type, { start: wanted, zone }) {
   const { deps } = ctx;
   const t = deps.now();
@@ -600,8 +496,6 @@ export async function move(ctx, row, host, type, { start: wanted, zone }) {
   }
   const end = start + type.minutes * MINUTE;
   const blockStart = start - type.bufferBefore * MINUTE, blockEnd = end + type.bufferAfter * MINUTE;
-  // The move stands here at once, with 5 s to undo it; Google and the host hear of it after that
-  // (patch_pending from the window's end: the answer's wait, and the minute job behind it).
   const before = JSON.stringify({ start_at: Number(row.start_at), end_at: Number(row.end_at), block_start: Number(row.block_start), block_end: Number(row.block_end),
     reminded_24: Number(row.reminded_24), reminded_1: Number(row.reminded_1), timed_at: Number(row.timed_at), patch_pending: Number(row.patch_pending) });
   const pushBody = `${row.guest_name ?? "A guest"} moved ${row.type_title} to ${shortWhen(start, host.accountZone ?? type.timeZone)}`;
@@ -618,10 +512,6 @@ export async function move(ctx, row, host, type, { start: wanted, zone }) {
   return { kind: "moved", row: await deps.db.first("SELECT * FROM bookings WHERE id = ?", row.id) };
 }
 
-/**
- * Moves the booking's event at Google to the row's time. True when Google took it. From the
- * minute job (patch_pending): three tries, then given up and the host told.
- */
 export async function patchTime(ctx, id, access = null, { fromJob = false, zone: given = null } = {}) {
   const { deps } = ctx;
   if (fromJob) {
@@ -656,14 +546,8 @@ export async function patchTime(ctx, id, access = null, { fromJob = false, zone:
   }
 }
 
-/**
- * The manage page's truth: the event read live. Gone or cancelled at Google means the host
- * cancelled; another time there means the host moved it (the row follows). Google unreachable: the
- * row as it is.
- */
 export async function liveRow(ctx, row) {
   const { deps } = ctx;
-  // A move Google hasn't taken yet (or still in its Undo window): the row is the truth.
   if (row.status !== "confirmed" || Number(row.patch_pending)) return row;
   let event;
   try {

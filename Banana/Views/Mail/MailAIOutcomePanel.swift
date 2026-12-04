@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// What the assistant gave back, inline in the composer: the owner's questions with their controls
-/// and one Write, or a note or no-reply line. Every outcome carries 👍 / 👎.
 struct MailAIOutcomePanel: View {
     let display: MailAIDisplay
     let feedback: MailAIFeedback
@@ -44,7 +42,6 @@ struct MailAIOutcomePanel: View {
             ForEach(value.picker.questions.indices, id: \.self) { index in
                 question(value, index)
             }
-            // A free answer only where no question already takes text.
             if !value.picker.questions.contains(where: { $0.control == .text }) {
                 TextField("Other answer", text: binding(\.other))
                     .textFieldStyle(.roundedBorder)
@@ -78,7 +75,6 @@ struct MailAIOutcomePanel: View {
             case .yesNo:
                 HStack(spacing: DS.Space.s) { options(value, index) }
             case .pickOne, .pickMany:
-                // Options may be whole sentences from the email: one per line, wrapping.
                 VStack(alignment: .leading, spacing: DS.Space.xs) { options(value, index) }
             case .dateTime:
                 DatePicker(item.question, selection: Binding(
@@ -126,7 +122,6 @@ struct MailAIOutcomePanel: View {
     }
 }
 
-/// The system's bordered button, prominent when chosen.
 private struct MailChoiceButtonStyle: PrimitiveButtonStyle {
     let chosen: Bool
     func makeBody(configuration: Configuration) -> some View {
@@ -138,7 +133,6 @@ private struct MailChoiceButtonStyle: PrimitiveButtonStyle {
     }
 }
 
-/// 👍 counts; 👎 opens a note field and sends the outcome with it (never the email).
 struct MailAIFeedbackRow: View {
     let feedback: MailAIFeedback
     @State private var rated: ProblemReport.Rating?

@@ -1,6 +1,3 @@
-// Mail sender images (src/sender-images.js, src/sender-sources.js). No real network: every outside
-// fetch (DNS over HTTPS, BIMI, Gravatar, sites, Google's photo host) goes to a fake.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, DAY, HOUR } from "./helpers.js";
@@ -16,7 +13,6 @@ import { sqlitePort } from "../src/adapters/spaces-sqlite.js";
 const MAIL = "openid email https://www.googleapis.com/auth/gmail.modify";
 const CONTACTS = `${MAIL} https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly`;
 
-/** A PNG's first bytes: the signature and an IHDR of this size; `tag` makes each one different. */
 function png(width = 128, height = 128, tag = "x") {
   const bytes = new Uint8Array(33 + tag.length);
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
@@ -26,10 +22,9 @@ function png(width = 128, height = 128, tag = "x") {
   return bytes;
 }
 
-/** The outside world: answers by URL, and a log of every URL asked. */
 function web() {
-  const routes = new Map();     // url → () => Response
-  const dns = new Map();        // name → [records] (absent: NXDOMAIN)
+  const routes = new Map();
+  const dns = new Map();
   const asked = [];
   const fetch = async (url, init = {}) => {
     asked.push(String(url));
@@ -54,7 +49,6 @@ async function owner(s, code, sub, email, scopes = MAIL) {
   return { ...a, sub, email };
 }
 
-/** As if his synced mailbox held mail from each address (what src/mailbox.js notes from a From). */
 async function mailFrom(s, who, addresses) {
   await s.mailboxes.get(who.sub).ensure({ sub: who.sub, email: who.email, account: who.account.id });
   const file = new DatabaseSync(join(s.dir, "mailboxes", `${await sha256Hex(who.sub)}.sqlite`));
@@ -65,7 +59,6 @@ async function mailFrom(s, who, addresses) {
   file.close();
 }
 
-/** Asks for `addresses`; unless `known: false`, each is first a sender his mailbox holds mail from. */
 async function ask(s, who, addresses, { known = true } = {}) {
   if (known && who.sub && Array.isArray(addresses)) await mailFrom(s, who, addresses);
   return s.call("POST", "/v1/mail/senders", { session: who.session, body: { addresses } });
@@ -149,10 +142,8 @@ test("no BIMI logo without DMARC enforcement, or from an SVG that scripts or rea
   assert.equal(svgProblem(`<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg/>`), "entity");
   assert.equal(svgProblem(`<svg><rect style="fill:url(https://x.example/a)"/></svg>`), "external url");
   assert.equal(svgProblem(`<svg><defs><linearGradient id="g"/></defs><rect fill="url(#g)"/></svg>`), null);
-  // A '>' inside a quoted value doesn't end the tag: the outside reference behind it is still seen.
   assert.equal(svgProblem(`<svg><image title="a>b" href="https://tracker.example/p.png"/></svg>`), "external reference");
   assert.equal(svgProblem(`<svg><rect xlink:title="x>y" xlink:href="https://x.example/"/></svg>`), "external reference");
-  // No <use> (a chain of them multiplies the drawing), no filters, nothing outside the logo set.
   assert.equal(svgProblem(`<svg><use href="#a"/></svg>`), "external reference");
   assert.equal(svgProblem(`<svg><filter id="f"><feGaussianBlur stdDeviation="99"/></filter></svg>`), "element");
   assert.equal(svgProblem(`<svg>${"<g>".repeat(5000)}</svg>`), "too many elements");
@@ -265,8 +256,6 @@ test("a profile photo on an address the user added to that contact is his alone:
   const gHash = await sha256Hex("ceo@gmail.com");
   w.routes.set(`https://gravatar.com/avatar/${gHash}?d=404&s=128`, w.image(png(128, 128, "gravatar")));
   w.routes.set("https://lh3.googleusercontent.com/a/mine?sz=128", w.image(png(128, 128, "mine")));
-  // Noor's contact is a Google profile (her own second account, say) with its own address, to
-  // which she added someone else's address by hand. A profile of another id proves nothing either.
   s.google.contactBook.connections = [{
     emailAddresses: [{ value: "noor.other@gmail.com", metadata: { source: { type: "PROFILE", id: "p-noor" } } },
                      { value: "ceo@gmail.com", metadata: { source: { type: "CONTACT", id: "c1" } } },
@@ -280,7 +269,6 @@ test("a profile photo on an address the user added to that contact is his alone:
   assert.equal(await s.count("sender_images", "key = ?", `p:${gHash}`), 0, "nothing shared under an address Google did not tie to the profile");
   assert.equal(await s.count("sender_images", "key = ?", `p:${await sha256Hex("cfo@gmail.com")}`), 0);
   assert.equal((await imageOf(s, sam, mineId)).status, 404);
-  // The profile's own address is public, as before.
   assert.equal((await ask(s, noor, ["noor.other@gmail.com"])).json.senders[0].image, mineId);
   assert.equal((await ask(s, sam, ["noor.other@gmail.com"])).json.senders[0].image, mineId);
 });
@@ -302,7 +290,6 @@ test("contact photos are read only with the contacts grant, and go with Mail acc
   assert.equal(await s.count("sender_contacts", "account_id = ?", noor.account.id), 0);
   assert.equal((await s.deps.blobs.list(`senders/u/${noor.account.id}/`)).length, 0);
 
-  // And the whole account: his rows and copies go, the shared tier stays.
   const sam = await owner(s, "b", "sub-sam", "sam@plan.example", CONTACTS);
   await ask(s, sam, ["lea@gmail.com"]);
   assert.equal((await s.deps.blobs.list(`senders/u/${sam.account.id}/`)).length, 1);
@@ -376,7 +363,7 @@ test("contacts Google refuses are tried again in a day, not on every lookup", as
 });
 
 test("a page of unclosed link tags is read once, not once per tag", () => {
-  const page = "<link rel=icon href=a.png ".repeat(10_000);   // 260 KiB, no '>'
+  const page = "<link rel=icon href=a.png ".repeat(10_000);
   const started = performance.now();
   assert.equal(bestIconLink(page, "https://x.example.net/"), null);
   assert.ok(performance.now() - started < 200, `took ${Math.round(performance.now() - started)} ms`);
@@ -404,7 +391,6 @@ test("an address his mail never came from is never looked up: no DNS, no fetch; 
   assert.equal(w.asked.length, before, "zero outbound requests for senders his mailbox never held");
   assert.equal(await s.db.first("SELECT COUNT(*) AS n FROM sender_images").then((x) => x.n), 0, "and nothing is remembered for them");
 
-  // The same address, once his mailbox holds mail from it, is looked up.
   const hash = await sha256Hex("ann@gmail.com");
   w.routes.set(`https://gravatar.com/avatar/${hash}?d=404&s=128`, w.image(png(128, 128, "ann")));
   const unseen = await ask(s, noor, ["ann@gmail.com"], { known: false });
@@ -414,12 +400,10 @@ test("an address his mail never came from is never looked up: no DNS, no fetch; 
   assert.ok(seen.json.senders[0].image);
   assert.ok(w.asked.length > before);
 
-  // Another user who never had mail from Ann still gets the kept image, without a request.
   const asked = w.asked.length;
   const theirs = await ask(s, sam, ["ann@gmail.com"], { known: false });
   assert.equal(theirs.json.senders[0].image, seen.json.senders[0].image);
   assert.equal(w.asked.length, asked);
-  // A kept answer past its time is not asked again for him either.
   s.advance(TTL.found + DAY);
   assert.equal((await ask(s, sam, ["ann@gmail.com"], { known: false })).json.senders[0].image, seen.json.senders[0].image);
   assert.equal(w.asked.length, asked);
@@ -446,7 +430,6 @@ test("the mailbox notes each stored message's sender, and stored mail from befor
   const r = await ask(s, noor, ["ann@gmail.com"], { known: false });
   assert.ok(r.json.senders[0].image, "a sender from his own mail is looked up");
 
-  // Content stored before senders were noted: the backfill reads the stored copy, not Gmail.
   const file = new DatabaseSync(join(s.dir, "mailboxes", `${await sha256Hex(noor.sub)}.sqlite`));
   file.exec("DELETE FROM sender_seen; DELETE FROM meta WHERE key = 'sender_backfill'");
   file.close();

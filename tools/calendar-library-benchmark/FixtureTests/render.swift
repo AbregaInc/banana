@@ -20,9 +20,6 @@ struct FixtureRenderChecks {
         let page = RasterPage.render(days: [day], width: 400, height: 1920, gutter: 48, scale: 1, style: style)!
         let image = page.image
         let bytes = image.dataProvider!.data! as Data
-        // Independent swatches use CGContext directly, including its color-space
-        // conversion and alpha compositing. RGB arithmetic would incorrectly assume
-        // the palette and bitmap share a color space.
         let reference = CGContext(data: nil, width: 12, height: 1, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -36,7 +33,6 @@ struct FixtureRenderChecks {
         for index in 0..<12 {
             let color = Array(expected[index * 4..<index * 4 + 4])
             distinct.insert(color)
-            // Interior, away from labels, grid and rounded edges.
             let y = index * 160 + 50
             for x in 100..<300 {
                 let offset = y * image.bytesPerRow + x * 4

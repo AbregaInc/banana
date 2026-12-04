@@ -1,5 +1,3 @@
-// One bounded working set. A pending window is shared by newer sentences as well as
-// finished reads. The owner clears it on refresh, account changes and permission updates.
 export class CalendarWindowCache {
   #entries=new Map();
   constructor(limit=8){this.limit=limit;}

@@ -1,18 +1,5 @@
 import SwiftUI
 
-/// The first run, led by Banana, the same on a phone, an iPad and a Mac (`OnboardingFlow`).
-///
-/// Each page is the artwork the owner accepted (output/imagegen/onboarding-v12, edited from the
-/// welcome he called "better" on 3 Nov 2026) built natively: the mascot is a picture per page,
-/// posed and looking where the art has it look; the band, the calendar cards, the sun and the
-/// moon are drawn here; every word and control is text and a system control, so it reads,
-/// scales and translates. The pictures sit in an `ArtCanvas`, which places them in the art's own
-/// coordinates, so a page and its artwork can be laid side by side and compared.
-///
-/// What it teaches, one page each: connecting reads; which calendars show and which count as
-/// busy (shared ones show but are not busy); Busy copies to Google only on a yes given in front
-/// of the real plan's numbers; and a receipt. Nothing gates the app: every page can be skipped,
-/// and finishing without copies is a success.
 struct OnboardingView: View {
     @EnvironmentObject private var onboarding: OnboardingStore
     @ObservedObject private var google = GoogleCalendarService.shared
@@ -46,24 +33,17 @@ struct OnboardingView: View {
             if let step = Self.routedStep { onboarding.step = step }
             #endif
             await onboarding.refresh()
-            // Back where it was, unless what that page needs has gone meanwhile.
             onboarding.step = OnboardingFlow.resume(onboarding.step, in: situation)
         }
-        // An account that arrives by itself (signed in on another device) while the calendar
-        // page is up: on, as after a sign-in here.
         .onChange(of: google.isConnected) { _, connected in
             if connected, onboarding.step == .connect, !connecting { writeBack.refreshCalendars() }
         }
         .onChange(of: onboarding.step, initial: true) { _, step in
             if let counted = Self.counted(step) { Telemetry.shared.record(.onboarding(counted, .shown)) }
-            // Planned afresh each time the page comes up: the calendars page before it may have
-            // changed what counts as busy.
             if step == .copies { Task { await onboarding.loadCopyPreview() } }
         }
     }
 
-    /// The service counts the steps it knows (`Service/src/usage.js`); the pages added on
-    /// 6 Nov 2026 report as the nearest of those, or not at all, until it learns their names.
     private static func counted(_ step: OnboardingStep) -> Telemetry.Signal.Step? {
         switch step {
         case .welcome: .welcome
@@ -83,8 +63,6 @@ struct OnboardingView: View {
                                  offersModules: !ModuleStore.shared.selectable.isEmpty)
     }
 
-    // MARK: - Welcome
-
     private var welcome: some View {
         FirstRunPage(title: "Your day.\nA little lighter.", wordmark: true) {
             ArtCanvas(top: FirstRunArt.welcome.top, bottom: FirstRunArt.welcome.bottom) { art in
@@ -102,7 +80,6 @@ struct OnboardingView: View {
                     .foregroundStyle(FirstRun.ink)
             }
             #endif
-            // Getting started is agreeing to them: the one place they're asked for.
             Text("By continuing you agree to the [Terms](\(Telemetry.termsURL.absoluteString)) and [Privacy Policy](\(Telemetry.privacyURL.absoluteString)).")
                 .font(.footnote)
                 .foregroundStyle(FirstRun.secondaryInk)
@@ -110,8 +87,6 @@ struct OnboardingView: View {
                 .accessibilityIdentifier("onboarding.terms")
         }
     }
-
-    // MARK: - What Banana looks after
 
     private var modules: some View {
         FirstRunPage(title: "What should Banana look after?", onBack: back, titlePoints: 34) {
@@ -127,8 +102,6 @@ struct OnboardingView: View {
             ArtCanvas(top: FirstRunArt.modules.top, bottom: FirstRunArt.modules.bottom) { art in ModulesScene(art: art) }
         }
     }
-
-    // MARK: - The two questions
 
     private enum DayEnd { case wake, windDown }
 
@@ -151,7 +124,7 @@ struct OnboardingView: View {
                 .multilineTextAlignment(.center)
         } actions: {
             Button(end == .wake ? "That\u{2019}s my morning" : "That\u{2019}s my evening") {
-                onboarding.applyAnchors()   // on the plan as soon as it is answered
+                onboarding.applyAnchors()
                 advance()
             }
             .buttonStyle(FirstRun.primary)
@@ -162,10 +135,6 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Calendar
-
-    /// Calendar and, where the build has it, Email: one Google screen for both. Which of them
-    /// starts is settled after sign-in (`OnboardingStore.settleEmail`).
     private var connect: some View {
         let emails = accountEmails
         let withEmail = OnboardingStore.emailInBuild
@@ -173,8 +142,6 @@ struct OnboardingView: View {
             ArtCanvas(top: FirstRunArt.connect.top, bottom: FirstRunArt.connect.bottom) { art in
                 ConnectScene(art: art, mail: withEmail)
             }
-            // No line under the calendar-only page: Banana edits events too (calendar.events), so
-            // "only reads" was untrue beside Google's own consent screen.
             if withEmail {
                 ConnectRows()
             }
@@ -198,7 +165,6 @@ struct OnboardingView: View {
                 #endif
             } else {
                 Button {
-                    // After a relaunch mid-consent too: Email is settled from what is connected.
                     Task {
                         await onboarding.settleEmail()
                         advance()
@@ -221,7 +187,6 @@ struct OnboardingView: View {
         let rows = calendarRows
         return FirstRunPage(title: "What makes you busy?", onBack: back) {
             ArtCanvas(top: FirstRunArt.calendars.top, bottom: FirstRunArt.calendars.bottom) { art in
-                // The panels are the list's own calendars, in the list's own colours.
                 let busy = rows.first(where: \.busy)
                 let notBusy = rows.first(where: { $0.shown && !$0.busy })
                 CalendarsScene(art: art,
@@ -242,8 +207,6 @@ struct OnboardingView: View {
                 .accessibilityIdentifier("onboarding.continue")
         }
     }
-
-    // MARK: - Busy copies
 
     private var copies: some View {
         let shown: BusyCopyPreview? = switch onboarding.copies {
@@ -285,8 +248,6 @@ struct OnboardingView: View {
         return preview.creates == 1 ? "Create 1 Busy event" : "Create \(preview.creates) Busy events"
     }
 
-    // MARK: - Receipt
-
     private var done: some View {
         let receipt = OnboardingReceipt(
             choices: calendarRows,
@@ -314,8 +275,6 @@ struct OnboardingView: View {
     }
     #endif
 
-    // MARK: - Accounts
-
     private var accountEmails: [String] {
         Self.isSample ? ["noor@plan.example"] : google.accounts.map(\.email)
     }
@@ -327,8 +286,6 @@ struct OnboardingView: View {
         problem = nil
         let attempt = await onboarding.connectCalendarAndEmail()
         connecting = false
-        // Closing Google's page leaves no message, and needs none; a failure stays on the page
-        // (`OnboardingStore.connectProblem`) with the button to try again.
         if attempt == .connected { advance() }
     }
 
@@ -343,8 +300,6 @@ struct OnboardingView: View {
         problem = google.lastError
     }
 
-    // MARK: - Moving on
-
     private func advance() {
         if let counted = Self.counted(onboarding.step) { Telemetry.shared.record(.onboarding(counted, .continued)) }
         if let next = OnboardingFlow.next(after: onboarding.step, in: situation) {
@@ -354,7 +309,6 @@ struct OnboardingView: View {
         }
     }
 
-    /// A day question passed over: its routine keeps the time it has.
     private func skip() {
         if let counted = Self.counted(onboarding.step) { Telemetry.shared.record(.onboarding(counted, .skipped)) }
         if let next = OnboardingFlow.next(after: onboarding.step, in: situation) { onboarding.step = next }
@@ -364,16 +318,12 @@ struct OnboardingView: View {
         if let previous = OnboardingFlow.previous(before: onboarding.step, in: situation) { onboarding.step = previous }
     }
 
-    /// Into the app, on the plan.
     private func finish() {
         Telemetry.shared.record(.onboarding(.done, .shown))
         onboarding.finish()
     }
 
-    // MARK: - Routes and samples for pictures
-
     #if DEBUG
-    /// `--onboarding-step <name>`: straight to one page, for a picture of it.
     static var routedStep: OnboardingStep? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "--onboarding-step"), index + 1 < arguments.count else { return nil }
@@ -381,9 +331,6 @@ struct OnboardingView: View {
     }
     #endif
 
-    /// A simulator has no Google account: `--onboarding-sample` (Debug only) shows the calendar
-    /// pages with one made-up account and three calendars, and the copies page with a sample
-    /// plan (`CalendarWriteBack.samplePreview`).
     static var isSample: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("--onboarding-sample")
@@ -404,13 +351,7 @@ struct OnboardingView: View {
     ]
 }
 
-// MARK: - Look
-
-/// The first run's look, from the accepted artwork: ivory page, the website's ink, the brand's
-/// yellow, and three pastel calendar colours. Dark appearance keeps the yellow and the pastels
-/// and turns the page and the ink round.
 enum FirstRun {
-    /// The artwork is 1024 wide at a phone's width; `ArtCanvas` places pictures in those units.
     static let artWidth: CGFloat = 1024
     static let margin: CGFloat = DS.Space.xxl + DS.Space.xs
     static let buttonRadius: CGFloat = DS.Radius.panel
@@ -436,7 +377,6 @@ enum FirstRun {
     }
     static var quiet: QuietStyle { QuietStyle() }
 
-    /// The quiet choice under the main button, in the page's ink (the art's), on a finger's target.
     struct QuietStyle: PrimitiveButtonStyle {
         func makeBody(configuration: Configuration) -> some View {
             Button(role: configuration.role, action: configuration.trigger) {
@@ -466,19 +406,12 @@ enum FirstRun {
     }
 }
 
-// MARK: - A page
-
-/// One page of the first run: Back, the headline, the picture and what to choose, and the
-/// actions at the bottom (a phone) or under the column (an iPad or a Mac window).
 struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
     let title: String
     var wordmark = false
     var onBack: (() -> Void)?
-    /// Room kept at the headline's trailing edge for a picture beside it, as a share of the width.
     var titleTrailingRoom: CGFloat = 0
-    /// How far a corner picture rises into the headline's last line.
     var cornerOverlap: CGFloat = 0
-    /// The headline's size in points, before Dynamic Type (the art's are 40 to 46).
     var titlePoints: CGFloat = 42
     @ViewBuilder var content: Content
     @ViewBuilder var actions: Actions
@@ -500,7 +433,6 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
             let bleed = max(0, (window.size.width - column) / 2)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Spare height on a phone: a quarter above the page, the rest above the buttons.
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: DS.Space.l) {
                         header
@@ -510,7 +442,6 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
                         VStack(alignment: .leading, spacing: DS.Space.l) { content }
                     }
                     if roomy {
-                        // A window: the page and its buttons as one block in the middle.
                         actionStack.padding(.top, DS.Space.xxl)
                         Spacer(minLength: 0)
                     } else {
@@ -580,19 +511,16 @@ extension FirstRunPage where Corner == EmptyView {
 private struct FirstRunBleedKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct FirstRunFullBleedKey: EnvironmentKey { static let defaultValue = true }
 extension EnvironmentValues {
-    /// How far the pictures' bands may run past the column on each side, in points.
     var firstRunBleed: CGFloat {
         get { self[FirstRunBleedKey.self] }
         set { self[FirstRunBleedKey.self] = newValue }
     }
-    /// The canvas spans the whole screen (a phone), not a column.
     var firstRunFullBleed: Bool {
         get { self[FirstRunFullBleedKey.self] }
         set { self[FirstRunFullBleedKey.self] = newValue }
     }
 }
 
-/// Something that went wrong, said once over the buttons.
 private struct ProblemLine: View {
     let text: String
     let id: String
@@ -606,11 +534,6 @@ private struct ProblemLine: View {
     }
 }
 
-// MARK: - The time
-
-/// The big time and the strip of half-hours under it. Each tick is a button; choosing an outer
-/// one brings the strip round it, so any time in the range is a few taps away. VoiceOver adjusts
-/// the time a quarter of an hour at a time.
 private struct TimeChooser: View {
     @Binding var minutes: Int
     let range: ClosedRange<Int>
@@ -685,7 +608,6 @@ private struct TimeChooser: View {
     }
 }
 
-/// A time of day as the person's clock writes it, split so the period can be set smaller.
 enum DayClock {
     static func date(_ minutes: Int) -> Date {
         Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
@@ -693,7 +615,6 @@ enum DayClock {
 
     static func label(_ minutes: Int) -> String { date(minutes).formatted(date: .omitted, time: .shortened) }
 
-    /// An hour on its own, "2" or "3 PM" (or "14", "15" on a 24-hour clock).
     static func hour(_ hour: Int, withPeriod: Bool = false) -> String {
         let parts = parts(hour * 60)
         let time = parts.time.hasSuffix(":00") ? String(parts.time.dropLast(3)) : parts.time
@@ -714,9 +635,6 @@ enum DayClock {
     }
 }
 
-// MARK: - Lists
-
-/// What Banana looks after: Plan always, then each module, then Everything.
 private struct ModuleChooser: View {
     @Binding var choice: ModuleChoice
     @ObservedObject private var availableModules = ModuleStore.shared
@@ -731,10 +649,8 @@ private struct ModuleChooser: View {
         Row(module: .food, title: "Log your meals"),
         Row(module: .notes, title: "Keep notes"),
         Row(module: .podcasts, title: "Listen to podcasts"),
-        // Email isn't chosen here: the calendar page brings it in with the calendar.
     ]
 
-    /// Everything this page offers is on.
     private var everything: Bool {
         rows.filter { availableModules.selectable.contains($0.module) }.allSatisfy { choice.includes($0.module) }
     }
@@ -759,7 +675,6 @@ private struct ModuleChooser: View {
                 .accessibilityIdentifier("onboarding.module.\(row.module.rawValue)")
             }
             Button {
-                // Every module this page offers; Email keeps whatever the calendar page decides.
                 let email = choice.includes(.email)
                 choice = (everything ? ModuleChoice.planOnly : .everything).setting(.email, on: email)
             } label: {
@@ -792,12 +707,10 @@ private struct ModuleChooser: View {
     }
 }
 
-/// What the one Google sign-in brings in: Calendar and Email, together.
 private struct ConnectRows: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Always brought in: a tick, not a switch that cannot be switched.
             row("Calendar", symbol: "calendar", tint: FirstRun.lilac.dot) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title2)
@@ -831,7 +744,6 @@ private struct ConnectRows: View {
     }
 }
 
-/// The Google accounts that are in, each ticked, and a row that adds another.
 private struct AccountRows: View {
     let emails: [String]
     let adding: Bool
@@ -876,8 +788,6 @@ private struct AccountRows: View {
     }
 }
 
-/// Every calendar, with whether it shows and whether it makes the person busy: two system
-/// switches under two column labels.
 private struct CalendarChoiceList: View {
     let rows: [CalendarChoice]
     let change: ((inout SmartScheduleSettings) -> Void) -> Void
@@ -888,8 +798,6 @@ private struct CalendarChoiceList: View {
         if typeSize.isAccessibilitySize { stacked } else { table }
     }
 
-    /// The largest text sizes: each calendar's name on its own line, its two switches labelled
-    /// under it (side by side, the name was squeezed to nothing).
     private var stacked: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
@@ -992,7 +900,6 @@ private struct CalendarChoiceList: View {
     }
 }
 
-/// The consent's numbers, from the planner, and what is happening to them.
 private struct CopySummary: View {
     let state: OnboardingStore.CopiesState
     let retry: () -> Void
@@ -1065,7 +972,6 @@ private struct CopySummary: View {
     }
 }
 
-/// The receipt: Shown, Busy and Copies, each one line.
 private struct ReceiptRows: View {
     let receipt: OnboardingReceipt
     let copyProblem: String?
@@ -1114,12 +1020,6 @@ private struct ReceiptRows: View {
     }
 }
 
-// MARK: - The calendar's explanation
-
-/// Why connect a Google calendar: a small day as the opener, a title, and three reasons of a
-/// few words each. No paragraph and no small print: the day says what the paragraph did, and
-/// which calendars keep each other busy is the next sheet's to say. The first run's second
-/// step, and what the setup list shows for its Google Calendar row.
 struct CalendarPrimer: View {
     var body: some View {
         DayPreview()
@@ -1127,7 +1027,6 @@ struct CalendarPrimer: View {
             .font(.title.bold())
             .pageTitle()
             .accessibilityAddTraits(.isHeader)
-        // The tiles take the colours of the day above them.
         ReasonCard(reasons: [
             Reason(symbol: "calendar.day.timeline.left", text: "Your meetings on one timeline",
                    tint: DS.Palette.Brand.blue),
@@ -1139,8 +1038,6 @@ struct CalendarPrimer: View {
     }
 }
 
-/// A few hours of a plan, drawn with the plan's own blocks: the thing being offered, where a
-/// calendar symbol in a circle used to be.
 private struct DayPreview: View {
     private struct Entry: Identifiable {
         let id = UUID()
@@ -1190,8 +1087,6 @@ private struct DayPreview: View {
                 }
             }
         }
-        // Kept short: under the title bar of the setup list's sheet, the page still fits a phone
-        // with its note in view.
         .padding(DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .dsCard()

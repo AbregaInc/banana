@@ -1,10 +1,6 @@
 #if BANANA_MODULE_FOOD
 import SwiftUI
 
-/// What meal estimates have learned from the amounts you changed (docs/design/MEAL-LEARNING.md):
-/// how far you've been moving them, and the foods they now size differently. The calendar's travel
-/// learning says what it's learned in the same spirit — a learning system you can't see is one you
-/// can't trust or correct.
 struct EstimateLearning: Equatable, Sendable {
     struct Key: Hashable {
         let revision: Int
@@ -12,12 +8,10 @@ struct EstimateLearning: Equatable, Sendable {
     }
     var summary: String?
     var learned: [LearnedPortions.Factor]
-    /// Learned, but replaying recent meals says it makes the guesses worse: set aside.
     var turnedOff: Bool
 
     static let title = "How estimates are learning"
 
-    /// Nil before any meal has kept its estimate: nothing to say yet.
     static func make(_ meals: [MealEntry]) -> EstimateLearning? {
         let rows = EstimateLedger.rows(meals)
         guard !rows.isEmpty else { return nil }
@@ -39,7 +33,6 @@ struct EstimateLearning: Equatable, Sendable {
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
-    /// "Rice ×1.3 · Pasta ×0.8".
     var learnedLine: String? {
         learned.isEmpty ? nil : learned.map { "\($0.basis) \u{00D7}\(String(format: "%.1f", $0.ratio))" }
             .joined(separator: " \u{00B7} ")
@@ -56,7 +49,6 @@ struct EstimateLearning: Equatable, Sendable {
     }
 }
 
-/// `EstimateLearning` as a section of the phone's Nutrition list.
 struct EstimateLearningSection: View {
     let meals: [MealEntry]
     let key: EstimateLearning.Key
@@ -81,7 +73,6 @@ struct EstimateLearningSection: View {
     }
 }
 
-/// The same on the iPad and Mac Nutrition page, as a card.
 struct EstimateLearningCard: View {
     let meals: [MealEntry]
     let key: EstimateLearning.Key

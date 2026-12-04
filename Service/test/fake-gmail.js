@@ -1,7 +1,3 @@
-// An in-memory Gmail for the shared mailbox tests: messages, labels, a history log and the read
-// resources /v1/mail/read and the mailbox use, answering as Google does ({status, body}). It
-// counts every read, so a test can say how many times a message was downloaded, and every write.
-
 const SYSTEM = ["INBOX", "UNREAD", "STARRED", "DRAFT", "SENT", "IMPORTANT", "TRASH", "SPAM", "CATEGORY_PERSONAL"];
 const notFound = { error: { code: 404, status: "NOT_FOUND", errors: [{ reason: "notFound" }], message: "Not Found" } };
 
@@ -9,18 +5,15 @@ export function fakeGmail({ email = "noor@plan.example", userLabels = ["Label_1"
   const messages = new Map();
   const history = [];
   let hist = 1000, date = Date.UTC(2026, 8, 1), nextLabel = 100;
-  // Labels by id: system labels are named by their id; user labels have their own names.
   const labels = new Map([...SYSTEM, ...userLabels].map((id) => [id, { id, name: id, type: SYSTEM.includes(id) ? "system" : "user" }]));
   const gmail = {
     email, messages, history, labels, calls: [], writes: [], created: [], oldest: 0,
-    /** A user label with a name (Gmail picks the id); returns the id. */
     label(name, extra = {}) {
       const id = `Label_${nextLabel++}`;
       labels.set(id, { id, name, type: "user", ...extra });
       return id;
     },
     labelID(name) { return [...labels.values()].find((l) => l.name === name)?.id ?? null; },
-    /** Listing hooks: `skip` hides ids from a label's listing; `stale` answers from a saved copy. */
     skip: new Map(), stale: new Map(), afterList: null,
     get historyId() { return hist; },
     add(id, ids = ["INBOX", "UNREAD"], thread = `t-${id}`) {
@@ -53,8 +46,6 @@ export function fakeGmail({ email = "noor@plan.example", userLabels = ["Label_1"
     wire(m, format) {
       const out = { id: m.id, threadId: m.threadId, labelIds: [...m.labels].sort(), historyId: String(m.hist), internalDate: String(m.internalDate), snippet: `snippet ${m.id}`, sizeEstimate: 100 };
       if (format === "full") out.payload = { mimeType: "text/plain", headers: [{ name: "Subject", value: m.subject }], body: { size: 5, data: "aGVsbG8" } };
-      // Attachments (`m.attachments`: [{filename, text, inline?}]): a multipart payload, the body
-      // first; a part carries its bytes inline when `inline`, else an attachmentId to read.
       if (format === "full" && m.attachments?.length) {
         const body = out.payload;
         out.payload = { mimeType: "multipart/mixed", partId: "", headers: body.headers, body: { size: 0 },
@@ -121,7 +112,6 @@ export function fakeGmail({ email = "noor@plan.example", userLabels = ["Label_1"
       default: return { status: 400, body: { error: { code: 400, message: "unsupported" } } };
       }
     },
-    // The operation route's two calls (mail-operation.js).
     async mailMessage(token, id) {
       gmail.calls.push({ resource: "message", id, format: "minimal", token });
       const m = messages.get(id);
@@ -139,7 +129,6 @@ export function fakeGmail({ email = "noor@plan.example", userLabels = ["Label_1"
       else gmail.modify(request.id, request.add, request.remove);
       return { status: 200, body: { id: m.id, threadId: m.threadId, labelIds: [...m.labels].sort() } };
     },
-    // Labels for the createLabel operation and the mailbox (google.js mailLabels, mailCreateLabel).
     async mailLabels(token) {
       gmail.calls.push({ resource: "labels", id: null, format: null, token });
       return [...labels.values()].map((l) => ({ ...l }));

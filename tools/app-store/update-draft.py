@@ -22,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import listing  # noqa: E402
 
 NOTES_LIMIT = 4000
-# File in the metadata folder -> attribute, per resource. Files that are absent are not sent.
 VERSION_FIELDS = {"description": "description", "keywords": "keywords", "promotional_text": "promotionalText",
                   "marketing_url": "marketingUrl", "support_url": "supportUrl"}
 INFO_FIELDS = {"name": "name", "subtitle": "subtitle", "privacy_url": "privacyPolicyUrl"}
@@ -59,7 +58,7 @@ def main():
     parser.add_argument("--review-notes", action="store_true", help="also set App Review's Notes from review_notes.txt")
     args = parser.parse_args()
     if args.apply:
-        owner_approval().require("listing", "text")   # nothing goes to Apple until the owner says so
+        owner_approval().require("listing", "text")
     if args.out.exists():
         sys.exit("Choose a new evidence directory; existing runs are never overwritten.")
     args.out.mkdir(parents=True)
@@ -97,7 +96,6 @@ def main():
                 "type":"appStoreVersions","id":version["id"],"attributes":{"copyright":copyright_file.read_text().strip()}}})
         if notes is not None:
             detail = get(f"/v1/appStoreVersions/{version['id']}/appStoreReviewDetail")["data"]
-            # Only the notes: the sign-in fields stay as they are and are never read into evidence.
             before.append({"type":"appStoreReviewDetails","id":detail["id"],"attributes":{"notes":detail["attributes"].get("notes")}})
             patches.append({"path":f"/v1/appStoreReviewDetails/{detail['id']}","data":{
                 "type":"appStoreReviewDetails","id":detail["id"],"attributes":{"notes":notes}}})

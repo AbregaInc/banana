@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Snapshot every environment input used by calendar text/symbol/color rendering. The native
-/// surface must construct a fresh request when these values or the event's paint inputs change.
 @available(macOS 14.0, iOS 17.0, *)
 struct CalendarArtworkRasterRequest: Equatable, Hashable {
     struct RGBA: Equatable {
@@ -39,16 +37,12 @@ struct CalendarArtworkRasterRequest: Equatable, Hashable {
     let allowsTightening: Bool
     let minimumScale: CGFloat
     let textCase: Text.Case?
-    // Dynamic platform colors can change while the Color object's identity stays constant.
     let resolvedColors: [RGBA]
 
     init(paint: CalendarEventPaint, size: CGSize, desktop: Bool, showsIcon: Bool,
          environment: EnvironmentValues, usesResolvedColorIdentity: Bool = true, paintHeight: CGFloat? = nil) {
         var identity = paint
         if usesResolvedColorIdentity {
-            // CalendarColor creates new dynamic platform color objects for the same palette.
-            // Their object equality differs even when their resolved pixels are identical.
-            // Colors/count remain fully represented by resolvedColors below.
             identity.tint = .clear; identity.ribbons = []
         }
         identityPaint = identity; width = size.width; height = size.height
@@ -56,8 +50,6 @@ struct CalendarArtworkRasterRequest: Equatable, Hashable {
         scale = environment.displayScale; self.desktop = desktop; self.showsIcon = showsIcon
         colorScheme = environment.colorScheme; contrast = environment.colorSchemeContrast
         direction = environment.layoutDirection
-        // Freeze autoupdating Foundation values. Keeping .autoupdatingCurrent in an old key
-        // would let its meaning change in place after a system locale/timezone change.
         locale = Locale(identifier: environment.locale.identifier)
         timeZone = TimeZone(identifier: environment.timeZone.identifier) ?? environment.timeZone
         var fixedCalendar = Calendar(identifier: environment.calendar.identifier)
@@ -81,18 +73,12 @@ struct CalendarArtworkRasterRequest: Equatable, Hashable {
     }
 
     func hash(into hasher: inout Hasher) {
-        // Full synthesized equality remains authoritative, including all colors and environment
-        // values. A small hash avoids walking long title/location strings more than necessary;
-        // collisions cannot reuse another request's pixels.
         hasher.combine(identityPaint.title); hasher.combine(identityPaint.start)
         hasher.combine(width); hasher.combine(height); hasher.combine(scale)
         hasher.combine(desktop); hasher.combine(showsIcon); hasher.combine(paintHeight)
     }
 }
 
-/// Apple-rendered immutable event sprites for the native calendar surface. ImageRenderer is
-/// main-actor isolated: callers must prepare outside input handlers, never dispatch this work
-/// to an arbitrary worker. Composition of the returned immutable images can run separately.
 @available(macOS 14.0, iOS 17.0, *)
 @MainActor
 final class CalendarArtworkRasterCache {
@@ -115,8 +101,6 @@ final class CalendarArtworkRasterCache {
         let bytes: Int
         var age: UInt64
     }
-    // Cache limits, not device memory budgets. Surface-owned active images and compositor
-    // retention must be measured and bounded separately by the consuming viewport.
     let byteLimit: Int
     let entryLimit: Int
     let maximumEntryBytes: Int
@@ -141,7 +125,6 @@ final class CalendarArtworkRasterCache {
         if recordRenderTimings { statistics.renderSamplesMS.reserveCapacity(timingSampleLimit) }
     }
 
-    /// Lookup only: safe for preparation's fast path; never invokes ImageRenderer.
     func cachedImage(paint: CalendarEventPaint, size: CGSize, desktop: Bool, showsIcon: Bool,
                      environment: EnvironmentValues, paintHeight: CGFloat? = nil) -> CGImage? {
         guard environment.symbolRenderingMode == nil else { return nil }
@@ -160,9 +143,6 @@ final class CalendarArtworkRasterCache {
 
     func image(paint: CalendarEventPaint, size: CGSize, desktop: Bool, showsIcon: Bool,
                environment: EnvironmentValues, paintHeight: CGFloat? = nil) throws -> CGImage {
-        // SymbolRenderingMode is opaque and not Equatable in the public SDK. Until the
-        // surface has a distinct style identity for it, use its live fallback instead of
-        // accepting a cache key that could confuse two explicit symbol rendering modes.
         guard environment.symbolRenderingMode == nil else {
             statistics.rejected += 1; throw Failure.unsupportedEnvironment
         }
@@ -176,8 +156,6 @@ final class CalendarArtworkRasterCache {
         }
         let pixelsWide = ceil(request.width * request.scale)
         let pixelsHigh = ceil(request.height * request.scale)
-        // Check before conversion/allocation, including multiplication overflow. Oversized
-        // blocks require the surface's live/vector fallback; they must never be silently hidden.
         guard pixelsWide.isFinite, pixelsHigh.isFinite,
               pixelsWide * pixelsHigh <= CGFloat(maximumEntryBytes / 4) else {
             statistics.rejected += 1; throw Failure.exceedsEntryBudget
@@ -212,8 +190,6 @@ final class CalendarArtworkRasterCache {
         return image
     }
 
-    /// Bounded diagnostic capture. Overflow is explicit; a truncated report cannot be accepted
-    /// as a complete latency distribution. The maximum continues to include every attempt.
     func preparationReport() -> [String: Any] {
         let backend: String
         switch rendering {
@@ -242,8 +218,6 @@ final class CalendarArtworkRasterCache {
                 paintHeight: request.paintHeight, desktop: request.desktop,
                 showsIcon: request.showsIcon, environment: environment), maximumBytes: maximumBytes)
         }
-        // Apply the actual inherited environment, including read-only system accessibility
-        // values. It is transient: neither the cache key nor the returned image retains it.
         let content = CalendarEventArtwork(paint: paint, height: request.paintHeight,
             layout: request.desktop ? .desktop : .mobile, showsIcon: request.showsIcon)
             .frame(width: request.width, height: request.height)

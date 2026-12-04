@@ -75,8 +75,6 @@ def main():
             preference = json.loads(run(contents / 'MacOS/probe').stdout)
             assert preference['preference'] == 'preserved preference', preference
             results.append({'existingContainer': existing_container, 'first': first, 'second': second, 'preferenceImport': preference['preference']})
-            # Only this invocation's synthetic source fixture is removed. Containers remain
-            # tiny retained evidence; never erase a user's existing app container.
             shutil.rmtree(legacy)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(results, indent=2) + '\n')

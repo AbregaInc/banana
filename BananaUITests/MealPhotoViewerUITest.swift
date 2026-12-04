@@ -1,8 +1,5 @@
 import XCTest
 
-/// Tapping a meal photo in Nutrition shows it full size — driven for real, because the photo
-/// sits inside a row that opens the meal's editor on tap, and only a real tap shows which one
-/// wins. Then: swipe to the meal's next photo, close with ✕, close by pulling down.
 final class MealPhotoViewerUITest: XCTestCase {
 
     private func launch() -> XCUIApplication {
@@ -14,7 +11,6 @@ final class MealPhotoViewerUITest: XCTestCase {
         return app
     }
 
-    /// Its close button: there whenever the viewer is.
     private func viewer(_ app: XCUIApplication) -> XCUIElement {
         app.buttons["mealPhoto.close"]
     }
@@ -23,13 +19,9 @@ final class MealPhotoViewerUITest: XCTestCase {
         app.staticTexts[text]
     }
 
-    /// The logged meal's photo: the row's thumbnail sits after the time column.
     private func tapLoggedMealPhoto(_ app: XCUIApplication) {
-        // Below "To log" in a lazy list: scroll until the row exists.
         let row = app.descendants(matching: .any)
             .matching(identifier: "nutrition.meal")
-            // Other tests can leave a logged meal with the same words and no photos.
-            // Choose the photo fixture, not the first meal with its title.
             .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
                                   "Chicken grain bowl", "Photo 1 of 2")).firstMatch
         _ = app.descendants(matching: .any).matching(identifier: "mealPhoto.thumb").firstMatch.waitForExistence(timeout: 10)
@@ -42,8 +34,6 @@ final class MealPhotoViewerUITest: XCTestCase {
         }) {
             thumb.tap()
         } else {
-            // Not separately exposed inside the row's button: tap where it's drawn (time column
-            // 58 pt, then a 12 pt gap, then the 36 pt photo).
             row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
                 .withOffset(CGVector(dx: 58 + 12 + 18, dy: 0)).tap()
         }
@@ -84,7 +74,6 @@ final class MealPhotoViewerUITest: XCTestCase {
         let app = launch()
         let thumbs = app.descendants(matching: .any).matching(identifier: "mealPhoto.thumb")
         XCTAssertTrue(thumbs.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
-        // "To log" is a row a day; the waiting meals and their photos are in the day it opens.
         let day = app.buttons["mealInbox.reviewDay"].firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 10), app.debugDescription)
         day.tap()

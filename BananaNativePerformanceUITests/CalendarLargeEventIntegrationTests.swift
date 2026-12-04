@@ -1,14 +1,10 @@
 import AppKit
 import XCTest
 
-/// Functional acceptance for oversized artwork in the real Calendar hierarchy.
-/// Requires an explicit isolated fixture binary; never launches the installed Beta.
 final class CalendarLargeEventIntegrationTests: XCTestCase {
     private var reviewApp: XCUIApplication?
 
     override func tearDownWithError() throws {
-        // XCTest's stop-on-failure does not reliably unwind a function's defer.
-        // Cleanup belongs to XCTest's lifecycle, including failed startup checks.
         reviewApp?.terminate()
         reviewApp = nil
     }
@@ -49,8 +45,6 @@ final class CalendarLargeEventIntegrationTests: XCTestCase {
             add(attachment)
         }
         XCTAssertTrue(ready, "Calendar fixture did not become ready; inspect calendar-startup-state")
-        // XCTest's window capture fails on this host's secondary display. Move only
-        // this isolated test window onto the primary display before visual evidence.
         let window = app.windows.firstMatch
         let initialFrame = window.frame
         let primarySize = try XCTUnwrap(NSScreen.screens.first).frame.size
@@ -75,7 +69,6 @@ final class CalendarLargeEventIntegrationTests: XCTestCase {
             "identifier BEGINSWITH 'mac.week.occurrence.' AND label CONTAINS 'Family appointment · 0-0'"
         )).firstMatch
         XCTAssertTrue(event.waitForExistence(timeout: 5))
-        // Even at 1x, this event must exceed the unchanged 2 MiB prepared-image cap.
         XCTAssertGreaterThan(event.frame.width * event.frame.height * 4, 2 * 1024 * 1024)
         for delta in [-400.0, 400.0] { grid.scroll(byDeltaX: 0, deltaY: delta) }
         let visible = event.frame.intersection(grid.frame)
@@ -89,7 +82,6 @@ final class CalendarLargeEventIntegrationTests: XCTestCase {
         attachment.name = "oversized-day-event-visible"
         attachment.lifetime = .keepAlways
         add(attachment)
-        // Click the visible portion; the event's midpoint may be below the viewport.
         let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
         let windowFrame = app.windows.firstMatch.frame
         origin.withOffset(CGVector(dx: visible.midX - windowFrame.minX,

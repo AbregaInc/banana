@@ -2,23 +2,8 @@
 import AppKit
 import SwiftUI
 
-/// The Mac's shell — a real Mac window, not an iPhone screen stretched wide.
-///
-/// The iOS shell is a `TabView` with a bottom accessory and a tab bar that collapses on scroll:
-/// answers to a phone's constraints. A Mac's idiom is a source list on the left and content on the
-/// right, driven from the keyboard and the menu bar. So the *shell* is per-platform — but the
-/// content is the same shared views (`PlannerTab`, `RoutinesView`, `PodcastsView`, `SettingsView`),
-/// driven by the same occurrence engine and scheduler. Nothing about the day is re-implemented; only
-/// the frame around it knows it's on a Mac.
-///
-/// Workouts is Watch-recorded fitness synced through the phone — the Mac has no Watch of its own,
-/// so it reads that synced cache rather than recording anything locally.
-
-/// `AppSection` is shared with the iOS tab bar (`Banana/Model/AppSection.swift`); this alias keeps
-/// existing `MacSection` call sites compiling for one release while they migrate.
 typealias MacSection = AppSection
 
-/// Shared so menu-bar commands (⌘1…⌘n) can drive the same selection the sidebar shows.
 @MainActor
 final class MacNavigator: ObservableObject {
     static let shared = MacNavigator()
@@ -44,11 +29,7 @@ final class MacNavigator: ObservableObject {
             }
         }
     }
-    /// Set by the Morning Briefing menu command (⌘⇧M) and by `MacPayoffPresenter`'s own schedule
-    /// check, so both paths open the same sheet instead of each owning a separate `@State`.
     @Published var showMorningBriefing = false
-    /// The meeting whose detail drawer (right-hand inspector) is open, if any. Set from any
-    /// event row click; the desktop's spare width shows the full event instead of a sheet.
     @Published var inspectedMeeting: MeetingInfo? {
         didSet {
             if inspectedMeeting != nil {
@@ -58,8 +39,6 @@ final class MacNavigator: ObservableObject {
             }
         }
     }
-    /// The share-availability panel, in the same right-hand slot as the event drawer — the grid
-    /// stays in view so the offered times can be seen in place (`offeredSlots`).
     @Published var showsAvailability = false {
         didSet {
             if showsAvailability {
@@ -97,10 +76,6 @@ final class MacNavigator: ObservableObject {
     }
 
     private init() {
-        // `--mac-section workouts|routines|library|settings` opens straight to a surface, so it can
-        // be captured with `screencapture -l <windowid>` in the background — no keystrokes fired
-        // into whatever the person is actually doing on their screen. The legacy `rhythm` value
-        // keeps working for one release.
         let args = ProcessInfo.processInfo.arguments
         #if DEBUG
         if args.contains("--open-availability") { showsAvailability = true }
@@ -117,14 +92,6 @@ final class MacNavigator: ObservableObject {
     }
 }
 
-/// The Mac's first run is the phone's (`OnboardingView`): a welcome, the calendar for someone
-/// starting with their plan, then the app. Nothing has to be connected to get in.
-///
-/// It used to be its own screen with one button, "Connect Google Calendar", and no way past it,
-/// shown again whenever the account dropped out, while the phone said "Nothing is required".
-/// A Mac without a calendar now opens like a phone without one: the plan has a "Google Calendar"
-/// card with a Connect button above the day (`PlanPromptCard`), which is also what keeps a
-/// missing account from reading as an open day.
 struct MacGatedRootView: View {
     @EnvironmentObject private var onboarding: OnboardingStore
     @Environment(\.scenePhase) private var scenePhase
@@ -152,14 +119,13 @@ struct MacGatedRootView: View {
             guard phase == .active else { return }
             Task { await onboarding.refresh() }
             #if BANANA_MODULE_WORKOUTS
-            Task { await WorkoutRevertInbox.shared.settle() }   // a Revert asked for on another device
+            Task { await WorkoutRevertInbox.shared.settle() }
             #endif
         }
     }
 }
 
 struct MacRootView: View {
-    /// Review; in the layout harness, `--trend <id>` opens one measure.
     @ViewBuilder private var macReview: some View {
         #if DEBUG && BANANA_MODULE_WORKOUTS
         if let kind = MetricKind.launchArgument {
@@ -172,7 +138,6 @@ struct MacRootView: View {
         #endif
     }
 
-    /// Offscreen drivers and visual audits must not start foreground sync.
     private static var isolatedPreview: Bool {
         #if PI_DEVELOPMENT
         true
@@ -192,8 +157,6 @@ struct MacRootView: View {
     @ObservedObject private var badges = ActionBadges.shared
     @ObservedObject private var modules = ModuleStore.shared
 
-    /// What's waiting on you in a section: overdue reminders in Plan; meals to log and doses due
-    /// in Nutrition.
     private func badgeCount(_ section: AppSection) -> Int {
         switch section {
         case .plan: badges.counts.plan
@@ -207,7 +170,6 @@ struct MacRootView: View {
     #endif
     @Environment(\.openSettings) private var openSettings
 
-    /// The rail's pages: only the modules that are on (docs/design/BOTTOM-BAR-SHELL.md, Wide).
     private var railPages: [ShellPage] {
         var on = ShellPage.Modules()
         #if BANANA_UNRELEASED
@@ -239,8 +201,6 @@ struct MacRootView: View {
         }
     }
 
-    /// Whether the rail is shown: hidden and shown like a system sidebar (the toolbar's sidebar
-    /// button, View › Hide Sidebar ⌃⌘S), and kept across launches (`ShellRailVisibility`).
     @AppStorage(ShellRailVisibility.key) private var railShown = true
 
     private var railVisibility: Binding<NavigationSplitViewVisibility> {
@@ -281,11 +241,7 @@ struct MacRootView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("app.sidebar")
                 .navigationSplitViewColumnWidth(min: ShellSidebar.width, ideal: ShellSidebar.width, max: ShellSidebar.width)
-                // The column widths above are only a request: AppKit's sidebar kept its own
-                // minimum (and a width saved from before), ~200 pt in Beta 105. Pin the split
-                // view's sidebar item's width itself; it still collapses.
                 .background(MacRailColumnPin(width: ShellSidebar.width))
-                // The default item belongs to this column, not the split-view wrapper.
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             VStack(spacing: 0) {
@@ -295,18 +251,10 @@ struct MacRootView: View {
                         .frame(maxWidth: .infinity).padding(8)
                         .background(.quaternary)
                 }
-                // The event drawer is a plain in-content panel, NOT `.inspector`: the system
-                // inspector splits the window toolbar (trailing items jump above the panel) and
-                // clips the content instead of re-laying it out, which threw the week grid's
-                // columns out of alignment. A plain HStack keeps the toolbar continuous across
-                // the window and gives the content its true remaining width.
                 HStack(spacing: 0) {
                     Group {
-                        // A section whose module is off shows Plan.
                         switch nav.section.shown(with: modules.effectiveChoice) {
                         case .plan:      PlannerTab()
-                        // Mail measures its own column and chooses its columns for it; on a Mac it
-                        // is never narrower than the regular class's threshold (MAIL-UX 2.2).
                         case .mail:
                             #if BANANA_UNRELEASED
                             MailSection().frame(minWidth: LayoutClass.regularWidth)
@@ -316,7 +264,6 @@ struct MacRootView: View {
                         #if BANANA_MODULE_WORKOUTS
                         case .workouts:  WideWorkoutsView().onAppear { SpaceSyncQuestions.shared.healthUsed() }
                         #endif
-                        // Sleep and Trends had rows of their own; both are inside Review.
                         case .sleep, .trends, .review: macReview
                         #if BANANA_MODULE_FOOD
                         case .nutrition: WideNutritionView(bodyPage: nav.bodyPage).onAppear { SpaceSyncQuestions.shared.healthUsed() }
@@ -335,15 +282,11 @@ struct MacRootView: View {
                             #endif
                             #endif
                         case .routines:  RoutinesView()
-                        // Told how much room it has, so a wide window gets the grid of shows.
                         #if BANANA_MODULE_PODCASTS
                         case .library:   PodcastsView().measuresLayoutClass()
                         #endif
-                        // Settings is its own window (the `Settings` scene); a place kept from
-                        // before it moved opens Plan.
                         case .settings:  PlannerTab()
                         #if !(BANANA_MODULE_WORKOUTS && BANANA_MODULE_FOOD && BANANA_MODULE_NOTES && BANANA_MODULE_PODCASTS)
-                        // A module's section in a build without it: `shown(with:)` never opens one.
                         default:         PlannerTab()
                         #endif
                         }
@@ -354,19 +297,14 @@ struct MacRootView: View {
                         if section == .settings { openSettings() } else { nav.section = section }
                     }
                     .environment(\.wideShell, true)
-                    // What the field found, hanging under the toolbar's middle.
                     .overlay(alignment: .top) { ShellWideResults(section: nav.section) }
                     .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
                         nav.showsAssistant = true
                     }
-                    // A module switched off (here or on another device) takes its section with it.
                     .onChange(of: modules.effectiveChoice, initial: true) { _, choice in
                         if !nav.section.isShown(with: choice) { nav.section = .plan }
                     }
-                    // One toast for every section, centred on the content, not the drawer.
                     .toastHost()
-                    // "Skipped an ad · Undo", whatever section is showing — as on the phone. It
-                    // was only inside the full player, so a skip made while planning went unseen.
                     #if BANANA_MODULE_PODCASTS
                     .overlay(alignment: .bottom) {
                         SkipNoticeBar()
@@ -381,11 +319,9 @@ struct MacRootView: View {
                         Telemetry.shared.session = { BananaAccount.shared.authorization }
                         BananaAccount.shared.start()
                         Telemetry.shared.cameForward()
-                        DiagnosticReports.shared.send()                 // crash and performance reports waiting
-                        ProblemReporter.shared.flush()                  // problem reports waiting
+                        DiagnosticReports.shared.send()
+                        ProblemReporter.shared.flush()
                     }
-                    // Mail's badge on the rail (unread in the Inbox) before Mail has started: the
-                    // launch mirror, then one read-only count (`MailBadgeLaunchRead`).
                     .task {
                         #if BANANA_UNRELEASED
                         guard !Self.isolatedPreview, ModuleStore.shared.includes(.email) else { return }
@@ -399,8 +335,6 @@ struct MacRootView: View {
                         #endif
                     }
                     #if DEBUG
-                    // `--open-settings`: the Settings window open beside the main one, to look at
-                    // and to photograph (it has no sidebar row to open it by).
                     .task {
                         if ProcessInfo.processInfo.arguments.contains("--open-settings") { openSettings() }
                     }
@@ -416,10 +350,6 @@ struct MacRootView: View {
                 }
                 .animation(.snappy(duration: 0.2), value: nav.rightPanelVisible)
 
-                // Playback transport, always present while something is loaded — the iOS shell put
-                // this in the tab bar's bottom accessory; the Mac had NO transport at all, so you
-                // could start an episode and then lose all control of it. A persistent bottom bar is
-                // the Music/Podcasts-app idiom.
                 #if BANANA_MODULE_PODCASTS
                 if player.currentEpisode != nil {
                     Divider()
@@ -448,11 +378,7 @@ struct MacRootView: View {
             nav.section = .review
         }
         #endif
-        // The wake payoff and the workout payoff live in a zero-size child (MacPayoffPresenter):
-        // it watches the fitness/health/schedule stores, and those must not invalidate the
-        // shell that hosts every section.
         .background { MacPayoffPresenter() }
-        // ⌘K floats over everything, like Spotlight; clicking outside dismisses it.
         .overlay {
             if commands.showsCommandMenu {
                 ZStack(alignment: .top) {
@@ -470,13 +396,6 @@ struct MacRootView: View {
 
 }
 
-/// Presents the morning briefing (Mac edition) and the post-workout review.
-///
-/// iOS shows the briefing when the alarm rang; a Mac has no alarm, so the cue is the first time
-/// the app is used in the morning (MorningBriefingSchedule). The review shows the first time the
-/// app is used after a workout synced here — and straight away if it lands while the app is in
-/// front. Both live in this separate view so FitnessStore / HealthKitStore / SmartScheduleStore
-/// publishes invalidate a view with no body, not MacRootView and every section under it.
 private struct MacPayoffPresenter: View {
     #if BANANA_MODULE_PODCASTS
     @EnvironmentObject private var player: PlayerController
@@ -498,15 +417,11 @@ private struct MacPayoffPresenter: View {
         Color.clear
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
-            // Sleep, HRV and resting HR come from the phone's synced Health cache. Bound to
-            // `MacNavigator.showMorningBriefing` (not local @State) so the ⌘⇧M menu command opens
-            // the same sheet this schedule check does, instead of each owning its own flag.
             .sheet(isPresented: $nav.showMorningBriefing) {
                 MorningBriefingView()
                     .frame(minWidth: 480, idealWidth: 520, minHeight: 520, idealHeight: 640)
             }
             #if BANANA_MODULE_WORKOUTS
-            // Dismissal clears `pending`.
             .sheet(item: $review.pending) { subject in
                 PostWorkoutReviewView(subject: subject)
             }
@@ -524,8 +439,6 @@ private struct MacPayoffPresenter: View {
             #endif
     }
 
-    /// A Google account connected on the phone arrives here through iCloud Keychain, but the
-    /// credential store is only read at launch — so a Mac left open all day never saw it.
     private func adoptGoogleAccountsAddedElsewhere() {
         Task { @MainActor in
             guard GoogleCalendarService.shared.adoptAccountsFromStore() else { return }
@@ -539,7 +452,7 @@ private struct MacPayoffPresenter: View {
         #if BANANA_MODULE_WORKOUTS
         if ProcessInfo.processInfo.arguments.contains("--workout-review") {
             Task {
-                await fitness.whenLoaded()   // the index decode sweeps preview fixtures it beats
+                await fitness.whenLoaded()
                 fitness.injectSampleForPreview()
                 if let summary = fitness.summaries.first, review.pending == nil {
                     review.pending = WorkoutReviewSubject(summary: summary, health: nil)
@@ -549,7 +462,6 @@ private struct MacPayoffPresenter: View {
         }
         #endif
         if ProcessInfo.processInfo.arguments.contains("--morning-briefing") { nav.showMorningBriefing = true; return }
-        // A store capture photographs the page under it: nothing opens over it by itself.
         if SmartScheduleStore.isStoreCapture { return }
         #if BANANA_MODULE_WORKOUTS
         guard !WorkoutReviewCoordinator.isSuppressedByLaunchArguments else { return }
@@ -562,9 +474,9 @@ private struct MacPayoffPresenter: View {
     }
 
     private func checkMorningBriefing() {
-        guard settings.macMorningBriefing else { return }   // ⌘⇧M still opens it — only the auto-present is gated
+        guard settings.macMorningBriefing else { return }
         #if BANANA_MODULE_WORKOUTS
-        guard review.pending == nil else { return }   // a workout's review first
+        guard review.pending == nil else { return }
         #endif
         guard scenePhase == .active, !nav.showMorningBriefing else { return }
         let now = Date()
@@ -576,8 +488,6 @@ private struct MacPayoffPresenter: View {
         nav.showMorningBriefing = true
     }
 
-    /// Automatic presentation must offer at least one of the cards the sheet renders.
-    /// Do not consume today's presentation when a fresh account has nothing to show yet.
     private func hasBriefingContent(on now: Date) -> Bool {
         if MorningBriefingView.nextMeeting(on: now) != nil { return true }
         #if BANANA_MODULE_WORKOUTS
@@ -598,8 +508,6 @@ private struct MacPayoffPresenter: View {
     }
 
     #if BANANA_MODULE_WORKOUTS
-    /// The briefing owns the morning; a workout that arrives during it is not consumed and shows
-    /// the next time the app is used.
     private func checkWorkoutReview() {
         #if DEBUG
         guard !WorkoutReviewCoordinator.isSuppressedByLaunchArguments else { return }
@@ -610,26 +518,19 @@ private struct MacPayoffPresenter: View {
     #endif
 }
 
-/// Menu-bar commands: navigate from the keyboard.
 struct MacCommands: Commands {
     @ObservedObject private var nav = MacNavigator.shared
     @ObservedObject private var booking = BookingCenter.shared
     @ObservedObject private var modules = ModuleStore.shared
 
     var body: some Commands {
-        // View › Show/Hide Sidebar (⌃⌘S), for the rail (HIG, Sidebars: let people hide it).
         SidebarCommands()
         #if BANANA_DIRECT
         CommandGroup(after: .appInfo) {
             DirectMacUpdateButton()
         }
         #endif
-        // Replace the default "New Window" with real navigation — a single-window app doesn't want
-        // ⌘N spawning empties.
-        // ⌘, opens the Settings window: the `Settings` scene puts it in the app menu itself.
         CommandGroup(replacing: .newItem) {
-            // File › New makes the thing the section in front makes (MAIL-UX 4.3): a message in
-            // Mail, an event everywhere else.
             Button(nav.section == .mail ? "New Message" : "New Event") {
                 #if BANANA_UNRELEASED
                 if nav.section == .mail {
@@ -647,19 +548,12 @@ struct MacCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             Divider()
-            // `CommandGroup`'s content closure is a `@ViewBuilder` (menu commands are just Views
-            // under the hood), so `ForEach` over `AppSection.macShortcuts` works here — the
-            // numbers come from that array's order, not a hand-typed list, so inserting a section
-            // renumbers everything after it automatically.
-            // Only the sections shown, numbered without gaps.
             ForEach(Array(AppSection.macShortcuts.filter { $0.isShown(with: modules.effectiveChoice) }.prefix(9).enumerated()), id: \.element) { index, section in
                 Button(section.title) { nav.section = section }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
             }
             Divider()
             Button("Refresh Calendar") {
-                // ⌘R is the universal Mac "reload" shortcut: a real force-refresh, handled by
-                // `MacWeekView`.
                 nav.section = .plan
                 DiagnosticJournal.shared.record(
                     operation: "calendar.manualRefresh",
@@ -674,7 +568,6 @@ struct MacCommands: Commands {
             .keyboardShortcut("m", modifiers: [.command, .shift])
             Divider()
             Button("Command Menu…") {
-                // With words selected in a message he is writing, ⌘K is a link (MAIL-UX 4.2.6).
                 #if BANANA_UNRELEASED
                 if MailSession.existing?.composer?.format.requestLink() == true { return }
                 #endif
@@ -689,15 +582,10 @@ struct MacCommands: Commands {
                 MacCommandCenter.shared.perform(.joinNextMeeting)
             }
         }
-        // Report a problem (docs/design/PROBLEM-REPORTS.md): Help, and ⌘⇧R from anywhere.
         CommandGroup(after: .help) {
             Button("Report a Problem\u{2026}") { ProblemReportCenter.shared.open() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
         }
-        // Every toolbar command is in the menu bar too (HIG, Toolbars: macOS): the period's
-        // paging and Today under Go, the span under View, and ⌘F into "Search or ask". The
-        // planner's single keys (T, J, K, D, W, 1–7) stay as they are; a menu item's key with no
-        // modifier would be taken from every text field, so the menus carry chords.
         CommandGroup(before: .toolbar) {
             ForEach(MacMenuCommands.views, id: \.title) { item in
                 Button(item.title) { MacCommandCenter.shared.perform(item.action) }
@@ -722,8 +610,6 @@ struct MacCommands: Commands {
             #endif
             Divider()
         }
-        // The calendar's sharing: the booking link (copied, with the shortcut BOOKING.md §12 names)
-        // and the availability panel.
         CommandMenu("Calendar") {
             Button("Copy Booking Link") { booking.copyLink() }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
@@ -733,8 +619,6 @@ struct MacCommands: Commands {
     }
 }
 
-/// The planner's toolbar commands as menu items (`MacCommands`): the same actions the toolbar
-/// and the single keys run (`MacCommandCenter`).
 enum MacMenuCommands {
     struct Item {
         let title: String
@@ -743,7 +627,6 @@ enum MacMenuCommands {
         let action: MacCalendarAction
     }
 
-    /// View: the span, numbered by its days, as the single keys 1–7 are.
     static let views: [Item] = [
         Item(title: "Day", key: "1", action: .dayView),
         Item(title: "3 Days", key: "3", action: .span(3)),
@@ -751,7 +634,6 @@ enum MacMenuCommands {
         Item(title: "Week", key: "7", action: .weekView),
     ]
 
-    /// Go: back, forward and Today, as in the toolbar's group.
     static let go: [Item] = [
         Item(title: "Previous", key: .leftArrow, action: .previousPeriod),
         Item(title: "Next", key: .rightArrow, action: .nextPeriod),
@@ -760,17 +642,10 @@ enum MacMenuCommands {
 }
 
 extension Notification.Name {
-    /// Was ⌘R's target; its only receiver (TodayView) is never mounted on macOS
-    /// (RootView.swift, TodayView's sole caller, is `#if os(iOS)`), so this notification
-    /// is no longer posted anywhere. Left in place because TodayView.swift still observes
-    /// it — that observer is inert on the Mac either way.
-    /// ⌘R from the menu bar → the visible Plan view (MacWeekView or WeekView) force-refreshes
-    /// calendar sources and recomputes, exactly like iOS pull-to-refresh.
     static let macForceRefreshRequested = Notification.Name("macForceRefreshRequested")
     static let macNewEventRequested = Notification.Name("macNewEventRequested")
     static let macNewTaskRequested = Notification.Name("macNewTaskRequested")
 }
-/// Keeps the native sidebar at the rail's fixed width whenever it is visible.
 private struct MacRailColumnPin: NSViewRepresentable {
     let width: CGFloat
 
@@ -831,8 +706,6 @@ private struct MacRailColumnPin: NSViewRepresentable {
         private func pin() {
             guard window != nil else { return }
             #if DEBUG
-            // Size screenshot/UI fixtures only after the native view has its actual window.
-            // A SwiftUI .task can run before a newly-created window is visible.
             if !appliedFixtureSize, let window {
                 let args = ProcessInfo.processInfo.arguments
                 if let i = args.firstIndex(of: "--mac-window-size"), args.indices.contains(i + 1) {
@@ -845,16 +718,12 @@ private struct MacRailColumnPin: NSViewRepresentable {
                 }
             }
             #endif
-            // Find the native column containing this rail, even if SwiftUI wraps it in
-            // additional views. Never change an unrelated split in the detail section.
             var column: NSView = self
             while let parent = column.superview, !(parent is NSSplitView) { column = parent }
             guard let split = column.superview as? NSSplitView, split.isVertical,
                   split.arrangedSubviews.count > 1, split.arrangedSubviews.first === column else { return }
             observe(split, column: column)
 
-            // Visibility is persisted separately. The old source list's saved divider
-            // position has no meaning for a fixed-width rail.
             if split.autosaveName != nil { split.autosaveName = nil }
             let controller = split.delegate as? NSSplitViewController ?? split.nextResponder as? NSSplitViewController
             let sidebar = controller?.splitViewItems.first

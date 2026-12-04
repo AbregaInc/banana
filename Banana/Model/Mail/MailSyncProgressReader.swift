@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Counts only eligible, known content work using the existing partial queue indexes.
-/// No message bodies, whole-history decode, or new network requests are needed.
 enum MailSyncProgressReader {
     static let countLimit = 1_000
     struct Pending: Equatable, Sendable {

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// An event on several calendars: one dot per calendar down its leading edge. On one calendar,
-/// nothing: the block's fill already says which.
 struct EventRibbons: View {
     let colors: [Color]
     var opacity: Double = 1
@@ -23,7 +21,6 @@ struct EventRibbons: View {
     }
 }
 
-/// The glyph before the title when every other guest declined.
 struct OthersDeclinedMark: View {
     var body: some View {
         Image(systemName: "exclamationmark.triangle.fill")
@@ -34,7 +31,6 @@ struct OthersDeclinedMark: View {
     }
 }
 
-/// Diagonal hatching for a tentative reply.
 struct TentativeStripes: Shape {
     var spacing: CGFloat = 6
 

@@ -90,7 +90,7 @@ def main():
         print(group['device'], group['days'], group['averageEventsPerDay'],
               round(group['maximumComponentResponseMS'], 2), group['componentResponseWithin100MS'],
               group['repeatsBySeed'])
-    return 2  # No component report can certify full UI acceptance.
+    return 2
 
 
 if __name__ == '__main__':

@@ -3,7 +3,6 @@ import Foundation
 import SwiftUI
 import Darwin
 
-/// Debug-only workload in isolated memory/disk stores. Never enables provider sync, audio or write-back.
 @MainActor
 final class ScaleStress: ObservableObject {
     static let shared = ScaleStress()
@@ -21,8 +20,6 @@ final class ScaleStress: ObservableObject {
         #endif
         return days
     }
-    // Independent history sizes for native email/calendar acceptance. Absent flags preserve
-    // the original component workload and its reviewed baseline exactly.
     static func count(_ flag: String, default fallback: Int, range: ClosedRange<Int>) -> Int {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: flag) else { return fallback }
@@ -33,7 +30,6 @@ final class ScaleStress: ObservableObject {
     }
     static var mailDays: Int { count("--stress-mail-days", default: days ?? 1, range: 1...365) }
     static var eventDays: Int { count("--stress-event-days", default: days ?? 1, range: 1...3650) }
-    /// Opt-in action coverage; the persistent component fixture keeps its original identities.
     static var calendarActionsEnabled: Bool {
         days != nil && ProcessInfo.processInfo.arguments.contains("--stress-actionable-calendar")
     }
@@ -75,7 +71,6 @@ final class ScaleStress: ObservableObject {
         let p95MS: Double
         let budgetMS: Double
         let checksum: Int
-        // Preserve collection order: the first call and later stalls must remain distinguishable.
         var samplesMS: [Double] = []
         var diagnostics: [SampleDiagnostic]? = nil
         var passed: Bool { p95MS <= budgetMS }
@@ -103,15 +98,12 @@ final class ScaleStress: ObservableObject {
         let platform: String
     }
 
-    // The workload is notes and podcasts beside the calendar: a build without them has none.
     #if BANANA_MODULE_NOTES && BANANA_MODULE_PODCASTS
     func prepare(library: PodcastLibrary, clock: PlaybackClock, smart: SmartScheduleStore) async {
         guard !prepared, let days = Self.days else { return }
         prepared = true
         #if targetEnvironment(simulator) && !BANANA_PUBLIC
         if MailRemovalReviewFixture.enabled {
-            // This supplementary screen test supplies its own disk-backed mail.
-            // Never emit stress measurements for a different workload.
             precondition(!ProcessInfo.processInfo.arguments.contains("--stress-measure") &&
                          !ProcessInfo.processInfo.arguments.contains("--stress-idle-seconds"),
                          "Removal review is a correctness fixture, not the stress workload")
@@ -231,8 +223,6 @@ final class ScaleStress: ObservableObject {
         }
         var allDay: [MeetingInfo] = []
         if ProcessInfo.processInfo.arguments.contains("--stress-calendar-day-bands") {
-            // Supplement the existing timed workload with different all-day bands on the
-            // two adjacent pages. The original stress suite keeps precisely its timed set.
             let calendar = Calendar.current
             for offset in [1, 2] {
                 let start = calendar.date(byAdding: .day, value: offset, to: now)!
@@ -267,7 +257,6 @@ final class ScaleStress: ObservableObject {
         }
         #endif
         #endif
-        // Every section is loaded together, even when only one tab is visible.
         if ProcessInfo.processInfo.arguments.contains("--stress-measure") {
             #if !BANANA_PUBLIC
             measure("mail.firstPage", budget: 50) {
@@ -320,8 +309,6 @@ final class ScaleStress: ObservableObject {
         let arguments = ProcessInfo.processInfo.arguments
         if let flag = arguments.firstIndex(of: "--stress-idle-seconds"), arguments.indices.contains(flag + 1),
            let seconds = Int(arguments[flag + 1]), (1...60).contains(seconds) {
-            // Exclude initial layout/paging, then inject a 10 Hz playhead without playing audio.
-            // The large list roots should not observe this high-frequency publisher at all.
             try? await Task.sleep(for: .seconds(5))
             let before = RenderStats.lifetimeSnapshot()
             let started = ProcessInfo.processInfo.systemUptime
@@ -378,8 +365,6 @@ struct ScaleStressBadge: View {
 
 #if DEBUG && STRESS_DEVICE_AUDIT && os(iOS)
 extension ScaleStress {
-    /// The extra work a Day or Week snapshot used to do after obtaining its ordered events.
-    /// Run on explicitly requested synthetic fixtures only.
     static func measureCalendarSnapshotWork(_ events: [Occurrence], from start: Date, to file: URL) async throws {
         let calendar = Calendar.current
         let dates = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }

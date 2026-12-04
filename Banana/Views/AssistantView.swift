@@ -8,13 +8,11 @@ struct AssistantView: View {
     @State private var showingConversations = false
     @State private var confirmingClear = false
     @State private var showingHistory = false
-    /// Words handed over by the shell's "Ask Banana" row, sent once the model is ready.
     @State private var sendWhenReady = false
     #if PI_DEVELOPMENT
     @ObservedObject private var wellness = WellnessStore.shared
     #endif
     var showsDoneButton = false
-    /// Embedded beside a Mac page; controls stay in the panel rather than the window toolbar.
     var panelClose: (() -> Void)? = nil
     var panelAddSection: AppSection? = nil
     var pickAdd: ((AddKind) -> Void)? = nil
@@ -102,7 +100,6 @@ struct AssistantView: View {
         .task {
             draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
             assistant.activate()
-            // "Ask Banana: …" under the shell's field: the words are the question, asked at once.
             consumeShellPrompt()
             if panelClose != nil { composerFocused = true }
             #if DEBUG
@@ -224,15 +221,12 @@ struct AssistantView: View {
                 #endif
             }
             #if os(iOS)
-            // Inside the composer's inset, so an Undo toast sits above the input, never on it.
             .toastHost()
             #endif
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         }
     }
 
-    /// One input for asking, finding and adding. While Pi works its send button is Stop, in the
-    /// same place. On phones and tablets, the status also identifies the selected model location.
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             #if os(macOS) && BANANA_AI
@@ -317,7 +311,6 @@ struct AssistantView: View {
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.send)
                     .onSubmit(send)
-                    // Several lines tall, so Return would be a new line: it sends, as its key says.
                     .onChange(of: draft) { _, value in
                         guard value.hasSuffix("\n") else { return }
                         draft = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
@@ -348,14 +341,11 @@ struct AssistantView: View {
         .background(.bar)
     }
 
-    /// Starting points for each job, on the empty workspace. A suggestion that needs details
-    /// starts the sentence in the input; the protein view opens at once, with no model turn.
     private struct Starter: Identifiable {
         let title: String, symbol: String, prefill: String?
         var sendsImmediately: Bool = false
         var id: String { title }
     }
-    /// Only what this build can do: a build without Food, Notes or Workouts omits those starters.
     private var starters: [Starter] {
         var list = [
             Starter(title: "Plan my day", symbol: "calendar", prefill: "What’s on my schedule and reminders today?", sendsImmediately: true),
@@ -414,7 +404,6 @@ struct AssistantView: View {
         .padding(.top, 12)
     }
 
-    /// A tool step reads as done once anything follows it; only the step in flight is "-ing".
     static func settled(_ activity: String) -> String {
         activity.components(separatedBy: " · ").map { step in
             [
@@ -465,13 +454,10 @@ struct AssistantView: View {
 
     @ViewBuilder private var workspaceStack: some View {
         #if os(macOS)
-        // AppKit needs the complete height when changing from transcript to chart.
         VStack(alignment: .leading, spacing: 20) { workspaceContent }
             .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         #else
         if hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
-            // A wide screen shows the object and the words behind it side by side, instead of
-            // one narrow column with the conversation folded away.
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 20) { objectContent(showsRequest: false) }
                     .frame(maxWidth: 640, alignment: .leading)
@@ -484,8 +470,6 @@ struct AssistantView: View {
             }
             .padding(24).frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
         } else if hasObject {
-            // The bounded interactive canvas changes height while charts and drafts
-            // update. Lazy placement can cycle during a scroll through those updates.
             VStack(alignment: .leading, spacing: 20) { workspaceContent }
                 .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         } else {
@@ -511,14 +495,12 @@ struct AssistantView: View {
         Color.clear.frame(height: 1).id("assistant.bottom")
     }
 
-    /// The object Pi put in the workspace: a draft, a saved record, results, or a nutrition view.
     @ViewBuilder private func objectContent(showsRequest: Bool = true) -> some View {
         let actions = assistant.workspace?.allActions ?? []
         if !actions.isEmpty {
             Color.clear.frame(height: 0).id("assistant.workspace.top")
             ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
                 if index > 0 { Divider() }
-                // Beside the conversation column the request is already in view.
                 AssistantWorkspaceView(action: action, request: showsRequest && index == 0 ? action.sourceRequest : nil)
                     .id(action.id)
             }
@@ -527,7 +509,6 @@ struct AssistantView: View {
         }
     }
 
-    /// The nutrition view Pi put in the workspace. Only a build with Food has one.
     @ViewBuilder private var nutritionContent: some View {
         #if BANANA_MODULE_FOOD
         if let surface = assistant.surface {
@@ -537,8 +518,6 @@ struct AssistantView: View {
         #endif
     }
 
-
-    /// The words behind the object, folded below it: one place, the same on every object.
     @ViewBuilder private var conversationDisclosure: some View {
         let count = assistant.messages.filter { $0.role == "user" || $0.role == "assistant" }.count
         if count > 0 {
@@ -609,7 +588,6 @@ struct AssistantView: View {
         } else if message.role == "activity" {
             let inFlight = assistant.busy && message.id == assistant.messages.last?.id
             if !inFlight, message.text.contains("Saving a note"), let note = savedNote(for: message) {
-                // What Pi wrote, as the note it is: its words and the way to it.
                 SavedNoteRow(note: note)
             } else if inFlight {
                 HStack(spacing: 6) {
@@ -626,8 +604,6 @@ struct AssistantView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(message.role == "user" ? "You" : message.role == "error" ? "Couldn’t finish" : "Assistant")
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                // A model's reply can carry links written by whoever wrote what it read (an
-                // invitation's title): web and mail links only stay tappable.
                 Text(message.role == "assistant" ? (try? AttributedString(markdown: message.text,
                     options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(message.text) : AttributedString(message.text))
                     .textSelection(.enabled)
@@ -677,7 +653,6 @@ struct AssistantView: View {
     }
 }
 
-/// Isolated leaf row so streaming token updates never invalidate the outer transcript or composer.
 private struct StreamingAssistantRow: View {
     let conversationID: String?
     let hasInFlightActivity: Bool
@@ -711,7 +686,6 @@ private struct StreamingAssistantRow: View {
     }
 }
 
-/// A note Pi saved, in the conversation where it happened.
 struct SavedNoteRow: View {
     let note: AssistantStore.SavedNote
 

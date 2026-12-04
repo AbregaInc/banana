@@ -1,26 +1,13 @@
 #if BANANA_MODULE_FOOD
 import SwiftUI
 
-/// Nutrition on the iPad and Mac: the day's calories and macros, the week to move between days,
-/// the meal backlog ("To log"), a one-line "What did you eat?" that opens the same review sheet
-/// the phone uses, photos and notes for any day (picked, or dropped on the page), the day's meals
-/// by part of the day, and the day's supplements to tick off. Meals travel with the phone
-/// through `CloudWellnessSync`, the backlog through `CloudControlsSync`.
-///
-/// Logging goes on the day on screen. Barcode capture stays on the phone, where the camera is.
-/// Supplements are edited here too; their reminders ring on the phone and Watch, which
-/// reschedule when an edit arrives.
 struct WideNutritionView: View {
     var bodyPage: BodyPage? = nil
     @EnvironmentObject private var wellness: WellnessStore
     @EnvironmentObject private var settings: AppSettings
-    /// A meal deleted a moment ago stays hidden here until its Undo window closes.
     @ObservedObject private var toasts = ToastCenter.shared
 
     @ObservedObject private var shell = ShellNavigation.shared
-    /// The day on screen — today unless you've gone back. In ShellNavigation, as the phone's is,
-    /// so a trip to another app or a resized window doesn't snap it back to today: here it was
-    /// the view's own, and an iPad forgot it every time.
     private var day: Date {
         get {
             let today = Calendar.current.startOfDay(for: Date())
@@ -31,7 +18,6 @@ struct WideNutritionView: View {
         }
     }
     private var dayBinding: Binding<Date> { Binding(get: { day }, set: { day = $0 }) }
-    /// A new meal from a scanned package (an iPad has the camera for it).
     @State private var scanning = false
     @State private var phrase = ""
     @State private var capture: Capture?
@@ -40,24 +26,20 @@ struct WideNutritionView: View {
     @State private var editingSupplement: SupplementSchedule?
     @State private var addingSupplement = false
     @State private var hoveredSupplement: UUID?
-    /// A moment came (a workout ended): what waited for it may be due now.
     @ObservedObject private var hub = AnchoredTimingHub.shared
     @ObservedObject private var inbox = MealInboxStore.shared
     @State private var adding: Adding?
     @State private var reviewing: MealDayRequest?
     @State private var enteringByHand: MealInboxItem?
     @State private var dropTargeted = false
-    /// Your scanned foods (`MyFoodsView`).
     @State private var showingMyFoods = false
     #if os(iOS)
     @State private var scanningGroceries = false
     #endif
-    /// Searching foods by name for a new meal (`FoodSearchView`).
     @State private var showingRecentMeals = false
     @State private var searching = false
     @State private var addingByHand = false
 
-    /// "Add photos & notes", with any images dropped on the page.
     private struct Adding: Identifiable {
         let id = UUID()
         let day: Date
@@ -78,13 +60,11 @@ struct WideNutritionView: View {
         ScrollViewReader { proxy in
             page
                 #if DEBUG
-                // `--energy-balance`: down to the card, so a window shorter than the page shows it.
                 .task {
                     guard EnergyBalance.Preview.requested() != nil else { return }
                     try? await Task.sleep(for: .milliseconds(600))
                     proxy.scrollTo(EnergyBalanceCard.title, anchor: .center)
                 }
-                // `--timing-suggestions`: down to Taken, where its offers are.
                 .task {
                     guard ProcessInfo.processInfo.arguments.contains("--timing-suggestions") else { return }
                     try? await Task.sleep(for: .milliseconds(600))
@@ -131,7 +111,6 @@ struct WideNutritionView: View {
         }
         #else
         .navigationBarTitleDisplayMode(.inline)
-        // What the cards sit on, as a list's rows do (`dsCard` is the row colour on iOS).
         .background(Color(.systemGroupedBackground))
         .toolbar {
             ReviewToolbarItem(section: .nutrition)
@@ -139,8 +118,6 @@ struct WideNutritionView: View {
         }
         .bodySwitch(wide: true)
         #endif
-        // The one + (`PageChrome`): every way to add other than typing in the field above.
-        // They were a row of buttons beside the field, and an "Add" at the head of Taken.
         .addMenu(identifier: "nutrition.add") {
             Button { showingRecentMeals = true } label: { Label("Recent meals", systemImage: "clock.arrow.circlepath") }
                 .accessibilityIdentifier("wellness.recentMeals")
@@ -156,8 +133,6 @@ struct WideNutritionView: View {
             Button { addingSupplement = true } label: { Label("Something you take", systemImage: "pills") }
                 .accessibilityIdentifier("nutrition.addSupplement")
         }
-        // The same, picked from the + on the tab bar's row. Describing is the field at the top
-        // of this page, so its two ways of typing a meal open search here.
         .onAdd(.recentMeal, .describeMeal, .searchFood, .scanFood, .mealPhotos, .mealByHand, .groceries, .supplement) { kind in
             switch kind {
             #if os(iOS)
@@ -172,7 +147,6 @@ struct WideNutritionView: View {
             default: searching = true
             }
         }
-        // Photos dropped anywhere on the page: added for the day on screen, each at its own time.
         .dropDestination(for: DroppedMealImage.self) { images, _ in
             guard !images.isEmpty else { return false }
             adding = Adding(day: day, images: images.map(\.data))
@@ -230,8 +204,6 @@ struct WideNutritionView: View {
         }
     }
 
-    // MARK: - Day
-
     private var dayTitle: String {
         day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
@@ -246,7 +218,6 @@ struct WideNutritionView: View {
     }
     #endif
 
-    /// The week strip and the day's total under it, in one card as on the phone.
     private var dayCard: some View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             NutritionWeekStrip(day: dayBinding, index: mealIndex)
@@ -263,8 +234,6 @@ struct WideNutritionView: View {
         let total = mealIndex.total(on: day)
         return NutritionSummary(label: isToday ? "So far today" : "Total", macros: dayMeals.isEmpty ? nil : total)
     }
-
-    // MARK: - Logging
 
     private var trimmedPhrase: String { phrase.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -299,8 +268,6 @@ struct WideNutritionView: View {
         phrase = ""
     }
 
-    // MARK: - Backlog
-
     private var backlog: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             Text("To log").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, DS.Space.xs)
@@ -310,8 +277,6 @@ struct WideNutritionView: View {
                 .dsCard()
         }
     }
-
-    // MARK: - Meals
 
     @ViewBuilder private var meals: some View {
         let dayMeals = self.dayMeals
@@ -356,8 +321,6 @@ struct WideNutritionView: View {
     }
 
     private func mealRow(_ meal: MealEntry) -> some View {
-        // A tap, not a Button: a Button row swallows the click on the meal's photo, which shows
-        // the photo full size (`opensMealPhotos`).
         MealRowLabel(meal: meal)
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.s + 2)
@@ -391,12 +354,6 @@ struct WideNutritionView: View {
         }
     }
 
-    // (The logs against the weight trend were here: looking back, so in Review › Food now.)
-
-    // MARK: - Supplements and medications
-
-    /// Everything scheduled, reminder on or off — turning a reminder off doesn't mean you stopped
-    /// taking it. A supplement deleted a moment ago stays hidden until its Undo window closes.
     private var schedule: [SupplementSchedule] {
         wellness.supplements.filter { !toasts.hiddenIDs.contains($0.id.uuidString) }
     }
@@ -409,7 +366,6 @@ struct WideNutritionView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, DS.Space.xs)
             }
-            // What Banana noticed: a reminder that's something taken, a moment one follows.
             TakenTimingOffers()
             if schedule.isEmpty {
                 Text("Nothing to take yet")
@@ -420,7 +376,6 @@ struct WideNutritionView: View {
                     .dsCard()
             } else {
                 timingClashes
-                // Each minute: a dose's time arrives, and its row turns.
                 TimelineView(.everyMinute) { minute in
                     VStack(spacing: 0) {
                         ForEach(Array(schedule.enumerated()), id: \.element.id) { index, supplement in
@@ -439,8 +394,6 @@ struct WideNutritionView: View {
 
     private static let takenID = "nutrition.taken"
 
-    /// Absorption clashes in today's schedule, each with its fix, as on the phone's Taken tab.
-    /// Only when there is one, and only on today's page: they're about today's times.
     @ViewBuilder private var timingClashes: some View {
         if Calendar.current.isDateInToday(day) {
             let intakes = wellness.todaysIntakes()
@@ -467,9 +420,6 @@ struct WideNutritionView: View {
         }
     }
 
-    /// One dose: tick it, what and when, open it. Due today and not yet marked, the whole row is
-    /// amber and its time says since when — the phone's Taken tab does the same, by the same rule as the
-    /// Nutrition badge (`ActionItems.dueSince`). A past day's page shows what happened, not what's due.
     private func doseRow(_ supplement: SupplementSchedule, now: Date) -> some View {
         let status = wellness.supplementStatus(supplement.id, on: day)
         let isTaken = status == .taken
@@ -487,7 +437,6 @@ struct WideNutritionView: View {
             }
             .iconButton()
             .accessibilityLabel(isTaken ? "Mark \(supplement.name) not taken" : "Mark \(supplement.name) taken")
-            // The rest of the row opens the editor, as a meal row does.
             Button { editingSupplement = supplement } label: {
                 HStack(spacing: DS.Space.m) {
                     VStack(alignment: .leading, spacing: DS.Space.hair) {
@@ -522,8 +471,6 @@ struct WideNutritionView: View {
         }
     }
 
-    /// "1 capsule · 8:00 AM", and "reminder off" when it is. Due and not marked: "Due since 8:00 AM"
-    /// in the time's place.
     private func doseLine(_ supplement: SupplementSchedule, dueSince: Date?, now: Date) -> String {
         [supplement.dose,
          dueSince.map { ActionItems.dueText(since: $0, now: now) } ?? scheduledTime(supplement),
@@ -532,8 +479,6 @@ struct WideNutritionView: View {
             .joined(separator: " \u{00B7} ")
     }
 
-    /// Gone at once, removed for real — its dose history with it, on every device — when the
-    /// Undo window closes.
     private func delete(_ supplement: SupplementSchedule) {
         let wellness = wellness
         Task {
@@ -552,21 +497,15 @@ struct WideNutritionView: View {
         AnchoredTimingHub.shared.timeText(supplement, on: day)
     }
 
-    /// Rows that fill their card to its edge (a hovered or due row) are cut to its corners.
     private var cardShape: RoundedRectangle {
         RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
     }
 
-
 }
 
-/// Adding or changing a supplement or medication on the Mac. The phone's editor also scans a
-/// barcode or reads a photographed label; those need the camera, so here it's typing, or filling
-/// in from NIH's label database by name.
 struct MacSupplementEditor: View {
     @EnvironmentObject private var wellness: WellnessStore
     @Environment(\.dismiss) private var dismiss
-    /// Deletes through the page, so it gets the same Undo as a right-click delete.
     let onDelete: (() -> Void)?
 
     private let existingID: UUID
@@ -577,9 +516,7 @@ struct MacSupplementEditor: View {
     @State private var time: Date
     @State private var enabled: Bool
     @State private var note: String
-    /// Not shown, but carried through save: the interaction check reads what's in the bottle.
     @State private var ingredients: [String]
-    /// Due around a moment instead of at its time (`TimingAnchor`).
     @State private var anchor: TimingAnchor?
     @State private var searching = false
     @State private var filledNote = ""
@@ -604,7 +541,6 @@ struct MacSupplementEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                // A new one starts from its bottle; one already set up, from what it is.
                 if isNew { fillIn }
                 Section {
                     Picker("Kind", selection: $kind) {
@@ -651,8 +587,6 @@ struct MacSupplementEditor: View {
         .frame(minWidth: 460, idealWidth: 500, minHeight: 540, idealHeight: 620)
     }
 
-    /// Search NIH's label database by name. Scanning and the label's photo need a camera: the
-    /// iPhone's editor.
     private var fillIn: some View {
         Section("Fill in") {
             Button { searching = true } label: {

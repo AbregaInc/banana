@@ -21,9 +21,7 @@ for prompt in ['What is your name','Can you add the salmon dinner again']:
   for m in e.get('model',[]):
    if m['role']=='system':sections.update(m.get('sections',{}))
  old=answer['model'][0]
- # Mirror the extension's current repeat policy when replaying the older captured view.
  sections['nutrition-view']=sections['nutrition-view'].replace('</nutrition-view>','For repeat/add-again meal requests, use prepare_meal_copy directly with the most recent matching visible meal ID; do not search again when matching IDs are already listed. Default to today unless another date is requested. </nutrition-view>')
- # Full registered schema and active native context, including existing name exchange.
  messages=[{'role':'system','content':'\n'.join(sections.values())}]
  if prompt!='What is your name':
   messages.extend([{'role':'user','content':'What is your name'},{'role':'assistant','content':"I'm Banana! I'm your personal assistant running on this device. How can I help you today?"}])

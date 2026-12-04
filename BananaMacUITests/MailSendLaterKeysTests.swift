@@ -1,7 +1,5 @@
 import XCTest
 
-/// Send later: Shift-Cmd-L opens the time picker, a typed time ("tomorrow 8am") is read back and
-/// taken, the message waits in Scheduled (MAIL-UX 6.3.6, 6.5).
 final class MailSendLaterKeysTests: MacMailTestCase {
 
     func testShiftCmdLOpensThePickerAndATypedTimeSchedulesTheMessage() {

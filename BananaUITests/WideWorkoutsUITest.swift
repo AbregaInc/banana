@@ -1,11 +1,6 @@
 import XCTest
 
-/// The wide Workouts page — an iPad's at full width, and the same view the Mac shows — opens what
-/// the phone's list opens (a workout that's only in Apple Health) and keeps its place when the
-/// app comes back.
 final class WideWorkoutsUITest: XCTestCase {
-    /// Stand the simulator back up: it stays on its side otherwise, and the store's iPad
-    /// screenshots (tools/app-store) are taken in portrait.
     override func tearDown() {
         XCUIDevice.shared.orientation = .portrait
         super.tearDown()
@@ -32,21 +27,18 @@ final class WideWorkoutsUITest: XCTestCase {
 
     func testThePlaceIsKept() throws {
         let app = try launch()
-        // The sample's yoga session: its detail is one screen down the stack.
         let row = yogaRow(app)
         XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
         row.tap()
         let detail = app.descendants(matching: .any)["workout.healthOnly"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5), app.debugDescription)
 
-        // Away and back: the page is rebuilt, and is where it was.
         XCUIDevice.shared.press(.home)
         waitUntil(timeout: 6) { app.state != .runningForeground }
         app.activate()
         XCTAssertTrue(detail.waitForExistence(timeout: 12), "the wide page forgot its place")
     }
 
-    /// Guided plans are switched off (`Features.guidedPlans`): no row on the wide page either.
     func testGuidedPlansAreOff() throws {
         let app = try launch()
         XCTAssertTrue(yogaRow(app).waitForExistence(timeout: 20))
@@ -55,7 +47,6 @@ final class WideWorkoutsUITest: XCTestCase {
 
     func testAWorkoutThatIsOnlyInHealthOpens() throws {
         let app = try launch()
-        // The sample's yoga session, from another app: Health has it and Banana recorded nothing.
         let row = yogaRow(app)
         XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
         row.tap()
@@ -64,28 +55,21 @@ final class WideWorkoutsUITest: XCTestCase {
                       app.debugDescription)
     }
 
-    /// Deleting from the wide list is the phone's delete: gone at once, with Undo, and no
-    /// question first. (The wide list asked; the Mac asked and warned.)
     func testDeletingAWorkoutCanBeUndone() throws {
         let app = try launch()
         let rows = app.buttons.matching(identifier: "workouts.entry")
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 20), app.debugDescription)
         let before = rows.count
-        // A workout Banana recorded can be deleted; one that is only in Health, from another
-        // app, offers Hide. Find the first of Banana's.
         let delete = app.buttons["Delete workout"]
         for index in 0..<before where !delete.exists {
             let row = rows.element(boundBy: index)
             guard row.isHittable else { continue }
             row.press(forDuration: 1.2)
             if !delete.waitForExistence(timeout: 2) {
-                // Not Banana's: close its menu.
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.95)).tap()
                 sleep(1)
             }
         }
-        // The sample's workouts all come from other apps, which Banana can only hide: until it
-        // has one of Banana's own, the removal itself is WorkoutEntryTests'.
         try XCTSkipUnless(delete.exists, "the sample has no workout Banana recorded")
         delete.tap()
 

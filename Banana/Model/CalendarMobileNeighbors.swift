@@ -1,8 +1,6 @@
 import Foundation
 import CoreGraphics
 
-/// One immutable layout update, including optimistic dates and current width/zoom.
-/// No cross-update cache: moving an event or changing a lane immediately replaces it.
 enum CalendarMobileNeighbors {
     struct Input {
         let id: String
@@ -17,9 +15,6 @@ enum CalendarMobileNeighbors {
         let nextTop: CGFloat?
     }
 
-    /// Source identity is not a placement identity: imported or retained snapshots can contain
-    /// multiple placements for one ID. An ID index cannot describe their distinct geometry.
-    /// Let the caller use the existing per-placement scans rather than trap or pick one result.
     static func indexed(_ items: [Input]) -> [String: Result]? {
         let neighbors = items.count < 24 ? make(items) : neighborsByStart(items)
         var index = [String: Result](minimumCapacity: items.count)
@@ -29,8 +24,6 @@ enum CalendarMobileNeighbors {
         return index
     }
 
-    /// Rows with the same horizontal span can share the minimum projected Y of all later
-    /// rows in that span. Process equal starts together so neither row counts as later.
     private static func neighborsByStart(_ items: [Input]) -> [Result] {
         let order = items.indices.sorted { items[$0].start < items[$1].start }
         let lanes = Dictionary(grouping: order) { items[$0].lane }
@@ -90,8 +83,6 @@ enum CalendarMobileNeighbors {
                     nextEnd = other.start
                 }
                 if other.start > item.start, other.span.overlaps(item.span) {
-                    // Wall-clock Y is not monotonic across the repeated DST hour.
-                    // Preserve the original minimum projected Y, not earliest date.
                     nextTop = min(nextTop ?? other.top, other.top)
                 }
             }

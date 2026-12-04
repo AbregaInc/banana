@@ -1,20 +1,4 @@
 #!/bin/zsh
-# Text that must not go public. Every line of ~/.config/banana/public-export.deny (one extended
-# regex per line: the team id, device ids, private addresses and names) is searched for in text
-# files, after the public literals of ~/.config/banana/public-export.allow (one per line, such as
-# the support address) are taken out of each line.
-#
-#   tools/private-text-check.sh <folder>          the text files under a folder (an export)
-#   tools/private-text-check.sh --commit <rev>    the files of a commit, as git holds them
-#   tools/private-text-check.sh --changes <rev>   only the files that commit adds, changes or renames
-#                                                 against its first parent (all of them for a root)
-#
-# Prints path:line:text for each hit (the first 200) and exits 1; exits 0 when nothing was found;
-# exits 2 when the deny list is missing, so that a caller never takes "unchecked" for "clean".
-#
-# The hits are collected whole, then shown: a `head` inside a condition made grep die of SIGPIPE
-# past 200 hits, pipefail turned that into "no hits", and 262 files of private text went into an
-# export (30 Oct 2026).
 set -uo pipefail
 DENY="${BANANA_EXPORT_DENY:-$HOME/.config/banana/public-export.deny}"
 ALLOW="${BANANA_EXPORT_ALLOW:-$HOME/.config/banana/public-export.allow}"
@@ -43,11 +27,6 @@ else
     [[ -d "$DIR" ]] || { echo "$DIR is not a folder." >&2; exit 2; }
 fi
 
-# Candidate lines first, then the allowed literals removed, then matched again: a line whose only
-# hit is an allowed literal drops out, a line with private text beside one stays. ripgrep is used
-# when installed: the same hits as the system grep on a leaky tree (2502 lines, checked line for
-# line), in 6 s where the system grep takes 90 s over the retained trace XML (30 Oct 2026).
-# BANANA_CHECK_ENGINE=grep forces the system grep.
 PATTERN_FILE="$(mktemp "${TMPDIR:-/tmp}/private-text-patterns.XXXXXX")"
 print -r -- "$PATTERNS" > "$PATTERN_FILE"
 if [[ "${BANANA_CHECK_ENGINE:-}" != grep ]] && command -v rg >/dev/null 2>&1; then

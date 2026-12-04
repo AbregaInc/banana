@@ -1,32 +1,21 @@
 #if BANANA_MODULE_PODCASTS
 import SwiftUI
 
-/// Follow-along transcript synced to playback ("karaoke"). Words are grouped into short
-/// phrases for smooth scrolling; the phrase under the playhead is highlighted, with the
-/// exact active word emphasised inside it. Tapping a phrase seeks there.
 struct TranscriptView: View {
     let episode: Episode
-    /// Shown inside the player (in the artwork's place) rather than as its own sheet: no
-    /// navigation bar, no Done, a reading size that leaves the controls in view.
     var embedded = false
     @EnvironmentObject var player: PlayerController
     @EnvironmentObject var clock: PlaybackClock
     @EnvironmentObject var library: PodcastLibrary
     @EnvironmentObject var downloads: DownloadManager
-    /// Observe the shared coordinator directly. Caching its status in @State meant the screen
-    /// froze at whatever load() set — 0% — while the background task did the actual work.
     @ObservedObject private var coordinator = TranscriptCoordinator.shared
     @ObservedObject private var visibility = AppVisibility.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var transcript: Transcript?
     @State private var phrases: [Phrase] = []
-    /// Who is who, when the transcript tells speakers apart (`Transcript.speakerLabels`).
     @State private var speakerLabels: [Int: String] = [:]
     @State private var credits: EpisodeCredits?
-    /// The karaoke playhead, sampled at ~10 Hz from the player (not the 1 Hz clock) so the highlight
-    /// follows each word instead of jumping ~5 at a time. This view is only on-screen in the
-    /// foreground, so the fast tick can't re-run in the background (where the 1 Hz clock matters).
     @State private var playhead: Double = 0
 
     private var status: TranscriptCoordinator.Status { coordinator.status(for: episode.id) }
@@ -60,13 +49,11 @@ struct TranscriptView: View {
         .onChange(of: clock.time) { _, newValue in
             if !player.isPlaying { playhead = newValue }
         }
-        // Downloaded from the empty state: transcribe it now.
         .onChange(of: downloads.state(episode.id)) { _, new in
             if new == .downloaded, transcript == nil, case .unavailable = status {
                 Task { await load(force: true) }
             }
         }
-        // The background task may finish while this screen is open — pick the transcript up then.
         .onChange(of: coordinator.status(for: episode.id)) { _, new in
             if case .ready = new, transcript == nil { Task { await showTranscript() } }
         }
@@ -80,8 +67,6 @@ struct TranscriptView: View {
         }
     }
 
-    // MARK: - Karaoke
-
     private func karaoke(_ transcript: Transcript) -> some View {
         ScrollViewReader { proxy in
             GeometryReader { outer in
@@ -89,10 +74,7 @@ struct TranscriptView: View {
                     if let credits { creditsHeader(credits) }
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(phrases) { phrase in
-                            // Whose turn it is, over the first line of it. The transcript carried
-                            // this (a publisher's names) and nothing showed it.
                             if phrase.startsTurn, let name = phrase.speaker.flatMap({ speakerLabels[$0] }) {
-                                // Sentence case: "Speaker 2" in capitals read as a shouted label.
                                 Text(name)
                                     .font(.footnote.weight(.semibold))
                                     .foregroundStyle(DS.Palette.accent)
@@ -105,8 +87,6 @@ struct TranscriptView: View {
                                 .font(embedded ? .body : .title3)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                // The current phrase at full strength, the rest back but still
-                                // readable (0.4 read as disabled text).
                                 .opacity(phrase.contains(activeWordIndex) ? 1 : 0.6)
                                 .id(phrase.id)
                                 .background(activeProbe(phrase, viewportHeight: outer.size.height))
@@ -126,11 +106,6 @@ struct TranscriptView: View {
                 guard let id else { return }
                 withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
-            // Snap to the current position the moment the transcript appears. `onChange` only fires
-            // on a *change*, so without this, opening the transcript mid-episode left it parked at
-            // the very top — showing phrase 0 while you're an hour in — until the next phrase
-            // boundary happened to tick over (several seconds of real speech later). That gap read
-            // as "the transcript doesn't follow the audio at all". Jump straight there, no animation.
             .onChange(of: phrasesReady) { _, ready in
                 guard ready, let id = activePhraseID else { return }
                 proxy.scrollTo(id, anchor: .center)
@@ -142,13 +117,8 @@ struct TranscriptView: View {
         }
     }
 
-    /// Flips true once the transcript's phrases exist, so the initial scroll can fire even when the
-    /// transcript finishes loading *after* the view has already appeared.
     private var phrasesReady: Bool { !phrases.isEmpty }
 
-    /// DEBUG-only: report where the ACTIVE phrase actually sits in the viewport, so a device with no
-    /// screenshot can still say whether the scroll works. If scroll-to-center is working the active
-    /// phrase's midY stays near the middle; if it's broken, midY drifts down and off-screen.
     @ViewBuilder private func activeProbe(_ phrase: Phrase, viewportHeight: CGFloat) -> some View {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--transcript-demo"), phrase.contains(activeWordIndex) {
@@ -163,7 +133,6 @@ struct TranscriptView: View {
         #endif
     }
 
-    /// Build a phrase's text, emphasising the active word when it's the live phrase.
     private func attributed(_ phrase: Phrase, activeWord: Int?) -> AttributedString {
         var out = AttributedString()
         for i in phrase.range {
@@ -206,8 +175,6 @@ struct TranscriptView: View {
         }
     }
 
-    // MARK: - Placeholder / status
-
     private var placeholder: some View {
         VStack(spacing: 16) {
             switch status {
@@ -224,9 +191,6 @@ struct TranscriptView: View {
                     Text("\(Int(p * 100))%").font(.caption).foregroundStyle(.secondary)
                 }
             case .unavailable:
-                // One line and the action that fixes it: downloading lets the phone transcribe
-                // it. It explained that in two grey sentences and offered no way to do it
-                // (design climb round 1).
                 Image(systemName: "text.badge.xmark").font(.largeTitle).foregroundStyle(.secondary)
                 Text("No transcript available").font(.headline)
             case .deferredForPlayback:
@@ -246,12 +210,10 @@ struct TranscriptView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The show this episode belongs to, for downloading it.
     private var podcast: Podcast? {
         library.podcasts.first { $0.episodes.contains { $0.id == episode.id } }
     }
 
-    /// Download, then transcribe on the phone once the file is here (`onChange` below).
     @ViewBuilder private var downloadToTranscribe: some View {
         switch downloads.state(episode.id) {
         case .downloading:
@@ -259,10 +221,9 @@ struct TranscriptView: View {
         case .waitingForWiFi:
             Text("Waiting for Wi-Fi").font(.subheadline).foregroundStyle(.secondary)
         case .downloaded:
-            EmptyView()   // transcribing starts from the onChange; the status above takes over
+            EmptyView()
         default:
             if let podcast {
-                // "Transcribe": the download it needs first is the app's job, not a second verb.
                 Button("Transcribe") {
                     downloads.download(episode, podcast: podcast, allowCellular: NetworkMonitor.shared.isCheap)
                 }
@@ -271,8 +232,6 @@ struct TranscriptView: View {
             }
         }
     }
-
-    // MARK: - Data
 
     private var activeWordIndex: Int? { transcript?.index(at: playhead) }
     private var activePhraseID: Phrase.ID? {
@@ -294,10 +253,6 @@ struct TranscriptView: View {
     }
 
     private func load(force: Bool = false) async {
-        // Long episodes go to a continued-processing task: it starts now and keeps running when you
-        // leave the app, with progress in the system UI. Submission must come from the foreground in
-        // response to a person's action — opening this screen is one. The status shown here comes
-        // from the shared coordinator, so it tracks that task's real progress.
         #if os(iOS)
         if #available(iOS 26, *), !force,
            episode.availableTranscriptSources.isEmpty,
@@ -308,18 +263,8 @@ struct TranscriptView: View {
             return
         }
         #endif
-        // On the Mac there's nothing to hand off TO: the app isn't about to be suspended out from
-        // under the work, so it just runs.
-        // The coordinator stops when its task is cancelled (background-task expiry). Closing this
-        // screen cancels the view's `.task`, and that must not throw away the transcription, so
-        // the job runs in its own task and only the wait for it ends with the screen.
         let job = Task { await coordinator.ensureTranscript(for: episode, force: force) }
         let produced = await job.value
-        // `produced` is already the exact transcript `showTranscript()` would otherwise re-read
-        // from disk (ensureTranscript never returns a value that wasn't just persisted — see
-        // TranscriptStore.saveAsync). Under `force`, though, saveAsync's quality-rank guard can
-        // defer to a higher-quality transcript already on disk, so the forced attempt's return
-        // value could diverge from what's actually current — keep the disk re-read there.
         await showTranscript(prefetched: force ? nil : produced)
     }
 
@@ -341,8 +286,6 @@ struct TranscriptView: View {
     }
 }
 
-/// Lets the view hold the @MainActor singleton coordinator as a StateObject without
-/// making the coordinator itself the view's own object.
 @MainActor
 final class TranscriptCoordinatorBox: ObservableObject {
     let value = TranscriptCoordinator.shared

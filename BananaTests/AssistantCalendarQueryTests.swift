@@ -12,7 +12,6 @@ final class AssistantCalendarQueryTests: XCTestCase {
     }
 
     func testNamedPeriodResolution() throws {
-        // Saturday 2026-11-28 09:30 EST.
         let now = try date(2026, 11, 28, 9, 30)
 
         let thisWeek = try AssistantCalendarQuery.Request.parse(["period": "thisWeek"], now: now, horizonDays: 90, calendar: calendar)
@@ -99,14 +98,10 @@ final class AssistantCalendarQueryTests: XCTestCase {
 
         let events: [AssistantCalendarQuery.EventRecord] = [
             .init(id: "ev-1", title: "PT - Sam", start: try date(2026, 12, 3, 15, 45), end: try date(2026, 12, 3, 16, 45), calendarTitle: "Health", location: "West Clinic"),
-            // Duplicate event ID should only appear once.
             .init(id: "ev-1", title: "PT - Sam", start: try date(2026, 12, 3, 15, 45), end: try date(2026, 12, 3, 16, 45), calendarTitle: "Health"),
-            // Same metadata without IDs also deduplicates.
             .init(id: nil, title: "Sam PT", start: try date(2026, 12, 8, 11, 10), end: try date(2026, 12, 8, 12, 0), calendarTitle: "Personal"),
             .init(id: nil, title: "Sam PT", start: try date(2026, 12, 8, 11, 10), end: try date(2026, 12, 8, 12, 0), calendarTitle: "Personal"),
-            // Matched across details + calendar title.
             .init(id: "ev-details", title: "Physical Therapy", start: try date(2026, 12, 17, 11, 10), end: try date(2026, 12, 17, 12, 0), calendarTitle: "Sam Care", details: "PT follow-up", skipped: true),
-            // Does not match query.
             .init(id: "ev-other", title: "Team Lunch", start: try date(2026, 12, 8, 13, 0), end: try date(2026, 12, 8, 14, 0), calendarTitle: "Work"),
         ]
 
@@ -262,7 +257,6 @@ final class AssistantCalendarQueryTests: XCTestCase {
                 myResponse: "tentative",
                 othersAllDeclined: true
             ),
-            // Transparent "free" event and all-day event must never count as timed busy overlaps.
             .init(
                 id: "ev-hold",
                 title: "Flight Hold",
@@ -316,7 +310,6 @@ final class AssistantCalendarQueryTests: XCTestCase {
         XCTAssertEqual(dentist["othersAllDeclined"] as? Bool, true)
         XCTAssertEqual(dentist["myResponse"] as? String, "tentative")
 
-        // Filtering by calendar name matches primary calendar AND alsoOnCalendars, and still surfaces overlaps with non-matching events.
         let engReq = try AssistantCalendarQuery.Request.parse(
             ["startDate": "2026-12-03", "endDate": "2026-12-03", "calendar": "Engineering"],
             now: now,
@@ -332,7 +325,6 @@ final class AssistantCalendarQueryTests: XCTestCase {
         XCTAssertEqual(engPage.overlaps.first?.start, "09:30")
         XCTAssertEqual(engPage.overlaps.first?.end, "09:45")
 
-        // Filtering by query narrows items while surfacing overlaps with other busy timed events in the same window.
         let queryReq = try AssistantCalendarQuery.Request.parse(
             ["startDate": "2026-12-03", "endDate": "2026-12-03", "query": "Morning Standup"],
             now: now,

@@ -44,8 +44,6 @@ sources = sorted((root / 'Banana/Model/Mail').glob('*.swift')) + [
 ]
 sources += [root / 'Banana/Model/Mail/Testing/Hostile/MailHostileMessages.swift']
 sources += [root / 'BananaTests' / (name + '.swift') for name in ['MailSenderTests', 'MailAuthRulesTests', 'MailSyncProgressTests', 'MailSyncProgressReaderTests', 'MailLegacyMigrationTests', 'MailDraftDriverTests', 'MailReadBackoffTests', 'GmailMailboxSyncTests', 'MailSyncFillTests', 'MailSyncCheckpointTests', 'MailRemovalCoordinatorTests', 'GmailVerificationSyncTests', 'MailVerificationIndexTests', 'GmailReconcileSyncTests', 'MailReconcileIndexTests', 'GmailHistorySyncTests', 'MailHistoryIndexTests', 'MailRemovalRulesTests', 'MailHistoryRulesTests', 'GmailWireTests', 'MailIndexSchemaTests', 'MailIndexReaderTests', 'MailIndexWriterTests', 'MailMessageImporterTests', 'MailMIMETests', 'MailBlobStoreTests', 'MailHTMLPreparerTests', 'GmailPageLoaderTests', 'MailLiveSourceTests', 'MailLocalSearchTests', 'MailLocalSearchReference', 'MailGmailSearchTests', 'MailConversationReaderTests', 'GmailConversationLoaderTests', 'MailIntentStoreTests', 'OutboxRulesTests', 'GmailIntentDeliveryTests', 'MailActionCoordinatorTests', 'MailLabelCatalogTests']]
-# Keep the standalone target's presentation and cost-budget dependencies aligned with
-# the native target. These helpers remain pure Foundation/system type projections.
 sources += [root / 'Banana/Model/MailUI/Pure' / name for name in [
     'MailAttachmentKind.swift', 'MailAttachmentText.swift', 'MailAttributedText.swift', 'MailBodyHTML.swift',
     'MailConversationFacts.swift', 'MailFace.swift', 'MailMessageDisplay.swift', 'MailPictureLoader.swift',
@@ -93,8 +91,6 @@ let package = Package(name: "MailIndexChecks", platforms: [.macOS("26.0")],
 command = ['swift', 'test', '--package-path', str(out), '-c', 'release', '--jobs', os.environ.get('BUILD_JOBS') or str(os.cpu_count() or 4)]
 if args.scratch_path:
     command += ['--scratch-path', str(args.scratch_path.resolve())]
-# Compilation is part of preparation, not a competing measurement workload.
-# Keep it outside the monitor, then run exactly the built test bundle.
 build_command = ['swift', 'build', '--build-tests', *command[2:]]
 with (out / 'build.log').open('w') as log:
     build = subprocess.run(build_command, cwd=root, stdout=log, stderr=subprocess.STDOUT)
@@ -120,7 +116,6 @@ with (out / 'test.log').open('w') as log:
     with HostMonitor(out / 'host.json', workload_pid=process.pid):
         exit_code = process.wait()
 log = (out / 'test.log').read_text()
-# XCTest says "with N failures", or "with K tests skipped and N failures" when some are skipped.
 counts = [(int(a), int(b)) for a, b in re.findall(r'Executed (\d+) tests?, with (?:\d+ tests? skipped and )?(\d+) failures?', log)]
 tests = max((a for a, _ in counts), default=0)
 passed = exit_code == 0 and tests >= (1 if args.filter else 237) and not any(b for _, b in counts)

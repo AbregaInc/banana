@@ -51,7 +51,6 @@ def compare_case(base, new, policy, redraw=False):
                 failures.append(f'{name}.{field}: {n:.3f} > {b:.3f} + {margin:.3f} ms')
         if number(current['medianMS']) > number(current['p95MS']):
             raise ValueError(f'{name}: median exceeds p95')
-        # The current collector takes seven samples: nearest-rank p95 is their maximum.
         if number(current['p95MS']) > min(100, number(old['budgetMS'])):
             failures.append(f'{name}: absolute component latency budget exceeded')
     memory = number(new['residentMB'])
@@ -135,8 +134,6 @@ def collect(args, policy):
                  '-derivedDataPath', str(dd), 'CODE_SIGNING_ALLOWED=NO', '-quiet', 'build'], log)
     if subprocess.run(['pgrep', '-x', 'xcodebuild'], stdout=subprocess.DEVNULL).returncode == 0:
         raise ValueError('another Xcode build/test is running; retain this run and retry on an idle host')
-    # Persistent slimming must never silently change the reference environment.
-    # The helper restores and verifies stock services, irrespective of the UI-test default.
     simulator_env = dict(os.environ, SIMULATOR_UDID=args.device)
     subprocess.run(['tools/simulator-run.sh', 'phone', 'stock', str(args.out / 'simulator')],
                    cwd=ROOT, env=simulator_env, check=True, timeout=1200)
@@ -144,7 +141,6 @@ def collect(args, policy):
     bundle = {'environment': environment, 'cases': {}}
     for case in policy['cases']:
         print(f'Measuring {case["name"]}', flush=True)
-        # Every case is retained even when its absolute gate fails. The aggregate gate still fails.
         with HostMonitor(args.out / f'{case["name"]}-host.json') as host, (args.out / f'{case["name"]}.log').open('w') as log:
             command([sys.executable, 'tools/scale-stress.py', '--device', args.device, '--app', str(app),
                      '--days', str(case['days']), '--route', case['route'], '--idle-seconds',

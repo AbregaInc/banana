@@ -36,7 +36,6 @@ class ReleaseFromMainTests(unittest.TestCase):
         (self.repo / 'a').write_text('1'); git(self.repo, 'add', '.'); git(self.repo, 'commit', '-q', '-m', 'one')
         git(self.repo, 'push', '-q', 'origin', 'main')
         self.main = git(self.repo, 'rev-parse', 'HEAD')
-        # The re-run "script" reports where it runs from.
         self.script = root / 'script.sh'
         self.script.write_text('#!/bin/bash\necho "RERUN $(git rev-parse HEAD) $(git symbolic-ref -q --short HEAD || echo detached)"\n')
         self.script.chmod(0o755)

@@ -1,9 +1,5 @@
 import XCTest
 
-/// Writing mail through the touch interface: a reply kept as a draft, found in Drafts, finished,
-/// sent, taken back inside the hold and sent again; reply to all and who it goes to; a forward with
-/// its files; a new message with To, Cc, Bcc and a stranger; From and the signature; attachments;
-/// formatting; and send later with presets and typed times. MAIL-UX 6.3 and 6.5 are the oracle.
 final class MailComposeUITest: MailUITestCase {
     func testSendingConfirmsDeliveryAfterTheUndoHold() {
         launch()
@@ -21,9 +17,6 @@ final class MailComposeUITest: MailUITestCase {
         snap("delivery-confirmed")
     }
 
-
-    /// A reply written where a finger writes one: in the open conversation on a phone (a sheet),
-    /// in the pane on an iPad (a card under the messages).
     private func beginReply(to key: String, _ style: String = "Reply") {
         if hasPane {
             row(key).tap()
@@ -47,8 +40,6 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertFalse(app.buttons["Edit as text"].exists)
     }
 
-    // MARK: Reply, draft, Drafts, send, undo, send
-
     func testReplyKeepDraftFindItFinishSendUndoAndSendAgain() {
         launch()
         beginReply(to: "q3")
@@ -60,15 +51,12 @@ final class MailComposeUITest: MailUITestCase {
         leaveComposerKeepingDraft()
         snap("02-left")
         XCTAssertFalse(body.exists, "the composer is gone")
-        // On the phone the conversation is still open under where the sheet was: the draft's mark
-        // is under the subject, above the newest message, and Back is the way to the places.
         if element(MailID.back).exists {
             XCTAssertTrue(element(MailID.draftMarker).waitForExistence(timeout: 5), "the conversation shows the kept draft (6.3.8)")
             snap("02b-draft-marker")
             element(MailID.back).tap()
         }
 
-        // The draft is in Drafts, and the conversation's row says so.
         show(place: "Drafts")
         let draftRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", MailID.list + ".row.draft-row:")).firstMatch
@@ -81,7 +69,6 @@ final class MailComposeUITest: MailUITestCase {
         snap("04-reopened")
         XCTAssertTrue(bodyText.contains("Thanks, tonight."), "the draft's text is back: \(bodyText)")
 
-        // Finish and send.
         body.tap()
         Thread.sleep(forTimeInterval: 0.3)
         body.typeText(" More tomorrow.")
@@ -93,14 +80,12 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(waitForToast(containing: "Sending", timeout: 5), "the toast reads Sending (6.3.6)")
         XCTAssertTrue(waitGone(body, timeout: 3), "the composer is gone after Send")
         snap("05-sending")
-        // Undo inside the hold: the composer is open again as it was (6.3.7).
         XCTAssertTrue(undoButton.waitForExistence(timeout: 2), "Undo is on the toast")
         undoButton.tap()
         XCTAssertTrue(body.waitForExistence(timeout: 10), "Undo reopened the composer\n\(app.debugDescription)")
         Thread.sleep(forTimeInterval: 0.6)
         snap("06-undone-send")
         XCTAssertTrue(bodyText.contains("Thanks, tonight. More tomorrow."), "with its text: \(bodyText)")
-        // Send again and let it go.
         hideKeyboard()
         let again = button(MailID.send)
         if !again.isHittable { app.swipeUp() }
@@ -110,16 +95,12 @@ final class MailComposeUITest: MailUITestCase {
                       "delivery confirmation replaces the undo hold")
         XCTAssertTrue(waitGone(undoButton, timeout: 3), "confirmed delivery can no longer be undone")
         snap("07-after-hold")
-        // Sent from Drafts, the draft's row left that place; with a pane the place is empty and so
-        // is the pane (T19, case 4), and the conversation is back in the inbox. Awkward in use —
-        // the thread you just answered is gone from view — but the design's rule.
         if hasPane {
             show(place: "Inbox")
             Thread.sleep(forTimeInterval: 0.5)
             row("q3").tap()
             Thread.sleep(forTimeInterval: 0.8)
         }
-        // The message is the first card of the conversation (newest first), marked as a sample.
         XCTAssertTrue(conversationShows("Thanks, tonight. More tomorrow.", timeout: 3)
                       || { app.swipeUp(); return conversationShows("Thanks, tonight. More tomorrow.", timeout: 3) }(),
                       "the sent message is in the conversation")
@@ -127,15 +108,11 @@ final class MailComposeUITest: MailUITestCase {
         snap("08-sent-card")
     }
 
-    // MARK: Reply to all
-
     func testReplyToAllGoesToEveryoneButMe() {
         launch()
         beginReply(to: "q3", "Reply to all")
         Thread.sleep(forTimeInterval: 0.8)
         snap("00-reply-all")
-        // The newest message is from Sam to Jane and me: the sender and the original's To stay in
-        // To, its Cc (nobody) in Cc, and never himself (MailReplyRules, the engine's rule; 6.3.3).
         XCTAssertTrue(chip("sam@lee.example").waitForExistence(timeout: 5), "Sam in To")
         XCTAssertTrue(chip("jane@parkdesign.example").exists, "Jane carried along")
         XCTAssertFalse(chip("noor@plan.example").exists, "never to himself")
@@ -144,8 +121,6 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertEqual(Int(sam.minY), Int(jane.minY), "both in the To row, as the rule says")
         XCTAssertFalse(app.textFields[MailID.composerCc].exists, "no Cc row: the original had no Cc")
     }
-
-    // MARK: Forward
 
     func testForwardCarriesTheFilesAndRefusesOverTheLimit() {
         launch()
@@ -183,8 +158,6 @@ final class MailComposeUITest: MailUITestCase {
         snap("03-forward-sent")
     }
 
-    // MARK: A new message
-
     func testNewMessageWithToCcBccFromCompletionAndATypedStranger() {
         launch()
         element(MailID.compose).tap()
@@ -215,7 +188,6 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(ana.waitForExistence(timeout: 5), "completion in Bcc")
         ana.tap()
         XCTAssertTrue(chip("ana@northwind.example").waitForExistence(timeout: 3))
-        // A typed address nobody matches: a chip by its address, outlined.
         toField.tap()
         toField.typeText("nobody@nowhere.example,")
         XCTAssertTrue(chip("nobody@nowhere.example").waitForExistence(timeout: 3), "a stranger's address becomes a chip on the comma")
@@ -231,8 +203,6 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(waitForToast(containing: "Sending", timeout: 3))
         snap("04-sent")
     }
-
-    // MARK: From and the signature
 
     func testChangingFromSwapsTheSignatureAndItCanBeRemovedAndPutBack() {
         launch()
@@ -259,7 +229,6 @@ final class MailComposeUITest: MailUITestCase {
         from.tap()
         element(MailID.composerFromChoice("noor@plan.example")).tap()
         XCTAssertTrue(app.staticTexts["Abrega Inc. \u{00B7} plan.example"].waitForExistence(timeout: 5), "back to the first")
-        // Off this message, and back.
         element(MailID.composerSignatureRemove).tap()
         XCTAssertTrue(waitGone(element(MailID.composerSignature), timeout: 3), "removed")
         let putBack = element(MailID.composerSignaturePutBack)
@@ -269,8 +238,6 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(element(MailID.composerSignature).waitForExistence(timeout: 5), "put back")
         snap("05-put-back")
     }
-
-    // MARK: Attachments
 
     func testThreeAttachmentsRemoveOneUndoAndOneOverTheLimit() {
         launch(open: "q3", state: "attach")
@@ -283,15 +250,12 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(waitGone(element(MailID.attachmentChip("logo-mark.png")), timeout: 3), "off at once")
         XCTAssertTrue(waitForToast(containing: "Removed \u{201C}logo-mark.png\u{201D}", timeout: 3), "the toast names it")
         snap("01-removed")
-        // The toast and its Undo must be in front of the composer, sheet or card: found hidden
-        // under the phone's sheet, where Undo could not be tapped.
         XCTAssertTrue(undoButton.isHittable, "the toast's Undo is in front of the composer")
         undoButton.tap()
         XCTAssertTrue(element(MailID.attachmentChip("logo-mark.png")).waitForExistence(timeout: 5), "Undo put it back")
         let order = ["agreement.pdf", "logo-mark.png", "q3-numbers.csv"].map { element(MailID.attachmentChip($0)).frame }
         note("chips after undo, x: \(order.map { Int($0.minX) }), y: \(order.map { Int($0.minY) })")
         snap("02-undone")
-        // A look at one: Quick Look.
         element(MailID.attachmentChip("agreement.pdf")).tap()
         let quickLook = app.navigationBars.firstMatch
         let shown = quickLook.waitForExistence(timeout: 5)
@@ -353,13 +317,9 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
     }
 
-    // MARK: Formatting
-
     func testFormatsFromTheBarThenSendShowsThem() {
         launch(open: "q3", state: "reply")
         XCTAssertTrue(body.waitForExistence(timeout: 10))
-        // The caret at the end of the line the route typed; then a word in each style, a list,
-        // numbers and a quote, the way the bar is used: the style on, the words, the style off.
         body.tap()
         Thread.sleep(forTimeInterval: 0.5)
         app.typeText("\n")
@@ -413,8 +373,6 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(app.staticTexts["first"].exists || app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'first'")).firstMatch.exists, "the list items")
     }
 
-    // MARK: Send later
-
     func testScheduleWithAPresetThenReschedulesCancelsUndoesAndSendsNow() {
         launch()
         beginReply(to: "q3")
@@ -453,7 +411,6 @@ final class MailComposeUITest: MailUITestCase {
         snap("05-scheduled-opened")
         XCTAssertTrue(revealScheduledBanner(), "the conversation with its scheduled card\n\(app.debugDescription)")
 
-        // Reschedule by a typed time.
         element(MailID.scheduledReschedule).tap()
         let field = app.textFields[MailID.timePickerField].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the picker in the card")
@@ -466,18 +423,12 @@ final class MailComposeUITest: MailUITestCase {
         typed.tap()
         XCTAssertTrue(waitForToast(containing: "Rescheduled for", timeout: 5), "rescheduled")
         snap("07-rescheduled")
-        // Cancel, Undo, then send now.
         XCTAssertTrue(revealScheduledBanner())
-        // At the end of the conversation there is no more content to scroll. Dismiss the
-        // reschedule confirmation before tapping the Cancel row underneath its overlay.
         let confirmation = app.buttons["Dismiss"].firstMatch
         if confirmation.exists { confirmation.tap() }
         XCTAssertTrue(element(MailID.scheduledCancel).isHittable)
         element(MailID.scheduledCancel).tap()
         XCTAssertTrue(waitForToast(containing: "Back to a draft", timeout: 5))
-        // In the Scheduled place the row leaves and, with a pane, the pane empties (T19); over a
-        // phone's list the conversation stays open with its draft's mark. Undo is tapped inside
-        // the toast's six seconds; the pictures come after.
         let marked = hasPane || element(MailID.draftMarker).waitForExistence(timeout: 2) || body.exists
         XCTAssertTrue(undoButton.waitForExistence(timeout: 2), "Undo is on the toast")
         undoButton.tap()

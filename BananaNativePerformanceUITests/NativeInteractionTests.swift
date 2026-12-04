@@ -1,8 +1,6 @@
 import XCTest
 import AppKit
 
-/// Attaches only to an already-running isolated preview. Never launches or terminates Beta.
-/// Run alongside tools/native-ui-trace.py. XCTest gesture wall time is NOT response latency.
 final class NativeInteractionTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -15,8 +13,6 @@ final class NativeInteractionTests: XCTestCase {
             throw NSError(domain: "NativePerformance", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "Keep exactly one isolated Mac stress preview running"])
         }
-        // Every retained preview has the same isolated bundle ID. Resolve the live URL instead
-        // of allowing Launch Services to pick an older, stopped preview with that identifier.
         app = XCUIApplication(url: url)
         app.activate()
         XCTAssertTrue(app.staticTexts["stress.ready"].waitForExistence(timeout: 10))
@@ -39,7 +35,6 @@ final class NativeInteractionTests: XCTestCase {
         choice.click()
     }
 
-    /// One coherent AX snapshot avoids per-element queries racing a changing header tree.
     private func renderedCalendarDays() -> Set<String> {
         guard let snapshot = try? app.snapshot() else { return [] }
         var pending: [any XCUIElementSnapshot] = [snapshot]
@@ -57,7 +52,6 @@ final class NativeInteractionTests: XCTestCase {
         let field = app.textFields["filters.plan.query"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.click()
-        // Keep the isolated fixture offline while exercising Return handling.
         field.typeText("   ")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(field.exists, "Return in search must not activate Done")
@@ -85,7 +79,6 @@ final class NativeInteractionTests: XCTestCase {
         let body = app.textViews["mail.composer.body"]
         XCTAssertTrue(body.waitForExistence(timeout: 3))
         body.click()
-        // Exercises the native rich editor, not the initially focused recipient field.
         body.typeText("performance typing burst")
         XCTAssertTrue((body.value as? String)?.contains("performance typing burst") == true)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -167,8 +160,6 @@ final class NativeInteractionTests: XCTestCase {
             scroll.scroll(byDeltaX: 0, deltaY: -400)
             scroll.scroll(byDeltaX: 0, deltaY: 400)
             XCTAssertTrue(native.exists)
-            // The stress fixture includes 24-hour appointments. Move before its date
-            // range so this gesture starts on genuinely empty calendar background.
             app.typeKey("t", modifierFlags: [])
             app.typeKey("k", modifierFlags: [])
             scroll.scroll(byDeltaX: 0, deltaY: -10_000)
@@ -365,8 +356,6 @@ final class NativeInteractionTests: XCTestCase {
         XCTAssertNotEqual(renderedCalendarDays(), originalDays)
         let displayedDays = renderedCalendarDays().sorted()
         XCTAssertEqual(displayedDays.count, mode == "Day" ? 1 : 7)
-        // The fixture has the standard 58-point gutter. At this window width,
-        // 55% of the grid is inside the fourth Week column.
         XCTAssertGreaterThan(grid.frame.width, 600)
         let displayedDay = displayedDays[mode == "Day" ? 0 : 3]
         openMenu()
@@ -379,8 +368,6 @@ final class NativeInteractionTests: XCTestCase {
         add(editorSnapshot)
         let datePickers = app.sheets.firstMatch.datePickers
         XCTAssertEqual(datePickers.count, 2, "The timed editor must expose its start and end pickers")
-        // AppKit exposes the Starts/Ends labels as adjacent static text; XCTest
-        // does not attach those labels to the NSDatePicker elements themselves.
         let startPicker = datePickers.element(boundBy: 0)
         XCTAssertTrue(startPicker.exists)
         let draftDate: Date
@@ -389,8 +376,6 @@ final class NativeInteractionTests: XCTestCase {
         } else {
             let dateText = try XCTUnwrap(startPicker.value as? String)
             let pickerFormat = DateFormatter()
-            // XCTest serializes AppKit's NSDate AX value as this diagnostic
-            // string on this runner. Preserve its explicit timezone when parsing.
             let prefix = "Unsafe value, description '"
             if dateText.hasPrefix(prefix), dateText.hasSuffix("'") {
                 pickerFormat.locale = Locale(identifier: "en_US_POSIX")
@@ -450,7 +435,6 @@ final class NativeInteractionTests: XCTestCase {
         XCTAssertTrue(nativeViewport)
         grid.scroll(byDeltaX: 0, deltaY: 10_000)
         let before = Int(count.value as? String ?? count.label)!
-        // The first column's two-point right inset is empty even when events fill its lanes.
         let dayCount = Set(app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'mac.week.day.'"))
             .allElementsBoundByIndex.map(\.identifier)).count
@@ -482,12 +466,9 @@ final class NativeInteractionTests: XCTestCase {
         XCTAssertTrue(event.waitForExistence(timeout: 3))
         let originalLabel = event.label
         let before = Int(count.value as? String ?? count.label)!
-        // The overflow badge can cover the center of the full event button. Its leading
-        // interior is visible; the former image-only element had a much smaller frame.
         let start = event.coordinate(withNormalizedOffset: CGVector(dx: groupedEvent.exists ? 0.1 : 0.5, dy: 0.5))
         start.click(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 116)),
                     withVelocity: .slow, thenHoldForDuration: 0.1)
-        // Fixture IDs cannot reach Google Calendar. Exercise explicit rejection and rollback.
         let failure = app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@",
             "That event is no longer in your calendar.", "That event is no longer in your calendar.")).firstMatch
         XCTAssertTrue(failure.waitForExistence(timeout: 3), "Rejected fixture move must remain visible")

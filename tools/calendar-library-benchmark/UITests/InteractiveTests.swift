@@ -1,7 +1,5 @@
 import XCTest
 
-/// Attach to the already-launched isolated prototype so Instruments can attach before input.
-/// Gesture wall clock includes automation overhead and is never used as a response budget.
 final class InteractiveTests: XCTestCase {
     private var app: XCUIApplication!
     override func setUpWithError() throws {

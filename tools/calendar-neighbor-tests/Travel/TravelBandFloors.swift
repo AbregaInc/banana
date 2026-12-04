@@ -1,8 +1,6 @@
 import Foundation
 import CoreGraphics
 
-/// For each event, the greatest bottom of a different, earlier displayed event in its lane.
-/// Equal displayed starts are simultaneous. Distinct source placements can share an ID.
 enum CalendarTravelBandFloors {
     struct Input {
         let id: String

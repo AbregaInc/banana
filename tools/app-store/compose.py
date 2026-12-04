@@ -117,7 +117,6 @@ def add_shadow(
     blur: int = 30,
     offset: int = 20,
 ) -> None:
-    # The website uses a crisp offset outline, rather than a blurred drop shadow.
     draw = ImageDraw.Draw(canvas)
     shifted = (box[0] + 10, box[1] + 12, box[2] + 10, box[3] + 12)
     draw.rounded_rectangle(shifted, radius=radius, fill=(*rgb("#221D38"), 255))
@@ -204,7 +203,6 @@ def stacked_panels(source: Image.Image, raw: Path, scene: dict, frac: float,
     first_top = round(scene["crop"][1] * source.height)
     other = Image.open(Path(raw).with_name(spec["from"] + ".png")).convert("RGB")
     second_h = total - first_h - gap
-    # Never past the foot of the other capture, where a crop would be padded with black.
     second_top = min(round(spec["from_top"] * other.height), other.height - second_h)
     out = Image.new("RGB", (source.width, total), gap_colour)
     radius = round(0.018 * source.height)
@@ -304,11 +302,8 @@ def compose_standard_iphone(
     foreground: tuple[int, int, int],
     background: tuple[int, int, int],
 ) -> None:
-    # Map attribution belongs to the real UI; keep the entire map capture in frame.
     full_capture = scene["id"].endswith("-listening")
     cropped = source if full_capture else crop_normalized(source, scene.get("crop"))
-    # A tall crop (one that must keep a footer, such as Apple Weather's mark) can ask for a
-    # narrower panel so it still ends inside the canvas.
     width = scene.get("panel_width", 900 if full_capture else 1100)
     centred = full_capture or "panel_width" in scene or bool(scene.get("_headline_only"))
     x = (canvas.width - width) // 2 if centred else (62 if scene.get("align") == "left" else 158)
@@ -358,8 +353,6 @@ def compose_continuity_iphone(
     add_surface_label(canvas, "iPHONE", (92, top + 45), foreground, background)
 
     mac = Image.open(cross_platform_raw(raw, "mac", "05-library.png")).convert("RGB")
-    # Keep the artwork column and stop below the last row — the library window's lower half
-    # is empty space that reads as a dead panel at inset size.
     mac = crop_normalized(mac, [0.115, 0.05, 0.885, 0.5])
     mac_y = top + 930
     place_panel(
@@ -440,14 +433,13 @@ def compose_iphone(raw: Path, destination: Path, scene: dict, manifest: dict) ->
 
     only = headline_only(manifest)
     if only:
-        # One phrase at a common size, three lines reserved so the picture starts at the same height.
         type_size = uniform_headline_size(manifest, "iphone", 1130, 140, 60)
         reserved = max(len(item["headline"].splitlines()) for item in manifest["iphone_scenes"])
         header_bottom = round(140 + reserved * type_size * 1.18)
         canvas = draw_campaign_background(size, background, accent, foreground, scene_number,
                                           rect_top=header_bottom + 40)
         draw_headline_block(canvas, scene, foreground, type_size, 92, 140, lines_reserved=reserved)
-        header_bottom += 88   # the picture sits 70 below the colour block's top, which is 40 below the phrase
+        header_bottom += 88
     else:
         canvas = draw_campaign_background(size, background, accent, foreground, scene_number)
         header_bottom = add_campaign_header(
@@ -459,21 +451,15 @@ def compose_iphone(raw: Path, destination: Path, scene: dict, manifest: dict) ->
         )
     source = Image.open(raw).convert("RGB")
     if only and scene["mode"] == "feature":
-        # Every picture is the same box: one width, one top, one bottom, centred. Each shows the
-        # screen from its own top edge down to what fits, so none is shorter than the rest.
         top_frac = (scene.get("crop") or [0, 0, 1, 1])[1]
         width = 1100
         room = size[1] - header_bottom - 22 - 40
         frac = room / (width * source.height / source.width)
-        # ...but never taller than the capture allows from the lowest top edge among the frames, so
-        # all of them stay the same height.
         frac = min(frac, 1.0 - max((item.get("crop") or [0, 0, 1, 1])[1] for item in manifest["iphone_scenes"]))
         scene = {k: v for k, v in scene.items() if k != "panel_width"}
-        scene["crop"] = [0.0, top_frac, 1.0, frac]   # [left, top, width, height], as crop_normalized reads it
+        scene["crop"] = [0.0, top_frac, 1.0, frac]
         scene["_headline_only"] = True
         if scene.get("stack"):
-            # A screen too short to fill the box is stacked with a second real screen (the Assistant
-            # under the Mac link, say): two panels in the one box, the colour block between them.
             source = stacked_panels(source, raw, scene, frac, accent)
             scene["crop"] = None
 
@@ -510,7 +496,6 @@ def compose_ipad(raw: Path, destination: Path, scene: dict, manifest: dict) -> N
         draw.line((110, 265, size[0] - 110, 265), fill=rgb("#E6DCCB"), width=3)
     draw.rounded_rectangle((850, 420, size[0] - 80, size[1] - 130), radius=22, fill=accent)
     if only:
-        # The phrase alone, centred on the picture's height.
         draw_headline_block(canvas, scene, foreground, uniform_headline_size(manifest, "ipad", 700, 130, 50),
                             110, 0, centre=1120)
     lines = [] if only else scene["headline"].splitlines()
@@ -524,7 +509,6 @@ def compose_ipad(raw: Path, destination: Path, scene: dict, manifest: dict) -> N
         body_face = font(FONT_BODY, 34)
         for index, line in enumerate(wrapped_lines(draw, scene["subhead"], body_face, 640)):
             draw.text((110, 875 + index * 51), line, font=body_face, fill=rgb("#766F90"))
-    # One crop for every frame in the headline-only layout, so no picture is shorter than another.
     source = crop_normalized(Image.open(raw).convert("RGB"), [0.0, 0.021, 1.0, 0.979] if only else scene.get("crop"))
     if source.width <= source.height:
         raise ValueError(f"{raw}: capture the real landscape layout before composing iPad artwork")

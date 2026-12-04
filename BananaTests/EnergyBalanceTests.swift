@@ -1,8 +1,5 @@
 import XCTest
 
-/// Your logs against your weight: four weeks of weigh-ins and Watch energy say what was eaten,
-/// and the logs on fully logged days are compared with it. A report only — these pin what it
-/// says, and when it says nothing.
 final class EnergyBalanceTests: XCTestCase {
     private var calendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
@@ -11,7 +8,6 @@ final class EnergyBalanceTests: XCTestCase {
     }()
     private let locale = Locale(identifier: "en_US")
 
-    /// Tuesday 29 September 2026, 3 pm.
     private var september29: Date {
         calendar.date(from: DateComponents(year: 2026, month: 9, day: 29, hour: 15))!
     }
@@ -28,9 +24,6 @@ final class EnergyBalanceTests: XCTestCase {
         var resting: [MetricPoint] = []
     }
 
-    /// Four weeks ending yesterday, by days ago (1 = yesterday): a weigh-in on each of
-    /// `weighDays`, energy on each of `energyDays`, and `logged(day)` kcal on each of
-    /// `loggedDays` — in three meals unless `mealsPerDay` says otherwise.
     private func month(now: Date? = nil,
                        weighDays: [Int] = Array(1...28), weight: (Int) -> Double = { _ in 80 },
                        energyDays: [Int] = Array(1...28), active: Double = 600, resting: Double = 1_800,
@@ -59,9 +52,6 @@ final class EnergyBalanceTests: XCTestCase {
                               now: now ?? september29, calendar: calendar, imperial: imperial, locale: locale)
     }
 
-    // MARK: - What the weight says
-
-    /// Weight that holds still means what was eaten is what was burned.
     func testSteadyWeightMeansYouAteWhatYouBurned() throws {
         let b = try XCTUnwrap(balance(month(active: 600, resting: 1_800, logged: { _ in 2_040 })))
         XCTAssertEqual(b.status, .measured)
@@ -74,7 +64,6 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertEqual(b.detail, "Over 4 weeks: about 2,400 kcal a day burned, weight steady \u{2014} so about 2,400 eaten; you logged 2,040 on fully logged days.")
     }
 
-    /// Down 0.3 kg a week is 330 kcal a day eaten under what was burned.
     func testLosingWeightMeansYouAteLessThanYouBurned() throws {
         let m = month(weight: { 80 + Double($0) * 0.3 / 7 }, active: 650, resting: 1_800, logged: { _ in 1_800 })
         let b = try XCTUnwrap(balance(m))
@@ -85,7 +74,6 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertEqual(b.detail, "Over 4 weeks: about 2,450 kcal a day burned, weight down 0.3 kg a week \u{2014} so about 2,120 eaten; you logged 1,800 on fully logged days.")
     }
 
-    /// Up 0.2 kg a week is 220 kcal a day over; in pounds when Settings says imperial.
     func testGainingWeightMeansYouAteMoreThanYouBurned() throws {
         let m = month(weight: { 80 - Double($0) * 0.2 / 7 }, active: 700, resting: 1_800, logged: { _ in 2_600 })
         let b = try XCTUnwrap(balance(m))
@@ -97,7 +85,6 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertTrue(imperial.detail?.contains("weight up 0.4 lb a week") == true, imperial.detail ?? "")
     }
 
-    /// A week without the scale leaves a gap, not a different trend.
     func testAMissingWeekOfWeighInsKeepsTheTrend() throws {
         let water: [Int: Double] = [2: 0.3, 5: -0.25, 21: 0.2, 25: -0.3]
         let m = month(weighDays: Array(1...28).filter { !(10...16).contains($0) },
@@ -111,22 +98,17 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertEqual(b.headline, "Your logs cover about 85% of what your weight says you eat")
     }
 
-    /// Two salty-dinner mornings at the end of the month, 1.5 kg up, barely move the trend; a
-    /// least-squares line would read them as weeks of gain.
     func testWaterWeightBarelyMovesTheTrend() {
         var points: [(x: Double, y: Double)] = (1...28).map { daysAgo -> (x: Double, y: Double) in
             let kg: Double = 80 + Double(daysAgo) * 0.3 / 7
             return (x: Double(28 - daysAgo), y: kg)
         }
-        points[0].y += 1.5   // yesterday
-        points[1].y += 1.5   // the day before
+        points[0].y += 1.5
+        points[1].y += 1.5
         let slope = EnergyBalance.theilSenSlope(points)
         XCTAssertEqual(slope * 7, -0.3, accuracy: 0.02)
     }
 
-    // MARK: - Which days count
-
-    /// Breakfast-only days would say the logs miss most of what's eaten; they're left out.
     func testPartlyLoggedDaysAreLeftOut() throws {
         let partial: Set = [3, 6, 9, 12, 15, 18]
         let m = month(loggedDays: Array(1...28).filter { $0 != 20 && $0 != 21 },
@@ -138,14 +120,12 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertEqual(b.status, .measured)
     }
 
-    /// The rule is your own median, not a count of meals: two meals is a whole day for some.
     func testFullyLoggedFollowsYourOwnDayNotAMealCount() throws {
         XCTAssertEqual(EnergyBalance.fullyLogged([2_000, 1_900, 450, 2_100, 1_500]), [2_000, 1_900, 2_100, 1_500])
         let twoMeals = month(mealsPerDay: { _ in 2 }, logged: { _ in 2_100 })
         XCTAssertEqual(try XCTUnwrap(balance(twoMeals)).fullyLoggedDays, 28)
     }
 
-    /// Today isn't finished: a big lunch, a weigh-in and the Watch's count so far change nothing.
     func testTodayIsLeftOut() throws {
         var m = month(weight: { 80 + Double($0) * 0.3 / 7 }, active: 650, resting: 1_800, logged: { _ in 1_800 })
         let before = try XCTUnwrap(balance(m))
@@ -157,7 +137,6 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(balance(m)), before)
     }
 
-    /// Days are counted on the calendar, so the window holds 28 of them across a clock change.
     func testTheWindowIsFourWeeksAcrossAClockChange() throws {
         let november10 = calendar.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 9))!
         let b = try XCTUnwrap(balance(month(now: november10, logged: { _ in 2_040 }), now: november10))
@@ -166,8 +145,6 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertEqual(b.energyDays, 28)
         XCTAssertEqual(b.fullyLoggedDays, 28)
     }
-
-    // MARK: - Not enough yet
 
     func testNotEnoughYetSaysWhatsMissing() throws {
         let nineDays = try XCTUnwrap(balance(month(weighDays: Array(1...9))))
@@ -186,7 +163,6 @@ final class EnergyBalanceTests: XCTestCase {
                        "Needs the Watch\u{2019}s energy on most days \u{2014} 15 of the last 28 so far")
     }
 
-    /// No scale, no logs or no Watch: nothing to say, not a line about what to start doing.
     func testNothingAtAllSaysNothing() {
         XCTAssertNil(balance(month(weighDays: [])))
         XCTAssertNil(balance(month(loggedDays: [])))
@@ -194,9 +170,6 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertNil(balance(month(weighDays: [40, 50, 60])), "weigh-ins from before the four weeks don't count")
     }
 
-    // MARK: - Doesn't add up
-
-    /// The Watch off the wrist: too little burned for anyone to live on. No percentage.
     func testTooLittleBurnedDoesNotAddUp() throws {
         let b = try XCTUnwrap(balance(month(active: 150, resting: 700, logged: { _ in 1_900 })))
         XCTAssertEqual(b.status, .doesNotAddUp)
@@ -205,7 +178,6 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertTrue(b.detail?.contains("Watch missed") == true, b.detail ?? "")
     }
 
-    /// Logged far above a plausible intake: the Watch, again, rather than a 175% number.
     func testLogsFarAboveDoNotAddUp() throws {
         let b = try XCTUnwrap(balance(month(active: 200, resting: 1_300, logged: { _ in 2_600 })))
         XCTAssertEqual(b.status, .doesNotAddUp)
@@ -213,15 +185,12 @@ final class EnergyBalanceTests: XCTestCase {
         XCTAssertTrue(b.detail?.contains("Watch missed") == true, b.detail ?? "")
     }
 
-    /// Logged far below: not the Watch's fault, so it doesn't say so.
     func testLogsFarBelowDoNotAddUp() throws {
         let b = try XCTUnwrap(balance(month(logged: { _ in 800 })))
         XCTAssertEqual(b.status, .doesNotAddUp)
         XCTAssertLessThan(b.coverage ?? 1, 0.4)
         XCTAssertFalse(b.detail?.contains("Watch") ?? true, b.detail ?? "")
     }
-
-    // MARK: - Words
 
     func testHeadlineRoundsToTheNearestFivePercent() {
         XCTAssertEqual(EnergyBalance.headline(coverage: 0.83), "Your logs cover about 85% of what your weight says you eat")
@@ -238,8 +207,6 @@ final class EnergyBalanceTests: XCTestCase {
     }
 
     #if DEBUG
-    /// The `--energy-balance` fixtures show the states they're named for. They are a Debug
-    /// build's launch route, so they are checked where they exist: the Debug run.
     func testPreviewFixturesShowTheirStates() throws {
         func preview(_ kind: EnergyBalance.Preview) -> EnergyBalance? {
             let s = kind.sample(now: september29, calendar: calendar)

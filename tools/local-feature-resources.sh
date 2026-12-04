@@ -1,5 +1,4 @@
 #!/bin/bash
-# Copy local AI resources only into opted-in builds; remove stale copies when flags change.
 set -euo pipefail
 for setting in BANANA_LOCAL_AI BANANA_LOCAL_EMAIL; do
   case "${!setting:-NO}" in
@@ -29,18 +28,14 @@ done
 if [ "${BANANA_LOCAL_AI:-NO}" != YES ]; then
   rm -rf "$resources/PiRuntime" "$resources/MlxServe"
 fi
-# The App Store app declares only what its modules collect: its privacy manifest is the one
-# tools/modules/modules.py derives (Config/Modules.json "privacy"), in place of the full app's.
 if [ "${CONFIGURATION:-}" = AppStore ] && [ -f "$resources/PrivacyInfo.xcprivacy" ]; then
   cp "$SRCROOT/Config/Generated/AppStore-PrivacyInfo.xcprivacy" "$resources/PrivacyInfo.xcprivacy"
 fi
-# An inspectable marker survives optimizer stripping and catches incorrectly configured archives.
 marker="$resources/banana-local-features.txt"
 rm -f "$marker"
 if [ "${BANANA_LOCAL_AI:-NO}" = YES ]; then echo AI >> "$marker"; fi
 if [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ]; then echo EMAIL >> "$marker"; fi
 
-# Also covers Archive from Xcode, not only the command-line upload script.
 if [ "${ACTION:-}" = install ] && [ -n "${WRAPPER_NAME:-}" ]; then
   "$SRCROOT/tools/check-release.sh" "$TARGET_BUILD_DIR/$WRAPPER_NAME"
 fi

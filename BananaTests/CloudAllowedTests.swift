@@ -1,9 +1,5 @@
 import XCTest
 
-/// A process uses iCloud only when it is entitled to the container and wasn't told not to
-/// (`AppCloud.mayUseCloud`). The once-a-minute sync poll didn't ask: an unsigned Mac build, which
-/// has no entitlement, made a CloudKit container a second after launch and CloudKit ended the
-/// process (the crash of 6 October 2026, in `CloudChangeCheck.changedZones`).
 final class CloudAllowedTests: XCTestCase {
     func testEntitledAndNotSwitchedOffMayUseIt() {
         XCTAssertTrue(AppCloud.mayUseCloud(arguments: ["Banana"], entitled: true))
@@ -17,8 +13,6 @@ final class CloudAllowedTests: XCTestCase {
     func testThePreviewSwitchTurnsItOffEvenWhenEntitled() {
         XCTAssertFalse(AppCloud.mayUseCloud(arguments: ["Banana", "--disable-icloud"], entitled: true))
     }
-
-    // MARK: - What the build's config gave it
 
     func testABuildWithNoTeamOrNoContainerHasNoCloudOfItsOwn() {
         XCTAssertTrue(AppCloud.isSetUp(container: "iCloud.org.example.banana", team: "ABCDE12345"))

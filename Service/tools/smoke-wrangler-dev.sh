@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# The data platform under `wrangler dev --local` (workerd, a local D1, the Space Durable Object, a
-# local R2), for one wrangler config: `tools/smoke-wrangler-dev.sh` (the default) or
-# `tools/smoke-wrangler-dev.sh beta`. Everything lives in a throwaway --persist-to folder, never in
-# .wrangler, and nothing remote is touched. Prints a transcript (commands and trimmed answers) in
-# Markdown; tools/smoke-wrangler-dev.md keeps the last one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,7 +14,6 @@ TOKEN="smoke-session-token-000000000001"
 AUTH="authorization: Bearer $TOKEN"
 trap 'lsof -ti "tcp:$PORT" | xargs kill 2>/dev/null || true; rm -rf "$STATE"' EXIT
 
-# Trims a JSON answer to the keys named (top level), arrays shortened.
 trim() { node -e '
   let t = ""; process.stdin.on("data", (d) => t += d).on("end", () => {
     let j; try { j = JSON.parse(t); } catch { return console.log(t.slice(0, 200)); }

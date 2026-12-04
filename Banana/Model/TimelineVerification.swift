@@ -1,6 +1,4 @@
 #if os(iOS)
-// DEBUG harness built on AlarmKit.
-
 #if DEBUG
 import Foundation
 import EventKit
@@ -8,12 +6,6 @@ import AlarmKit
 import AppIntents
 import SwiftUI
 
-/// One-shot verification harness for the unified-timeline design (docs/design/).
-/// Runs with the `--verify-timeline` launch argument and prints a PASS/FAIL report so we
-/// can validate every load-bearing assumption across L1–L4 BEFORE building the real thing.
-///
-/// It exercises a real throwaway reminder — then **deletes everything it creates**. It never
-/// touches podcast progress or any real user data; stray artifacts are self-labelled.
 enum TimelineVerification {
 
     private static let marker = "banana-verify"
@@ -30,21 +22,17 @@ enum TimelineVerification {
         line("TIMELINE VERIFICATION — L1–L4 assumption checks")
         line("========================================================")
 
-        // Pure-logic checks first (no permissions needed).
-        verifyMaterializer()          // L1/L2 resolution algorithm
-        verifyScheduler()             // L4 placement heuristic (reference)
-        verifyTaskProducer()          // L3 — the REAL OccurrenceProducers.tasks (overdue/completed)
-        verifyCalendarLaneLayout()    // iOS/Mac grid — adjacent events stay full width
-        verifyAgendaVisibility()      // privacy blockers occupy time without polluting the agenda
-        verifyCalendarBoundCues()     // L1 — calendar-bound cue matching
-        verifyMultiSlot()             // L1 — multi-slot cue times
-        verifyAlarmKitShape()         // L1 arming API shape (runtime = device only)
+        verifyMaterializer()
+        verifyScheduler()
+        verifyTaskProducer()
+        verifyCalendarLaneLayout()
+        verifyAgendaVisibility()
+        verifyCalendarBoundCues()
+        verifyMultiSlot()
+        verifyAlarmKitShape()
 
-        // Reminders (needs reminders permission; grant via simctl before launch). Calendar
-        // events are Google's now and are covered by the unit tests and the Mac probes.
-        await verifyReminders()       // L3 tasks access + round-trip
+        await verifyReminders()
 
-        // AlarmKit RUNTIME (device only; skips gracefully in the Simulator).
         await verifyAlarmKitRuntime()
 
         line("========================================================")
@@ -55,16 +43,12 @@ enum TimelineVerification {
         Task { @MainActor in VerificationResults.shared.summary = summary; VerificationResults.shared.done = true }
     }
 
-    // MARK: - L1/L2: materializer (expand recurrence → apply overrides → union extras)
-
     struct Slot { let id: String; let weekdays: Set<Int>; let hour: Int; let minute: Int }
     struct Series { let id: String; let name: String; let slots: [Slot] }
     enum Override { case skip; case reschedule(hour: Int, minute: Int) }
     struct OccKey: Hashable { let seriesID: String; let slotID: String; let day: Date }
     struct Occ { let seriesID: String; let name: String; let slotID: String; let start: Date }
 
-    /// Reference implementation of the L2 resolution: this doubles as the algorithm we'll
-    /// port into OccurrenceStore. Weekday: 1=Sun…7=Sat (matches Routine.weekdays).
     static func materialize(series: [Series], overrides: [OccKey: Override],
                             extras: [Occ], days: [Date], cal: Calendar) -> [Occ] {
         var out: [Occ] = []
@@ -90,23 +74,19 @@ enum TimelineVerification {
         group("L1/L2 — materializer (the founding scenario)")
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
-        // Build a known week: pick a Sunday anchor so weekday math is deterministic.
-        let anchor = cal.date(from: DateComponents(year: 2026, month: 7, day: 5))! // 2026-07-05 = Sunday
+        let anchor = cal.date(from: DateComponents(year: 2026, month: 7, day: 5))!
         let week = (0..<7).map { cal.date(byAdding: .day, value: $0, to: anchor)! }
         let (sun, mon, tue, wed, thu, _, sat) = (week[0], week[1], week[2], week[3], week[4], week[5], week[6])
 
-        // Mon=2, Tue=3, Wed=4, Thu=5, Sat=7 (1=Sun)
         let run  = Series(id: "run",  name: "Run",  slots: [Slot(id: "r", weekdays: [2,3,4], hour: 7, minute: 0)])
         let gym  = Series(id: "gym",  name: "Gym",  slots: [Slot(id: "g", weekdays: [3,5], hour: 17, minute: 0)])
         let yoga = Series(id: "yoga", name: "Yoga", slots: [Slot(id: "y", weekdays: [7], hour: 11, minute: 0)])
 
-        // Base week, no exceptions
         let base = materialize(series: [run, gym, yoga], overrides: [:], extras: [], days: week, cal: cal)
         check("base week has 3 runs + 2 gyms + 1 yoga = 6", base.count == 6)
         check("run only on Mon/Tue/Wed", base.filter { $0.seriesID == "run" }.count == 3)
         check("gym only on Tue/Thu", base.filter { $0.seriesID == "gym" }.count == 2)
 
-        // Exceptions: move Thursday gym → 7 PM (19:00), skip Saturday yoga, add extra Wed gym.
         let thuKey = OccKey(seriesID: "gym", slotID: "g", day: cal.startOfDay(for: thu))
         let satKey = OccKey(seriesID: "yoga", slotID: "y", day: cal.startOfDay(for: sat))
         let overrides: [OccKey: Override] = [thuKey: .reschedule(hour: 19, minute: 0), satKey: .skip]
@@ -120,19 +100,14 @@ enum TimelineVerification {
         let wedGyms = resolved.filter { $0.seriesID == "gym" && cal.isDate($0.start, inSameDayAs: wed) }
         check("extra Wednesday gym added", wedGyms.count == 1)
         check("base rule untouched: total = 6 - 1 skip + 1 extra = 6", resolved.count == 6)
-        // Sun/Mon sanity: no gym Monday, run Monday exists
         check("no gym on Sunday/Monday", !resolved.contains { $0.seriesID == "gym" && ($0.start < mon || cal.isDate($0.start, inSameDayAs: sun)) })
         _ = tue
     }
-
-    // MARK: - L4: manual placement scheduler
 
     struct Interval { var start: Date; var end: Date }
     struct Placeable { let id: String; let duration: TimeInterval; let window: Interval; let deadline: Date?; let priority: Int }
     struct Placement { let id: String; let start: Date }
 
-    /// Reference placement heuristic: order by priority↑ then deadline↑ then duration↓;
-    /// earliest-fit inside window within free time; never drop — return unplaced list.
     static func place(obstacles: [Interval], items: [Placeable], horizon: Interval)
         -> (placed: [Placement], unplaced: [String]) {
         var busy = obstacles.sorted { $0.start < $1.start }
@@ -152,7 +127,7 @@ enum TimelineVerification {
             while cursor.addingTimeInterval(item.duration) <= hi {
                 let candidateEnd = cursor.addingTimeInterval(item.duration)
                 if let clash = busy.first(where: { $0.start < candidateEnd && cursor < $0.end }) {
-                    cursor = clash.end   // jump past the obstacle
+                    cursor = clash.end
                 } else {
                     slotted = cursor; break
                 }
@@ -174,10 +149,7 @@ enum TimelineVerification {
         let day0 = cal.startOfDay(for: Date())
         func at(_ h: Int, _ m: Int = 0) -> Date { cal.date(bySettingHour: h, minute: m, second: 0, of: day0)! }
         let horizon = Interval(start: at(6), end: at(22))
-        // Fixed obstacles: a 9–10 meeting and a 13–14 meeting.
         let obstacles = [Interval(start: at(9), end: at(10)), Interval(start: at(13), end: at(14))]
-        // Items: a 45-min run (morning window), a 60-min focus block (work hours, deadline 12:00),
-        // and an impossible 3h task in a 1h window (should fail to place → reported, not dropped).
         let items = [
             Placeable(id: "run", duration: 45*60, window: Interval(start: at(6), end: at(9)), deadline: nil, priority: 2),
             Placeable(id: "focus", duration: 60*60, window: Interval(start: at(8), end: at(18)), deadline: at(12), priority: 1),
@@ -194,8 +166,6 @@ enum TimelineVerification {
         })
         check("impossible task reported as unplaced (never dropped)", unplaced == ["toobig"])
     }
-
-    // MARK: - L3/L4: real producer + scheduler on Occurrences
 
     private static func sampleOcc(_ behavior: OccurrenceBehavior, start: Date, end: Date? = nil,
                                   hasTime: Bool = true, overdue: Bool = false, completed: Bool = false,
@@ -262,9 +232,6 @@ enum TimelineVerification {
         check("visible five-minute overlap still uses side-by-side lanes",
               overlapping.allSatisfy { $0.laneCount == 2 })
 
-        // Source refreshes are not ordered (first-paint cache vs. live calendars). Equal
-        // intervals must therefore retain their side-by-side position irrespective of input
-        // order; otherwise the blocks visibly swap sides during the refresh.
         var equalA = sampleOcc(.event, start: at(10), end: at(10, 30))
         var equalB = sampleOcc(.event, start: at(10), end: at(10, 30))
         equalA.id = "calendar-a"
@@ -275,10 +242,6 @@ enum TimelineVerification {
         let reverseLanes = Dictionary(uniqueKeysWithValues: reverse.map { ($0.occurrence.id, $0.lane) })
         check("equal intervals retain their lanes across source ordering", forwardLanes == reverseLanes)
 
-        // A multi-day booking (car hire, hotel, conference) is drawn per column: a band from its
-        // start to midnight here, a fresh band tomorrow. Taking the height from the raw end
-        // instead asked for 120 hours of block inside a 24-hour day — it covered its own column
-        // and every row beneath it, so the day read as one giant item and nothing else.
         let fiveDay = sampleOcc(.event, start: at(17),
                                 end: cal.date(byAdding: .day, value: 5, to: at(17))!)
         let midnight = cal.date(byAdding: .day, value: 1, to: day)!
@@ -342,8 +305,7 @@ enum TimelineVerification {
     static func verifyMultiSlot() {
         group("L1 — multi-slot cue times (primary + extra slots)")
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        let anchor = cal.date(from: DateComponents(year: 2026, month: 7, day: 5))!  // Sunday
-        // Gym cue: primary Tue(3) 17:00, extra Thu(5) 18:00.
+        let anchor = cal.date(from: DateComponents(year: 2026, month: 7, day: 5))!
         var gym = Routine(name: "Gym", icon: "dumbbell.fill", color: .orange, triggerKind: .time,
                           autonomy: .nudge, sourceLabel: "x")
         gym.hour = 17; gym.minute = 0; gym.weekdays = [3]
@@ -357,12 +319,8 @@ enum TimelineVerification {
         check("slots have distinct keys", Set(out.compactMap { $0.slotID }).count == 2)
     }
 
-    // MARK: - L1: AlarmKit fixed one-shot (API shape; runtime firing = device only)
-
     static func verifyAlarmKitShape() {
         group("L1 — AlarmKit absolute one-shot API shape")
-        // If this compiles + constructs, the type-level assumption holds. We do NOT schedule
-        // here (Simulator can't ring); runtime coexistence/limits must be checked on device.
         let fireDate = Date().addingTimeInterval(120)
         let schedule: Alarm.Schedule = .fixed(fireDate)
         if case .fixed = schedule {
@@ -370,15 +328,12 @@ enum TimelineVerification {
         } else {
             check("Alarm.Schedule.fixed(Date) constructs", false)
         }
-        // Relative still available (existing wake path).
         let rel = Alarm.Schedule.Relative(time: .init(hour: 7, minute: 0), repeats: .weekly([.monday]))
         let relSchedule: Alarm.Schedule = .relative(rel)
         if case .relative = relSchedule { check("both .fixed and .relative coexist", true) }
         else { check("both .fixed and .relative coexist", false) }
         note("Runtime firing + AlarmKit alarm-count limits require a physical device (P0.2).")
     }
-
-    // MARK: - L1: AlarmKit one-shot RUNTIME (device only)
 
     @MainActor
     static func verifyAlarmKitRuntime() async {
@@ -394,7 +349,6 @@ enum TimelineVerification {
         guard state == .authorized else { skipAll("alarm authorization not granted (state=\(state))"); return }
         check("AlarmKit authorization granted", true)
 
-        // Schedule a fixed one-shot ~15s out and confirm it actually fires.
         let id = UUID()
         do {
             _ = try await manager.schedule(id: id, configuration: fixedConfig(id: id, fire: Date().addingTimeInterval(15), title: "Verify one-shot"))
@@ -408,7 +362,6 @@ enum TimelineVerification {
         try? manager.stop(id: id)
         try? manager.cancel(id: id)
 
-        // Count-limit probe: schedule far-future one-shots until the limit or 40.
         var made: [UUID] = []
         var hitLimit = false
         for i in 0..<40 {
@@ -457,10 +410,6 @@ enum TimelineVerification {
         }
     }
 
-    // MARK: - L1: EventKit write-back + AppItemID round-trip
-
-    // MARK: - L3: Reminders access + round-trip
-
     static func verifyReminders() async {
         group("L3 — Apple Reminders access + task round-trip")
         let store = EKEventStore()
@@ -483,19 +432,17 @@ enum TimelineVerification {
         reminder.priority = 5
         reminder.dueDateComponents = Calendar.current.dateComponents([.year,.month,.day,.hour,.minute],
                                                                      from: Date().addingTimeInterval(86400))
-        reminder.url = URL(string: "banana://task/\(appItemID)")     // round-trip marker
+        reminder.url = URL(string: "banana://task/\(appItemID)")
         guard (try? store.save(reminder, commit: true)) != nil else {
             check("write a reminder with AppItemID marker", false); return
         }
         check("write a reminder with AppItemID marker", true)
 
-        // Read back fields we depend on for L3 scheduling metadata.
         let readBack = store.calendarItem(withIdentifier: reminder.calendarItemIdentifier) as? EKReminder
         check("reminder round-trips (title/priority/due/marker readable)",
               readBack?.title == "Verify task round-trip" && readBack?.priority == 5 &&
               readBack?.dueDateComponents?.day != nil && (readBack?.url?.scheme == "banana"))
 
-        // Completion two-way.
         readBack?.isCompleted = true
         try? store.save(readBack!, commit: true)
         let done = store.calendarItem(withIdentifier: reminder.calendarItemIdentifier) as? EKReminder
@@ -505,10 +452,6 @@ enum TimelineVerification {
         check("delete the reminder (cleanup)", (store.calendarItem(withIdentifier: reminder.calendarItemIdentifier) as? EKReminder) == nil)
     }
 
-    // MARK: - helpers
-
-    // MARK: - reporting
-
     private static func group(_ s: String) { line("\n— \(s) —") }
     private static func check(_ label: String, _ ok: Bool) {
         if ok { pass += 1; line("  ✅ \(label)") } else { fail += 1; line("  ❌ \(label)") }
@@ -516,7 +459,6 @@ enum TimelineVerification {
     private static func note(_ s: String) { line("  ℹ️  \(s)") }
     private static func skipAll(_ why: String) { skip += 1; line("  ⏭️  SKIPPED: \(why)") }
 
-    /// Report file — read from the sim via `xcrun simctl get_app_container`.
     private static let reportURL: URL = {
         let dir = AppSupport.directory
         return dir.appendingPathComponent("verify-report.txt")
@@ -525,14 +467,12 @@ enum TimelineVerification {
     private static func line(_ s: String) {
         print("VERIFY: \(s)")
         buffer += s + "\n"
-        try? buffer.write(to: reportURL, atomically: true, encoding: .utf8)   // flush after every line
+        try? buffer.write(to: reportURL, atomically: true, encoding: .utf8)
         let snapshot = buffer
-        Task { @MainActor in VerificationResults.shared.text = snapshot }     // feed the on-screen report
+        Task { @MainActor in VerificationResults.shared.text = snapshot }
     }
 }
 
-/// Observable results so the on-device XCUITest can read PASS/FAIL from the UI (there's no
-/// `simctl get_app_container` for a physical device).
 @MainActor final class VerificationResults: ObservableObject {
     static let shared = VerificationResults()
     @Published var text = ""
@@ -540,8 +480,6 @@ enum TimelineVerification {
     @Published var done = false
 }
 
-/// Shown instead of RootView under `--verify-timeline`. Exposes accessibility identifiers
-/// the UITest asserts on: `verify.status` ("DONE"), `verify.summary`, `verify.report`.
 struct VerificationView: View {
     @ObservedObject private var r = VerificationResults.shared
     var body: some View {

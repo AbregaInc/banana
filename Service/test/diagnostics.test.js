@@ -1,4 +1,3 @@
-// POST /v1/diagnostics: anonymous crash, hang and performance reports, kept 90 days.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reportRows, MOST_PAYLOAD } from "../src/diagnostics.js";
@@ -35,7 +34,6 @@ test("reports are kept with no account even when a session comes along, and go a
 test("reports stop at a number of bytes a day, not only a number of rows (audit run-1)", async () => {
   const s = setup();
   const t = s.now();
-  // 128 MiB of payload already kept today (two rows of 64 MiB of text).
   for (const id of ["big-1", "big-2"]) {
     await s.db.run(`INSERT INTO diagnostics (id, received_at, kind, signature, platform, channel, version, os, payload)
                     VALUES (?, ?, 'metrics', NULL, 'iphone', 'appstore', '1.0 (1)', NULL, hex(zeroblob(32 * 1024 * 1024)))`, id, t);

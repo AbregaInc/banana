@@ -1,7 +1,3 @@
-// The privacy manifest declares every kind of data the catalog sends to the service
-// (docs/design/DATA-PLATFORM.md §5 and §10). A new type in Shared/DataCatalog.json fails here
-// until a rule below says which App Privacy categories it falls under, and then until
-// Banana/PrivacyInfo.xcprivacy and tools/app-store/app-privacy.md declare them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,8 +7,6 @@ const catalog = JSON.parse(readFileSync(new URL("Shared/DataCatalog.json", root)
 const manifestText = readFileSync(new URL("Banana/PrivacyInfo.xcprivacy", root), "utf8");
 const checklist = readFileSync(new URL("tools/app-store/app-privacy.md", root), "utf8");
 
-// Which App Privacy categories each type needs. Every type must match at least one rule; a type
-// can match several. `blob` narrows a rule to a type that carries that blob field.
 const RULES = [
   { match: /^podcast\.(listen|progress)$/, needs: ["ProductInteraction"], why: "listening history and playback progress sync for app functionality" },
   { match: /^plan\.bookingType$/, needs: ["PhoneNumber", "PhysicalAddress"], why: "optional host number and in-person address in booking settings" },
@@ -33,7 +27,6 @@ const RULES = [
   { match: /^core\.(appSettings|modules|hubStatus|hubRequest)$/, needs: ["OtherDataTypes"], why: "settings and device status" },
 ];
 
-// The names App Store Connect shows, which the checklist must use.
 const CONNECT_NAMES = {
   Name: "Name", PhoneNumber: "Phone Number", PhysicalAddress: "Physical Address",
   EmailAddress: "Email Address", UserID: "User ID", DeviceID: "Device ID",
@@ -44,7 +37,6 @@ const CONNECT_NAMES = {
   AudioData: "Audio Data", Contacts: "Contacts", SearchHistory: "Search History",
 };
 
-/** The manifest's collected types: {Health: {linked, tracking, purposes}, ...}. */
 function declared(text) {
   const section = text.split("<key>NSPrivacyCollectedDataTypes</key>")[1].split("<key>NSPrivacyAccessedAPITypes</key>")[0];
   const out = {};
@@ -109,8 +101,6 @@ test("the App Store Connect checklist names every declared category", () => {
   }
 });
 
-// Account identity reaches the service outside the sync catalogue. Google profile names
-// are retained by signInAs, including identity-token sign-in from the native app.
 test("account identity collection is declared as linked app functionality", () => {
   const have = declared(manifestText);
   for (const type of ["Name", "EmailAddress", "UserID", "DeviceID"]) {

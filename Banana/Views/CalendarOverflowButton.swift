@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Keep presentation state and the popover anchor on the control that opened it.
 struct CalendarOverflowButton<Label: View, Content: View>: View {
     @State private var isPresented = false
     let content: (@escaping () -> Void) -> Content

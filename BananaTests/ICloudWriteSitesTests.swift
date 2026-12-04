@@ -1,26 +1,5 @@
 import XCTest
 
-/// With every tier read-only, nothing writes iCloud but the two kept key-value keys
-/// (docs/design/DATA-PLATFORM.md §8 step 2): every place in the app that could write it is listed
-/// in `tools/icloud-write-sites.tsv` with the gate it sits behind, and a new one fails here until
-/// it's reviewed and listed.
-///
-/// What counts as a place that writes iCloud:
-/// - CloudKit: `sendChanges`, `state.add(pending…)`, `modifyRecords`/`modifyRecordZones`/
-///   `modifySubscriptions`, `CKModify…Operation`, a database's `save` or `delete…(withID:)`;
-/// - the key-value store: `set`/`removeObject` on `NSUbiquitousKeyValueStore` itself (everything
-///   else goes through `LegacyKVS`, whose own two writes are listed), and only the files in
-///   `rawKeyValueFiles` may name the store;
-/// - iCloud Drive: file writes, removals, copies and moves in the code that holds a ubiquity
-///   container's URL (`ubiquityScopes`); any other file naming `forUbiquityContainerIdentifier`
-///   fails.
-///
-/// Kinds in the list:
-/// - `gated`: checked here: a write gate (`mayWrite(`, `writes`, `anyWrites`, `…Write`) comes
-///   between the enclosing declaration and the call;
-/// - `kept`: a write of one of the two kept keys (`LegacyKVS.keptKeys`);
-/// - `purge`: `ICloudPurge`, which deletes only behind its gate, never while a tier writes;
-/// - `local`: a local file written by code that also holds a ubiquity URL.
 final class ICloudWriteSitesTests: XCTestCase {
     private static let root = SourceTree.root
     private static let directories = ["Banana", "Shared", "BananaMac", "BananaWatch", "BananaWidget", "BananaWatchWidget"]
@@ -31,15 +10,11 @@ final class ICloudWriteSitesTests: XCTestCase {
     private static let gate = regex(#"mayWrite\(|\bwrites\b|anyWrites\b|[a-z]Write\b"#)
     private static let declaration = regex(#"\bfunc\s|(?<![.\w])init\(|\bvar\s+\w+\s*:\s*[^=]+\{\s*$"#)
 
-    /// Code that holds a ubiquity container's URL: the whole file (nil), or the block opened by
-    /// this line and closed by the next `}` at the start of a line.
     private static let ubiquityScopes: [String: String?] = [
         "Banana/Model/Transcript.swift": "private enum TranscriptCloudFiles {",
         "Banana/Model/VoiceNoteStore.swift": "private enum VoiceNoteCloudFiles {",
         "Banana/Model/Sync/ICloudPurge+Live.swift": nil,
     ]
-    /// Files that may name `NSUbiquitousKeyValueStore`, and the name they hold it by (nil: only
-    /// its notification, nothing written).
     private static let rawKeyValueFiles: [String: String?] = [
         "Banana/Model/Sync/LegacyCloud.swift": "store",
         "Banana/Model/GoogleCalendarService.swift": "cloud",
@@ -57,7 +32,6 @@ final class ICloudWriteSitesTests: XCTestCase {
         regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
-    /// A line's code: nothing for a comment line.
     private static func code(_ line: Substring) -> String {
         let text = line.trimmingCharacters(in: .whitespaces)
         return text.hasPrefix("//") || text.hasPrefix("*") ? "" : text
@@ -165,13 +139,11 @@ final class ICloudWriteSitesTests: XCTestCase {
         }
     }
 
-    /// The kept keys' writers write only those keys.
     func testTheKeptKeysAreTheOnesWrittenRaw() throws {
         XCTAssert(try text("Banana/Model/GoogleCalendarService.swift").contains(#"accountHintKey = "googleCalendar.accountHint.v1""#))
         XCTAssert(try text("Banana/Model/DownloadManager.swift").contains(#"tokenKey = "podcastPeerGroupToken.v1""#))
     }
 
-    /// No other code holds the key-value store or a ubiquity container directly.
     func testOnlyKnownFilesReachICloudDirectly() throws {
         for path in swiftFiles() {
             let source = try text(path)

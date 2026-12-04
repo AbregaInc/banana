@@ -72,7 +72,7 @@ def check(folder: Path) -> list[str]:
         sizes = {"html": gz(markup), "js": max([gz(c) for c in code] or [0]), "css": gz("".join(styles))}
         loads = [u for u in re.findall(r"<(?:link|script|img|iframe|source)\b[^>]*\b(?:src|href)=\"([^\"]+)\"", html) if not u.startswith("data:")]
         fetched = re.findall(r'<link\b[^>]*rel="(?:preload|stylesheet|modulepreload)"[^>]*>|<(?:script|img|iframe)\b[^>]*\bsrc=', html)
-        requests = 1 + len(fetched) + (1 if re.search(r'"ts":"[^"]+"', html) else 0)   # the document, its fetches, Turnstile
+        requests = 1 + len(fetched) + (1 if re.search(r'"ts":"[^"]+"', html) else 0)
         for key, value in (("requests", requests), *sizes.items()):
             widest[key] = max(widest[key], value)
         for key, budget in (("html", HTML_BUDGET), ("js", JS_BUDGET), ("css", CSS_BUDGET)):

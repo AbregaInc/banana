@@ -19,9 +19,6 @@ struct GmailLoadedPage: Sendable {
     var change: MailStoreChange
 }
 
-/// Bounded enumeration/import building block. It does not claim the mailbox is in
-/// sync or advance the history checkpoint: a complete enumeration plus history replay
-/// is required for that. UI continuations are returned only after all commits succeed.
 actor GmailPageLoader {
     typealias Token = @Sendable (String) async throws -> String
     private let api: any GmailAPI
@@ -61,7 +58,6 @@ actor GmailPageLoader {
             if seen.insert(id).inserted { references.append(reference) }
         }
         let api = self.api
-        // Four requests in flight; a page never spawns one task per retained message.
         let values = try await withThrowingTaskGroup(of: (Int, GmailMessage).self) { group in
             func add(_ index: Int) {
                 let reference = references[index]

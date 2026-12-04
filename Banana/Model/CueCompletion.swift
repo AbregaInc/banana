@@ -1,6 +1,5 @@
 import Foundation
 
-/// Completion belongs to this occurrence, not to the recurring routine's definition.
 @MainActor
 enum CueCompletion {
     static func toggle(_ occurrence: Occurrence) {

@@ -1,8 +1,5 @@
 import XCTest
 
-/// Pinching the Day grid zooms around the fingers: the time between them stays between them.
-/// Before, the pinch changed the hour height without moving the scroll, so the day grew from its
-/// top and slid away under the fingers — and the scroll's pan followed the first finger down.
 final class PinchZoomUITest: XCTestCase {
 
     private struct HourLabel {
@@ -10,8 +7,6 @@ final class PinchZoomUITest: XCTestCase {
         var y: CGFloat
     }
 
-    /// The gutter's hour labels inside the visible grid ("3 PM"), top to bottom. By frame, not
-    /// `isHittable`, which came back false for labels plainly on screen now and then.
     private func hourLabels(_ app: XCUIApplication, in grid: XCUIElement) -> [HourLabel] {
         let predicate = NSPredicate(format: "label MATCHES %@", "^[0-9]{1,2}.(AM|PM)$")
         let visible = grid.frame
@@ -25,24 +20,19 @@ final class PinchZoomUITest: XCTestCase {
         try pinchZoomsAroundTheFingers(mode: "Day")
     }
 
-    /// The 3-day grid is a SwiftUI scroll view, anchored the same way through its scroll position.
     func testPinchingTheWeekZoomsAroundTheFingers() throws {
         try pinchZoomsAroundTheFingers(mode: "Week")
     }
 
     private func pinchZoomsAroundTheFingers(mode: String) throws {
         let app = XCUIApplication()
-        // `--day` is the Day view and `--week` the 3-day one, whatever the toggle says.
         app.launchArguments += [mode == "Day" ? "--day" : "--week"]
-        // The zoom is kept between launches, and a test before this one may have left it at
-        // either end: start from the default.
         app.launchArguments += ["-mobileWeekHourHeight", "56", "-planMode", mode.lowercased()]
         app.withoutSpaceSync()
         app.launch()
         let grid = app.calendarTimeGrid()
         XCTAssertTrue(grid.waitForExistence(timeout: 25))
         XCTAssertTrue(waitUntil { self.hourLabels(app, in: grid).count >= 3 })
-        // The zoom is kept between launches: start from zoomed out, so there's room to zoom in.
         grid.pinch(withScale: 0.3, velocity: -1.5)
         XCTAssertTrue(waitUntil { self.hourLabels(app, in: grid).count >= 3 })
 
@@ -66,13 +56,6 @@ final class PinchZoomUITest: XCTestCase {
         let hourAfter = after[1].y - after[0].y
         XCTAssertGreaterThan(hourAfter, hourBefore * 1.2, "the pinch should have made the hours taller")
 
-        // Zooming around the fingers leaves one point where it was and scales every hour's
-        // distance from it. Where that point is comes from what moved, not from the middle of the
-        // grid's frame: XCUITest puts its fingers around the middle of the part of the grid
-        // nothing covers, and the 3-day grid's foot is under the tab bar. Measured on 8 Oct 2026,
-        // the touches were centred 25 pt above the frame's middle, exactly where the app held
-        // the hour; this test assumed the frame's middle, and that 25 pt times the zoom was its
-        // failure.
         let scale = hourAfter / hourBefore
         let fixed: [CGFloat] = after.compactMap { later in
             guard let earlier = before.first(where: { $0.hour == later.hour }) else { return nil }
@@ -80,15 +63,9 @@ final class PinchZoomUITest: XCTestCase {
         }
         guard !fixed.isEmpty else { return XCTFail("the hours that were on screen scrolled away") }
         let point = fixed.reduce(0, +) / CGFloat(fixed.count)
-        // Evenly spaced hours always agree on the point; a disagreement means the grid was read
-        // mid-change.
         for value in fixed {
             XCTAssertEqual(value, point, accuracy: 8, "the hours were still moving: \(fixed.map { Int($0) })")
         }
-        // What this can tell: the point is where fingers could have been, the middle of the grid.
-        // A zoom that keeps the scroll offset, or grows from the first hour or the top of the
-        // screen, holds a point far outside it. (It can't tell a point a little off the fingers:
-        // XCUITest doesn't say where it put them.)
         let frame = grid.frame
         XCTAssertGreaterThan(point, frame.minY + frame.height / 3, "zoomed around a point near the top of the grid")
         XCTAssertLessThan(point, frame.minY + frame.height * 2 / 3, "zoomed around a point near the foot of the grid")

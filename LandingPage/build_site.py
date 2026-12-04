@@ -24,9 +24,6 @@ ROOT = HERE.parent
 SHOTS = HERE / "assets/screenshots"
 OUT = HERE / "site/assets/img"
 
-# name on the site, source capture, width in pixels (twice the widest it is shown). The site shows
-# the calendar-only App Store build; swapping a picture is changing its source here and running
-# `python3 LandingPage/build_site.py captures`.
 CAPTURES = [
     ("phone-plan", "calendar-only/iphone/raw/01-plan.png", 780),
     ("ipad-plan", "calendar-only/ipad/raw/01-plan.png", 1500),
@@ -51,7 +48,6 @@ def mark() -> Image.Image:
 def icons(tile: Image.Image) -> None:
     for name, size in [("apple-touch-icon.png", 180), ("favicon-48.png", 48)]:
         target = OUT.parent.parent / name
-        # Touch icons use an opaque full-bleed tile; the OS supplies its corner mask.
         icon = Image.open(ROOT / "Brand/BananaAppIconMaster.png").convert("RGB")
         icon = icon.resize((size, size), Image.LANCZOS)
         icon.save(target)
@@ -61,8 +57,6 @@ def icons(tile: Image.Image) -> None:
 def cloud_brand() -> None:
     """Keep the production/beta cloud app's separate static assets on this same identity."""
     cloud = ROOT / "Service/public/app/assets"
-    # A small embedded image keeps SVG consumers cache-compatible without shipping a
-    # 1254px source raster for a 36px header mark.
     import base64, io
     tile = Image.open(ROOT / "Brand/BananaMascotReference.png").convert("RGBA").resize((192, 192), Image.LANCZOS)
     encoded = io.BytesIO(); tile.save(encoded, "PNG", optimize=True)

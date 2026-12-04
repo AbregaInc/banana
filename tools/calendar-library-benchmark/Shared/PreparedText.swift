@@ -1,9 +1,6 @@
 import CoreText
 import Foundation
 
-// CTFont is documented safe across work queues. CTLine/CTRun stay inside the operation
-// that creates them; only immutable copied glyph/position arrays cross to the UI thread.
-// https://developer.apple.com/documentation/CoreText
 struct PreparedText: @unchecked Sendable {
     struct Style: @unchecked Sendable {
         let font: CTFont
@@ -38,7 +35,6 @@ struct PreparedText: @unchecked Sendable {
             return Run(font: font, glyphs: glyphs, positions: positions, inkStarts: starts, orderedInk: ordered)
         }
     }
-    // Logical retained payload for the bounded job-local memo, not process RSS.
     var payloadBytes: Int {
         runs.reduce(64) { $0 + 96 + $1.glyphs.count * MemoryLayout<CGGlyph>.stride
             + $1.positions.count * MemoryLayout<CGPoint>.stride
@@ -53,8 +49,6 @@ struct PreparedText: @unchecked Sendable {
                 var high = count
                 while low < high {
                     let middle = (low + high) / 2
-                    // Preserve antialiasing outside the mathematical ink bounds.
-                    // The bitmap oracle caught clipped accent pixels without this fringe.
                     if run.inkStarts[middle] < width + 1 { low = middle + 1 } else { high = middle }
                 }
                 count = low
@@ -69,9 +63,6 @@ struct PreparedText: @unchecked Sendable {
     }
 }
 
-// Owned by one sequential tile-preparation worker. No shared mutable cache, LRU,
-// global lifetime or cross-job invalidation. Stop retaining at either limit; misses
-// still render normally. Releasing/cancelling the job releases its prepared labels.
 final class RasterTextMemo {
     private struct Key: Hashable { let text: String; let hours: Bool }
     private let textStyle: PreparedText.Style, hourStyle: PreparedText.Style

@@ -2,7 +2,6 @@
 #if os(iOS) || os(macOS)
 import SwiftUI
 
-/// Selecting a meal logs it once; portions can be edited from the ordinary logged-meal row.
 struct RecentMealsView: View {
     let day: Date
     var onLogged: (() -> Void)? = nil

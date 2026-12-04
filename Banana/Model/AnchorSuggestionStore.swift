@@ -6,33 +6,18 @@ import UIKit
 import AppKit
 #endif
 
-/// What Banana has learned about when things are done, offered where they're done
-/// (docs/design/ANCHORED-TIMING.md, "Learning it, and moving to Taken"):
-/// - a Taken item, or a repeating reminder, that follows the same moment on most days is offered
-///   that moment (`AnchorSuggestions`) — in Taken, and above Plan's List;
-/// - a repeating reminder that's something you take is offered a move into Taken
-///   (`ReminderToTaken`), with its ticks as its doses and its repeat ended in Reminders.
-///
-/// History is read off what Banana already has: Health's workouts and nights, the meal log,
-/// Taken, and Reminders' completed reminders (read when the app comes forward, at most every ten
-/// minutes). "No" and "Not now" are kept in iCloud key-value storage, so the phone and the Mac
-/// each ask once.
 @MainActor
 final class AnchorSuggestionStore: ObservableObject {
     static let shared = AnchorSuggestionStore()
 
-    /// Moments Taken items have been following, offered in Taken.
     @Published private(set) var taken: [AnchorSuggestions.Suggestion] = []
-    /// Moments repeating reminders have been following, offered above List's Overdue.
     @Published private(set) var reminders: [AnchorSuggestions.Suggestion] = []
     #if BANANA_MODULE_FOOD
-    /// Repeating reminders that are something taken, offered a move into Taken.
     @Published private(set) var moves: [ReminderToTaken.Offer] = []
     #endif
 
     private let service = RemindersService()
     #if BANANA_MODULE_WORKOUTS
-    /// The app's Health store: workouts and nights.
     private weak var health: HealthKitStore?
     #endif
     private var started = false
@@ -40,21 +25,16 @@ final class AnchorSuggestionStore: ObservableObject {
     private var watches: Set<AnyCancellable> = []
     private var pendingRecompute: Task<Void, Never>?
     private var reading = false
-    /// Repeating reminders, and the ticks of the last 60 days, as last read from Reminders.
     private var repeating: [TaskInfo] = []
     private var ticks: [TaskInfo] = []
     private var readAt: Date?
-    /// Reminders moved to Taken here, hidden at once rather than when Reminders is next read.
     private var moved: Set<String> = []
 
     private static let declinedKey = "anchorSuggestions.declined.v1"
     private static let notNowKey = "reminderToTaken.notNow.v1"
-    /// Suggestions answered "No", by item and moment: a different moment may still be offered.
     private var declined: Set<String> = []
-    /// Reminders answered "Not now" to the move.
     private var notNowIDs: Set<String> = []
     #if DEBUG
-    /// `--timing-suggestions`: fixed offers for screenshots, and no EventKit.
     private var previewing = false
     #endif
 
@@ -66,7 +46,6 @@ final class AnchorSuggestionStore: ObservableObject {
             let declined = shared.declined, notNow = shared.notNowIDs
             shared.declined = Self.remembered(Self.declinedKey)
             shared.notNowIDs = Self.remembered(Self.notNowKey)
-            // Late arrivals for the data platform (this runs as one, `LegacyKVS`).
             SyncReport.changed(Self.syncDeclinedType, shared.declined.subtracting(declined).sorted())
             SyncReport.changed(Self.syncNotNowType, shared.notNowIDs.subtracting(notNow).sorted())
             shared.recomputeSoon()
@@ -78,8 +57,6 @@ final class AnchorSuggestionStore: ObservableObject {
             notNowIDs = []
             watchStores()
             recomputeSoon()
-            // `--timing-suggestions-accept` / `-move`: answered on their own, since a Simulator
-            // screenshot can't tap — so what follows (the toast, the item) can be looked at.
             let arguments = ProcessInfo.processInfo.arguments
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(2))
@@ -122,7 +99,6 @@ final class AnchorSuggestionStore: ObservableObject {
         NotificationCenter.default.publisher(for: forward)
             .sink { [weak self] _ in Task { await self?.refreshIfStale() } }
             .store(in: &watches)
-        // Once launch has settled: reading weeks of Reminders can wait a few seconds.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
             await self?.refreshIfStale()
@@ -141,10 +117,6 @@ final class AnchorSuggestionStore: ObservableObject {
         ReminderAnchors.shared.$rules.dropFirst().sink { [weak self] _ in self?.recomputeSoon() }.store(in: &watches)
     }
 
-    // MARK: - Reading
-
-    /// Reminders read again when the last read is older than `maxAge`. Everything else is read
-    /// off the stores whenever they change.
     func refreshIfStale(maxAge: TimeInterval = 10 * 60) async {
         if let readAt, Date().timeIntervalSince(readAt) < maxAge { return }
         await refresh()
@@ -159,7 +131,6 @@ final class AnchorSuggestionStore: ObservableObject {
         defer { reading = false }
         if service.authorized {
             let calendar = Calendar.current
-            // Taken's moves bring a longer history of ticks along; suggestions need their window.
             #if BANANA_MODULE_FOOD
             let historyDays = ReminderToTaken.historyDays
             #else
@@ -177,8 +148,6 @@ final class AnchorSuggestionStore: ObservableObject {
         recompute(now: now)
     }
 
-    /// After the stores have settled: `@Published` announces before it stores, and a sync's burst
-    /// of changes is one recompute.
     private func recomputeSoon() {
         pendingRecompute?.cancel()
         pendingRecompute = Task { @MainActor [weak self] in
@@ -187,8 +156,6 @@ final class AnchorSuggestionStore: ObservableObject {
             self?.recompute()
         }
     }
-
-    // MARK: - Deciding
 
     func recompute(now: Date = Date(), calendar: Calendar = .current) {
         #if DEBUG
@@ -204,7 +171,6 @@ final class AnchorSuggestionStore: ObservableObject {
         let doses = wellness.supplementLogs.filter { $0.date >= since }
         #endif
 
-        // The moments, in the order a tie goes: what happens, then what's ticked.
         var moments: [AnchorSuggestions.Moment] = []
         #if BANANA_MODULE_WORKOUTS
         moments += [
@@ -236,7 +202,6 @@ final class AnchorSuggestionStore: ObservableObject {
                                  anchoredTo: supplement.anchor?.moment))
         }
 
-        // The items: every Taken item, every repeating reminder.
         var items = wellness.supplements.map { supplement in
             AnchorSuggestions.Item(subject: .taken(supplement.id), name: supplement.name,
                                    done: AnchorSuggestions.observed(doses, for: supplement, calendar: calendar),
@@ -255,10 +220,7 @@ final class AnchorSuggestionStore: ObservableObject {
             .filter { !declined.contains($0.id) && !moved.contains(AnchorSuggestions.key($0.subject)) }
 
         #if BANANA_MODULE_FOOD
-        // Reminders that are something taken, unless one by that name is in Taken already.
         let inTaken = Set(wellness.supplements.map { Self.titleKey($0.name) })
-        // Something taken by name (`ReminderToTaken`, the bundled vocabulary), or — for a name no
-        // list knows — by the on-device model's guess (`TakenGuess`), asked once below.
         let offers = repeating
             .filter { reminder in
                 ReminderToTaken.isCandidate(title: reminder.title, recurrence: reminder.recurrence, completed: reminder.isCompleted)
@@ -279,7 +241,6 @@ final class AnchorSuggestionStore: ObservableObject {
         publish(taken: learned.filter(\.subject.isTaken), reminders: learned.filter { !$0.subject.isTaken },
                 moves: offers)
 
-        // Names no list knows, short enough to be a thing rather than a task: ask the model once.
         let unknown = repeating.filter { reminder in
             !ReminderToTaken.readsAsTaken(reminder.title) && !ReminderToTaken.mentionsNotTaken(reminder.title)
                 && TakenGuess.known(reminder.title) == nil
@@ -295,7 +256,6 @@ final class AnchorSuggestionStore: ObservableObject {
         #endif
     }
 
-    /// Only what changed: an unchanged list republished redraws Plan's List for nothing.
     #if BANANA_MODULE_FOOD
     private func publish(taken: [AnchorSuggestions.Suggestion], reminders: [AnchorSuggestions.Suggestion],
                          moves: [ReminderToTaken.Offer]) {
@@ -310,7 +270,6 @@ final class AnchorSuggestionStore: ObservableObject {
     }
     #endif
 
-    /// A reminder's ticks: completed copies under its stable id or its title.
     private static func completions(of externalID: String?, title: String, in list: [TaskInfo]) -> [Date] {
         let key = titleKey(title)
         return list.filter { ($0.externalID != nil && $0.externalID == externalID) || titleKey($0.title) == key }
@@ -321,9 +280,6 @@ final class AnchorSuggestionStore: ObservableObject {
         title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    // MARK: - Answers
-
-    /// "Make it so": due around the moment from now on, with Undo putting back what it had.
     func accept(_ suggestion: AnchorSuggestions.Suggestion) {
         let message = "\(suggestion.name) is now due \(Self.lowercasedFirst(AnchoredTiming.label(suggestion.anchor)))"
         switch suggestion.subject {
@@ -358,7 +314,6 @@ final class AnchorSuggestionStore: ObservableObject {
         }
     }
 
-    /// "No": not asked again for this item and moment, here or on the other devices.
     func decline(_ suggestion: AnchorSuggestions.Suggestion) {
         declined.insert(suggestion.id)
         remember(declined, Self.declinedKey)
@@ -367,14 +322,11 @@ final class AnchorSuggestionStore: ObservableObject {
     }
 
     #if BANANA_MODULE_FOOD
-    /// "Move to Taken…" on any repeating reminder, whatever its name says — the lists and the
-    /// model only decide what's offered unasked.
     func move(reminder occurrence: Occurrence) {
         guard let id = occurrence.reminderID else { return }
         let anchors = ReminderAnchors.shared
         let external = occurrence.reminderExternalID
         var due = occurrence.schedule.constraints?.deadline ?? occurrence.start
-        // Tied, today's due may have moved to its moment: its own time is what Taken keeps.
         if let usual = anchors.usualMinutes(externalID: external, title: occurrence.title),
            let own = Calendar.current.date(bySettingHour: usual / 60, minute: usual % 60, second: 0, of: due) {
             due = own
@@ -388,7 +340,6 @@ final class AnchorSuggestionStore: ObservableObject {
                 ?? reminders.first { $0.subject == subject }?.anchor))
     }
 
-    /// "Not now" to a move: not asked again for this reminder.
     func notNow(_ offer: ReminderToTaken.Offer) {
         notNowIDs.insert(offer.id)
         remember(notNowIDs, Self.notNowKey)
@@ -397,15 +348,12 @@ final class AnchorSuggestionStore: ObservableObject {
     }
     #endif
 
-    // MARK: - The data platform (docs/design/DATA-PLATFORM.md, `KeyValueAdapters`): one record per answer
-
     static let syncDeclinedType = "plan.declinedSuggestion"
     static let syncNotNowType = "plan.notNow"
 
     var syncDeclined: Set<String> { declined }
     var syncNotNow: Set<String> { notNowIDs }
 
-    /// Other devices' answers (false: taken back there), kept the usual way.
     func applySynced(declined changes: [String: Bool]) {
         let next = changes.reduce(into: declined) { set, change in
             if change.value { set.insert(change.key) } else { set.remove(change.key) }
@@ -427,10 +375,6 @@ final class AnchorSuggestionStore: ObservableObject {
     }
 
     #if BANANA_MODULE_FOOD
-    /// Moves a reminder into Taken, shown at once: the Taken item (with its anchor), its ticks of
-    /// the last 60 days as doses taken, and then — in Reminders — its repeat ended and it ticked,
-    /// so it stops coming back. If Reminders won't take the change, the Taken item goes again.
-    /// Undo puts the reminder back exactly and removes the Taken item and its doses.
     func move(_ offer: ReminderToTaken.Offer, now: Date = Date()) {
         let wellness = WellnessStore.shared
         let schedule = ReminderToTaken.schedule(for: offer)
@@ -457,7 +401,6 @@ final class AnchorSuggestionStore: ObservableObject {
         OccurrenceStore.shared.requestRecompute(reason: "moved to Taken")
         let service = service
         offerUndo("Moved \(offer.name) to Taken") { [weak self] in
-            // The reminder first: if it can't come back, the Taken item stays, so nothing is lost.
             if let ended {
                 do { try service.restoreRepeat(ended) } catch { return "Reminders didn\u{2019}t save the change" }
             }
@@ -481,19 +424,15 @@ final class AnchorSuggestionStore: ObservableObject {
         Task { await ToastCenter.shared.offerUndo(message, undo: undo) }
     }
 
-    /// "Before lunch" → "before lunch", inside a sentence.
     static func lowercasedFirst(_ text: String) -> String {
         text.prefix(1).lowercased() + text.dropFirst()
     }
-
-    // MARK: - Remembered answers
 
     private static func remembered(_ key: String) -> Set<String> {
         Set((LegacyKVS.shared.array(forKey: key) as? [String])
             ?? UserDefaults.standard.stringArray(forKey: key) ?? [])
     }
 
-    /// Kept to the most recent few hundred: an answer about an item long gone needn't travel.
     private func remember(_ answers: Set<String>, _ key: String) {
         #if DEBUG
         if previewing { return }
@@ -503,11 +442,7 @@ final class AnchorSuggestionStore: ObservableObject {
         UserDefaults.standard.set(list, forKey: key)
     }
 
-    // MARK: - Preview
-
     #if DEBUG
-    /// What the cards look like with a habit found: a Taken item that follows breakfast, and
-    /// Creatine, a reminder, after the workout — offered as an anchor in Plan and a move in Taken.
     private func publishPreview() {
         #if BANANA_MODULE_FOOD
         let wellness = WellnessStore.shared
@@ -532,7 +467,6 @@ final class AnchorSuggestionStore: ObservableObject {
                 reminders: reminders.filter { !declined.contains($0.id) },
                 moves: [offer].filter { !notNowIDs.contains($0.id) && !moved.contains($0.id) && !inTaken })
         #else
-        // Without Food there is no Taken: the reminder's anchor alone.
         let creatine = TimingAnchor(moment: .workout, minutes: 15)
         let subject = AnchorSuggestions.Item.Subject.reminder(externalID: "preview-creatine", title: "Creatine")
         var reminders: [AnchorSuggestions.Suggestion] = []

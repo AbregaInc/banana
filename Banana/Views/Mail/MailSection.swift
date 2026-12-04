@@ -1,19 +1,8 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// Mail, as a section of the app: up to four columns side by side — control, list, reading pane,
-/// details — as many as the width allows, with the open conversation full width over them.
-///
-/// Ordinary launches use the disk-backed Gmail source. Explicit test routes retain sample data.
-/// Startup and account consent are shared across windows; failures preserve saved data.
-///
-/// It observes one thing, `MailNavigation`, which changes when a conversation opens or closes,
-/// a place is chosen or a column is toggled, and never when the cursor moves (MAIL-UX 3.11). The
-/// session behind it is held by the app, so where he is survives the iOS tree being thrown away
-/// in the background and the Mac's sidebar leaving Mail and coming back.
 struct MailSection: View {
     @ObservedObject private var application = MailApplication.shared
-    /// The wide shell: Mail's place menu, the field and "…" are its one toolbar.
     @Environment(\.wideShell) private var wideShell
 
     var body: some View {
@@ -60,8 +49,6 @@ struct MailSection: View {
     }
 }
 
-/// Asking for an account's mail, or adding one: shared by the accounts menu at the top of Mail
-/// and the place menu of the bottom-bar shell's title, so either shows what is happening.
 @MainActor
 final class MailAccountActions: ObservableObject {
     static let shared = MailAccountActions()
@@ -86,7 +73,6 @@ final class MailAccountActions: ObservableObject {
     }
 }
 
-/// Each account, what it can do, and adding one: the items of an accounts menu.
 struct MailAccountsMenuItems: View {
     let source: MailLiveSource
     let accounts: [MailAccount]
@@ -129,13 +115,10 @@ private struct MailConnectionBar: View {
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
     @ObservedObject private var actions = MailAccountActions.shared
-    /// The new shells have the accounts in the title's menu: no row of their own.
     @Environment(\.bottomBarShell) private var bottomBarShellOnly
     @Environment(\.wideShell) private var wideShell
     private var bottomBarShell: Bool { bottomBarShellOnly || wideShell }
     var body: some View {
-        // In the shells it takes no room of its own: each notice brings its own margin, and with
-        // nothing to say there is nothing here at all (no padding, no gap).
         VStack(alignment: .leading, spacing: bottomBarShell ? 0 : 8) {
             if !bottomBarShell {
                 HStack {
@@ -178,7 +161,6 @@ private struct MailConnectionBar: View {
     }
 }
 
-/// Observes delivery status without invalidating the mail columns.
 private struct MailRefusalNotice: View {
     let source: MailLiveSource
     @ObservedObject var status: MailStatus
@@ -301,19 +283,13 @@ private struct MailRefusalSheet: View {
     }
 }
 
-/// Measures the room it has, chooses the columns for it (`MailArrangement`), and puts the open
-/// conversation over them. The width is read here and nowhere else.
 private struct MailScreen: View {
     let session: MailSession
     @ObservedObject private var navigation: MailNavigation
-    /// The shells have the places in the title's menu: no control column beside the list.
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
 
-    /// The conversation whose Details are open as a sheet.
     @State private var detailsSheet: MailReaderModel?
-    /// Between appearing and disappearing. Going to the background is not a disappearance to
-    /// SwiftUI, so the scene's phase is followed as well.
     @State private var onScreen = false
     @State private var screenID = UUID()
     @Environment(\.scenePhase) private var scenePhase
@@ -325,7 +301,6 @@ private struct MailScreen: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // The bottom-bar layout keeps its two columns: Details are its sheet.
             let arrangement = MailArrangement.choose(width: proxy.size.width,
                                                      wantsPane: navigation.showsPane,
                                                      wantsDetails: navigation.showsDetails && !bottomBarShell,
@@ -333,7 +308,6 @@ private struct MailScreen: View {
             ZStack {
                 MailColumns(session: session, arrangement: arrangement, scope: navigation.scope)
                     .accessibilityHidden(navigation.reader != nil)
-                // Over the columns, not instead of them: the list keeps its place underneath.
                 if let reader = navigation.reader {
                     MailConversationScreen(session: session, reader: reader,
                                            inlineComposer: !arrangement.isCompact)
@@ -345,8 +319,6 @@ private struct MailScreen: View {
             .onChange(of: arrangement.showsPane, initial: true) { _, shows in
                 session.setPaneVisible(shows)
             }
-            // "…" › Details and a tap on a sender, wherever they were asked from: one rule
-            // (`MailArrangement.detailsPlacement`) says the column or a sheet.
             .onChange(of: navigation.detailsAsks) { _, _ in
                 let placement = arrangement.detailsPlacement(besidePage: !bottomBarShell,
                                                              readerFullWidth: navigation.reader != nil)
@@ -377,9 +349,6 @@ private struct MailScreen: View {
         }
         .onDisappear { onScreen = false; session.leave(screen: screenID) }
         #if os(iOS)
-        // iOS suspends the app: Mail's requests are let go as it goes, rather than left to fail as
-        // "timed out" on return and hold the sync back, and taken up at once when it is back (a
-        // feed pass and the new mail's text, with the list reading as on entry).
         .onChange(of: scenePhase) { _, phase in
             guard onScreen else { return }
             if phase == .background { session.leave(screen: screenID) } else if phase == .active { session.enter(screen: screenID) }
@@ -387,14 +356,9 @@ private struct MailScreen: View {
         #endif
     }
 
-    /// A composer is a sheet where there is nowhere to write it in: a reply at a phone's width, and
-    /// a new message where there is no pane to hold it. Closing the sheet by any means keeps the
-    /// draft (6.3.8).
     private func sheetBinding(for arrangement: MailArrangement) -> Binding<Bool> {
         let needsSheet: Bool
         if bottomBarShell || wideShell {
-            // The shells write in the box: the bar's on a phone and an upright iPad, the reader's
-            // on an iPad on its side and the Mac (`MailComposerBox`). Never a sheet.
             needsSheet = false
         } else if let composer = navigation.composer {
             needsSheet = composer.host == nil ? !arrangement.showsPane : arrangement.isCompact
@@ -407,7 +371,6 @@ private struct MailScreen: View {
     }
 }
 
-/// The note, then the columns the arrangement has, each beside the next with a hairline between.
 private struct MailColumns: View {
     let session: MailSession
     let arrangement: MailArrangement
@@ -417,10 +380,7 @@ private struct MailColumns: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The approved shells go straight from the status bar to "Inbox ⌄": the sample note is
-            // the standalone page's.
             if session.isSample && !bottomBarShell && !wideShell { MailSampleNote(); MailDivider(axis: .horizontal) }
-            // An upright iPad: one top row over the list and the reader, as the approved image has.
             #if os(iOS)
             if bottomBarShell && arrangement.showsPane { MailShellTopRow(session: session) }
             #endif
@@ -446,7 +406,6 @@ private struct MailColumns: View {
         }
     }
 
-    /// A fixed column beside a pane, and the rest of the room when it stands alone.
     @ViewBuilder private var listColumn: some View {
         let column = MailListColumn(session: session, arrangement: arrangement, scope: scope)
         if arrangement.showsPane {
@@ -457,7 +416,6 @@ private struct MailColumns: View {
     }
 }
 
-/// The line that says whose mail this is: across the top of every column, in every width.
 private struct MailSampleNote: View {
     var body: some View {
         Text("Sample mail \u{2014} not connected to Gmail yet. Changes reset when Banana relaunches, except scheduled messages.")
@@ -471,7 +429,6 @@ private struct MailSampleNote: View {
     }
 }
 
-/// A hairline between two columns, or under a header.
 struct MailDivider: View {
     let axis: Axis
 

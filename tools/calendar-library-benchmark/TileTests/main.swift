@@ -57,9 +57,6 @@ struct TileChecks {
                             }
                             ids.formUnion(tile.ids); tileTimes.append(tile.preparationMS); tileBytes += tile.bytes
                         }
-                        // Integer translations of antialiased Core Graphics paths can round
-                        // an 8-bit channel by one level. Keep this bound explicit; geometry,
-                        // alpha/coverage loss and larger color differences must still fail.
                         check(maxChannelDifference <= 1, "Tile pixels differ by more than one 8-bit channel level")
                         check(ids == full.ids, "Tiles lost event coverage")
                         samples.append(["scale":scale,"width":width,"tileHeight":tileHeight,"fullMS":full.preparationMS,

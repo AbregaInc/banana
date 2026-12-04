@@ -34,15 +34,12 @@ final class MailIndexWriterTests: XCTestCase {
         try stores.searchWriter.close()
         try stores.blobs.close()
         try stores.index.close()
-        // Reopen independently to verify persisted rows rather than an in-memory return value.
         let reopened = try await Task.detached { try MailStores.open(directories, migrations: MailSlices.migrations()) }.value
         let rows = try await MailIndexReader(stores: reopened).page(page(.unified(.inbox)))
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows.first?.subject, "Real subject")
         XCTAssertEqual(rows.first?.people.first?.a, "sender@example.com")
         XCTAssertEqual(rows.first?.recipients.first?.a, "a@example.com")
-        // The snooze time is the labels' (MAIL-ENGINE 8): a conversation with none has no wake time,
-        // whatever an older summary held. Attention is his, and is kept.
         XCTAssertNil(rows.first?.wakeAt)
         let attention = try await reopened.index.read { try Int.fetchOne($0, sql: "SELECT attended_at FROM thread WHERE thread_pk=1") }
         XCTAssertEqual(attention, 42)
@@ -93,8 +90,6 @@ final class MailIndexWriterTests: XCTestCase {
         let count = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT message_count FROM thread WHERE thread_pk=1") }
         XCTAssertEqual(count, 0)
     }
-    /// Snoozed is the labels' to say (MAIL-ENGINE 8): a refresh that finds the Snoozed label and no
-    /// INBOX lists it there with its time, and one that finds it back in the inbox takes it out.
     func testSnoozedMembershipFollowsTheLabelsAndLabelMetadataIsKept() async throws {
         let stores = try await stores()
         let name = BananaLabelRules.snoozedName(until: Date(timeIntervalSince1970: 1_794_042_000))

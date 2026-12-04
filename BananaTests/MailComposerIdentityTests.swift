@@ -1,10 +1,6 @@
 #if DEBUG || MAIL_FIXTURES
 import XCTest
 
-/// Who a message is from and what signs it (MAIL-UX 6.3.3, 6.3.4): From shown only when there is a
-/// choice, a reply from the address the message was sent to, a change of From swapping the
-/// signature with it, and a signature that is its own block, comes off for one message, and is
-/// never mangled by editing the text.
 @MainActor
 final class MailComposerIdentityTests: XCTestCase {
 
@@ -16,9 +12,6 @@ final class MailComposerIdentityTests: XCTestCase {
         part?.text?.blocks.map { MailAttributedText.plain($0.runs) } ?? []
     }
 
-    // MARK: From
-
-    /// A source with one address to send as: nothing to choose.
     @MainActor
     private final class OneIdentity: MailSource {
         var accounts: [MailAccount] {
@@ -113,8 +106,6 @@ final class MailComposerIdentityTests: XCTestCase {
         XCTAssertEqual(sent.from.address, alias)
     }
 
-    // MARK: The signature
-
     func testANewMessageAndAReplyBothCarryTheirSignatureAsAPartOfTheDraft() async {
         let h = MailWriteHarness()
         let new = await h.newMessage()
@@ -172,7 +163,6 @@ final class MailComposerIdentityTests: XCTestCase {
         composer.removeSignature()
         h.session.closeComposer()
 
-        // The next message has it again.
         let next = await h.newMessage()
         XCTAssertNotNil(next.signature)
     }

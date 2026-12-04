@@ -1,6 +1,5 @@
 import XCTest
 
-/// A legacy channel as `MoveOver` sees it: what it was told, and when it drained.
 @MainActor
 final class FakeLegacyChannel: LegacyChannel {
     let name: String
@@ -10,12 +9,10 @@ final class FakeLegacyChannel: LegacyChannel {
     let events: SpaceSyncTests.LogBox
     var result = DrainResult()
     var failing = false
-    /// Run as the drain starts (a test changes the world mid-sequence).
     var onDrain: (() -> Void)?
     private(set) var drains = 0
     private(set) var modesSet: [LegacyCloudMode] = []
     private(set) var modeAtDrain: [LegacyCloudMode] = []
-    /// How often the move said it kept a drain's result.
     private(set) var kept = 0
 
     struct Offline: Error {}
@@ -45,20 +42,16 @@ final class FakeLegacyChannel: LegacyChannel {
         onDrain?()
         if hang {
             hang = false
-            try? await Task.sleep(for: .seconds(10))   // a fetch stalled while the app was suspended
+            try? await Task.sleep(for: .seconds(10))
         }
-        // As the zone poller does: only the move's background time running out stops a drain.
         if LegacyCloud.drainExpired { throw Interrupted() }
         if failing { throw Offline() }
         return result
     }
 
-    /// The next drain hangs (for longer than the move waits).
     var hang = false
 }
 
-/// The move off iCloud on one device and between devices (docs/design/DATA-PLATFORM.md §3
-/// "Seeding", §8), with fake legacy channels and the in-memory service.
 @MainActor
 final class MoveOverTests: XCTestCase {
     private var catalog: DataCatalog!
@@ -68,9 +61,7 @@ final class MoveOverTests: XCTestCase {
     private var now = Date()
     private let extra = "plan.extra"
     private let meal = "food.meal"
-    /// The devices `/v1/account` counts as active.
     private var devices: [String] = ["phone"]
-    /// The ages of `/v1/account` the move asked for.
     private var asked: [TimeInterval] = []
 
     private func mirrorFile(_ device: String) -> URL {
@@ -94,10 +85,9 @@ final class MoveOverTests: XCTestCase {
         MoveOver.onHealthConsentChanged = nil
     }
 
-    /// `file`: a mirror on disk, so a relaunch opens the same one again.
     private func engine(_ device: String, hub: Bool, store: TestStore, file: URL? = nil) async throws -> SpaceSync {
         var config = SpaceSync.Configuration(device: device, isHub: hub, catalog: catalog)
-        config.debounce = .seconds(3_600)   // the tests run passes themselves
+        config.debounce = .seconds(3_600)
         let events = self.events!
         config.log = { events.add("\(device): \($0)") }
         let mirror = try file.map { try RecordMirror(url: $0) } ?? RecordMirror()
@@ -108,7 +98,6 @@ final class MoveOverTests: XCTestCase {
         return engine
     }
 
-    /// `/v1/account` as the service works it out from what the devices reported.
     private func account() -> MoveOver.Account {
         let states = server.syncStates
         let phone = states["phone"]
@@ -117,7 +106,6 @@ final class MoveOverTests: XCTestCase {
         return MoveOver.Account(hasIPhone: devices.contains("phone"), seeded: seeded, allFlipped: flipped, icloud: "keep")
     }
 
-    /// Each device's own defaults: the modes' floor is the device's, not the account's.
     private var deviceDefaults: [String: UserDefaults] = [:]
 
     private func modes(_ device: String) -> LegacyCloudModeStore {
@@ -141,8 +129,6 @@ final class MoveOverTests: XCTestCase {
     }
 
     private func item(_ title: String) -> [String: JSONValue] { ["title": .string(title)] }
-
-    // MARK: - Order
 
     func testTheHubSeedsFirstAndASpokeWaitsReadWriteUntilThen() async throws {
         let phoneStore = TestStore(types: [extra])
@@ -254,8 +240,6 @@ final class MoveOverTests: XCTestCase {
         XCTAssertEqual(phone.state.personal.phase, .flipped)
     }
 
-    // MARK: - Coverage and consent
-
     func testNothingMovesWithoutAdaptersForEveryTypeAChannelCarries() async throws {
         let store = TestStore(types: [extra])
         let phoneModes = modes("phone")
@@ -267,7 +251,6 @@ final class MoveOverTests: XCTestCase {
         XCTAssertEqual(phoneModes.mode(.personal), .readWrite)
         XCTAssertNil(server.syncStates["phone"])
 
-        // A legacy arrival before the seed is ignored: the seed will read the store whole.
         store.items[extra] = ["late": item("Late")]
         LegacyCloud.applyingFromCloud { MoveOver.changed(type: extra, ids: ["late"]) }
         await Task.yield()
@@ -278,7 +261,7 @@ final class MoveOverTests: XCTestCase {
 
     func testWithoutTheConsentHealthLeavesICloudAndStaysOnTheDevice() async throws {
         server.consent = false
-        devices = ["phone", "mac"]   // the readers stay on: the Mac hasn't flipped
+        devices = ["phone", "mac"]
         let store = TestStore(types: [extra, meal])
         store.items[extra] = ["a": item("A")]
         store.items[meal] = ["m": item("Oats")]
@@ -299,7 +282,6 @@ final class MoveOverTests: XCTestCase {
         XCTAssertNotNil(server.syncStates["phone"]?.flippedAt, "nothing writes iCloud: a declined consent doesn't hold the gate")
         XCTAssertEqual(server.syncStates["phone"]?.seeded, [extra])
 
-        // An old build's meal, read now: it stays here.
         LegacyCloud.applyingFromCloud {
             store.items[meal]?["late"] = item("Late")
             MoveOver.changed(type: meal, ids: ["late"])
@@ -322,7 +304,7 @@ final class MoveOverTests: XCTestCase {
         let phoneModes = modes("phone")
         let health = FakeLegacyChannel("wellness", tier: .health, types: [meal], modes: phoneModes, events: events)
         let server = self.server!
-        health.onDrain = { server.offline = ["phone"] }   // the seed can't go up yet
+        health.onDrain = { server.offline = ["phone"] }
         let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
                          channels: [health], adapters: [store], modes: phoneModes)
         await phone.start(listening: false)
@@ -373,8 +355,6 @@ final class MoveOverTests: XCTestCase {
         try await waitUntil { heard == [true, false] }
     }
 
-    // MARK: - What the drain found
-
     func testItemsDeletedElsewhereBeforeTheSeedAreDroppedNotSeeded() async throws {
         let store = TestStore(types: [meal])
         store.items[meal] = ["m1": item("Oats"), "m2": item("Deleted on the Mac")]
@@ -394,7 +374,7 @@ final class MoveOverTests: XCTestCase {
         let phoneStore = TestStore(types: [extra])
         phoneStore.items[extra] = ["x": item("X"), "y": item("Y")]
         let macStore = TestStore(types: [extra])
-        macStore.items[extra] = ["y": item("Y")]   // x deleted here; iCloud never got the delete
+        macStore.items[extra] = ["y": item("Y")]
         devices = ["phone", "mac"]
         let phoneModes = modes("phone"), macModes = modes("mac")
         let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: phoneStore),
@@ -416,8 +396,6 @@ final class MoveOverTests: XCTestCase {
         XCTAssertTrue(mac.state.personal.pendingDeletes.isEmpty)
     }
 
-    // MARK: - After the seed
-
     func testLateArrivalsEnterWithTheirSeedClocks() async throws {
         let store = TestStore(types: [extra])
         store.items[extra] = ["a": item("A")]
@@ -428,7 +406,6 @@ final class MoveOverTests: XCTestCase {
         await phone.start(listening: false)
         XCTAssertEqual(phone.state.personal.phase, .flipped)
 
-        // An old-build iPad's edit, two days old, applied by the read-only legacy reader.
         let edited = now.addingTimeInterval(-2 * 86_400)
         LegacyCloud.applyingFromCloud {
             store.items[extra]?["late"] = item("From the old iPad")
@@ -439,7 +416,6 @@ final class MoveOverTests: XCTestCase {
         let clock = try XCTUnwrap(server.record(extra, "late")?.clocks["title"])
         XCTAssertEqual(HLC(clock)?.ms, HLCClock.ms(edited), "the item's own edit time, not a fresh clock")
 
-        // This device's own edit, outside an apply, gets a fresh clock.
         store.items[extra]?["a"] = item("A, edited")
         MoveOver.changed(type: extra, ids: ["a"])
         await engine.syncNow(reason: "test")
@@ -453,7 +429,7 @@ final class MoveOverTests: XCTestCase {
         let phoneModes = modes("phone")
         let channel = FakeLegacyChannel("controls", tier: .personal, types: [extra], modes: phoneModes, events: events)
         let server = self.server!
-        channel.onDrain = { server.offline = ["phone"] }   // the network goes as the seed is about to go up
+        channel.onDrain = { server.offline = ["phone"] }
         let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
                          channels: [channel], adapters: [store], modes: phoneModes)
         await phone.start(listening: false)
@@ -475,7 +451,7 @@ final class MoveOverTests: XCTestCase {
         store.items[extra] = ["a": item("A")]
         let phoneModes = modes("phone")
         let channel = FakeLegacyChannel("controls", tier: .personal, types: [extra], modes: phoneModes, events: events)
-        devices = ["phone", "mac"]   // the Mac never flips
+        devices = ["phone", "mac"]
         let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
                          channels: [channel], adapters: [store], modes: phoneModes)
         await phone.start(listening: false)
@@ -520,7 +496,6 @@ final class MoveOverTests: XCTestCase {
         await first.start(listening: false)
         XCTAssertEqual(first.state.personal.phase, .flipped)
 
-        // Relaunched: the same mirror file opened by a new engine.
         let relaunched = try await engine("phone", hub: true, store: store, file: file)
         let again = move("phone", hub: true, engine: relaunched, channels: [channel], adapters: [store], modes: phoneModes)
         XCTAssertEqual(again.state, first.state, "kept for the account")
@@ -533,7 +508,7 @@ final class MoveOverTests: XCTestCase {
         let store = TestStore(types: [extra])
         store.items[extra] = ["a": item("A")]
         let phoneModes = modes("phone")
-        phoneModes.set(.readOnly, for: .personal)   // kept before the crash; the phase wasn't
+        phoneModes.set(.readOnly, for: .personal)
         let channel = FakeLegacyChannel("controls", tier: .personal, types: [extra], modes: phoneModes, events: events)
         let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
                          channels: [channel], adapters: [store], modes: phoneModes)
@@ -557,8 +532,6 @@ final class MoveOverTests: XCTestCase {
         await first.start(listening: false)
         XCTAssertEqual(first.state.personal.phase, .seeding)
 
-        // Relaunched after a crash that kept the phase but not the mode (a device's fresh defaults
-        // stand in for that), and with "gone" back in the store, as if the drop hadn't happened.
         server.offline = []
         store.items[extra]?["gone"] = item("Deleted elsewhere")
         var state = first.state
@@ -627,20 +600,16 @@ final class MoveOverTests: XCTestCase {
         await mac.start(listening: false)
         XCTAssertEqual(mac.state.personal.phase, .waiting, "the iPhone hasn't seeded")
 
-        // The person deletes x and z on the Mac meanwhile, then makes z again; the store reports it
-        // through the move's hooks, as the app's do (the iPhone's x arriving later is an echo).
         macStore.viaMoveOver = true
         macStore.delete(extra, "x")
         macStore.delete(extra, "z")
         macStore.set(extra, "z", item("Z again"))
         XCTAssertEqual(mac.state.personal.pendingDeletes, [extra: ["x"]], "held in the move's state; z's delete no longer stands")
 
-        // Relaunched before the seed: the same mirror, a new engine and move.
         let relaunched = move("mac", hub: false, engine: try await engine("mac", hub: false, store: macStore, file: file),
                               channels: [channel], adapters: [macStore], modes: macModes)
         XCTAssertEqual(relaunched.state.personal.pendingDeletes, [extra: ["x"]])
 
-        // The iPhone seeds, x included; the Mac moves.
         await phoneEngine.seed(types: [extra])
         try await phoneEngine.reportSyncState(seededAt: Date(), flippedAt: nil)
         await relaunched.start(listening: false)
@@ -664,7 +633,6 @@ final class MoveOverTests: XCTestCase {
         await phone.start(listening: false)
         XCTAssertEqual(phone.state.personal.phase, .flipped)
 
-        // An old build's change to "a" is being applied, and waits on the store meanwhile.
         let extra = self.extra
         let batch = Task { @MainActor in
             await LegacyCloud.applyingFromCloud(LegacyCloud.ApplyScope([extra: ["a"]])) {
@@ -675,7 +643,7 @@ final class MoveOverTests: XCTestCase {
         XCTAssertTrue(LegacyCloud.isApplyingFromCloud(type: extra, id: "a"))
         XCTAssertFalse(LegacyCloud.isApplyingFromCloud(type: extra, id: "b"))
         store.items[extra]?["b"] = nil
-        MoveOver.deleted(type: extra, ids: ["b"])   // the person deletes "b" here, meanwhile
+        MoveOver.deleted(type: extra, ids: ["b"])
         await batch.value
         await engine.syncNow(reason: "test")
         XCTAssertNil(server.visible(type: extra)["b"], "this device's delete reached the space")
@@ -758,7 +726,7 @@ final class MoveOverTests: XCTestCase {
                          channels: [FakeLegacyChannel("p", tier: .personal, types: [extra], modes: modes("phone"), events: events)],
                          adapters: [phoneStore], modes: modes("phone"))
         await phone.start(listening: false)
-        channel.onDrain = { server.offline = ["mac"] }   // the Mac's seed can't be acknowledged yet
+        channel.onDrain = { server.offline = ["mac"] }
         await mac.advance()
         XCTAssertEqual(mac.state.personal.phase, .seeding)
         asked = []
@@ -773,8 +741,6 @@ final class MoveOverTests: XCTestCase {
         XCTAssertFalse(partial.returningChecked)
         XCTAssertEqual(try JSONDecoder().decode(MoveOver.State.self, from: Data("{}".utf8)), MoveOver.State())
     }
-
-    // MARK: - In the background
 
     func testAStepHoldsBackgroundTimeAndItsDrainsGoOnInTheBackground() async throws {
         let store = TestStore(types: [extra])
@@ -806,7 +772,7 @@ final class MoveOverTests: XCTestCase {
         let phoneModes = modes("phone")
         let channel = FakeLegacyChannel("controls", tier: .personal, types: [extra], modes: phoneModes, events: events)
         var expire: (@MainActor () -> Void)?
-        channel.onDrain = { expire?(); expire = nil }   // iOS takes the time back mid-drain, once
+        channel.onDrain = { expire?(); expire = nil }
         var holds = 0
         let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
                          channels: [channel], adapters: [store], modes: phoneModes,
@@ -820,7 +786,7 @@ final class MoveOverTests: XCTestCase {
         XCTAssertFalse(LegacyCloud.drainExpired, "the next step starts with fresh time")
         XCTAssertTrue(events.all.contains { $0.contains("didn't drain") && $0.contains("Interrupted") })
 
-        await phone.advance()   // the next pass, a push, the foreground, a background refresh
+        await phone.advance()
         XCTAssertEqual(channel.drains, 2)
         XCTAssertEqual(phone.state.personal.phase, .flipped)
     }
@@ -839,7 +805,7 @@ final class MoveOverTests: XCTestCase {
         XCTAssertEqual(phone.state.personal.phase, .waiting)
         XCTAssertTrue(events.all.contains { $0.contains("didn't drain") && $0.contains("DrainTimedOut") })
 
-        await phone.advance()   // not stuck: the next step runs
+        await phone.advance()
         XCTAssertEqual(channel.drains, 2)
         XCTAssertEqual(phone.state.personal.phase, .flipped)
     }
@@ -872,13 +838,11 @@ final class MoveOverTests: XCTestCase {
         let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
                          channels: [channel], adapters: [store], modes: phoneModes)
         async let first: Void = phone.start(listening: false)
-        async let second: Void = phone.advance()   // the while-playing look, meanwhile
+        async let second: Void = phone.advance()
         _ = await (first, second)
         XCTAssertEqual(channel.drains, 1, "one drain: the second step joined the running one")
         XCTAssertTrue([.flipped, .off].contains(phone.state.personal.phase), "moved (and, the only device, its readers off)")
     }
-
-    // MARK: - Returning person
 
     func testANewDeviceThatFindsTheSpaceInUseFinishesOnboarding() async throws {
         server.inject(extra, "a", set: item("A"), clock: HLC(ms: 1_760_000_000_000, counter: 0, device: "phone").text)
@@ -904,8 +868,6 @@ final class MoveOverTests: XCTestCase {
         XCTAssertTrue(phone.state.returningChecked)
     }
 
-    // MARK: - Helpers
-
     private func waitUntil(timeout: TimeInterval = 5, _ condition: @escaping () -> Bool) async throws {
         let end = Date().addingTimeInterval(timeout)
         while !condition() {
@@ -914,8 +876,6 @@ final class MoveOverTests: XCTestCase {
         }
     }
 }
-
-// MARK: - The progress line (Settings › Banana account)
 
 extension MoveOverTests {
     func testTheProgressLineSaysWhatTheMoveDoesInFewestWords() {
@@ -946,9 +906,8 @@ extension MoveOverTests {
         await phone.start(listening: false)
         XCTAssertEqual(duringDrain?.stage, .reading("voice notes"), "while the drain reads")
         XCTAssertEqual(phone.progressNow?.stage, .reading("voice notes"), "a drain that stopped goes again from there")
-        try await waitUntil { MoveOver.progress.value?.stage == .reading("voice notes") }   // published for Settings
+        try await waitUntil { MoveOver.progress.value?.stage == .reading("voice notes") }
 
-        // The drain ends; the seed can't go up yet.
         channel.failing = false
         let server = self.server!
         channel.onDrain = { server.offline = ["phone"] }
@@ -963,7 +922,7 @@ extension MoveOverTests {
         XCTAssertNil(phone.progressNow, "nothing once flipped")
         XCTAssertNil(phone.state.seedTotal)
         phone.stop()
-        try await waitUntil { MoveOver.progress.value == nil }   // stopped: no line
+        try await waitUntil { MoveOver.progress.value == nil }
     }
 
     func testASpokeSaysItWaitsForTheIPhone() async throws {

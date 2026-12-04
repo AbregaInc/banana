@@ -1,9 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// A contiguous run of reader blocks suitable for one native selectable text view, split around
-/// non-prose elements (pictures, tables, rules) and the quote-fold control so long messages
-/// still virtualize cleanly inside `LazyVStack` while allowing multi-paragraph selection.
 enum MailTextSegment: Equatable, Sendable {
     case prose(Range<Int>)
     case nonProse(Int)
@@ -62,8 +59,6 @@ enum MailTextSegments {
 }
 
 extension MailReaderTime {
-    /// Local-time annotation shown beside a foreign-timezone timestamp in an email body, or nil
-    /// when the viewer's timezone matches the source timezone's offset at that date.
     static func localBadge(for note: Note, zone: TimeZone, locale: Locale) -> (display: String, spoken: String)? {
         guard zone.secondsFromGMT(for: note.date) != note.sourceZone.secondsFromGMT(for: note.date) else {
             return nil

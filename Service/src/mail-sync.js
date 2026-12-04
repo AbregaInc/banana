@@ -1,6 +1,3 @@
-// The devices' side of the shared cloud mailbox (docs/design/MAIL-CLOUD-SYNC.md): the feed, the
-// catch-up check, content served from the mailbox, and the hooks the other Mail routes call.
-
 import { mailLink } from "./mail-grant.js";
 import { featureAllowed, googleCapabilities } from "./feature-access.js";
 import { parseSenderPolicy, senderKey } from "./sender-policy.js";
@@ -20,7 +17,6 @@ export async function mailSenderPolicy(deps, account, request) {
 const fail = (status, message) => ({ status, body: { error: { code: status, message } } });
 const ID = (x) => typeof x === "string" && x.length > 0 && x.length <= 256 && !/[\x00-\x1f]/.test(x);
 
-/** The account's Mail link when it may read now, or a refusal. The same checks as /v1/mail/read. */
 async function readableLink(deps, account, email) {
   if (!deps.mailboxes) return { refusal: fail(404, "Not found.") };
   if (typeof email !== "string" || email.length > 320) return { refusal: fail(400, "bad_request") };
@@ -30,7 +26,6 @@ async function readableLink(deps, account, email) {
   return { link };
 }
 
-/** The mailbox of a Google identity, if a device has started one. */
 export async function existingMailbox(deps, sub) {
   if (!deps.mailboxes) return null;
   return (await deps.db.first("SELECT 1 AS x FROM mail_mailboxes WHERE google_sub = ?", sub)) ? deps.mailboxes.get(sub) : null;
@@ -76,9 +71,6 @@ export async function mailCheck(deps, account, request) {
 
 const formatOf = (request) => request.query.find((x) => x.name === "format")?.value ?? "full";
 
-/** Reads the mailbox answers instead of Gmail: a message's full content and an attachment from
- * the store (Google once on a miss), and the profile from its own position. Everything else, and
- * every account without a mailbox, goes to Gmail as before (null). */
 export async function mailboxRead(deps, vault, link, request) {
   const cached = (request.resource === "message" && formatOf(request) === "full") || request.resource === "attachment";
   if (!cached && request.resource !== "profile") return null;
@@ -97,45 +89,37 @@ export async function mailboxRead(deps, vault, link, request) {
     if (!object) throw new Error("content missing");
     plain = await vault.openBytes(state.aad, new Uint8Array(await new Response(object.body).arrayBuffer()));
   } catch {
-    await mailbox.lost(request.id);   // the next read fetches it again
+    await mailbox.lost(request.id);
     return null;
   }
   const body = JSON.parse(new TextDecoder().decode(plain));
   if (request.resource === "message" && state.known) {
-    // The stored content with the mailbox's current labels and the position they reflect.
     body.labelIds = state.labels;
     body.historyId = String(state.history);
   }
   return { status: 200, body };
 }
 
-/** After a device's label change reached Gmail: the mailbox reads it, so other devices see it.
- * `labels`: the ids it added, so a label the mailbox has no name for is read again. */
 export async function noteMailAction(deps, sub, ids, labels = []) {
   try { await (await existingMailbox(deps, sub))?.noteAction(ids, labels); }
   catch (error) { console.log(`mailbox: action note failed (${error.name})`); }
 }
-/** A label a device had Gmail make (Banana's snooze labels): the mailbox knows its name at once. */
 export async function noteMailLabel(deps, sub, label) {
   try { await (await existingMailbox(deps, sub))?.noteLabel(label); }
   catch (error) { console.log(`mailbox: label note failed (${error.name})`); }
 }
-/** After a draft or a send: the mailbox polls history now. */
 export async function pokeMailbox(deps, sub) {
   try { await (await existingMailbox(deps, sub))?.poke(); }
   catch (error) { console.log(`mailbox: poke failed (${error.name})`); }
 }
-/** Mail turned off, the Google account unlinked, the Banana account deleted: all of it goes. */
 export async function wipeMailbox(deps, sub) {
   if (!deps.mailboxes) return;
   await deps.mailboxes.get(sub).wipe();
   await deps.db.run("DELETE FROM mail_mailboxes WHERE google_sub = ?", sub);
 }
 
-// ---- bulk content (MAIL-CLOUD-SYNC §5a) ----
-
 export const CONTENT_IDS_MOST = 50;
-export const CONTENT_BYTES_MOST = 8 * 1024 * 1024;   // a response stops here; the rest is "later"
+export const CONTENT_BYTES_MOST = 8 * 1024 * 1024;
 
 export function parseMailContent(x) {
   if (!x || typeof x.email !== "string" || x.email.length > 320 || !Array.isArray(x.ids) || x.ids.length < 1
@@ -143,12 +127,6 @@ export function parseMailContent(x) {
   return { email: x.email.toLowerCase(), ids: [...new Set(x.ids)] };
 }
 
-/** Many messages' stored content in one answer, for a device's pull. Only from the store: nothing
- * here asks Google, so a pull costs no Gmail quota. Each entry is the stored Gmail `full` message
- * with the mailbox's current labels and position, or `{id, missing}` (not stored yet: read it one
- * by one, or wait for the fill), `{id, gone}` (Gmail deleted it) or `{id, later}` (the answer is
- * full: ask again). An account reads only its own mailbox: the session's account must hold this
- * address's Mail link, and the content opens only with its own sub and id (the AAD). */
 export async function mailContent(deps, vault, account, request) {
   const { link, refusal } = await readableLink(deps, account, request.email);
   if (refusal) return refusal;
@@ -161,8 +139,6 @@ export async function mailContent(deps, vault, account, request) {
     if (!state.key) { messages.push(state.gone ? { id: state.id, gone: true } : { id: state.id, missing: true }); continue; }
     if (bytes >= CONTENT_BYTES_MOST) { messages.push({ id: state.id, later: true }); continue; }
     const object = await deps.blobs.get(state.key);
-    // The budget counts what is stored before it is read: an answer holds at most
-    // CONTENT_BYTES_MOST, or one message alone (at most CACHE_MOST) when that is larger.
     if (object && bytes > 0 && bytes + Number(object.size) > CONTENT_BYTES_MOST) {
       await object.body?.cancel?.().catch(() => {});
       messages.push({ id: state.id, later: true });
@@ -180,7 +156,6 @@ export async function mailContent(deps, vault, account, request) {
       continue;
     }
     if (state.known) { body.labelIds = state.labels; body.historyId = String(state.history); }
-    // Attachment text (MAIL-CLOUD-SYNC §5b), when the mailbox has read it: [{partId, name, text}].
     let attachmentText;
     if (state.textKey) {
       try {
@@ -197,10 +172,6 @@ export async function mailContent(deps, vault, account, request) {
   return { status: 200, body: { version: 1, messages } };
 }
 
-// ---- Gmail push (MAIL-CLOUD-SYNC §2a) ----
-
-/** The Pub/Sub push body's notice: `{emailAddress, historyId}` in base64 `message.data`. Only the
- * address is used, to find the mailbox; the historyId wakes nothing beyond "read history now". */
 export function parsePushNotice(x) {
   const data = x?.message?.data;
   if (typeof data !== "string" || data.length > 4096) return null;
@@ -211,9 +182,6 @@ export function parsePushNotice(x) {
   } catch { return null; }
 }
 
-/** Pub/Sub's push: verified (its OIDC token, our audience, our service account), then the mailbox
- * of that address is woken. Unknown addresses and malformed notices are acknowledged (204) so
- * Pub/Sub does not retry them; a bad or missing token is refused (401). */
 export async function mailPush(deps, authorization, body) {
   const audience = deps.config.mailPushAudience || `${deps.config.publicUrl}/v1/mail/push`;
   const serviceAccount = deps.config.mailPushServiceAccount;
@@ -231,7 +199,6 @@ export async function mailPush(deps, authorization, body) {
   return { status: 204, woke: true };
 }
 
-/** Before Mail access is forgotten: end the mailbox's Gmail watch while a token still works. */
 export async function stopMailWatch(deps, sub) {
   try { await (await existingMailbox(deps, sub))?.stopWatch(); }
   catch (error) { console.log(`mailbox: watch stop failed (${error.name})`); }

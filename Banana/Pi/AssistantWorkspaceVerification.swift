@@ -2,7 +2,6 @@
 #if DEBUG
 import Foundation
 
-/// Runs the real model and native adapters in the existing isolated verification store.
 @MainActor enum AssistantWorkspaceVerification {
     static func verifyAgendaTimes() throws {
         let cases: [(String, String, String)] = [
@@ -75,7 +74,6 @@ import Foundation
                 }
             }
             report["relativeDaysRefreshAcrossMidnightAndTimezones"] = true
-            // Fixed clocks cover the evening regression independently of test run time.
             let cal = AssistantLocalDay.calendar()
             let base = try AssistantLocalDay.date("2026-11-02")
             let evening = cal.date(bySettingHour: 22, minute: 0, second: 0, of: base)!
@@ -105,7 +103,6 @@ import Foundation
             try await assistant.verifyColdReopen()
             guard assistant.workspace?.action == meal else { throw AssistantFailure(message: "Cold reopen lost the meal draft") }
             report["mealDraftRestored"] = true
-            // The same native commit path as the shared editor, with its stable Pi draft ID.
             guard let operation = UUID(uuidString: meal.id) else { throw AssistantFailure(message: "Missing meal identity") }
             mealID = operation
             let saved = MealEntry(id: operation, date: try AssistantLocalDay.date(meal.day!), items: resolved.map { $0.asMealItem() }, source: .manual, name: meal.title)
@@ -158,7 +155,6 @@ import Foundation
             try await send("Open the Nutrition page.", assistant)
             guard assistant.workspace?.action?.kind == .navigation, assistant.workspace?.action?.section == "nutrition" else { throw AssistantFailure(message: "Page navigation was not offered") }
             report["pageNavigation"] = true
-            // A nutrition chart replaces an older action card in the same conversation.
             try await send("Show my protein this month", assistant)
             guard assistant.surface?.metric == .protein, assistant.workspace?.action == nil else { throw AssistantFailure(message: "Nutrition did not supersede the prior workspace") }
             report["workspaceTransitions"] = true
@@ -175,8 +171,6 @@ import Foundation
             }
             guard rejected == 5 else { throw AssistantFailure(message: "Native workspace validation accepted malformed fields") }
             report["nativeInvalidInputsRejected"] = rejected
-            // Exercise the ambiguity missed by smaller models in one-turn probes,
-            // through Pi's actual tool validation and continuation loop.
             await assistant.newConversation()
             try await send("Create an event called Pi Integration Dinner tomorrow.", assistant, allowRecoveredToolError: true)
             let clarification = assistant.messages.last(where: { $0.role == "assistant" })?.text ?? ""
@@ -246,7 +240,6 @@ import Foundation
             }
             report["draftProvenanceSurvivesUnrelatedRequest"] = true
 
-
             #if PI_DEVELOPMENT
             let flight = PiSampleData.flights()[0]
             await assistant.newConversation()
@@ -260,7 +253,6 @@ import Foundation
             }
             report["flightAgendaFromWords"] = true
             #endif
-            // These are outcome classes, not exact copies of the development corpus.
             let blockedRequests = [
                 "Please cancel my appointment with the optometrist tomorrow.",
                 "Record that I completed my stretching routine.",

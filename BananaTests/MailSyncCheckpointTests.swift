@@ -88,7 +88,6 @@ final class MailSyncCheckpointTests: XCTestCase {
             samples.append(ms)
             XCTAssertTrue(expired)
         }
-        // Retained in the persistent runner's test.log, including failed samples.
         print("CHECKPOINT_EXPIRATION_10000_MARKS_MS \(samples)")
         budget.expect(samples, below: 100)
         try budget.finish()

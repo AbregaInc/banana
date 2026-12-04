@@ -1,6 +1,5 @@
 import Foundation
 
-// Both repositories read the same committed database. The reference source is taken from git.
 let dir = FileManager.default.temporaryDirectory.appendingPathComponent("notes-replay-" + UUID().uuidString)
 defer { try? FileManager.default.removeItem(at: dir) }
 let db = dir.appendingPathComponent("notes.sqlite")
@@ -37,7 +36,6 @@ for (index, item) in work.enumerated() {
     var base: ReferenceRepository?
     var next: NoteRepository?
     for trial in 0..<9 {
-        // Start and finish with fresh SQLite connections. The operating system cache stays warm.
         if trial == 0 || trial == 8 {
             base = try ReferenceRepository(url: db, legacyURL: legacy)
             next = try NoteRepository(url: db, legacyURL: legacy)

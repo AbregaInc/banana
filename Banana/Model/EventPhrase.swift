@@ -3,14 +3,6 @@ import Foundation
 import FoundationModels
 #endif
 
-/// "Lunch with Sam tomorrow at 1 at Balthazar, every Friday" → an event's title, time, place and
-/// repeat, for the new-event form to fill in and the person to check before saving.
-///
-/// The dates are always worked out here, from the words, by the system's own date reading
-/// (`NSDataDetector`) — never by a model, which is good at telling which words are which and
-/// unreliable at calendar arithmetic. When Apple Intelligence is here, the model only says which
-/// words are the title, the when, the place and the repeat (`read`); anything it says that isn't in
-/// the words is ignored.
 enum EventPhrase {
     struct Draft: Equatable, Sendable {
         var title: String
@@ -18,17 +10,11 @@ enum EventPhrase {
         var end: Date?
         var isAllDay = false
         var location: String?
-        /// Nil when the words don't say it repeats.
         var recurrence: EventRecurrence?
-        /// Who it's with, as typed — "Sam", "ana@…" — for the form to match to people
-        /// (`GuestDirectory`). The title keeps them: "Lunch with Sam" is still what it is.
         var guests: [String] = []
 
-        /// Anything beyond a title: worth offering to fill the form in from.
         var saysMore: Bool { start != nil || location != nil || recurrence != nil || !guests.isEmpty }
     }
-
-    // MARK: - Reading the words (pure, apart from the system's date reading)
 
     static func parse(_ text: String, now: Date = Date(), calendar: Calendar = .current,
                       defaultDuration: TimeInterval = 3_600) -> Draft {
@@ -49,15 +35,12 @@ enum EventPhrase {
                 end = start!.addingTimeInterval(found.duration ?? duration ?? defaultDuration)
             }
         } else if recurrence != nil {
-            // "Standup every weekday" with no time: the repeat is still worth filling in.
             start = nil
         }
-        // "Every Tuesday and Thursday at 7": it starts on the first of those days, not today.
         if let begin = start, let shifted = recurrence?.repeatValue?.alignedStart(begin) {
             end = end.map { $0.addingTimeInterval(shifted.timeIntervalSince(begin)) }
             start = shifted
         }
-        // An address is a guest, not part of the title.
         for email in GuestDirectory.emails(in: rest) {
             rest = rest.replacingOccurrences(of: email, with: " ", options: .caseInsensitive)
         }
@@ -65,8 +48,6 @@ enum EventPhrase {
         return Draft(title: tidyTitle(rest), start: start, end: end, isAllDay: isAllDay,
                      location: location, recurrence: recurrence, guests: guests)
     }
-
-    // MARK: Repeat
 
     private static let weekdayWords: [(pattern: String, day: EventRepeat.Weekday)] = [
         ("mon(?:day)?s?", .monday), ("tue(?:s|sday)?s?", .tuesday), ("wed(?:nesday)?s?", .wednesday),
@@ -76,7 +57,6 @@ enum EventPhrase {
 
     private static var weekdayAlternation: String { weekdayWords.map(\.pattern).joined(separator: "|") }
 
-    /// "every Tuesday and Thursday", "every other week", "weekdays", "daily", "on Mondays".
     static func takeRecurrence(_ text: inout String) -> EventRecurrence? {
         let days = "(?:\(weekdayAlternation))"
         let list = "\(days)(?:\\s*(?:,|and|&|\\+)\\s*\(days))*"
@@ -87,7 +67,6 @@ enum EventPhrase {
                 let days = weekdays(in: match)
                 guard !days.isEmpty else { return nil }
                 return .rule(EventRepeat(frequency: .weekly, interval: match.contains("other") ? 2 : 1, weekdays: days)) }),
-            // "on Tuesdays", "Mondays and Wednesdays": a plural day is a habit.
             ("\\b(?:on\\s+)?(?:mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)(?:\\s*(?:,|and|&)\\s*\(days))*\\b", { match in
                 let days = weekdays(in: match)
                 return days.isEmpty ? nil : .rule(EventRepeat(frequency: .weekly, weekdays: days)) }),
@@ -117,9 +96,6 @@ enum EventPhrase {
         return found
     }
 
-    // MARK: Length
-
-    /// "for an hour", "for 45 min", "for 1.5 hours", "for half an hour", "for an hour and a half".
     static func takeDuration(_ text: inout String) -> TimeInterval? {
         let pattern = #"\bfor (an?|one|half an?|\d+(?:\.\d+)?) ?(hours?|hrs?|h|minutes?|mins?|m)( and a half)?\b"#
         guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
@@ -134,9 +110,6 @@ enum EventPhrase {
         return seconds > 0 ? seconds : nil
     }
 
-    // MARK: When
-
-    /// Made once: the form reads the title on every keystroke.
     nonisolated(unsafe) private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
 
     struct FoundDate {
@@ -145,8 +118,6 @@ enum EventPhrase {
         var hasTime: Bool
     }
 
-    /// The when, by the system's date reading. "at 1" with no am or pm is in the afternoon when that
-    /// reads as a waking hour; a time already gone today with no day said is tomorrow.
     static func takeDate(_ text: inout String, now: Date, calendar: Calendar) -> FoundDate? {
         guard let detector else { return nil }
         let ns = text as NSString
@@ -169,13 +140,7 @@ enum EventPhrase {
         return FoundDate(date: date, duration: match.duration > 0 ? match.duration : nil, hasTime: hasTime)
     }
 
-    // MARK: Where
-
-    /// What follows the last " at " or " @ " — "Balthazar", "the office" — once the when is out.
     static func takeLocation(_ text: inout String) -> String? {
-        // From the last "at" back: in "at 5 at Taco Bell" the first "at" is the time's, and
-        // reading from it gave "5 at Taco Bell", refused for starting with a number. (A regex
-        // search can't run backwards in Foundation, so every "at" is found and tried last first.)
         var starts: [Range<String.Index>] = []
         var from = text.startIndex
         while let found = text.range(of: #"\s(?:at|@)\s+"#, options: [.regularExpression, .caseInsensitive],
@@ -194,15 +159,12 @@ enum EventPhrase {
         }
         let range = chosen.lowerBound..<text.endIndex
         var place = String(text[range])
-        // "at  at Equinox", when the time's own "at" was left behind: every one goes.
         place = place.replacingOccurrences(of: #"^\s*(?:(?:at|@)\s+)+"#, with: "", options: [.regularExpression, .caseInsensitive])
         place = place.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         guard !place.isEmpty, place.first?.isNumber == false else { return nil }
         text.replaceSubrange(range, with: " ")
         return place
     }
-
-    // MARK: Title
 
     static func tidyTitle(_ text: String) -> String {
         var title = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
@@ -214,11 +176,6 @@ enum EventPhrase {
         return first.uppercased() + title.dropFirst()
     }
 
-    // MARK: - With the model
-
-    /// The words read as well as Banana can: the model says which are which, when there is one;
-    /// the dates are always read here. Whatever the model can't do, or says that isn't in the
-    /// words, falls back to `parse`.
     @MainActor
     static func read(_ text: String, now: Date = Date(), defaultDuration: TimeInterval = 3_600) async -> Draft {
         let plain = parse(text, now: now, defaultDuration: defaultDuration)
@@ -242,7 +199,6 @@ enum EventPhrase {
         #endif
     }
 
-    /// What the model said each part is, before it's checked against the words.
     struct ModelParts: Equatable, Sendable {
         var title: String
         var when: String
@@ -253,8 +209,6 @@ enum EventPhrase {
         var guests: [String] = []
     }
 
-    /// The model's reading over the plain one, part by part, only where it holds up: a title or
-    /// place made of the person's own words, a when the date reading can read.
     static func merged(_ plain: Draft, with parts: ModelParts, text: String, now: Date = Date(),
                        calendar: Calendar = .current, defaultDuration: TimeInterval = 3_600) -> Draft {
         var draft = plain
@@ -278,7 +232,6 @@ enum EventPhrase {
                     : start.addingTimeInterval(length ?? plain.end.map { $0.timeIntervalSince(plain.start ?? $0) } ?? defaultDuration)
             }
         }
-        // People the plain reading missed — "dinner jess friday", no "with" — when they're words said.
         let named = parts.guests.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && ($0.contains("@") || ownWords($0)) }
         if draft.guests.isEmpty, !named.isEmpty { draft.guests = named }
@@ -300,9 +253,6 @@ enum EventPhrase {
     names or addresses the note uses, or empty.
     """
 
-    // MARK: - For the form
-
-    /// "Sat, Oct 4 · 1:00–2:00 PM · Balthazar · Weekly on Fri" — what filling in would set.
     static func preview(_ draft: Draft, calendar: Calendar = .current) -> String {
         var parts: [String] = []
         if let start = draft.start {

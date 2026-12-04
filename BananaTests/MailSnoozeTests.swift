@@ -1,15 +1,11 @@
 import XCTest
 import GRDB
 
-/// Snooze end to end on the device, against a fake Gmail (MAIL-ENGINE 6.5, 8): shown at once,
-/// durable, delivered as a hidden label made once, undone, and woken by the rules on fresh state.
 final class MailSnoozeTests: XCTestCase {
     private static let account = "noor@plan.example"
-    /// 2026-11-07 09:00 UTC.
     private static let nine = Date(timeIntervalSince1970: 1_794_042_000)
     private static func ms(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
 
-    /// Gmail, as far as snooze needs it: labels with names, `labels.create`, per-message `modify`.
     actor FakeGmail: GmailAPI {
         var messages: [String: Set<String>] = [:]
         var dates: [String: Int64] = [:]
@@ -17,7 +13,6 @@ final class MailSnoozeTests: XCTestCase {
             GmailLabel(id: $0, name: $0, type: "system")
         }
         var created: [GmailLabel] = [], modifies: [(String, [String], [String])] = []
-        /// The create reaches Gmail and its answer is lost: the device sees a conflict on its retry.
         var loseCreateAnswer = false
         private var history: UInt64 = 100
 
@@ -64,7 +59,6 @@ final class MailSnoozeTests: XCTestCase {
         let coordinator: MailActionCoordinator, gmail: FakeGmail, delivery: GmailIntentDelivery
         let conversation = MailConversationID(account: MailSnoozeTests.account, thread: "t")
 
-        /// What Gmail has now, read back into the index as the live source's confirmation does.
         func importFromGmail(_ ids: [String]) async throws {
             for id in ids {
                 let value = try await gmail.message(token: "", id: id, format: .minimal)
@@ -90,7 +84,6 @@ final class MailSnoozeTests: XCTestCase {
         }
     }
 
-    /// One conversation, two messages in the inbox, the newer unread.
     private func harness(labels: [String: Set<String>] = ["m1": ["INBOX"], "m2": ["INBOX", "UNREAD"]]) async throws -> Harness {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-snooze-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -121,14 +114,11 @@ final class MailSnoozeTests: XCTestCase {
                                       to: [MailActionCoordinator.Target(id: h.conversation, asOf: 2000)], sequence: sequence, at: 1)
     }
 
-    // MARK: Snooze and unsnooze through the outbox
-
     func testASnoozeShowsAtOnceThenReachesGmailAsOneHiddenLabel() async throws {
         let h = try await harness()
         let applied = try await snooze(h)
         XCTAssertEqual(applied.count, 1)
         XCTAssertNil(applied.projectionError)
-        // Shown at once, before Gmail has heard of it: out of the inbox, in Snoozed, with its time.
         let inboxNow = try await h.page(.unified(.inbox))
         XCTAssertTrue(inboxNow.isEmpty)
         let snoozedNow = try await h.page(.snoozed)
@@ -136,7 +126,6 @@ final class MailSnoozeTests: XCTestCase {
         XCTAssertEqual(snoozedNow.first?.wakeAt, Self.ms(Self.nine))
         let row = MailRowMapper.row(snoozedNow[0], labels: [], reason: nil, in: MailScope(place: .mailbox(.snoozed)))
         XCTAssertEqual(row.reason, .snoozed(until: Self.nine, ifNoReply: false))
-        // Durable, by name until delivery has the label's id.
         let pending = try await h.intent.assertions()
         XCTAssertTrue(pending.contains { $0.assertion.labelRef == "name:Banana/Snoozed/20261107T0900Z" })
 
@@ -151,7 +140,6 @@ final class MailSnoozeTests: XCTestCase {
         }
         let remaining = try await h.intent.assertions()
         XCTAssertTrue(remaining.isEmpty)
-        // Gmail's own state, read back, keeps it in Snoozed; the stand-in label row is gone.
         let snoozed = try await h.page(.snoozed)
         XCTAssertEqual(snoozed.first?.wakeAt, Self.ms(Self.nine))
         let standIns = try await h.stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM label WHERE gmail_id LIKE 'name:%'") }
@@ -196,7 +184,6 @@ final class MailSnoozeTests: XCTestCase {
         let v3 = await h.gmail.labelsOf("m2").contains("INBOX")
         XCTAssertTrue(v3)
 
-        // Snoozed and delivered, then unsnoozed: the label comes off by its id, INBOX goes back.
         let again = try await harness()
         _ = try await snooze(again)
         try await again.deliverAll()
@@ -213,9 +200,6 @@ final class MailSnoozeTests: XCTestCase {
         XCTAssertTrue(snoozedAfter.isEmpty)
     }
 
-    // MARK: The rules on this device (the fallback; Banana Cloud wakes on time)
-
-    /// A conversation another device snoozed: Gmail has the label by id, and the directory names it.
     private func snoozedElsewhere(_ messages: [String: Set<String>], name: String = "Banana/Snoozed/20261107T0900Z") async throws -> Harness {
         var labels = messages
         for key in labels.keys where labels[key]!.contains("S") { labels[key]!.remove("S"); labels[key]!.insert("Label_7") }
@@ -228,7 +212,6 @@ final class MailSnoozeTests: XCTestCase {
 
     func testAWakeIsDueOnlyAtItsTimeAndComesBackUnreadAtTheTopWithItsReason() async throws {
         let h = try await snoozedElsewhere(["m1": ["S"], "m2": ["S"]])
-        // The directory named the label after the messages arrived: the conversation now reads as snoozed.
         let snoozed = try await h.page(.snoozed)
         XCTAssertEqual(snoozed.map(\.thread), ["t"])
         let early = try await h.coordinator.deriveRules(account: Self.account, now: Self.ms(Self.nine) - 1, sequence: 20, at: 1)
@@ -248,7 +231,6 @@ final class MailSnoozeTests: XCTestCase {
         XCTAssertEqual(v7, ["INBOX", "UNREAD", "Label_7", returned])
         let v8 = await h.gmail.labelsOf("m1")
         XCTAssertEqual(v8, ["Label_7", returned])
-        // Woken in Gmail, read back: nothing more is due, now or later.
         let after = try await h.coordinator.deriveRules(account: Self.account, now: Self.ms(Self.nine) + 86_400_000, sequence: 22, at: 2)
         XCTAssertEqual(after, 0)
     }
@@ -258,12 +240,10 @@ final class MailSnoozeTests: XCTestCase {
         for sequence in Int64(30)...32 {
             _ = try await h.coordinator.deriveRules(account: Self.account, now: Self.ms(Self.nine) + 1, sequence: sequence, at: 1)
         }
-        // Each run discards what the last derived and derives it again: one group, one key per label.
         let pending = try await h.intent.assertions()
         XCTAssertEqual(Set(pending.map(\.groupSeq)).count, 1)
         XCTAssertEqual(pending.count, 3)
         XCTAssertTrue(pending.allSatisfy { $0.assertion.origin == .rule })
-        // Another device (or Banana Cloud) woke it first: what is delivered changes nothing more.
         let returned = "Label_R"
         await h.gmail.addLabel(id: returned, name: "Banana/Returned")
         try await h.gmail.modify(token: "", id: "m1", add: ["INBOX", "UNREAD", returned], remove: [])

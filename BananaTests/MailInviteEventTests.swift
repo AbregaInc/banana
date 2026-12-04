@@ -1,7 +1,5 @@
 import XCTest
 
-/// The event behind an invitation email is the calendar's (MAIL-UX 9.1): found by its identifier,
-/// answered only when he is a guest, and the series rather than one of its changed instances.
 final class MailInviteEventTests: XCTestCase {
     private func event(_ json: String) throws -> GoogleEvent {
         try JSONDecoder().decode(GoogleEvent.self, from: Data(json.utf8))

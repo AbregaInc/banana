@@ -55,7 +55,6 @@ import SwiftUI
             desktop: true, showsIcon: true, environment: environment)
         check(recovered != nil, "Returning to supported symbols can prepare the same event")
 
-        // All three enqueue on the main actor before the delayed drain; the third must fall back.
         let a = Task { @MainActor in await preparation.prepare(paint: paint, size: size, desktop: true, showsIcon: true, environment: environment) }
         let b = Task { @MainActor in await preparation.prepare(paint: paint, size: size, desktop: true, showsIcon: true, environment: environment) }
         let c = Task { @MainActor in await preparation.prepare(paint: paint, size: size, desktop: true, showsIcon: true, environment: environment) }
@@ -67,8 +66,6 @@ import SwiftUI
         check(refusedQueue == nil, "Queue capacity requires live fallback")
         check(preparation.pendingCount == 0, "Queue drains")
         accepted = nil
-        // A completed Task may own its result until its lifetime ends; measure with fresh
-        // zero-cache coordinator below rather than assuming ARC shortens Task lifetime.
         let timed = CalendarArtworkPreparation(cache: cache)
         let queuedControl = CalendarArtworkPreparation(cache: cache, queuesCacheHits: true)
         var direct: [Double] = [], scheduled: [Double] = [], fast: [Double] = []
@@ -87,8 +84,6 @@ import SwiftUI
                 }
             }
         }
-        // Model a replaced viewport: its cancellation callback is queued on the main
-        // actor while a newly visible request asks for the last queue slot.
         var admission: [[String: Any]] = []
         for iteration in 0..<22 {
             let deferred = iteration.isMultiple(of: 2)
@@ -112,8 +107,6 @@ import SwiftUI
                   "Replacement probe must observe queued work before its drain; synchronization missed")
             obsolete.cancel()
             holdDrain = false
-            // Cancellation's actor callback and the drain both remain pending. Release
-            // the drain through the real main queue before awaiting replacement admission.
             let drain = heldDrain!
             heldDrain = nil
             DispatchQueue.main.async(execute: drain)
@@ -129,8 +122,6 @@ import SwiftUI
                 "completionMS": elapsed, "deferrals": coordinator.queueAdmissionDeferrals,
                 "rejections": coordinator.queueRejections])
         }
-        // Force the race: drain synchronously after cancellation but before its queued
-        // actor callback. The requesting task must reject the resulting image lease.
         var raceDrain: (@MainActor @Sendable () -> Void)?
         let raceCoordinator = CalendarArtworkPreparation(cache: cache, queuesCacheHits: true,
             enqueueDrain: { raceDrain = $0 })

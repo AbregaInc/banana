@@ -2,18 +2,11 @@
 import Foundation
 import GRDB
 
-/// Index-side application of Banana Cloud's mailbox feed (MAIL-CLOUD-SYNC §4). An entry is applied
-/// exactly as a per-message read: `MailMessageImporter` with the entry's position as the floor, so
-/// the stale-read rule (invariant 23), tombstones (29), kept messages and the overlay all hold. A
-/// deletion goes through the same removal rules as `messagesDeleted`, the bulk hold included (3).
-/// The feed's cursor is saved in the transaction that applies its page.
 enum MailCloudFeedIndex {
     enum Failure: Error { case transactionRequired, invalidPage, changedCursor }
     struct State: Codable, Equatable, Sendable {
         var epoch: String
         var cursor: String?
-        /// While a catch-up from zero runs on a device that already held mail: the rows at or below
-        /// this key that the feed never named are checked with the cloud before it closes.
         var catchUpMaxPK: Int64?
     }
     struct Applied: Sendable {
@@ -25,12 +18,9 @@ enum MailCloudFeedIndex {
 
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v14-cloud-feed") { db in
-            // Rows the running catch-up has seen named by the feed (or already checked).
             try db.execute(sql: "CREATE TABLE cloud_seen(msg_pk INTEGER PRIMARY KEY) WITHOUT ROWID")
         }
         migrator.registerMigration("v15-cloud-content") { db in
-            // The feed said the cloud holds this message's content (MAIL-CLOUD-SYNC §5a). The pull
-            // walks what is not here yet, newest first; a pull that finds it missing clears it.
             try db.execute(sql: "ALTER TABLE message ADD COLUMN cloud_content INTEGER NOT NULL DEFAULT 0")
             try db.execute(sql: """
                 CREATE INDEX message_cloud_pull ON message(account_pk, internal_date DESC, msg_pk DESC)
@@ -55,8 +45,6 @@ enum MailCloudFeedIndex {
         return try Int64.fetchOne(db, sql: "SELECT account_pk FROM account WHERE email=?", arguments: [account])!
     }
 
-    /// Starts from zero with this mailbox `epoch`. What the device already holds is checked at the
-    /// end of the catch-up; nothing is removed for being absent from the feed.
     static func begin(account rawAccount: String, epoch: String, in db: Database) throws -> State {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
         let account = rawAccount.lowercased()
@@ -69,8 +57,6 @@ enum MailCloudFeedIndex {
         return state
     }
 
-    /// `finishesPage`: false for all but the last slice of a long page. Applying is by state, so a
-    /// slice applied again after a crash changes nothing; only the last slice moves the cursor.
     static func apply(_ page: MailCloudFeedPage, account rawAccount: String, expected: State, nowMS: Int64,
                       finishesPage: Bool = true, in db: Database) throws -> Applied {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
@@ -96,13 +82,11 @@ enum MailCloudFeedIndex {
                 result.change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: wire, floor: position,
                     headers: MessageHeaders(payload: nil), structure: nil), account: account, myAddresses: [account], in: db))
             } catch MailMessageImporter.Failure.changedThread {
-                // Gmail never moves a message between threads; a row that disagrees is left to a read.
             }
             if entry.content == true {
                 try db.execute(sql: "UPDATE message SET cloud_content=1 WHERE account_pk=? AND gmail_id=? AND cloud_content=0",
                                arguments: [owner, entry.id])
                 if entry.text == true {
-                    // Owed unless this device already holds it (a later entry for the same message).
                     try db.execute(sql: "UPDATE message SET cloud_text=1 WHERE account_pk=? AND gmail_id=? AND cloud_text=0",
                                    arguments: [owner, entry.id])
                 }
@@ -141,7 +125,6 @@ enum MailCloudFeedIndex {
         return result
     }
 
-    /// Rows the device held when the catch-up began that the feed has not named, `limit` at a time.
     static func unseen(account rawAccount: String, state: State, limit: Int, in db: Database) throws -> [String] {
         guard let maxPK = state.catchUpMaxPK else { return [] }
         return try String.fetchAll(db, sql: """
@@ -153,7 +136,6 @@ enum MailCloudFeedIndex {
             """, arguments: [rawAccount.lowercased(), maxPK, limit])
     }
 
-    /// Ids handed to the cloud's check: their answers come through the feed.
     static func checked(account rawAccount: String, ids: [String], in db: Database) throws {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
         let owner = try accountPK(rawAccount.lowercased(), in: db)

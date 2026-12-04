@@ -3,7 +3,6 @@ import SwiftUI
 import AppKit
 #endif
 
-/// A small date+time picker sheet for moving an occurrence or scheduling an extra.
 struct OccurrenceTimeSheet: View {
     let title: String
     let onSave: (Date) -> Void
@@ -20,7 +19,6 @@ struct OccurrenceTimeSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: DS.Space.s) {
-                    // Time first: rescheduling is usually "same day, different time".
                     TimeField("Time", selection: $date)
                         .padding(.horizontal)
                     DatePicker("Date", selection: $date, displayedComponents: .date)

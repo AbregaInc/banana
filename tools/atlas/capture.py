@@ -34,12 +34,10 @@ def arguments(manifest: dict, screen: dict, device: str) -> list[str]:
     for a in screen["args"]:
         args += manifest["shell"] if a == "@shell" else [a]
     base = list(manifest["base"])
-    # A screen that sets a default the base also sets (first run) has its own value.
     for i in range(0, len(base) - 1):
         if base[i].startswith("-") and not base[i].startswith("--") and base[i] in args:
             base[i] = base[i + 1] = None
     base = [b for b in base if b is not None]
-    # The fixed App Store day replaces some samples (travel, all-day, timing): those go without it.
     if screen.get("own_day"):
         base = [b for b in base if b != "--store-capture"]
     if device == "watch":
@@ -67,12 +65,9 @@ def capture_ios(manifest: dict, screens: list, device: str, out: Path, app: Path
     gen.run(["xcrun", "simctl", "ui", udid, "appearance", "light"], check=False)
     gen.run(["xcrun", "simctl", "uninstall", udid, gen.BUNDLE_ID], check=False)
     gen.run(["xcrun", "simctl", "install", udid, str(app)])
-    # A typed event matches guests against contacts and asks for them; the system's alert then
-    # stays up over every later screen. The simulator's contacts are its own sample people.
     gen.run(["xcrun", "simctl", "privacy", udid, "grant", "contacts", gen.BUNDLE_ID], check=False)
     container = Path(gen.run(["xcrun", "simctl", "get_app_container", udid, gen.BUNDLE_ID, "data"], capture=True).strip())
     gen.write_demo_audio(container)
-    # The first launch after an install draws an empty day: throw it away.
     gen.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, gen.BUNDLE_ID,
              "--ui-audit", "--disable-icloud", "--no-space-sync", "--ui-preview"])
     time.sleep(8)
@@ -83,7 +78,7 @@ def capture_ios(manifest: dict, screens: list, device: str, out: Path, app: Path
             gen.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, gen.BUNDLE_ID, *args])
             gen.settled_screenshot(udid, target, screen.get("settle", 5))
             log.write(f"ok    {screen['id']}  {' '.join(args)}\n")
-        except Exception as error:  # one screen failing never stops the rest
+        except Exception as error:
             log.write(f"FAIL  {screen['id']}  {error}\n")
         log.flush()
     gen.run(["xcrun", "simctl", "terminate", udid, gen.BUNDLE_ID], check=False)

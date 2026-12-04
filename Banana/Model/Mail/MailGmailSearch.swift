@@ -2,20 +2,6 @@
 import Foundation
 import GRDB
 
-/// Gmail's half of a search (MAIL-ENGINE 9.4). The device answers at once; Gmail is asked
-/// `settle` after the text stops changing, in the interactive lane (`/v1/mail/read`, paced at
-/// the service), and its matches join the same list (`MailSearchMerge`).
-///
-/// A conversation Gmail found that the device does not hold yet is read at header level — the
-/// newest matching message, 20 units — and stored as the fill would store it, so its row comes
-/// from the index like any other, its header is in the local index from then on, and opening it
-/// fetches the rest. At most `reads` header reads per step; the list asks for the next step as
-/// it is scrolled toward the end (`askGmail`), and the next page of Gmail's listing is asked for
-/// when the hits already listed are used up.
-///
-/// One session per query (text, account, filters), shared by the observations of that query
-/// while the list grows. Every other query's session is cancelled with its requests when its
-/// last observation goes.
 @MainActor final class MailGmailSearch {
     struct Key: Hashable {
         var text: String
@@ -41,14 +27,10 @@ import GRDB
         var exhausted = Set<String>()
         var listed: [Hit] = []
         var threads = Set<String>()
-        /// `listed[..<resolved]` can be read from the device.
         var resolved = 0
-        /// Conversations this search brought to the device: found by Gmail, whatever the
-        /// device's own index says of them now that their headers are stored.
         var brought = Set<MailConversationID>()
         var phase = Phase.waiting
         var task: Task<Void, Never>?
-        /// The oldest row this search has delivered (`MailSearchMerge`).
         var frontier: MailOrderKey?
         var hasMore: Bool { resolved < listed.count || exhausted.count < accounts.count }
         init(key: Key, query: String, accounts: [String]) {
@@ -59,11 +41,8 @@ import GRDB
     struct Dependencies {
         var api: any GmailAPI
         var token: @Sendable (String) async throws -> String
-        /// Stores header-level reads of one account, as the fill does.
         var store: @Sendable ([FetchedMessage], String) async throws -> Void
-        /// Accounts Gmail may be asked for now: connected, granted, on.
         var accounts: @MainActor () -> [String]
-        /// A session changed without a store commit: read the search lists again.
         var changed: @MainActor () -> Void
     }
 
@@ -83,11 +62,6 @@ import GRDB
         self.stores = stores; self.ranked = ranked; deps = dependencies
     }
 
-    // MARK: - Driving
-
-    /// The session for this search, made — and asked after `settle` — when there is something to
-    /// ask Gmail and an account to ask. `retry` restarts one that failed (a new observation of
-    /// the same search: the list's Retry, or Retry on its last row).
     func session(for scope: MailScope, retry: Bool) -> Session? {
         guard let key = Key(scope) else { return nil }
         if let session = sessions[key] {
@@ -103,7 +77,6 @@ import GRDB
         return session
     }
 
-    /// `askGmail` for a search: now rather than after `settle`, the next step, or again after a failure.
     func ask(_ scope: MailScope) {
         guard let session = session(for: scope, retry: true) else { return }
         switch session.phase {
@@ -113,7 +86,6 @@ import GRDB
         }
     }
 
-    /// Keeps the sessions of these scopes; every other one is cancelled with its requests.
     func keep(_ scopes: [MailScope]) {
         let wanted = Set(scopes.compactMap(Key.init))
         promoted = promoted.filter { wanted.contains($0.key) }
@@ -174,7 +146,6 @@ import GRDB
         }
     }
 
-    /// After a snapshot of `scope` was delivered: nothing at or above its last row goes away.
     func delivered(_ snapshot: MailListSnapshot) {
         guard snapshot.scope.before == nil, let key = Key(snapshot.scope), let session = sessions[key],
               let last = snapshot.rows.last?.key else { return }
@@ -201,7 +172,6 @@ import GRDB
         }
     }
 
-    /// Lists until there are hits to resolve, then resolves the next of them.
     private func step(_ session: Session) async throws {
         while session.resolved >= session.listed.count, session.exhausted.count < session.accounts.count {
             for account in session.accounts where !session.exhausted.contains(account) {
@@ -249,7 +219,6 @@ import GRDB
         session.resolved += through
     }
 
-    /// Header reads, four at a time, off the main actor. A message Gmail no longer has is skipped.
     private static func readHeaders(_ hits: [Hit], api: any GmailAPI,
                                     token: @escaping @Sendable (String) async throws -> String)
         async throws -> [(account: String, message: GmailMessage)] {
@@ -282,8 +251,6 @@ import GRDB
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 
-    /// The service paces reads per Google identity and refuses one it cannot place soon (429):
-    /// wait as it asks, a few times, before calling the search failed.
     nonisolated static func paced<T>(_ attempt: () async throws -> T) async throws -> T {
         var wait: TimeInterval = 1
         for _ in 0..<3 {
@@ -305,9 +272,6 @@ import GRDB
         return false
     }
 
-    // MARK: - Reading
-
-    /// The search list: the device's matches at once, Gmail's as they are resolved.
     func snapshot(_ scope: MailScope, limit: Int, fresh: Bool, allowedAccounts: Set<String>, through: UInt64,
                   row: (IndexRow) -> MailRow) async throws -> MailListSnapshot {
         guard case .search(let text) = scope.place else { throw MailIndexReader.Failure.unsupportedGroup }
@@ -345,7 +309,6 @@ import GRDB
         if query.before?.group == -1 { query.before = nil }
         let tailLimit = max(0, limit - head.count)
         query.limit = max(1, tailLimit)
-        // A further ranked row proves continuation without a second disk search (notably for shell's five).
         let local: (rows: [IndexRow], more: Bool)
         if remaining > limit {
             local = ([], false)
@@ -389,7 +352,6 @@ import GRDB
             remote: status, coverage: nil, appliedThrough: through)
     }
 
-    /// The hits whose conversation the device holds: it has a dated row for it.
     nonisolated static func held(_ hits: [Hit], in db: Database) throws -> Set<Hit> {
         let rows = try MailIndexReader.threads(hits.map { (account: $0.account, thread: $0.thread) }, filters: [], before: nil,
                                                allowedAccounts: nil, in: db)
@@ -399,7 +361,6 @@ import GRDB
 }
 
 extension MailIndexReader {
-    /// These conversations' rows, where the device holds them, filtered as a list is.
     static func threads(_ ids: [(account: String, thread: String)], filters: Set<MailFilter>, before: MailOrderKey?,
                         allowedAccounts: Set<String>?, in db: Database) throws -> [IndexRow] {
         var byAccount: [String: [String]] = [:]

@@ -5,7 +5,6 @@ const address=x=>typeof x==='string'&&x.length<=320&&/^[A-Za-z0-9.!#$%&'*+/=?^_`
 const text=(x,max)=>typeof x==='string'&&x.length<=max;
 const header=x=>text(x,998)&&!/[\r\n\0]/.test(x);
 const people=x=>Array.isArray(x)&&x.length<=100&&x.every(p=>p&&address(p.address)&&(p.name==null||header(p.name)));
-/** A data-only MIME description: never accept filesystem paths, URLs or arbitrary headers. */
 export function parseMailComposition(x,email) {
  if(!x||!address(email)||!people(x.to)||!people(x.cc)||!people(x.bcc)||!header(x.subject)
   ||!text(x.plain,262144)||!text(x.html,524288)||!Array.isArray(x.attachments)||x.attachments.length>100)return null;
@@ -25,7 +24,6 @@ export function parseMailComposition(x,email) {
   plain:x.plain,html:x.html,attachments:x.attachments.map(({name,mimeType,bytes,chunks})=>({name,mimeType,bytes,chunks})),
   inReplyTo:x.inReplyTo??null,references:x.references??[],threadID:x.threadID??null};
 }
-/** Streams attachments from the authenticated store. No SMTP transport is imported or used. */
 export function composeMail(description,{messageID,date,attachment}) {
  const options={from:description.from,to:description.to,cc:description.cc,bcc:description.bcc,
   subject:description.subject,text:description.plain,html:description.html||undefined,
@@ -34,8 +32,6 @@ export function composeMail(description,{messageID,date,attachment}) {
    filename:a.name,contentType:a.mimeType,content:Readable.from(attachment(a)),
   }))};
  const message=new MailComposer(options).compile();
- // Gmail derives its delivery envelope from MIME headers, including Bcc. Gmail removes Bcc
- // from recipients' copies; the composer must not discard it before the Gmail API sees it.
  message.keepBcc=true;
  return Readable.toWeb(message.createReadStream());
 }

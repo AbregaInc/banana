@@ -1,6 +1,5 @@
 import XCTest
 
-/// Invitation state and merged copies, as they reach the grid.
 final class EventStateTests: XCTestCase {
     private let utc: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -48,7 +47,6 @@ final class EventStateTests: XCTestCase {
             me("accepted"),
             ["email": "a@example.com", "responseStatus": "declined"],
             ["email": "b@example.com", "responseStatus": "declined"],
-            // A room never "attends"; it must not keep the warning from showing.
             ["email": "room@resource.calendar.google.com", "responseStatus": "accepted"],
         ]
         XCTAssertEqual(meetings([("a", event(id: "1", attendees: declinedGuests))]).first?.othersAllDeclined, true)
@@ -83,20 +81,13 @@ final class EventStateTests: XCTestCase {
         XCTAssertEqual(result.first?.alsoOnCalendarIDs, [])
     }
 
-    // MARK: Placeholder titles
-
     func testABusyTitledInvitationIsARealMeeting() {
-        // 26 Sep 2026: a "Busy" invite on the personal calendar was dropped as a placeholder,
-        // never mirrored, and Calendly booked over it.
         let invite = event(id: "1", summary: "Busy",
                            attendees: [me("accepted"), ["email": "dana@example.com", "responseStatus": "accepted"]])
         XCTAssertEqual(meetings([("personal@gmail.com", invite)]).count, 1)
     }
 
     func testABusyCopyWithoutGuestsIsStillAPlaceholder() {
-        // Standalone non-empty privacy titles ("Busy", "Private") appear on the timeline when
-        // nothing else occupies the slot, while blank solo entries stay hidden coverage — and all
-        // of them remain subordinate placeholders that lose to a real meeting in the same slot.
         let meeting = event(id: "real", summary: "Planning")
         XCTAssertEqual(meetings([("a", event(id: "1", summary: "Busy"))]).map(\.title), ["Busy"])
         XCTAssertTrue(meetings([("a", meeting), ("b", event(id: "1", summary: "Busy"))]).map(\.title) == ["Planning"])

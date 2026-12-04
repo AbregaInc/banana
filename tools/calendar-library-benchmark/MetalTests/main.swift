@@ -1,4 +1,3 @@
-// Offscreen component experiment only. No drawable, UI latency or frame-delivery claim.
 import Foundation
 import CoreGraphics
 import CoreText
@@ -16,8 +15,6 @@ private final class TileCompositor {
     let target: MTLTexture
     var textures: [MTLTexture] = []
     private var textureCache: CVMetalTextureCache?
-    // Keep Core Video owners alive until the last command completes. This serial
-    // probe waits before eviction; an asynchronous integration needs per-command ownership.
     private var wrappers: [CVMetalTexture] = []
     private var sourceBuffers: [CVPixelBuffer] = []
     init(width: Int, height: Int) throws {
@@ -95,7 +92,6 @@ private final class TileCompositor {
             }
         }
     }
-    // Deliberately serial completion for isolated cost measurement. Never a main-UI implementation.
     func draw(offset: Int) throws -> [String: Double] {
         let began = now()
         guard let command = queue.makeCommandBuffer() else { throw Failure.unavailable }
@@ -150,8 +146,6 @@ private final class TileCompositor {
                 width: Double(points), height: 1920, gutter: 48, scale: Double(scale), style: style,
                 region: CGRect(x: 0, y: index * 256, width: points, height: 256))! }
             let preparationMS = now() - preparation
-            // Reference conversion is outside preparation/upload/render timings and
-            // present for both surface paths. It remains included in process peak RSS.
             let referenceStart = now()
             let images = pages.map(\.image)
             let referenceSnapshotMS = now() - referenceStart

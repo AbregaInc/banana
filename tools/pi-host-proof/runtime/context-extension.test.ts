@@ -191,7 +191,6 @@ test('createBananaContextExtension hooks CompactionTask.beforeCompact with zero 
       const compactTaskId = await root.compact('Keep tasks', mod.BACKGROUND_CONTEXT);
       await harness.waitForTask(compactTaskId, mod.BACKGROUND_CONTEXT);
       await root.waitForIdle(mod.BACKGROUND_CONTEXT);
-      // beforeCompact supplied { kind: 'summary', summary } directly -> 0 summarizer model calls!
       assert.equal(modelCalls, callsBeforeCompact);
 
       const entries = await root.entries({}, 50, undefined, mod.BACKGROUND_CONTEXT);
@@ -226,14 +225,12 @@ test('createBananaContextExtension pruneOnRequest archives stale prior-turn tool
 
     const faux = mod.fauxProvider();
     faux.setResponses([
-      // Turn 1: calls list_calendar_events -> returns large payload
       () => mod.fauxAssistantMessage([mod.fauxToolCall('list_calendar_events', { startDate: '2026-12-01' })], { stopReason: 'toolUse' }),
       (ctx) => {
         const last = ctx.messages.at(-1) as any;
         seenToolPayloadLengths.push(JSON.stringify(last.content).length);
         return mod.fauxAssistantMessage('Listed all December meetings.');
       },
-      // Turn 2: asks another question -> beforeRequest archives Turn 1's large toolResult for the model request
       (ctx) => {
         const prevTool = ctx.messages.find((m: any) => m.role === 'toolResult') as any;
         seenToolPayloadLengths.push(JSON.stringify(prevTool.content).length);
@@ -285,7 +282,6 @@ test('createBananaContextExtension pruneOnRequest archives stale prior-turn tool
       assert.ok(seenToolPayloadLengths[1] < seenToolPayloadLengths[0], `Expected Turn 2 archived payload (${seenToolPayloadLengths[1]}) < Turn 1 (${seenToolPayloadLengths[0]})`);
       assert.match(seenTurn2PromptSnippets[0], /\[Archived ctx:/);
 
-      // Durable transcript in storage keeps the original full tool result untouched.
       const stored = await root.entries({}, 50, undefined, mod.BACKGROUND_CONTEXT);
       const rawToolEntry = stored.items.find((e) => e.model?.some((m: any) => m.role === 'toolResult'));
       assert.ok(rawToolEntry);

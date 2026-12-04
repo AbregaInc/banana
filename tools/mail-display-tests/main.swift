@@ -26,8 +26,6 @@ for count in [100, 2_000] {
     for phase in ["cold-working-set", "warm", "eviction-return"] {
         var samples: [Double] = []
         for iteration in 0..<10 {
-            // Workload construction and explicit eviction are excluded from preparation timing.
-            // This isolates the cost a pruned host must repay on a return to that page.
             if phase != "warm" { cache.removeAll(keepingCapacity: true) }
             let page = pages[phase == "eviction-return" ? iteration % 2 : 0]
             let start = DispatchTime.now().uptimeNanoseconds

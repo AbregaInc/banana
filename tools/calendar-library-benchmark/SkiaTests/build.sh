@@ -1,5 +1,4 @@
 #!/bin/bash
-# Existing pinned Skia checkout/build required; see README. No global install.
 set -euo pipefail
 skia_root=${1:?Pass the pinned Skia checkout path}
 build_out=${2:?Pass a NEW output directory}

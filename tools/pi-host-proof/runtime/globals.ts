@@ -1,4 +1,3 @@
-// Native functions are supplied by AppleRuntimeHost on one JavaScriptCore thread.
 (globalThis as Record<string, any>).self = globalThis;
 globalThis.console = Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((level) => [level,
   (...args: unknown[]) => nativeLog(args.map(String).join(' '))])) as unknown as Console;

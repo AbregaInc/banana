@@ -58,7 +58,6 @@ say "Ship Beta $version ($build) from $(git rev-parse --short HEAD) (origin/main
 say "  feed notes: $feed_notes"
 say "  output: $OUT"
 
-# The build number first: a taken number should not cost a preflight.
 if require_clean_tree; then
   say "  checking build $build is the next free one"
   probe=$(mktemp -d "${TMPDIR:-/tmp}/plan-probe.XXXXXX")

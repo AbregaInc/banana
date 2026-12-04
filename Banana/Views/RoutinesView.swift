@@ -1,18 +1,13 @@
 import SwiftUI
 
-/// The rules that generate your day. v1: view/enable seeded routines, and reach the
-/// existing smart-schedule + manual-alarm config. (Full per-routine editing next.)
 struct RoutinesView: View {
     @EnvironmentObject var routines: RoutineStore
-    /// Which routines show: one waiting on a module that is off is hidden with it.
     @ObservedObject private var modules = ModuleStore.shared
     @EnvironmentObject var smart: SmartScheduleStore
     @State private var editing: Routine?
     @State private var pickingTemplate = false
     @State private var pendingType: CueType?
     @State private var newDraft: Routine?
-    /// On iOS this is a sheet under Plan's "…" menu, so it needs its own way out; the Mac
-    /// sidebar hosts it directly and passes nothing.
     var showsDoneButton = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -39,7 +34,6 @@ struct RoutinesView: View {
                         }
                     }
                 }
-                // In a sheet, adding is the last row of the list (`PageChrome`).
                 if showsDoneButton {
                     Section {
                         Button { pickingTemplate = true } label: {
@@ -50,11 +44,8 @@ struct RoutinesView: View {
                 }
             }
             .shellBottomBarClearance()
-            // As a page of its own (an iPad, the Mac) it has the page's one +.
             .modifier(RoutinesAdd(inSheet: showsDoneButton) { pickingTemplate = true })
-            // A column in the middle of an iPad or a wide window, not rows stretched across it.
             .readableColumn()
-            // Named on every device: no rail button or switcher page says where this is.
             .pageNavigationTitle("Routines", presented: true)
             #if os(macOS)
             .macToolbarActions { if !showsDoneButton { MoreMenu() } }
@@ -74,8 +65,6 @@ struct RoutinesView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .sheet(item: $editing) { RoutineEditorView(draft: $0, isNew: false) }
-            // Pick a template first; present the editor only AFTER the picker fully dismisses
-            // (onDismiss) so the two sheets never race.
             .sheet(isPresented: $pickingTemplate, onDismiss: {
                 if let t = pendingType { pendingType = nil; newDraft = t.makeRoutine() }
             }) {
@@ -89,14 +78,6 @@ struct RoutinesView: View {
         .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
 
-    /// Smart Schedule, built like the routine rows below it rather than as a bare navigation
-    /// label. It used to read as a section header: no state, no switch, and the only way to
-    /// learn whether it was on was to navigate in and look. That mattered more than it sounds —
-    /// `enabled` gates the whole wake/travel/bedtime engine (see performRecompute), so "is this
-    /// on?" is the first question to ask when the day looks empty, and it was the one thing the
-    /// screen wouldn't answer.
-    /// The switch is the page's own first row (`SmartScheduleView`), so this row is only the
-    /// way in: a chevron, not a chevron and a switch side by side.
     private var smartScheduleRow: some View {
         NavigationLink { SmartScheduleView() } label: {
             HStack(spacing: 12) {
@@ -118,7 +99,6 @@ struct RoutinesView: View {
         }
     }
 
-    /// One line that answers "is this doing anything, and what".
     private var smartScheduleSummary: String {
         guard smart.settings.enabled else { return "Off" }
         var parts: [String] = []
@@ -131,9 +111,6 @@ struct RoutinesView: View {
         return parts.isEmpty ? "On" : parts.joined(separator: " · ")
     }
 
-    /// A row is two controls side by side, never one inside the other: the name opens the
-    /// editor, the switch turns the routine on and off. Inside the row's button the switch was
-    /// either an unnamed element or part of a button VoiceOver could not toggle.
     private func row(_ routine: Routine) -> some View {
         HStack(spacing: 12) {
             Button { editing = routine } label: {
@@ -144,14 +121,12 @@ struct RoutinesView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(routine.name).font(.body.weight(.medium))
                         detailLine(triggerIcon(routine.triggerKind), routine.triggerDescription)
-                        // Only when something is set to play; a "Not set" line said nothing.
                         if let source = sourceLine(routine) {
                             detailLine("waveform", source)
                         }
                     }
                     .opacity(routine.enabled ? 1 : 0.55)
 
-                    // The controls at the trailing edge, in one column down the list.
                     Spacer(minLength: DS.Space.s)
                 }
                 .contentShape(Rectangle())
@@ -160,7 +135,6 @@ struct RoutinesView: View {
             .accessibilityHint("Edit")
 
             #if BANANA_MODULE_PODCASTS
-            // Start it now, whatever its time: the way to run a Manual one at all.
             RoutineStartButton(routine: routine, compact: true)
             #endif
 
@@ -201,9 +175,6 @@ struct RoutinesView: View {
     }
 }
 
-/// The add-cue flow. Templates ARE the cue types: pick one and the parent instantiates a cue
-/// pre-wired for it. Deleted built-in cues (Wake, Workout, …) resurface here as "re-add", so a
-/// special cue the app hooks into is never permanently lost. Custom is always available.
 struct CueTemplatePicker: View {
     let missing: [CueType]
     let onPick: (CueType) -> Void
@@ -248,8 +219,6 @@ struct CueTemplatePicker: View {
     }
 }
 
-/// The page's + when Routines is a page; nothing when it is a sheet, where its list ends with
-/// "Add routine".
 private struct RoutinesAdd: ViewModifier {
     let inSheet: Bool
     let action: () -> Void

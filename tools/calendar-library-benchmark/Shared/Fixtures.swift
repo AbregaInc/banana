@@ -51,8 +51,6 @@ final class FixtureStore {
         var rows: [Date: [Fixture]] = [:]
         var volumes = Array(repeating: config.density, count: config.days)
         if config.fixture == "varied-v1" {
-            // Preserve total retained volume and each seven-day block's volume,
-            // while varying busy/quiet days and the concentration of weekly work.
             var volumeRandom = FixtureRandom(state: config.seed ^ 0x564f4c554d45)
             for first in stride(from: 0, to: config.days, by: 7) {
                 let count = min(7, config.days - first), total = count * config.density
@@ -76,8 +74,6 @@ final class FixtureStore {
             rows[date] = (0..<volumes[day]).map { index in
                 if config.fixture == "varied-v1" {
                     let calendarIndex = (index + day) % config.calendarCount
-                    // Different overlap topology daily: broad, office-hour, clustered,
-                    // overnight and long-duration cases. Keep total history volume unchanged.
                     let minute: Int
                     switch day % 4 {
                     case 0: minute = Int(random.next() % 1440)
@@ -97,8 +93,6 @@ final class FixtureStore {
                     return Fixture(id: "\(day)-\(index)", start: start,
                         end: start.addingTimeInterval(Double(duration * 60)), title: title, calendarIndex: calendarIndex)
                 }
-                // Same daily density across histories. Spread over 24h, with overlapping events
-                // and 24h events every tenth item, matching the app's stress fixture pattern.
                 let start = date.addingTimeInterval(Double(index % 100) * 600)
                 return Fixture(id: "\(day)-\(index)", start: start,
                                end: start.addingTimeInterval(index.isMultiple(of: 10) ? 86400 : 1800))
@@ -108,8 +102,6 @@ final class FixtureStore {
     }
     func day(_ date: Date) -> [Fixture] {
         let start = calendar.startOfDay(for: date)
-        // Varied timed events may span up to 36 hours; preserve the original one-day
-        // lookback for the frozen uniform workload.
         let lookback = config.fixture == "varied-v1" ? 2 : 1
         let prior = (1...lookback).reversed().flatMap { offset in
             (byDay[calendar.date(byAdding: .day, value: -offset, to: start)!] ?? []).filter { $0.end > start }
@@ -157,7 +149,6 @@ final class FixtureStore {
     }
 }
 
-// Fixed PRNG, independent of Swift's randomized Hasher and generation order.
 struct FixtureRandom {
     var state: UInt64
     mutating func next() -> UInt64 {

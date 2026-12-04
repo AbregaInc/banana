@@ -98,7 +98,7 @@ function loadViewPreferences(){
     for(const [key,value]of Array.isArray(saved.filters)?saved.filters:[]){
       if(Object.hasOwn(pages,key)&&typeof value?.query==='string'&&value?.filter?.version===1&&Array.isArray(value.filter.terms)&&Array.isArray(value.filter.issues))filterStates.set(key,value);
     }
-  }catch{/* corrupt or unavailable browser storage leaves defaults */}
+  }catch{}
 }
 const healthWindow=()=>view==='health'?trendSpans(trendThrough,trendDays).current:period(healthDay,healthMode,account?.weekStartWeekday??2);
 function trendControls(){
@@ -479,7 +479,6 @@ function updateAccount() {
   };
 
 }
-// A deliberate sign-out forgets what this browser saved (the server also sends Clear-Site-Data).
 function forgetSavedViews() {
   try{for(let i=localStorage.length-1;i>=0;i--){const key=localStorage.key(i);let name=null;try{name=JSON.parse(key)?.[0];}catch{}
     if(key==='banana.plan.mode'||name==='banana.web.view'||name==='banana.health.metrics')localStorage.removeItem(key);}}catch{}
@@ -740,7 +739,7 @@ async function boot(){
   }catch(e){
     if(e.status===403){
       if(sharedContext)return;
-      try{const session=await(await request('/app/api/session')).json();if(session.kind==='guest'){showGuestHome(session);return;}}catch{/* show sign-in below */}
+      try{const session=await(await request('/app/api/session')).json();if(session.kind==='guest'){showGuestHome(session);return;}}catch{}
     }
     signedOut();
     const error=new URL(location.href).searchParams.get('error');

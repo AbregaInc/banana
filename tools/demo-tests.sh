@@ -1,5 +1,4 @@
 #!/bin/zsh
-# Reproducible demo checks; call serially, after reserving the canonical simulator.
 set -eu
 cd "$(dirname "$0")/.."
 mode="${1:-models}"
@@ -16,12 +15,10 @@ xcrun simctl list devices available > "$out/simulators.txt"
 top -l 1 -n 0 | rg PhysMem > "$out/memory.txt"
 sysctl vm.swapusage >> "$out/memory.txt"
 cat "$out/memory.txt"
-# A booted simulator belongs to its current user. Do not erase or silently claim it.
 if xcrun simctl list devices booted | rg -q "$demo_udid"; then
   echo "Canonical simulator is already booted; arrange release before running these checks."
   exit 2
 fi
-# New process group lets the deadline terminate children as well as the parent script.
 python3 - "$mode" "$device" "$demo_udid" "$out" <<'PY'
 import os, signal, subprocess, sys
 mode, device, udid, out = sys.argv[1:]

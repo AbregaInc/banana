@@ -2,9 +2,6 @@
 import Foundation
 import CoreLocation
 
-/// Split out from ListenHistory.swift — same reasoning as `Podcast.swift`/`VoiceNote.swift`: the
-/// storage model lives separately from `ListenHistoryStore` so tests can exercise the decoding
-/// and quarantine rules for `listen_history.json` directly.
 struct ListenRoutePoint: Codable, Hashable, Sendable {
     var lat: Double
     var lon: Double
@@ -15,8 +12,6 @@ struct ListenRoutePoint: Codable, Hashable, Sendable {
     }
 }
 
-/// One continuous play interval. `date`/`endedAt` bound the session, while `route`
-/// describes where that interval happened when the user opted into location history.
 struct ListenEvent: Codable, Identifiable, Hashable, Sendable {
     var id: UUID = UUID()
     var date: Date = .distantPast
@@ -30,8 +25,6 @@ struct ListenEvent: Codable, Identifiable, Hashable, Sendable {
     var lon: Double?
     var place: String?
     var route: [ListenRoutePoint] = []
-    /// Number of points retained in the sidecar. Routes are loaded only when a map asks for
-    /// them; this keeps years of GPS traces off the first-launch and ordinary list path.
     var routePointCount: Int = 0
 
     var coordinate: CLLocationCoordinate2D? {
@@ -46,10 +39,6 @@ struct ListenEvent: Codable, Identifiable, Hashable, Sendable {
 }
 
 extension ListenEvent {
-    /// Tolerant decoder so saved history survives added fields. Nothing here is required: even a
-    /// listen with no podcast/episode identity still marks a moment someone was listening to
-    /// *something*, which the Listen Map/list already render gracefully as blank titles — dropping
-    /// the whole record over one bad field would lose the date and (if present) the location too.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()

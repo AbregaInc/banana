@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// The existing Banana identity selects Mail access on every device. Provider grants stay in Cloud.
 @MainActor final class MailCloudAccess: MailAccountAccess {
     private var consenting = false
     var connectedAccountIDs: [String] {
@@ -13,9 +12,6 @@ import Foundation
         return link.capabilities?.mailModify == true ? .granted : .none
     }
     func mailAccessToken(accountID: String) async throws -> MailAccessToken {
-        // At launch Mail opens from the cached account list before the service has described the
-        // account (it is not kept between launches). Not described yet is not unknown: wait for
-        // the one shared refresh instead of failing the first reads.
         if BananaAccount.shared.account == nil, BananaAccount.shared.isSignedIn {
             await MailApplication.shared.refreshAccount()
         }
@@ -25,9 +21,7 @@ import Foundation
         return MailAccessToken(value: CloudMailReference(email: accountID, context: context).value, scopes: [MailScopes.gmailModify])
     }
     func dropMailAccessToken(accountID: String) { Task { _ = await BananaAccount.shared.refresh() } }
-    func cancelMailTokenRequests() { /* No device-side Google token mint exists. */ }
-    /// Connecting Mail is connecting the Google account again: the normal reconnect asks for
-    /// every scope and hands the code to the service.
+    func cancelMailTokenRequests() { }
     func requestMailAccess(accountID: String) async -> MailAccessOutcome {
         guard linked(accountID) != nil else { return .failed(.unknownAccount) }
         guard !consenting else { return .cancelled }

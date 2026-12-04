@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// A release identifies its source explicitly; never imply that an unrelated main
-// branch or the current developer checkout is the deployed version.
 const revisionPattern = /^[a-f0-9]{40}$/;
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -10,9 +8,6 @@ export function sourceInfo(config) {
   try {
     const url = new URL(config.sourceArchiveUrl);
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null;
-    // Support common archive layouts, including GitHub /archive/<sha>.tar.gz
-    // and GitLab /-/archive/<sha>/project-<sha>.tar.gz. A configured mirror may
-    // use either layout. It must serve corresponding source without login.
     if (!url.pathname.split('/').some(p => p === revision || p === `${revision}.tar.gz` || p === `${revision}.zip`)) return null;
     return { license: 'AGPL-3.0-only', revision, archive: url.href };
   } catch { return null; }

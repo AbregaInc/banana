@@ -1,69 +1,44 @@
 import Foundation
 
-/// All-day events: which show, and which block (docs/design/ALL-DAY-EVENTS.md).
-///
-/// Events on included calendars are visible by default. Availability is controlled separately
-/// by the calendar's Blocks my time setting and the event's own Busy/Free value.
-/// Working-location markers are status entries, not events.
-///
-/// Pure, for tests.
 enum AllDayEvents {
-    /// All included calendars show all-day events unless explicitly hidden. Legacy shown IDs
-    /// remain decode-compatible; ownership no longer controls visibility. Raw Google IDs.
     static func shows(calendarID: String, isOwner: Bool, hidden: Set<String>, shown: Set<String>) -> Bool {
         !hidden.contains(calendarID)
     }
 
-    /// The choices you've made, by raw Google calendar id — synced as settings
-    /// (`SmartScheduleSettings.allDayHiddenCalendarIDs` / `allDayShownCalendarIDs`).
     struct Choice: Equatable, Sendable {
         var hidden: Set<String> = []
         var shown: Set<String> = []
-        /// Events you've hidden, by title (`titleKey`) — so a birthday you don't care about
-        /// stays hidden every year. Google won't let an app delete a birthday (they come from
-        /// Google Contacts), and nothing should be on your calendar you can't get rid of.
         var hiddenTitles: Set<String> = []
-        /// Google's birthdays from your contacts, all at once.
         var showsBirthdays = true
     }
 
-    /// How an all-day event's time reads where a timed one says "9–10 AM": "All day", or
-    /// "All day · 2 days". Its midnights are not a time: the Mac's event panel said "12 AM–12 AM".
     static func timeText(from start: Date, to end: Date?, calendar: Calendar = .current) -> String {
         let count = days(from: start, to: end ?? start.addingTimeInterval(86_400), calendar: calendar).count
         return count > 1 ? "All day \u{00B7} \(count) days" : "All day"
     }
 
-    /// The order a day's all-day events show in: the ones that block the day first, otherwise as
-    /// they came. Where only some fit, a day you can't be booked on is never the one left out.
     static func busyFirst<Event>(_ events: [Event], blocks: (Event) -> Bool) -> [Event] {
         events.filter(blocks) + events.filter { !blocks($0) }
     }
 
-    /// Where there's room for `limit`: the ones shown, and how many are behind "+N more".
     static func fitting<Event>(_ events: [Event], limit: Int) -> (shown: [Event], more: Int) {
         (Array(events.prefix(limit)), max(0, events.count - limit))
     }
 
-    /// The key a title is hidden by: trimmed, lowercased.
     static func titleKey(_ title: String) -> String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// Hidden by you: its title, or every birthday.
     static func isHidden(title: String, eventType: String?, choice: Choice) -> Bool {
         (!choice.showsBirthdays && eventType == "birthday") || choice.hiddenTitles.contains(titleKey(title))
     }
 
-    /// Google's own kinds that are a status rather than something on your day.
     static let statusEventTypes: Set<String> = ["workingLocation"]
 
     static func isEvent(eventType: String?) -> Bool {
         !statusEventTypes.contains(eventType ?? "default")
     }
 
-    /// The days an all-day event covers: its first day's start to the start of the day after its
-    /// last, one entry per day. A trip Friday to Sunday is three days, each its own.
     static func days(from start: Date, to end: Date, calendar: Calendar = .current) -> [Date] {
         var days: [Date] = []
         var day = calendar.startOfDay(for: start)

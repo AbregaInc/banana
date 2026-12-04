@@ -31,7 +31,6 @@ def git_ok(*args: str) -> bool:
 
 def live_revision(host: str) -> str:
     try:
-        # Cloudflare turns away urllib's default User-Agent.
         request = urllib.request.Request(host + "/v1/source", headers={"User-Agent": "banana-release-status"})
         with urllib.request.urlopen(request, timeout=15) as response:
             return json.load(response).get("revision", "")

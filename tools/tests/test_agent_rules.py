@@ -16,8 +16,6 @@ def tracked(*patterns):
     return [ROOT / p for p in out.split('\0') if p]
 
 
-# xcodebuild used as a command that compiles (not -version, -xctestrun runs, test-without-building,
-# pgrep, or a wrapper function that adds the lock itself).
 COMPILING = re.compile(r"""(?<![\w-])['"]?xcodebuild['"]?(?![\w(-])(?!\s*-version)""")
 NOT_COMPILING = ('test-without-building', '-xctestrun', 'pgrep', '-version', '-exportArchive')
 INVOKED = ('-project', '-workspace', 'build_args')
@@ -26,7 +24,6 @@ LOCKED = ('xcode-lock', 'banana_xcode', '_bx_lock')
 
 class AgentRuleTests(unittest.TestCase):
     def test_compiles_in_tools_take_the_build_lock(self):
-        # Two compiles at once each use every core; the build lock queues them (AGENTS.md, The shared Mac).
         offenders = []
         for path in tracked('tools/*.sh', 'tools/*.py', 'tools/**/*.sh', 'tools/**/*.py'):
             if path.name == 'config.sh' or path.parent.name == 'tests':
@@ -45,8 +42,6 @@ class AgentRuleTests(unittest.TestCase):
         self.assertEqual(offenders, [], 'run compiles through banana_xcode or tools/agents/xcode-lock.sh')
 
     def test_app_storage_keys_have_no_dots(self):
-        # A dotted @AppStorage key is read as a key path by KVO-backed observation and re-renders
-        # the view several times a second.
         offenders = [f'{p.relative_to(ROOT)}:{n}: {line.strip()}'
                      for p in tracked('*.swift')
                      for n, line in enumerate(p.read_text(errors='replace').splitlines(), 1)
@@ -54,7 +49,6 @@ class AgentRuleTests(unittest.TestCase):
         self.assertEqual(offenders, [], 'use dot-free @AppStorage keys')
 
     def test_agent_doc_links_resolve(self):
-        # A moved or renamed doc leaves AGENTS.md pointing nowhere; agents then follow no rule at all.
         missing = []
         for doc in (ROOT / 'AGENTS.md', ROOT / 'docs/agents/OPERATIONS.md'):
             for target in re.findall(r'\]\(([^)#\s]+)', doc.read_text()):

@@ -2,9 +2,6 @@
 import Foundation
 import Combine
 
-/// One small observable per row: "does this row have the cursor". A row draws its cursor by
-/// observing its own mark, so moving the cursor flips two marks and re-evaluates two small leaf
-/// views, and nothing the list container reads changes (MAIL-UX 8.3, G2; measured in prototype P1).
 @MainActor
 final class MailRowMark: ObservableObject {
     @Published fileprivate(set) var hasCursor: Bool
@@ -14,7 +11,6 @@ final class MailRowMark: ObservableObject {
     }
 }
 
-/// All cells showing the same row observe the same mark. The cells own its lifetime.
 @MainActor
 final class MailRowMarks {
     private struct WeakMark { weak var value: MailRowMark? }
@@ -32,11 +28,8 @@ final class MailRowMarks {
         }
     }
 
-    /// The row's mark. A row drawn for the first time is made already right.
     func mark(for id: MailConversationID) -> MailRowMark {
         if let existing = marks[id]?.value { return existing }
-        // Release old lookup keys in batches. A large set of simultaneously displayed rows
-        // doubles the interval between sweeps, so binding them does linear work overall.
         if marks.count >= nextCleanup {
             marks = marks.filter { $0.value.value != nil }
             nextCleanup = max(128, marks.count * 2)

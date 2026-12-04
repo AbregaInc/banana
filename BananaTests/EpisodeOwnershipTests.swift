@@ -1,7 +1,5 @@
 import XCTest
 
-/// Security audit run-1 (26 Oct 2026): a feed's episode ids are the keys of the shared per-episode
-/// stores, so a second show cannot bring an id another show already holds.
 final class EpisodeOwnershipTests: XCTestCase {
     private func show(_ feed: String, ids: [String]) -> Podcast {
         var podcast = Podcast(feedURL: URL(string: feed)!, title: feed)

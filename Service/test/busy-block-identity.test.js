@@ -120,7 +120,6 @@ test('definitive refusal releases only the reserved generation',async()=>{
  f.s.google.calendarMutation=async()=>({status:403,body:{error:{message:'refused'}}});
  assert.equal((await f.call(1)).status,403);
  f.s.google.calendarMutation=original;assert.equal((await f.call(2)).status,200);
- // Replaying the old refusal must not retire the newly established block.
  assert.equal((await f.call(1)).status,403);assert.equal((await f.call(3)).status,409);assert.equal(f.writes(),1);
 });
 test('a removed ownership marker prevents patching or deleting a formerly owned event',async()=>{

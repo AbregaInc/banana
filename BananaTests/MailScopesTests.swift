@@ -1,11 +1,5 @@
 import XCTest
 
-/// Reading the scopes out of a token response.
-///
-/// The one thing that matters here is the empty case. Whether the scopes are *known* decides
-/// whether an account can be marked not connected, so "Google did not say" and "Google said none"
-/// must never be the same value: nil is unknown and the empty set is never produced. A working
-/// account marked not connected because one response left the field out is the failure.
 final class MailScopesTests: XCTestCase {
 
     private let gmail = "https://www.googleapis.com/auth/gmail.modify"
@@ -51,8 +45,6 @@ final class MailScopesTests: XCTestCase {
         XCTAssertFalse(scopes.contains(MailScopes.gmailModify))
     }
 
-    /// The whole reason for the nil: an account whose token response carried no scope field is
-    /// still a working account.
     func testATerseTokenResponseDoesNotDisconnectAWorkingAccount() {
         for field in [nil, "", "  "] as [String?] {
             XCTAssertEqual(

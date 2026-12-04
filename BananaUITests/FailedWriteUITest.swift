@@ -1,7 +1,5 @@
 import XCTest
 
-/// With calendar access revoked, the write cannot succeed. The event the user typed must still be
-/// on the grid, marked as not saved, rather than silently vanishing.
 final class FailedWriteUITest: XCTestCase {
     func testAFailedWriteKeepsTheEventOnTheGrid() {
         let app = XCUIApplication()
@@ -12,7 +10,6 @@ final class FailedWriteUITest: XCTestCase {
         guard let viewport = app.calendarGridViewport() else { XCTFail("no visible time grid"); return }
         print("CREATE CANVAS: \(viewport)")
 
-        // A hold, then a drag: a tap on the grid creates nothing (it stops a scroll).
         let from = app.calendarPoint(in: viewport, y: 0.35)
         from.press(forDuration: 0.8, thenDragTo: app.calendarPoint(in: viewport, y: 0.52))
         let title = app.textFields["event.title"]
@@ -25,15 +22,11 @@ final class FailedWriteUITest: XCTestCase {
         title.tap()
         title.typeText("Unsaved event")
         app.buttons["Save"].firstMatch.tap()
-        // Until the write has failed and the block says so.
         waitUntil(timeout: 6) {
             app.descendants(matching: .any).containing(NSPredicate(format: "label CONTAINS 'Not saved'")).firstMatch.exists
                 || app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Not saved'")).firstMatch.exists
         }
 
-        // The badge is folded into the block's combined accessibility element, so it cannot be
-        // queried by identifier — but its label is part of what the block announces, which is
-        // what someone using VoiceOver would actually hear. Assert on that.
         let failed = app.descendants(matching: .any)
             .containing(NSPredicate(format: "label CONTAINS 'Not saved'")).firstMatch.exists
             || app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Not saved'")).firstMatch.exists

@@ -2,19 +2,8 @@
 #if DEBUG
 import Foundation
 
-/// The states of writing that a screenshot is of, for `--mail-state <name>` (MailSession+App): the
-/// Simulator cannot press a key. Each is made the way he would make it, through the composer's own
-/// model and the session's own calls, and no composer from a route asks for the caret, so no keyboard
-/// comes up over the picture.
-///
-/// `cc`: a reply with Cc and Bcc showing, a chip in each, and the people Cc offers for what is
-/// typed. `from`: a reply with the list of addresses to send as open. `new-signature`: a new message
-/// with its signature. `picker`: a reply with the time picker open and a time typed. `drafts`: three
-/// drafts, and the Drafts place. `scheduled`: a reply that waits, in its conversation, with its
-/// toast. `scheduled-place`: two that wait, in the Scheduled place. `late`: one whose time passed.
 extension MailSession {
 
-    /// True when `state` was one of these.
     func startPicture(_ state: String, target: MailConversationID?) -> Bool {
         switch state {
         case "cc", "from", "picker", "scheduled", "late":
@@ -69,7 +58,6 @@ extension MailSession {
         composer.body = "Are you free on Thursday?\nLet me know."
     }
 
-    /// A new message and two replies, a moment apart, kept; then Drafts.
     private func draftsPicture() async {
         compose(requestFocus: false)
         if let composer {

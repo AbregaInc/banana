@@ -14,14 +14,9 @@ struct GoogleCalendarEvent: Identifiable {
     let calendarInfoID: String
     let calendarTitle: String
     let calendarColorHex: String?
-    /// What you may change (`GoogleEventEditPolicy`): everything, only your own alerts and
-    /// show-as on someone else's invitation, or nothing.
     let access: GoogleEventEditAccess
-    /// Nil when Google didn't say (an event made on this calendar: yours).
     let organizerIsSelf: Bool?
-    /// The version read, sent back as If-Match so a save never overwrites a change made since.
     let etag: String?
-    /// The series' version, when this is an occurrence (its repeat lives there).
     var seriesEtag: String? = nil
     let isRecurring: Bool
     let htmlLink: URL?
@@ -37,25 +32,17 @@ struct GoogleCalendarEvent: Identifiable {
     var availability: CalendarEventAvailability
     var reminders: GoogleCalendarReminderSelection
     var recurrenceRules: [String]
-    /// A Busy copy Banana wrote: the keys of the events it copies (`GoogleBusyBlocks.sourceKey`).
-    /// Empty for every other event.
     var copyOf: Set<String> = []
 
-    /// Title, time, place, notes, repeat and calendar.
     var canEdit: Bool { access == .full }
-    /// Your own alerts and show-as, at least.
     var canEditPersonal: Bool { access != .readOnly }
-    /// Guests besides you.
     var otherGuestCount: Int { attendees.filter { !$0.isCurrentUser }.count }
     var notifiesGuests: Bool {
         access == .full && GoogleEventEditPolicy.notifiesGuests(organizerIsSelf: organizerIsSelf,
                                                                  otherGuestCount: otherGuestCount)
     }
-    /// The repeat as the picker shows it.
     var recurrence: EventRecurrence { EventRepeat.parse(recurrenceRules, start: start) }
 
-    /// This event as it was, to write back over `edited` — its alerts included, when the edit
-    /// changed them (a save only sends alerts that differ from what was read).
     func undoing(_ edited: GoogleCalendarEvent) -> GoogleCalendarEvent {
         var copy = self
         copy.originalReminders = edited.reminders
@@ -72,8 +59,6 @@ struct GoogleCalendarEvent: Identifiable {
 
 #if DEBUG
 extension GoogleCalendarEvent {
-    /// `--event-editor`: a standup every Mon, Wed and Fri — or, as an invitation, someone else's —
-    /// for the editor's screenshots and UI test, without Google.
     static func preview(invitation: Bool, withGuests: Bool = false) -> GoogleCalendarEvent {
         let calendar = Calendar.current
         let start = calendar.nextDate(after: Date(), matching: DateComponents(hour: 9, minute: 30, weekday: 2),
@@ -82,7 +67,6 @@ extension GoogleCalendarEvent {
                                                responseStatus: "accepted", isCurrentUser: false, isOrganizer: true)
         let me = GoogleCalendarAttendee(email: "me@example.com", displayName: nil, responseStatus: "accepted",
                                         isCurrentUser: true, isOrganizer: false)
-        // `--event-editor-guests`: your own event with two guests, for the guest controls.
         let mine = [GoogleCalendarAttendee(email: "me@example.com", displayName: nil, responseStatus: "accepted",
                                            isCurrentUser: true, isOrganizer: true),
                     GoogleCalendarAttendee(email: "sam@example.com", displayName: "Sam Rivera",
@@ -104,11 +88,8 @@ extension GoogleCalendarEvent {
 }
 #endif
 
-/// What a save did, for its Undo.
 struct GoogleEventEditOutcome {
-    /// "This and following" made a new series from the edited occurrence on.
     var newSeriesInfoID: String?
-    /// The series whose repeat was changed or cut short, and its lines before.
     var seriesInfoID: String?
     var seriesLinesBefore: [String]?
 }
@@ -128,37 +109,18 @@ struct GoogleCalendarMeetingFetch {
     let succeeded: Bool
 }
 
-/// One read of every included Google calendar over a window.
 struct GoogleWindowFetch {
     let window: CalendarEventWindow
-    /// Every included calendar was read fresh just now, and no connected account is signed out or
-    /// failed to list its calendars. Anything less is partial data — fine to show, never grounds
-    /// for removing a busy block.
     let isComplete: Bool
-    /// What could not be read, for the log and Settings.
     let problems: [String]
-    /// Calendars (as calendar-info ids, the form `MeetingInfo.calendarID` carries) this window has
-    /// events for — read now, or from the last good copy. A calendar missing here is one the
-    /// timeline knows nothing new about, and keeps showing what it had.
     var covered: Set<String> = []
-    /// Calendars actually read fresh just now (never fallback copies). Used by pending-write
-    /// expiry so a placeholder never expires when its destination calendar's read failed.
     var freshlyCovered: Set<String> = []
-    /// All non-cancelled event info IDs (and recurring master info IDs) returned by this read,
-    /// before visibility or privacy filtering.
     var confirmedEventIDs: Set<String> = []
-    /// Monotonic sequence number of the Google read that produced this fetch.
     var readSequence: UInt64 = 0
 
     static let nothingConnected = GoogleWindowFetch(window: .empty, isComplete: true, problems: [], covered: [])
 }
 
-/// Banana's calendar: every connected Google account, read and written through Google's REST API.
-///
-/// This is the only calendar provider. Apple Calendar used to be the primary one, with Google
-/// added on top; it was dropped because a block written to a Google calendar through Apple's
-/// CalDAV mirror comes back with its ownership marker stripped, so no device can prove it wrote
-/// it, and because Apple's copy of a Google calendar lags and drops calendars the API sees.
 @MainActor
 final class GoogleCalendarService: ObservableObject {
     static let shared = GoogleCalendarService()
@@ -171,70 +133,34 @@ final class GoogleCalendarService: ObservableObject {
     private static let calendarIDPrefix = "google-calendar:"
     private static let eventIDPrefix = "google-event:"
 
-    /// Every connected account, newest last. Replaces the single `accountEmail`: `GIDSignIn`
-    /// keeps one `currentUser`, so connecting a second Google account used to silently disconnect
-    /// the first. Credentials live in `GoogleAccountStore`; the SDK is now used only to run the
-    /// consent flow.
     @Published private(set) var accounts: [GoogleAccountCredential] = []
 
-    /// Accounts whose credential Google has rejected. They stay CONNECTED and listed — dropping
-    /// them was wrong twice over: the synced store would re-supply the account moments later, so
-    /// it flapped; and a dropped account silently stops covering that calendar's time with no
-    /// visible reason. Listed-but-broken is honest and fixable.
     @Published private(set) var accountsNeedingReconnect: Set<String> = []
 
-    /// True when at least one account cannot currently be read.
-    ///
-    /// Write-back consults this before deleting anything: a calendar Banana cannot see is not a
-    /// calendar with no meetings, and treating it that way deleted 291 busy blocks the first time
-    /// a token was rejected.
     var hasDegradedSources: Bool {
         !accountsNeedingReconnect.isEmpty || !accountsWithUnreadableCalendars.isEmpty
     }
 
-    /// Accounts whose calendar LIST failed to load on the last attempt. Their calendars are kept
-    /// from the previous load rather than dropped — a calendar that vanishes from the list is read
-    /// as "no meetings there", which is how a network blip used to turn into deleted blocks.
     @Published private(set) var accountsWithUnreadableCalendars: Set<String> = []
 
-    /// Why each account needs reconnecting, in Google's own words.
     @Published private(set) var reconnectReasons: [String: String] = [:]
 
-    /// Accounts the Banana service has no Google access of its own for (`BananaAccount`): each
-    /// needs one more sign-in, with a code for the service, and until then shows as "Sign in
-    /// again" like a rejected one. Reads still work: these aren't in `accountsNeedingReconnect`.
     @Published private(set) var accountsNeedingServiceSignIn: Set<String> = []
 
-    /// Every account to sign in again, for either reason.
     var accountsToSignInAgain: Set<String> { accountsNeedingReconnect.union(accountsNeedingServiceSignIn) }
 
-    /// The service said which connected accounts it can't act for yet (by lowercased email).
     func serviceNeedsSignIn(for emails: Set<String>) {
         guard emails != accountsNeedingServiceSignIn else { return }
         accountsNeedingServiceSignIn = emails
     }
 
-    /// Last good read of each calendar over the core window. Serves the several screens that
-    /// ask for overlapping ranges within a few seconds of each other from one request, and is the
-    /// last-known-good copy shown when a read fails.
-    ///
-    /// Each copy carries a sync token, so bringing it up to date is an incremental read — see
-    /// `GoogleEventSync` — and it is saved to disk, so a launch continues from it too.
     private var eventCache: [String: GoogleEventSync.Snapshot] = [:]
-    /// Calendars whose disk copy has been looked for this run (found or not).
     private var diskCacheChecked: Set<String> = []
 
-    /// Event ids Banana itself wrote, and when. A change to one of these within the echo window
-    /// is Banana hearing its own write, not news — see `GoogleEventSync.containsNews`.
     private var recentOwnWrites: [String: Date] = [:]
-    /// How many reads in this launch found a change someone else made
-    /// (`newsSerialAfterRefreshing`).
     private(set) var newsSerial = 0
-    /// When a read last found a change someone else made. `hasChanges(since:)` answers from it.
     private var lastNewsAt: Date?
-    /// When a change counts as news: at once for events, at a bounded pace for Banana's copies.
     private var newsGate = GoogleEventSync.NewsGate()
-    /// How the last core read went, per calendar: incremental, full, or failed. For the probe.
     private(set) var lastSyncTrace: [String: String] = [:]
 
     private func noteOwnWrite(_ eventIDs: String?...) {
@@ -243,25 +169,16 @@ final class GoogleCalendarService: ObservableObject {
         for id in eventIDs.compactMap({ $0 }) { recentOwnWrites[id] = now }
     }
 
-    /// How long a read is reused before asking Google again. Short: this is to collapse the burst
-    /// of reads one recompute makes, not to hide real changes.
     private static let cacheLifetime: TimeInterval = 45
 
-    /// When the calendar list was last loaded. It used to be loaded only at launch, sign-in and a
-    /// manual refresh, so a calendar deleted in Google stayed "listed" in a running app — every
-    /// read of it failed, and one failed read suspends all removals.
     private var calendarsLoadedAt: Date?
 
-    /// Whether `calendars` is a complete, current answer: restored, loaded this launch, and every
-    /// account's list read. Anything less is "not known yet" — never grounds for forgetting a
-    /// calendar's colour or settings.
     var calendarListIsComplete: Bool {
         restorationFinished && calendarsLoadedAt != nil && accountsWithUnreadableCalendars.isEmpty
             && !calendars.isEmpty
     }
     private static let calendarListLifetime: TimeInterval = 10 * 60
 
-    /// Load the calendar list if there is none or it is older than `calendarListLifetime`.
     private func loadCalendarsIfStale() async {
         if GoogleEventSync.calendarListIsStale(loadedAt: calendarsLoadedAt, isEmpty: calendars.isEmpty,
                                                someUnreadable: !accountsWithUnreadableCalendars.isEmpty,
@@ -270,28 +187,20 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// Google says this calendar does not exist (deleted, or access removed) — as opposed to a
-    /// read that merely failed.
     nonisolated static func isCalendarGone(_ error: Error) -> Bool {
         if case GoogleCalendarError.api(let status, _) = error { return status == 404 || status == 410 }
         return false
     }
 
-    /// The HTTP status of a refused Calendar call, if that is what `error` is.
     nonisolated static func refusalStatus(_ error: Error) -> Int? {
         if case GoogleCalendarError.api(let status, _) = error { return status }
         return nil
     }
 
-    /// A calendar turned out not to exist: reload the list on the next read rather than in ten
-    /// minutes, so it stops being asked about.
     func noteCalendarGone() {
         calendarsLoadedAt = nil
     }
-    /// The most recently connected account, kept for copy that names "your Google account".
     var accountEmail: String? { accounts.last?.email }
-    /// Non-secret account identity learned from another Banana device. OAuth credentials remain
-    /// in each device's local Google Sign-In keychain; this only preselects the right account.
     @Published private(set) var suggestedAccountEmail: String?
     @Published private(set) var calendars: [GoogleCalendar] = []
     @Published private(set) var isWorking = false
@@ -299,10 +208,7 @@ final class GoogleCalendarService: ObservableObject {
 
     private lazy var cloud = NSUbiquitousKeyValueStore.default
     private var accountHintObserver: NSObjectProtocol?
-    /// Minted access tokens per account, so a burst of calendar requests costs one refresh.
     private var tokenCache: [String: GoogleTokenMinter.MintedToken] = [:]
-    /// Whether the saved accounts have been restored (or found absent) this launch. Before that,
-    /// "no calendars" means "not loaded yet", not "none".
     private(set) var restorationFinished = false
     private var restorationTask: Task<Void, Never>?
 
@@ -310,11 +216,8 @@ final class GoogleCalendarService: ObservableObject {
 
     var isConnected: Bool { !accounts.isEmpty }
 
-    /// Which account owns a calendar, for choosing the credential a request should use.
     private func account(forCalendarID id: String) -> GoogleAccountCredential? {
         guard let email = calendars.first(where: { $0.id == id })?.accountEmail else {
-            // Fall back to the only account when there is one — a calendar list that has not
-            // finished loading should not turn into "not connected".
             return accounts.count == 1 ? accounts.first : nil
         }
         return accounts.first { $0.id == email.lowercased() }
@@ -327,8 +230,6 @@ final class GoogleCalendarService: ObservableObject {
             .sorted(by: Self.calendarInfoSort)
     }
 
-    /// Every calendar busy blocks could be written to, with what write-back needs to decide
-    /// whether it should be.
     var writeBackCandidates: [WriteBackDestinations.Calendar] {
         calendars.filter { $0.isWritable && !$0.isDeleted }.map {
             WriteBackDestinations.Calendar(
@@ -339,8 +240,6 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// Every calendar, in the shape exclusion matching needs (not only writable ones: a calendar
-    /// can be excluded from what counts as a meeting without being writable).
     var matchableCalendars: [WriteBackDestinations.Calendar] {
         calendars.filter { !$0.isDeleted }.map {
             WriteBackDestinations.Calendar(
@@ -351,8 +250,6 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// "Busy on Personal, Fitness": the calendars holding this event's hidden Busy copies, for
-    /// its detail. Nil when there are none.
     func busyOnLine(_ meeting: MeetingInfo) -> String? {
         guard !meeting.blockingCalendarIDs.isEmpty else { return nil }
         let titles = Dictionary(allCalendarInfos.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
@@ -370,15 +267,9 @@ final class GoogleCalendarService: ObservableObject {
 
     private init() {
         if let clientID {
-            // With the Banana service, each sign-in also hands over a one-time code for it
-            // (`BananaAccount.googleSignedIn`).
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(
                 clientID: clientID,
                 serverClientID: BananaService.isAvailable ? BananaService.googleServerClientID : nil)
-            // Known at once, not after the network. Whether an account is connected decides what
-            // the first frame shows — the Mac's gate, Today's "not connected" card — and waiting
-            // for the calendar list to load first put "Reconnect your Google account" on screen
-            // at every launch. One keychain read; the calendars follow in `performRestore`.
             accounts = GoogleAccountStore.load()
         }
         observeAccountHint()
@@ -402,9 +293,6 @@ final class GoogleCalendarService: ObservableObject {
         await task.value
     }
 
-    /// Connect a Google account, asking for every scope (`GoogleScopes.all`). The calendar is
-    /// accepted on its own scopes, so unticking the others on Google's screen still connects it.
-    /// - Returns: the scopes Google granted, or nil when nothing was connected.
     @discardableResult
     func connect() async -> Set<String>? {
         guard isConfigured else {
@@ -416,18 +304,14 @@ final class GoogleCalendarService: ObservableObject {
         defer { isWorking = false }
 
         do {
-            // Only hint when there is nothing connected yet: that is the case the hint helps,
-            // and the case where preselecting cannot hide an account you are trying to add.
             let result = try await interactiveSignIn(hint: accounts.isEmpty ? suggestedAccountEmail : nil)
             try accept(result.user)
-            // Cloud reads need the newly granted server credential before the first list request.
             await BananaAccount.shared.googleSignedIn(code: result.serverAuthCode)
             if let email = result.user.profile?.email { await grantChanged(email: email) }
             try await loadCalendars()
             Telemetry.shared.record(.feature(.calendarConnected))
             return Set(result.user.grantedScopes ?? [])
         } catch is CancellationError {
-            // Closing Google's sign-in sheet is not an error worth persisting in Settings.
         } catch {
             lastError = Self.friendlyMessage(for: error)
             Telemetry.shared.record(.failure(.googleSignIn))
@@ -435,20 +319,7 @@ final class GoogleCalendarService: ObservableObject {
         return nil
     }
 
-    /// Re-run consent for ONE account that is already connected.
-    ///
-    /// Needed because a credential can stop working without anything being wrong at this end:
-    /// Google revokes a grant, a password changes, scopes are withdrawn. The minter drops the
-    /// account when that happens, and until now the only way back was "Add another Google
-    /// account" and picking it out of the chooser — which works, but reads as adding something
-    /// you already have.
-    ///
-    /// The login hint IS right here, unlike when adding: this is a request to re-authorise one
-    /// named account, so preselecting it is exactly what is wanted.
-    /// How a reconnect ended, for callers that act on it (Mail's Connect). Settings only shows
-    /// `lastError`.
     enum ReconnectOutcome: Equatable {
-        /// Connected again, with the scopes Google granted.
         case connected(Set<String>)
         case cancelled
         case differentAccount
@@ -468,7 +339,6 @@ final class GoogleCalendarService: ObservableObject {
             let result = try await interactiveSignIn(hint: email)
             guard let signedIn = result.user.profile?.email,
                   signedIn.lowercased() == email.lowercased() else {
-                // Signing in as someone else here would silently swap which account is connected.
                 lastError = "That signed in as \(result.user.profile?.email ?? "another account"). Use “Add another Google account” for a different one."
                 return .differentAccount
             }
@@ -488,8 +358,6 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// A consent for `email` finished and the service has its code: every surface that reads
-    /// Google's grant reads it again. The calendar is reloaded by the caller.
     func grantChanged(email: String) async {
         #if !BANANA_PUBLIC
         guard ModuleStore.shared.choice.includes(.email), FeatureAccessStore.shared.allows("email"),
@@ -500,8 +368,6 @@ final class GoogleCalendarService: ObservableObject {
         #endif
     }
 
-    /// Google's identity token for a connected account, minted with the refresh token already held:
-    /// no sign-in sheet. Fresh each time (it lasts an hour and is used at once).
     func identityToken(forEmail email: String) async throws -> String {
         guard let account = accounts.first(where: { $0.id == email.lowercased() }),
               account.hasLocalRefreshToken,
@@ -514,8 +380,6 @@ final class GoogleCalendarService: ObservableObject {
         return idToken
     }
 
-    /// Asks Google to tell the Banana service when a calendar changes (`events.watch`), with this
-    /// device's own access. The watch registration changes no events.
     func openWatch(calendarID: String, email: String, channelID: String, token: String,
                    address: String, ttlSeconds: Int) async throws -> (resourceID: String, expiration: Date) {
         guard let account = accounts.first(where: { $0.id == email.lowercased() }) else { throw GoogleCalendarError.notConnected }
@@ -535,7 +399,6 @@ final class GoogleCalendarService: ObservableObject {
         return (answer.resourceId, Date(timeIntervalSince1970: ms / 1000))
     }
 
-    /// Ends a watch this device's account opened (`channels.stop`). Gone already counts as ended.
     func closeWatch(channelID: String, resourceID: String, email: String) async {
         guard let account = accounts.first(where: { $0.id == email.lowercased() }),
               let body = try? JSONSerialization.data(withJSONObject: ["id": channelID, "resourceId": resourceID]) else { return }
@@ -563,8 +426,6 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// A fresh Google sign-in whose one-time code shows the Banana service who is asking
-    /// (deleting the account needs one). Nothing connected in the app changes.
     func freshSignInCode(hint: String?) async throws -> String {
         let result = try await interactiveSignIn(hint: hint, askAgain: false)
         guard let code = result.serverAuthCode else { throw GoogleCalendarError.notConnected }
@@ -576,9 +437,6 @@ final class GoogleCalendarService: ObservableObject {
         lastError = nil
         defer { isWorking = false }
         for account in accounts { await BananaAccount.shared.googleDisconnected(email: account.email) }
-        // The service keeps the last account's session so it can still sign in and delete the
-        // account; with no Google account left here, nothing would use it. Signed out, as the
-        // dialog says, on every device.
         await BananaAccount.shared.signOut()
         #if !PI_DEVELOPMENT
         do {
@@ -589,10 +447,6 @@ final class GoogleCalendarService: ObservableObject {
                 }
             }
         } catch {
-            // Signing out locally still makes the requested disconnect effective on this device;
-            // retain the revoke error so the user knows the remote grant may still exist. Google's
-            // revoke answers 400 for a token that is already invalid (the service revokes the
-            // shared grant first): the grant is gone, which is what was asked, so it is no error.
             GIDSignIn.sharedInstance.signOut()
             if !GoogleScopes.revokeFoundGrantGone(error) { lastError = Self.friendlyMessage(for: error) }
         }
@@ -612,15 +466,6 @@ final class GoogleCalendarService: ObservableObject {
         clearAccountHint()
     }
 
-    /// Pick up accounts connected on another device.
-    ///
-    /// The credential store is read once at launch, so a Mac left running never noticed an account
-    /// added on the phone — iCloud Keychain had carried it across, but nothing re-read it. Cheap
-    /// enough (one keychain read) to do whenever the app comes forward or a refresh is asked for.
-    ///
-    /// Only accounts ADDED elsewhere are adopted. A disconnect is not mirrored: a device that has
-    /// not yet synced would otherwise look like "this account is gone" and drop a working
-    /// credential, and losing calendar access is far worse than a stale row that one tap removes.
     @discardableResult
     func adoptAccountsFromStore() -> Bool {
         let stored = GoogleAccountStore.load()
@@ -651,7 +496,7 @@ final class GoogleCalendarService: ObservableObject {
 
     func refresh() async {
         #if DEBUG
-        if SmartScheduleStore.isStoreCapture { return }   // a marketing capture's sample accounts are never read from Google
+        if SmartScheduleStore.isStoreCapture { return }
         #endif
         await restoreIfNeeded()
         adoptAccountsFromStore()
@@ -666,14 +511,10 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// Google events in the requested half-open window. Partial on failure — use `meetingFetch`
-    /// or `windowFetch` where the difference matters.
     func meetings(from start: Date, to end: Date, excluding excludedIDs: Set<String>) async -> [MeetingInfo] {
         await windowFetch(from: start, to: end, excluding: excludedIDs).window.meetings
     }
 
-    /// Same fetch with an explicit success bit so a stale-while-revalidate caller can distinguish
-    /// a real empty calendar from a network failure and retain its last-known-good Google slice.
     func meetingFetch(
         from start: Date,
         to end: Date,
@@ -683,20 +524,12 @@ final class GoogleCalendarService: ObservableObject {
         return GoogleCalendarMeetingFetch(meetings: fetch.window.meetings, succeeded: fetch.isComplete)
     }
 
-    /// Everything Banana plans with, read from every included calendar in `[start, end)`.
-    ///
-    /// Each calendar is read independently and in parallel. One that fails is served from its
-    /// last good read if there is one, and the fetch is reported incomplete either way — so the
-    /// timeline keeps showing what it knew, while write-back refuses to remove anything on the
-    /// strength of it.
-    /// `allDay`: whose all-day events to show (`AllDayEvents`); nil takes none — a read for
-    /// something other than the timeline.
     func windowFetch(from start: Date, to end: Date,
                      excluding excludedIDs: Set<String>,
                      allDay: AllDayEvents.Choice? = nil, account: String? = nil) async -> GoogleWindowFetch {
         guard end > start else { return .nothingConnected }
         #if DEBUG
-        if SmartScheduleStore.isStoreCapture { return .nothingConnected }   // sample accounts are never read from Google
+        if SmartScheduleStore.isStoreCapture { return .nothingConnected }
         #endif
         if let account {
             return await composerWindowFetch(from: start, to: end, excluding: excludedIDs, allDay: allDay, account: account)
@@ -708,8 +541,6 @@ final class GoogleCalendarService: ObservableObject {
         await loadCalendarsIfStale()
         let listed = Date()
         defer {
-            // Where a slow read went, when it was slow: signing in again, the calendar lists, or
-            // the calendars themselves.
             let done = Date()
             if done.timeIntervalSince(began) > 1.5 {
                 let ms = { (a: Date, b: Date) in Int(b.timeIntervalSince(a) * 1000) }
@@ -726,7 +557,6 @@ final class GoogleCalendarService: ObservableObject {
 
         var fetched: [GoogleFetchedEvent] = []
         var problems: [String] = []
-        // Per calendar, for the person: grouped by message when the read is done.
         var failures: [(calendar: String, message: String)] = []
         var covered: Set<String> = []
         var freshlyCovered: Set<String> = []
@@ -742,8 +572,6 @@ final class GoogleCalendarService: ObservableObject {
         let core = Self.coreWindow(now: Date())
         let sequence: UInt64
         if core.start <= start && core.end >= end {
-            // The routine case: one shared read of every calendar over the core window, reused by
-            // every screen that asks within its lifetime and awaited by any that ask while it runs.
             await refreshCoreRead(readable, window: core)
             sequence = coreReadSequence
             for calendar in included {
@@ -764,7 +592,6 @@ final class GoogleCalendarService: ObservableObject {
                 }
             }
         } else {
-            // Somewhere else in time (another week, six months of history): read just that.
             let results = await readCalendars(included, from: start, to: end)
             readSequenceCounter &+= 1
             sequence = readSequenceCounter
@@ -778,7 +605,6 @@ final class GoogleCalendarService: ObservableObject {
                     complete = false
                     problems.append("\(PlaybackDiagnostics.personal(calendar.displayTitle)): \(Self.friendlyMessage(for: error))")
                     failures.append((calendar.displayTitle, Self.friendlyMessage(for: error)))
-                    // Whatever the last good copy knows about this stretch of time.
                     if let fallback = lastKnownGood(calendar.id, from: start, to: end) {
                         fetched += fallback
                         covered.insert(Self.calendarInfoID(calendar.id))
@@ -790,13 +616,10 @@ final class GoogleCalendarService: ObservableObject {
         }
 
         if problems.isEmpty { lastError = nil } else {
-            // On screen: each problem once. The journal below keeps one line per calendar.
             let shown = Array(problems.prefix(accountProblems)) + CalendarReadProblems.summary(failures, calendars: included.count)
             lastError = shown.joined(separator: "; ")
             Self.log.error("[google] incomplete read — \(problems.joined(separator: "; "), privacy: .public)")
         }
-        // Into the playback journal too, once per distinct set of problems: "events vanished,
-        // then came back" was undiagnosable because this only reached the unified log.
         let summary = problems.sorted().joined(separator: "; ")
         if summary != lastJournaledProblems {
             lastJournaledProblems = summary
@@ -811,19 +634,14 @@ final class GoogleCalendarService: ObservableObject {
                                  confirmedEventIDs: confirmedEventIDs, readSequence: sequence)
     }
 
-    /// For an email, list and read only using the selected account's credential. The Plan
-    /// cache merges duplicate calendar IDs across accounts and cannot attest the same ACL.
     private func composerWindowFetch(from start: Date, to end: Date, excluding excludedIDs: Set<String>,
                                      allDay: AllDayEvents.Choice?, account: String) async -> GoogleWindowFetch {
         let incomplete = GoogleWindowFetch(window: .empty, isComplete: false, problems: ["Incomplete account calendar coverage"], covered: [])
-        // App initialization owns restoration. A read that would start restoring all accounts
-        // must wait for another opportunity, without initiating broad provider work itself.
         guard restorationFinished, !account.isEmpty,
               let credential = accounts.first(where: { $0.id == account }),
               !accountsNeedingReconnect.contains(account) else { return incomplete }
         let context = FeatureAccessStore.shared.calendarReadContext
         do {
-            // Resolve the actual grant before fetching either the list or any event.
             let authorization: GoogleCalendarReadAuthorization
             if let context {
                 authorization = .cloud(email: credential.email, context: context)
@@ -879,8 +697,6 @@ final class GoogleCalendarService: ObservableObject {
                                    hidden: choice.hidden, shown: choice.shown)
             }.map(\.id))
         } ?? []
-        // Thousands of events over a dozen calendars, sliced and built off the main thread: built
-        // on it, every read held the app for seconds — the lag while the Day/Week spinner turned.
         let choice = allDay ?? .init()
         let read = fetched
         let hiddenSharedAvailabilityCalendarIDs = SmartScheduleStore.shared.settings.hiddenSharedAvailabilityCalendarIDs
@@ -890,7 +706,6 @@ final class GoogleCalendarService: ObservableObject {
         let ownedCalendarIDs = roles.owned
         let calendarOwners = roles.owners
         return await Task.detached(priority: .userInitiated) {
-            // Sliced to what was asked for (Google's own rule: overlap).
             let sliced = read.filter { item in
                 guard let span = GoogleCalendarDates.range(of: item.event) else { return false }
                 return span.end > start && span.start < end
@@ -915,17 +730,12 @@ final class GoogleCalendarService: ObservableObject {
     private var lastJournaledProblems = ""
     private var lastUnownedOwnerRoleTitles: [String] = []
 
-    /// Why each calendar failed in the last core read, if it did.
     private var coreFailures: [String: String] = [:]
     private var coreFreshness = GoogleEventSync.CoreReadFreshness()
     private var readSequenceCounter: UInt64 = 0
     private var coreReadSequence: UInt64 = 0
     private var coreRead: Task<Void, Never>?
 
-    /// Make the core read current: reuse it if it is fresh and covers these calendars, join it if
-    /// one is already running — then check again, because the running read may have been started
-    /// for a different set of calendars (say, before the calendar list had loaded) — otherwise
-    /// start one. On return every calendar in `readable` is either read or has a recorded failure.
     private func refreshCoreRead(_ readable: [GoogleCalendar], window: (start: Date, end: Date),
                                  force: Bool = false) async {
         while let running = coreRead {
@@ -976,12 +786,8 @@ final class GoogleCalendarService: ObservableObject {
                     let foreign = outcome.hadBaseline
                         ? GoogleEventSync.foreignIDs(outcome.changedIDs, ownWrites: ownWrites, now: startedAt) : []
                     if !foreign.isEmpty {
-                        // Banana's copies written by another device follow from events already
-                        // read; they wait their turn (`GoogleEventSync.NewsGate`).
                         let copies = GoogleEventSync.bananaCopyIDs(foreign, before: before, after: outcome.snapshot.events)
                         if copies.count < foreign.count { eventNews = true } else { copyNews = true }
-                        // Which calendar and events counted as someone else's change — a change
-                        // poll that keeps finding "news" re-plans the whole timeline every time.
                         let titles = outcome.snapshot.events.filter { foreign.contains($0.id ?? "") }
                             .prefix(3).map { $0.summary ?? "?" }
                         PlaybackDiagnostics.shared.log("calendar news",
@@ -1000,7 +806,6 @@ final class GoogleCalendarService: ObservableObject {
                 PlaybackDiagnostics.shared.log("calendar news", "only Banana copies changed; held for the next look")
             }
             if !toSave.isEmpty {
-                // Encoding a busy calendar is real work; keep it off the main actor.
                 Task.detached(priority: .utility) {
                     for (id, snapshot) in toSave { GoogleEventDiskCache.save(snapshot, calendarID: id) }
                 }
@@ -1009,19 +814,14 @@ final class GoogleCalendarService: ObservableObject {
             self.coreReadSequence = self.readSequenceCounter
             self.coreFailures = failures
             self.coreFreshness.finishRead(freshnessToken, covered: ids, succeeded: succeededIDs)
-            // Cleared by the read itself, so a caller waiting on it never sees a finished read
-            // still marked as running.
             self.coreRead = nil
         }
-        // Set before anything suspends, so the task cannot finish before it is recorded.
         coreRead = task
         await task.value
     }
 
     private(set) var lastReadTrace = ""
 
-    /// Every event on every writable calendar over the core window, raw — for matching blocks
-    /// by iCalendar UID. `complete` is false when any of those calendars failed to read.
     func writableCalendarEvents() async -> (events: [GoogleFetchedEvent], complete: Bool) {
         await restoreIfNeeded()
         await loadCalendarsIfStale()
@@ -1040,7 +840,6 @@ final class GoogleCalendarService: ObservableObject {
         return (events, complete)
     }
 
-    /// On-demand Settings report from the same cached inputs as Plan. Never sent automatically.
     func calendarReconciliationReport(from start: Date, to end: Date, excluding excludedIDs: Set<String>) -> String {
         let included = calendars.filter { !$0.isDeleted && !$0.isHidden && !excludedIDs.contains(Self.calendarInfoID($0.id)) }
         let fetched = included.flatMap { calendar in
@@ -1054,8 +853,6 @@ final class GoogleCalendarService: ObservableObject {
             + "\nCalendars missing or using a failed read: \(missing)"
     }
 
-    /// Read-only owner-side ACL inspection. Existing OAuth grants only; never requests wider
-    /// consent, writes an ACL, or treats a failed/partial read as proof of no sharing.
     func diagnoseSharing(with viewerEmail: String) async -> [String] {
         struct Page: Decodable {
             struct Rule: Decodable {
@@ -1096,8 +893,6 @@ final class GoogleCalendarService: ObservableObject {
         return lines
     }
 
-    /// For the headless probe: read each calendar directly, bypassing the shared read, and say
-    /// exactly what came back.
     func diagnoseReads(from start: Date, to end: Date) async -> [String] {
         let readable = calendars.filter { !$0.isDeleted && !$0.isHidden }
         let results = await readCalendars(readable, from: start, to: end)
@@ -1113,8 +908,6 @@ final class GoogleCalendarService: ObservableObject {
         return lines
     }
 
-    /// For the headless probe: sync, sync again, then check the synced copy of every calendar
-    /// against a direct full read — the same ids, no more, no fewer.
     func diagnoseSync() async -> [String] {
         var lines: [String] = []
         let readable = calendars.filter { !$0.isDeleted && !$0.isHidden }
@@ -1149,15 +942,12 @@ final class GoogleCalendarService: ObservableObject {
         return lines
     }
 
-    /// The last core read either has this calendar over the window, or knows why it doesn't.
     private func isAnswered(_ calendarID: String, window: (start: Date, end: Date)) -> Bool {
         if coreFailures[calendarID] != nil { return true }
         guard let cached = eventCache[calendarID] else { return false }
         return cached.covers(window.start, window.end)
     }
 
-    /// Read several calendars concurrently. A calendar whose token cannot be minted fails on its
-    /// own; the others still read.
     private func readCalendars(_ calendars: [GoogleCalendar], from start: Date,
                                to end: Date) async -> [String: Result<[GoogleEvent], Error>] {
         await ensureCloudCalendarAccess(for: calendars.map(\.accountEmail))
@@ -1173,7 +963,6 @@ final class GoogleCalendarService: ObservableObject {
                 results[calendar.id] = .failure(error)
             }
         }
-        // One task per calendar, all started before any is awaited, so the reads overlap.
         let running = requests.map { request in
             (request.id, Task.detached(priority: .userInitiated) { () -> Result<[GoogleEvent], Error> in
                 do {
@@ -1199,8 +988,6 @@ final class GoogleCalendarService: ObservableObject {
             }
             if case .failure(GoogleCalendarError.api(status: 401, _)) = result,
                let owner = account(forCalendarID: id) {
-                // The token was minted fine and then refused — drop it so the next read mints
-                // again rather than failing the same way for the rest of its hour.
                 tokenCache[owner.id] = nil
             }
             results[id] = result
@@ -1208,46 +995,23 @@ final class GoogleCalendarService: ObservableObject {
         return results
     }
 
-    /// The last good read of a calendar, whatever its age, if it covers the range.
-    /// The last good copy's events for a calendar whose read just failed, or nil if there is none
-    /// that reaches into the window.
-    ///
-    /// It used to require the copy to cover the WHOLE window. The core window moves with the date,
-    /// so after midnight yesterday's copy never did — and a calendar whose first read of the day
-    /// failed (it's a full read, since the window changed) showed nothing at all until a read
-    /// succeeded: today's events vanished, then came back. Any overlap is now used; the caller
-    /// slices to the window, and a failed read is never grounds for removing anything.
     private func lastKnownGood(_ calendarID: String, from start: Date, to end: Date) -> [GoogleFetchedEvent]? {
         guard let cached = eventCache[calendarID], GoogleEventSync.overlaps(cached, start, end) else { return nil }
         return cached.events.map { GoogleFetchedEvent(calendarID: calendarID, event: $0) }
     }
 
-    /// The range every routine read falls inside: a week back (for yesterday's flight and the
-    /// write-back cleanup window) to beyond the write-back travel horizon.
     private static func coreWindow(now: Date) -> (start: Date, end: Date) {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
         let start = calendar.date(byAdding: .day, value: -8, to: today) ?? today
-        // Ownership cleanup uses elapsed days from now; leave two local days beyond its
-        // end so a late-night read still covers it across a spring-forward transition.
         let end = calendar.date(byAdding: .day, value: OccurrenceStore.writeBackTravelHorizonDays + 16, to: today) ?? today
         return (start, end)
     }
 
-    /// Forget cached reads, after Banana itself changed something on a calendar. The last good
-    /// copies are kept for failure fallback; only their freshness is dropped.
     func invalidateEventCache(calendarID: String? = nil) {
         coreFreshness.invalidate(calendarID: calendarID)
     }
 
-    /// Whether anything on the included calendars has changed since `date`, other than Banana's
-    /// own writes. Brings the shared read up to date to find out — incrementally, so this is one
-    /// small request per calendar, cheap enough to ask every couple of minutes while the app is
-    /// open (it replaces Apple Calendar's change notification). Nil when nothing could be read.
-    /// Brings the shared read up to date, incrementally (one small request per calendar), and
-    /// returns `newsSerial`: how many reads in this launch have found a change someone else made.
-    /// A poll that remembers the number it last saw is told of each change once
-    /// (`CalendarRefreshPace.Seen`). Nil when nothing could be read.
     func newsSerialAfterRefreshing(excluding excludedIDs: Set<String>) async -> Int? {
         await restoreIfNeeded()
         guard isConnected else { return newsSerial }
@@ -1259,7 +1023,6 @@ final class GoogleCalendarService: ObservableObject {
         return newsSerial
     }
 
-    /// The same, by the clock, for the headless probe (`diagnoseSync`).
     func hasChanges(since date: Date, excluding excludedIDs: Set<String>) async -> Bool? {
         await restoreIfNeeded()
         guard isConnected else { return false }
@@ -1284,14 +1047,10 @@ final class GoogleCalendarService: ObservableObject {
         return components.url!
     }
 
-    /// Every page of an events list, off the main actor — a busy calendar is thousands of events
-    /// of JSON, and decoding it is not work the UI should wait behind.
     nonisolated private static func fetchAllEvents(firstPage: URL, authorization: GoogleCalendarReadAuthorization) async throws -> [GoogleEvent] {
         try await fetchAllPages(firstPage: firstPage, authorization: authorization).events
     }
 
-    /// Every page of a list, and the sync token the last page carries (if the request can be
-    /// continued incrementally).
     nonisolated private static func fetchAllPages(firstPage: URL, authorization: GoogleCalendarReadAuthorization, explicitCoverage: Bool = false) async throws
         -> (events: [GoogleEvent], syncToken: String?) {
         var events: [GoogleEvent] = []
@@ -1356,19 +1115,13 @@ final class GoogleCalendarService: ObservableObject {
         return data
     }
 
-    // MARK: - Incremental sync
-
     struct SyncOutcome {
         let snapshot: GoogleEventSync.Snapshot
-        /// Ids added, removed or changed by this read.
         let changedIDs: Set<String>
         let wasFullRead: Bool
-        /// There was a previous copy to compare with — the first read of a calendar is a
-        /// baseline, not news.
         let hadBaseline: Bool
     }
 
-    /// Pick up disk copies for calendars that have no copy in memory yet — once per calendar.
     private func loadDiskSnapshots(for ids: [String]) async {
         let wanted = ids.filter { eventCache[$0] == nil && !diskCacheChecked.contains($0) }
         guard !wanted.isEmpty else { return }
@@ -1381,8 +1134,6 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// Bring each calendar's copy up to date: incrementally when it can be continued, in full
-    /// otherwise (or when Google says the token has expired). All calendars run concurrently.
     private func syncCalendars(_ calendars: [GoogleCalendar],
                                window: (start: Date, end: Date),
                                dirtyCalendarIDs: Set<String> = []) async -> [String: Result<SyncOutcome, Error>] {
@@ -1441,7 +1192,6 @@ final class GoogleCalendarService: ObservableObject {
         var refused = false
         switch GoogleEventSync.readPlan(previous, window: window, now: now, forceRead: forceRead) {
         case .reuse:
-            // A calendar that refuses its tokens, read in full moments ago: its copy answers.
             if let previous {
                 return SyncOutcome(snapshot: previous, changedIDs: [], wasFullRead: false, hadBaseline: true)
             }
@@ -1459,7 +1209,6 @@ final class GoogleCalendarService: ObservableObject {
                     return SyncOutcome(snapshot: snapshot, changedIDs: GoogleEventSync.ids(in: page.events),
                                        wasFullRead: false, hadBaseline: true)
                 } catch GoogleCalendarError.api(status: 410, _) {
-                    // Token refused: read in full, and count it (`GoogleEventSync.readPlan`).
                     refused = true
                 }
             }
@@ -1477,8 +1226,6 @@ final class GoogleCalendarService: ObservableObject {
                            hadBaseline: previous != nil)
     }
 
-    /// The full read a sync starts from. No `orderBy`: Google will not continue a list that was
-    /// ordered, and nothing downstream depends on the order.
     nonisolated private static func syncListURL(calendarID: String, from start: Date, to end: Date) -> URL {
         var components = URLComponents(url: eventsURL(calendarID: calendarID), resolvingAgainstBaseURL: false)!
         components.queryItems = [
@@ -1490,8 +1237,6 @@ final class GoogleCalendarService: ObservableObject {
         return components.url!
     }
 
-    /// Continue a list: only what changed since `syncToken`, deletions included. The other
-    /// parameters must match the full read's, less the ones Google forbids with a token.
     nonisolated private static func incrementalURL(calendarID: String, syncToken: String) -> URL {
         var components = URLComponents(url: eventsURL(calendarID: calendarID), resolvingAgainstBaseURL: false)!
         components.queryItems = [
@@ -1541,8 +1286,6 @@ final class GoogleCalendarService: ObservableObject {
             body["recurrence"] = recurrenceRules
         } else if input.recurrence != .never {
             let rule = ["RRULE:FREQ=\(input.recurrence.googleFrequency)"]
-            // Same UNTIL rewriting as "delete this and all following", so a repeat that ends is
-            // expressed identically however it came to have an end.
             body["recurrence"] = input.recurrenceEnd.map {
                 GoogleRecurrenceRule.truncated(
                     rule, before: RecurrenceEndDate.firstExcludedInstant(lastDayIncluded: $0),
@@ -1570,7 +1313,6 @@ final class GoogleCalendarService: ObservableObject {
         let assistantReceipt = try operationID.map { try AssistantCalendarIdentity.attach(to: &body, operation: $0) }
         let data = try JSONSerialization.data(withJSONObject: body)
         let escaped = Self.pathComponent(rawCalendarID)
-        // With guests, Google sends them the invitation — what adding them was for.
         var components = URLComponents(string: "https://www.googleapis.com/calendar/v3/calendars/\(escaped)/events")!
         var query: [URLQueryItem] = []
         if !guests.isEmpty { query.append(.init(name: "sendUpdates", value: "all")) }
@@ -1581,8 +1323,6 @@ final class GoogleCalendarService: ObservableObject {
         do {
             response = try await request(url: url, method: "POST", body: data)
         } catch let error as GoogleCalendarError {
-            // A retry after a lost acknowledgement must not create a second event.
-            // Accept only our same draft AND same reviewed payload, never an arbitrary 409.
             guard case .api(status: 409, message: _) = error, let assistantReceipt,
                   let eventID = body["id"] as? String else { throw error }
             let existingURL = URL(string: "https://www.googleapis.com/calendar/v3/calendars/\(escaped)/events/\(Self.pathComponent(eventID))")!
@@ -1634,8 +1374,6 @@ final class GoogleCalendarService: ObservableObject {
 
     func event(infoID: String) async throws -> GoogleCalendarEvent {
         #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
-        // The action fixture exercises real routing/detail presentation with cached MeetingInfo.
-        // It must never restore an account or fetch its synthetic IDs from a provider.
         if ScaleStress.calendarActionsEnabled { throw GoogleCalendarError.eventUnavailable }
         #endif
         await restoreIfNeeded()
@@ -1656,13 +1394,6 @@ final class GoogleCalendarService: ObservableObject {
         return value
     }
 
-    /// Save an edit. `scope` picks the occurrence, the whole series, or this occurrence and
-    /// every later one (a new series, `updateFollowing`). A change to the repeat always goes to
-    /// the series' master — or to a single event, which it turns into a series.
-    ///
-    /// `checkUnchanged` sends the version read when the editor opened as If-Match, so a save
-    /// never overwrites a change made in Google meanwhile; Undo, which writes back what was there
-    /// a moment ago, turns it off. Guests hear about it only when you organize the event.
     @discardableResult
     func updateEvent(
         _ event: GoogleCalendarEvent,
@@ -1675,7 +1406,6 @@ final class GoogleCalendarService: ObservableObject {
     ) async throws -> GoogleEventEditOutcome {
         await restoreIfNeeded()
         guard isConnected else { throw GoogleCalendarError.notConnected }
-        // Guests are the event's, not yours alone: only where the whole event can be edited.
         guard guests.isEmpty || event.canEdit else { throw GoogleCalendarError.notYours }
         if calendars.isEmpty { try await loadCalendars() }
         guard event.canEditPersonal,
@@ -1694,7 +1424,6 @@ final class GoogleCalendarService: ObservableObject {
         }
 
         let source = try await rawEvent(calendarID: route.calendarID, eventID: route.eventID)
-        // Banana's own busy and travel blocks are written by write-back alone.
         guard !GoogleEventEditPolicy.isBananaBlock(source.extendedProperties?.private) else {
             throw GoogleCalendarError.notEditable
         }
@@ -1704,7 +1433,6 @@ final class GoogleCalendarService: ObservableObject {
         let notify = event.access == .full && GoogleEventEditPolicy.notifiesGuests(
             organizerIsSelf: event.organizerIsSelf, otherGuestCount: event.otherGuestCount, guests: guests)
 
-        // A split series is rebuilt from its master without the guest list: never with a guest change.
         if scope == .thisAndFollowing, guests.isEmpty,
            event.canEdit, source.recurringEventId != nil, recurrence == .unchanged {
             return try await updateFollowing(event, source: source, calendarID: route.calendarID,
@@ -1722,7 +1450,6 @@ final class GoogleCalendarService: ObservableObject {
             }
         }
 
-        // The repeat lives only on the series' master (or a single event).
         let changesRepeat: Bool
         switch recurrence {
         case .setRule, .restore: changesRepeat = true
@@ -1764,12 +1491,8 @@ final class GoogleCalendarService: ObservableObject {
         fields.end = end
         var patch = GoogleEventPatch.body(fields, access: event.access, recurrence: lines,
                                           isRecurring: event.isRecurring || target.event.recurrence?.isEmpty == false)
-        // Undo of turning a single event into a series: the one time an empty list is right —
-        // the series is the one this save made, a moment ago.
         if case .restore(let original) = recurrence, original.isEmpty { patch["recurrence"] = [String]() }
         if !guests.isEmpty {
-            // The list as Google has it on the very event being written, read now: it is sent
-            // back whole (`GoogleGuestPatch`), so nobody who stays loses their reply.
             let raw = try await send(url: Self.eventURL(calendarID: route.calendarID, eventID: target.id),
                                      method: "GET", body: nil, account: nil)
             let current = ((try JSONSerialization.jsonObject(with: raw)) as? [String: Any])?["attendees"] as? [[String: Any]] ?? []
@@ -1781,7 +1504,6 @@ final class GoogleCalendarService: ObservableObject {
         noteOwnWrite(target.id, source.id)
         let _: GoogleEvent = try await request(
             url: Self.eventURL(calendarID: route.calendarID, eventID: target.id,
-                               // A calendar move tells the guests once, after the fields are patched.
                                notify: notify && !isChangingCalendar),
             method: "PATCH", body: body, ifMatch: ifMatch)
         if isChangingCalendar {
@@ -1799,8 +1521,6 @@ final class GoogleCalendarService: ObservableObject {
         return outcome
     }
 
-    /// Repeat set to Never on a series: it stops after this occurrence, which is kept. Never an
-    /// empty recurrence, which would delete every occurrence but the first, past ones included.
     private func endSeries(after source: GoogleEvent, calendarID: String, isAllDay: Bool,
                            ifMatch: String?, notify: Bool) async throws -> GoogleEventEditOutcome {
         guard let sourceID = source.id, let occurrenceStart = Self.eventRange(source)?.start else {
@@ -1813,7 +1533,6 @@ final class GoogleCalendarService: ObservableObject {
               GoogleEventPatch.canCarryRecurrence(eventID: masterID, recurringEventID: master.recurringEventId) else {
             throw GoogleCalendarError.eventUnavailable
         }
-        // `truncated` keeps what starts before the cutoff: a second after this one keeps it.
         let lines = GoogleRecurrenceRule.truncated(existing, before: occurrenceStart.addingTimeInterval(1),
                                                    allDay: isAllDay)
         noteOwnWrite(masterID, sourceID)
@@ -1825,10 +1544,6 @@ final class GoogleCalendarService: ObservableObject {
                                       seriesLinesBefore: existing)
     }
 
-    /// "This and following": a new series from the edited occurrence on, then the old one cut
-    /// short before it — Google's own way, as its API has no other. Offered only when nobody else
-    /// is on the event (a new series would re-invite them) and the rule has no COUNT. If cutting
-    /// the old series fails, the new one is deleted again, so nothing is left doubled.
     private func updateFollowing(_ event: GoogleCalendarEvent, source: GoogleEvent, calendarID: String,
                                  destinationCalendarID: String,
                                  checkUnchanged: Bool) async throws -> GoogleEventEditOutcome {
@@ -1860,7 +1575,6 @@ final class GoogleCalendarService: ObservableObject {
         guard let newID = created.id else { throw GoogleCalendarError.malformedResponse }
         noteOwnWrite(newID)
 
-        // `truncated` keeps what starts before the cutoff: this occurrence and later ones go.
         let cut = GoogleRecurrenceRule.truncated(existing, before: occurrenceStart, allDay: event.isAllDay)
         do {
             let _: GoogleEvent = try await request(
@@ -1879,7 +1593,6 @@ final class GoogleCalendarService: ObservableObject {
             seriesLinesBefore: existing)
     }
 
-    /// Undo of "This and following": the old series gets its lines back, then the new one goes.
     func undoFollowing(_ outcome: GoogleEventEditOutcome) async throws {
         guard let newID = outcome.newSeriesInfoID, let newRoute = Self.rawEventRoute(from: newID) else {
             throw GoogleCalendarError.eventUnavailable
@@ -1892,7 +1605,6 @@ final class GoogleCalendarService: ObservableObject {
         lastError = nil
     }
 
-    /// Undo of a change to a series' repeat, or of ending it: its lines back as they were.
     func restoreRecurrence(_ outcome: GoogleEventEditOutcome) async throws {
         guard let seriesID = outcome.seriesInfoID, let route = Self.rawEventRoute(from: seriesID),
               let lines = outcome.seriesLinesBefore, !lines.isEmpty else {
@@ -1905,8 +1617,6 @@ final class GoogleCalendarService: ObservableObject {
         lastError = nil
     }
 
-    /// Resolve a drag to one immutable conditional PATCH. The journal saves this result
-    /// before dispatch, including the master identity when moving an entire series.
     func prepareMove(_ intent: CalendarMoveIntent) async throws -> CalendarMoveIntent.PreparedMove {
         guard intent.scope != .following else { throw GoogleCalendarError.notEditable }
         let event = try await event(infoID: intent.eventID)
@@ -1928,7 +1638,6 @@ final class GoogleCalendarService: ObservableObject {
         let start = target.id == route.eventID ? intent.destination
             : range.start.addingTimeInterval(intent.destination.timeIntervalSince(intent.originalStart))
         let end = start.addingTimeInterval(event.end.timeIntervalSince(event.start))
-        // Store exactly the precision sent over the wire, so read-back can reconcile it.
         func canonical(_ date: Date) -> Date {
             if range.isAllDay { return GoogleCalendarDates.parseDate(GoogleCalendarDates.dateString(date)) ?? date }
             return GoogleCalendarDates.parseRFC3339(GoogleCalendarDates.rfc3339(date)) ?? date
@@ -1987,7 +1696,6 @@ final class GoogleCalendarService: ObservableObject {
         scope: GoogleCalendarEventScope = .occurrence
     ) async throws {
         var event = try await event(for: meeting)
-        // Someone else's invitation is theirs to move; a save would only touch your alerts.
         guard event.canEdit else { throw GoogleCalendarError.notYours }
         let duration = event.end.timeIntervalSince(event.start)
         event.start = newStart
@@ -2010,11 +1718,7 @@ final class GoogleCalendarService: ObservableObject {
         noteOwnWrite(route.eventID, source.recurringEventId)
 
         if scope == .thisAndFollowing {
-            // Not a delete at all: truncate the series so it stops before this occurrence. The
-            // earlier occurrences are the whole point of choosing this over "entire series".
             guard let masterID = source.recurringEventId else {
-                // Not an instance of a series — nothing after it to keep, so a plain delete is
-                // exactly right.
                 try await requestVoid(url: Self.eventURL(
                     calendarID: route.calendarID, eventID: route.eventID, sendUpdates: true
                 ), method: "DELETE")
@@ -2053,9 +1757,6 @@ final class GoogleCalendarService: ObservableObject {
         lastError = nil
     }
 
-    /// Show yourself Busy or Free for an event — your copy only: "Show as" is each guest's own,
-    /// so no one else's copy changes and no one is told. How a day is blocked: Google makes
-    /// all-day events Free by default, an accepted invitation's included (`AllDayEvents`).
     func setAvailability(of meeting: MeetingInfo, busy: Bool) async throws {
         await restoreIfNeeded()
         guard let infoID = meeting.eventID, let route = Self.rawEventRoute(from: infoID) else {
@@ -2069,9 +1770,6 @@ final class GoogleCalendarService: ObservableObject {
         lastError = nil
     }
 
-    /// Reply Yes / No / Maybe to an invitation. The event is read as raw JSON and written back
-    /// with only this person's `responseStatus` changed (see `GoogleRSVPPatch`), and the organiser
-    /// is notified as Google Calendar would.
     func respond(to meeting: MeetingInfo, with response: GoogleCalendarRSVP) async throws {
         guard let infoID = meeting.eventID, let route = Self.rawEventRoute(from: infoID) else {
             throw GoogleCalendarError.eventUnavailable
@@ -2079,7 +1777,6 @@ final class GoogleCalendarService: ObservableObject {
         try await respondToInvite(calendarID: route.calendarID, eventID: route.eventID, with: response)
     }
 
-    /// The same reply, from an alert's Accept / Decline (`EventAlerts`), which knows the raw ids.
     func respondToInvite(calendarID: String, eventID: String, with response: GoogleCalendarRSVP) async throws {
         await restoreIfNeeded()
         let route = (calendarID: calendarID, eventID: eventID)
@@ -2096,15 +1793,9 @@ final class GoogleCalendarService: ObservableObject {
                                               sendUpdates: true),
                            method: "PATCH", body: body, account: nil)
         lastError = nil
-        // The next read asks Google again: reused for up to 45 s, it still had the old reply, so a
-        // declined event stayed on the day — and as Banana's own write, the change poll never
-        // counted it as news to re-plan for.
         invalidateEventCache()
     }
 
-    // MARK: - Busy blocks
-
-    /// Create one busy block, returning its Google event id for the ledger.
     func createBusyBlock(calendarID: String, title: String, start: Date, end: Date, isAllDay: Bool = false,
                          appItemID: String, variant: String) async throws -> String {
         try await createBusyBlockWithVersion(calendarID: calendarID, title: title, start: start,
@@ -2126,9 +1817,6 @@ final class GoogleCalendarService: ObservableObject {
         return (id, created.etag)
     }
 
-    /// Rewrite an existing block in place. PATCH rather than delete-and-recreate: a new event id
-    /// every time a meeting moves five minutes would churn the ledger and re-notify anyone the
-    /// calendar is shared with.
     @discardableResult
     func updateBusyBlock(calendarID: String, eventID: String, title: String,
                          start: Date, end: Date, isAllDay: Bool = false,
@@ -2170,13 +1858,10 @@ final class GoogleCalendarService: ObservableObject {
             try await requestVoid(
                 url: Self.eventURL(calendarID: calendarID, eventID: eventID), method: "DELETE", ifMatch: version)
         } catch GoogleCalendarError.api(status: 404, _), GoogleCalendarError.api(status: 410, _) {
-            // Already gone — every device reconciles the same blocks, so another one got here
-            // first. That's the outcome we wanted, not an error.
         }
     }
 
     #if !BANANA_PUBLIC
-    /// Fixed categories for in-app reports. Provider text can contain private calendar details.
     static func invitationLookupFailureReason(_ error: Error) -> String {
         switch error as? GoogleCalendarError {
         case .notConnected: return "calendar account disconnected"
@@ -2189,8 +1874,6 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// A temporary read failure can reuse the timeline's event. Permission and account failures
-    /// keep their error state. RSVP always fetches the provider event again before writing.
     func cachedInvitationEvents(calendarID: String, accountEmail: String, after error: Error) -> [GoogleEvent] {
         let email = accountEmail.lowercased()
         guard accounts.contains(where: { $0.id == email }),
@@ -2204,8 +1887,6 @@ final class GoogleCalendarService: ObservableObject {
     }
     #endif
 
-    /// Events on one calendar carrying an iCalendar UID — how a block written through Apple
-    /// Calendar is found again through the API. Read-only.
     func events(calendarID: String, iCalUID: String, accountEmail: String? = nil) async throws -> [GoogleEvent] {
         let credential: GoogleAccountCredential?
         if let accountEmail {
@@ -2226,10 +1907,6 @@ final class GoogleCalendarService: ObservableObject {
         return events
     }
 
-    /// Mark an existing event as a block this build owns, touching nothing else about it.
-    ///
-    /// PATCH merges `extendedProperties.private` key by key, so this adds the two ownership keys
-    /// and leaves the title, times, attendees and any other app's properties exactly as they were.
     func tagAsOwnedBusyBlock(calendarID: String, eventID: String,
                              appItemID: String, variant: String) async throws {
         let body = try JSONSerialization.data(withJSONObject: [
@@ -2243,25 +1920,12 @@ final class GoogleCalendarService: ObservableObject {
             url: Self.eventURL(calendarID: calendarID, eventID: eventID), method: "PATCH", body: body)
     }
 
-    /// Every block this build wrote to one calendar in a window: app item id → event ids.
-    ///
-    /// Server-side filtering on the private property, so this is one request rather than listing
-    /// the calendar and sifting. This is what lets a device clean up — or adopt — blocks it has no
-    /// local ledger entry for, which a URL marker stripped by CalDAV could never support.
-    ///
-    /// Several ids for one item is a real state, not a corner case: the phone and the Mac each
-    /// wrote their own copy of the same block through Apple Calendar, and adoption tags both. They
-    /// are provably ours and identical, so all but one are removed.
-    /// One occurrence as `--google-repeat` reads it back.
     struct ProbeOccurrence {
         let infoID: String
         let title: String
         let start: Date
     }
 
-    /// For `--google-repeat` only: the occurrences in a window whose title starts with `query`,
-    /// read straight from Google — no cache, no calendar settings. Filtered here rather than with
-    /// Google's `q`, whose index can lag a write by seconds.
     func probeOccurrences(calendarID: String, query: String, from start: Date, to end: Date) async throws -> [ProbeOccurrence] {
         var components = URLComponents(url: Self.eventsURL(calendarID: calendarID), resolvingAgainstBaseURL: false)!
         components.queryItems = [
@@ -2286,23 +1950,16 @@ final class GoogleCalendarService: ObservableObject {
             .mapValues { $0.map(\.eventID) }
     }
 
-    /// One block Banana owns, with its span — so a caller can leave alone blocks that are over.
     struct OwnedBlock: Equatable {
         let etag: String
         let eventID: String
         let start: Date
         let end: Date
-        /// What it says on the server (`GoogleBusyBlocks.content`): how a pass knows a copy is
-        /// already as wanted, whichever device wrote it.
         var content: String? = nil
-        /// The account that created it (`BusyBlockCleanupPolicy`).
         var creatorEmail: String? = nil
         var blocksTime = true
-        /// The sources it names (`GoogleBusyBlocks.sources`); empty on a copy written before them.
         var sources: Set<String> = []
-        /// Its inputs stamp (`GoogleBusyBlocks.inputsKey`); nil on a copy from an older build.
         var inputs: String? = nil
-        /// Google's `updated`: when the server last saw it change.
         var updated: Date? = nil
     }
 
@@ -2337,7 +1994,6 @@ final class GoogleCalendarService: ObservableObject {
                 guard let etag = event.etag, !etag.isEmpty else { throw GoogleCalendarError.malformedResponse }
                 found[itemID, default: []].append(OwnedBlock(
                     etag: etag, eventID: id, start: span.start, end: span.end,
-                    // A title Google withheld is not a different title: unknown, not a mismatch.
                     content: event.summary.map {
                         GoogleBusyBlocks.content(title: $0, start: span.start, end: span.end, isAllDay: span.isAllDay)
                     },
@@ -2356,19 +2012,10 @@ final class GoogleCalendarService: ObservableObject {
         URL(string: "https://www.googleapis.com/calendar/v3/calendars/\(pathComponent(calendarID))/events")!
     }
 
-    // MARK: - Sign in
-
-    /// Reconnect every account this person has, on any of their devices.
-    ///
-    /// The credential store is the source of truth now, so a launch needs no interaction — and
-    /// because the store is in the synchronized keychain, an account connected on the Mac is
-    /// already here. `GIDSignIn`'s own session is consulted only to adopt a sign-in made by a
-    /// previous build, which is what stops this upgrade signing anyone out.
     private func performRestore() async {
         defer { restorationFinished = true }
         guard isConfigured else { return }
         #if DEBUG
-        // A marketing capture shows sample accounts; the real keychain is never read for it.
         if SmartScheduleStore.isStoreCapture { return }
         #endif
         accounts = GoogleAccountStore.load()
@@ -2382,7 +2029,7 @@ final class GoogleCalendarService: ObservableObject {
                         else { continuation.resume(throwing: GoogleCalendarError.notConnected) }
                     }
                 }
-                try accept(user)   // migrates the old single-account session into the store
+                try accept(user)
             } catch {
                 GIDSignIn.sharedInstance.signOut()
                 return
@@ -2392,17 +2039,10 @@ final class GoogleCalendarService: ObservableObject {
         do {
             try await loadCalendars()
         } catch {
-            // Keep a valid scoped sign-in even when the API is temporarily unavailable or not
-            // enabled in Google Cloud; Settings can now explain the actionable API error.
             lastError = Self.friendlyMessage(for: error)
         }
     }
 
-    /// Take what the consent flow produced and keep the part that lasts.
-    ///
-    /// The SDK's session holds one user and is not consulted again after this; the refresh token
-    /// is what actually identifies the account from here on, and storing it per-email is what
-    /// makes a second account additive instead of replacing the first.
     private func accept(_ user: GIDGoogleUser) throws {
         let missing = Self.requiredScopes.filter { user.grantedScopes?.contains($0) != true }
         guard missing.isEmpty else { throw GoogleCalendarError.permissionMissing }
@@ -2417,25 +2057,11 @@ final class GoogleCalendarService: ObservableObject {
         restorationFinished = true
     }
 
-    /// Run Google's consent flow.
-    ///
-    /// `hint` becomes OAuth's `login_hint`, which PRESELECTS an account and suppresses the
-    /// chooser. That was right when only one account could be connected — reconnecting should go
-    /// straight back to the same one, and the cross-device hint saves typing it. It is wrong when
-    /// adding an account: hinting the one already connected is why Google would only offer that
-    /// account, or others on its domain. Adding passes nil so the full chooser appears.
-    /// Closing Google's page is someone changing their mind, not a failure. The sign-in package
-    /// reports it as an error of its own, so it was kept and shown: "The user canceled the
-    /// sign-in flow." Every caller already treats a `CancellationError` as nothing to report.
     nonisolated private static func signInFailure(_ error: Error) -> Error {
         if let error = error as? GIDSignInError, error.code == .canceled { return CancellationError() }
         return error
     }
 
-    /// Every consent asks for every scope (`GoogleScopes.all`), whatever started it. When Google's
-    /// screen comes back with boxes unticked, Banana says which and why and, on Continue, shows
-    /// Google's screen again for the same account; Not now carries on with what was granted.
-    /// `askAgain` is off only where the grant is not the point (proving who you are).
     private func interactiveSignIn(hint: String?, askAgain: Bool = true) async throws -> GIDSignInResult {
         var hint = hint
         while true {
@@ -2481,10 +2107,6 @@ final class GoogleCalendarService: ObservableObject {
         #endif
     }
 
-    // MARK: - Cross-device account hint
-
-    /// Sync only the email address needed to select the same Google account on another device.
-    /// Access and refresh tokens intentionally stay in Google Sign-In's device-local keychain.
     private func observeAccountHint() {
         #if PI_DEVELOPMENT || BANANA_DEVELOPMENT
         return
@@ -2550,16 +2172,9 @@ final class GoogleCalendarService: ObservableObject {
     }
     #endif
 
-    // MARK: - Calendar API
-
-    /// Every connected account's calendars, merged.
-    ///
-    /// One account failing does not lose the others: a revoked grant or an API that is temporarily
-    /// unavailable costs that account's calendars for this pass, and the rest still load. With a
-    /// single account this behaves exactly as it did before.
     private func loadCalendars() async throws {
         #if DEBUG
-        if SmartScheduleStore.isStoreCapture { return }   // a marketing capture's sample accounts are never read from Google
+        if SmartScheduleStore.isStoreCapture { return }
         #endif
         guard !accounts.isEmpty else {
             calendars = []
@@ -2578,20 +2193,13 @@ final class GoogleCalendarService: ObservableObject {
                 Self.log.notice("[google] \(account.email, privacy: .public): loaded \(loaded.count, privacy: .public) calendar(s)")
                 let previously = calendars.filter { $0.accountEmail.lowercased() == account.id }
                 if loaded.isEmpty, !previously.isEmpty {
-                    // Every account has at least its primary calendar. An empty list from one that
-                    // had calendars a moment ago is Google failing to answer, not the calendars
-                    // vanishing — and believing it would read as "no meetings" everywhere.
                     throw GoogleCalendarError.malformedResponse
                 }
                 merged += loaded
             } catch {
-                // Silence here is what made a connected-but-empty account impossible to diagnose:
-                // the row showed a tick and no calendars, and nothing said why.
                 Self.log.error("[google] \(account.email, privacy: .public): calendar load FAILED — \(String(describing: error), privacy: .public)")
                 failures.append("\(account.email): \(Self.friendlyMessage(for: error))")
                 unreadable.insert(account.id)
-                // Keep what this account had. Dropping its calendars would make every one of them
-                // read as empty — the first step of every mass deletion so far.
                 merged += calendars.filter { $0.accountEmail.lowercased() == account.id }
             }
         }
@@ -2600,15 +2208,6 @@ final class GoogleCalendarService: ObservableObject {
         }
         accountsWithUnreadableCalendars = unreadable
         calendarsLoadedAt = Date()
-        // One entry per calendar, however many accounts can see it.
-        //
-        // A calendar shared between two connected accounts appears in BOTH calendar lists with the
-        // same id — "Holidays in United States" and the transferred dewey calendars all do.
-        // Downstream code reasonably assumes a calendar id identifies one calendar, and two
-        // entries sharing one id crashed a settings write outright.
-        // The entry kept is the owning account's, when one of them owns it: ownership is decided
-        // per account (`isOwnedByAccount`), and keeping another account's entry would turn the
-        // person's own calendar into one merely shared with them.
         merged = GoogleCalendar.onePerCalendar(merged)
         let unowned = merged.filter { $0.accessRole == "owner" && !$0.isOwnedByAccount }.map(\.displayTitle).sorted()
         if unowned != lastUnownedOwnerRoleTitles {
@@ -2628,8 +2227,6 @@ final class GoogleCalendarService: ObservableObject {
             lastError = failures.joined(separator: "; ")
         }
         if failures.isEmpty {
-            // Only on a clean load: a calendar missing because its account failed to answer is
-            // still there, and its copy is what a failed read falls back on.
             let listed = Set(merged.map(\.id))
             for id in eventCache.keys where !listed.contains(id) { eventCache[id] = nil }
             Task.detached(priority: .utility) { GoogleEventDiskCache.prune(keeping: listed) }
@@ -2662,7 +2259,6 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// Disconnect one account, leaving the others connected.
     func disconnect(email: String) async {
         await BananaAccount.shared.googleDisconnected(email: email)
         accounts = GoogleAccountStore.remove(email: email)
@@ -2765,7 +2361,6 @@ final class GoogleCalendarService: ObservableObject {
         return components.url!
     }
 
-    /// An event's URL saying whether Google should email the guests ("all") or not ("none").
     private static func eventURL(calendarID: String, eventID: String, notify: Bool) -> URL {
         var components = URLComponents(url: eventURL(calendarID: calendarID, eventID: eventID),
                                        resolvingAgainstBaseURL: false)!
@@ -2842,14 +2437,8 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// One Calendar API call. A 401 means the cached access token was refused — revoked early, or
-    /// minted for a grant that has since changed — so it is dropped and the call made once more
-    /// with a fresh one before giving up.
     private func send(url: URL, method: String, body: Data?,
                       account: GoogleAccountCredential?, ifMatch: String? = nil) async throws -> Data {
-        // At launch (or after the 15-minute policy expires), the cloud path is closed until the
-        // service describes the account again. An account that only the service can read waits for
-        // that (one shared refresh) instead of failing.
         if let owner = owner(of: url, account: account) {
             await ensureCloudCalendarAccess(for: [owner.id])
         }
@@ -2877,7 +2466,6 @@ final class GoogleCalendarService: ObservableObject {
         while true {
             attempt += 1
             let token = try await token(for: url, account: account)
-            // Never serve a URLCache response: a read right after a write must see the write.
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
             request.httpMethod = method
             request.httpBody = body
@@ -2890,19 +2478,16 @@ final class GoogleCalendarService: ObservableObject {
                 dropCachedToken(for: url, account: account)
                 continue
             }
-            // If-Match failed: the event changed in Google since it was read.
             if http.statusCode == 412 { throw GoogleCalendarError.changedElsewhere }
             guard (200..<300).contains(http.statusCode) else {
                 let message = (try? JSONDecoder().decode(GoogleAPIErrorEnvelope.self, from: data))?.error.message
                 throw GoogleCalendarError.api(status: http.statusCode, message: message)
             }
-            // Anything Banana changes makes the cached reads stale.
             if method != "GET" { invalidateCachesAfterMutation(for: url) }
             return data
         }
     }
 
-    /// The account a request is made for, as `token(for:account:)` chooses it.
     private func owner(of url: URL, account: GoogleAccountCredential?) -> GoogleAccountCredential? {
         if let account { return account }
         if let calendarID = GoogleRequestRouting.calendarID(fromRequestURL: url) {
@@ -2922,7 +2507,6 @@ final class GoogleCalendarService: ObservableObject {
         }
     }
 
-    /// An access token for the account that owns `calendarID`.
     private func accessToken(forCalendarID calendarID: String) async throws -> String {
         guard let account = account(forCalendarID: calendarID) else {
             throw GoogleCalendarError.notConnected
@@ -2939,8 +2523,6 @@ final class GoogleCalendarService: ObservableObject {
             throw GoogleCalendarError.notConnected
         }
         guard !account.refreshToken.isEmpty else {
-            // A credential stored without a refresh token can never mint anything. Worth naming
-            // explicitly: it looks identical to a working account until something is fetched.
             Self.log.error("[google] \(account.email, privacy: .public): stored credential has NO refresh token")
             throw GoogleCalendarError.notConnected
         }
@@ -2954,19 +2536,12 @@ final class GoogleCalendarService: ObservableObject {
         } catch GoogleTokenMinter.MintError.credentialRejected(let reason) {
             Self.log.error("[google] \(account.email, privacy: .public): Google REJECTED the refresh token — \(reason ?? "no reason given", privacy: .public)")
             reconnectReasons[account.id] = reason
-            // Mark it, do not remove it. Removing meant the synced credential store re-added the
-            // same dead account on the next foreground, so it flapped between present and absent —
-            // and every disappearance made its meetings vanish, which write-back read as "those
-            // blocks are no longer wanted".
             accountsNeedingReconnect.insert(account.id)
             tokenCache[account.id] = nil
             lastError = "Google signed \(account.email) out\(reason.map { " (\($0))" } ?? ""). Reconnect it in Settings."
             throw GoogleCalendarError.notConnected
         }
     }
-
-
-    // MARK: - Identity and formatting
 
     static func isGoogleCalendarInfoID(_ id: String?) -> Bool {
         GoogleCalendarIDs.isCalendarInfoID(id)
@@ -3002,8 +2577,6 @@ final class GoogleCalendarService: ObservableObject {
             id: Self.calendarInfoID(calendar.id),
             title: calendar.displayTitle,
             colorHex: calendar.backgroundColor,
-            // Per calendar, not per service: with several accounts connected these group the
-            // picker by the account a calendar actually belongs to.
             sourceID: "google-account:\(calendar.accountEmail.isEmpty ? "connected" : calendar.accountEmail)",
             sourceTitle: calendar.accountEmail.isEmpty ? "Google" : "Google · \(calendar.accountEmail)",
             isDefault: calendar.isPrimary,
@@ -3049,7 +2622,6 @@ final class GoogleCalendarService: ObservableObject {
     }
 }
 
-/// Google sends no change notices for this calendar (holidays, subscribed feeds).
 struct CalendarWatchUnsupported: Error {}
 
 private enum GoogleCalendarError: LocalizedError {
@@ -3058,11 +2630,8 @@ private enum GoogleCalendarError: LocalizedError {
     case noPresentationContext
     case malformedResponse
     case eventUnavailable
-    /// Banana's own block, or something else nobody edits by hand.
     case notEditable
-    /// If-Match failed: someone changed it in Google since it was opened.
     case changedElsewhere
-    /// An invitation someone else organizes.
     case notYours
     case api(status: Int, message: String?)
 
@@ -3118,8 +2687,6 @@ private extension Array where Element: Hashable {
 }
 
 extension MeetingInfo {
-    /// Merge a direct provider into the EventKit agenda without showing the same Google event
-    /// twice when that account is also configured in Apple Calendar. The primary list wins.
     static func merging(primary: [MeetingInfo], additional: [MeetingInfo]) -> [MeetingInfo] {
         var seen = Set(primary.map(mergeIdentity))
         var result = primary
@@ -3140,9 +2707,6 @@ extension MeetingInfo {
 
 #if BANANA_UNRELEASED
 extension GoogleCalendarService {
-    /// Consent started by Mail. It asks for every scope like any other, so a grant that carries the
-    /// calendar's also renews the calendar here, as reconnecting would; the caller hands the code
-    /// to the service, which stores both grants from it.
     func googleConsent(hint: String) async throws -> GoogleConsentResult {
         guard clientID != nil else { throw GoogleConsentError.notConfigured }
         do {
@@ -3173,8 +2737,6 @@ extension GoogleCalendarService {
         var next: CalendarSearchCursor?
     }
 
-    /// One bounded provider page, independent of the timeline cache. Each calendar is
-    /// visited separately; the UI labels that order instead of claiming a global date sort.
     func search(_ query: CalendarSearchQuery, after cursor: CalendarSearchCursor? = nil) async throws -> SearchPage {
         guard query.isValid else { return SearchPage(events: [], calendarTitle: nil, next: nil) }
         await restoreIfNeeded()
@@ -3210,8 +2772,6 @@ extension GoogleCalendarService {
         } else if index + 1 < ids.count {
             next = CalendarSearchCursor(query: query, calendarIDs: ids, calendarIndex: index + 1, pageToken: nil)
         } else { next = nil }
-        // Only the original is listed (as in Day and Week): a Busy copy whose source this device
-        // can see, in this page or in the shared read of every calendar, is left out.
         var visibleSources = Set((page.items ?? []).compactMap { event -> String? in
             guard let eventID = event.id, GoogleBusyBlocks.sources(of: event.extendedProperties).isEmpty else { return nil }
             return GoogleBusyBlocks.sourceKey(calendarID: id, eventID: eventID)
@@ -3244,8 +2804,6 @@ extension GoogleCalendarService {
 
 #if DEBUG
 extension GoogleCalendarService {
-    /// `--store-capture`: three dummy accounts with their calendars, so the left menu of a marketing
-    /// capture lists several accounts. Sample names on `plan.example` only; nothing is connected.
     func injectStoreCaptureCalendars() {
         let sample: [(account: String, calendars: [(String, String)])] = [
             ("me@plan.test", [("Work", "#1A73E8"), ("Personal", "#33B679")]),

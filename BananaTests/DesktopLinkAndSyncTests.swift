@@ -171,7 +171,6 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertNil(serverRecord.fields["messages"])
         XCTAssertEqual(serverRecord.fields["v"], .int(1))
 
-        // Peer without Keychain key yet holds record as .notYet rather than discarding or corrupting.
         let ipadSource = FakeConversationSyncSource()
         var ipadConfig = SpaceSync.Configuration(device: "ipad", isHub: false, catalog: catalog)
         ipadConfig.debounce = .seconds(3_600)
@@ -182,7 +181,6 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         await ipadEngine.syncNow(reason: "before-key")
         XCTAssertNil(ipadSource.conversations[conv.syncId], "Conversation must wait until key arrives")
 
-        // Key arrives via iCloud Keychain -> replay decrypts the held record.
         ipadCrypto.registerTestKey(sharedKey)
         await ipadEngine.replay(types: [AssistantConversationAdapter.type])
         XCTAssertEqual(ipadSource.conversations[conv.syncId], conv)

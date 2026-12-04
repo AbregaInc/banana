@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# The booking pages under `wrangler dev --local` (workerd, a local D1): `tools/smoke-booking.sh`.
-# A throwaway --persist-to folder; nothing remote is touched and no Google account is used: the
-# host's link has no token, and its busy snapshot is seeded (fresh) so the pages need no Google.
-# The deferred event-making therefore meets "Google refused" and the booking ends as failed: that
-# path is part of the smoke. Prints a Markdown transcript with TTFBs; tools/smoke-booking.md keeps
-# the last one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -39,7 +33,6 @@ npx wrangler d1 execute banana-service --local --persist-to "$STATE" --env="" --
   INSERT INTO booking_handles (handle, account_id, time_zone, created_at, updated_at) VALUES ('smoke', 'acc-smoke', 'America/New_York', 1, 1);
   INSERT INTO busy_snapshot (account_id, horizon_json, types_json, computed_at) VALUES ('acc-smoke', '$HORIZON', NULL, $FRESH);" >/dev/null
 
-# --local-upstream keeps the request's own host and Origin (wrangler dev otherwise rewrites them to the first route's).
 npx wrangler dev --local --persist-to "$STATE" --env="" --port "$PORT" --ip 127.0.0.1 --local-upstream "127.0.0.1:$PORT" --upstream-protocol http \
   --var "BOOK_URL:$B" --var "SERVE_AS:book" --var "TOKEN_KEY:$KEY" --var "TURNSTILE_SKIP:1" >"$LOG" 2>&1 &
 for _ in $(seq 1 60); do curl -s -o /dev/null "$B/" && break; sleep 0.5; done

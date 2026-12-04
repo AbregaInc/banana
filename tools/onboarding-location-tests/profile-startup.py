@@ -24,7 +24,6 @@ def verdict(rows):
         return 2
     if any(row.get('ready') and not row.get('workloadMatches') for row in rows):
         return 2
-    # Baseline failures are retained comparison outcomes. Candidate failure is never a pass.
     return 0 if all(row.get('ready') for row in rows if row['policy'] == 'after') else 1
 
 
@@ -78,7 +77,7 @@ def main():
             run('xcrun', 'simctl', 'install', args.device, str(app['path']))
             container = Path(run('xcrun', 'simctl', 'get_app_container', args.device, bundle, 'data').stdout.strip())
             report = container / 'Documents/scale-stress.json'
-            report.unlink(missing_ok=True)  # Only the fixture collector's prior result.
+            report.unlink(missing_ok=True)
             command = ['xcrun', 'simctl', 'launch', args.device, bundle, '--plan', '--stress-days', '30',
                 '--stress-measure', '--disable-icloud', '--mail-fresh', '-onboardingCompleted', 'YES',
                 '-planMode', 'week', '-mobileWeekLayout', 'calendar']

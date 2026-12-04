@@ -1,5 +1,4 @@
 #!/bin/bash
-# Exercise resource gating, stale-file cleanup and release rejection without starting the app.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root="$PWD"
@@ -30,13 +29,11 @@ grep -qx EMAIL "$scratch/Public.app/Contents/Resources/banana-local-features.txt
 if tools/check-release.sh "$scratch" > "$scratch/check.log" 2>&1; then echo 'Email marker accepted'; exit 1; fi
 export ACTION=install
 if tools/local-feature-resources.sh > "$scratch/archive.log" 2>&1; then echo 'Local feature archive accepted'; exit 1; fi
-# TestFlight is Stable: the primary identity may not archive Email. Only the direct Beta target may.
 export BANANA_BUNDLE_ID=org.example.banana
 if BANANA_RELEASE_CHANNEL=testflight PRODUCT_BUNDLE_IDENTIFIER=org.example.banana TARGET_NAME=Banana \
   tools/local-feature-resources.sh > "$scratch/testflight.log" 2>&1; then echo 'TestFlight Email archive accepted'; exit 1; fi
 BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
   tools/local-feature-resources.sh
-# Both features may archive only in the direct Beta target.
 export BANANA_LOCAL_AI=YES
 BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
   tools/local-feature-resources.sh
@@ -47,12 +44,9 @@ unset BANANA_BUNDLE_ID
 export BANANA_LOCAL_EMAIL=NO
 tools/local-feature-resources.sh
 [ ! -e "$scratch/Public.app/Contents/Resources/banana-local-features.txt" ]
-# A clean Mach-O passes. Either embedded feature marker must fail, even without resources.
 printf 'int main(void) { return 0; }\n' > "$scratch/probe.c"
 xcrun clang "$scratch/probe.c" -o "$scratch/Public.app/Contents/MacOS/probe"
 tools/check-release.sh "$scratch" > "$scratch/check.log"
-# A compiled Core ML model with more than one user-defined metadata entry builds differently
-# every time (coremlc writes that map in random order); one entry is fine.
 mkdir -p "$scratch/Model.mlmodelc"
 echo '[{"userDefinedMetadata": {"source": "torch"}}]' > "$scratch/Model.mlmodelc/metadata.json"
 tools/check-release.sh "$scratch" > "$scratch/check.log"
@@ -65,10 +59,8 @@ for marker in banana-local-ai-built-in banana-unreleased-modules-built-in; do
   xcrun clang "$scratch/probe.c" -o "$scratch/Public.app/Contents/MacOS/probe"
   if tools/check-release.sh "$scratch" > "$scratch/check.log" 2>&1; then echo "Binary marker accepted: $marker"; exit 1; fi
 done
-# Even with both flags off, Archive must inspect the actual binary for a mismatch.
 export TARGET_BUILD_DIR="$scratch" WRAPPER_NAME=Public.app
 if tools/local-feature-resources.sh > "$scratch/archive-scan.log" 2>&1; then echo 'Archive binary scan bypassed'; exit 1; fi
-# The actual bundle, identity, channel and feed authorize AI; caller flags cannot.
 printf '#include <stdio.h>\nint main(void) { puts("banana-local-ai-built-in banana-unreleased-modules-built-in"); return 0; }\n' > "$scratch/probe.c"
 xcrun clang "$scratch/probe.c" -o "$scratch/Public.app/Contents/MacOS/probe"
 export SCRATCH="$scratch"
@@ -86,7 +78,6 @@ for pair in 'BananaReleaseChannel testflight' 'CFBundleIdentifier org.example.ba
   read -r key value <<< "$pair"
   /usr/libexec/PlistBuddy -c "Set :$key $value" "$scratch/Integrated.app/Contents/Info.plist"
   if tools/check-release.sh "$scratch/Integrated.app" > "$scratch/not-beta.log" 2>&1; then echo "AI bundle accepted with invalid $key"; exit 1; fi
-  # Restore the canonical Beta value before the next independent mutation.
   case "$key" in
     BananaReleaseChannel) original=beta;;
     CFBundleIdentifier) original=org.example.banana.beta;;
@@ -94,7 +85,6 @@ for pair in 'BananaReleaseChannel testflight' 'CFBundleIdentifier org.example.ba
   esac
   /usr/libexec/PlistBuddy -c "Set :$key $original" "$scratch/Integrated.app/Contents/Info.plist"
 done
-# Production archives include AI and must continue to reject either form of Email.
 prod="$scratch/Production.app"
 mkdir -p "$prod/Contents/MacOS" "$prod/Contents/Resources/PiRuntime"
 printf '#include <stdio.h>\nint main(void) { puts("banana-local-ai-built-in"); return 0; }\n' > "$scratch/probe.c"

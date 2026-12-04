@@ -1,14 +1,6 @@
 #if BANANA_MODULE_WORKOUTS
 import Foundation
 
-/// Apple Health's copy of a workout follows the workout. The phone owns Health
-/// (`DeviceRole.isHub`), so it is the phone that rewrites its copy whenever the recording it
-/// holds is replaced: by a trim or a revert made on it, or by one that arrived from an iPad or
-/// the Mac. (A trim made there changed Banana and left Health as it was, and a revert never
-/// reached Health from anywhere.)
-///
-/// What's still to do is kept across launches: Health can't be written while the phone is
-/// locked, and an edit made on the Mac arrives whenever the phone next syncs.
 @MainActor
 final class WorkoutHealthFollow {
     static let shared = WorkoutHealthFollow()
@@ -50,8 +42,6 @@ final class WorkoutHealthFollow {
         Task { await settle() }
     }
 
-    /// Rewrite what's waiting. Called when a recording changes, at launch, and when the app
-    /// comes forward.
     func settle() async {
         guard DeviceRole.current.isHub, let fitness, let health else { return }
         guard !settling else { askedAgain = true; return }
@@ -61,10 +51,9 @@ final class WorkoutHealthFollow {
             askedAgain = false
             for (key, span) in pending {
                 guard let id = UUID(uuidString: key), let session = await fitness.session(for: id) else {
-                    pending[key] = nil   // the workout is gone: removing it from Health is a delete's job
+                    pending[key] = nil
                     continue
                 }
-                // Never write a workout without its recording: Health would get a bare span.
                 guard !session.samples.isEmpty else { continue }
                 let done = await health.follow(session, previousStart: span.start, previousEnd: span.end)
                 Log.sync.info("health: followed an edit of \(key, privacy: .public): \(done, privacy: .public)")

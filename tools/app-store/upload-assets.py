@@ -40,7 +40,7 @@ def matches(image, path, spec, placement_type):
     if not spec.get("alphaAllowed",False) and (image.mode != "RGB" or "transparency" in image.info): return False
     if d["minWidth"] == d["maxWidth"] and d["minHeight"] == d["maxHeight"]: return True
     a,b = map(int,spec["aspectRatio"].split(":"))
-    return abs(w*b-h*a) <= max(a,b) # Header specifications allow whole-pixel rounding.
+    return abs(w*b-h*a) <= max(a,b)
 
 
 def listing_platforms(chosen, flavour_platforms):
@@ -91,7 +91,7 @@ def main():
     p.add_argument("--apply",action="store_true")
     p.add_argument("--place",action="store_true")
     args=p.parse_args()
-    if args.apply: owner_approval().require("listing", "screens")   # nothing goes to Apple until the owner says so
+    if args.apply: owner_approval().require("listing", "screens")
     if args.place and not args.apply: p.error("--place requires --apply")
     store_listing=listing.load(args.flavour)
     args.package=args.package or store_listing["package"]
@@ -160,7 +160,6 @@ def main():
     for item in plan:buckets.setdefault((item["locale"],item["kind"],item["group"]),[]).append(item)
     if any(len(items)>items[0]["limit"] for items in buckets.values()):raise RuntimeError("Placement count exceeds Apple's live limit")
     (args.out/"plan.json").write_text(json.dumps(plan,indent=2)+"\n")
-    # What the drafts hold now, beside what this run would place there.
     kinds_replaced={item["kind"] for item in plan}
     live_groups={}
     for locale in {item["locale"] for item in plan}:
@@ -231,8 +230,6 @@ def main():
         desired=[item["assetID"] for item in items]
         current=[(x.get("relationships",{}).get("image",{}).get("data") or {}).get("id") for x in existing]
         if current==desired:continue
-        # All replacements have finished processing before removing any draft placement.
-        # Underlying previous images remain in the library and in the restoration record.
         for old in existing:send("DELETE","/v1/appAssetLibraryPlacements/"+old["id"])
         created=[]
         for item in items:
@@ -247,7 +244,6 @@ def main():
         if [x["relationships"]["image"]["data"]["id"] for x in actual]!=desired:raise RuntimeError("Placement read-back order differs")
         state["placements"][bucket_key]["verified"]=True;save()
         print(f"Verified {kind}/{group}: {len(created)} unpublished placements",flush=True)
-    # A whole-listing run clears the draft groups the listing has no images for.
     for row in diff:
         if row["action"]!="clear":continue
         key=(row["locale"],row["kind"],row["group"]);bucket_key=":".join(key)

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Opt-in prepared event presentation. The viewport owns layout, gestures and durable
-/// writes; immutable artwork is cached separately from reusable interactive cells.
 struct CalendarPreparedArtwork: View {
     let paint: CalendarEventPaint
     let height: CGFloat
@@ -41,8 +39,6 @@ struct CalendarPreparedArtwork: View {
     @ViewBuilder private var reference: some View {
         let artwork = CalendarEventArtwork(paint: paint, height: height, layout: layout, showsIcon: showsIcon)
         if paint.isEvent, case .mobile = layout, Self.groupsMobileEvents {
-            // The cell supplies one event label. Without a single artwork element,
-            // SwiftUI applies it to title/time/location separately and repeats it.
             artwork.accessibilityElement(children: .combine)
         } else {
             artwork
@@ -50,15 +46,10 @@ struct CalendarPreparedArtwork: View {
     }
 
     var body: some View {
-        // The action-bearing cell owns its explicit title/time/state and activation semantics.
-        // VoiceOver must not silently switch an event back to the old visual renderer.
-        // Specialized non-event cues retain their separate presentation for now.
         if Self.enabled && paint.isEvent {
             GeometryReader { geometry in
                 let key = CalendarArtworkRasterRequest(paint: paint, size: geometry.size,
                     desktop: layout == .desktop, showsIcon: showsIcon, environment: environment, paintHeight: height)
-                // Let preparation report unsupported environments. Suppressing the task
-                // here would leave a visible Beta event in its pending state forever.
                 let eligible = visible || environment.calendarNativeCell
                 let cache = CalendarArtworkPreparation.shared.cache
                 let supportsSymbols = environment.symbolRenderingMode == nil
@@ -88,8 +79,6 @@ struct CalendarPreparedArtwork: View {
                             #endif
                     } else {
                         #if BANANA_BETA
-                        // Beta must exercise the replacement, including its cold preparation.
-                        // Never silently display the reference renderer while preparing/failing.
                         HStack(spacing: 4) {
                             Text(paint.title).font(.caption).lineLimit(2)
                             if preparationFailed {
@@ -136,8 +125,6 @@ struct CalendarPreparedArtwork: View {
     #endif
 }
 
-/// Tracks consumer ownership separately from the cache. Release is thread-safe because SwiftUI
-/// can destroy state outside the main actor. Compositor retention must still be profiled.
 final class CalendarArtworkImageLease {
     let image: CGImage
     private let release: () -> Void
@@ -167,9 +154,6 @@ final class CalendarArtworkImageBudget {
     }
 }
 
-/// Bounded, cancellable preparation outside view evaluation/input callbacks. One image per
-/// dispatch turn avoids a synchronous batch. This does not make ImageRenderer off-main or
-/// guarantee a frame deadline: first-use preparation remains an explicitly measured risk.
 @MainActor
 final class CalendarArtworkPreparation {
     static var applicationRendering: CalendarArtworkRasterCache.Rendering {
@@ -227,9 +211,6 @@ final class CalendarArtworkPreparation {
             return consumers.acquire(image)
         }
         if defersFullQueueAdmission && jobs.count >= pendingLimit {
-            // View replacement queues cancellation handlers on this actor. Let those callbacks
-            // release obsolete jobs before declining a newly visible cell. One turn only:
-            // never grow the queue or spin when the viewport itself exceeds the work budget.
             queueAdmissionDeferrals += 1
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DispatchQueue.main.async { continuation.resume() }
@@ -255,8 +236,6 @@ final class CalendarArtworkPreparation {
         } onCancel: {
             Task { @MainActor in self.cancel(id) }
         }
-        // The main-actor cancellation callback can run after the scheduled drain.
-        // Recheck in the requesting task before handing that completed image back.
         return Task.isCancelled ? nil : lease
     }
 

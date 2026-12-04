@@ -1,7 +1,3 @@
-// The booking pages (src/booking/pages): every render function, escaping, the CSP nonce, nothing
-// loaded from elsewhere but Turnstile, times in the guest's zone (a DST week, +05:45, a guest 13 h
-// away), the page script's budget, and that the minified scripts come from the current sources.
-
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -26,7 +22,6 @@ const host = { handle: "noor", name: "Noor Haddad", photoUrl: null };
 const type = (extra = {}) => ({ slug: "intro", title: "Intro call", minutes: 30, places: [MEET], hostZone: NY, nextSlot: null, ...extra });
 const slot = (iso, minutes = 30) => ({ start: new Date(iso).toISOString(), end: new Date(Date.parse(iso) + minutes * MIN).toISOString() });
 
-/** A host's weekday 9–5 in New York, as UTC slots, from a day for `days` days (2030, so always ahead). */
 function nineToFive(from = Date.UTC(2030, 9, 21), days = 30) {
   const out = [];
   for (let n = 0; n < days; n++) {
@@ -88,7 +83,7 @@ test("every script carries the response's nonce, and the nonce changes per respo
     assert.ok(!seen.has(nonce), "fresh per response");
     seen.add(nonce);
     for (const s of scriptsOf(r.html)) {
-      if (/type="application\/json"/.test(s.attrs)) continue;   // data, never run
+      if (/type="application\/json"/.test(s.attrs)) continue;
       assert.match(s.attrs, new RegExp(`nonce="${nonce.replace(/[+/]/g, "\\$&")}"`), `${name}: a script without the nonce`);
     }
   }
@@ -105,7 +100,6 @@ test("nothing is loaded from elsewhere except Turnstile", () => {
     assert.ok(!/<img\b/.test(r.html), `${name} has no images`);
     assert.match(r.html, /<svg viewBox="0 0 48 48"/, `${name}: the logo is inline`);
   }
-  // The scripts: Turnstile is the only thing they load; Google Maps is a link they may draw.
   for (const [name, src] of Object.entries(SCRIPTS)) {
     for (const url of src.match(/https?:\/\/[^"' ]+/g) || []) {
       assert.ok(url.startsWith("https://challenges.cloudflare.com/turnstile/") || url.startsWith("https://www.google.com/maps/") || url === "https://",
@@ -137,7 +131,6 @@ test("names, titles, notes and links from people are escaped everywhere", () => 
     const data = scripts.find((s) => /application\/json/.test(s.attrs));
     if (data) assert.doesNotThrow(() => JSON.parse(data.body), `${name}: data is JSON`);
   }
-  // The code page sends people back only to this site.
   assert.match(pages.code(views.code).html, /"ret":"\/"/);
   assert.equal(jsonData({ a: "</script><!--\u2028" }), '{"a":"\\u003c/script\\u003e\\u003c!--\\u2028"}');
 });
@@ -147,15 +140,13 @@ test("times are rendered in the guest's zone, grouped by their own day, whatever
   try {
     for (const tz of ["UTC", "America/New_York", "Pacific/Chatham"]) {
       process.env.TZ = tz;
-      // +05:45: New York's 9:00 on Mon 21 Oct 2030 (EDT) is 18:45 in Kathmandu.
       const kt = pages.times({ ...SAMPLES.times, zone: "Asia/Kathmandu" }).html;
       assert.match(kt, /<h2 id="day">Mon, Oct 21<\/h2>/, tz);
       assert.match(kt, /data-s="1918818000000">6:45\u00a0pm</, tz);
       assert.match(kt, /<span data-zn>Kathmandu time<\/span>/, tz);
       assert.equal(K.offset(Date.UTC(2030, 9, 21), "Asia/Kathmandu"), 345);
-      assert.equal(K.offset(Date.UTC(2030, 0, 15), "Pacific/Chatham"), 825);   // +13:45 in its summer
+      assert.equal(K.offset(Date.UTC(2030, 0, 15), "Pacific/Chatham"), 825);
 
-      // A guest 13 hours ahead: New York's Tue 9–5 is Tokyo's Tue 10 pm to Wed 5:30 am.
       const tue = SLOTS.filter((s) => K.key(s.start, NY) === "2030-10-22");
       const days = K.days(tue.map((s) => Date.parse(s.start)), "Asia/Tokyo");
       assert.deepEqual(days.map((d) => [d.k, d.s.length]), [["2030-10-22", 4], ["2030-10-23", 12]], tz);
@@ -164,8 +155,6 @@ test("times are rendered in the guest's zone, grouped by their own day, whatever
       assert.match(tokyo, /class="t" data-s="\d+">10:00\u00a0pm</);
       assert.match(tokyo, /data-k="2030-10-23" aria-pressed="false" tabindex="-1">23<span class="sr"> October<\/span>/);
 
-      // The week the clocks change (UK 27 Oct 2030, US 3 Nov 2030): 9:00 in New York stays 9:00 there,
-      // and moves in London as each side changes.
       const fri = SLOTS.find((s) => K.key(s.start, NY) === "2030-11-01"), mon = SLOTS.find((s) => K.key(s.start, NY) === "2030-11-04");
       assert.equal(fri.start, "2030-11-01T13:00:00.000Z");
       assert.equal(mon.start, "2030-11-04T14:00:00.000Z");
@@ -174,16 +163,14 @@ test("times are rendered in the guest's zone, grouped by their own day, whatever
       assert.equal(K.time(fri.start, "Europe/London", "en-US"), "1:00\u00a0pm");
       assert.equal(K.time(mon.start, "Europe/London", "en-US"), "2:00\u00a0pm");
       const oct25 = SLOTS.find((s) => K.key(s.start, NY) === "2030-10-25"), oct28 = SLOTS.find((s) => K.key(s.start, NY) === "2030-10-28");
-      assert.equal(K.time(oct25.start, "Europe/London", "en-US"), "2:00\u00a0pm");   // BST
-      assert.equal(K.time(oct28.start, "Europe/London", "en-US"), "1:00\u00a0pm");   // GMT, New York still EDT
+      assert.equal(K.time(oct25.start, "Europe/London", "en-US"), "2:00\u00a0pm");
+      assert.equal(K.time(oct28.start, "Europe/London", "en-US"), "1:00\u00a0pm");
       const london = pages.times({ ...SAMPLES.times, slots: [fri, mon], zone: "Europe/London" }).html;
       assert.match(london, /data-s="1919768400000">1:00\u00a0pm</);
 
-      // Days step by calendar dates and are named, across both changes.
       assert.equal(K.step("2030-10-26", 1), "2030-10-27");
       assert.equal(K.step("2030-11-02", 2), "2030-11-04");
       assert.equal(K.dayName("2030-11-03", "en-US"), "Sun, Nov 3");
-      // The host's time beside the guest's on the card, when they differ.
       const card = K.card({ booking: booking(fri), zone: "Asia/Tokyo", loc: "en-US", host, type: type() });
       assert.match(card, /<b>Fri, Nov 1, 10:00–10:30\u00a0pm<\/b><br>Tokyo time · 9:00\u00a0am for Noor</);
       const late = SLOTS.find((s) => s.start === "2030-11-01T20:30:00.000Z");
@@ -205,7 +192,6 @@ test("zone names: canonical, old aliases mapped, abbreviations refused, cities n
   assert.equal(K.zoneName("America/Argentina/Buenos_Aires"), "Buenos Aires time");
   assert.equal(K.zoneName("UTC"), "UTC");
   assert.equal(K.zoneName("Etc/GMT+5"), "GMT-5");
-  // A view's zone that isn't valid falls back to the guest's, then the type's.
   assert.match(pages.times({ ...SAMPLES.times, zone: "PST" }).html, /data-z="America\/New_York"/);
 });
 
@@ -254,7 +240,6 @@ test("what each page says and offers", () => {
   assert.match(pages.code(SAMPLES.code).html, /autocomplete="one-time-code" inputmode="numeric"/);
   assert.match(pages.forget(SAMPLES.forget).html, /Your 2 upcoming times stay on the hosts&#39; calendars. Reminders stop./);
   assert.match(pages.forget({ ...SAMPLES.forget, upcomingCount: 1 }).html, /Your upcoming time stays on the host&#39;s calendar./);
-  // The copy rule: no "X, never Y" tails.
   for (const [name, view] of Object.entries(SAMPLES)) assert.ok(!/, never /i.test(pages[name](view).html.replace(/<script[\s\S]*?<\/script>/g, "")), name);
 });
 
@@ -295,14 +280,11 @@ test("the page scripts are esbuild's output of the current sources, and the kit 
 });
 
 test("a time across the guest's midnight, the month grid and links", () => {
-  // New York's 10:30 am is Tokyo's 11:30 pm: the range names two clocks, no dates.
   const late = slot("2030-10-22T14:30:00.000Z");
   assert.equal(K.range(late.start, late.end, "Asia/Tokyo", "en-US"), "11:30 pm–12:00 am");
   assert.match(K.card({ booking: booking(late), zone: "Asia/Tokyo", loc: "en-US", host, type: type() }), /<b>Tue, Oct 22, 11:30 pm–12:00 am<\/b>/);
   assert.equal(K.range(SLOTS[0].start, SLOTS[0].end, NY, "en-US"), "9:00–9:30 am");
 
-  // The month grid: one month at a time with its year, every day of it, the week as the locale starts
-  // it; the arrows go only where a day with times is, and a month past the ends is pulled back.
   const ds = K.days(SLOTS.map((s) => Date.parse(s.start)), NY);
   const us = K.cal(ds, ds[0].k, "en-US"), gb = K.cal(ds, ds[0].k, "en-GB");
   assert.match(us, /<div class="mh"><h3>October 2030<\/h3><button type="button" class="mn" disabled aria-label="Previous month">‹<\/button><button type="button" class="mn" data-m="2030-11" aria-label="Next month">›<\/button><\/div><div class="cg"><b aria-hidden="true">S<\/b><b aria-hidden="true">M<\/b>/);
@@ -322,7 +304,6 @@ test("a time across the guest's midnight, the month grid and links", () => {
   assert.equal(K.cal(ds, ds[0].k, "en-US", "2030-01"), us, "a month before the start shows the first");
   assert.equal(K.cal(ds, null, "en-US"), us.replace(' aria-pressed="true"', ' aria-pressed="false" tabindex="-1"'), "no day picked: the first month, nothing pressed");
 
-  // Links: only http(s), mail, tel and this site.
   assert.equal(K.href("//evil.example/x"), "#");
   assert.equal(K.href("javascript:alert(1)"), "#");
   assert.equal(K.href("/m/a.b"), "/m/a.b");
@@ -334,10 +315,8 @@ test("the card: Booking… while sending, a failed invite, no email offers witho
   assert.ok(!K.card({ booking: b, zone: NY, loc: "en-US", host, type: type(), sending: true }).includes("Invite"));
   assert.match(K.card({ booking: { ...b, invite: "failed" }, zone: NY, loc: "en-US", host, type: type() }), /Invite didn't go out. Details emailed to sam@example.com/);
   assert.match(K.card({ booking: { ...b, invite: "failed" }, zone: NY, loc: "en-US", host, type: type(), mail: false }), /Invite didn't go out<\/p>/);
-  // The Meet link stands alone once it's there; the label shows while it's coming.
   assert.match(K.card({ booking: b, zone: NY, loc: "en-US", host, type: type() }), /<p class="link"><a href="https:\/\/meet.google.com\/abc-defg-hij"/);
   assert.match(K.card({ booking: { ...b, placeDetail: null, invite: "held" }, zone: NY, loc: "en-US", host, type: type() }), /<p>Google Meet<\/p>/);
-  // The confirmation page counts Undo from undoMs.
   const conf = pages.confirmed({ ...SAMPLES.confirmed, booking: booking(SLOTS[3], { undoMs: 3000, undoUntil: null, invite: "held" }) }).html;
   assert.match(conf, /animation-duration:3000ms/);
 });
@@ -346,7 +325,6 @@ test("layout and words: the meta line, Time zone beside a next time, lang from a
   const times = pages.times(SAMPLES.times).html;
   assert.match(times, /<div class="side"><p class="host">Noor Haddad<\/p><h1>Intro call<\/h1><p class="meta">30 min · Google Meet<\/p>/, "the host first, then the type, as Calendly and Cal.com lead");
   assert.match(times, /<div class="grid" id="grid" role="group" aria-labelledby="day" style="--r2:8;--r:6;--r4:4">/);
-  // A host the service has no name for: no line, no "with", and the handle is never put in its place.
   const nameless = { ...SAMPLES.times, host: { handle: "noor", name: null, photoUrl: null } };
   assert.match(pages.times(nameless).html, /<div class="side"><h1>Intro call<\/h1><p class="meta">30 min · Google Meet<\/p>/);
   assert.ok(!pages.times(nameless).html.includes("with noor") && !pages.times(nameless).html.includes(">noor<"));
@@ -365,7 +343,6 @@ test("layout and words: the meta line, Time zone beside a next time, lang from a
   assert.ok(!manage.includes("<h2>Cancel</h2>"));
   assert.match(manage, /Noor knows\./);
   assert.ok(!pages.profile(SAMPLES.profile).html.includes('class="host"'), "no second host row on the profile");
-  // The zone picker starts with the major cities, in order of their offset now.
   assert.match(times, /<ul class="zl" id="zl"><li><button type="button" data-z="America\/Los_Angeles">Los Angeles<small>GMT-\d+<\/small><\/button>/);
   assert.match(times, /"za":"America\/Los_Angeles:pst/);
 });

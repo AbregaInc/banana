@@ -1,10 +1,5 @@
 import XCTest
 
-/// Timing conflicts between supplements, and between supplements and what you drink.
-///
-/// The governing rule is the one the ad-skipping work landed on: a warning that fires when it
-/// shouldn't teaches you to dismiss the ones that matter. So these tests spend as much effort on
-/// what must NOT be flagged as on what must.
 final class SupplementInteractionTests: XCTestCase {
 
     private typealias SI = SupplementInteractions
@@ -21,14 +16,11 @@ final class SupplementInteractionTests: XCTestCase {
                        substances: SI.substances(in: name), origin: .medication)
     }
 
-    // MARK: - Recognising what a bottle contains
-
     func testRecognisesPlainNames() {
         XCTAssertEqual(SI.substances(in: "Iron"), [.iron])
         XCTAssertEqual(SI.substances(in: "Calcium"), [.calcium])
     }
 
-    /// Bottles are labelled by chemical form far more often than by the plain nutrient name.
     func testRecognisesChemicalForms() {
         XCTAssertTrue(SI.substances(in: "Ferrous Bisglycinate 25mg").contains(.iron))
         XCTAssertTrue(SI.substances(in: "Cholecalciferol 2000 IU").contains(.vitaminD))
@@ -41,22 +33,17 @@ final class SupplementInteractionTests: XCTestCase {
         XCTAssertTrue(SI.substances(in: "Green tea").contains(.caffeine))
     }
 
-    /// Word boundaries matter: a substring match would find nutrients inside unrelated words.
     func testDoesNotMatchInsideOtherWords() {
         XCTAssertFalse(SI.substances(in: "Ironwort tincture").contains(.iron))
         XCTAssertFalse(SI.substances(in: "Vitamin D30 blend").contains(.vitaminD))
     }
 
-    // MARK: - The conflicts worth flagging
-
-    /// The case the owner asked about first.
     func testIronAndCalciumTogetherIsFlagged() {
         let found = SI.conflicts(among: [intake("Iron", at: 8), intake("Calcium", at: 8)])
         XCTAssertEqual(found.count, 1)
         XCTAssertEqual(found.first?.rule.severity, .notable)
     }
 
-    /// The coffee question, answered specifically: it is about iron.
     func testIronWithCoffeeIsFlagged() {
         let found = SI.conflicts(among: [
             intake("Iron", at: 8), intake("Coffee", at: 8, minute: 15, movable: false),
@@ -65,7 +52,6 @@ final class SupplementInteractionTests: XCTestCase {
         XCTAssertEqual(found.first?.rule.severity, .notable)
     }
 
-    /// And the folklore corrected: coffee does not conflict with supplements in general.
     func testCoffeeWithMostSupplementsIsNotFlagged() {
         for supplement in ["Vitamin D", "Vitamin C", "Magnesium Glycinate", "Vitamin K2"] {
             let found = SI.conflicts(among: [
@@ -80,7 +66,6 @@ final class SupplementInteractionTests: XCTestCase {
         XCTAssertTrue(found.isEmpty, "six hours apart is the rule already being followed")
     }
 
-    /// A multivitamin contains several of these; telling someone it conflicts with itself is noise.
     func testAMultivitaminDoesNotConflictWithItself() {
         let multi = intake("Multivitamin with Iron and Calcium", at: 8)
         XCTAssertTrue(multi.substances.isSuperset(of: [.iron, .calcium]))
@@ -90,8 +75,6 @@ final class SupplementInteractionTests: XCTestCase {
     func testSynergiesAreRecorded() {
         XCTAssertTrue(SI.synergies.contains { $0.a == .iron && $0.b == .vitaminC })
     }
-
-    // MARK: - Rescheduling
 
     func testSuggestsATimeThatActuallyClearsTheConflict() {
         let intakes = [intake("Iron", at: 8), intake("Calcium", at: 8)]
@@ -105,16 +88,12 @@ final class SupplementInteractionTests: XCTestCase {
                       "the suggested time must leave no conflict behind")
     }
 
-    /// The smallest change that works — not the first slot of the day. 6am and 10am are both
-    /// exactly two hours from 8am, and the tie goes to the later one deliberately: moving
-    /// something earlier can push it before you are up, which resolves the rule on paper only.
     func testSuggestsTheNearestWorkableTimePreferringLater() {
         let intakes = [intake("Iron", at: 8), intake("Calcium", at: 8)]
         let moved = SI.suggestion(movingSupplementNamed: "Iron", among: intakes)
         XCTAssertEqual(moved?.toMinuteOfDay, 10 * 60)
     }
 
-    /// A suggestion at 3am resolves the constraint and solves nothing.
     func testSuggestionsStayWithinWakingHours() {
         let intakes = [intake("Iron", at: 8), intake("Calcium", at: 8)]
         let moved = SI.suggestion(movingSupplementNamed: "Iron", among: intakes)
@@ -127,15 +106,12 @@ final class SupplementInteractionTests: XCTestCase {
         XCTAssertNil(SI.suggestion(movingSupplementNamed: "Iron", among: intakes))
     }
 
-    /// A meal is a fact about the day, not something to be rescheduled.
     func testMealsAreNeverProposedForMoving() {
         let intakes = [intake("Iron", at: 8), intake("Coffee", at: 8, movable: false)]
         XCTAssertNil(SI.suggestion(movingSupplementNamed: "Coffee", among: intakes))
         XCTAssertEqual(SI.suggestions(among: intakes).map(\.supplementName), ["Iron"])
     }
 
-    /// Every rule must carry its remedy — an interaction with no separation has no place in a
-    /// timing feature, and every rule must explain itself rather than assert a prohibition.
     func testEveryRuleIsActionableAndExplained() {
         for rule in SI.rules {
             XCTAssertGreaterThan(rule.separation, 0, "\(rule.a)-\(rule.b) has no remedy")
@@ -143,8 +119,6 @@ final class SupplementInteractionTests: XCTestCase {
             XCTAssertNotEqual(rule.a, rule.b)
         }
     }
-
-    // MARK: - Medications
 
     func testRecognisesMedicationsByGenericAndBrandName() {
         XCTAssertTrue(SI.substances(in: "Levothyroxine 100mcg").contains(.levothyroxine))
@@ -179,8 +153,6 @@ final class SupplementInteractionTests: XCTestCase {
         XCTAssertTrue(SI.conflicts(among: [intake("Vitamin D", at: 7), coffee]).isEmpty)
     }
 
-    /// The point of `Origin`: the app must never answer "your thyroid tablet clashes with your
-    /// calcium" by proposing a new time for the thyroid tablet.
     func testAPrescriptionIsNeverTheThingProposedToMove() {
         let intakes = [
             medication("Levothyroxine 100mcg", at: 7),

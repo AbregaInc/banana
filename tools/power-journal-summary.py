@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 
 
-# Output fixed categories only. Device registrations, calendar names and other paths may contain IDs.
 ENDPOINTS = {
     "/v1/mail/feed", "/v1/mail/read", "/v1/mail/operation", "/v1/mail/content",
     "/v1/account", "/v1/calendar/read",
@@ -46,7 +45,6 @@ def summarize(lines, day):
                 average = re.search(r"\bcpu=(\d+(?:\.\d+)?)% avg/", message)
                 if average:
                     max_transcription_cpu = max(max_transcription_cpu or 0, float(average[1]))
-            # Multiple completions in one rollup have a combined duration.
             completed = re.search(r"\bdone=\[([^\]]*)\]", message)
             for duration in re.findall(r"(?:^|,)transcription×1/(\d+)ms(?:,|$)", completed[1] if completed else ""):
                 longest_single_transcription_ms = max(longest_single_transcription_ms or 0, int(duration))

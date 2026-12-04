@@ -1,8 +1,6 @@
 import UIKit
 import os.signpost
 
-/// Optional manual/XCTest entry point for real touch input in the isolated prototype.
-/// Signposts delimit handler work only; they do not claim display delivery or input latency.
 @MainActor
 final class InteractiveControls: UIStackView {
     private static let log = OSLog(subsystem: "com.boris.banana.calendar-library-benchmark", category: .pointsOfInterest)

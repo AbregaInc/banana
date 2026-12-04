@@ -3,7 +3,6 @@ import Foundation
 import CryptoKit
 import UniformTypeIdentifiers
 
-/// Bounded file work on the draft actor. The precious copy is synced before SQLite names it.
 enum MailDraftFiles {
     static let chunkBytes = 1024 * 1024
     static let maximumBytes = 25 * 1024 * 1024

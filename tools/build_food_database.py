@@ -45,7 +45,6 @@ CARBS_BY_SUMMATION = "1050"
 WANTED_NUTRIENTS = {ENERGY_KCAL, ENERGY_ATWATER_SPECIFIC, ENERGY_ATWATER_GENERAL, PROTEIN, FAT,
                     FAT_NLEA, CARBS, CARBS_BY_SUMMATION}
 
-# Measure units whose "portion" is a lab yield factor, not something a person eats.
 SKIPPED_UNITS = {"paired cooked w", "paired raw w", "dripping w", "orig ckd g", "orig rw g", "undetermined"}
 UNIT_PLURALS = {"cup": "cups", "tablespoon": "tablespoons", "teaspoon": "teaspoons", "slice": "slices",
                 "piece": "pieces", "link": "links", "wedge": "wedges", "fruit": "fruits", "egg": "eggs",
@@ -53,68 +52,60 @@ UNIT_PLURALS = {"cup": "cups", "tablespoon": "tablespoons", "teaspoon": "teaspoo
 FRACTIONS = {0.125: "1/8", 0.2: "1/5", 0.25: "1/4", 0.33: "1/3", 0.333: "1/3", 0.5: "1/2",
              0.66: "2/3", 0.667: "2/3", 0.67: "2/3", 0.75: "3/4"}
 
-# Branded products: the serving text's metric amount ("1 bar (52 g)", "2 cups (28g) (28 GRM)",
-# "1 Bottle (207 MLT)"). mL is taken as grams: the per-100 g figure is derived from the same
-# serving, so the labelled serving still gives exactly the labelled calories. FoodDatabase.swift
-# parses servings with the same two patterns and must stay in step with them.
 METRIC_SERVING = re.compile(r"(\d+(?:\.\d+)?)\s*(g|grm|gram|grams|ml|mlt)\b", re.IGNORECASE)
-OUNCE_SERVING = re.compile(r"\b(\d+(?:\.\d+)?)\s*(oz|onz)\b", re.IGNORECASE)  # "8 fl oz" has no number before "oz"
+OUNCE_SERVING = re.compile(r"\b(\d+(?:\.\d+)?)\s*(oz|onz)\b", re.IGNORECASE)
 GRAMS_PER_OUNCE = 28.35
 ZERO_CALORIE_NAME = re.compile(r"\b(diet|zero|sugar[- ]free|calorie[- ]free|0 ?cal\w*|water|seltzer|club soda|"
                                r"unsweetened|black coffee|tea)\b", re.IGNORECASE)
-BARCODE_BITS = 51          # int(barcode) * 16 + len(barcode) < 1.6e15 < 2**51
-MAX_PRIOR = (1 << 12) - 1  # prior << 51 must stay below 2**63
+BARCODE_BITS = 51
+MAX_PRIOR = (1 << 12) - 1
 
-# The fixture the Swift tests read (BananaTests/Fixtures/FoodsFixture.sqlite): enough look-alikes
-# to exercise ranking — banana vs banana bread, FNDDS vs SR vs Foundation, dishes vs ingredients.
 FIXTURE_FOODS = {
     "fndds": [
-        "2709224",  # Banana, raw
-        "2709225",  # Banana, baked
-        "2705697",  # Banana pudding
-        "2706437",  # Chicken curry
-        "2706438",  # Chicken curry with rice
-        "2708408",  # Rice, white, cooked, no added fat
-        "2708403",  # Rice, white, cooked, NS as to fat
-        "2708422",  # Rice, white, cooked, glutinous
-        "2708404",  # Rice, white, cooked, made with oil
-        "2708804",  # Pad Thai, NFS
-        "2708806",  # Pad Thai with chicken
-        "2706916",  # Big Mac (McDonalds)
-        "2705421",  # Yogurt, Greek, NS as to type of milk, plain
-        "2706285",  # Fish, salmon, NFS
-        "2706850",  # Lomi salmon
-        "2706826",  # Salmon salad
-        "2710537",  # Soft drink, NFS, diet
+        "2709224",
+        "2709225",
+        "2705697",
+        "2706437",
+        "2706438",
+        "2708408",
+        "2708403",
+        "2708422",
+        "2708404",
+        "2708804",
+        "2708806",
+        "2706916",
+        "2705421",
+        "2706285",
+        "2706850",
+        "2706826",
+        "2710537",
     ],
     "sr": [
-        "173944",   # Bananas, raw
-        "174906",   # Bread, banana, prepared from recipe, made with margarine
-        "170720",   # McDONALD'S, BIG MAC
-        "171296",   # Yogurt, Greek, nonfat, vanilla, CHOBANI
-        "170379",   # Broccoli, raw — dropped: Foundation has the same name
+        "173944",
+        "174906",
+        "170720",
+        "171296",
+        "170379",
     ],
     "foundation": [
-        "1105073",  # Bananas, overripe, raw
-        "2512381",  # Rice, white, long grain, unenriched, raw
-        "747447",   # Broccoli, raw (newer)
-        "321900",   # Broccoli, raw (older, dropped)
+        "1105073",
+        "2512381",
+        "747447",
+        "321900",
     ],
 }
 FIXTURE_BARCODES = [
-    "0818290012791",   # VANILLA BLENDED GREEK YOGURT, VANILLA (Chobani, Inc.) — 1 container (150 g)
-    "00894700010021",  # Chobani Vanilla Blended Non- Fat Greek Yogurt — 150 g
-    "00818290016997",  # Chobani Oatmilk Vanilla
-    "00859162007255",  # RXBAR PROTEIN BAR, 1.83 OZ, 10 COUNT
-    "193908002813",    # ORANGE PROTEIN BAR, ORANGE (RXBAR)
-    "602652170065",    # KIND, FRUIT & NUT BAR
-    "00049000006582",  # Diet Coke Can, 12 fl oz — all zeros, and really zero
-    "0019622043487",   # seasoning, "1/4 tsp" — no grams, not indexed
-    "00013562474066",  # cookie mix, all zeros — missing data, not indexed
+    "0818290012791",
+    "00894700010021",
+    "00818290016997",
+    "00859162007255",
+    "193908002813",
+    "602652170065",
+    "00049000006582",
+    "0019622043487",
+    "00013562474066",
 ]
 
-
-# MARK: - Reading the downloads
 
 class Archive:
     """One FDC CSV download. Files are found by name, whatever the release folder is called."""
@@ -201,8 +192,6 @@ def tidy_label(label):
     return re.sub(r"\s+", " ", label).strip().strip(",")
 
 
-# MARK: - Sources
-
 def fndds_foods(archive):
     categories = {row["wweia_food_category"]: row["wweia_food_category_description"]
                   for row in archive.rows("wweia_food_category.csv")}
@@ -214,7 +203,6 @@ def fndds_foods(archive):
         description = row["portion_description"].strip()
         if row["fdc_id"] not in foods or grams <= 0 or not description:
             continue
-        # FNDDS's weight for "the person didn't say how much" — a representative helping.
         label = "typical portion" if description.lower() == "quantity not specified" else description
         portions.setdefault(row["fdc_id"], []).append((int(row["seq_num"] or 0), tidy_label(label), grams))
     nutrients = archive.nutrients(foods.keys())
@@ -253,8 +241,6 @@ def sr_or_foundation_foods(archive, data_type, prefix):
         order = int(row["seq_num"]) if row["seq_num"] else int(row["id"])
         portions.setdefault(row["fdc_id"], []).append((order, tidy_label(label), grams))
     nutrients = archive.nutrients(foods.keys())
-    # Newest first: Foundation publishes a re-analysed food under the same name as a new entry,
-    # and `build` keeps the first of each name.
     newest_first = sorted(foods.items(), key=lambda item: (item[1]["publication_date"], int(item[0])), reverse=True)
     for fdc_id, food in newest_first:
         category = categories.get(food["food_category_id"], "")
@@ -262,8 +248,6 @@ def sr_or_foundation_foods(archive, data_type, prefix):
             continue
         yield f"{prefix}:{fdc_id}", food["description"], category, nutrients.get(fdc_id, {}), portions.get(fdc_id, [])
 
-
-# MARK: - Branded products
 
 def serving_grams(serving):
     """Grams in one labelled serving, or None. Mirrors `FoodDatabase.servingGrams(_:)`."""
@@ -298,8 +282,6 @@ def branded_rows(products_path, only=None):
             dropped["serving without grams"] += 1
             continue
         if kcal <= 0 and protein <= 0 and carbs <= 0 and fat <= 0 and not ZERO_CALORIE_NAME.search(name):
-            # The catalog stores a missing label value as 0, so all zeros usually means "no data".
-            # A diet soda or a bottle of water really is zero, and its name says so.
             dropped["no nutrition"] += 1
             continue
         if kcal <= 0 and 4 * protein + 4 * carbs + 9 * fat > 5:
@@ -317,9 +299,6 @@ def branded_rows(products_path, only=None):
     print(f"branded dropped: {dropped}", file=sys.stderr)
 
 
-# MARK: - Brand words
-
-# Capitalised or parenthesised in the generic names without being a brand.
 BRAND_WORD_NOISE = {"usa", "usda", "dha", "ara", "bbq", "one", "best", "healthy", "life", "way", "always", "step",
                     "nature", "natures", "group", "living", "zone", "snackfood", "grains", "farms", "selects", "salty",
                     "sweetsalty", "beach", "south", "border", "barrel", "machine", "protect", "fusion", "graduates",
@@ -364,8 +343,6 @@ def brand_words(foods):
             (brand if piece[0].isupper() else plain).add(crude_stem(piece.lower()))
     return sorted(word for word in brand - plain - BRAND_WORD_NOISE if len(word) >= 3 and not word.isdigit())
 
-
-# MARK: - Build
 
 SCHEMA = """
     PRAGMA journal_mode = OFF;
@@ -432,7 +409,6 @@ def build(survey_zip, sr_zip, foundation_zip, output, products_path, fixture=Fal
                     continue
                 kept_foundation_names.add(folded)
             elif source == "sr" and folded in kept_foundation_names:
-                # Foundation re-analysed this food under the same name; its numbers are newer.
                 dropped_duplicates["SR Legacy entry named like a Foundation food"] += 1
                 continue
             num += 1

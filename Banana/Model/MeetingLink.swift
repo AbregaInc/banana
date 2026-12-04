@@ -1,11 +1,5 @@
 import SwiftUI
 
-/// The controls that act on a detected meeting link. The detection itself lives in
-/// `MeetingLinkDetection.swift` — split out so it can be unit-tested without dragging
-/// `MeetingInfo`/`AppSettings` and their EventKit-backed dependency chain into the test target.
-
-/// The obvious one-tap Join control. Cross-platform (opens via the environment openURL, so it
-/// works on Mac too). The app's main-action look; the platform is in its words.
 struct JoinButton: View {
     let url: URL
     let platform: MeetingPlatform
@@ -24,13 +18,7 @@ struct JoinButton: View {
     }
 }
 
-// MapsProvider itself now lives in MapsProvider.swift (needed by AppSettings.Snapshot, which
-// BananaTests sources without the rest of this file's EventKit-backed dependency chain). This
-// extension keeps the MeetingInfo-typed method here, where MeetingInfo is in scope.
 extension MapsProvider {
-    /// A directions URL to a meeting's location — the coordinate when we have one (precise), else
-    /// the address string (the maps app geocodes it). Google's `?api=1` form opens the app when
-    /// installed and falls back to the web otherwise.
     func directionsURL(for meeting: MeetingInfo) -> URL? {
         let dest: String
         if let c = meeting.coordinate { dest = "\(c.latitude),\(c.longitude)" }
@@ -44,9 +32,6 @@ extension MapsProvider {
     }
 }
 
-/// "Directions" for an in-person meeting — the physical-location counterpart to JoinButton. Opens
-/// the user's preferred maps app; the FIRST tap (before a default is set) asks which and remembers
-/// it. Cross-platform via the environment openURL.
 struct DirectionsButton: View {
     let meeting: MeetingInfo
     @EnvironmentObject private var settings: AppSettings

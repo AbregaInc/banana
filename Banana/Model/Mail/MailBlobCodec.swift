@@ -2,12 +2,10 @@
 import Foundation
 import Compression
 
-/// Versioned zlib envelope with a bounded decoded length. Corrupt cache data must
-/// not cause an unbounded Foundation decompression allocation.
 enum MailBlobCodec {
     enum Failure: Error { case tooLarge, corrupt }
     static let maximumBytes = 16 * 1024 * 1024
-    private static let magic: [UInt8] = [77, 66, 90, 49] // MBZ1
+    private static let magic: [UInt8] = [77, 66, 90, 49]
 
     static func encode(_ data: Data) throws -> Data {
         guard data.count <= maximumBytes else { throw Failure.tooLarge }
@@ -36,7 +34,6 @@ enum MailBlobCodec {
             return Data()
         }
         guard data.count > 8 else { throw Failure.corrupt }
-        // One extra byte distinguishes exact output from a truncated decode into a full buffer.
         var output = [UInt8](repeating: 0, count: Int(length) + 1)
         let written = data.withUnsafeBytes { source in
             output.withUnsafeMutableBufferPointer { destination in

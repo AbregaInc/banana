@@ -3,10 +3,6 @@ import Combine
 import Foundation
 import WidgetKit
 
-/// Keeps the widgets' agenda file current: whenever today's or tomorrow's meetings, the
-/// commute legs or the calendar colours change, rewrite it and — only if what the widgets draw
-/// actually changed — ask WidgetKit to reload them. Reloads are budgeted by the system, so an
-/// unchanged agenda must not spend one.
 @MainActor
 final class WidgetAgendaPublisher {
     static let shared = WidgetAgendaPublisher()

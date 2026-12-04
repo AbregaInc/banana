@@ -1,20 +1,11 @@
 import XCTest
 
-/// A delete happens at once and the toast offers Undo (docs/design/DESIGN-SYSTEM.md, "Confirming
-/// and undoing"; `DeleteUndo`). Driven as a person does it: swipe or press-and-hold, Delete, and
-/// the thing is gone with no question first; Undo puts it back where it was; left alone, it
-/// stays deleted once the toast has gone.
 final class DeleteUndoUITest: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "the phone's lists and sheets")
     }
 
-    // MARK: - Launching
-
-    /// The real tabs on sample data (`--ui-preview`), opened on `tab`. `samples` names what to
-    /// seed: `--notes`, `--library`, `--listenmap`, `--wake-following-sample` (the routines, set
-    /// back to the seed on every launch, so one test's delete is never the next one's start).
     private func launch(tab: String, samples: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--tab", tab] + samples
@@ -24,7 +15,6 @@ final class DeleteUndoUITest: XCTestCase {
         return app
     }
 
-    /// The Routines sheet, from the page's "…" menu.
     private func openRoutines() -> XCUIApplication {
         let app = launch(tab: "library", samples: ["--wake-following-sample"])
         let more = app.buttons.matching(NSPredicate(format: "label == 'More'")).firstMatch
@@ -37,20 +27,14 @@ final class DeleteUndoUITest: XCTestCase {
         return app
     }
 
-    // MARK: - Finding
-
-    /// Whatever on screen is called `name`. Never the toast, whose line is "Deleted <name>".
     private func item(_ app: XCUIApplication, _ name: String) -> XCUIElement {
         app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@ AND NOT (label BEGINSWITH 'Deleted') AND NOT (label BEGINSWITH 'Cleared')", name)
         ).firstMatch
     }
 
-    /// Every toast on screen. A sheet has its own host and the page under it keeps its own, so
-    /// while a sheet is up there are two; the one to use is the one that can be tapped.
     private func toasts(_ app: XCUIApplication) -> XCUIElementQuery { app.buttons.matching(identifier: "toast.undo") }
 
-    /// The toast's Undo that a finger can reach, once it is up.
     private func reachableUndo(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement? {
         guard toasts(app).firstMatch.waitForExistence(timeout: 3) else {
             XCTFail("no Undo in a toast\n\(app.debugDescription)", file: file, line: line)
@@ -83,15 +67,12 @@ final class DeleteUndoUITest: XCTestCase {
         delete.tap()
     }
 
-    /// The whole promise, for one thing in a list: there, deleted `how`, gone at once with Undo
-    /// in the toast and no question, and back where it was — against `neighbour`, which never
-    /// moved from the list — once Undo is tapped.
     private func deleteThenUndo(_ app: XCUIApplication, _ name: String, neighbour neighbourName: String,
                                 how delete: (XCUIElement) -> Void, file: StaticString = #filePath, line: UInt = #line) {
         let row = item(app, name), neighbour = item(app, neighbourName)
         XCTAssertTrue(row.waitForExistence(timeout: 20), "\(name) isn't there to delete\n\(app.debugDescription)", file: file, line: line)
         XCTAssertTrue(neighbour.exists, "\(neighbourName) isn't there\n\(app.debugDescription)", file: file, line: line)
-        sleep(1)   // a sheet or a pushed page still sliding in reports frames on the way
+        sleep(1)
         let label = row.label, place = row.frame, neighbourPlace = neighbour.frame
         let above = place.minY < neighbourPlace.minY
 
@@ -99,22 +80,19 @@ final class DeleteUndoUITest: XCTestCase {
 
         XCTAssertTrue(gone(row, within: 2), "\(name) is still listed after Delete", file: file, line: line)
         guard let undo = reachableUndo(app, file: file, line: line) else { return }
-        // Tap while the six-second offer is live; extra remote AX queries can consume it.
         undo.tap()
         XCTAssertFalse(app.alerts.firstMatch.exists, "a delete asks nothing first", file: file, line: line)
         XCTAssertTrue(neighbour.exists, "\(neighbourName) went with \(name)", file: file, line: line)
 
         XCTAssertTrue(row.waitForExistence(timeout: 4), "Undo didn't bring \(name) back\n\(app.debugDescription)", file: file, line: line)
         XCTAssertTrue(gone(toasts(app).firstMatch, within: 3), "the toast stays after Undo", file: file, line: line)
-        sleep(1)   // the row slides back in
+        sleep(1)
         XCTAssertEqual(row.label, label, "back, but not the same", file: file, line: line)
         XCTAssertEqual(row.frame.minY < neighbour.frame.minY, above,
                        "\(name) came back on the other side of \(neighbourName)", file: file, line: line)
         XCTAssertEqual(row.frame.minY, place.minY, accuracy: 2, "\(name) came back somewhere else", file: file, line: line)
         XCTAssertEqual(neighbour.frame.minY, neighbourPlace.minY, accuracy: 2, "\(neighbourName) isn't where it was", file: file, line: line)
     }
-
-    // MARK: - Routines
 
     func testARoutineSwipedAwayComesBackWithUndo() {
         let app = openRoutines()
@@ -126,7 +104,6 @@ final class DeleteUndoUITest: XCTestCase {
         deleteThenUndo(app, "Focus", neighbour: "Commute") { holdToDelete(app, $0) }
     }
 
-    /// The editor's own Delete closes it, and the toast is on the list it came from.
     func testARoutineDeletedInItsEditorComesBackWithUndo() {
         let app = openRoutines()
         deleteThenUndo(app, "Commute", neighbour: "Focus") { row in
@@ -139,8 +116,6 @@ final class DeleteUndoUITest: XCTestCase {
             XCTAssertTrue(app.navigationBars["Routines"].waitForExistence(timeout: 5), "Delete didn't close the editor")
         }
     }
-
-    // MARK: - Notes
 
     private let firstNote = "The useful distinction"
     private let secondNote = "Ask the team"
@@ -155,7 +130,6 @@ final class DeleteUndoUITest: XCTestCase {
         deleteThenUndo(app, secondNote, neighbour: firstNote) { holdToDelete(app, $0) }
     }
 
-    /// Without Undo the delete stands: the toast goes after its six seconds and the note with it.
     func testANoteDeletedAndLeftAloneStaysDeleted() {
         let app = launch(tab: "notes", samples: ["--notes"])
         let row = item(app, firstNote), neighbour = item(app, secondNote)
@@ -168,8 +142,6 @@ final class DeleteUndoUITest: XCTestCase {
         XCTAssertFalse(row.exists, "the note came back when the toast went")
         XCTAssertTrue(neighbour.exists, "the other note went too")
     }
-
-    // MARK: - Podcasts
 
     func testAShowSwipedAwayComesBackWithUndo() {
         let app = launch(tab: "library", samples: ["--library"])
@@ -186,7 +158,6 @@ final class DeleteUndoUITest: XCTestCase {
         }
     }
 
-    /// Left alone, the show is removed for good when the toast goes.
     func testAShowDeletedAndLeftAloneStaysDeleted() {
         let app = launch(tab: "library", samples: ["--library"])
         let row = item(app, "Complex Systems"), neighbour = item(app, "Gamecraft")
@@ -199,8 +170,6 @@ final class DeleteUndoUITest: XCTestCase {
         XCTAssertFalse(row.exists, "the show came back when the toast went")
         XCTAssertTrue(neighbour.exists, "the next show went too")
     }
-
-    // MARK: - Listening history
 
     func testClearedListeningHistoryComesBackWithUndo() {
         let app = launch(tab: "library", samples: ["--listenmap"])
@@ -217,7 +186,6 @@ final class DeleteUndoUITest: XCTestCase {
         sleep(1)
         let first = rows.firstMatch.label, place = rows.firstMatch.frame
 
-        // The page's own menu: the last button in its bar.
         let menu = bar.buttons.element(boundBy: bar.buttons.count - 1)
         menu.tap()
         let clear = app.buttons["Clear history"]
@@ -236,8 +204,6 @@ final class DeleteUndoUITest: XCTestCase {
         XCTAssertEqual(rows.firstMatch.frame.minY, place.minY, accuracy: 2)
     }
 
-    // MARK: - One-off alarms
-
     func testAnAlarmDeletedComesBackWithUndo() throws {
         let app = launch(tab: "plan", samples: ["--plan"])
         let add = app.plus("mobile.week.newEvent")
@@ -254,16 +220,12 @@ final class DeleteUndoUITest: XCTestCase {
         label.typeText("Pick up keys")
         app.buttons["Set alarm"].firstMatch.tap()
 
-        // A fresh simulator asks first whether Banana may schedule alarms: the system's question.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allow = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Allow")).firstMatch
         if allow.waitForExistence(timeout: 8) { allow.tap() }
-        // The iOS 27 simulator's AlarmKit refuses without asking, so no alarm can be set there.
-        // The list's delete and Undo are in DeleteUndoTests; a phone answers the question.
         let refused = app.alerts.staticTexts["Banana needs alarm permission to wake you up."]
         try XCTSkipIf(refused.exists, "this simulator's AlarmKit grants nothing and shows no prompt")
 
-        // The row's own Delete: there once the alarm is listed under Scheduled.
         let delete = app.buttons["Delete"].firstMatch
         XCTAssertTrue(delete.waitForExistence(timeout: 10), "the alarm wasn't set\n\(app.debugDescription)")
         let row = app.staticTexts["Pick up keys"]
@@ -282,33 +244,24 @@ final class DeleteUndoUITest: XCTestCase {
         sleep(1)
         XCTAssertEqual(row.frame.minY, place.minY, accuracy: 2, "the alarm came back somewhere else")
 
-        // Nothing left armed in the simulator.
         delete.tap()
         XCTAssertTrue(gone(row, within: 2))
     }
 
-    // MARK: - Meal backlog
-
-    /// "Not a meal" on a photo that's waiting for its words: out of the backlog, and back.
     func testNotAMealComesBackWithUndo() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--wellness", "--meal-backlog", "--disable-icloud", "--no-space-sync", "--ui-audit", "-onboardingCompleted", "YES"]
         app.withoutSpaceSync()
         app.launch()
 
-        // To log is a row a day; the waiting photo's own field is in its day's review.
         let asking = app.descendants(matching: .any).matching(identifier: "mealInbox.note").firstMatch
         XCTAssertTrue(app.buttons["mealInbox.reviewDay"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
         openDay(holding: asking, in: app)
         XCTAssertTrue(asking.waitForExistence(timeout: 5), app.debugDescription)
-        // Its menu is the one on its row: the nearest above the field.
         let mine = app.buttons.matching(identifier: "mealInbox.more").allElementsBoundByIndex
             .filter { $0.frame.minY <= asking.frame.minY }
             .max { $0.frame.minY < $1.frame.minY }
         let more = try XCTUnwrap(mine, app.debugDescription)
-        // XCTest may scroll the menu into view when tapping it. Compare the restored
-        // field with the first meal's menu, so a viewport shift is not mistaken for
-        // a reordered meal. A move to another card still changes this distance.
         let firstMeal = app.buttons.matching(identifier: "mealInbox.more").firstMatch
         let place = asking.frame.minY - firstMeal.frame.minY
 
@@ -326,13 +279,11 @@ final class DeleteUndoUITest: XCTestCase {
                 abs((asking.frame.minY - firstMeal.frame.minY) - place) <= 2
             }, "the meal came back somewhere else")
         } else {
-            // It was its day's only meal: the review closed with it, and Undo puts the day back.
             openDay(holding: asking, in: app)
             XCTAssertTrue(asking.waitForExistence(timeout: 4), "Undo didn't bring the meal back\n\(app.debugDescription)")
         }
     }
 
-    /// Opens each day in To log in turn until one shows `element`.
     private func openDay(holding element: XCUIElement, in app: XCUIApplication) {
         let days = app.buttons.matching(identifier: "mealInbox.reviewDay")
         XCTAssertTrue(days.firstMatch.waitForExistence(timeout: 5), app.debugDescription)

@@ -18,7 +18,6 @@ private struct DatabaseFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Native database operations only. Pi's portable SqliteStorage retains its schema and commit/recovery implementation.
 private final class HostDatabase {
     private var handle: OpaquePointer?
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -150,7 +149,6 @@ final class AppleRuntimeHost {
     private let started = DispatchTime.now().uptimeNanoseconds
     private var ended = false
     var isStopped: Bool { ended }
-    /// Includes requests made by other conversations sharing this host.
     var hasPendingRequests: Bool { !commandReplies.isEmpty || !modelRequests.isEmpty || !toolRequests.isEmpty }
     private let completion: (String, Bool) -> Void
 
@@ -161,7 +159,6 @@ final class AppleRuntimeHost {
         install(databasePath: databasePath)
     }
 
-    /// Extract a human-readable error message across the Swift/JS bridge without exposing type names.
     nonisolated static func errorMessage(_ error: Error) -> String {
         AssistantFailure.message(for: error)
     }

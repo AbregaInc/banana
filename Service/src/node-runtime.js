@@ -1,4 +1,3 @@
-// Node LTS security floor: October 21, 2026. Workers does not import this module.
 export function assertSupportedNode(version = process.versions.node) {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
   if (!match || Number(match[1]) !== 24 || Number(match[2]) < 22 ||

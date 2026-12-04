@@ -1,6 +1,5 @@
 import XCTest
 
-/// The next-alert sample on the plan card must not rescan the timeline on every view body.
 final class AlertCandidateCacheTests: XCTestCase {
     private func candidate(_ id: String) -> EventAlertPlan.Candidate {
         EventAlertPlan.Candidate(id: id, title: id, start: Date(timeIntervalSince1970: 1_000))
@@ -31,7 +30,6 @@ final class AlertCandidateCacheTests: XCTestCase {
         let muted = cache.candidates(revision: 1, muted: ["b"]) { [candidate("a")] }
         XCTAssertEqual(muted.map(\.id), ["a"])
         XCTAssertEqual(cache.computations, 2)
-        // And back to the earlier set is a fresh scan too: the cache holds one entry, not a history.
         _ = cache.candidates(revision: 1, muted: []) { [candidate("a"), candidate("b")] }
         XCTAssertEqual(cache.computations, 3)
     }

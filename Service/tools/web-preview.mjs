@@ -1,5 +1,3 @@
-// Local-only UI QA with an in-memory service. Never deployed.
-// cd Service && node tools/web-preview.mjs; open http://localhost:8899/__preview/login
 import { coachFixture } from './coach-fixture.mjs';
 import { serve } from '@hono/node-server';
 import { lzfseDecompress } from '../public/app/assets/vendor/lzfse.js';
@@ -90,13 +88,11 @@ if(coachPreview){
   };
   const draft=await post('/app/api/shares',{email:'trainer@example.com',policy:{calendars:process.env.BANANA_PREVIEW_FEEDS==='1'?[{sub:'preview-sub',id:'preview-calendar',access:'busy'}]:[],sections:{health:true,nutrition:true,workouts:true},...(process.env.BANANA_PREVIEW_FEEDS==='1'?{allowFeeds:true}:{})}});
   await post('/app/api/shares/'+draft.id+'/preview',{version:draft.version});
-  // Seed an invited fixture without sending any email. Guest authorization still uses real routes.
   await s.db.run("UPDATE web_shares SET policy = draft_policy, published_version = draft_version, status = 'invited' WHERE id = ?",draft.id);
   coachShare=draft.id;
 }
 
 const previewFetch=async request=>{
-  // The fictional-data preview can run over tailnet HTTP. Production keeps Secure host cookies.
   const demoHTTP=coachPreview&&new URL(origin).protocol==='http:';
   if(demoHTTP){
     const headers=new Headers(request.headers);

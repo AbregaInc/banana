@@ -3,12 +3,6 @@
 import PhotosUI
 import SwiftUI
 
-/// Scanning in what you bought, straight after shopping: the camera stays open and each package
-/// joins your foods as its barcode is read, bought today (`MyFoodsStore.bought`). Something you
-/// buy again only gets today's date. One no database knows waits in the list for a photo of its
-/// label. Photos of packages, picked from Photos, are read the same way (`PackagePhoto`); one with
-/// no barcode in it goes to its label. What's bought lately is then offered when you log a meal,
-/// before you've ever had it (`MyFoods.justBought`).
 struct GroceryScanView: View {
     @ObservedObject private var store = MyFoodsStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -16,15 +10,12 @@ struct GroceryScanView: View {
     private struct Scanned: Identifiable, Equatable {
         enum State: Equatable { case looking, new, again, needsLabel, noBarcode }
         var id: String
-        /// Nil for a photo with no barcode in it.
         var barcode: String?
         var name: String
         var state: State
-        /// The photo it was read from, for its label.
         var photo: Data?
     }
 
-    /// Newest first.
     @State private var scanned: [Scanned] = []
     @State private var problem: String?
     @State private var labelFor: Scanned?
@@ -73,7 +64,6 @@ struct GroceryScanView: View {
                 }
             }
             #if DEBUG
-            // `--grocery-codes a,b,c`: those barcodes, read one after another as the camera would.
             .task {
                 let args = ProcessInfo.processInfo.arguments
                 guard let i = args.firstIndex(of: "--grocery-codes"), i + 1 < args.count else { return }
@@ -82,8 +72,6 @@ struct GroceryScanView: View {
                     await read(String(code))
                 }
             }
-            // `--grocery-photo-codes a,-`: photos picked from Photos, one with barcode a on it, one
-            // with none (`-`).
             .task {
                 let args = ProcessInfo.processInfo.arguments
                 guard let i = args.firstIndex(of: "--grocery-photo-codes"), i + 1 < args.count else { return }
@@ -138,8 +126,6 @@ struct GroceryScanView: View {
         .accessibilityIdentifier("groceries.row")
     }
 
-    /// A photo from Photos: each barcode in it, as if scanned; none, and it waits for its label
-    /// to be read.
     private func photo(_ data: Data) async {
         guard let image = PackagePhoto.image(data) else { return }
         let codes = await PackagePhoto.barcodes(in: image)
@@ -150,8 +136,6 @@ struct GroceryScanView: View {
         for code in codes { await read(code, photo: data) }
     }
 
-    /// One barcode: yours already (bought again), found in a database (added), or waiting for
-    /// its label. Once per visit, however often the camera sees it.
     private func read(_ raw: String, photo: Data? = nil) async {
         guard let barcode = try? BarcodeProductLookup.normalizedBarcode(raw),
               !scanned.contains(where: { $0.barcode == barcode }) else { return }

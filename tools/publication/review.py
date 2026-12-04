@@ -55,8 +55,6 @@ def main():
     skipped = []
     for rel in paths:
         p = ROOT / rel
-        # Reject symlinked parents as well as symlinked files; do not copy data
-        # from outside the source tree through a developer's local link.
         components = [p, *list(p.parents)[:len(Path(rel).parts) - 1]]
         if any(part.is_symlink() for part in components) or not p.is_file():
             skipped.append(rel)
@@ -94,7 +92,6 @@ def main():
         else:
             result["gitleaksVersion"] = subprocess.check_output(
                 [scanner, "version"], text=True).strip()
-            # Ignore repository-provided suppressions during publication review.
             config = out / "scanner.toml"
             config.write_text("[extend]\nuseDefault = true\n")
             ignore = out / "empty-ignore"
@@ -127,7 +124,6 @@ def main():
     result["status"] = "manual-review-required"
     (out / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
-    # A successful inventory or scanner run is not permission to publish.
     return 0 if args.inventory_only or len(result["secretScans"]) == 2 and all(
         x["exitCode"] in (0, 1) and x["findings"] is not None
         for x in result["secretScans"].values()) else 2

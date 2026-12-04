@@ -2,23 +2,6 @@
 import Foundation
 
 extension SyncAdapters {
-    /// Health and food (T2, Stage C): `health.*` and `food.*` in `Shared/DataCatalog.json`. They
-    /// sync only with the Health consent (§7); the engine holds it, and `MoveOver` moves this tier
-    /// only once it's given.
-    ///
-    /// | Type | Store |
-    /// |---|---|
-    /// | `food.meal`, `food.supplement`, `food.dose` | `WellnessStore` (`WellnessAdapter`) |
-    /// | `health.workoutPlan`, `health.workoutCompletion`, `food.correction` | `WellnessStore` as a `CloudControlSource` |
-    /// | `food.myFood` | `MyFoodsStore` |
-    /// | `food.mealInbox` | `MealInboxStore` |
-    /// | `food.mealPhoto` | `MealPhotoStore` (`MealPhotoAdapter`, the JPEG as blob `v`) |
-    /// | `food.mealPhotoFound` | `MealPhotoLedger` |
-    /// | `food.searchPick` | `FoodSearchPicks` (one record per query) |
-    /// | `food.estimatorStatus`, `food.photoScanReport` | `MealEstimators`, `MealPhotoScanReports` (one record per install) |
-    /// | `health.snapshot` | `HealthKitStore` (`HealthSnapshotAdapter`, hub only, paced) |
-    /// | `health.workout` | `FitnessStore` (`WorkoutAdapter`, recordings as blob `samples`) |
-    /// | `health.removalRequest`, `health.workoutRevert` | `HealthRemovalInbox`, `WorkoutRevertInbox` |
     static func healthAndFood(_ stores: SyncStores) -> [any RecordAdapter] {
         let isHub = DeviceRole.current.isHub
         let hooks = HealthFood.EngineHooks(
@@ -49,7 +32,6 @@ extension SyncAdapters {
         }
 
         SpaceSyncQuestions.shared.consentChanged = { [weak health = stores.health] consent in
-            // Without the Health consent an iPad or a Mac shows no Health at all (§7).
             health?.setShowsNoHealth(!isHub && !consent)
         }
 
@@ -74,7 +56,6 @@ extension SyncAdapters {
         return adapters
     }
 
-    /// The controls' health kinds report to the data platform from the first time adapters join.
     private static var reportingHealth = false
 
 }

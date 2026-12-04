@@ -11,8 +11,6 @@ final class CalendarMovePressRecognizer: UILongPressGestureRecognizer {
     }
 }
 
-/// Geometry is supplied by the same calendar rules as the reference renderer. Only cells
-/// intersecting UIKit's requested viewport instantiate their SwiftUI event content.
 struct CalendarViewportItem {
     let id: String
     let frame: CGRect
@@ -22,8 +20,6 @@ struct CalendarViewportItem {
     var move: CalendarViewportMove? = nil
     let content: () -> AnyView
 
-    /// One overnight occurrence can have cells in multiple visible day columns.
-    /// Namespace viewport tracking only; callbacks still act on the original occurrence.
     func namespaced(_ day: String) -> Self {
         let prefix = day + "|"
         return Self(id: prefix + id, frame: frame, zIndex: zIndex,
@@ -34,7 +30,6 @@ struct CalendarViewportItem {
                     }, content: content)
     }
 
-    /// Match the reference column's clipping without relaying out a partially visible title.
     func clipped(to column: CGRect) -> Self? {
         let clippedFrame = frame.intersection(column)
         guard !clippedFrame.isNull, !clippedFrame.isEmpty else { return nil }
@@ -56,7 +51,6 @@ struct CalendarViewportMove {
     let id: String
     let columnWidth: CGFloat
     let changed: (CGSize) -> Void
-    /// True when committing or asking about recurrence schedules a model/UI publication.
     let ended: (CGSize) -> Bool
     let cancelled: () -> Void
 }
@@ -75,9 +69,6 @@ private final class CalendarFixedFrameCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        // Controlled ablation: UIKit can update a compatible content view in place.
-        // Clearing the configuration explicitly replaces it. Keep production unchanged
-        // until frame, interaction/state identity and retained-memory checks pass.
         if !Self.preservesHostingContent { contentConfiguration = nil }
     }
 }
@@ -122,8 +113,6 @@ private final class CalendarDayCollectionLayout: UICollectionViewLayout {
     }
 }
 
-/// This is the scroll view itself, not a full-day collection nested inside another scroll.
-/// UIKit therefore sees the actual viewport and can recycle offscreen event cells.
 final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSource {
     private static let viewportAuditEnabled: Bool = {
         #if DEBUG
@@ -142,8 +131,6 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
     private var moveAudit: [String] = []
     private var droppedAuditEvents = 0
     #if DEBUG
-    // Cumulative counts let a test compare a swipe with the preceding quiet screen.
-    // They do not require a display link or another timer in the measured app.
     private var pageApplications = 0
     private var membershipReloads = 0
     private var cellConfigurations = 0
@@ -169,8 +156,6 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
                     "visibleIDs": indexPathsForVisibleItems.filter { items.indices.contains($0.item) }
                         .sorted().map { items[$0.item].id }]
                 #if DEBUG
-                // Include the full height of the displayed columns. An adjacent preloaded
-                // day may have events even when the selected day is empty for a create gesture.
                 let columns = CGRect(x: bounds.minX + gutterWidth, y: 0,
                                      width: max(0, bounds.width - gutterWidth), height: contentSize.height)
                 payload["displayedColumnDescriptors"] = items.filter { !$0.frame.intersection(columns).isEmpty }.count
@@ -246,8 +231,6 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
         super.init(frame: .zero, collectionViewLayout: calendarLayout)
         register(CalendarFixedFrameCell.self, forCellWithReuseIdentifier: "event")
         dataSource = self
-        // Experiment: UIKit cell prefetching prepares cells ahead of display. Off in production
-        // until matched frame, memory and reverse-scroll evidence says otherwise.
         isPrefetchingEnabled = Self.prefetchesCells
         selfSizingInvalidation = .disabled
         accessibilityIdentifier = "calendar.nativeDay.viewport"
@@ -264,8 +247,6 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
 
     func moveTarget(at point: CGPoint) -> CalendarViewportMove? {
         guard frozenGutter?.frame.contains(point) != true else { return nil }
-        // Match paint order, ignoring the noninteractive current-time line/travel decoration.
-        // This uses prepared rectangles, never lane allocation or text layout at touch time.
         let target = items.last { $0.move != nil && $0.frame.contains(point) }?.move
         auditMove("hit \(point) -> \(target?.id ?? "none") of \(items.count)")
         return target
@@ -312,8 +293,6 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
     }
 
     private func applyMovePreview() {
-        // Pointer updates change only this cell's compositor transform. No SwiftUI parent
-        // publication, lane allocation, text layout or snapshot replacement on the move path.
         previewCell?.transform = CGAffineTransform(translationX: previewOffset.width, y: previewOffset.height)
         previewCell?.alpha = 0.75
         previewCell?.layer.zPosition = 1
@@ -348,8 +327,6 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
             #endif
             reloadData()
         } else if !preservesActiveGesture && previewID == nil {
-            // Preserve the hosting subtree that owns an in-flight event drag. Its native
-            // frame still follows the drag; the latest semantic content is applied on release.
             for path in indexPathsForVisibleItems {
                 if let cell = cellForItem(at: path) { configure(cell, at: path) }
             }
@@ -380,11 +357,8 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
     var openingRulerOffset: CGFloat?
     var onRulerRepositioned: ((CGFloat) -> Void)?
 
-    /// When a row above the grid appears or a recovery bar takes space below it, keep
-    /// the same hour under the reader's eye. At midnight, keep the start of the day.
     private func preserveRulerWhenResized() {
         guard let window, !bounds.isEmpty else { rulerPosition = nil; return }
-        // The opening hour applies until the person scrolls; after that their position wins.
         if isTracking || isDragging { openingRulerOffset = nil }
         let viewport = frame
         let windowSize = window.bounds.size
@@ -403,9 +377,6 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
                 "visibleLayer": layer.presentation() == nil ? 0 : 1, "content": contentSize.height])
         }
         #endif
-        // SwiftUI can measure the navigation and all-day rows again before this grid
-        // first reaches the screen. Clamp the requested opening hour to the final bounds.
-        // Once presented, a resize instead preserves the hour already visible in the window.
         if let openingRulerOffset, layer.presentation() == nil, !isTracking, !isDragging {
             let target = min(max(0, openingRulerOffset), max(0, contentSize.height - bounds.height))
             if contentOffset.y != target { contentOffset.y = target }

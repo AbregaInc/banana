@@ -1,8 +1,6 @@
 import SwiftUI
 import WidgetKit
 
-// MARK: - Timeline
-
 struct AgendaEntry: TimelineEntry {
     let date: Date
     let agenda: WidgetAgenda?
@@ -18,42 +16,31 @@ struct AgendaProvider: TimelineProvider {
         completion(AgendaEntry(date: Date(), agenda: agenda))
     }
 
-    /// One entry now and one at every start, end and leave-by in the next day, so "next" and
-    /// "in 12 min" stay right with the app closed. The app reloads the timeline when the agenda
-    /// itself changes.
     func getTimeline(in context: Context, completion: @escaping (Timeline<AgendaEntry>) -> Void) {
         let now = Date()
         let agenda = WidgetAgenda.load()
         var dates = [now] + (agenda?.changePoints(after: now) ?? [])
-        // Relative times ("in 12 min") read wrong within minutes; refresh every quarter hour
-        // over the next few hours as well.
         for step in 1...16 { dates.append(now.addingTimeInterval(Double(step) * 900)) }
         let entries = Array(Set(dates)).sorted().map { AgendaEntry(date: $0, agenda: agenda) }
         completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(4 * 3600))))
     }
 }
 
-// MARK: - Shared pieces
-
-/// How a widget names an event's time, relative to the moment the entry is drawn.
 enum WidgetTime {
     static func clock(_ date: Date) -> String { TimeRangeText.time(date) }
 
-    /// "Now · until 1:38 PM", "Leave 12:18 PM", or "12:38 PM".
     static func status(_ event: WidgetAgenda.Event, at now: Date) -> String {
         if event.start <= now { return "Now · until \(clock(event.end))" }
         if let leave = event.leaveBy, leave > now { return "\(clock(event.start)) · leave \(clock(leave))" }
         return clock(event.start)
     }
 
-    /// The line under a title: where it is, or how to get there.
     static func detail(_ event: WidgetAgenda.Event) -> String? {
         if event.isVirtual { return event.joinURL != nil ? "Video call" : nil }
         return event.location?.components(separatedBy: ",").first
     }
 }
 
-/// The calendar's colour as a slim bar, the way the app's grid marks every event.
 struct CalendarBar: View {
     let hex: String?
     var body: some View {
@@ -63,15 +50,12 @@ struct CalendarBar: View {
     }
 }
 
-/// Upcoming events from `now`: anything not over yet, free ones included but never first.
 private func upcoming(_ agenda: WidgetAgenda?, at now: Date) -> [WidgetAgenda.Event] {
     guard let agenda else { return [] }
     let focus = agenda.focus(at: now)
     let rest = agenda.events.filter { $0.end > now && $0.id != focus?.id }.sorted { $0.start < $1.start }
     return (focus.map { [$0] } ?? []) + rest
 }
-
-// MARK: - Lock Screen and small: the next meeting
 
 struct NextMeetingWidget: Widget {
     var body: some WidgetConfiguration {
@@ -85,8 +69,6 @@ struct NextMeetingWidget: Widget {
     }
 }
 
-/// Hands the widget family to a view as a plain value, so the same views can be drawn by the
-/// app (a debug gallery) where the environment value cannot be set.
 struct FamilyReader<Content: View>: View {
     @Environment(\.widgetFamily) private var family
     @ViewBuilder let content: (WidgetFamily) -> Content
@@ -119,8 +101,6 @@ struct NextMeetingView: View {
         }
     }
 
-    /// Three lines: when (and when to leave), then the title on the two that remain — so a long
-    /// title gets two lines instead of being cut to one.
     @ViewBuilder private func rectangular(_ event: WidgetAgenda.Event?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let event {
@@ -172,8 +152,6 @@ struct NextMeetingView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                // Long titles shrink before they truncate and take every line the tile has; the
-                // rows around them are single lines and give way first.
                 Text(event.title)
                     .font(.system(size: 17, weight: .semibold))
                     .lineLimit(4)
@@ -206,11 +184,6 @@ struct NextMeetingView: View {
     }
 }
 
-// MARK: - Home Screen: what's next, as an agenda
-
-/// Kind kept as "BananaDayGrid" so widgets already placed keep working. It was a scaled-down
-/// time grid; at widget size that spent most of its space on empty hours and cut off short
-/// events, so it is an agenda now: the next event large, the ones after it as rows.
 struct DayGridWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "BananaDayGrid", provider: AgendaProvider()) { entry in
@@ -245,8 +218,6 @@ struct AgendaListView: View {
 
     private func medium(_ first: WidgetAgenda.Event, rest: [WidgetAgenda.Event]) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            // The next event fills its half top to bottom: title up top, leave-by (the thing to
-            // act on) pinned to the bottom edge.
             HStack(alignment: .top, spacing: 8) {
                 CalendarBar(hex: first.colorHex)
                 VStack(alignment: .leading, spacing: 3) {
@@ -279,7 +250,6 @@ struct AgendaListView: View {
             .foregroundStyle(DS.Palette.accent)
     }
 
-    /// Leave-by when there is one, otherwise where it is.
     @ViewBuilder private func footer(_ event: WidgetAgenda.Event) -> some View {
         if let leave = event.leaveBy, leave > entry.date, event.start > entry.date {
             Label("Leave \(WidgetTime.clock(leave))", systemImage: event.travelSymbol ?? "car.fill")
@@ -297,7 +267,6 @@ struct AgendaListView: View {
 
     private func large(_ first: WidgetAgenda.Event, rest: [WidgetAgenda.Event]) -> some View {
         let calendar = Calendar.current
-        // Five rows is what the large tile holds under the next event without clipping.
         let today = rest.filter { calendar.isDate($0.start, inSameDayAs: entry.date) }.prefix(5)
         let later = rest.filter { !calendar.isDate($0.start, inSameDayAs: entry.date) }.prefix(max(0, 4 - today.count))
         return VStack(alignment: .leading, spacing: 10) {
@@ -359,7 +328,6 @@ struct AgendaListView: View {
 }
 
 extension WidgetAgenda {
-    /// For the gallery and previews.
     static func sample(now: Date) -> WidgetAgenda {
         func at(_ minutes: Double) -> Date { now.addingTimeInterval(minutes * 60) }
         func event(_ id: String, _ title: String, _ start: Double, _ minutes: Double, _ color: String,
@@ -385,15 +353,12 @@ extension WidgetAgenda {
 }
 
 #if DEBUG && os(iOS)
-/// `--widgets`: every calendar widget at its real size, drawn from the sample agenda (or the
-/// real one, when the app has written it), so they can be screenshotted in the Simulator.
 struct WidgetGalleryView: View {
     var body: some View {
         let now = Date()
         let entry = AgendaEntry(date: now, agenda: WidgetAgenda.load() ?? .sample(now: now))
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // `--home-only` leaves the Lock Screen out so the large widget fits one screenshot.
                 if !ProcessInfo.processInfo.arguments.contains("--home-only") {
                     Text("Lock Screen").font(.headline)
                     HStack(spacing: 12) {
@@ -416,20 +381,16 @@ struct WidgetGalleryView: View {
             }
             .padding()
         }
-        // A wallpaper behind everything, as on a real Lock and Home Screen: widgets are judged
-        // against it, not against a flat black page.
         .background(LinearGradient(colors: [Color(red: 0.12, green: 0.2, blue: 0.35),
                                             Color(red: 0.35, green: 0.18, blue: 0.3)],
                                    startPoint: .top, endPoint: .bottom))
         .preferredColorScheme(.dark)
     }
 
-    /// Lock Screen widgets have no tile: white text straight on the wallpaper.
     private func lock(@ViewBuilder _ content: () -> some View) -> some View {
         content().foregroundStyle(.white)
     }
 
-    /// Home Screen widgets: the system's 16 pt content margin inside a rounded tile.
     private func home(@ViewBuilder _ content: () -> some View) -> some View {
         content()
             .padding(16)

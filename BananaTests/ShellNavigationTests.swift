@@ -1,10 +1,5 @@
 import XCTest
 
-/// Coming back to the app must land where the person left it.
-///
-/// iOS replaces the whole view tree a moment after backgrounding (AppVisibility), which used to
-/// drop the selected tab and the open note: open a note, glance at another app, come back to
-/// Plan. These pin the memory that replaced the views' own `@State`.
 @MainActor
 final class ShellNavigationTests: XCTestCase {
 
@@ -37,7 +32,6 @@ final class ShellNavigationTests: XCTestCase {
         before.state.notes = [noteID]
         before.save(now: left)
 
-        // iOS reclaimed the process in the background; they come back 20 minutes later.
         let after = ShellNavigation(defaults: defaults, now: left.addingTimeInterval(20 * 60))
         XCTAssertEqual(after.state.tab, .notes)
         XCTAssertEqual(after.state.notes, [noteID])
@@ -60,8 +54,6 @@ final class ShellNavigationTests: XCTestCase {
         XCTAssertNil(state.noteComposer)
     }
 
-    // MARK: Mail
-
     func testStateSavedBeforeMailExistedStillRestoresWithNoMailState() throws {
         let old = #"{"tab":"library","notes":[],"library":[],"savedAt":\#(left.timeIntervalSinceReferenceDate)}"#
         let state = try JSONDecoder().decode(ShellState.self, from: Data(old.utf8))
@@ -80,7 +72,6 @@ final class ShellNavigationTests: XCTestCase {
     }
 
     func testAMailStateThatCannotBeReadDoesNotLoseTheRest() throws {
-        // A later build's mail field, or damage: the tab and the stacks still restore.
         let odd = #"{"tab":"library","mail":{"open":7},"savedAt":\#(left.timeIntervalSinceReferenceDate)}"#
         let state = try JSONDecoder().decode(ShellState.self, from: Data(odd.utf8))
         XCTAssertEqual(state.tab, .library)
@@ -107,7 +98,6 @@ final class ShellNavigationTests: XCTestCase {
     }
 
     func testSavedInTheFutureIsIgnored() {
-        // A clock set back (or a restored backup) must not pin the app to a stale screen forever.
         var state = ShellState(tab: .notes, notes: [noteID])
         state.savedAt = left.addingTimeInterval(3600)
         let data = try! JSONEncoder().encode(state)

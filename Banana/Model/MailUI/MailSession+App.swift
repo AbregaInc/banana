@@ -1,9 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Where the session meets the rest of the app: which source it runs on, the shared toast, the
-/// one field of `ShellState` it writes, and the launch routes. The session itself
-/// (`Pure/MailSession.swift`) knows none of them.
 extension MailSession {
 
     @MainActor private static var made: MailSession? {
@@ -11,9 +8,6 @@ extension MailSession {
     }
     @MainActor private static var inboxBadgeWatch: MailObservation?
 
-    /// Mail's badge in the shell: the unified Inbox's unread conversations, as the source
-    /// publishes them with the places (`mailboxCounts[.inbox].unread`, counted off the main
-    /// thread at most once a second).
     @MainActor private static func watchInboxForBadge(_ session: MailSession) {
         inboxBadgeWatch = session.source.observePlaces { places in
             ActionBadges.shared.setMailInbox(places.mailboxCounts[.inbox]?.unread.value ?? 0)
@@ -21,8 +15,6 @@ extension MailSession {
     }
     @MainActor private static var launched = false
 
-    /// Synchronous fixture route or an already-open live session. Normal first use opens
-    /// asynchronously through MailApplication; Beta alone never selects sample data.
     @MainActor static var shared: MailSession? {
         if let made { return made }
         #if DEBUG && targetEnvironment(simulator)
@@ -32,9 +24,6 @@ extension MailSession {
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains("--stress-days") || arguments.contains("--mail") ||
               arguments.contains("--mail-fresh") || arguments.contains("--mail-fixtures") else { return nil }
-        // Scheduled messages are kept across a launch, so that one can be found late. `--mail-fresh`
-        // (Debug only) neither reads nor writes them: a picture is of this launch alone, and a
-        // snapshot of the Mac leaves nothing in the defaults of the Beta he is using.
         #if DEBUG
         let kept: UserDefaults? = ProcessInfo.processInfo.arguments.contains("--mail-fresh") ? nil : .standard
         #else
@@ -47,7 +36,6 @@ extension MailSession {
                 includesLongMessage: arguments.contains("--stress-mail-long-body"))
             source = MailFixtureSource(samples: samples, defaults: nil)
         } else {
-            // `--mail-gmail-delay <seconds>` (Debug): searches also ask the sample's Gmail.
             var delay: Duration?
             if let index = arguments.firstIndex(of: "--mail-gmail-delay"), arguments.indices.contains(index + 1),
                let seconds = Double(arguments[index + 1]) { delay = .milliseconds(Int(seconds * 1000)) }
@@ -57,8 +45,6 @@ extension MailSession {
         let source = MailFixtureSource(defaults: kept)
         #endif
         var toastID: UUID?
-        // `--mail-window-rows N` (Debug): a smaller list window, so a UI test crosses several
-        // slides of it in a few flings. The rule is the same at any size (`MailPaging`).
         var windowRows = MailTuning.listCap
         #if DEBUG
         if let index = arguments.firstIndex(of: "--mail-window-rows"), arguments.indices.contains(index + 1),
@@ -95,14 +81,8 @@ extension MailSession {
         return session
     }
 
-    /// The session if one has been made, and never makes one: the key monitor and the
-    /// background hook ask this, so asking costs a launch that has no Mail nothing.
     @MainActor static var existing: MailSession? { made }
 
-    // MARK: First appearance
-
-    /// Once, after the first time Mail is on screen: back to the conversation that was open when
-    /// a reclaimed process went away, then whatever a launch route asked for.
     func finishLaunch() {
         guard !Self.launched else { return }
         Self.launched = true
@@ -117,17 +97,6 @@ extension MailSession {
     }
 
     #if DEBUG
-    /// `--mail-place inbox|starred|done`, `--mail-search <text>`, `--mail-cursor <key>`, `--mail-open <key>`,
-    /// `--mail-pane off`, `--mail-details off` and `--mail-state <state>`: the states a screenshot is
-    /// of, since the Simulator cannot press a key (MAIL-UX 13.1). Keys are the fixtures' keys. The
-    /// two toggles are for this launch only: a route must not change what the next real launch
-    /// shows.
-    ///
-    /// The states: `done` (the conversation marked Done, with its toast); `reply`, `reply-all` and
-    /// `forward` (a composer open in the conversation open, or under the cursor, with a line typed);
-    /// `new` (a new message with "sa" typed in To, and its suggestions); `sent` (just after Send,
-    /// with the toast); `draft` (after Esc: the conversation with a kept draft). A composer from a
-    /// route does not ask for the caret, so no keyboard comes up over the picture.
     private func applyLaunchRoute(_ arguments: [String]) {
         func value(after flag: String) -> String? {
             guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
@@ -148,7 +117,6 @@ extension MailSession {
         guard let state = value(after: "--mail-state") else { return }
         switch state {
         case "done":
-            // A toast stays six seconds; a picture is taken when it is taken.
             ToastCenter.window = .seconds(120)
             send(.act(.done, on: nil))
         case "reply", "reply-all", "forward", "sent", "draft":
@@ -166,14 +134,11 @@ extension MailSession {
                 composer.aiPicture = picture
             }
         default:
-            // Formatting and attachments (MailSession+AttachRoute), then Cc and Bcc, From, a
-            // signature, Drafts and send later (MailSession+Pictures).
             if applyAttachRoute(state) { break }
             _ = startPicture(state, target: model.open?.id ?? model.cursor)
         }
     }
 
-    /// A reply with a line in it, and then what `state` says happened to it.
     private func writeForPicture(_ state: String, in target: MailConversationID) async {
         let start: MailComposeStart
         switch state {
@@ -202,14 +167,8 @@ extension MailSession {
     }
     #endif
 
-    // MARK: Where he was
-
-    /// Writes the open conversation to `ShellState`, for a cold launch within the hour. Only when
-    /// the app goes to the background: a conversation opening and closing is `MailNavigation`'s,
-    /// which the shell does not observe, so no key writes this (MAIL-UX 3.11).
     @MainActor static func noteBackgrounding() {
         guard let session = existing else { return }
-        // What he is writing is written down now, whatever the view tree does next (6.3.9).
         session.flushComposer()
         let state = ShellNavigation.shared.state.mail
         let open = session.openConversation?.text

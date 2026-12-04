@@ -1,13 +1,5 @@
 import XCTest
 
-/// The mail renderer's regression gate (docs/design/PROBLEM-REPORTS.md): every case in
-/// `tools/reports/mail-cases/` (synthetic, public) and, on a machine that has it, in the git-ignored
-/// `private/mail-render-corpus/` (real mail pulled from reports, never in the tree) goes through
-/// `MailHTMLPreparer`. A case is `input.html` and, once its fix is known, `expect.json`:
-/// `contains` / `absent` (text that must or must not be shown), `blocksAtMost`, and the shape:
-/// `tables`, `itemsAtLeast`, `picturesAtMost`, `describedLinkedPicturesAtMost`, `blankLinksAtMost`. A case
-/// without one only has to prepare. What each case drew is written to
-/// `.build/mail-render-out/<case>.txt` to read beside it.
 final class MailRenderCorpusTests: XCTestCase {
     private struct Expect: Decodable {
         var formattedContains: [String]?
@@ -16,15 +8,10 @@ final class MailRenderCorpusTests: XCTestCase {
         var contains: [String]?
         var absent: [String]?
         var blocksAtMost: Int?
-        /// How many data tables are drawn as grids.
         var tables: Int?
-        /// At least this many list items.
         var itemsAtLeast: Int?
-        /// At most this many pictures.
         var picturesAtMost: Int?
-        /// At most this many linked pictures still carrying a description (a label when it can't load).
         var describedLinkedPicturesAtMost: Int?
-        /// At most this many links around nothing but space.
         var blankLinksAtMost: Int?
     }
 

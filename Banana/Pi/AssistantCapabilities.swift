@@ -1,7 +1,6 @@
 #if BANANA_AI
 import Foundation
 
-/// Application capabilities. Pi owns tool admission, argument validation and replay policy.
 @MainActor
 enum AssistantCapabilities {
     static func freeTime(_ args: [String: Any], now: Date = Date()) async throws -> String {
@@ -60,9 +59,6 @@ enum AssistantCapabilities {
         return try await intervalAnswer(start: start, end: end, from: from, to: to)
     }
 
-    /// One proposed time given as words: a day (today, tomorrow, a weekday, YYYY-MM-DD), a 24-hour start,
-    /// and an end or a duration, optionally in another zone (IANA name or UTC offset such as -08:00).
-    /// Native code resolves the date; the model never computes one.
     static func checkTime(_ args: [String: Any], now: Date = .now) async throws -> String {
         var calendar = Calendar.app
         if let zone = args["timeZone"] as? String {
@@ -129,8 +125,6 @@ enum AssistantCapabilities {
 
     static func composerIntervalAvailable(from start: Date, to end: Date, account: String, now: Date = .now) async throws -> Bool {
         guard !account.isEmpty else { throw AssistantFailure(message: "Select a calendar account before checking this time.") }
-        // The correspondent gave both endpoints. Checking this one bounded
-        // interval does not scan the intervening days in the planning horizon.
         guard start.timeIntervalSinceReferenceDate.isFinite, end.timeIntervalSinceReferenceDate.isFinite,
               start >= now, end > start, end.timeIntervalSince(start) <= 12 * 3600 else {
             throw AssistantFailure(message: "Check a future time window of up to 12 hours before replying.")
@@ -252,8 +246,6 @@ enum AssistantCapabilities {
                 guard let computed = store.lastComputed else {
                     throw AssistantFailure(message: "The day plan has not loaded yet. Open Plan and try again.")
                 }
-                // Include events that started yesterday and continue into this day (overnight
-                // flights, shifts), using the same interval rules as the calendar grid.
                 let items = store.planningWindow(from: day, to: dayEnd)
                 var payload: [String: Any] = [
                     "date": text,

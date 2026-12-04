@@ -1,8 +1,5 @@
 import XCTest
 
-/// On an iPad on its side an event opens in a panel beside the calendar, as the Mac's drawer
-/// does, and the day stays in view; upright it opens as a sheet over the calendar.
-/// (`LayoutClass.opensBeside`; `--open-event` opens a sample invitation as a tap would.)
 final class EventBesideUITest: XCTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "an iPad's width")
@@ -10,7 +7,7 @@ final class EventBesideUITest: XCTestCase {
     }
 
     override func tearDown() {
-        XCUIDevice.shared.orientation = .portrait   // later tests expect the iPad upright
+        XCUIDevice.shared.orientation = .portrait
     }
 
     private func open(_ orientation: UIDeviceOrientation) -> (XCUIApplication, XCUIElement) {

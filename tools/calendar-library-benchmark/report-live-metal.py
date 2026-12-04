@@ -30,8 +30,6 @@ def report(rows):
                  and request['time'] <= r['time'] < end]
         if ready:
             ready_samples.append({'cached': request['cached'], 'ms': (ready[0]['time']-request['time'])*1000})
-        # Only the page publication frame measures this request. A subsequent
-        # scroll must not turn a missing page timestamp into a fabricated delay.
         candidates = [r for r in frames if r['date'] == request['date'] and
                       request['time'] <= r['requested'] < end]
         first = min(candidates, key=lambda r: r['requested']) if candidates else None

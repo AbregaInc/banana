@@ -1,19 +1,9 @@
 import XCTest
 
-// Stage D of the data platform (docs/design/DATA-PLATFORM.md): the adapters for the plan, podcast,
-// notes and core types, run against the in-memory service (`MemorySyncServer`) with two engines,
-// the phone (the hub) and the iPad. Stores are fakes over the real models, or the real stores the
-// test target compiles (`SkipPlanStore`, `NarratorVoiceStore`), on throwaway folders: nothing here
-// reads or writes anyone's data.
-
-// MARK: - Fakes over the stores' seams
-
-/// A Controls store: items by kind as the bytes it writes, `applyCloud` as the stores do it.
 @MainActor
 final class FakeControls: CloudControlSource {
     var items: [ControlKind: [String: Data]] = [:]
     var edited: [String: Date] = [:]
-    /// Kinds whose items wait for an item of another kind with the same id (settings for a show).
     var parent: [ControlKind: ControlKind] = [:]
 
     func put<T: Encodable>(_ kind: ControlKind, _ id: String, _ value: T, at: Date? = nil) {
@@ -30,13 +20,11 @@ final class FakeControls: CloudControlSource {
     func applyCloud(_ kind: ControlKind, id: String, item: Data?) -> Bool {
         if item != nil, let parent = parent[kind], items[parent]?[id] == nil { return false }
         items[kind, default: [:]][id] = item
-        // As `PodcastLibrary` and `RoutineStore` do: their mutators report what they did.
         if item == nil { ControlChangeReporter.deleted(kind, id) } else { ControlChangeReporter.changed(kind, id) }
         return true
     }
 }
 
-/// The library's progress, with its rule: the later stamp wins, ties by `ProgressTie`.
 @MainActor
 final class FakeProgress: ProgressSyncSource {
     var progress: [String: EpisodeProgressRecord] = [:]
@@ -125,7 +113,7 @@ final class FakeTranscripts: TranscriptSyncSource {
 
 @MainActor
 final class FakeNotes: VoiceNoteSyncSource {
-    var compareSubmillisecondDates = false // controlled reference to the former store policy
+    var compareSubmillisecondDates = false
     var syncNotes: [VoiceNote] = []
     var audio: [UUID: URL] = [:]
     var storedAudio: [UUID: Data] = [:]
@@ -159,7 +147,6 @@ final class FakeNotes: VoiceNoteSyncSource {
     func removeSyncedNotes(_ ids: [UUID]) { syncNotes.removeAll { ids.contains($0.id) } }
 }
 
-/// A settings singleton shaped like `AppSettings.Snapshot`: every setting optional, one field each.
 struct FakeSettings: Codable, Equatable {
     var distanceUnit: String?
     var poolLength: String?
@@ -188,13 +175,6 @@ final class FakeSettingsStore {
     }
 }
 
-/// Smart Schedule's settings as `SmartScheduleStore` keeps them for `core.smartSettings`: one value
-/// at the time it was edited, the later standing. The excluded calendars travel as Google ids (the
-/// same on every device) and as names this device works out from its own calendar list (nil when
-/// it can't name them all), as `portableSettingsSnapshotData` does. What the store does after
-/// adopting is here too: names another device sent are matched against this device's calendars
-/// the next time its list is read (`migrateCalendarExclusionsToGoogle`), and a match it didn't
-/// have is a new edit, at a new time, that goes up.
 struct FakeSmartSnapshot: Codable, Equatable {
     var updatedAt: Date
     var enabled: Bool
@@ -208,11 +188,8 @@ final class FakeSmartSettings {
     var enabled = false
     var excludedIDs: Set<String> = []
     var updatedAt = Date.distantPast
-    /// This device's calendar list: id → name.
     let calendars: [String: String]
-    /// Names another device sent, not matched here yet.
     private var remoteNames: Set<String>?
-    /// Edits the store made on its own after adopting.
     private(set) var ownEdits = 0
     var engine: SpaceSync?
     var now: () -> Date = { Date() }
@@ -231,7 +208,6 @@ final class FakeSmartSettings {
                                  excludedNames: names.count == excludedIDs.count ? Set(names) : nil)
     }
 
-    /// `SmartScheduleStore.adopt`: only a later snapshot is applied.
     func adopt(_ incoming: FakeSmartSnapshot) {
         guard SyncStamp.isLater(incoming.updatedAt, than: updatedAt) else { return }
         enabled = incoming.enabled
@@ -240,8 +216,6 @@ final class FakeSmartSettings {
         updatedAt = incoming.updatedAt
     }
 
-    /// The calendar list was read again (`refreshCalendarColors`, `refreshCalendarAuthorization`):
-    /// names another device sent become exclusions here, additively; a change is this device's edit.
     func calendarListRead() {
         defer { remoteNames = nil }
         guard let names = remoteNames else { return }
@@ -262,8 +236,6 @@ final class FakeSmartSettings {
     }
 }
 
-// MARK: - The tests
-
 @MainActor
 final class StageDAdapterTests: XCTestCase {
     private var catalog: DataCatalog!
@@ -279,7 +251,7 @@ final class StageDAdapterTests: XCTestCase {
 
     private func engine(_ device: String, hub: Bool, _ adapters: [any RecordAdapter]) async throws -> SpaceSync {
         var config = SpaceSync.Configuration(device: device, isHub: hub, catalog: catalog)
-        config.debounce = .seconds(3_600)   // the tests run passes themselves
+        config.debounce = .seconds(3_600)
         config.blobRetryBase = 0.05
         let engine = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: device),
                                    config: config)
@@ -287,7 +259,6 @@ final class StageDAdapterTests: XCTestCase {
         return engine
     }
 
-    /// The phone seeds, then the iPad after it, as `MoveOver` orders them.
     private func phoneThenIPad(_ types: [String], phone: [any RecordAdapter], iPad: [any RecordAdapter]) async throws
         -> (SpaceSync, SpaceSync) {
         let p = try await engine("phone", hub: true, phone)
@@ -307,8 +278,6 @@ final class StageDAdapterTests: XCTestCase {
     }
 
     private func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
-
-    // MARK: Controls: round trips, ids, seed clocks
 
     func testControlsItemsRoundTripUnchangedThroughTheSpace() async throws {
         let showID = UUID().uuidString
@@ -338,12 +307,10 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertEqual(iPad.value(.alarm, alarm.id.uuidString, as: OneOffAlarm.self), alarm)
         XCTAssertEqual(iPad.value(.skipCorrection, "episode-1", as: Int.self), 3)
 
-        // Fields are the item's own keys; a value that isn't a struct is `v`; ids are the stores'.
         let show = try XCTUnwrap(server.record("podcast.settings", showID))
         XCTAssertEqual(show.fields["speed"], .double(1.4))
         XCTAssertEqual(show.fields["mutedNarrators"], .array([.string("Ann"), .string("Zed")]), "a set, sorted")
         XCTAssertEqual(server.record("podcast.skipCorrection", "episode-1")?.fields, ["v": .int(3)])
-        // Seeded at the item's last edit, as the Controls sync knew it.
         XCTAssertEqual(show.clocks["speed"], HLC(ms: ms(t0), counter: 0, device: "phone").text)
     }
 
@@ -378,7 +345,6 @@ final class StageDAdapterTests: XCTestCase {
         let types = ["podcast.adSlots", "podcast.skipCorrection", "podcast.narratorReading", "podcast.narratorOverride"]
         _ = try await phoneThenIPad(types, phone: adapters(phoneSkips, phoneVoices), iPad: adapters(iPadSkips, iPadVoices))
 
-        // The same values (a JSONEncoder's bytes needn't come out in the same order twice).
         func same<T: Codable>(_ a: Data?, _ b: Data?, _ type: T.Type) -> Bool {
             guard let a, let b, let x = try? JSONDecoder().decode(T.self, from: a),
                   let y = try? JSONDecoder().decode(T.self, from: b) else { return false }
@@ -400,17 +366,15 @@ final class StageDAdapterTests: XCTestCase {
         let phone = FakeControls()
         phone.put(.podcast, showID, PodcastSettings(podcast), at: t0)
         let iPad = FakeControls()
-        iPad.parent = [.podcast: .show]   // settings wait for their show, as `PodcastLibrary` does
+        iPad.parent = [.podcast: .show]
         let kinds: [(ControlKind, ControlsAdapter.Codec)] = [(.podcast, .model(PodcastSettings.self))]
         let (_, i) = try await phoneThenIPad(["podcast.settings"], phone: [controls(phone, kinds)], iPad: [controls(iPad, kinds)])
         XCTAssertNil(iPad.items[.podcast]?[showID], "held: no show yet")
 
-        iPad.put(.show, showID, PodcastSubscription(podcast))   // the show arrives (here, from its feed)
+        iPad.put(.show, showID, PodcastSubscription(podcast))
         await i.replay(types: ["podcast.settings"])
         XCTAssertEqual(iPad.value(.podcast, showID, as: PodcastSettings.self), PodcastSettings(podcast))
     }
-
-    // MARK: Phone-set kinds
 
     func testTheIPadsDefaultAlarmsDontMultiplyItTakesThePhonesSet() async throws {
         let future = t0.addingTimeInterval(86_400 * 3_650)
@@ -428,7 +392,6 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertEqual(server.visible(type: "plan.alarm").count, 2, "the iPad's own default didn't join the phone's")
         XCTAssertTrue(server.requests.filter { $0.device == "ipad" }.allSatisfy { $0.changes.isEmpty }, "the spoke seeded nothing")
 
-        // After that, an edit on the iPad flows.
         var moved = mine
         moved.label = "Moved on the iPad"
         iPad.put(.alarm, mine.id.uuidString, moved)
@@ -436,8 +399,6 @@ final class StageDAdapterTests: XCTestCase {
         await i.syncNow(reason: "test")
         XCTAssertEqual(server.visible(type: "plan.alarm")[mine.id.uuidString]?["label"], .string("Moved on the iPad"))
     }
-
-    // MARK: Podcast progress: precious, never back
 
     private func progressAdapter(_ source: FakeProgress) -> BoundAdapter {
         BoundAdapter("progress", [PodcastProgressAdapter.binding(source)])
@@ -464,8 +425,6 @@ final class StageDAdapterTests: XCTestCase {
     }
 
     func testAPositionOnlyCopyWithAnOlderStampNeverBeatsANewerOne() async throws {
-        // The iPad listened further, later; the phone then relays a Watch report stamped earlier,
-        // which goes up with a fresh clock and so wins the merge in the space.
         let phone = FakeProgress(), iPad = FakeProgress()
         phone.progress = ["e": .init(position: 300, completed: false, updatedAt: t0)]
         iPad.known = ["e"]
@@ -474,14 +433,13 @@ final class StageDAdapterTests: XCTestCase {
 
         iPad.progress["e"] = .init(position: 1_800, completed: false, updatedAt: t0.addingTimeInterval(600))
         i.changed(type: PodcastProgressAdapter.type, ids: ["e"])
-        // Before the phone hears of it, the Watch's older report lands there.
         phone.progress["e"] = .init(position: 900, completed: false, updatedAt: t0.addingTimeInterval(300))
         p.changed(type: PodcastProgressAdapter.type, ids: ["e"])
         await i.syncNow(reason: "test")
-        await p.syncNow(reason: "test")   // the phone's copy wins the merge on its fresh clock …
-        await i.syncNow(reason: "test")   // … the iPad keeps its later one and sends it again …
+        await p.syncNow(reason: "test")
+        await i.syncNow(reason: "test")
         XCTAssertEqual(iPad.progress["e"]?.position, 1_800, "the iPad's later progress never went back")
-        await p.syncNow(reason: "test")   // … and the phone takes it.
+        await p.syncNow(reason: "test")
         XCTAssertEqual(phone.progress["e"]?.position, 1_800)
         XCTAssertEqual(server.visible(type: PodcastProgressAdapter.type)["e"]?["v"]?.objectValue?["position"], .int(1_800))
     }
@@ -496,12 +454,10 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertEqual(iPad.progress["known"]?.position, 50)
         XCTAssertGreaterThan(iPad.batches, 0, "applied as one batch")
 
-        iPad.known.insert("new-episode")   // the feed loaded: `PodcastLibrary` calls replay
+        iPad.known.insert("new-episode")
         await i.replay(types: [PodcastProgressAdapter.type])
         XCTAssertEqual(iPad.progress["new-episode"]?.completed, true)
     }
-
-    // MARK: Listens and their routes
 
     func testAListensRouteGoesUpOnlyOnceTheListenHasEnded() async throws {
         let phone = FakeListens(), iPad = FakeListens()
@@ -532,8 +488,6 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertEqual(iPad.syncListens.first?.route, [], "points stay in the route file")
     }
 
-    // MARK: Transcripts: the better one wins
-
     func testATranscriptOfALowerQualityNeverReplacesABetterOne() async throws {
         let phone = FakeTranscripts(), iPad = FakeTranscripts()
         let word = TranscriptWord(text: "hello", start: 1, end: 1.4, speaker: nil)
@@ -546,14 +500,11 @@ final class StageDAdapterTests: XCTestCase {
                        "the iPad's better transcript went up in place of the phone's")
         XCTAssertEqual(iPad.syncTranscripts["https://example.com/ep/1"], .parakeet)
 
-        // Its text comes down when the phone first wants it.
         let fetched = await p.ensureBlob(type: TranscriptAdapter.type, id: "https://example.com/ep/1", field: TranscriptAdapter.bodyField)
         XCTAssertTrue(fetched)
         XCTAssertEqual(phone.transcript("https://example.com/ep/1")?.source, .parakeet)
         XCTAssertEqual(phone.transcript("https://example.com/ep/1")?.words.count, 2)
     }
-
-    // MARK: Voice notes
 
     func testCanonicalNoteEchoStopsKeptOwnFeedback() throws {
         let stamp = Date(timeIntervalSinceReferenceDate: 814310821.492354)
@@ -594,11 +545,9 @@ final class StageDAdapterTests: XCTestCase {
                        HLC(ms: ms(t0), counter: 0, device: "phone").text, "seeded at the note's own time")
     }
 
-    // MARK: Settings and key-value dictionaries
-
     func testSettingsMergeFieldByFieldTheMacsUnitsAndThePhonesPoolBothStand() async throws {
         let phone = FakeSettingsStore(), mac = FakeSettingsStore()
-        mac.value.distanceUnit = "kilometers"   // differs from the default: the spoke seeds it, at 0
+        mac.value.distanceUnit = "kilometers"
         let (p, m) = try await phoneThenIPad(["core.appSettings"], phone: [BoundAdapter("settings", [phone.binding()])],
                                              iPad: [BoundAdapter("settings", [mac.binding()])])
         let seeded = try XCTUnwrap(server.record("core.appSettings", "appSettings"))
@@ -617,7 +566,6 @@ final class StageDAdapterTests: XCTestCase {
             XCTAssertEqual(store.value.poolLength, "meters50")
         }
 
-        // A setting cleared on one device is cleared on the other.
         phone.value.mapsProvider = "google"
         p.changed(type: "core.appSettings", ids: ["appSettings"])
         await p.syncNow(reason: "test")
@@ -630,20 +578,15 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertNil(phone.value.mapsProvider)
     }
 
-    // MARK: Smart Schedule's settings: one value at its own time
-
     private func sentChanges(_ type: String) -> Int {
         server.with { $0.requests.flatMap(\.changes).filter { $0.type == type }.count }
     }
 
-    /// Two devices that differ in their calendar lists: the phone has a calendar the Mac doesn't, so
-    /// they name the excluded calendars differently.
     private func smartPair() -> (phone: FakeSmartSettings, mac: FakeSmartSettings) {
         (FakeSmartSettings(calendars: ["g-work": "Work", "g-holidays": "Holidays"]),
          FakeSmartSettings(calendars: ["g-work": "Work"]))
     }
 
-    /// A round as the devices run it: each syncs, then reads its calendar list again.
     private func smartRound(_ first: (SpaceSync, FakeSmartSettings), _ second: (SpaceSync, FakeSmartSettings)) async {
         for (engine, store) in [first, second] {
             await engine.syncNow(reason: "test")
@@ -651,12 +594,8 @@ final class StageDAdapterTests: XCTestCase {
         }
     }
 
-    /// Both devices hold the same edit at its full time (one made it, the other had it from the
-    /// peer channel or iCloud), a fraction of a millisecond the space doesn't keep, and name its
-    /// calendars differently. Each used to take the space's copy as older than its own, keep its
-    /// own and send it: the two sent it back and forth for ever.
     func testSmartSettingsAtTheSameTimeSettleAfterOneExchange() async throws {
-        let edited = Date(timeIntervalSince1970: 1_760_000_000.0004)   // rounds down to the millisecond
+        let edited = Date(timeIntervalSince1970: 1_760_000_000.0004)
         let (phone, mac) = smartPair()
         phone.edit(enabled: true, excluding: ["g-work", "g-holidays"], at: edited)
         mac.edit(enabled: true, excluding: ["g-work", "g-holidays"], at: edited)
@@ -676,8 +615,6 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertEqual(phone.excludedIDs, mac.excludedIDs)
     }
 
-    /// A real change still stands everywhere, whichever device made it; adopting it and reading
-    /// the calendar list again makes no new edit, and then the record rests.
     func testASmartSettingsChangeStandsOnBothDevicesThenRests() async throws {
         let edited = Date(timeIntervalSince1970: 1_760_000_000.0004)
         let (phone, mac) = smartPair()
@@ -691,12 +628,10 @@ final class StageDAdapterTests: XCTestCase {
 
         mac.edit(enabled: false, at: edited.addingTimeInterval(60.0007))
         m.changed(type: FakeSmartSettings.type, ids: [FakeSmartSettings.id])
-        // Before the phone hears of it, it sends its own older copy again.
         p.changed(type: FakeSmartSettings.type, ids: [FakeSmartSettings.id])
         for _ in 0..<2 { await smartRound((m, mac), (p, phone)) }
         XCTAssertEqual([phone.enabled, mac.enabled], [false, false], "the later change stands on both")
 
-        // The phone excludes a calendar the Mac doesn't have.
         phone.edit(enabled: true, excluding: ["g-work", "g-holidays"], at: edited.addingTimeInterval(120.0002))
         p.changed(type: FakeSmartSettings.type, ids: [FakeSmartSettings.id])
         for _ in 0..<2 { await smartRound((p, phone), (m, mac)) }
@@ -721,7 +656,6 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertEqual(iPadEntries, ["id:a": 420, "id:b": 480])
         XCTAssertEqual(server.record("plan.reminderAnchorUsual", "id:a")?.fields, ["v": .int(420)])
 
-        // Written at once on both, as the whole dictionary used to be: neither erases the other.
         phoneEntries["title:stretch"] = 600
         p.changed(type: "plan.reminderAnchorUsual", ids: ["title:stretch"])
         iPadEntries["id:a"] = 435
@@ -733,12 +667,7 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertEqual(iPadEntries, phoneEntries)
     }
 
-    // MARK: Fable's review: the Controls sync notes nothing of the space's changes
-
     func testTakingAndRemovingThroughTheAdapterIsNoEditForTheControlsSync() async throws {
-        // `CloudControlsSync.mark` and `offered` return at once while `isApplyingFromSpace`: the
-        // engine's records, and the account-change clear, leave its state (edit times, tombstones,
-        // what waits to go up) untouched, whatever the Controls channel's mode.
         let saved = (ControlChangeReporter.changed, ControlChangeReporter.deleted)
         defer { (ControlChangeReporter.changed, ControlChangeReporter.deleted) = saved }
         var seen: [String] = []
@@ -760,7 +689,7 @@ final class StageDAdapterTests: XCTestCase {
     func testAnOldBuildsRoutineArrivingAfterTheFlipEntersAtItsSeedClockOnce() async throws {
         let routine = "plan.routine", id = UUID().uuidString
         let store = FakeControls()
-        let adapter = controls(store, [(.routine, .model(OneOffAlarm.self))])   // any Codable item will do
+        let adapter = controls(store, [(.routine, .model(OneOffAlarm.self))])
         let phone = try await engine("phone", hub: true, [adapter])
         let suite = UserDefaults(suiteName: "stage-d-\(UUID().uuidString)")!
         let modes = LegacyCloudModeStore(defaults: suite, account: "acc", enabled: true)
@@ -773,8 +702,6 @@ final class StageDAdapterTests: XCTestCase {
         defer { move.stop() }
         XCTAssertEqual(move.state.personal.phase, .flipped)
 
-        // A store's own report of the item it's applying from iCloud doesn't go to the space;
-        // the Controls sync's arrival does, once.
         let editedAt = t0.addingTimeInterval(-86_400)
         let alarm = OneOffAlarm(fire: t0.addingTimeInterval(86_400 * 3_650), label: "From an old build")
         LegacyCloud.applyingFromCloud {
@@ -788,8 +715,6 @@ final class StageDAdapterTests: XCTestCase {
                        "entered with its own edit time, never a fresh clock")
     }
 
-    // MARK: Fable's review: progress stamped ahead never wins everywhere
-
     func testAFutureStampedCopyHereStaysButDoesntGoUpOverTheSpaces() async throws {
         let now = Date()
         let phone = FakeProgress(), iPad = FakeProgress()
@@ -802,7 +727,6 @@ final class StageDAdapterTests: XCTestCase {
         await i.seed(types: [PodcastProgressAdapter.type])
         XCTAssertEqual(iPad.progress["e"]?.position, 600)
 
-        // The Watch relays a report stamped by a clock a day fast; then the phone listens on.
         iPad.progress["e"] = .init(position: 120, completed: false, updatedAt: now.addingTimeInterval(86_400))
         phone.progress["e"] = .init(position: 700, completed: false, updatedAt: now)
         p.changed(type: PodcastProgressAdapter.type, ids: ["e"])
@@ -826,8 +750,6 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertEqual(server.record(PodcastProgressAdapter.type, "e")?.fields["v"]?.objectValue?["position"], .int(900))
         XCTAssertEqual(phone.progress["e"]?.position, 900)
     }
-
-    // MARK: Fable's review: keys that name someone or something
 
     func testTitleKeysTravelHashedWithTheKeyInAFieldAndEmptyKeysStayHome() async throws {
         var phoneEntries: [String: Int] = ["title:take creatine": 480, "id:abc": 420, "": 1]
@@ -853,12 +775,9 @@ final class StageDAdapterTests: XCTestCase {
         await p.syncNow(reason: "test")
         await i.syncNow(reason: "test")
         XCTAssertEqual(iPadEntries[long], 5, "a long key travels hashed too")
-        // Removed through its hashed id.
         iPad.remove("plan.reminderAnchorUsual", ids: [hashed.key])
         XCTAssertNil(iPadEntries["title:take creatine"])
     }
-
-    // MARK: Fable's review: every T1 type has an adapter
 
     func testEveryPersonalCatalogTypeHasAStageDAdapter() {
         let personal = Set(catalog.types.filter { !$0.isHealth }.map(\.type))
@@ -869,7 +788,6 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertTrue(notYet.isDisjoint(with: listed) && notYet.isSubset(of: LegacyInventory.withoutLegacy),
                       "a type without an adapter is one no legacy channel carries, so the move doesn't wait for it")
         XCTAssertTrue(listed.allSatisfy { catalog[$0] != nil }, "not in the catalog: \(listed.filter { catalog[$0] == nil })")
-        // core.wakePlan is T2 in the catalog and stays among these adapters.
         XCTAssertTrue(listed.subtracting(personal).isSubset(of: ["core.wakePlan"]))
     }
 
@@ -880,12 +798,10 @@ final class StageDAdapterTests: XCTestCase {
         XCTAssertNil(adapter.blobFile(TranscriptAdapter.type, id: "ep", field: TranscriptAdapter.bodyField),
                      "nothing is packed on the main actor")
         let item = try XCTUnwrap(adapter.snapshot(TranscriptAdapter.type)["ep"])
-        let fields = try await Task.detached { try CanonicalJSON.fields(of: item) }.value   // the engine encodes off it
+        let fields = try await Task.detached { try CanonicalJSON.fields(of: item) }.value
         let file = try XCTUnwrap(adapter.blobFile(TranscriptAdapter.type, id: "ep", field: TranscriptAdapter.bodyField))
         XCTAssertEqual(fields["body"]?.blobReference?.sha256, BlobFiles.sha256(of: try Data(contentsOf: file)))
     }
-
-    // MARK: Performance (house rule): snapshot, encode and seed at a heavy user's size
 
     func testSeedingThreeThousandListensAndTwoThousandProgressRecordsStaysOffTheMainActor() async throws {
         let listens = FakeListens()
@@ -906,7 +822,6 @@ final class StageDAdapterTests: XCTestCase {
         let adapters: [any RecordAdapter] = [ListenAdapter.adapter(listens), BoundAdapter("progress", [PodcastProgressAdapter.binding(progress)])]
         let clock = ContinuousClock()
 
-        // What the main actor does: take the snapshot (values, no encoding) and the seed clocks.
         var snapshotTime = Duration.zero
         var snapshots: [String: [String: any Encodable & Sendable]] = [:]
         for (adapter, type) in [(adapters[0], ListenAdapter.type), (adapters[1], PodcastProgressAdapter.type)] {
@@ -916,14 +831,12 @@ final class StageDAdapterTests: XCTestCase {
             snapshotTime += clock.now - start
             snapshots[type] = items
         }
-        // What runs off it: the canonical encoding (and the routes' hashes).
         let taken = snapshots
         let encodeTime = await Task.detached {
             let start = ContinuousClock.now
             for items in taken.values { for item in items.values { _ = try? CanonicalJSON.fields(of: item) } }
             return ContinuousClock.now - start
         }.value
-        // The whole seed, through the engine against the in-memory service, one type at a time.
         let phone = try await engine("phone", hub: true, adapters)
         var start = clock.now
         await phone.seed(types: [PodcastProgressAdapter.type])

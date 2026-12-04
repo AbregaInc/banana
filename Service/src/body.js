@@ -1,11 +1,5 @@
-// Request bodies, read with a byte limit while reading.
-
 export const TOO_LARGE = Symbol("too large");
 
-/**
- * The request body as text, at most `limit` bytes: read a chunk at a time and given up past the
- * limit, so a body without Content-Length (chunked) is never held whole first.
- */
 export async function readText(c, limit) {
   const body = c.req.raw.bodyUsed ? null : c.req.raw.body;
   if (!body) {

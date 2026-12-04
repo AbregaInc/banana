@@ -45,7 +45,6 @@ def prepare_cases(directory, titles):
         if "img-src banana-mail-image:" not in html:
             raise ValueError(f"Expected a Banana embedded formatted snapshot at {path}")
         html = html.replace("img-src banana-mail-image:", "img-src data:", 1)
-        # Preserve destination equality without exposing destinations or enabling navigation.
         destinations = {}
         def preview_link(match):
             destination = destinations.setdefault(match[2], len(destinations) + 1)

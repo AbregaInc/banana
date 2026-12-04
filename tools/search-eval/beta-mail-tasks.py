@@ -77,7 +77,6 @@ with tempfile.TemporaryDirectory() as tmp:
     writer.close()
 for task in tasks:
     del task["query"], task["pk"]
-# Each independent task has one vote; first attempts for refinements are reported separately.
 final = [t for t in tasks if t["family"] != "refinement" or t["step"] == 2]
 report["all"] = summarize(final)
 report["offlineBM25Fusion"] = lexical_summary(final)

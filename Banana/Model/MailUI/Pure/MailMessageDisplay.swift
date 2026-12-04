@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// What one message's card says above its text, made once when the conversation arrives and not
-/// in a view body: who wrote it, to whom, when, and its attachments by name.
 struct MailMessageDisplay: Equatable, Identifiable, Sendable {
     var id: MailMessageID
     var sender: String
@@ -26,36 +24,22 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
     var senderIsMe: Bool
     var isSenderUnverified: Bool
     var face: MailFace
-    /// "to me, Jane".
     var recipients: String
     var date: String
-    /// What the folded row would say; shown until the body has arrived.
     var firstLine: String
-    /// "Q3-revenue.xlsx · 412 KB".
     var attachments: [String]
-    /// The same attachments as the reader draws them: a symbol and a size, whether the bytes are
-    /// here to look at, and a note under a program or a file that is not what its name says.
     var files: [MailAttachmentDisplay]
-    /// Inline pictures already belong in the body. Keep their downloads available separately.
     var inlineImages: [MailAttachmentDisplay]
-    /// What a sample message says in place of a time it was not sent at, and nothing for a message
-    /// that is not one. The sample mail "sends" and nothing leaves the machine, so every message it
-    /// makes says so.
     var sampleNote: String?
-    /// A message of his that waits for a time he chose, or is late (`MailScheduleCopy`).
     var scheduled: Scheduled?
 
-    /// What a scheduled message's card says and can do: its draft, and the line.
     struct Scheduled: Equatable, Sendable {
         var draft: MailDraftID
         var at: Date
-        /// "Thu 8:00 AM": what the marker and the late state say, with who sends it, which only
-        /// the screen knows (`MailScheduleCopy.marker`).
         var when: String
         var isLate: Bool
     }
 
-    /// In the id of every message the sample source makes by "sending", after the thread.
     nonisolated static let sampleMark = "~sample-"
 
     init(_ message: MailMessage, now: Date = Date(), calendar: Calendar = .current,
@@ -105,7 +89,6 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
         }
     }
 
-    /// A message that waits: scheduled, or asking because its time passed (`sendLate`).
     private static func scheduled(_ message: MailMessage, now: Date, calendar: Calendar,
                                   locale: Locale) -> Scheduled? {
         guard let draft = message.draft else { return nil }

@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import GRDB
 
-/// Schema steps shipped in earlier Beta installs. Keep their data and reject genuinely unknown schemas.
 enum MailLegacySchema {
     static func registerIndex(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v8-download-retry") { db in

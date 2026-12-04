@@ -1,11 +1,7 @@
 import SwiftUI
 import XCTest
 
-/// The Human Interface Guidelines rules the design system holds for every screen (HIG,
-/// Accessibility and Typography): text that can be read, controls VoiceOver can name.
 final class HIGRulesTests: XCTestCase {
-
-    // MARK: - Contrast
 
     private func environment(_ scheme: ColorScheme) -> EnvironmentValues {
         var values = EnvironmentValues()
@@ -26,7 +22,6 @@ final class HIGRulesTests: XCTestCase {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
-    /// `b` laid over `a` at `alpha`, as a block's fill sits on the page.
     private func over(_ a: Color.Resolved, _ b: Color.Resolved, _ alpha: Float) -> Color.Resolved {
         Color.Resolved(red: a.red * (1 - alpha) + b.red * alpha,
                        green: a.green * (1 - alpha) + b.green * alpha,
@@ -38,8 +33,6 @@ final class HIGRulesTests: XCTestCase {
                        blue: Float(hex & 0xFF) / 255)
     }
 
-    /// The pages small quiet text sits on: white, the grouped grey and a Mac window in light;
-    /// black, the elevated greys and a Mac window in dark.
     private let pages: [ColorScheme: [UInt32]] = [
         .light: [0xFFFFFF, 0xF2F2F7, 0xF5F5F5],
         .dark: [0x000000, 0x1C1C1E, 0x1E1E1E, 0x2C2C2E],
@@ -54,14 +47,11 @@ final class HIGRulesTests: XCTestCase {
         }
     }
 
-    /// The system's tertiary label, which hour labels and eyebrows used, is not: the reason the
-    /// role exists.
     func testTheSystemsTertiaryLabelWasNotReadable() {
         let tertiary = Color(uiColor: .tertiaryLabel).resolve(in: environment(.light))
         XCTAssertLessThan(contrast(over(srgb(0xFFFFFF), tertiary, tertiary.opacity), srgb(0xFFFFFF)), 4.5)
     }
 
-    /// A block's words on its own fill, for every colour a calendar can have.
     func testBlockInkIsReadableOnItsFillForEveryCalendarColour() {
         for scheme in [ColorScheme.light, .dark] {
             let env = environment(scheme)
@@ -85,8 +75,6 @@ final class HIGRulesTests: XCTestCase {
         }
     }
 
-    // MARK: - Type
-
     func testNoTextIsSmallerThanThePlatformAllows() {
         XCTAssertEqual(DS.Typeface.minimumSize, 11)
         for size in DynamicTypeSize.allCases {
@@ -99,8 +87,6 @@ final class HIGRulesTests: XCTestCase {
         XCTAssertGreaterThan(DS.Typeface.Size.title(.xxLarge), DS.Typeface.Size.title(.large))
         XCTAssertEqual(DS.Typeface.Size.title(.accessibility5), DS.Typeface.Size.title(DS.Typeface.gridLargest))
     }
-
-    // MARK: - Sources
 
     private func swiftSources() throws -> [(path: String, lines: [String])] {
         let root = SourceTree.root
@@ -117,8 +103,6 @@ final class HIGRulesTests: XCTestCase {
         return found
     }
 
-    /// Every switch says what it switches, even where the row shows the words beside it:
-    /// VoiceOver reads the switch's own label (HIG, Accessibility).
     func testEverySwitchHasALabel() throws {
         for (path, lines) in try swiftSources() {
             for (i, line) in lines.enumerated() where line.contains("Toggle(\"\",") {
@@ -127,9 +111,6 @@ final class HIGRulesTests: XCTestCase {
         }
     }
 
-    /// Words are never in the system's tertiary colour, which is under 2:1 on white: quiet words
-    /// are `DS.Palette.quietText`. Glyphs that only decorate (a chevron) and a field's
-    /// placeholder may stay tertiary.
     func testNoWordsInTheTertiaryColour() throws {
         for (path, lines) in try swiftSources() {
             for (i, line) in lines.enumerated() where line.contains(".tertiary)") && line.contains("foregroundStyle") {
@@ -140,8 +121,6 @@ final class HIGRulesTests: XCTestCase {
         }
     }
 
-    /// No text drawn below the Mac's 10-point floor anywhere, and nothing names a size the
-    /// design system's roles already give (`DS.Typeface.small`).
     func testNoFixedSizeBelowTheFloor() throws {
         let pattern = try NSRegularExpression(pattern: #"\.system\(size: ?([0-9]+(\.[0-9]+)?)[,)]"#)
         for (path, lines) in try swiftSources() {
@@ -155,15 +134,10 @@ final class HIGRulesTests: XCTestCase {
         }
     }
 
-    /// A sheet that confirms nothing closes with the system's Close (`SheetClose`), never a lone
-    /// Done (HIG, Sheets); a sheet that saves confirms with the prominent button
-    /// (`.sheetConfirm()`, HIG, Toolbars).
     func testSheetsCloseWithCloseAndConfirmProminently() throws {
         for (path, lines) in try swiftSources() where !path.hasSuffix("SheetChrome.swift") {
             for (i, line) in lines.enumerated() where line.contains("placement: .confirmationAction") {
                 let item = lines[i...min(lines.count - 1, i + 6)].joined(separator: "\n")
-                // A Done that isn't the prominent confirming button only closes the sheet, however
-                // it closes it (`dismiss()`, a flag, the caller's close): that is SheetClose's job.
                 if item.contains("Button(\"Done\")"), !item.contains(".sheetConfirm()") {
                     XCTFail("\(path):\(i + 1) a Done that only closes the sheet: use SheetClose")
                 } else if !item.contains("Button(\"Done\")"), !item.contains(".sheetConfirm()") {

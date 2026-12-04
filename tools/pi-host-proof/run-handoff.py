@@ -68,7 +68,6 @@ try:
         database = pathlib.Path(directory) / 'transferred.sqlite'
         first = device_mode('handoff-first', source_group)
         assert first['armCalls'] == 1 and first['deliverCalls'] == 0
-        # device_mode waited for process exit and the host asserted zero open resources.
         transfer('from', f'Documents/{source_group}-persist.sqlite', database)
         source_sha = sha(database)
         viewer = mac_mode('handoff-viewer', database)
@@ -77,7 +76,6 @@ try:
         assert delivered['task']['id'] == first['task']['id']
         assert delivered['armCalls'] == 0 and delivered['deliverCalls'] == 1
         completed_sha = sha(database)
-        # The Mac writer has exited. Import to a new path so the source snapshot stays auditable.
         transfer('to', database, f'Documents/{return_group}-persist.sqlite')
         returned = device_mode('handoff-completed', return_group)
         assert returned['task'] == delivered['task']

@@ -1,8 +1,5 @@
 import XCTest
 
-/// Pictures of every route and state Mail has, on the phone and on the iPad in both orientations,
-/// to be looked at: the fastest way to see a screen that is wrong. No assertions beyond "it came
-/// up"; the journeys are in the other `Mail…UITest` classes.
 final class MailSmokeUITest: MailUITestCase {
 
     private var orientations: [Bool] { isPad ? [false, true] : [false] }
@@ -41,7 +38,6 @@ final class MailSmokeUITest: MailUITestCase {
         }
     }
 
-    // Keep all twenty states and both iPad orientations, with a separate time budget per journey.
     func testTheWritingStates() {
         writingStates(["reply", "reply-all", "forward", "new", "cc"])
     }

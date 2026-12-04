@@ -55,8 +55,6 @@ final class GmailHTTPTests: XCTestCase {
         XCTAssertEqual(draft.message.id, "version"); XCTAssertEqual(draft.message.labelIds, [])
     }
 
-    /// Snooze's labels (MAIL-ENGINE 8.1) are made hidden from Gmail's label list and message list,
-    /// and an answer naming another label is not taken for it.
     func testCreatingALabelAsksForItHiddenAndChecksTheAnswer() async throws {
         let api = GmailHTTP(cloudTransport: { path, reference, query, method, body in
             XCTAssertEqual(path, ["labels"]); XCTAssertEqual(method, "POST"); XCTAssertTrue(query.isEmpty)

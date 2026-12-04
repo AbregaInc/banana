@@ -1,8 +1,6 @@
 import CoreLocation
 import Foundation
 
-/// A stay somewhere, as iOS's visit service reports it: where, when you arrived, when you left.
-/// Kept on the phone only.
 struct VisitRecord: Codable, Equatable {
     var latitude: Double
     var longitude: Double
@@ -12,7 +10,6 @@ struct VisitRecord: Codable, Equatable {
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }
 
-/// A trip you actually made: left one place, arrived at the next, how long it took, and how.
 struct ObservedTrip: Codable, Equatable {
     var from: CLLocationCoordinate2D
     var to: CLLocationCoordinate2D
@@ -51,21 +48,14 @@ struct ObservedTrip: Codable, Equatable {
     }
 }
 
-/// What the trips taught, small enough to sync with the settings so the Mac times trips the
-/// same way the phone does (the raw visits never leave the phone):
-/// - per mode, how your real times compare with Apple Maps' estimates ("you walk 0.9×");
-/// - per place, how long getting there from home usually takes, by mode.
 struct LearnedTravel: Codable, Equatable {
-    /// Median of observed ÷ estimated, per mode (raw values of `TransitMode`).
     var factors: [String: Double] = [:]
     var factorSamples: [String: Int] = [:]
-    /// Place key (`SavedPlace.key`) → mode → recent door-to-door minutes from home, newest last.
     var placeMinutes: [String: [String: [Double]]] = [:]
     var tripsLearned = 0
 
     init() {}
 
-    /// Tolerant, like the settings it rides in: anything unreadable is simply not learned yet.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         factors = (try? c.decodeIfPresent([String: Double].self, forKey: .factors)) ?? [:]
@@ -76,17 +66,13 @@ struct LearnedTravel: Codable, Equatable {
 }
 
 enum TripLearning {
-    /// Trips shorter than this aren't trips (moving between rooms, a GPS wobble).
     static let minimumDistance: CLLocationDistance = 200
-    /// A gap longer than this between leaving and arriving is an errand chain, not one trip.
     static let maximumDuration: TimeInterval = 3 * 3_600
-    /// How close a visit must be to a place to count as being there.
     static let placeRadius: CLLocationDistance = 150
     static let minimumFactorSamples = 3
     static let minimumPlaceSamples = 2
     static let keptPlaceSamples = 5
 
-    /// Consecutive visits → trips: leave A, arrive at B, within a few hours, far enough apart.
     static func trips(from visits: [VisitRecord], modeFor: (Date, Date) -> TransitMode?) -> [ObservedTrip] {
         let ordered = visits.sorted { $0.arrival < $1.arrival }
         var trips: [ObservedTrip] = []
@@ -100,15 +86,12 @@ enum TripLearning {
         return trips
     }
 
-    /// Adds one trip's lesson. `estimate` is what Apple Maps said for the same leg and mode;
-    /// `destinationKey` is the saved place it ended at, when it left from home.
     static func learn(_ trip: ObservedTrip, estimate: TimeInterval?, destinationKey: String?,
                       into learned: inout LearnedTravel, recentRatios: inout [String: [Double]]) {
         let mode = trip.mode.rawValue
         learned.tripsLearned += 1
         if let estimate, estimate > 60 {
             let ratio = trip.seconds / estimate
-            // A wildly different ratio is a trip with a stop in it, not a pace.
             if (0.5...2.0).contains(ratio) {
                 var ratios = recentRatios[mode, default: []]
                 ratios.append(ratio)
@@ -127,9 +110,6 @@ enum TripLearning {
         }
     }
 
-    /// The trip time to plan with: what you've actually taken to this place by this mode, when
-    /// there's enough of it; else Apple Maps' estimate scaled by your pace for the mode; else the
-    /// estimate as it is.
     static func adjusted(_ estimate: TimeInterval, mode: TransitMode, placeKey: String?,
                          learned: LearnedTravel) -> (seconds: TimeInterval, source: Source) {
         if let placeKey, let samples = learned.placeMinutes[placeKey]?[mode.rawValue],
@@ -143,12 +123,8 @@ enum TripLearning {
         return (estimate, .estimate)
     }
 
-    /// What the motion sensor says you were mostly doing between leaving and arriving.
     enum MotionKind: String { case walking, running, cycling, automotive }
 
-    /// The mode a trip was made by, from seconds spent in each motion. On foot is a walk; in a
-    /// vehicle is your default (drive or transit — the sensor can't tell a car from a train);
-    /// cycling isn't a mode Banana times yet, and too little signal is no answer.
     static func mode(from seconds: [MotionKind: TimeInterval], defaultMode: TransitMode) -> TransitMode? {
         guard let (kind, time) = seconds.max(by: { $0.value < $1.value }), time >= 60 else { return nil }
         switch kind {
@@ -158,13 +134,10 @@ enum TripLearning {
         }
     }
 
-    /// A place's key in `LearnedTravel.placeMinutes`: its coordinate to about 10 m.
     static func placeKey(_ c: CLLocationCoordinate2D) -> String {
         String(format: "%.4f,%.4f", c.latitude, c.longitude)
     }
 
-    /// The learned place within `placeRadius` of `coordinate`, if any — trips end a few dozen
-    /// metres apart at the same door.
     static func nearestPlaceKey(to coordinate: CLLocationCoordinate2D, in learned: LearnedTravel) -> String? {
         learned.placeMinutes.keys
             .compactMap { key -> (String, CLLocationDistance)? in

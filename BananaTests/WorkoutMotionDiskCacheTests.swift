@@ -1,21 +1,11 @@
 import XCTest
 
-/// Coverage for `WorkoutMotionDiskCache` (`WorkoutMotionDiskCache.swift`) and the packed-`Data`
-/// `Codable` conformances it depends on (`WorkoutMotionAnalysis.Cycle`/`SpectrogramFrame`,
-/// `WorkoutHandPath.Lap`) — see that cache's doc comment for the measured cost this exists to
-/// avoid. Every test here operates on a throwaway temp directory, never the real Fitness
-/// directory `FitnessStore` owns.
 final class WorkoutMotionDiskCacheTests: XCTestCase {
 
     private func tempURL(_ name: String = UUID().uuidString) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("motion-cache-tests-\(name).json")
     }
 
-    // MARK: - `[Float].packedData` round trip
-
-    /// The fast-path this whole cache depends on: a `[Float]` must survive `packedData`/
-    /// `init(packedData:)` bit-for-bit, including edge cases a naive implementation could get
-    /// wrong (empty array, single element, NaN/negative/very small magnitudes).
     func testFloatArrayPackedDataRoundTrips() {
         let cases: [[Float]] = [
             [],
@@ -32,9 +22,6 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         }
     }
 
-    /// NaN doesn't compare equal to itself, so it needs its own assertion — this is exactly the
-    /// bit pattern `WorkoutMotionAnalysis.Cycle`'s phase arrays could plausibly carry from an
-    /// upstream computation, so the packing must preserve it exactly, not just "a" float.
     func testFloatArrayPackedDataPreservesNaN() {
         let original: [Float] = [1.0, .nan, -2.5]
         let restored = [Float](packedData: original.packedData)
@@ -44,14 +31,10 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         XCTAssertEqual(restored?[2], -2.5)
     }
 
-    /// A byte count that isn't a whole number of `Float`s (4 bytes) must fail cleanly, not crash
-    /// or silently truncate — this is the guard a corrupted or truncated cache file relies on.
     func testFloatArrayPackedDataRejectsMisalignedByteCount() {
-        let malformed = Data([0x00, 0x01, 0x02])   // 3 bytes: not a multiple of 4
+        let malformed = Data([0x00, 0x01, 0x02])
         XCTAssertNil([Float](packedData: malformed))
     }
-
-    // MARK: - `Cycle`/`SpectrogramFrame`/`Lap` custom `Codable`
 
     private func cycle(id: Int, lap: Int?) -> WorkoutMotionAnalysis.Cycle {
         WorkoutMotionAnalysis.Cycle(id: id, lap: lap, startT: Float(id) * 1.5, periodSeconds: 0.9,
@@ -73,7 +56,6 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         XCTAssertEqual(decoded.offBaseline, original.offBaseline)
     }
 
-    /// `lap` is `nil` outside pool swims — must round-trip as absent, not as some sentinel int.
     func testCycleCodableRoundTripsNilLap() throws {
         let original = cycle(id: 1, lap: nil)
         let data = try JSONEncoder().encode(original)
@@ -117,16 +99,12 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         XCTAssertEqual(decoded.warnings, original.warnings)
     }
 
-    /// Zero points is the shape a rest-length lap (no strokes detected) produces — must not crash
-    /// the flatten/unflatten round trip.
     func testLapCodableRoundTripsWithNoPoints() throws {
         let original = lap(id: 0, pointCount: 0)
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(WorkoutHandPath.Lap.self, from: data)
         XCTAssertTrue(decoded.points.isEmpty)
     }
-
-    // MARK: - `WorkoutMotionCacheEntry.isFresh` — the pure freshness check
 
     func testIsFreshRequiresMatchingVersionAndSampleFileSize() {
         let entry = WorkoutMotionCacheEntry(version: 3, sampleFileSize: 4_359_663, result: nil, handPath: nil)
@@ -137,8 +115,6 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         XCTAssertFalse(entry.isFresh(version: 4, sampleFileSize: 999),
                         "both stale is still stale, not accidentally fresh")
     }
-
-    // MARK: - `WorkoutMotionDiskCache.load`/`.save`
 
     func testSaveThenLoadRoundTripsAFullEntry() {
         let url = tempURL()
@@ -159,9 +135,6 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         XCTAssertEqual(loaded?.result?.pageConsistency, [0: 0.42], "pageConsistency must round-trip with the rest of the per-lap analysis")
     }
 
-    /// Both `result` and `handPath` can legitimately be `nil` (an unusable recording, or a
-    /// non-swim workout) — that must still round-trip as a HIT, not be indistinguishable from a
-    /// miss.
     func testSaveThenLoadRoundTripsNilFields() {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -173,8 +146,6 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         XCTAssertNil(loaded?.handPath)
     }
 
-    /// A mismatched sample file size — the CloudKit-re-download-survival mechanism this whole
-    /// cache is keyed on — must miss, exactly the way a real edited/re-trimmed recording should.
     func testLoadMissesOnSampleFileSizeMismatch() {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -183,8 +154,6 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         XCTAssertNil(WorkoutMotionDiskCache.load(from: url, sampleFileSize: 1_001))
     }
 
-    /// A future cache format (a newer build wrote it, this build's `version` is older) must miss
-    /// cleanly rather than decode into a wrong or partially-populated entry.
     func testLoadMissesOnVersionMismatch() {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -193,14 +162,11 @@ final class WorkoutMotionDiskCacheTests: XCTestCase {
         XCTAssertNil(WorkoutMotionDiskCache.load(from: url, sampleFileSize: 1_000))
     }
 
-    /// No file at all — the ordinary first-open case — must miss silently, not throw or crash.
     func testLoadMissesWhenFileAbsent() {
         let url = tempURL("absent")
         XCTAssertNil(WorkoutMotionDiskCache.load(from: url, sampleFileSize: 1_000))
     }
 
-    /// Garbage bytes at the URL (a torn write, a foreign file) must miss cleanly — this cache is
-    /// regenerable derived data, so a decode failure is just another kind of miss, never a crash.
     func testLoadMissesOnCorruptFile() throws {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }

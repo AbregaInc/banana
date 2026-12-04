@@ -199,8 +199,6 @@ const tool = <T extends ReturnType<typeof Type.Object>>(name: string, descriptio
         ctx.abortSignal,
       );
       if (name === 'day_plan') {
-        // The agenda is now the visible result. An older chart/draft must not keep
-        // the conversation folded away or leave the viewport on an unrelated object.
         await api.commit(async (tx) => {
           const workspace = await tx.doc(WorkspaceDoc, api.conversationId);
           if (workspace.action || (workspace.actions?.length ?? 0) > 0) {
@@ -647,9 +645,6 @@ async function open(options: { selected?: string | number } = {}) {
     session = new ApplePiSession({
       models,
       registry,
-      // Reserve the actual response budget. Split the remaining context between
-      // recent turns and a summary. Use Pi's own blocking compaction to avoid
-      // simultaneous summary/answer requests to the one on-device model.
       settings: {
         stream: { maxTokens } as unknown as HarnessSettings['stream'],
         compaction: {
@@ -784,7 +779,6 @@ function displayMessages(entries: ReadonlyArray<EntryRecord>): DisplayMessage[] 
                 return [{ id, role: 'agenda', text: '', agenda }];
               }
             } catch {
-              /* An invalid historical result must not break the conversation. */
             }
           }
           if (message.role === 'toolResult' && !message.isError) {

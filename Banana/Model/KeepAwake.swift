@@ -1,13 +1,6 @@
 #if os(iOS)
 import UIKit
 
-/// Refcounted screen-awake assertion.
-///
-/// `isIdleTimerDisabled` is one global flag, and it had independent owners (a bedside clock that
-/// has since been removed, and a foreground transcription) writing it last-wins: the clock going
-/// away mid-transcription re-enabled sleep out from under the job, the phone locked, and the
-/// transcription froze.
-/// Acquire/release instead — the flag reflects "any holder alive".
 @MainActor
 enum KeepAwake {
     private static var holders = 0
@@ -24,12 +17,10 @@ enum KeepAwake {
     }
 }
 
-/// Background execution time that can be ended by the owner or reclaimed by iOS.
 @MainActor
 final class AppBackgroundTask {
     private var id: UIBackgroundTaskIdentifier = .invalid
 
-    /// `expired`: told when iOS takes the time back, before it's let go.
     init(named name: String, expired: (@MainActor () -> Void)? = nil) {
         id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             MainActor.assumeIsolated {

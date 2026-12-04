@@ -43,8 +43,6 @@ def read_message(raw):
 
 
 def build_fixture(collection, index, body, single_character_index=False, ranked_blobs=None):
-    # One discussion message per result gives the same unit of relevance as the official qrels.
-    # The public archive has no Gmail conversation IDs or provider snippets.
     header_option = ",prefix='1'" if single_character_index else ""
     body_prefixes = "1 2 3" if single_character_index else "2 3"
     index.executescript(f"""

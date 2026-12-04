@@ -1,4 +1,3 @@
-// Component ablation, synthetic in-memory spaces. No providers or production credentials.
 import {DatabaseSync} from 'node:sqlite';
 import {performance} from 'node:perf_hooks';
 import {readFileSync} from 'node:fs';

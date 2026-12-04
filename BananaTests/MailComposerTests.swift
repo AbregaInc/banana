@@ -3,11 +3,6 @@ import XCTest
 import Combine
 import SwiftUI
 
-/// Writing mail, without the screen: the session around the real triage model, the real composer
-/// model and the in-memory source, driven by the keys a person presses. What these hold is what
-/// MAIL-UX 6.3 and K12 say: a reply opens addressed by the rules, a draft is kept when he leaves
-/// and dropped when nothing was typed, a send is one undo entry and Send and Done is one for both,
-/// and **a key typed before the caret is there is typing, never a command**.
 @MainActor
 final class MailComposerTests: XCTestCase {
 
@@ -17,8 +12,6 @@ final class MailComposerTests: XCTestCase {
         MailConversationID(account: account, thread: key)
     }
 
-    /// A session on its own source, with timers that wait to be fired, a clock that is set by hand,
-    /// and a toast that is recorded.
     @MainActor
     private final class Harness {
         var now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -48,7 +41,6 @@ final class MailComposerTests: XCTestCase {
         var shown: [String] { session.model.rows.map(\.id.thread) }
         var composer: MailComposerModel? { session.composer }
 
-        /// A key as the Mac's monitor gives it to Mail: the unshifted letter, and what it typed.
         @discardableResult
         func press(_ key: Character, shift: Bool = false) -> Bool {
             session.handle(.character(Character(key.lowercased())), shift: shift,
@@ -65,7 +57,6 @@ final class MailComposerTests: XCTestCase {
             timers[index].work()
         }
 
-        /// R on the cursor's conversation, and the draft has arrived.
         func reply() async -> MailComposerModel {
             press("r")
             let composer = self.composer!
@@ -87,7 +78,6 @@ final class MailComposerTests: XCTestCase {
         h.session.begin(.continuing(draft.id))
         let composer = try XCTUnwrap(h.composer); await composer.waitForDraft()
         XCTAssertTrue(composer.isForeign)
-        // Even stale keyboard callbacks must not turn the read-only preview into new MIME.
         composer.subject = "Stale callback"; composer.body = "Do not send this"
         XCTAssertEqual(composer.currentDraft()?.subject, "From Gmail")
         XCTAssertEqual(composer.currentDraft()?.body, draft.body)
@@ -131,7 +121,6 @@ final class MailComposerTests: XCTestCase {
     func testRichEditKeepsLatestDraftWithoutReenteringEditorCallback() async throws {
         let h = Harness()
         let composer = await h.reply()
-        // Drain setup's deferred notification before observing this editing transaction.
         await Task.yield()
         var insideEditorCallback = false
         var reentered = false
@@ -145,7 +134,6 @@ final class MailComposerTests: XCTestCase {
         composer.rich = AttributedString("latest typed text")
         XCTAssertEqual(composer.body, "latest typed text")
         XCTAssertEqual(MailPlainText.string(try XCTUnwrap(composer.currentDraft()).body), "latest typed text")
-        // Closing/saving before the next run-loop turn must already see the last keystroke.
         insideEditorCallback = false
         composer.flush()
         await fulfillment(of: [notified], timeout: 1)
@@ -162,8 +150,6 @@ final class MailComposerTests: XCTestCase {
         let conversation = try await conversationOf(h, key)
         return try XCTUnwrap(conversation.messages.last)
     }
-
-    // MARK: Opening
 
     func testRInTheListOpensTheConversationWithAReplyAddressedToTheSender() async throws {
         let h = Harness()
@@ -184,7 +170,7 @@ final class MailComposerTests: XCTestCase {
     func testWithAPaneShowingRRepliesToTheConversationItShowsAndOpensNothing() async {
         let h = Harness()
         h.session.setPaneVisible(true)
-        _ = h.press("j")                                  // the cursor is on the second row
+        _ = h.press("j")
         let cursor = h.session.model.cursor
         let composer = await h.reply()
         XCTAssertNil(h.session.openConversation, "the pane has it: there is nothing to open")
@@ -198,7 +184,6 @@ final class MailComposerTests: XCTestCase {
         let composer = h.composer!
         await composer.waitForDraft()
         XCTAssertEqual(composer.title, "Reply to all")
-        // Sam wrote it to Jane and him.
         XCTAssertEqual(composer.to.map(\.address), ["sam@lee.example", "jane@parkdesign.example"])
         XCTAssertFalse(composer.to.contains { $0.isMe })
         XCTAssertEqual(composer.subject, "Re: Q3 numbers before Thursday")
@@ -427,7 +412,6 @@ final class MailComposerTests: XCTestCase {
             XCTAssertFalse(MailAutomaticReplyEligibility.canRevalidate(thread, ownerAddresses: [owner.address],
                                                                        body: riskyBody, for: message.id))
         }
-        // Semantic eligibility does not require a particular English question prefix.
         for phrase in ["Which counter has the parcel?", "¿Dónde está el paquete?", "¿Llegó la caja?"] {
             let other = MailBody.text(MailPlainText.text(phrase), quoteStartsAt: nil, notices: [])
             let actual = try await result(quote: phrase, selectedBody: other)
@@ -492,9 +476,6 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(retained?.format, .foreign)
     }
 
-    /// Found on the phone: a composer reopened on a draft put the caret in front of its text, and
-    /// what was typed next went before what was written. The caret the composer asks for goes
-    /// after the text, whether the draft is there when the caret lands or arrives under it.
     func testAReopenedDraftPutsTheCaretAfterItsText() async throws {
         let h = Harness()
         let first = await h.reply()
@@ -503,7 +484,6 @@ final class MailComposerTests: XCTestCase {
         h.session.closeComposer()
         let draft = try XCTUnwrap(first.draftID)
 
-        // The caret lands before the draft is here.
         h.session.begin(.continuing(draft))
         let again = try XCTUnwrap(h.composer)
         let landedEarly = again.caretToEnd
@@ -514,21 +494,18 @@ final class MailComposerTests: XCTestCase {
         XCTAssertGreaterThan(again.caretToEnd, landedEarly, "the text arrived under the caret: the caret goes after it")
         h.session.closeComposer()
 
-        // The draft is here before the caret lands.
         h.session.begin(.continuing(draft))
         let third = try XCTUnwrap(h.composer)
         await third.waitForDraft()
         let landedLate = third.caretToEnd
         third.focusLanded(on: .body)
         XCTAssertGreaterThan(third.caretToEnd, landedLate, "the caret he asked for lands after the text")
-        // A second landing, which is his own tap, moves nothing.
         let afterTap = third.caretToEnd
         third.focusLanded(on: .subject)
         third.focusLanded(on: .body)
         XCTAssertEqual(third.caretToEnd, afterTap, "a tap of his own is left where it fell")
         h.session.closeComposer()
 
-        // A fresh reply has no text to go after: the caret is left alone.
         let fresh = await h.reply()
         _ = fresh
         let blank = Harness()
@@ -539,8 +516,6 @@ final class MailComposerTests: XCTestCase {
         new.focusLanded(on: .to)
         XCTAssertEqual(new.caretToEnd, before)
     }
-
-    // MARK: Leaving
 
     func testSchedulingLinkPersistsWithTheDraftAndItsRecipients() async throws {
         let h = Harness()
@@ -693,8 +668,6 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(restored.draft, draft, "the mark is back with the draft")
     }
 
-    // MARK: Saving
-
     func testTheDraftIsHandedToTheSourceThreeHundredMillisecondsAfterTheLastEdit() async throws {
         let h = Harness()
         let composer = await h.reply()
@@ -719,7 +692,6 @@ final class MailComposerTests: XCTestCase {
     }
 
     func testWhatHeTypedIsInTheSessionAndStillOpenWhenTheViewsAreGone() async {
-        // The views are made and thrown away by the tree; the composer is the session's.
         let h = Harness()
         let composer = await h.reply()
         composer.body = "Still here"
@@ -730,14 +702,11 @@ final class MailComposerTests: XCTestCase {
         XCTAssertTrue(h.composer === composer, "leaving and entering Mail does not close it")
     }
 
-    // MARK: Typing is never taken as commands, and commands never as typing (K12)
-
     func testLettersTypedBetweenRAndTheCaretLandInTheReplyAndMarkNothingDone() async {
         let h = Harness()
         h.press("r")
         let composer = h.composer!
         XCTAssertTrue(composer.awaitingFocus, "asked for, not here yet")
-        // "Each", at the speed of a hand, before the caret has appeared.
         h.type("Each")
         XCTAssertEqual(h.shown.count, 40, "E did not mark the conversation Done")
         XCTAssertEqual(h.shown.first, "q3")
@@ -777,8 +746,6 @@ final class MailComposerTests: XCTestCase {
         let h = Harness()
         let composer = await h.reply()
         composer.focusLanded(on: .body)
-        // The caret is in the text: the monitor never offers Mail a key. Were one offered anyway,
-        // by a click that took the caret away, it is queued and the caret asked for again.
         XCTAssertFalse(composer.awaitingFocus)
         h.type("jke")
         XCTAssertTrue(composer.awaitingFocus, "the caret is asked for again")
@@ -807,10 +774,10 @@ final class MailComposerTests: XCTestCase {
         let first = await h.reply()
         first.body = "Began"
         h.session.closeComposer()
-        h.press("r")                                      // back to the draft, before it has arrived
+        h.press("r")
         let composer = h.composer!
         h.type("ing")
-        composer.focusLanded(on: .body)                   // the caret before the draft
+        composer.focusLanded(on: .body)
         await composer.waitForDraft()
         XCTAssertEqual(composer.body, "Beganing", "after the text the draft has")
     }
@@ -850,8 +817,6 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(MailComposerModel.caretWithin, 1)
     }
 
-    // MARK: The caret is asked for until it lands (`MailCaretChase`)
-
     func testTheCaretIsAskedForUntilItLandsAndNoLonger() {
         let h = Harness()
         h.press("r")
@@ -880,7 +845,7 @@ final class MailComposerTests: XCTestCase {
         let composer = h.composer!
         let request = composer.focusRequest!
         XCTAssertEqual(request.field, .body)
-        composer.focusLanded(on: .subject)                 // he clicked into Subject first
+        composer.focusLanded(on: .subject)
         XCTAssertFalse(composer.isAsking(for: request), "the caret is where he put it")
     }
 
@@ -928,14 +893,11 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(composer.body, "")
     }
 
-    // MARK: Typing re-evaluates the composer and nothing else
-
     func testTypingChangesNothingTheListThePaneOrTheConversationReads() async {
         let h = Harness()
         h.session.setPaneVisible(true)
         let composer = await h.reply()
         let reader = h.session.pane.reader
-        // Initial body preparation publishes independently of typing. Observe only once ready.
         await reader?.waitForBodies()
         var publications: [String] = []
         var watching: [AnyCancellable] = []
@@ -952,15 +914,11 @@ final class MailComposerTests: XCTestCase {
         }
         composer.subject = "Re: changed"
         XCTAssertEqual(publications, [], "a keystroke is the composer's alone")
-        // Rich edits are coalesced until the native editor callback returns. Requiring one
-        // synchronous publication per character would reinstate the macOS reentrancy crash.
         await Task.yield()
         XCTAssertEqual(publications, [], "deferred rich edits must also leave other views alone")
         XCTAssertGreaterThan(observed, 0, "the composer still publishes its changed content")
         withExtendedLifetime(watching) {}
     }
-
-    // MARK: Recipients
 
     func testToCompletesAgainstThePeopleInTheSampleMailKnownOnesFirst() async throws {
         let h = Harness()
@@ -1018,8 +976,6 @@ final class MailComposerTests: XCTestCase {
         composer.removeLastRecipient()
         XCTAssertEqual(composer.to, [])
     }
-
-    // MARK: Sending
 
     func testConfirmedSendShowsSentOnlyForItsOwnDraftAndStopsOfferingUndo() async throws {
         let h = Harness()
@@ -1206,7 +1162,7 @@ final class MailComposerTests: XCTestCase {
         composer.body = "Gone"
         h.session.sendComposer()
         h.now = h.now.addingTimeInterval(MailSession.undoHold + 1)
-        await h.source.finishSends(within: 0)             // the hold's own timer, which a test does not wait for
+        await h.source.finishSends(within: 0)
 
         XCTAssertTrue(h.press("z"))
         await h.session.settle()
@@ -1224,18 +1180,15 @@ final class MailComposerTests: XCTestCase {
         let composer = await h.reply()
         composer.remove(try XCTUnwrap(composer.to.first))
 
-        // Nothing written and nobody addressed.
         h.session.sendComposer()
         XCTAssertEqual(h.toasts.last, MailToastText.nothingToSend)
         XCTAssertNotNil(h.composer)
 
-        // Something written, nobody to send it to.
         composer.body = "Hello"
         h.session.sendComposer()
         XCTAssertEqual(h.toasts.last, MailToastText.addSomeone)
         XCTAssertEqual(composer.focusRequest?.field, .to, "focus goes to To")
 
-        // Text in To that is not an address.
         composer.toText = "sam@"
         h.session.sendComposer()
         XCTAssertEqual(h.toasts.last?.text, "\u{201C}sam@\u{201D} isn't an address.")
@@ -1256,7 +1209,6 @@ final class MailComposerTests: XCTestCase {
         h.session.sendComposer()
         XCTAssertNil(h.composer)
         XCTAssertEqual(h.session.undoStack.count, 1)
-        // It is a conversation of its own, in Done: not the inbox, and not nowhere.
         h.session.show(.done)
         XCTAssertTrue(h.shown.contains { $0.hasPrefix("local:") }, "\(h.shown.prefix(3))")
     }
@@ -1280,8 +1232,6 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(back.body, "Hi")
         XCTAssertEqual(back.to.map(\.address), ["new@person.example"])
     }
-
-    // MARK: The Mac's chords (`MailComposerChord`)
 
     func testTheSendChordSendsAndLeavesTheConversationInTheInbox() async throws {
         let h = Harness()
@@ -1368,8 +1318,6 @@ final class MailComposerTests: XCTestCase {
         XCTAssertTrue(h.session.perform(.paragraph(.quote)))
         XCTAssertEqual(ran, ["bold", "attach"])
     }
-
-    // MARK: Send and Done
 
     func testSendAndDoneSendsAndMarksDoneAsOneActionWithOneUndoEntry() async throws {
         let h = Harness()
@@ -1464,10 +1412,7 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(h.session.undoStack.count, 1)
     }
 
-    // MARK: The source
-
     func testSendingNeverLeavesTheSource() async throws {
-        // The hold ends, the draft is gone, and the message is in its conversation as a sample.
         let h = Harness()
         let composer = await h.reply()
         composer.body = "x"

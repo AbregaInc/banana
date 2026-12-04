@@ -1,26 +1,14 @@
 import SwiftUI
 import XCTest
 
-/// A glance at Control Center is not a return from the background.
-///
-/// `inactive → active` is what the shade, Control Center, a permission alert and the app switcher
-/// all go through, and each one used to run the whole return-to-foreground cascade: four or more
-/// CloudKit round trips, a Google refresh, a feed sweep. What must hold is both halves of the
-/// split — the network half waits for a real return, and the permission half never does, because
-/// a permission alert is the one glance that changes something the app has to notice.
 final class ForegroundCascadeRulesTests: XCTestCase {
 
-    /// A rules value that has already run its first activation, the way an app that has been open
-    /// for a while is.
     private func settled() -> ForegroundCascadeRules {
         var rules = ForegroundCascadeRules()
         _ = rules.phaseChanged(from: .inactive, to: .active)
         return rules
     }
 
-    // MARK: - Launch
-
-    /// First launch must behave exactly as before the split: everything runs.
     func testTheFirstActivationOfAProcessRunsEverything() {
         var rules = ForegroundCascadeRules()
         let plan = rules.phaseChanged(from: .inactive, to: .active)
@@ -35,11 +23,9 @@ final class ForegroundCascadeRulesTests: XCTestCase {
         XCTAssertEqual(rules.phaseChanged(from: .background, to: .active), .fullReturn)
     }
 
-    // MARK: - Glances
-
     func testAGlanceReReadsPermissionsButLeavesTheNetworkAlone() {
         var rules = settled()
-        _ = rules.phaseChanged(from: .active, to: .inactive)   // Control Center pulled down
+        _ = rules.phaseChanged(from: .active, to: .inactive)
         let plan = rules.phaseChanged(from: .inactive, to: .active)
         XCTAssertEqual(plan, .glance)
         XCTAssertFalse(plan.runsNetworkAndSync, "Control Center must not spend CloudKit")
@@ -61,20 +47,17 @@ final class ForegroundCascadeRulesTests: XCTestCase {
         XCTAssertFalse(rules.cameFromBackground)
     }
 
-    // MARK: - Real returns
-
     func testReturningFromTheBackgroundRunsEverything() {
         var rules = settled()
         _ = rules.phaseChanged(from: .active, to: .inactive)
         _ = rules.phaseChanged(from: .inactive, to: .background)
-        _ = rules.phaseChanged(from: .background, to: .inactive)   // the usual road back
+        _ = rules.phaseChanged(from: .background, to: .inactive)
         let plan = rules.phaseChanged(from: .inactive, to: .active)
         XCTAssertEqual(plan, .fullReturn)
         XCTAssertTrue(plan.runsNetworkAndSync)
         XCTAssertTrue(plan.rereadsPermissions)
     }
 
-    /// The `inactive` step on the way back must not forget where the app came from.
     func testTheInactiveStepOnTheWayBackDoesNotForgetTheBackground() {
         var rules = settled()
         _ = rules.phaseChanged(from: .inactive, to: .background)
@@ -100,14 +83,10 @@ final class ForegroundCascadeRulesTests: XCTestCase {
         }
     }
 
-    /// If a `.background` change were ever coalesced away, coming back from it must still be
-    /// taken for what it is.
     func testComingStraightFromTheBackgroundIsAReturnEvenIfTheDepartureWasNotSeen() {
         var rules = settled()
         XCTAssertEqual(rules.phaseChanged(from: .background, to: .active), .fullReturn)
     }
-
-    // MARK: - Non-activations
 
     func testOnlyAnActivationRunsAnything() {
         var rules = settled()
@@ -121,11 +100,6 @@ final class ForegroundCascadeRulesTests: XCTestCase {
         }
     }
 
-    // MARK: - The change poll
-
-    /// A backgrounded audio app keeps its process alive for hours; the Google change poll used to
-    /// wake it every two minutes to skip its own work. Starting it again is not the rule's to say:
-    /// the app resumes it on every activation.
     func testTheBackgroundStopsThePollAndNothingElseDoes() {
         var rules = settled()
         XCTAssertFalse(rules.phaseChanged(from: .active, to: .inactive).stopsPolling,

@@ -2,10 +2,7 @@
 import Foundation
 import GRDB
 
-/// The per-message fill, for an account whose service has no cloud mailbox: every message
-/// without its text, newest first (MAIL-ENGINE 5.6), sixteen at a time behind a keyset cursor.
 enum MailSyncFill {
-    /// Where a walk stands: the last row taken, by (date, row). The walk goes on below it.
     struct Cursor: Equatable, Sendable { var date: Int64; var key: Int64 }
     struct Item: Sendable { var key: Int64; var date: Int64; var id: MailMessageID; var cursor: Cursor { Cursor(date: date, key: key) } }
     static func register(in migrator: inout DatabaseMigrator) {

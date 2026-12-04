@@ -43,7 +43,6 @@ final class WorkoutRecoveryTests: XCTestCase {
         first.append(.heartRate, v1: 101)
         first.close()
         let before = try Data(contentsOf: first.url)
-        // A crash can leave an incomplete final record. It must not erase earlier complete ones.
         let file = try FileHandle(forWritingTo: first.url)
         try file.seekToEnd()
         try file.write(contentsOf: Data([1, 2]))

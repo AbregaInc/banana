@@ -1,31 +1,20 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// The foods you usually have around a time of day, from every meal you've logged — not only the
-/// packages you've scanned (docs/design/MEAL-LEARNING.md §3). It names things for the model
-/// ("Foods they often have…"), and offers them as "Usually around now" when adding a meal.
-/// MacroFactor's hourly go-tos, from your own log. Pure.
 enum UsualFoods {
-    /// Had within this long of the time of day, a meal counts fully; it fades to nothing by `reach`.
     static let around: TimeInterval = 90 * 60
     static let reach: TimeInterval = 3 * 3_600
-    /// How far back to look. Recency weighs within it (`MyFoods.halfLife`).
     static let lookback = 120
-    /// Had once is a meal; twice is a habit.
     static let minimumTimes = 2
 
     struct Food: Hashable, Sendable {
-        /// As it was last called.
         var name: String
         var key: String
         var score: Double
         var times: Int
-        /// The last time it was logged: its numbers, already checked.
         var last: MealItem
-        /// How much, usually: the recency-weighted middle of the weights logged.
         var usualGrams: Double?
 
-        /// It again, at the usual amount, as a new item.
         var item: MealItem {
             var item = last
             if let usualGrams, let grams = item.grams, grams > 0, abs(usualGrams - grams) > 0.5 {
@@ -38,9 +27,6 @@ enum UsualFoods {
         }
     }
 
-    /// Foods had at least twice, most usual around `date`'s time of day first — and, among them by
-    /// how recently, what you've bought lately and not had since (`MyFoods.justBought`): a
-    /// purchase today counts as much as having it once at this time today.
     static func foods(at date: Date, meals: [MealEntry], myFoods: [MyFood] = [], now: Date = Date(),
                       calendar: Calendar = .current) -> [Food] {
         let had = logged(at: date, meals: meals, now: now, calendar: calendar)
@@ -88,8 +74,6 @@ enum UsualFoods {
         .sorted { $0.score != $1.score ? $0.score > $1.score : $0.name < $1.name }
     }
 
-    /// The names the model is told to use, most usual around this time first, then your scanned
-    /// foods (`MyFoods.usualNames`) — at most `limit`: the small model's context is 4,096 tokens.
     static func names(at date: Date, meals: [MealEntry], myFoods: [MyFood], limit: Int = 12,
                       now: Date = Date(), calendar: Calendar = .current) -> [String] {
         var names: [String] = []
@@ -102,7 +86,6 @@ enum UsualFoods {
         return names
     }
 
-    /// 1 within `around` of the time of day, falling to 0 at `reach`.
     static func timeWeight(_ apart: TimeInterval) -> Double {
         let day: TimeInterval = 86_400
         let distance = min(apart.truncatingRemainder(dividingBy: day), day - apart.truncatingRemainder(dividingBy: day))

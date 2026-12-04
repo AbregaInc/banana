@@ -2,16 +2,12 @@
 import SwiftUI
 import MapKit
 
-/// A log of past podcast listens, grouped by day, plus one map of everywhere you've
-/// listened (when location recording is on).
 struct ListenHistoryView: View {
     @EnvironmentObject var history: ListenHistoryStore
     @ObservedObject private var toasts = ToastCenter.shared
-    /// The period Review is showing: what was played in it, and only that.
     var span: TrendSpan? = nil
 
     private var events: [ListenEvent] {
-        // Cleared, and waiting on its Undo (`DeleteUndo.listeningHistory`).
         if toasts.hiddenIDs.contains(DeleteUndo.listeningHistoryID) { return [] }
         guard let span else { return history.events }
         return history.events.filter { span.contains($0.date) }
@@ -19,8 +15,6 @@ struct ListenHistoryView: View {
 
     var body: some View {
         let events = events
-        // Group once. The former `days` + `events(on:)` pair rescanned the full lifetime history
-        // once per day on every body evaluation (quadratic after months of listening).
         let grouped = Dictionary(grouping: events) {
             Calendar.current.startOfDay(for: $0.date)
         }.sorted { $0.key > $1.key }

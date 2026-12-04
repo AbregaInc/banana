@@ -28,22 +28,18 @@ from xml.etree import ElementTree
 sys.dont_write_bytecode = True
 
 try:
-    from PIL import Image   # only to compare an image's stated shape with its file
+    from PIL import Image
 except ImportError:
     Image = None
 
 SITE = Path(__file__).resolve().parent / "site"
 from store_links import TESTFLIGHT
 import store_links
-# Outside pages the Privacy Policy or home page points to on purpose: Google's rules for its user data,
-# where a Google account's access to Banana is taken away, and NVIDIA Inception for the member badge.
 OUTSIDE = {"https://app.bananatheapp.com/", "https://github.com/AbregaInc/banana",
            "https://developers.google.com/terms/api-services-user-data-policy",
            "https://myaccount.google.com/permissions",
            "https://www.nvidia.com/en-us/startups/"}
 
-# Switched off or removed on 8 Oct 2026 (the list StoreListingTests keeps), plus what the
-# handoff's "Claims to avoid" and "Open marketing decisions" rule out.
 RETIRED = ["guided plan", "strength or stretch", "form guide", "re-plan", "replan", "bedside",
            "standby", "flyover", "workout plan"]
 AVOID = ["ai-powered", "ai powered", "automatically organi", "never miss", "battery", "medical-grade",
@@ -53,15 +49,11 @@ AVOID = ["ai-powered", "ai powered", "automatically organi", "never miss", "batt
          "skips ads", "ad-free", "accurate", "precise", "adherence", "diagnos", "treat"]
 PRICE = re.compile(r"[$€£]\s?\d|\bfree\b|\bpricing\b|\bsubscription\b|\bper month\b", re.I)
 MUST_SAY = ["does not give medical advice", "Apple Intelligence", "Google account", "approximate"]
-# The App Store version carries the calendar alone and has no Watch app (8 Nov 2026); the
-# product pages don't name one. The legal pages may, for the versions that carry the modules.
 NO_WATCH = ["apple watch", "watchos"]
 PRODUCT_PAGES = ["index.html", "about.html", "support.html"]
 
-# Bytes a first visit downloads for the front page: HTML, CSS, fonts and every image on it.
 FRONT_PAGE_BUDGET = 900_000
-ABOVE_THE_FOLD_BUDGET = 320_000   # HTML, CSS, fonts and the images that are not lazy
-# Messages downloads at most 10 MB of a preview's image, icon and video together (Apple TN3156).
+ABOVE_THE_FOLD_BUDGET = 320_000
 PREVIEW_BUDGET = 10_000_000
 SOCIAL_VIDEO = "/assets/video/social.mp4"
 
@@ -132,7 +124,6 @@ def check() -> list[str]:
     for file in css_files:
         if not file.exists():
             faults.append(f"styles.css points at {file.relative_to(SITE)}, which isn't there")
-    # The front page carries its own styles, fonts included.
     home = (SITE / "index.html").read_text(encoding="utf-8")
     home_files = [SITE / u.lstrip("/") for u in re.findall(r'url\("(/[^"]+)"\)', home)]
     for file in home_files:
@@ -161,7 +152,7 @@ def check() -> list[str]:
         for ref in page.refs:
             target = local(ref)
             if target is None:
-                faults.append(f"{name} loads {ref!r} from outside the site")   # nothing is, by design
+                faults.append(f"{name} loads {ref!r} from outside the site")
             elif not target.exists():
                 faults.append(f"{name} points at {ref}, which isn't there")
         for image in page.images:
@@ -192,7 +183,6 @@ def check() -> list[str]:
                 if link[1:] not in page.ids:
                     faults.append(f"{name}: {link} leads nowhere on the page")
             elif link.startswith("/"):
-                # Cloudflare serves privacy.html at /privacy, and /#faq is the home page.
                 path = link.split("#")[0]
                 if path == "/download/mac" and download_ready:
                     continue
@@ -206,7 +196,7 @@ def check() -> list[str]:
             elif "apps.apple.com" in link or "itunes.apple.com" in link:
                 faults.append(f"{name}: {link} — there is no App Store page yet")
             elif name.startswith(("blog/", "guides/", "compare/")) and urlsplit(link).scheme == "https" and urlsplit(link).hostname:
-                pass  # editorial citations may link to public HTTPS sources
+                pass
             elif not link.startswith("mailto:") and link not in OUTSIDE:
                 faults.append(f"{name}: {link} leaves the site; add it to this check on purpose")
 
@@ -241,14 +231,12 @@ def check() -> list[str]:
         faults.append("the social preview image isn't the one in assets/img")
     faults += check_preview_video(front.meta)
 
-    # Include the eager scene artwork inserted by the existing JavaScript.
     scene_files = [SITE / f"assets/img/room-{name}.png" for name in ("work", "personal", "studio")]
     for file in scene_files:
         if not file.is_file(): faults.append(f"scene image missing: {file.name}")
-    # Weight: what the front page makes a first visitor download.
     eager = [local(i["src"]) for i in front.images if i.get("loading") != "lazy"]
     lazy = [local(i["src"]) for i in front.images if i.get("loading") == "lazy"]
-    shell = [SITE / "index.html", *home_files, *scene_files]   # styles.css is for the other pages
+    shell = [SITE / "index.html", *home_files, *scene_files]
     first = sum(f.stat().st_size for f in {*shell, *eager} if f and f.exists())
     whole = first + sum(f.stat().st_size for f in set(lazy) - set(eager) if f and f.exists())
     print(f"first screen {first / 1000:.0f} KB (budget {ABOVE_THE_FOLD_BUDGET // 1000}), "

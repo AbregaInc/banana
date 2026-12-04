@@ -154,7 +154,7 @@ def main():
     a = ap.parse_args()
     approval = owner_approval()
     if a.apply:
-        approval.require("submit", a.build)   # nothing goes to Apple until the owner says so
+        approval.require("submit", a.build)
     if a.apply and not a.attach and "MAC_OS" in (a.platform or PLATFORMS):
         try:
             verify_mac_launch(a.build)

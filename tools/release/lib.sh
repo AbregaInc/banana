@@ -1,12 +1,3 @@
-# Shared by tools/preflight.sh and tools/release/*.sh. Source it from the repo root, in bash.
-#
-# Private values never live in this tree. They come from:
-#   Config/Local.xcconfig (via tools/config.sh)         team, bundle ids, Google clients
-#   ~/.config/banana/release.env                         App Store Connect key, Beta update key/profile
-#   ~/.config/banana/distribution.env                    Developer ID identities and profiles, Sparkle
-#                                                        tools and keys, which devices get installs
-# The names each script needs are listed in tools/release/README.md.
-
 . tools/config.sh require
 _dist="${BANANA_DISTRIBUTION_ENV:-$HOME/.config/banana/distribution.env}"
 if [ -f "$_dist" ]; then set -a; . "$_dist"; set +a; fi
@@ -21,14 +12,12 @@ SUMMARY=()
 say() { printf '%s\n' "$*"; }
 die() { printf 'FAILED: %s\n' "$*" >&2; exit 1; }
 
-# need NAME...: stop unless each variable is set (names only, never values).
 need() {
   local missing=()
   for v in "$@"; do [ -n "${!v:-}" ] || missing+=("$v"); done
   [ ${#missing[@]} -eq 0 ] || die "not configured: ${missing[*]} (see tools/release/README.md)"
 }
 
-# step NAME: start a numbered step with its own log in $OUT.
 step() {
   STEP_NO=$((STEP_NO + 1))
   STEP_NAME=$1
@@ -47,7 +36,6 @@ summary() {
   [ ${#SUMMARY[@]} -eq 0 ] || printf '%s\n' "${SUMMARY[@]}"
 }
 
-# run CMD...: run and log to the step's log; in a dry run, print it instead.
 run() {
   if [ "$DRY_RUN" = 1 ]; then
     printf '  would run:'; printf ' %q' "$@"; printf '\n'
@@ -63,7 +51,6 @@ run() {
   }
 }
 
-# safe CMD...: read-only work that runs even in a dry run (plans into a temp file, listings).
 safe() {
   printf '  $'; printf ' %q' "$@"; printf '\n'
   "$@" >> "$STEP_LOG" 2>&1
@@ -77,10 +64,6 @@ require_clean_tree() {
   return 1
 }
 
-# release_from_main SCRIPT ARGS...: a release is built from origin/main itself, checked out detached
-# (local `main` may be checked out in another worktree; a tag needs no branch). Switches a clean tree
-# to origin/main and re-runs SCRIPT from there, so the rest of the run reads that commit's scripts.
-# The checkout already at origin/main must be detached or on `main`: a feature branch never releases.
 release_from_main() {
   git fetch -q origin main || die "cannot fetch origin/main"
   local target head branch
@@ -105,31 +88,22 @@ project_setting() {  # MARKETING_VERSION | CURRENT_PROJECT_VERSION from project.
   sed -n "s/^ *$1: *\"\\(.*\\)\"/\\1/p" project.yml | head -1
 }
 
-# The newest Mac release tag reachable from HEAD (either channel), by build number.
 last_release_tag() {
   git tag --merged HEAD --list 'mac-v*' 'mac-beta-v*' |
     awk -F- '{ print $NF "\t" $0 }' | sort -n | tail -1 | cut -f2
 }
 
-# The build number the next release will get: one past every Mac release tag known here and
-# project.yml (release-plan.py makes the same choice, with GitHub's releases added).
 next_build() {
   { git tag --list 'mac-v*' 'mac-beta-v*' | awk -F- '{ print $NF }'; project_setting CURRENT_PROJECT_VERSION; } |
     sort -n | tail -1 | awk '{ print $1 + 1 }'
 }
 
-# The user version the latest release used, for releases that keep it.
 last_release_version() {
   last_release_tag | sed -E 's/^mac(-beta)?-v([0-9.]+)-[0-9]+$/\2/'
 }
 
-# --- The builds. Preflight and the rollouts call these same functions, with the same derived
-# data and settings, so the rollout's builds after a preflight are incremental. ---------------
-
 IOS_BETA_APP=".build/ios-beta/Build/Products/Release-iphoneos/Banana Beta.app"
 
-# build_ios_beta BUILD VERSION: the integrated Beta iOS app (Email and Pi on).
-# Installed locally, not distributed through Stable/TestFlight.
 build_ios_beta() {
   run banana_xcodebuild -project Banana.xcodeproj -scheme BananaBeta -configuration Release \
     BANANA_UNRELEASED=NO BANANA_LOCAL_EMAIL=YES BANANA_LOCAL_AI=YES \
@@ -137,7 +111,6 @@ build_ios_beta() {
     -destination 'generic/platform=iOS' -derivedDataPath .build/ios-beta -allowProvisioningUpdates -quiet build
 }
 
-# The Mac direct-download environment for a channel (build.sh reads these).
 mac_direct_env() {
   export BANANA_DISTRIBUTION_CHANNEL=$1
   if [ "$1" = beta ]; then
@@ -155,15 +128,11 @@ mac_direct_env() {
   fi
 }
 
-# check_mac_direct CHANNEL BUILD VERSION: the release archive and export, thrown away after.
 check_mac_direct() {
   mac_direct_env "$1"
   run env BANANA_CHECK_BUILD="$2" BANANA_CHECK_VERSION="$3" tools/mac-distribution/build.sh check
 }
 
-# --- The Mac direct release, both channels: plan, build, tag, draft, package, publish, site. ---
-
-# mac_plan CHANNEL VERSION BUILD PLAN: write the plan and check it names the expected build.
 mac_plan() {
   local channel=$1 version=$2 build=$3 plan=$4
   git fetch origin --tags --quiet >> "$STEP_LOG" 2>&1 || true
@@ -185,7 +154,6 @@ mac_plan() {
 
 plan_field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
 
-# mac_release CHANNEL PLAN NOTES_FILE FEED_NOTES DIR: everything after the plan up to the site.
 mac_release() {
   local channel=$1 plan=$2 notes=$3 feed_notes=$4 dir=$5
   local tag version build commit app title prerelease
@@ -228,13 +196,11 @@ mac_release() {
   site_release "$channel" "$dir" "$version" "$build"
 }
 
-# site_release CHANNEL DIR VERSION BUILD: stage the feed and redirect, commit and push them to main, deploy.
 site_release() {
   local channel=$1 dir=$2 version=$3 build=$4 route=mac name='Mac'
   [ "$channel" = beta ] && { route=mac-beta; name='Mac Beta'; }
   step "stage and publish the site"
   run python3 tools/mac-distribution/stage-site.py --release "$dir/package" --out "$dir/site" || die "staging failed"
-  # Only this channel's feed, its redirect and the headers may change; anything else is a mistake.
   local allowed=(_headers _redirects "updates/$route/appcast.xml" "updates/$route/release.json")
   if [ "$DRY_RUN" = 1 ]; then
     say "  would copy ${allowed[*]} from $dir/site into LandingPage/site after checking nothing else differs"
@@ -253,7 +219,6 @@ site_release() {
   local message=(-m "Publish $name $version ($build)")
   [ -z "${BANANA_COMMIT_TRAILER:-}" ] || message+=(-m "$BANANA_COMMIT_TRAILER")
   run git commit "${message[@]}" -- "${files[@]}" || die "site commit failed"
-  # The site deploys only what is on origin/main, so the feed reaches main before it is published.
   run git push origin HEAD:main || die "pushing the site commit to main failed (main moved?): rebase it onto origin/main, push it to main, then run LandingPage/publish.sh"
   run bash LandingPage/publish.sh || die "site publish failed"
   run curl -fsS -o /dev/null "$SITE_HOST/updates/$route/appcast.xml" || die "the feed is not reachable"

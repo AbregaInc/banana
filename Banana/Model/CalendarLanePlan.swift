@@ -1,8 +1,5 @@
 import Foundation
 
-/// Width-independent overlap layout. Input indices address the immutable day snapshot, so a
-/// plan cannot accidentally retain stale titles, completion state or pending-write state.
-/// Production keeps the result with that snapshot, never in a process-wide ID-only cache.
 enum CalendarLanePlan {
     struct Interval: Sendable {
         let id: String
@@ -16,8 +13,6 @@ enum CalendarLanePlan {
         var laneSpan: Int = 1
     }
 
-    /// Preserve the calendar's displayed-minute convention, including the strict boundary:
-    /// a 59-second overlap shares a lane; a 60-second overlap does not.
     static func make(_ intervals: [Interval]) -> [Placement] {
         let sorted = intervals.indices.sorted {
             let a = intervals[$0], b = intervals[$1]
@@ -41,8 +36,6 @@ enum CalendarLanePlan {
             for index in cluster {
                 result[index].laneCount = laneEnds.count
                 let placement = result[index], item = intervals[placement.index]
-                // A lane's prefix maximum answers whether any interval overlaps, including
-                // short/nested inputs, without rescanning the entire overlap cluster.
                 for lane in (placement.lane + 1)..<laneEnds.count {
                     let candidates = lanes[lane]
                     var low = 0, high = candidates.count

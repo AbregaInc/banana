@@ -1,10 +1,6 @@
 import Foundation
 
-/// What a "where" typed into one field is: a place for Maps, or a video call's link.
 enum EventWhere {
-    /// The link, when the text is one: a URL, or a bare host with a path or a known meeting host
-    /// ("meet.google.com/abc-defg-hij", "zoom.us/j/123", "teams.microsoft.com/l/…"). A place
-    /// ("Taco Bell", "12 Main St.") never is: it has spaces, or no host shape.
     static func link(in text: String) -> String? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, !value.contains(" ") else { return nil }

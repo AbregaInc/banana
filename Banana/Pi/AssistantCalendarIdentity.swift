@@ -1,9 +1,6 @@
 import Foundation
 import CryptoKit
 
-/// A durable event save keeps its draft identity through a calendar retry.
-/// The original Pi property keys remain compatible with events already created by older clients.
-/// Google accepts client-generated base32hex event IDs; UUID hex is a valid subset.
 enum AssistantCalendarIdentity {
     static let operationKey = "bananaPiOperation"
     static let fingerprintKey = "bananaPiFingerprint"
@@ -25,9 +22,6 @@ enum AssistantCalendarIdentity {
     }
 }
 
-/// Relative days are evaluated at execution, not when a conversation was created.
-/// The Gregorian day helpers every part of the Assistant shares are here, not in a module's type
-/// (the App Store app carries the Assistant without Food, Notes or Workouts).
 enum AssistantLocalDay {
     static func calendar(_ zone: TimeZone = .current) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -51,7 +45,6 @@ enum AssistantLocalDay {
     static func key(_ requested: String, now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) -> String {
         let offsets = ["today": 0, "tomorrow": 1, "tmrw": 1, "yesterday": -1]
         let word = requested.lowercased().trimmingCharacters(in: .whitespaces)
-        // A weekday name is its next occurrence (today included); "next Friday" is the one after that week.
         let weekday = word.hasPrefix("next ") ? String(word.dropFirst(5)) : word
         let resolved: Date?
         if let offset = offsets[word] {

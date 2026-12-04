@@ -1,5 +1,3 @@
-// Replay recorded inference only when every consumed model request is unchanged.
-// This tests deterministic host changes without pretending to be a new model run.
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';

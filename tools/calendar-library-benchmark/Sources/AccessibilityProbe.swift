@@ -1,6 +1,5 @@
 import UIKit
 
-/// UIKit counterpart to the offscreen AppKit checks. This does not drive VoiceOver or measure UI latency.
 @MainActor
 enum AccessibilityProbe {
     static func run(_ config: CalendarFixtureConfiguration) -> [String: Any] {

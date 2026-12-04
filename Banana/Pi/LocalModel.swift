@@ -3,13 +3,6 @@
 import Foundation
 import os
 
-/// Banana Pi's model files on the Mac, kept by the app itself when the user chooses to download them.
-///
-/// The pinned files (`pi-local-model*.json`: repo, revision, each file's size and SHA-256) are checked
-/// passively on launch via `refreshStatus()`. Downloads start only on explicit user action
-/// (`startDownload()`), can be deferred (`deferDownload()`), cancelled mid-flight (`cancelDownload()`),
-/// resumed across completed files, or removed (`removeModel()`). Until ready, Pi uses Apple's on-device
-/// model. See docs/design/PI-LOCAL-MODEL.md.
 @MainActor
 final class LocalModel: ObservableObject {
     static let shared = LocalModel()
@@ -137,8 +130,6 @@ final class LocalModel: ObservableObject {
         return nil
     }
 
-    /// Selects the single resident model tier from installed RAM (32 GiB+ `.large`, 24 GiB `.medium`,
-    /// otherwise `.compact`) when macOS 26.2+ and the bundled `mlx-serve` support it.
     static var currentTier: MacInferenceTier {
         .select(physicalBytes: ProcessInfo.processInfo.physicalMemory,
                 supportsLargeEngine: MacLocalInference.supportsMlxServe)
@@ -233,7 +224,6 @@ final class LocalModel: ObservableObject {
         NotificationCenter.default.post(name: Self.didChangeSelection, object: self)
     }
 
-    /// Checks whether the pinned files are already present and stamped on disk without starting any download.
     func refreshStatus() {
         guard let manifest else {
             completedBytes = 0
@@ -260,7 +250,6 @@ final class LocalModel: ObservableObject {
         }
     }
 
-    /// Starts or resumes downloading the pinned model files after explicit user confirmation.
     func startDownload() {
         guard let manifest, !isActive, !isReady else { return }
         defaults.removeObject(forKey: Self.deferredRevisionKey)
@@ -282,7 +271,6 @@ final class LocalModel: ObservableObject {
         }
     }
 
-    /// Cancels an active download or verification, keeping any already-completed files on disk for later resume.
     func cancelDownload() {
         downloadGeneration &+= 1
         downloadTask?.cancel()
@@ -296,7 +284,6 @@ final class LocalModel: ObservableObject {
         if !isReady { state = .missing }
     }
 
-    /// Dismisses the inline download offer for the current model revision until the user starts it in Settings.
     func deferDownload() {
         guard let manifest else { return }
         defaults.set(manifest.revision, forKey: Self.deferredRevisionKey)
@@ -304,7 +291,6 @@ final class LocalModel: ObservableObject {
         if isFailed { state = .missing }
     }
 
-    /// Stops any worker using the model, cancels downloads, and deletes the downloaded files from disk.
     func removeModel() {
         guard let manifest else { return }
         cancelDownload()
@@ -324,7 +310,6 @@ final class LocalModel: ObservableObject {
         }
     }
 
-    /// Truthful one-line summary for Settings.
     var statusLine: String {
         guard let manifest else { return "Apple Intelligence · on this Mac" }
         let name = manifest.name
@@ -344,8 +329,6 @@ final class LocalModel: ObservableObject {
             return "\(name) couldn’t be set up: \(reason)"
         }
     }
-
-    // MARK: - The files
 
     private func prepare(_ manifest: Manifest, generation: UInt64) async {
         await removalTask?.value
@@ -444,7 +427,6 @@ final class LocalModel: ObservableObject {
     }
 }
 
-/// Throttles per-chunk download progress callbacks off the main actor.
 private final class DownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let throttle: OSAllocatedUnfairLock<LocalModelDownloadPolicy.ProgressThrottle>
     let report: @Sendable (Int64) -> Void

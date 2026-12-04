@@ -1,5 +1,3 @@
-// A room is scoped to the authenticated account and an unguessable pairing name.
-// The worker only routes bounded ciphertext. Device secrets never reach the service.
 export const maxDesktopFrame = 4 * 1024 * 1024 + 64;
 export const maxRelayChunks = 4096;
 export const desktopLinkName = /^Banana-[a-f0-9]{24}$/;

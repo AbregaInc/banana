@@ -1,10 +1,5 @@
 import XCTest
 
-/// Choosing which connected Google account a request belongs to.
-///
-/// With several accounts connected, a request made with the wrong credential fails or — worse —
-/// silently addresses a calendar the token cannot see. The calendar id is already in the URL, so
-/// this is what keeps every call site honest without threading an account through all of them.
 final class GoogleRequestRoutingTests: XCTestCase {
     private typealias R = GoogleRequestRouting
 
@@ -31,8 +26,6 @@ final class GoogleRequestRoutingTests: XCTestCase {
             "bbaker@gmail.example")
     }
 
-    /// The calendar list is per-account, not per-calendar — it has to be addressed by credential
-    /// explicitly, so returning nil here is what forces the caller to pass one.
     func testTheCalendarListEndpointHasNoCalendar() {
         XCTAssertNil(R.calendarID(fromRequestURL: url(
             "https://www.googleapis.com/calendar/v3/users/me/calendarList")))

@@ -16,7 +16,6 @@ final class PlanHeaderUITest: XCTestCase {
         XCTAssertLessThan(day.frame.minY, search.frame.maxY, "The view switch uses the top bar after removing the page title")
         XCTAssertFalse(day.frame.intersects(search.frame), "The picker must not overlap search")
         XCTAssertTrue(app.buttons["Mark Call the plumber done"].exists)
-        // What needs attention is in the reminders' row, not a band of its own.
         XCTAssertFalse(app.buttons["plan.attention"].exists, "no attention band")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Plan header — sample data"; shot.lifetime = .keepAlways; add(shot)
@@ -64,7 +63,6 @@ final class PlanHeaderUITest: XCTestCase {
                           "notesLoads": count("notes.performance.loads") - beforeNotes,
                           "calendarBodyEvaluations": count("day.performance.renderCount") - beforeCalendarRenders,
                           "notesBodyEvaluations": count("notes.performance.renderCount") - beforeNotesRenders,
-                          // Automation wall time, not input-to-visible or frame evidence.
                           "automationMilliseconds": Int(Date().timeIntervalSince(began) * 1000)]
             let attachment = XCTAttachment(string: "\(result)")
             attachment.name = reference ? "Tab return reference" : "Tab return reuse"
@@ -104,7 +102,6 @@ final class PlanHeaderUITest: XCTestCase {
         let appearances = count("appearances")
 
         XCUIDevice.shared.press(.home)
-        // Cross the 2.5-second snapshot grace. This test must rebuild the tree, not just reveal it.
         Thread.sleep(forTimeInterval: 3.5)
         app.activate()
 

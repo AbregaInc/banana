@@ -1,5 +1,4 @@
 #!/bin/bash
-# A Service deploy must contain the live revision: tools/release/live-baseline.sh.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 scratch=$(mktemp -d)

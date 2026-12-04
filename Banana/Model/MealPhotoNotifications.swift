@@ -6,14 +6,6 @@ import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
-/// "What did you eat at 12:40?" — one notification per new meal, answered without opening the app:
-/// type what it was, use the photo alone, or say it wasn't a meal. Only the iPhone asks, about
-/// meals found anywhere: its own background pass (`MealPhotoScanner`) or the Mac's, arriving by a
-/// push or a background fetch (`MealBacklogWake`). A meal is asked about once, and not at all if
-/// it was already on screen in the app's backlog.
-///
-/// The notification's identifier is the backlog item's id, so answering the meal anywhere — in the
-/// app, or on the Mac, arriving by sync — takes its notification away.
 @MainActor
 enum MealPhotoNotifications {
     nonisolated static let category = NotificationRoute.mealPhotoCategory
@@ -24,36 +16,23 @@ enum MealPhotoNotifications {
         static let notAMeal = "MEAL_PHOTO_NOT_A_MEAL"
     }
 
-    /// The backlog item a notification asks about, in its `userInfo`.
     nonisolated static let itemKey = "mealInboxItemID"
 
-    /// Called after a notification leaves a meal ready to estimate (words, or "Use photo only"), so
-    /// the estimating can start: wire `MealBacklogProcessor` here.
     static var onAnswered: (() -> Void)?
 
     private static var inboxWatch: AnyCancellable?
     private static var moduleWatch: AnyCancellable?
     private static var seenWatch: NSObjectProtocol?
 
-    /// Call once from app launch, before launch finishes: the delegate has to be in place for a
-    /// launch made to deliver an answer.
-    ///
-    /// This is the app's only notification delegate. It acts on `MEAL_PHOTO` answers, and shows
-    /// Taken's reminders while the app is in front (`willPresent`); everything else arriving then
-    /// stays unshown, as before there was a delegate.
     static func register() {
         UNUserNotificationCenter.current().delegate = MealPhotoNotificationDelegate.shared
-        // Added to whatever categories exist rather than replacing them: setting categories
-        // replaces the app's whole set.
         UNUserNotificationCenter.current().getNotificationCategories { existing in
             var categories = existing.filter { $0.identifier != category }
             categories.insert(makeCategory())
             UNUserNotificationCenter.current().setNotificationCategories(categories)
         }
         guard DeviceRole.current.isHub else { return }
-        // A turn later: the backlog loads its file on first use, and launch has a frame to draw.
         Task { @MainActor in watchBacklog() }
-        // What's on screen in the backlog has been seen: never asked about afterwards.
         seenWatch = NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -75,11 +54,8 @@ enum MealPhotoNotifications {
             intentIdentifiers: [], options: [])
     }
 
-    // MARK: - Asking
-
     private static let askedKey = "mealPhotos.asked"
 
-    /// Meals already asked about, or already seen in the app — by id, with when.
     private static var asked: [String: Date] {
         get { (UserDefaults.standard.dictionary(forKey: askedKey) as? [String: Date]) ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: askedKey) }
@@ -92,9 +68,6 @@ enum MealPhotoNotifications {
         asked = record
     }
 
-    /// Asks about meals waiting for words that haven't been asked about — after a background pass
-    /// here, or after a push or background fetch brought in meals the Mac found. With the app in
-    /// front there's nothing to ask: the backlog on screen shows them, and they count as seen.
     static func askAboutNew(now: Date = Date()) async {
         guard DeviceRole.current.isHub else { return }
         let waiting = MealInboxStore.shared.items
@@ -109,9 +82,6 @@ enum MealPhotoNotifications {
         markAsked(asking.map(\.id), now: now)
     }
 
-    /// One notification per new meal worth asking about (`MealPhotoNotificationPolicy`), when "Ask
-    /// about new meal photos" is on and notifications are allowed. Never asks for permission: that
-    /// belongs to a moment the person is looking.
     static func post(_ items: [MealInboxItem], now: Date = Date()) async {
         let asking = MealPhotoNotificationPolicy.worthAsking(items, now: now)
         guard !asking.isEmpty, MealPhotoScanPrefs.current.ask, ModuleStore.shared.includes(.food) else { return }
@@ -125,7 +95,6 @@ enum MealPhotoNotifications {
             content.categoryIdentifier = category
             content.threadIdentifier = category
             content.userInfo = [itemKey: item.id.uuidString]
-            // No sound: a question that can wait, not an alert.
             if let attachment = thumbnail(for: item) { content.attachments = [attachment] }
             do {
                 try await center.add(UNNotificationRequest(identifier: item.id.uuidString, content: content, trigger: nil))
@@ -135,7 +104,6 @@ enum MealPhotoNotifications {
         }
     }
 
-    /// The meal's first photo, small, in a file the system takes for the notification.
     private static func thumbnail(for item: MealInboxItem) -> UNNotificationAttachment? {
         guard let photo = item.photos.first, let data = MealPhotoStore.shared.data(photo.id),
               let image = MealPhotoImage.downscaled(data, maxPixels: 600),
@@ -151,9 +119,6 @@ enum MealPhotoNotifications {
         }
     }
 
-    // MARK: - Answers
-
-    /// A response to one of ours: into the backlog. False when it isn't ours.
     @discardableResult
     static func handle(_ response: UNNotificationResponse) -> Bool {
         let content = response.notification.request.content
@@ -172,16 +137,11 @@ enum MealPhotoNotifications {
         case Action.notAMeal:
             inbox.dismiss(id)
         default:
-            // Tapped: the app opens, and the backlog shows the meal.
             break
         }
         return true
     }
 
-    // MARK: - Tidying up
-
-    /// Keeps the notification center to meals still waiting for words: one answered or dismissed —
-    /// here or on another device — loses its notification.
     private static func watchBacklog() {
         inboxWatch = MealInboxStore.shared.$items
             .map { Set($0.filter { $0.state == .awaitingNote }.map(\.id)) }
@@ -190,7 +150,6 @@ enum MealPhotoNotifications {
             .sink { waiting in
                 Task { await removeAnswered(keeping: waiting) }
             }
-        // Food switched off: its questions leave the notification center too.
         moduleWatch = ModuleStore.shared.$choice
             .map { $0.includes(.food) }
             .removeDuplicates()
@@ -209,8 +168,6 @@ enum MealPhotoNotifications {
         NotificationWrites.removeDelivered(stale)
     }
 
-    /// Asks for notification permission when it's never been asked — for turning the scan on with
-    /// the phone in hand, where the question makes sense.
     static func requestPermissionIfUndecided() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         guard settings.authorizationStatus == .notDetermined else { return }
@@ -218,13 +175,9 @@ enum MealPhotoNotifications {
     }
 }
 
-/// The app's `UNUserNotificationCenterDelegate`. Hands meal-photo answers to the backlog and
-/// otherwise does what iOS does with no delegate.
 final class MealPhotoNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = MealPhotoNotificationDelegate()
 
-    /// Shown while Banana is in front, and what an answer does: `NotificationRoute`, the rule the
-    /// Mac's delegate follows too.
     private static func route(_ notification: UNNotification) -> NotificationRoute {
         let request = notification.request
         return NotificationRoute.of(identifier: request.identifier, category: request.content.categoryIdentifier,
@@ -249,7 +202,6 @@ final class MealPhotoNotificationDelegate: NSObject, UNUserNotificationCenterDel
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         switch Self.route(response.notification).action(response.actionIdentifier) {
         case .eventAlert:
-            // Dismissed, opened, accepted or declined here clears it everywhere.
             Task { @MainActor in
                 await EventAlerts.handle(response)
                 completionHandler()
@@ -262,7 +214,6 @@ final class MealPhotoNotificationDelegate: NSObject, UNUserNotificationCenterDel
             }
             return
         case .markDoseTaken, .openTakenList:
-            // "Taken" marks the dose, a tap opens the Taken list.
             Task { @MainActor in
                 await DoseReminders.handle(response)
                 completionHandler()
@@ -288,13 +239,11 @@ final class MealPhotoNotificationDelegate: NSObject, UNUserNotificationCenterDel
         }
         Task { @MainActor in
             MealPhotoNotifications.handle(response)
-            // After the answer is saved: iOS may suspend the app as soon as this is called.
             completionHandler()
         }
     }
 }
 #else
-/// Only the iPhone asks about meal photos.
 @MainActor
 enum MealPhotoNotifications {
     static var onAnswered: (() -> Void)?

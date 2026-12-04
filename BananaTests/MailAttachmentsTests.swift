@@ -4,11 +4,6 @@ import PDFKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Files on a message: what the system says an attachment is; the chips and the size limit;
-/// adding and taking off, with Undo; a forward that carries the original's files and a reply that
-/// does not; the sample mailbox's stand-in files being the type they claim; and opening a received
-/// one. The source keeps files in a folder of its own, written by the engine's door, never under the
-/// app's data and swept by the next launch.
 @MainActor
 final class MailAttachmentsTests: XCTestCase {
 
@@ -18,7 +13,6 @@ final class MailAttachmentsTests: XCTestCase {
         MailConversationID(account: account, thread: key)
     }
 
-    /// A session on its own source with the toasts recorded; its timers never fire.
     @MainActor
     private final class Harness {
         var source = MailFixtureSource()
@@ -45,7 +39,6 @@ final class MailAttachmentsTests: XCTestCase {
         }
     }
 
-    /// A file of his own, in the temporary directory.
     private func file(_ name: String, bytes: Int = 2_000) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("MailAttachmentsTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -55,7 +48,6 @@ final class MailAttachmentsTests: XCTestCase {
         return url
     }
 
-    /// A file that says it is this big and holds nothing.
     private func sparse(_ name: String, megabytes: Int) throws -> URL {
         let url = try file(name, bytes: 0)
         let handle = try FileHandle(forWritingTo: url)
@@ -67,8 +59,6 @@ final class MailAttachmentsTests: XCTestCase {
     private func inside(_ url: URL, _ folder: URL) -> Bool {
         url.resolvingSymlinksInPath().path.hasPrefix(folder.resolvingSymlinksInPath().path + "/")
     }
-
-    // MARK: What the system says an attachment is
 
     func testTheSymbolAndTheWordsComeFromTheSystemsTypes() {
         func kind(_ name: String, _ mime: String) -> MailAttachmentKind { .of(name: name, mimeType: mime) }
@@ -99,7 +89,6 @@ final class MailAttachmentsTests: XCTestCase {
         for name in ["setup.pkg", "run.command", "tool.sh", "App.app", "disk.dmg"] {
             XCTAssertTrue(MailAttachmentKind.of(name: name, mimeType: "application/octet-stream").isProgram, name)
         }
-        // Named as a document and being a program, or named as a program and being a document.
         XCTAssertTrue(MailAttachmentKind.of(name: "setup.pkg", mimeType: "application/pdf").isProgram)
         XCTAssertEqual(MailAttachmentKind.of(name: "setup.pkg", mimeType: "").symbol, "exclamationmark.triangle")
     }
@@ -120,9 +109,7 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertNotNil(kind.nameSays)
         XCTAssertTrue(kind.nameSays?.contains("PDF") == true, kind.nameSays ?? "")
 
-        // The engine need not have said so: a name of one kind and a type of another is enough.
         XCTAssertNotNil(MailAttachmentKind.of(name: "report.pdf", mimeType: "image/png").nameSays)
-        // A name and a type that agree say nothing, nor does a more general one that holds the other.
         XCTAssertNil(MailAttachmentKind.of(name: "a.pdf", mimeType: "application/pdf").nameSays)
         XCTAssertNil(MailAttachmentKind.of(name: "a.csv", mimeType: "text/plain").nameSays)
         XCTAssertNil(MailAttachmentKind.of(name: "a.png", mimeType: "application/octet-stream").nameSays)
@@ -154,8 +141,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(flagged.symbol, "exclamationmark.triangle")
     }
 
-    // MARK: How big
-
     func testWhatAFileWeighsEncodedAndWhatGmailTakes() {
         XCTAssertEqual(MailAttachmentSize.encoded(0), 0)
         XCTAssertEqual(MailAttachmentSize.encoded(57), 76 + 2, "57 bytes are one line of 76 characters and its break")
@@ -180,8 +165,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(MailAttachmentText.removed("a.pdf").text, "Removed \u{201C}a.pdf\u{201D}")
         XCTAssertEqual(MailAttachmentText.removed("a.pdf").action, .undo)
     }
-
-    // MARK: Adding
 
     func testAssistantSnapshotTracksKnownEmptyPendingAndAttachedFiles() async throws {
         let h = Harness()
@@ -281,8 +264,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(composer.files.pending, [], "and no chip is left waiting")
     }
 
-    // MARK: The limit
-
     func testAFileThatWouldTakeTheMessageOverIsNotAddedAndTheNoticeSaysWhy() async throws {
         let h = Harness()
         let composer = await h.compose()
@@ -296,7 +277,6 @@ final class MailAttachmentsTests: XCTestCase {
         let kept = (try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? []
         XCTAssertFalse(kept.contains { $0.hasSuffix("recording.mov") }, "the big file was not copied for nothing")
 
-        // The next change clears the notice.
         composer.files.add([try file("next.txt")])
         await composer.files.settle()
         XCTAssertNil(composer.files.notice)
@@ -324,7 +304,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertNotNil(h.session.composer, "the message is not sent and not lost")
         XCTAssertEqual(h.toasts.last, MailAttachmentText.tooLargeToSend)
 
-        // Taking the big one off is what lets it go.
         let zip = try XCTUnwrap(composer.files.items.first { $0.name == "brand-assets.zip" })
         h.session.removeAttachment(zip.id, from: composer)
         XCTAssertFalse(composer.files.isOver)
@@ -332,8 +311,6 @@ final class MailAttachmentsTests: XCTestCase {
         h.session.sendComposer()
         XCTAssertNil(h.session.composer, "now it is sent")
     }
-
-    // MARK: A forward carries the files; a reply does not
 
     func testAForwardCarriesTheOriginalsFilesAsTheyWereSentAndAReplyCarriesNone() async throws {
         let h = Harness()
@@ -391,8 +368,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(h.source.drafts[draft]?.attachments.map(\.name), ["only.pdf"])
     }
 
-    // MARK: Taking off, with Undo
-
     func testTakingAFileOffShowsAtOnceAndUndoPutsItBackWhereItWasAsItWas() async throws {
         let h = Harness()
         let composer = await h.compose()
@@ -425,8 +400,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertTrue(composer.files.isOver, "it is as it was, over what Gmail takes")
     }
 
-    // MARK: Looking
-
     func testAFileOnTheDraftIsOpenedForALookAndAProgramIsNot() async throws {
         let h = Harness()
         let composer = await h.compose()
@@ -439,8 +412,6 @@ final class MailAttachmentsTests: XCTestCase {
         composer.files.look(at: notes.id)
         XCTAssertEqual(composer.files.preview, notes.file)
     }
-
-    // MARK: The way in
 
     func testAFileTheSystemLendsIsCopiedIntoTheIntakeFolderAndClearedAwayOnceTheSourceHasIt() async throws {
         let h = Harness()
@@ -471,8 +442,6 @@ final class MailAttachmentsTests: XCTestCase {
         format.bodyFocused = false
         XCTAssertFalse(format.requestLink(), "another field has the caret")
     }
-
-    // MARK: Sending
 
     func testASentMessageCarriesItsFilesAndTheyOpen() async throws {
         let h = Harness()
@@ -520,7 +489,6 @@ final class MailAttachmentsTests: XCTestCase {
         let parts = try XCTUnwrap(h.source.sentParts[sent.id])
         let words = "<p>Thanks <b>everyone</b><a href=\"https://example.com/r\"> report</a></p>"
             + "<ul><li>one</li><li>two</li></ul><ol><li>first</li></ol>"
-        // His words, then his signature, then the original: each as its own part, as it came.
         XCTAssertEqual(parts.html, words + (signature?.fragment.html ?? "") + quote.fragment.html)
         XCTAssertTrue(parts.html.hasPrefix(words), "his words are not merged with the rest")
         let plainWords = "Thanks everyone report (https://example.com/r)\n\n- one\n- two\n1. first"
@@ -549,8 +517,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(MailBodyHTML.html(draft.body), "<p>Hello there<br>second line</p><p>new paragraph</p>")
         XCTAssertEqual(MailBodyHTML.plain(draft.body), "Hello there\nsecond line\n\nnew paragraph")
     }
-
-    // MARK: Keeping and reopening formatted text
 
     func testFormattedTextIsKeptAsHeTypesItAndReopensAsHeLeftIt() async throws {
         let h = Harness()
@@ -585,8 +551,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(composer.body, "Bold more")
         XCTAssertEqual(MailRichText.text(composer.rich).blocks[0].runs.first?.style, .bold)
     }
-
-    // MARK: The sample files are the type they claim
 
     private func entries(ofZip data: Data) throws -> [(name: String, data: Data, crc: UInt32)] {
         func u16(_ at: Int) -> Int { Int(data[at]) | Int(data[at + 1]) << 8 }
@@ -711,8 +675,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(url.lastPathComponent, "invoice-2026.png", "Quick Look opens what the bytes are")
     }
 
-    // MARK: Received files
-
     func testAReceivedFileIsMadeWhenItIsAskedForAndOpensAfterThat() async throws {
         let source = MailFixtureSource()
         let found = await source.conversation(id("attachments"))
@@ -736,7 +698,6 @@ final class MailAttachmentsTests: XCTestCase {
         let now = try XCTUnwrap(reader.messages.flatMap(\.files).first { $0.id == pdf.id })
         XCTAssertEqual(now.localFile, url, "and the chip knows it is here")
 
-        // Here already: Quick Look at once, and nothing is asked for.
         reader.opener.preview = nil
         reader.opener.open(now)
         XCTAssertEqual(reader.opener.preview, url)
@@ -769,8 +730,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertEqual(url.lastPathComponent, "evil..name.txt", "the engine's rule: no separators, no leading dots, no overrides")
     }
 
-    // MARK: Where files live
-
     func testTheNextLaunchSweepsWhatTheLastLeftAndKeepsItsOwn() async throws {
         let old = MailSampleFiles.root.appendingPathComponent("an-earlier-launch/draft-1", isDirectory: true)
         try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
@@ -796,8 +755,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertFalse(names.contains { MailFiles.isTemporaryName(($0 as NSString).lastPathComponent) }, "\(names)")
     }
 
-    // MARK: Typing still changes nothing outside the composer
-
     func testAddingAFileChangesNothingTheListThePaneOrTheConversationReads() async throws {
         let h = Harness()
         let composer = await h.compose(.reply(id("q3")))
@@ -813,8 +770,6 @@ final class MailAttachmentsTests: XCTestCase {
         XCTAssertGreaterThan(own, 0, "the chips are what changed")
         withExtendedLifetime((watching, files)) {}
     }
-
-    // MARK: Helpers
 
     private func XCTUnwrapAsync<T>(_ value: @autoclosure () async throws -> T?, file: StaticString = #filePath,
                                    line: UInt = #line) async throws -> T {

@@ -12,8 +12,6 @@ private enum CalendarMacCellGraphPolicy {
     }()
 }
 
-/// The app supplies calendar geometry and existing action-bearing content. AppKit owns
-/// the lifetime of event views; full-history data and provider writes stay outside this host.
 struct CalendarMacViewportItem {
     let id: String
     let frame: CGRect
@@ -68,8 +66,6 @@ private final class CalendarMacCellView: NSView {
     }
 }
 
-/// One intentional trackpad gesture can turn one period. Momentum belongs to the scroll
-/// that already ended, including when its horizontal component outlasts the vertical one.
 struct CalendarMacPeriodSwipe {
     private var accumulatedX: CGFloat = 0
     private var didMove = false
@@ -90,8 +86,6 @@ struct CalendarMacPeriodSwipe {
         return accumulatedX > 0 ? 1 : -1
     }
 }
-/// Discrete mouse wheels have no gesture phases, so AppKit's live-scroll end
-/// notification alone does not cover them. Coalesce their persistence callback.
 final class CalendarMacScrollView: NSScrollView {
     var onDiscreteScrollEnd: () -> Void = {}
     var initialOffset: CGFloat?
@@ -157,8 +151,6 @@ private final class CalendarMacEventItem: NSCollectionViewItem {
     }
 }
 
-/// No nested SwiftUI ScrollView: the collection is the document view of the real
-/// NSScrollView, so region queries describe the actual visible time range.
 struct CalendarMacCollectionViewport: NSViewRepresentable {
     let items: [CalendarMacViewportItem]
     let contentSize: CGSize
@@ -250,9 +242,6 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
             onOffset = input.onOffset
             onScrollEnd = input.onScrollEnd
             slotActions = input.slotActions
-            // AppKit can give its background the clip width (excluding a legacy
-            // scrollbar). Keep grid chrome in the same coordinates as event items,
-            // even while that native host is resized independently of the document.
             backgroundHost.rootView = AnyView(input.background
                 .frame(width: input.contentSize.width, height: input.contentSize.height, alignment: .topLeading)
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
@@ -292,9 +281,6 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
                 item.representedObject = action
                 menu.addItem(item)
             }
-            // NSHostingView supplies its own accessibility children and hides an
-            // attached native popup. Anchor to the real scroll view so menu actions
-            // are available to accessibility clients as well as pointer input.
             NSMenu.popUpContextMenu(menu, with: event, for: scroll)
             return nil
         }
@@ -304,9 +290,6 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
         private func content(at index: Int) -> AnyView {
             let content = items[index].content().environment(\.self, environment)
                 .environment(\.calendarNativeCell, true)
-            // Experimental: updating a stable graph must rebind every action and invalidate
-            // event-local state. Keep occurrence identity/reset as the production control
-            // until the reuse, gesture, prepared-artwork and memory checks establish parity.
             if CalendarMacCellGraphPolicy.retainsGraph { return AnyView(content) }
             return AnyView(content.id(items[index].id))
         }

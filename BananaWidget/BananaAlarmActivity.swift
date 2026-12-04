@@ -3,12 +3,9 @@ import AlarmKit
 import SwiftUI
 import WidgetKit
 
-/// Live Activity presentation for a Banana alarm. AlarmKit drives this via
-/// ActivityKit — the app itself never starts the activity directly.
 struct BananaAlarmActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: BananaAlarmAttributes.self) { context in
-            // Lock Screen / banner presentation.
             HStack(spacing: 12) {
                 Image(systemName: "alarm.fill")
                     .font(.title2)

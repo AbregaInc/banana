@@ -20,8 +20,6 @@ final class WorkoutCleanupTests: XCTestCase {
         return w
     }
 
-    // MARK: Which copy to show
-
     func testTheRecorderBeatsTheAppsThatCopyIt() {
         let watch = workout("Sam’s Apple\u{00A0}Watch", distance: 8000, hr: 150)
         let whoop = workout("WHOOP")
@@ -50,8 +48,6 @@ final class WorkoutCleanupTests: XCTestCase {
         }
     }
 
-    // MARK: Banana's own duplicate saves
-
     func testOwnDoubleSavesAreFoundAndTheCompleteOneKept() {
         let a = workout("Banana", bundle: own, activity: "Swimming", distance: 2150, hr: 129)
         let b = workout("Banana", bundle: own, activity: "Swimming", hr: 129)
@@ -74,13 +70,11 @@ final class WorkoutCleanupTests: XCTestCase {
     func testBackToBackWorkoutsAreNotDuplicates() {
         let groups = OwnWorkoutDuplicates.groups(in: [
             workout("Banana", bundle: own, start: 0, minutes: 30),
-            workout("Banana", bundle: own, start: 1, minutes: 45),          // different end
+            workout("Banana", bundle: own, start: 1, minutes: 45),
             workout("Banana", bundle: own, start: 0, minutes: 30, activity: "Walking"),
         ], ownBundleID: own)
         XCTAssertTrue(groups.isEmpty)
     }
-
-    // MARK: Pool length
 
     private func swim(pool: Double?, distance: Double, laps: [TimeInterval] = []) -> FitnessSessionSummary {
         FitnessSessionSummary(session: FitnessSession(
@@ -94,8 +88,8 @@ final class WorkoutCleanupTests: XCTestCase {
         let candidates = PoolLengthCorrection.candidates([
             swim(pool: 50, distance: 3300, laps: Array(repeating: 39, count: 66)),
             swim(pool: 22.86, distance: 1646),
-            swim(pool: nil, distance: 2150),          // old build, whole 50 m lengths
-            swim(pool: nil, distance: 1234.44),       // old build, not 50 m lengths
+            swim(pool: nil, distance: 2150),
+            swim(pool: nil, distance: 1234.44),
         ])
         XCTAssertEqual(candidates.count, 2)
         let first = try! XCTUnwrap(candidates.first { $0.recordedLength == 50 })
@@ -119,8 +113,6 @@ final class WorkoutCleanupTests: XCTestCase {
         XCTAssertEqual(fixed.laps, session.laps)
         XCTAssertEqual(FitnessSessionSummary(session: fixed).poolLengthMeters, 22.86)
     }
-
-    // MARK: Trimming keeps laps
 
     func testTrimKeepsTheLapsInsideTheWindow() {
         let laps = [30, 30, 30, 30].enumerated().map { FitnessLap(number: $0.offset + 1, duration: TimeInterval($0.element)) }

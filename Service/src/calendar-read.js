@@ -1,5 +1,3 @@
-// Native Calendar reads keep their existing Google wire models and incremental cache.
-// Only this service holds Google credentials; cursors are encrypted and account/resource bound.
 import { sha256Hex } from './crypto.js';
 import { googleCapabilities } from './feature-access.js';
 import { GoogleRefused } from './google.js';

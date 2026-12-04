@@ -26,8 +26,6 @@ def main():
     db.execute('PRAGMA cache_size=-2048')
     before_bytes = path.stat().st_size
     started = time.perf_counter()
-    # External content avoids duplicating bodies. This probe does not mutate notes,
-    # so production migration/triggers/rollback coverage remains required separately.
     db.execute("CREATE VIRTUAL TABLE probeSearch USING fts5(transcript, episodeTitle, podcastTitle, excerpt, content='notes', content_rowid='rowid', tokenize='trigram')")
     db.execute("INSERT INTO probeSearch(probeSearch) VALUES('rebuild')")
     db.execute("CREATE INDEX probeNonASCII ON notes(searchASCII)")
@@ -44,8 +42,6 @@ def main():
     predicate = "archived=? AND (searchASCII=0 OR " + ' OR '.join(
         f"instr(lower(coalesce({field},'')),?)>0" for field in ['transcript','episodeTitle','podcastTitle','excerpt']) + ')'
     control = 'SELECT id FROM notes WHERE ' + predicate + ' ORDER BY created DESC,id'
-    # UNION includes every Unicode/control row for the existing localized predicate.
-    # Short/non-ASCII queries deliberately keep the original candidate scan.
     indexed = 'SELECT id FROM notes WHERE rowid IN (SELECT rowid FROM probeSearch WHERE probeSearch MATCH ? UNION SELECT rowid FROM notes WHERE searchASCII=0) AND ' + predicate + ' ORDER BY created DESC,id'
     queries = ['needle', 'NEEDLE', 'ordinary', 'project planning', 'follow-up.', 'missing', 'note 123', '"quote"', '%_wild', 'ne', 'Café', '\x00']
     for trial in range(3):
@@ -67,8 +63,6 @@ def main():
                         effective_sql, effective_params = sql, params
                         uses_index = candidate and eligible
                         if uses_index and args.strategy == 'selective':
-                            # A trigram document frequency bounds phrase frequency. A small,
-                            # bounded lookup chooses the original scan for broad matches.
                             folded = query.lower()
                             grams = sorted({folded[i:i+3] for i in range(min(len(folded)-2, args.frequency_grams))})
                             frequencies = list(db.execute('SELECT doc FROM probeVocabulary WHERE term IN ('+','.join('?' for _ in grams)+')', grams))

@@ -1,8 +1,5 @@
 import XCTest
 
-/// Settings › Booking and the Plan's share button (docs/design/BOOKING.md §12), on sample types and a
-/// stand-in service (`--booking-preview`): nothing here reaches the Banana service or a real account.
-/// Keeps a picture of each screen (`TEST_RUNNER_BOOKING_SHOTS` names a folder).
 final class BookingSettingsUITest: XCTestCase {
     private let folder = ProcessInfo.processInfo.environment["BOOKING_SHOTS"].map { URL(fileURLWithPath: $0) }
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "phone" }
@@ -34,7 +31,6 @@ final class BookingSettingsUITest: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    /// No handle yet: the suggestion is in the field, and "Use" takes it (one tap). Copy and Share follow.
     func testTheSuggestedLinkIsOneTap() throws {
         let app = launch()
         let field = app.textFields["booking.handle"]
@@ -51,7 +47,6 @@ final class BookingSettingsUITest: XCTestCase {
         keep("booking-linked")
     }
 
-    /// A handle someone else has: said under the field, in one word.
     func testATakenHandleIsSaidUnderTheField() throws {
         let app = launch()
         let field = app.textFields["booking.handle"]
@@ -66,7 +61,6 @@ final class BookingSettingsUITest: XCTestCase {
         XCTAssertTrue(said)
     }
 
-    /// A type's switch turns it off in its row; a tap on its name opens the editor.
     func testATypeTurnsOffInItsRowAndOpensOnTap() throws {
         let app = launch(["--booking-linked"])
         let coffee = app.switches["booking.type.coffee.active"]
@@ -98,15 +92,12 @@ final class BookingSettingsUITest: XCTestCase {
         keep("editor-more")
     }
 
-    /// The Plan's top bar: one tap on Share opens the share sheet with the link (then the person, then
-    /// Send: three taps).
     func testThePlansShareItemOpensTheShareSheet() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--booking-preview", "--booking-linked", "--tab", "plan", "--disable-icloud",
                                "-onboardingCompleted", "YES", "-planMode", "day"]
         app.withoutSpaceSync()
         app.launch()
-        // In the plan's "…" (docs/design/BOTTOM-BAR-SHELL.md): one tap opens the menu, one shares.
         let more = element(app, "mobile.week.more")
         XCTAssertTrue(more.waitForExistence(timeout: 30))
         more.tap()
@@ -119,14 +110,11 @@ final class BookingSettingsUITest: XCTestCase {
             sheet.exists || app.navigationBars["UIActivityContentView"].exists || app.buttons["Copy"].exists
                 || app.cells["Copy"].exists || app.staticTexts["Book a time"].exists || app.popovers.firstMatch.exists
         }
-        // Settled: its actions are there.
         waitUntil(timeout: 5) { app.cells["Copy"].exists || app.buttons["Copy"].exists || app.staticTexts["Copy"].exists }
         keep("plan-share-sheet")
         XCTAssertTrue(shown, "the system's share sheet")
     }
 
-    /// The largest text sizes: the site above the field, Copy over Share, the lengths as a menu,
-    /// From over To. Pictures to check by eye.
     func testTheLargestTextSizesStillFit() throws {
         let app = launch(["--booking-linked", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         XCTAssertTrue(app.textFields["booking.handle"].waitForExistence(timeout: 20))
@@ -141,8 +129,6 @@ final class BookingSettingsUITest: XCTestCase {
         keep("ax-editor-hours")
     }
 
-    /// No Banana account (this build has no service): the Plan's bar has no booking button and no
-    /// empty place where it would be.
     func testWithoutAnAccountThePlanHasNoShareButton() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--tab", "plan", "--disable-icloud", "-onboardingCompleted", "YES", "-planMode", "day"]

@@ -29,7 +29,7 @@ final class NoteReminderWriterTests: XCTestCase {
                 create: { creates += 1; return EKReminder(eventStore: store) }, save: { item in
                     attempts += 1
                     if reminders.isEmpty { reminders.append(item) }
-                    if attempts == 1 { throw CocoaError(.fileWriteUnknown) } // saved, acknowledgement lost
+                    if attempts == 1 { throw CocoaError(.fileWriteUnknown) }
                     return "saved-id"
                 })
         }

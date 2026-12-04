@@ -1,13 +1,6 @@
 #if BANANA_MODULE_PODCASTS
 import SwiftUI
 
-/// What automatic ad skipping just did, and the way back.
-///
-/// Non-modal on purpose, and it goes away by itself. Most listening happens with the phone in a
-/// pocket, so anything that has to be dismissed is a chore imposed on someone who was not looking
-/// at the screen — and the thing being reported is, by design, the case where Banana was right.
-/// The listener needs to be *able* to find out what happened and undo it, not made to acknowledge
-/// it. Undo counts as a correction: it is the clearest statement there is that a skip was wrong.
 struct SkipNoticeBar: View {
     @EnvironmentObject var player: PlayerController
 

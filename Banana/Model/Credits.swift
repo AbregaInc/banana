@@ -1,7 +1,5 @@
 import Foundation
 
-/// What Banana builds on, as Settings shows it. The same list as `NOTICE.md`: a test holds the
-/// two together.
 enum Credits {
     struct Entry: Identifiable {
         let title: String

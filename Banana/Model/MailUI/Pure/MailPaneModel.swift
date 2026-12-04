@@ -2,20 +2,9 @@
 import Foundation
 import Combine
 
-/// What the reading pane shows: the conversation under the cursor, once the cursor has rested.
-///
-/// It is its own small observable, and the list container reads nothing of it: the pane's views
-/// observe `reader`, and the cursor's own highlight (`MailRowMark`) moves at once, in the same
-/// turn as the key. The pane waits `rest` after the last move before it loads anything, so a held
-/// `J` crossing thirty conversations a second makes one reader, for the one it stops on.
-///
-/// While it is on screen it also reads: a conversation it has shown for `MailListModel.readDelay`
-/// is marked read, as opening one does (T10). That is the session's rule here and not the triage
-/// model's, which knows only reading by opening; it is not an undo step either way.
 @MainActor
 final class MailPaneModel: ObservableObject {
 
-    /// How long the cursor rests before the pane follows it.
     static let rest: TimeInterval = 0.15
 
     @Published private(set) var reader: MailReaderModel?
@@ -35,7 +24,6 @@ final class MailPaneModel: ObservableObject {
         self.markRead = markRead
     }
 
-    /// Follows this list's cursor from now on, and shows where it is at once.
     func follow(_ model: MailListModel) {
         self.model = model
         subscription = model.markChanges.sink { [weak self] change in
@@ -46,8 +34,6 @@ final class MailPaneModel: ObservableObject {
         if isActive { showCursor() }
     }
 
-    /// Whether a pane is on screen. Off, it holds nothing and loads nothing: a phone, a narrow
-    /// window or a hidden pane costs no reader.
     func setActive(_ on: Bool) {
         guard on != isActive else { return }
         isActive = on
@@ -74,7 +60,6 @@ final class MailPaneModel: ObservableObject {
     private func showCursor() {
         cancelDwell?()
         cancelDwell = nil
-        // `cursorConversation`: a window that slid past the cursor's row leaves the pane as it was.
         guard let model, let id = model.cursorConversation else {
             reader = nil
             return

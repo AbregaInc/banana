@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The demo supplies data and commands; the live calendar's lane planner, artwork and native
-/// collection view still own overlap geometry, accessibility and cell reuse.
 struct DemoCalendarView: View {
     @ObservedObject var session: DemoSession
     @Binding var editing: DemoEvent?

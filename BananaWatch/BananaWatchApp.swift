@@ -27,17 +27,6 @@ struct BananaWatchApp: App {
             WatchSyncManager.shared.queueDiagnosticSnapshot(
                 reason: "recovered_incomplete_operation")
         }
-        // Nudge the system to (re)index our App Shortcut so "Record Voice Note" shows up for the
-        // Action Button, and force the watch-face complication to re-render — a placed complication
-        // caches its last drawing (the old blank one), so a fixed extension won't repaint on its own.
-        //
-        // Once per installed build, not per launch: the complication is static and the shortcut
-        // set doesn't change at runtime, so repeating this XPC work on every cold start (including
-        // background relaunches for finished downloads) bought nothing.
-        //
-        // The stamp is the binary's own modification time, NOT CFBundleVersion — the project pins
-        // versions ("1"/"1.0" forever on a sideloaded build), so a version-keyed stamp would mean
-        // "once per install" and a future shortcut/complication fix would silently never apply.
         let mtime = Bundle.main.executableURL
             .flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]) }?
             .contentModificationDate?.timeIntervalSince1970 ?? 0
