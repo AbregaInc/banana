@@ -1,11 +1,7 @@
 import XCTest
 
-/// Continuous scrolling (`MailPaging`): when the list asks for more, and what its last row says —
-/// first the pure decision, then the model walking a long place by its screen and by its keys.
 @MainActor
 final class MailPagingTests: XCTestCase {
-
-    // MARK: The decision
 
     private func state(first: Int = 0, last: Int, screen: Int = 12, loaded: Int = 100,
                        reading: Int? = nil, limit: Int = 100, inFlight: Bool = false,
@@ -17,10 +13,8 @@ final class MailPagingTests: XCTestCase {
     }
 
     func testOlderMailIsAskedForWhileAboutAScreenIsStillToCome() {
-        // 100 loaded, a 12-row screen: the lead is the minimum, 30 rows.
         XCTAssertEqual(MailPaging.decide(state(first: 57, last: 68)), .none, "31 rows to come: not yet")
         XCTAssertEqual(MailPaging.decide(state(first: 58, last: 69)), .grow(limit: 200), "30 to come: now")
-        // A tall screen leads by a whole screen.
         XCTAssertEqual(MailPaging.decide(state(first: 0, last: 49, screen: 50)), .grow(limit: 200))
         XCTAssertEqual(MailPaging.decide(state(first: 0, last: 48, screen: 50)), .none)
         XCTAssertEqual(MailPaging.lead(screenRows: 0), MailPaging.minimumLead)
@@ -65,8 +59,6 @@ final class MailPagingTests: XCTestCase {
         XCTAssertEqual(MailPaging.status(loaded: 300, hasMore: true, loading: false, failed: true, hasPaged: true), .failed)
     }
 
-    // MARK: The model, by the screen
-
     func testNativeBottomClearanceUsesAppliedInsetsWithoutDoubleCounting() {
         XCTAssertEqual(MailPaging.bottomOverlayInset(viewBottom: 840, safeBottom: 840, overlayBottom: 840, overlayHeight: 66), 66)
         XCTAssertEqual(MailPaging.bottomOverlayInset(viewBottom: 874, safeBottom: 840, overlayBottom: 840, overlayHeight: 66), 100)
@@ -82,8 +74,6 @@ final class MailPagingTests: XCTestCase {
         return MailViewport(firstRow: row.id, key: row.key, offset: 0, rowsOnScreen: screen)
     }
 
-    /// Flings toward the end until the place's last row is in: every step reports the screen a
-    /// dozen rows from the end, as the host does while scrolling.
     @discardableResult
     private func scrollToTheEnd(_ h: TriageHarness, slides: inout Int) -> [MailConversationID] {
         var seenOnScreen: [MailConversationID] = []
@@ -111,7 +101,6 @@ final class MailPagingTests: XCTestCase {
         XCTAssertEqual(h.model.list.shown.paging, .end)
         XCTAssertEqual(h.model.list.shown.windowBefore, h.model.windowBefore, "the host is told the window moved")
 
-        // Back up: a dozen rows below the window's top, every time, until the newest is in.
         for _ in 0..<1_000 {
             let shown = viewport(h, at: min(12, h.model.rows.count - 1))
             h.send(.scrolled(shown))
@@ -121,7 +110,6 @@ final class MailPagingTests: XCTestCase {
         }
         XCTAssertNil(h.model.windowBefore)
         XCTAssertEqual(h.model.rows.first?.id.thread, "A", "the newest mail is back at the top")
-        // Every row the window holds is in order and appears once.
         let ids = h.model.rows.map(\.id)
         XCTAssertEqual(Set(ids).count, ids.count)
         XCTAssertEqual(h.model.rows.map(\.key), h.model.rows.map(\.key).sorted(by: >))
@@ -129,13 +117,10 @@ final class MailPagingTests: XCTestCase {
 
     func testTheWindowNeverSlidesBackAndForthAroundOnePlace() {
         let h = TriageHarness(rows: 6_000, limit: 100)
-        // Down to the cap, then one slide.
         while h.model.windowBefore == nil {
             h.send(.scrolled(viewport(h, at: max(0, h.model.rows.count - 12))))
         }
         let slidAt = h.model.windowBefore
-        // The screen rests where that slide left it, which is half a window from either end:
-        // nothing more is asked for, either way.
         let resting = h.model.viewport!.firstRow
         let index = h.model.rows.firstIndex { $0.id == resting }!
         XCTAssertGreaterThan(index, MailPaging.minimumLead)
@@ -146,8 +131,6 @@ final class MailPagingTests: XCTestCase {
         }
         XCTAssertEqual(h.model.windowBefore, slidAt)
     }
-
-    // MARK: The model, by the keys
 
     func testAHeldJCrossesEveryWindowEdgeAndAHeldKComesBack() {
         let h = TriageHarness(rows: 5_000, limit: 100)
@@ -193,8 +176,6 @@ final class MailPagingTests: XCTestCase {
         XCTAssertEqual(h.cursor, "A")
         XCTAssertLessThanOrEqual(h.model.rows.count, MailTuning.listCap)
     }
-
-    // MARK: The model, at the edge
 
     private func reading(_ count: Int, scope: MailScope, hasMore: Bool = true,
                          remote: MailRemoteSearch? = nil) -> MailListSnapshot {
@@ -247,13 +228,10 @@ final class MailPagingTests: XCTestCase {
         model.handle(.snapshot(reading(80, scope: scope, remote: .pending)))
         XCTAssertEqual(model.list.shown.paging, .loading)
         XCTAssertEqual(asks(scrolledToEnd()), 0, "still out")
-        // The answer: more rows, and the screen is still near their end, so the edge is asked
-        // again at once.
         let answered = model.handle(.snapshot(reading(95, scope: scope), answersRequest: true))
         XCTAssertEqual(model.rows.count, 95)
         XCTAssertEqual(asks(answered), 1)
         XCTAssertEqual(asks(scrolledToEnd()), 0)
-        // A failure stops asking and puts Retry on the last row.
         model.handle(.snapshot(reading(95, scope: scope, remote: .failed)))
         XCTAssertEqual(model.list.shown.paging, .failed)
         XCTAssertEqual(asks(scrolledToEnd()), 0)

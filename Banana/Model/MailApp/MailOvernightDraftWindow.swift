@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// A local calendar night spans midnight. The start date is also the durable scan window key.
 struct MailDraftNight {
     let start: Date
     let end: Date
@@ -18,8 +17,6 @@ struct MailDraftNight {
     }
 }
 
-/// One account's progress. Exhausting a page restarts at the inbox head on the next
-/// pass so an arrival after the first bedtime pass is considered in the same night.
 struct MailOvernightScan: Codable {
     let nightStart: Date
     var before: MailOrderKey?

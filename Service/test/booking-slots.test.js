@@ -1,5 +1,3 @@
-// The slot engine (src/booking/slots.js), BOOKING.md §3 and §12. `npm test` runs every file twice,
-// under TZ=UTC and TZ=America/New_York: the server's own zone must never matter.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TZDate } from "@date-fns/tz";
@@ -9,7 +7,6 @@ import {
 
 const H = 60 * 60 * 1000, M = 60 * 1000;
 const iso = (t) => new Date(t).toISOString();
-/** Weekly hours: the same spans on the given weekdays (0 = Sunday). */
 const hours = (days, spans) => Array.from({ length: 7 }, (_, w) => (days.includes(w) ? spans : []));
 const type = (over) => ({ minutes: 30, hours: hours([0, 1, 2, 3, 4, 5, 6], [[540, 1020]]), timeZone: "UTC", notice: 0, horizonDays: 3, ...over });
 const starts = (slots) => slots.map((s) => s.start);
@@ -37,10 +34,10 @@ test("probe rows (Fable, 20 Oct): TZDate moves a missing time, Intl catches it, 
 });
 
 test("a time that happens twice is its first occurrence, whatever TZDate picks on this server", () => {
-  assert.equal(iso(instantAt({ y: 2026, m: 10, d: 25 }, 90, "Europe/London")), "2026-10-25T00:30:00.000Z");   // BST, not GMT
+  assert.equal(iso(instantAt({ y: 2026, m: 10, d: 25 }, 90, "Europe/London")), "2026-10-25T00:30:00.000Z");
   assert.equal(iso(instantAt({ y: 2026, m: 11, d: 1 }, 90, "America/New_York")), "2026-11-01T05:30:00.000Z");
-  assert.equal(iso(instantAt({ y: 2026, m: 4, d: 5 }, 105, "Australia/Lord_Howe")), "2026-04-04T14:45:00.000Z"); // +11, not +10:30
-  assert.equal(iso(instantAt({ y: 2026, m: 4, d: 5 }, 180, "Pacific/Chatham")), "2026-04-04T13:15:00.000Z");    // +13:45
+  assert.equal(iso(instantAt({ y: 2026, m: 4, d: 5 }, 105, "Australia/Lord_Howe")), "2026-04-04T14:45:00.000Z");
+  assert.equal(iso(instantAt({ y: 2026, m: 4, d: 5 }, 180, "Pacific/Chatham")), "2026-04-04T13:15:00.000Z");
 });
 
 test("New York spring forward: 02:00–02:59 don't exist and offer nothing; lengths are elapsed time", () => {
@@ -48,7 +45,6 @@ test("New York spring forward: 02:00–02:59 don't exist and offer nothing; leng
   const slots = generateSlots({ type: type({ timeZone: "America/New_York", hours: hours([0], [[60, 240]]) }), now });
   assert.deepEqual(walls(slots, "America/New_York"), ["2026-03-08T01:00", "2026-03-08T01:30", "2026-03-08T03:00", "2026-03-08T03:30"]);
   assert.deepEqual(slots[1], { start: "2026-03-08T06:30:00.000Z", end: "2026-03-08T07:00:00.000Z" }, "01:30 EST ends at 03:00 EDT, 30 minutes later");
-  // Hours that start at 02:00 begin at 03:00 that day, never at 01:30 (Elevate's bug).
   const late = generateSlots({ type: type({ timeZone: "America/New_York", hours: hours([0], [[120, 240]]) }), now });
   assert.deepEqual(walls(late, "America/New_York"), ["2026-03-08T03:00", "2026-03-08T03:30"]);
 });
@@ -61,7 +57,6 @@ test("New York fall back: 01:00–01:59 are offered once, the first time", () =>
   const half = generateSlots({ type: type({ timeZone: "America/New_York", hours: hours([0], [[0, 180]]) }), now });
   assert.equal(half.length, 6);
   assert.equal(new Set(walls(half, "America/New_York")).size, 6, "no wall time twice");
-  // A meeting across the change is measured in elapsed time: 01:30 EDT + 90 min = 02:00 EST.
   const long = generateSlots({ type: type({ timeZone: "America/New_York", minutes: 90, step: 30, hours: hours([0], [[60, 180]]) }), now });
   assert.deepEqual(long.map((s) => [wallString(Date.parse(s.start), "America/New_York"), (Date.parse(s.end) - Date.parse(s.start)) / M]),
     [["2026-11-01T01:00", 90], ["2026-11-01T01:30", 90]]);
@@ -101,7 +96,6 @@ test("Pacific/Chatham: +12:45, its day before UTC's, and its spring gap", () => 
 test("southern hemisphere: Sydney springs forward in October; Santiago's midnight doesn't exist", () => {
   const sydney = generateSlots({ type: type({ timeZone: "Australia/Sydney", hours: hours([0], [[60, 240]]) }), now: Date.UTC(2026, 9, 2) });
   assert.deepEqual(walls(sydney, "Australia/Sydney"), ["2026-10-04T01:00", "2026-10-04T01:30", "2026-10-04T03:00", "2026-10-04T03:30"]);
-  // Chile moves 00:00 → 01:00 on 6 Sep 2026: Saturday's hours to 24:00 end at that moment.
   const santiago = generateSlots({ type: type({ timeZone: "America/Santiago", minutes: 60, hours: hours([6], [[1320, 1440]]).map((d, w) => (w === 0 ? [[0, 120]] : d)), horizonDays: 4 }), now: Date.UTC(2026, 8, 4) });
   assert.deepEqual(walls(santiago, "America/Santiago"), ["2026-09-05T22:00", "2026-09-05T23:00", "2026-09-06T01:00"]);
   assert.equal(santiago[1].end, santiago[2].start, "23:00 -04 plus an hour is 01:00 -03");
@@ -111,7 +105,6 @@ test("endMinutes = 1440 is 00:00 of the next day", () => {
   const slots = generateSlots({ type: type({ timeZone: "Europe/Berlin", minutes: 60, hours: hours([2], [[1320, 1440]]) }), now: Date.UTC(2026, 9, 19) });
   assert.deepEqual(walls(slots, "Europe/Berlin"), ["2026-10-20T22:00", "2026-10-20T23:00"]);
   assert.equal(wallString(Date.parse(slots[1].end), "Europe/Berlin"), "2026-10-21T00:00");
-  // A span can't cross midnight: one past 1440 is ignored.
   assert.deepEqual(generateSlots({ type: type({ hours: hours([2], [[1320, 1500]]) }), now: Date.UTC(2026, 9, 19) }), []);
 });
 
@@ -124,7 +117,7 @@ test("a horizon across a DST change keeps 09:00 on the host's clock", () => {
 });
 
 test("a guest 13 hours away whose today is the host's tomorrow: days come from the host's zone, grouping is the guest's", () => {
-  const now = Date.UTC(2026, 9, 20, 23);   // Tue 19:00 in New York, Wed 08:00 in Tokyo
+  const now = Date.UTC(2026, 9, 20, 23);
   const slots = generateSlots({ type: type({ timeZone: "America/New_York", hours: hours([1, 2, 3, 4, 5], [[540, 1020]]), horizonDays: 2 }), now });
   assert.equal(slots.length, 16, "only Wednesday: the host's Tuesday is over, and the horizon's last day is today + 1");
   assert.equal(slots[0].start, "2026-10-21T13:00:00.000Z");
@@ -147,7 +140,6 @@ test("busy time, padded by the type's buffers", () => {
   assert.deepEqual(walls(generateSlots({ type: t, now, busy }), "UTC").map((w) => w.slice(11)), ["09:00", "09:30", "10:30", "11:00", "11:30"]);
   const padded = generateSlots({ type: { ...t, bufferBefore: 15, bufferAfter: 15 }, now, busy });
   assert.deepEqual(walls(padded, "UTC").map((w) => w.slice(11)), ["09:00", "11:00", "11:30"]);
-  // Overlapping and touching busy intervals merge.
   const many = generateSlots({ type: t, now, busy: [[Date.UTC(2026, 9, 20, 9), Date.UTC(2026, 9, 20, 10)], [Date.UTC(2026, 9, 20, 9, 30), Date.UTC(2026, 9, 20, 11)]] });
   assert.deepEqual(walls(many, "UTC").map((w) => w.slice(11)), ["11:00", "11:30"]);
 });
@@ -155,7 +147,6 @@ test("busy time, padded by the type's buffers", () => {
 test("perDay counts in the host's zone", () => {
   const now = Date.UTC(2026, 9, 19);
   const t = type({ timeZone: "Asia/Tokyo", hours: hours([2, 3], [[540, 600]]), perDay: 1 });
-  // 00:30 UTC on 20 Oct is 09:30 on Tuesday in Tokyo: Tuesday is full; Wednesday isn't.
   const slots = generateSlots({ type: t, now, booked: [Date.UTC(2026, 9, 20, 0, 30)] });
   assert.deepEqual([...new Set(slots.map((s) => dateIn(Date.parse(s.start), "Asia/Tokyo")))], ["2026-10-21"]);
 });
@@ -194,14 +185,14 @@ test("busy from Google events: what counts", () => {
     ev({ eventType: "workingLocation" }),
     ev({ attendees: [{ self: true, responseStatus: "declined" }] }),
     ev({ attendees: [{ self: true, responseStatus: "tentative" }], extendedProperties: { private: { bananaBooking: "b1" } } }),
-    ev({ start: { date: "2026-10-22" }, end: { date: "2026-10-23" } }),                          // all-day, Busy
-    ev({ start: { date: "2026-10-24" }, end: { date: "2026-10-25" }, transparency: "transparent" }), // all-day, Free
-    ev({ transparency: "transparent", extendedProperties: { private: { bananaBooking: "b2" } } }),   // a booking's, marked Free
+    ev({ start: { date: "2026-10-22" }, end: { date: "2026-10-23" } }),
+    ev({ start: { date: "2026-10-24" }, end: { date: "2026-10-25" }, transparency: "transparent" }),
+    ev({ transparency: "transparent", extendedProperties: { private: { bananaBooking: "b2" } } }),
   ], "America/New_York");
   assert.deepEqual(busy, [
     [Date.UTC(2026, 9, 20, 10), Date.UTC(2026, 9, 20, 11)],
     [Date.UTC(2026, 9, 20, 10), Date.UTC(2026, 9, 20, 11), "b1"],
-    [Date.UTC(2026, 9, 22, 4), Date.UTC(2026, 9, 23, 4)],       // midnight to midnight in the calendar's zone
+    [Date.UTC(2026, 9, 22, 4), Date.UTC(2026, 9, 23, 4)],
     [Date.UTC(2026, 9, 20, 10), Date.UTC(2026, 9, 20, 11), "b2", 0],
   ]);
 });
@@ -219,7 +210,6 @@ test("words: times at the meeting's instant, the city's name for the zone", () =
   assert.equal(whenLine(Date.UTC(2026, 9, 21, 15, 30), Date.UTC(2026, 9, 21, 16, 30), "America/New_York"), "Wed 21 Oct, 11:30 am–12:30 pm, New York time");
   assert.equal(whenLine(s, e, "Asia/Kolkata"), "Thu 22 Oct, 12:30–1:00 am, Kolkata time");
   assert.equal(shortWhen(s, "Europe/London"), "Wed 8:00 pm");
-  // Across the fall back, each end says which clock it is on.
   assert.equal(whenLine(Date.UTC(2026, 10, 1, 5, 30), Date.UTC(2026, 10, 1, 6, 30), "America/New_York"), "Sun 1 Nov, 1:30 am EDT–1:30 am EST, New York time");
   assert.equal(whenLine(Date.UTC(2026, 9, 25, 0, 30), Date.UTC(2026, 9, 25, 1, 30), "Europe/Berlin"), "Sun 25 Oct, 2:30 am GMT+2–2:30 am GMT+1, Berlin time");
 });

@@ -2,7 +2,6 @@ import XCTest
 import AppKit
 import Darwin
 
-/// Visible shell checks in an idle test VM, separate from the exact-release startup gate.
 final class MacToolbarTests: XCTestCase {
     private var app: XCUIApplication!
     private var candidate: URL!
@@ -30,8 +29,6 @@ final class MacToolbarTests: XCTestCase {
         if name.contains("BodySidebar") { app.launchArguments += ["--modules", "everything", "-onboardingCompleted", "YES"] }
         app.launch()
         if name.contains("FieldPrompt") {
-            // A newly signed fixture can raise Local Network privacy before its window opens.
-            // This editor check needs no discovery access; dismiss only that system prompt.
             for bundle in ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent"] {
                 let system = XCUIApplication(bundleIdentifier: bundle)
                 let deny = system.buttons.matching(NSPredicate(format: "title == %@ OR title == %@", "Don’t Allow", "Don't Allow")).firstMatch
@@ -273,7 +270,7 @@ final class MacToolbarTests: XCTestCase {
         XCTAssertNotNil(before)
         app.buttons["plan.next"].click()
         wait("Next changes the displayed week") { (self.period.value as? String) != before }
-        checkPlacement("paged") // Includes Today while paged away.
+        checkPlacement("paged")
         app.buttons["plan.today"].click()
         wait("Today restores the original week") { (self.period.value as? String) == before }
 

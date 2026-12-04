@@ -8,7 +8,6 @@ final class RetryPauseTests: XCTestCase {
         XCTAssertEqual(RetryPause.delay(streak: 6), 160)
         XCTAssertEqual(RetryPause.delay(streak: 7), 300)
         XCTAssertEqual(RetryPause.delay(streak: 500), 300)
-        // Nothing before the first refusal, and nothing odd breaks it.
         XCTAssertEqual(RetryPause.delay(streak: 0), 5)
         XCTAssertEqual(RetryPause.delay(streak: -3), 5)
     }
@@ -19,7 +18,6 @@ final class RetryPauseTests: XCTestCase {
         for bad in [-5, 0, .infinity, .nan] as [TimeInterval] {
             XCTAssertEqual(RetryPause.delay(streak: 2, hint: bad), 10, "\(bad)")
         }
-        // A hint cannot hold a device for hours.
         XCTAssertEqual(RetryPause.delay(streak: 1, hint: 86_400), 300)
     }
 
@@ -38,7 +36,6 @@ final class RetryPauseTests: XCTestCase {
         XCTAssertEqual(gate.remaining(at: t), 5)
         XCTAssertEqual(gate.remaining(at: t.addingTimeInterval(4.5)) ?? 0, 0.5, accuracy: 0.001)
         XCTAssertNil(gate.remaining(at: t.addingTimeInterval(5)))
-        // Refused again straight after: twice as long.
         gate.refused(at: t.addingTimeInterval(5))
         XCTAssertEqual(gate.remaining(at: t.addingTimeInterval(5)), 10)
         gate.accepted()

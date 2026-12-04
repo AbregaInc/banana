@@ -10,7 +10,6 @@ from pathlib import Path
 
 def power_fields(source):
     def signed(value):
-        # Some IORegistry versions encode a negative battery current as an unsigned 64-bit value.
         return value - (1 << 64) if value >= 1 << 63 else value
 
     fields = {}
@@ -59,7 +58,6 @@ async def record(args):
             except ImportError:
                 raise
             except Exception as error:
-                # Error messages from the transport can contain the owner's device identifier.
                 row["error"] = type(error).__name__
             print(json.dumps(row, sort_keys=True), file=output, flush=True)
             await asyncio.sleep(max(0, min(at + args.interval, deadline) - time.monotonic()))

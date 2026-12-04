@@ -1,7 +1,5 @@
 import Foundation
 
-/// Pure validation, cursor encoding, and request parsing for assistant email read queries.
-/// Kept Foundation-only so standalone unit runners can test it directly.
 enum AssistantMailQuery {
     enum Mailbox: String, CaseIterable, Codable, Sendable {
         case inbox
@@ -509,8 +507,6 @@ enum AssistantMailQuery {
         guard hasMore, let nextCursor, !nextCursor.isEmpty else { return nil }
         return "Showing \(returnedCount) results. Call \(tool) again with cursor \"\(nextCursor)\" to read more."
     }
-
-    // MARK: - Helpers
 
     private static func cleanString(_ raw: Any?) -> String? {
         guard let raw, !(raw is NSNull) else { return nil }

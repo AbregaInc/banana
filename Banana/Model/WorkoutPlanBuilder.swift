@@ -38,7 +38,6 @@ enum WorkoutPlanBuilder {
                                  note: "Built on this device and checked against Banana’s exercise catalog.")
                 }
             } catch {
-                // The deterministic builder below is a complete path, not an error screen.
             }
         }
         #endif

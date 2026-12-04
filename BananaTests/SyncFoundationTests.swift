@@ -1,11 +1,6 @@
 import XCTest
 
-/// The data platform's pieces under the engine (docs/design/DATA-PLATFORM.md §3, §5): the
-/// canonical encoding, the clock, the diff, the merge (on the fixture file the service's tests run
-/// too), the catalog and the mirror's acknowledgement rule.
 final class SyncFoundationTests: XCTestCase {
-
-    // MARK: - Canonical encoding
 
     private struct Item: Codable {
         var title: String
@@ -33,7 +28,6 @@ final class SyncFoundationTests: XCTestCase {
     }
 
     func testDoublesAreWrittenAsJavaScriptWritesThem() {
-        // Each expected text is what `JSON.stringify` printed for the same number (node 22).
         let cases: [(Double, String)] = [
             (0.1, "0.1"), (1e21, "1e+21"), (1e-7, "1e-7"), (1.5e20, "150000000000000000000"), (100.0, "100"),
             (-0.0, "0"), (123.456, "123.456"), (5e-324, "5e-324"), (pow(2, 60), "1152921504606847000"),
@@ -53,7 +47,6 @@ final class SyncFoundationTests: XCTestCase {
     }
 
     func testStringsAreEscapedAsJavaScriptDoes() throws {
-        // node: JSON.stringify of the same object with sorted keys.
         let value = try CanonicalJSON.parse(Data(#"{"b":{"z":1,"a":[true,null,"x\"\\\n\u0001é /"]},"a":2.5,"B":0}"#.utf8))
         XCTAssertEqual(CanonicalJSON.string(value), "{\"B\":0,\"a\":2.5,\"b\":{\"a\":[true,null,\"x\\\"\\\\\\n\\u0001é\u{2028}/\"],\"z\":1}}")
     }
@@ -73,8 +66,6 @@ final class SyncFoundationTests: XCTestCase {
         XCTAssertEqual(nonFinite, ["value"])
         XCTAssertEqual(CanonicalJSON.string(.double(.infinity)), "null")
     }
-
-    // MARK: - The protocol, on the service's fixtures
 
     private struct ProtocolFixtures: Decodable {
         struct Step: Decodable {
@@ -120,8 +111,6 @@ final class SyncFoundationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(answers, 15)
     }
 
-    // MARK: - The clock
-
     func testClocksWriteAndReadAndOrderAsText() throws {
         let clock = HLC(ms: 1_760_000_000_000, counter: 10, device: "phone")
         XCTAssertEqual(clock.text, "1760000000000.000a.phone")
@@ -147,7 +136,7 @@ final class SyncFoundationTests: XCTestCase {
     func testAnObservedClockIsPassedByTheNextOneIssued() {
         var clock = HLCClock(device: "mac")
         let t = Date(timeIntervalSince1970: 1_760_000_000)
-        clock.observe("1760000100000.0005.phone")   // a phone 100 s ahead
+        clock.observe("1760000100000.0005.phone")
         let next = clock.issue(now: t)
         XCTAssertEqual(next.ms, 1_760_000_100_000)
         XCTAssertEqual(next.counter, 6)
@@ -169,8 +158,6 @@ final class SyncFoundationTests: XCTestCase {
         XCTAssertEqual(clock.state.offset, -120_000, "within 30 s of what it learned: kept")
     }
 
-    // MARK: - Diff
-
     private struct Meal: Codable {
         var title: String
         var note: String?
@@ -186,7 +173,6 @@ final class SyncFoundationTests: XCTestCase {
     }
 
     func testKeysThisAppNeverWroteAreNeverTouched() throws {
-        // The mirror holds "photoV2" from a newer app; this app's encodings never had it.
         let before = try CanonicalJSON.fields(of: Meal(title: "Oats", note: nil, tags: []))
         let after = try CanonicalJSON.fields(of: Meal(title: "Porridge", note: nil, tags: []))
         let diff = FieldDiff.changes(from: before, to: after)
@@ -205,8 +191,6 @@ final class SyncFoundationTests: XCTestCase {
         XCTAssertTrue(FieldDiff.changes(from: a, to: b).isEmpty)
         XCTAssertEqual(FieldDiff.changes(from: nil, to: b).fields.count, 2, "a first encoding sends every field (note is absent)")
     }
-
-    // MARK: - The merge, on the service's fixtures
 
     private struct Fixtures: Decodable {
         struct Change: Decodable {
@@ -276,8 +260,6 @@ final class SyncFoundationTests: XCTestCase {
         XCTAssertEqual(second.state.fields["v"], .int(1))
     }
 
-    // MARK: - The catalog
-
     func testTheBundledCatalogLoadsAndNamesEachTypeOnce() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DataCatalog", withExtension: "json"))
         let catalog = try DataCatalog.decode(Data(contentsOf: url))
@@ -289,13 +271,10 @@ final class SyncFoundationTests: XCTestCase {
         XCTAssertEqual(catalog["core.hubStatus"]?.writers, .hub)
         for entry in catalog.types {
             let module = entry.type.split(separator: ".").first.map(String.init) ?? ""
-            // The wake plan too: it's worked out from sleep and recovery.
             XCTAssertEqual(entry.isHealth, ["health", "food"].contains(module) || entry.type == "core.wakePlan",
                            "\(entry.type): health and food need the consent, and the wake plan; nothing else")
         }
     }
-
-    // MARK: - The transport
 
     func testTheTransportOnlySpeaksForTheAccountItWasMadeFor() async {
         let other = HTTPSyncTransport(host: "service.invalid", account: "acc-1", credentials: { ("session", "acc-2") })
@@ -331,24 +310,19 @@ final class SyncFoundationTests: XCTestCase {
     func testAHostIsHttpsUnlessADebugBuildNamesALocalServiceWithItsScheme() {
         let real = BananaService.request(.account, host: "api.bananatheapp.com", session: "s")
         XCTAssertEqual(real.url?.absoluteString, "https://api.bananatheapp.com/v1/account")
-        // tools/e2e-sync.sh: the service on Node, this Mac's loopback, plain HTTP (DEBUG only).
         let local = BananaService.request(.sync(Data("{}".utf8)), host: "http://127.0.0.1:8787", session: "s")
         #if DEBUG
         XCTAssertEqual(local.url?.absoluteString, "http://127.0.0.1:8787/v2/sync")
         #else
-        // Any other build never sends the session over plain HTTP, whatever the host says.
         XCTAssertNotEqual(local.url?.scheme, "http")
         #endif
         XCTAssertEqual(local.value(forHTTPHeaderField: "Authorization"), "Bearer s")
     }
 
-    // MARK: - The mirror's acknowledgement rule
-
     func testAFieldIsDoneOnlyWhenTheAnswerHoldsItsClockOrALaterOne() throws {
         let mirror = try RecordMirror()
         let key = RecordKey(type: "plan.extra", id: "x")
         try mirror.write { try $0.enqueue(key, fields: ["title": .string("A")], clock: "1760000000000.0000.mac") }
-        // An edit made while that request was out:
         try mirror.write { try $0.enqueue(key, fields: ["title": .string("B")], clock: "1760000000000.0001.mac") }
         try mirror.write { try $0.enqueue(key, fields: ["title": .string("old")], clock: "1750000000000.0000.mac") }
         XCTAssertEqual(try mirror.read { try $0.pending(key) }?.fields["title"]?.value, .string("B"), "the later clock stays queued")

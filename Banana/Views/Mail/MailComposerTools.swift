@@ -5,31 +5,16 @@ import UniformTypeIdentifiers
 import PhotosUI
 #endif
 
-/// The paperclip and Aa, in the composer's footer beside the bin (MAIL-UX 6.3.1, 6.3.2): the
-/// paperclip attaches (the file panel; and, where there is a finger, the photo picker; and Paste for
-/// a file or a picture on the pasteboard; ⇧⌘A), and Aa shows and hides the format bar that sits
-/// under the body.
-///
-/// The files themselves are the composer's (`MailComposerFiles`) and the chips are drawn under the
-/// body; this only asks for more.
 struct MailComposerTools: View {
-    /// How wide the card must be for the footer to hold these beside the bin, Send and Done, the
-    /// clock and Send: a phone's width and the Mac's narrow pane are under it, and there the tools
-    /// have a row of their own under the body.
     static let footerRoom: CGFloat = 440
 
     let files: MailComposerFiles
-    /// Where ⇧⌘A is registered on the Mac (`MailComposerChord`): the Mac's monitor reads the key
-    /// and asks for the panel here, because SwiftUI's own shortcut match does not count Shift and
-    /// took plain ⌘A, Select All, for it.
     let chords: MailComposerChords
     let format: MailComposerFormat
     var isReadOnly = false
     @ObservedObject private var booking = BookingCenter.shared
     @State private var showsBookingSettings = false
-    /// The bar is shown until it is hidden; a sheet and a card remember it alike.
     @AppStorage("mailFormatBarShown") private var showsCardBar = true
-    /// In the box (direction A) it is hidden until Aa asks for it.
     @AppStorage(MailComposerBoxStyle.formatBarKey) private var showsBoxBar = false
     @Environment(\.mailComposerBox) private var box
     private var showsBar: Bool {
@@ -46,7 +31,6 @@ struct MailComposerTools: View {
     var body: some View {
         HStack(spacing: 0) {
             attachControl
-            // The box (direction A): a photo is one tap of its own, beside the paperclip.
             if box != nil { photoControl }
             formatToggle
             schedulingLink
@@ -106,7 +90,6 @@ struct MailComposerTools: View {
         Menu {
             Button { showsPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
             Button { showsFilePanel = true } label: { Label("Files", systemImage: "folder") }
-            // The system paste control grants access for this explicit user action.
             PasteButton(supportedContentTypes: MailIncoming.types) { providers in
                 MailIncoming.receive(providers, into: files)
             }
@@ -129,7 +112,6 @@ struct MailComposerTools: View {
         #endif
     }
 
-    /// Photos straight away on a touch device; on the Mac, the file panel for pictures.
     @ViewBuilder private var photoControl: some View {
         Button {
             #if os(iOS)

@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Bounded, restartable enumeration. Its result deliberately stops at verification:
-/// completing a listing is not evidence that an absent message has been deleted.
 actor GmailReconcileSync {
     enum Failure: Error { case busy, invalidLimit, wrongAccount, missingCheckpoint }
     enum Result: Equatable, Sendable {
@@ -47,7 +45,7 @@ actor GmailReconcileSync {
                 state = try await writer.transactValue { db in
                     (try MailReconcileIndex.closeInboxBatch(account: account, expected: expected, nowMS: nowMS, in: db), MailStoreChange())
                 }
-                return .more(state) // Let the coordinator verify before older listings.
+                return .more(state)
             }
             switch state.phase {
             case .verifying: return .needsVerification(state)
@@ -60,8 +58,6 @@ actor GmailReconcileSync {
                     try String.fetchOne(db, sql: "SELECT checkpoint FROM account WHERE email=?", arguments: [account])
                 }
                 guard let floor = position.flatMap(GmailNumber.unsigned), floor > 0 else { throw Failure.missingCheckpoint }
-                // A 500-message transaction currently exceeds 100 ms in the retained
-                // disk benchmark. Request 100 while preserving the full mailbox scan.
                 let page: GmailIDPage
                 do {
                     page = try await api.listMessages(token: access, labelIDs: state.label.map { [$0] } ?? [],
@@ -71,8 +67,6 @@ actor GmailReconcileSync {
                     state = try await writer.transactValue { db in
                         (try MailReconcileIndex.restartListing(account: account, expected: expected, in: db), MailStoreChange())
                     }
-                    // Yield after durable repair. A rejected first page propagates
-                    // normally, and repeated resets cannot spin within one call.
                     return .more(state)
                 }
                 try Task.checkCancellation()

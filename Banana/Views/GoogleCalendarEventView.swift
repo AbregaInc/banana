@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Identifiable box so a tapped meeting can drive a `.sheet(item:)`.
 struct CalendarEventSheet: Identifiable {
     let id = UUID()
     let googleMeeting: MeetingInfo
@@ -13,11 +12,8 @@ struct CalendarEventSheet: Identifiable {
 struct CalendarEventSheetView: View {
     let sheet: CalendarEventSheet
     var onComplete: (() -> Void)? = nil
-    /// Where it isn't a sheet (the iPad's panel beside the calendar), how it closes.
     var close: (() -> Void)? = nil
 
-    /// On the phone a tap opens the event to read and act on (Join, Directions, reply), with Edit
-    /// one tap further; the Mac has its side drawer for that, so its sheet is the editor.
     var body: some View {
         #if os(iOS)
         EventDetailView(meeting: sheet.googleMeeting, onChange: onComplete, close: close)
@@ -27,19 +23,9 @@ struct CalendarEventSheetView: View {
     }
 }
 
-/// Banana's editor for an event in Google Calendar — the same form on the iPhone, iPad and Mac.
-/// It patches only the fields shown here, so conference data and anything else Google keeps
-/// survive an edit unchanged. Guests can be added and taken off on an event that is yours to
-/// edit; everyone who stays keeps their reply (`GoogleGuestPatch`).
-///
-/// What it lets you change follows `GoogleEventEditPolicy`: everything on your own events,
-/// only your alerts and show-as on someone else's invitation, nothing on a read-only calendar.
-/// Saving closes it at once; the edit shows on the calendar straight away and the toast offers
-/// Undo (`SmartScheduleStore.saveEventEdit`).
 struct GoogleCalendarEventView: View {
     let meeting: MeetingInfo
     var onComplete: (() -> Void)? = nil
-    /// A loaded event to show without asking Google — for previews and screenshots.
     var preloaded: GoogleCalendarEvent? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -51,8 +37,6 @@ struct GoogleCalendarEventView: View {
     @State private var displayedEnd = Date().addingTimeInterval(3_600)
     @State private var isAllDay = false
     @State private var location = ""
-    /// The place picked from search, if one was. Google stores only the text; this is what puts
-    /// the place in the recents list for next time.
     @State private var structuredLocation: CalendarEventLocation?
     @State private var notes = ""
     @State private var availability: CalendarEventAvailability = .busy
@@ -64,11 +48,9 @@ struct GoogleCalendarEventView: View {
     @State private var errorMessage: String?
     @State private var question: GoogleEventEditQuestion?
     @State private var deleteQuestion = false
-    /// Guests to invite on Save, and the addresses of ones to take off.
     @State private var addedGuests: [GuestPerson] = []
     @State private var removedGuests: Set<String> = []
     @State private var guestQuery = ""
-    /// Everyone it could be with (`GuestSources`), read the first time the field is typed in.
     @State private var people: [GuestPerson] = []
 
     private var cleanTitle: String {
@@ -95,7 +77,6 @@ struct GoogleCalendarEventView: View {
             && normalizedEnd > normalizedStart
     }
 
-    /// Writable calendars to move it to; the preview has none, so its own stands in.
     private var calendarChoices: [CalendarSourceInfo] {
         let writable = smart.writableEventCalendars
         if writable.isEmpty, preloaded != nil, let source {
@@ -110,7 +91,6 @@ struct GoogleCalendarEventView: View {
         source?.attendees.first(where: \.isOrganizer).map { $0.displayName ?? $0.email }
     }
 
-    /// RepeatPicker's words, for a repeat that can't be changed here.
     static func repeatWord(_ preset: EventRepeatPreset) -> String {
         switch preset {
         case .never: return "Never"
@@ -206,8 +186,6 @@ struct GoogleCalendarEventView: View {
 
     private var eventForm: some View {
         Form {
-            // Google makes an all-day event Free, an accepted invitation's included: it shows but
-            // blocks nothing. One tap blocks the day (`AllDayBlocking`).
             if let source, source.isAllDay, source.availability == .free, source.canEditPersonal {
                 Section {
                     Button {
@@ -226,7 +204,6 @@ struct GoogleCalendarEventView: View {
                 TextField("Event title", text: $title, prompt: Text("What’s happening?"))
                     .labelsHidden()
                     .disabled(!canEdit)
-                // Someone else's invite: who it's from is one plain row, not a note of its own.
                 if let source, source.access == .personalOnly {
                     LabeledContent("Organiser", value: organizerName ?? "Someone else")
                 }
@@ -273,7 +250,6 @@ struct GoogleCalendarEventView: View {
                 if canEdit {
                     RepeatPicker(recurrence: $recurrence, start: start, isAllDay: isAllDay, identifier: "eventEditor")
                 } else {
-                    // The picker's own short words, read-only.
                     LabeledContent("Repeat", value: Self.repeatWord(EventRepeat.preset(of: recurrence)))
                 }
             } header: {
@@ -285,8 +261,6 @@ struct GoogleCalendarEventView: View {
             }
 
             Section("Where") {
-                // The same address search as a new event: typing a place used to be a bare text
-                // field here, so an existing event's location could only be typed out in full.
                 EventLocationField(location: $location, structuredLocation: $structuredLocation)
                     .disabled(!canEdit)
                 if let joinURL = meeting.joinURL {
@@ -299,7 +273,6 @@ struct GoogleCalendarEventView: View {
                 }
             }
 
-            // How the trip there is timed, and where to fix it when "Chelsea" is the wrong Chelsea.
             GettingThereView(meeting: meeting, style: .form)
 
             Section("Scheduling") {
@@ -352,8 +325,6 @@ struct GoogleCalendarEventView: View {
                 }
             }
 
-            // An all-day event can go from Banana even where it can't be deleted — a birthday
-            // comes from Google Contacts, and Google lets no app delete one (`AllDayHiding`).
             if let source, source.isAllDay {
                 Section {
                     Button {
@@ -387,10 +358,6 @@ struct GoogleCalendarEventView: View {
         }
     }
 
-    // MARK: - Guests
-
-    /// Who it's with. On an event that is yours to edit: add someone by name or address, take
-    /// someone off. On an invitation it is the organizer's list, shown as it is.
     private func guestsSection(_ source: GoogleCalendarEvent) -> some View {
         Section {
             ForEach(source.attendees) { attendee in
@@ -416,7 +383,6 @@ struct GoogleCalendarEventView: View {
                         }
                     }
                     Spacer()
-                    // Not the organizer (it's their event) and not you (that is Decline).
                     if canEdit, !attendee.isOrganizer, !attendee.isCurrentUser {
                         Button {
                             let email = attendee.email.lowercased()
@@ -515,15 +481,12 @@ struct GoogleCalendarEventView: View {
 
     private func addGuest(_ person: GuestPerson) {
         guestQuery = ""
-        // Someone taken off a moment ago and added again is simply kept.
         if removedGuests.remove(person.email) != nil { return }
         guard source?.attendees.contains(where: { $0.email.lowercased() == person.email }) != true,
               !addedGuests.contains(where: { $0.email == person.email }) else { return }
         addedGuests.append(person)
     }
 
-    /// Return in the guest field: the best match, or the address typed. A name that matches
-    /// nobody and isn't an address stays in the field: nothing is invited by guesswork.
     private func addTypedGuest() {
         let query = guestQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
@@ -589,9 +552,6 @@ struct GoogleCalendarEventView: View {
         loading = false
     }
 
-    // MARK: - Saving
-
-    /// The event as the form has it.
     private var edited: GoogleCalendarEvent? {
         guard var event = source else { return nil }
         if event.canEdit {
@@ -629,7 +589,6 @@ struct GoogleCalendarEventView: View {
             asked = GoogleEventEditScope.question(
                 isRecurring: source.isRecurring, repeatChanged: repeatChanged,
                 repeatTurnedOff: repeatChanged && recurrence == .none,
-                // Someone being invited counts: a series is never split in two with guests on it.
                 otherGuestCount: source.otherGuestCount + addedGuests.count + removedGuests.count,
                 usesCount: source.recurrenceRules.contains { $0.uppercased().contains("COUNT=") })
         } else {
@@ -657,8 +616,6 @@ struct GoogleCalendarEventView: View {
             message = "\u{201C}\(edited.title)\u{201D} ends after this one"
         } else if repeatChanged, case .rule(let rule) = recurrence {
             change = .setRule(rule.rule(isAllDay: edited.isAllDay))
-            // A single event made weekly on other days starts on the first of them: a series'
-            // start always counts as an occurrence.
             if !source.isRecurring, let aligned = rule.alignedStart(edited.start) {
                 let length = edited.end.timeIntervalSince(edited.start)
                 edited.start = aligned
@@ -693,9 +650,6 @@ struct GoogleCalendarEventView: View {
         }
     }
 
-    /// Gone at once, with Undo; Google hears about it when the Undo window closes, and a failure
-    /// puts the event back and says so (`ToastCenter.deferDelete`). It used to wait here for
-    /// Google, with the editor open, before anything moved.
     private func performDelete(scope: GoogleCalendarEventScope) {
         guard let source else { return }
         let span: CalendarEditSpan

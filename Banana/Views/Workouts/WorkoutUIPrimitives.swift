@@ -1,17 +1,11 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
-/// One value+label pair: the list row's metric columns, the detail stat strip, the comparison
-/// card. Drawn by the app-wide `StatValue` — label above, tabular digits, the unit split off at
-/// its smaller size — so a workout's numbers look like every other number in Banana. A nil (or
-/// "—") value shows the placeholder instead of omitting the tile, so a fixed set of tiles never
-/// reflows when data availability differs per workout.
 struct WorkoutMetricTile: View {
     let value: String?
     let label: String
     var alignment: HorizontalAlignment = .trailing
     var size: StatValue.Size = .tile
-    /// A comparison under the value ("4 last week by now").
     var footnote: String? = nil
 
     var body: some View {
@@ -21,12 +15,6 @@ struct WorkoutMetricTile: View {
     }
 }
 
-
-/// Consistent chrome + header for every chart card in the detail view: title, optional unit
-/// label, fixed `WorkoutMetrics.chartHeight`, and an avg/max annotation slot. `cursorT` is the
-/// shared scrub clock (spec §4.3) — this frame doesn't draw the cursor itself (a `RuleMark` has
-/// to live inside the caller's own `Chart`), it just plumbs the same binding down to `content` so
-/// every chart on the page reads and writes one shared value instead of maintaining its own.
 struct WorkoutChartFrame<Content: View>: View {
     let title: String
     var unit: String? = nil
@@ -72,8 +60,6 @@ struct WorkoutChartFrame<Content: View>: View {
     }
 }
 
-/// A detail card's title, inside the card: the same type and colour as a chart card's title
-/// (`WorkoutChartFrame`, e.g. Heart rate), so every card on the detail page reads alike.
 struct WorkoutSectionLabel: View {
     let title: String
 
@@ -84,8 +70,6 @@ struct WorkoutSectionLabel: View {
     }
 }
 
-/// A single-line, muted notice used for every "not applicable" / "not on this Mac" state instead
-/// of each section inventing its own wording and layout.
 struct WorkoutSectionNote: View {
     let text: String
     var icon: String? = nil
@@ -103,18 +87,12 @@ struct WorkoutSectionNote: View {
     }
 }
 
-/// A workout's picture in a list, the same on every device: its route drawn as a line when GPS
-/// recorded one that went somewhere (DESIGN-SYSTEM.md, the standard, 4), else its activity's
-/// symbol in a tinted tile.
-/// Non-interactive: the row's tap opens the workout.
 struct WorkoutThumbnail: View {
     let activity: String
     let route: [RoutePoint]
     var size: CGFloat = DS.Row.thumbnail
 
     var body: some View {
-        // A route that never left one place (a gym, a studio) is GPS jitter: the activity's
-        // symbol says more than a scribble.
         if route.count > 1, !route.isOnePlace {
             let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
             RouteShape(route: route)
@@ -130,8 +108,6 @@ struct WorkoutThumbnail: View {
     }
 }
 
-/// A route drawn as a line, fitted into its frame with the aspect kept: no map tiles, labels or
-/// "Legal" at thumbnail size. Longitude is scaled by cos(latitude) so shapes aren't stretched.
 private struct RouteShape: Shape {
     let route: [RoutePoint]
 
@@ -147,7 +123,6 @@ private struct RouteShape: Shape {
         let offY = rect.minY + (rect.height - spanY * scale) / 2
         var path = Path()
         for (i, (x, y)) in zip(xs, ys).enumerated() {
-            // North up: larger latitude is higher on screen.
             let point = CGPoint(x: offX + (x - minX) * scale, y: offY + (maxY - y) * scale)
             if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }

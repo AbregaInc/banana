@@ -3,43 +3,22 @@ import Foundation
 import OSLog
 import SQLite3
 
-/// A household measure of a food and what it weighs, e.g. "1 cup" = 158 g.
 struct FoodPortion: Codable, Hashable, Sendable {
     var label: String
     var grams: Double
 }
 
-/// One food from `FoodDatabase`: its numbers per 100 g, its category and its usual portions.
 struct FoodMatch: Hashable, Sendable {
-    /// id, name, per100g.
     var reference: FoodReference
     var category: String
-    /// Most common first, in the source's own order.
     var portions: [FoodPortion]
 }
 
-/// The bundled USDA food database (Banana/Resources/Foods.sqlite, built by
-/// tools/build_food_database.py), searched by name so a meal estimate can take its numbers from
-/// measured data instead of the model's memory. The model names and portions the food; this
-/// supplies calories and macros per 100 g.
-///
-/// Generic foods come from FNDDS (foods as eaten, including mixed dishes), SR Legacy and
-/// Foundation Foods. Branded products are the rows of BarcodeProducts.sqlite: Foods.sqlite only
-/// holds a name index over them (to stay small), so a branded hit is read back from the products
-/// table by barcode.
-///
-/// Every call opens its own read-only connections and closes them before returning, so it's safe
-/// from any thread or actor; there's no shared state beyond immutable constants.
 enum FoodDatabase {
     private static let log = Logger(subsystem: "com.boris.banana", category: "food-database")
 
-    /// Branded matches shown after the generic ones, at most.
     static let maxBrandedResults = 3
-    /// Portions per line in `toolText` — enough for the model to pick a measure, few enough to
-    /// keep a result list short.
     static let maxToolPortions = 6
-
-    // MARK: - Public API
 
     static func search(_ query: String, limit: Int = 8) -> [FoodMatch] {
         guard let databaseURL = bundledDatabaseURL else {
@@ -54,7 +33,6 @@ enum FoodDatabase {
         return food(id: id, databaseURL: databaseURL, productsURL: bundledProductsURL)
     }
 
-    /// One read-only connection for a bounded set of logged USDA references; no body/view work.
     static func nutrientCatalog(_ query: String, foodIDs: Set<String>, databaseURL: URL? = nil) -> FoodNutrientIntake.Catalog? {
         guard let url = databaseURL ?? bundledDatabaseURL, let db = FoodSQLite(url: url) else { return nil }
         let definitions = db.rows("SELECT id,key,name,unit,aliases,reference_json FROM nutrient ORDER BY key", []) { row in
@@ -78,15 +56,11 @@ enum FoodDatabase {
         return FoodNutrientIntake.Catalog(definition: definition, values: values)
     }
 
-    /// Generic foods first, best first; then, when the query plausibly names a product, up to
-    /// three branded products. `productsURL` nil leaves branded products out.
     static func search(_ query: String, limit: Int = 8, databaseURL: URL, productsURL: URL?) -> [FoodMatch] {
         let words = queryWords(query)
         guard !words.isEmpty, limit > 0, let database = FoodSQLite(url: databaseURL) else { return [] }
 
         let ranked = rankedGenericFoods(words, in: database)
-        // A query plausibly names a product when one of its words does (see `productWords`) or
-        // no generic food has every word ("chicken tikka masala").
         var branded: [FoodMatch] = []
         let productWords = productWords(words, in: database)
         let genericHasEveryWord = ranked.contains { $0.nameHits == words.count }
@@ -94,8 +68,6 @@ enum FoodDatabase {
             branded = brandedFoods(words, keeping: productWords, in: database, products: products)
         }
 
-        // Generic first. Branded products get up to three of the slots — more of them only when
-        // there aren't enough generic foods to fill the list.
         let brandedSlots = min(maxBrandedResults, branded.count, max(limit / 2, limit - ranked.count))
         let generic = ranked.prefix(limit - brandedSlots).map { candidate in
             FoodMatch(reference: candidate.reference, category: candidate.category,
@@ -121,10 +93,6 @@ enum FoodDatabase {
         return match
     }
 
-    /// What `searchFoods` hands back to the model: one line per match,
-    /// "<id> | <name> | per 100 g: 130 kcal, P 2.7 g, C 28 g, F 0.3 g | 1 cup = 158 g; 1 oz = 28 g".
-    /// A food with no portions ends after the macros. No matches reads as a sentence rather than
-    /// an empty string, so the model knows the search ran and found nothing.
     static func toolText(_ matches: [FoodMatch]) -> String {
         guard !matches.isEmpty else { return "No matching foods." }
         return matches.map { match in
@@ -141,9 +109,6 @@ enum FoodDatabase {
         }.joined(separator: "\n")
     }
 
-    /// The brands of the bundled products, with how many products each has — what a search's
-    /// words are checked against for a brand (`FoodSearch.BrandIndex`). One pass over the
-    /// products table, ~0.15 s on a Mac: read once, off the main thread.
     static func brands(minimumProducts: Int = 3, productsURL: URL? = bundledProductsURL) -> [(name: String, products: Int)] {
         guard let productsURL, let products = FoodSQLite(url: productsURL) else { return [] }
         return products.rows("SELECT brand, count(*) FROM products GROUP BY brand HAVING count(*) >= \(minimumProducts)", []) {
@@ -151,7 +116,6 @@ enum FoodDatabase {
         }
     }
 
-    /// Words the generic names only use as brands ("chobani", "cheerios").
     static func brandWords(databaseURL: URL? = bundledDatabaseURL) -> Set<String> {
         guard let databaseURL, let database = FoodSQLite(url: databaseURL) else { return [] }
         return Set(database.rows("SELECT word FROM brand_words", []) { $0.text(0) })
@@ -160,12 +124,6 @@ enum FoodDatabase {
     static var bundledDatabaseURL: URL? { Bundle.main.url(forResource: "Foods", withExtension: "sqlite") }
     static var bundledProductsURL: URL? { Bundle.main.url(forResource: "BarcodeProducts", withExtension: "sqlite") }
 
-    // MARK: - Query words
-
-    /// Words a query is searched by: lowercased, diacritics folded, split on anything that isn't
-    /// a letter or digit — which also strips every FTS operator character, so a quote or a `*` in
-    /// the query can't change the search's meaning. Filler words go; so do stray letters (the
-    /// "s" of "joe's"). Capped at eight words.
     static func queryWords(_ query: String) -> [String] {
         var result: [String] = []
         for word in words(query) where !stopWords.contains(word) && (word.count > 1 || word.allSatisfy(\.isNumber)) {
@@ -175,16 +133,12 @@ enum FoodDatabase {
         return result
     }
 
-    /// The same split tools/build_food_database.py makes of names (`folded_pieces`).
     static func words(_ text: String) -> [String] {
         text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
             .split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
             .map(String.init)
     }
 
-    /// Plural folding, so "fries" meets "fry" and "eggs" meets "egg" when comparing a name's words
-    /// with the query's. The FTS index does its own (porter) stemming; this is only for the
-    /// ranking's word counts, and must match `crude_stem` in the build script.
     static func stem(_ word: String) -> String {
         if word.count > 4, word.hasSuffix("ies") { return String(word.dropLast(3)) + "y" }
         if word.count > 4, word.hasSuffix("oes") || word.hasSuffix("ches") || word.hasSuffix("shes") {
@@ -196,42 +150,24 @@ enum FoodDatabase {
 
     private static let stopWords: Set<String> = ["a", "an", "the", "of", "with", "and", "or", "in", "on", "for",
                                                  "to", "some", "my", "from", "at", "as", "by", "w", "without"]
-    /// Words that say nothing about which food it is: "Bananas, raw" is as plain as "Bananas".
     private static let fillerWords: Set<String> = stopWords.union(["nfs", "ns", "raw", "plain", "regular", "fresh", "whole"])
-    /// Words that end a name's head noun phrase: "Pad Thai with chicken" is still pad thai.
     private static let connectorWords: Set<String> = ["with", "and", "or", "in", "on", "from", "without", "for", "w", "as"]
 
-    // MARK: - Generic foods
-
-    /// A food the full-text search returned, with what the ranking needs to know about it.
     struct GenericCandidate {
         var reference: FoodReference
         var category: String
-        /// bm25 over name, head and category (lower is better) — only a tie-breaker.
         var bm25: Double
-        /// Query words found in the name.
         var nameHits: Int
-        /// Query words found only in the category ("Yogurt, Greek" for a query naming yogurt).
         var categoryHits: Int
-        /// Query words found in the name's first comma segment ("Bananas" of "Bananas, raw").
         var headHits: Int
     }
 
-    /// Ranking, in order of weight:
-    /// 1. every query word present (a word only in the category counts half);
-    /// 2. no words the query didn't ask for — "Bananas, raw" over "Bananas, dehydrated";
-    /// 3. the query isn't just modifying some other food — "Salmon salad" is a salad, "Banana
-    ///    pudding" a pudding;
-    /// 4. FNDDS's own "not further specified" entry, the everyday default of a food;
-    /// 5. the words in the name's head, FNDDS over SR/Foundation (it's food as eaten, with
-    ///    richer portions), and not an FNDDS recipe-ingredient row.
     static func score(_ candidate: GenericCandidate, queryStems: Set<String>) -> Double {
         let shape = nameShape(candidate.reference.name, queryStems: queryStems)
         var score = 10 * (Double(candidate.nameHits) + 0.5 * Double(candidate.categoryHits))
         score += 1.5 * Double(candidate.headHits)
         score -= 2 * Double(shape.extraWords)
         if shape.modifiesAnotherNoun { score -= 3 }
-        // "Chicken, canned, no broth" names broth only to rule it out.
         score -= 10 * Double(shape.negatedQueryWords)
         if shape.hasDefaultSegment { score += 2 }
         if candidate.reference.id.hasPrefix("fndds:") { score += 1 }
@@ -240,19 +176,12 @@ enum FoodDatabase {
     }
 
     struct NameShape: Equatable {
-        /// Words in the name the query didn't ask for, ignoring filler and FNDDS's "NFS"/"NS as
-        /// to …"/"no added fat" segments.
         var extraWords: Int
-        /// A query word in the head is followed by another noun: "Salmon salad" for "salmon".
         var modifiesAnotherNoun: Bool
-        /// Has an "NFS" / "NS as to …" / "no added fat" segment after the first.
         var hasDefaultSegment: Bool
-        /// Query words the name has only after a "no" or "without".
         var negatedQueryWords = 0
     }
 
-    /// How a food was kept or sold, not what it is: "Tomato sauce, canned, no salt added" is plain
-    /// tomato sauce, and ranked below "Tomato chili sauce" while these counted as extra words.
     private static let storageWords: Set<String> = [
         "canned", "products", "product", "ready", "serve", "prepared", "commercial", "commercially",
         "bottled", "jarred", "drained", "solids", "packaged",
@@ -292,8 +221,6 @@ enum FoodDatabase {
                          negatedQueryWords: negatedQueryWords)
     }
 
-    /// Candidates are the best 300 by bm25 among foods with every word, plus the best 300 with
-    /// any word — so a food missing one word can still show when nothing has them all.
     private static func rankedGenericFoods(_ words: [String], in database: FoodSQLite) -> [GenericCandidate] {
         let quoted = words.map { "\"\($0)\"" }
         var candidates: [Int64: GenericCandidate] = [:]
@@ -348,13 +275,8 @@ enum FoodDatabase {
         }
     }
 
-    // MARK: - Branded products
-
     private static let brandedPrefix = "branded:"
 
-    /// The query's words that name a product rather than a food: a brand ("chobani", "cheerios" —
-    /// the build lists words the generic names only ever use as brands) or a word barely seen
-    /// among generic foods at all ("rxbar", "fairlife").
     private static func productWords(_ words: [String], in database: FoodSQLite) -> Set<String> {
         Set(words.filter { word in
             let appearances = database.rows(
@@ -365,11 +287,6 @@ enum FoodDatabase {
         })
     }
 
-    /// Products with every query word, plainest (shortest name) first — the index's rowid order.
-    /// With three or more words and no product having them all, one ordinary word at a time may
-    /// be dropped, but never one of `productWords` ("chocolate sea salt" from any maker isn't an
-    /// RXBAR), and a two-word query is never loosened, since "diet coke" without "diet" is a
-    /// different drink.
     private static func brandedFoods(_ words: [String], keeping productWords: Set<String>, in database: FoodSQLite,
                                      products: FoodSQLite) -> [FoodMatch] {
         let sql = "SELECT rowid FROM branded_fts WHERE branded_fts MATCH ? ORDER BY rowid LIMIT 40"
@@ -393,7 +310,6 @@ enum FoodDatabase {
             let nameStems = Set(Self.words(product.name).map(stem))
             candidates.append((match, queryStems.intersection(nameStems).count, order))
         }
-        // Query words in the product's own name beat words only in the brand owner's name.
         candidates.sort { ($0.wordsInName, -$0.order) > ($1.wordsInName, -$1.order) }
 
         var seen = Set<String>()
@@ -405,9 +321,6 @@ enum FoodDatabase {
         return result
     }
 
-    /// The branded index's rowid packs the barcode as `Int(barcode) * 16 + length` (so leading
-    /// zeros survive) under an ordering prior in the bits above 51 — see `branded_rowid` in the
-    /// build script.
     static func barcode(fromRowid rowid: Int64) -> String {
         let packed = rowid & ((1 << 51) - 1)
         let digits = String(packed / 16)
@@ -435,10 +348,6 @@ enum FoodDatabase {
         product(barcode: barcode, in: products).flatMap(brandedMatch)
     }
 
-    /// A product as a food: per-100 g numbers derived from its labelled serving's weight, and that
-    /// serving as its one portion. Nil for the rows the build leaves out of the index — no
-    /// weight in the serving text, all zeros that aren't a zero-calorie drink (the catalog stores
-    /// a missing value as 0), calories missing beside real macros, or impossible density.
     static func brandedMatch(_ product: Product) -> FoodMatch? {
         guard let grams = servingGrams(product.serving), grams > 0 else { return nil }
         let serving = product.perServing
@@ -461,14 +370,9 @@ enum FoodDatabase {
             portions: [FoodPortion(label: servingLabel(product.serving), grams: grams)])
     }
 
-    /// Same list as `ZERO_CALORIE_NAME` in the build script.
     private static let zeroCaloriePattern =
         #"\b(diet|zero|sugar[- ]free|calorie[- ]free|0 ?cal\w*|water|seltzer|club soda|unsweetened|black coffee|tea)\b"#
 
-    /// Grams in one labelled serving: the last metric amount in the text ("1 bar (52 g)",
-    /// "2 cups (28g) (28 GRM)"; mL counts as grams, since the per-100 g figure comes from the same
-    /// serving), else ounces ("1 ONZ" = 28.35 g). Fluid ounces aren't a weight and give nil unless
-    /// a metric amount is there too. Must match `serving_grams` in the build script.
     static func servingGrams(_ serving: String) -> Double? {
         if let metric = lastNumber(matching: metricServing, in: serving) { return metric }
         return lastNumber(matching: ounceServing, in: serving).map { $0 * 28.35 }
@@ -486,9 +390,6 @@ enum FoodDatabase {
         return Double(text[number])
     }
 
-    /// The serving as a person says it: "1 Container (128g) (128 GRM)" → "1 container",
-    /// "1 ONZ (28 g)" → "1 oz". A serving that is only a weight ("150 g") becomes "1 serving",
-    /// since "150 g = 150 g" tells the model nothing.
     static func servingLabel(_ serving: String) -> String {
         var label = serving.replacingOccurrences(
             of: #"\s*\([^)]*\d[^)]*\)"#, with: "", options: .regularExpression)
@@ -502,9 +403,6 @@ enum FoodDatabase {
         return label
     }
 
-    // MARK: - Formatting
-
-    /// Below 10 to one decimal ("2.7", "0.3"), otherwise whole ("28", "158").
     static func amount(_ value: Double) -> String {
         if abs(value) < 9.95 {
             let text = String(format: "%.1f", value)
@@ -518,11 +416,6 @@ enum FoodDatabase {
     }
 }
 
-// MARK: - SQLite
-
-/// One read-only connection for the length of a call. Connections are opened NOMUTEX, so none is
-/// ever shared between threads: each search opens its own, which costs little next to the
-/// queries it runs.
 private final class FoodSQLite {
     enum Argument { case text(String) }
 
@@ -533,7 +426,6 @@ private final class FoodSQLite {
         }
         func double(_ column: Int32) -> Double { sqlite3_column_double(statement, column) }
         func int(_ column: Int32) -> Int64 { sqlite3_column_int64(statement, column) }
-        /// kcal, protein, carbs, fat in four columns starting at `column`.
         func macros(from column: Int32) -> NutritionMacros {
             NutritionMacros(calories: double(column), proteinGrams: double(column + 1),
                             carbohydrateGrams: double(column + 2), fatGrams: double(column + 3))

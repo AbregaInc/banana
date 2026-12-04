@@ -1,8 +1,6 @@
 import XCTest
 import Vision
 
-/// A routine moment on the calendar — the wake-up, wind down — shows its time, and a tap on it
-/// says exactly when and why. It showed only its name, and a tap opened the routine's settings.
 final class CueTimeUITest: XCTestCase {
     func testAMomentShowsItsTimeAndATapSaysWhen() throws {
         let app = XCUIApplication()

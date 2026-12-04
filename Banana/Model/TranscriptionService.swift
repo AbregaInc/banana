@@ -6,8 +6,6 @@ import Speech
 import FluidAudio
 #endif
 
-/// A device-local choice. It deliberately does not ride AppSettings' iCloud KVS: selecting a
-/// ~565 MB model on a Mac must not silently make an iPhone download the same model.
 enum LocalTranscriptionEngine: String, CaseIterable, Identifiable {
     case apple
     case parakeet
@@ -28,11 +26,6 @@ enum LocalTranscriptionEngine: String, CaseIterable, Identifiable {
     }
 }
 
-/// Produces word-timed transcripts, on-device. Sources:
-///  • a transcript already published in the feed (Podcasting 2.0 JSON/WebVTT/SRT) — free; word times
-///    are interpolated within each cue.
-///  • Apple's on-device `SpeechAnalyzer` (iOS 26) — real word-level `audioTimeRange`s.
-///  • opt-in Parakeet v3 through FluidAudio — local multilingual ASR with word timings.
 enum TranscriptionService {
 
     struct FeedTranscript: Sendable {
@@ -40,10 +33,6 @@ enum TranscriptionService {
         var speakerNames: [Int: String]
     }
 
-    // MARK: - Feed transcripts (Podcasting 2.0 JSON / WebVTT / SRT)
-
-    /// Fetch + parse one publisher candidate. The coordinator tries every advertised candidate, so
-    /// one stale JSON URL does not hide a working VTT fallback from the same feed.
     static func feedTranscript(from source: EpisodeTranscriptSource) async -> FeedTranscript? {
         guard let data = await FeedTranscriptParser.fetch(source.url) else { return nil }
         let type = (source.type ?? source.url.pathExtension).lowercased()
@@ -69,7 +58,6 @@ enum TranscriptionService {
         return FeedTranscript(words: words, speakerNames: displayNames)
     }
 
-    /// Parse WebVTT or SRT into (start, end, text) cues.
     static func parseTimedText(_ raw: String) -> [(start: TimeInterval, end: TimeInterval, text: String)] {
         FeedTranscriptParser.parseTimedText(raw).map { ($0.start, $0.end, $0.text) }
     }
@@ -114,15 +102,11 @@ enum TranscriptionService {
         return FeedTranscript(words: words, speakerNames: displayNames)
     }
 
-    // MARK: - On-device ASR (SpeechAnalyzer, iOS 26)
-
     static var onDeviceAvailable: Bool { if #available(iOS 26, *) { return true } else { return false } }
 
-    /// What the transcriber is doing. Downloading the speech model can take minutes on its own,
-    /// and reporting that as "0%" makes a working app look hung.
     enum Stage: Sendable {
         case installingModel
-        case transcribing(Double)   // 0…1
+        case transcribing(Double)
     }
 
     static var parakeetAvailable: Bool {
@@ -133,9 +117,6 @@ enum TranscriptionService {
         #endif
     }
 
-    /// Parakeet's model is fetched only after this explicit engine is selected and transcription is
-    /// actually requested. FluidAudio caches the model; the actor keeps one loaded manager and
-    /// serializes long jobs instead of loading ~0.6B parameters once per episode.
     static func transcribeParakeet(
         fileURL: URL, stage: (@Sendable (Stage) -> Void)? = nil
     ) async throws -> [TranscriptWord] {
@@ -153,8 +134,6 @@ enum TranscriptionService {
         #endif
     }
 
-    /// The supported locale closest to the user's. Falls back to any same-language locale, then to
-    /// whatever the device has.
     @available(iOS 26, *)
     static func supportedLocale() async -> Locale {
         let current = Locale.current
@@ -169,10 +148,6 @@ enum TranscriptionService {
         return supported.first ?? current
     }
 
-    /// Allocate the locale to this app. Idempotent, and deliberately best-effort: transcription
-    /// demonstrably worked on device without this call, so a reservation failure must never be
-    /// allowed to break a path that was already working. If the missing allocation IS the bug
-    /// (SFSpeechError.assetLocaleNotAllocated — "not subscribed to transcription.en"), this fixes it.
     @available(iOS 26, *)
     static func reserveLocale(_ locale: Locale) async {
         let reserved = await AssetInventory.reservedLocales
@@ -184,19 +159,12 @@ enum TranscriptionService {
         _ = try? await AssetInventory.reserve(locale: locale)
     }
 
-    // MARK: - Segments (for resumable transcription)
-
     static func duration(of fileURL: URL) -> Double {
         guard let file = try? AVAudioFile(forReading: fileURL),
               file.processingFormat.sampleRate > 0 else { return 0 }
         return Double(file.length) / file.processingFormat.sampleRate
     }
 
-    /// Transcribe one slice of a file, with word times re-based to absolute position in the episode.
-    ///
-    /// This is what makes transcription survivable. A `BGProcessingTask` can be revoked at any
-    /// instant — there is no budget to fit inside — so the job has to be killable at any moment and
-    /// lose only the current slice, not the whole episode.
     @available(iOS 26, *)
     static func transcribeSegment(fileURL: URL, startSeconds: Double, seconds: Double,
                                   priority: TaskPriority? = .userInitiated,
@@ -221,11 +189,6 @@ enum TranscriptionService {
         return rebase(words)
     }
 
-    /// Transcribe an audio file to word tokens fully on device.
-    ///
-    /// Uses `SpeechAnalyzer.analyzeSequence(from:)` so the framework owns reading the file and
-    /// converting it to the analyzer's required audio format. (Hand-feeding raw buffers in the
-    /// file's native format is what SpeechAnalyzer rejects — the earlier cause of failures.)
     @available(iOS 26, *)
     static func transcribeOnDevice(fileURL: URL,
                                    priority: TaskPriority? = .userInitiated,
@@ -236,9 +199,6 @@ enum TranscriptionService {
         let sampleRate = audioFile.processingFormat.sampleRate
         let totalSeconds = sampleRate > 0 ? Double(audioFile.length) / sampleRate : 0
 
-        // Pick a locale the transcriber actually supports. Locale.current may be a variant with no
-        // model (e.g. an English locale that isn't one of the nine installed), which yields an
-        // analyzer that runs and emits nothing.
         let locale = await supportedLocale()
 
         let transcriber = SpeechTranscriber(locale: locale,
@@ -246,28 +206,13 @@ enum TranscriptionService {
                                             reportingOptions: [],
                                             attributeOptions: [.audioTimeRange])
 
-        // The locale must be ALLOCATED to this app before its model can be used. Without it the
-        // framework refuses with SFSpeechError.assetLocaleNotAllocated — surfaced as "…is not
-        // subscribed to transcription.en" — which is what broke transcription after a reinstall
-        // dropped the previous allocation. Reservations are a limited resource
-        // (AssetInventory.maximumReservedLocales), so release the oldest if we're at the cap.
         stage?(.installingModel)
         await reserveLocale(locale)
 
-        // Ensure the on-device model is installed (no-op once present). On a cold device this is a
-        // multi-hundred-MB download, and is where a "stuck at 1%" usually lives.
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await request.downloadAndInstall()
         }
 
-        // We were constructing the analyzer with no Options at all, i.e. default priority and
-        // default model retention. Two things we were leaving on the floor:
-        //  • priority — the analysis runs at whatever the default is unless we ask for better.
-        //  • modelRetention — a fresh analyzer per episode reloads the speech model each time, so
-        //    the overnight batch was paying that cost once per episode.
-        // `priority: nil` reproduces what we shipped for weeks: no Options at all, i.e. default
-        // priority and default model retention. That's the baseline every RTF number so far was
-        // measured against, so it's the thing worth A/B-ing.
         let options: SpeechAnalyzer.Options? = priority.map {
             .init(priority: $0, modelRetention: retention)
         }
@@ -275,19 +220,13 @@ enum TranscriptionService {
         let started = Date()
         stage?(.transcribing(0))
 
-        // Collect results concurrently, driving progress off the latest word's end time.
-        //
-        // Progress is throttled to whole percents. It used to fire per word, and each call hopped
-        // to the main actor to mutate @Published state — ~40k hops and ~40k view invalidations for
-        // a four-hour episode. The main thread became the bottleneck and starved this very loop,
-        // so the transcriber crawled. We were measuring SwiftUI, not the model.
         let collector = Task { () -> [TranscriptWord] in
             var words: [TranscriptWord] = []
             var lastPercent = -1
             var lastCheckpoint = Date()
             var checkpointedCount = 0
             for try await result in transcriber.results {
-                try Task.checkCancellation()   // an expiring BGProcessingTask cancels us here
+                try Task.checkCancellation()
                 let attributed = result.text
                 for run in attributed.runs {
                     guard let range = run.audioTimeRange else { continue }
@@ -297,9 +236,6 @@ enum TranscriptionService {
 
                     if let stage, totalSeconds > 0 {
                         let fraction = min(1, range.end.seconds / totalSeconds)
-                        // Per-mille, not per-cent: the continued-processing scheduler stalls a task
-                        // whose progress stops moving, and at 1% granularity a four-hour episode
-                        // only advances every ~3 seconds.
                         let permille = Int(fraction * 1000)
                         if permille > lastPercent {
                             lastPercent = permille
@@ -307,7 +243,6 @@ enum TranscriptionService {
                         }
                     }
                 }
-                // Hand the caller the words so far every ~20s, so being killed costs seconds.
                 if let checkpoint, Date().timeIntervalSince(lastCheckpoint) > 20 {
                     lastCheckpoint = Date()
                     if checkpointedCount < words.count {
@@ -334,8 +269,6 @@ enum TranscriptionService {
         }
         try Task.checkCancellation()
 
-        // Real-time factor: >1 means faster than playback. This is the number that decides whether
-        // Apple's model is good enough or we need a different one — measured, not guessed.
         let elapsed = Date().timeIntervalSince(started)
         if elapsed > 0, totalSeconds > 0 {
             Log.wake.notice("""
@@ -348,9 +281,6 @@ enum TranscriptionService {
 }
 
 #if canImport(FluidAudio)
-/// One model graph per process. The shared slot also covers awaits: running two 0.6B ASR jobs
-/// together is slower, raises memory pressure, and wastes energy without improving user-perceived
-/// latency because completed transcripts sync to every device.
 private actor ParakeetTranscriber {
     static let shared = ParakeetTranscriber()
     static let slot = TranscriptionSlot()
@@ -382,8 +312,6 @@ private actor ParakeetTranscriber {
             }
         }
 
-        // Defensive fallback for a future model that returns text but no token timings. Distribute
-        // over its reported audio duration so search/notes remain useful and seeking stays bounded.
         let tokens = result.text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         let step = result.duration / Double(max(1, tokens.count))
         return tokens.enumerated().map {

@@ -30,12 +30,11 @@ def validate(info, entitlements, profile):
         'com.apple.developer.icloud-container-environment': 'Production',
     }.items():
         if beta and key.startswith('com.apple.security.'):
-            continue  # Preserve the existing unsandboxed Beta data location.
+            continue
         assert entitlements.get(key) == expected, 'Missing or wrong capability: ' + key
     assert app_id in entitlements['keychain-access-groups'], 'Primary keychain group missing'
     assert info['BananaCloudContainer'] in entitlements['com.apple.developer.icloud-container-identifiers']
     assert 'CloudKit' in entitlements['com.apple.developer.icloud-services']
-    # Security sandbox permissions do not need a provisioning-profile grant.
     for key, value in entitlements.items():
         if key.startswith('com.apple.security.'):
             continue

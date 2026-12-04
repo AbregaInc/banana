@@ -1,8 +1,5 @@
 import XCTest
 
-/// A reminder in the plan: its words open it, its circle ticks it, and a tick can be undone.
-/// (A tap anywhere on it used to tick it, a ticked one left the line, and nothing took it back,
-/// so one too long to read in the line could only be read by completing it.)
 final class ReminderTapUITest: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -20,7 +17,6 @@ final class ReminderTapUITest: XCTestCase {
 
         app.buttons["Open Call the plumber"].tap()
         XCTAssertTrue(app.navigationBars["Edit reminder"].waitForExistence(timeout: 4))
-        // Its title is there to read, on as many lines as it needs.
         XCTAssertTrue(app.descendants(matching: .any)
             .matching(NSPredicate(format: "value == %@", "Call the plumber")).firstMatch.waitForExistence(timeout: 3))
         app.buttons["Cancel"].firstMatch.tap()
@@ -51,24 +47,16 @@ final class ReminderTapUITest: XCTestCase {
         XCTAssertTrue(tick.waitForExistence(timeout: 10), app.debugDescription)
         tick.tap()
         let untick = app.buttons["Mark Renew passport not done"]
-        // A ticked reminder stays in the line while its toast is up, to be un-ticked in place.
         if untick.waitForExistence(timeout: 2) {
             untick.tap()
             XCTAssertTrue(app.buttons["Mark Renew passport done"].waitForExistence(timeout: 4))
         } else {
-            // Gone from the line at once: Undo is the toast's.
             app.buttons["Undo"].tap()
             XCTAssertTrue(app.buttons["Mark Renew passport done"].waitForExistence(timeout: 4))
         }
     }
 
-    // MARK: On the grid
-
-    /// A reminder's block among the hours. `-mobileWeekHourHeight`: the simulator's stored zoom
-    /// would otherwise decide how far down the evening is.
     private func launchGrid(mode: String) throws -> XCUIApplication {
-        // The dedicated fixture keeps the wide and overlapping reminders at midday.
-        // It does not drift into Wind down or tomorrow during an evening release run.
         let app = XCUIApplication()
         app.launchArguments = ["--plan", "--reminder-grid-preview", "-mobileDayScrollOffset", "0",
                                "-planMode", mode, "-mobileWeekHourHeight", "56",
@@ -84,7 +72,6 @@ final class ReminderTapUITest: XCTestCase {
         _ = try revealCalendarButton("Review launch notes,", in: app, referenceLabelPattern: "12\\s*PM")
         XCTAssertTrue(tick.isHittable, "the block's own circle\n\(app.debugDescription)")
 
-        // The words: the far side of the block from the circle.
         let block = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Review launch notes")).firstMatch
         XCTAssertTrue(block.exists, app.debugDescription)
         block.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).tap()
@@ -102,12 +89,8 @@ final class ReminderTapUITest: XCTestCase {
     }
 
     func testABlockTooNarrowForACircleOpensAndIsTickedFromThere() throws {
-        // The phone's week: three days across, and "Book team travel" overlaps the
-        // fixed meeting, so its block is half a column: about 57 pt.
         let app = try launchGrid(mode: "week")
         guard app.windows.firstMatch.frame.width < 600 else { throw XCTSkip("an iPad's half column has room for the circle") }
-        // Check the earlier full-width reminder before scrolling to the later narrow block.
-        // UIKit can evict its cell once it leaves the viewport.
         let wideTick = app.buttons["Mark Review launch notes done"]
         _ = try revealCalendarButton("Review launch notes,", in: app, referenceLabelPattern: "12\\s*PM")
         XCTAssertTrue(wideTick.isHittable, "a full column has room for its circle\n\(app.debugDescription)")

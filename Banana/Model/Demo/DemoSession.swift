@@ -24,8 +24,6 @@ final class DemoSession: ObservableObject {
         var fixture = initial ?? DemoFixtures.review()
         var io = io
         #if DEBUG
-        // UI tests still enter through the public button. They can give that profile a stable
-        // clock and a fresh container, never an arbitrary filesystem path or live service.
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "--demo-test-session"), arguments.indices.contains(index + 1),
            let id = UUID(uuidString: arguments[index + 1]) {
@@ -100,8 +98,6 @@ final class DemoSession: ObservableObject {
     }
 }
 
-/// One actor per profile even if Mac windows open the demo simultaneously. Re-entering while
-/// an older view is releasing cannot create competing atomic-file writers.
 @MainActor
 private enum DemoRepositories {
     private static var opening: [URL: Task<DemoRepository, Error>] = [:]
@@ -121,7 +117,6 @@ private final class DemoSaveFault: @unchecked Sendable {
     func beforeWrite() throws {
         lock.lock(); defer { lock.unlock() }
         writes += 1
-        // The seed succeeds. The first user command fails once; retry uses the same command/id.
         if writes == 2 { throw CocoaError(.fileWriteOutOfSpace) }
     }
 }

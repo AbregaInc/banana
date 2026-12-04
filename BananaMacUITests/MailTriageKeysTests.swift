@@ -1,8 +1,5 @@
 import XCTest
 
-/// The triage keys of the list on the sample Inbox: moving, opening, Done and Undo, star, unread
-/// (MAIL-UX 3 and 4.2.2-4.2.4; `MailKeymap`). The cursor is not drawn in the accessibility tree, so
-/// where it is is read from the reading pane, which shows the conversation under it.
 final class MailTriageKeysTests: MacMailTestCase {
 
     func testJAndKMoveTheCursorAndThePaneFollows() {
@@ -40,8 +37,6 @@ final class MailTriageKeysTests: MacMailTestCase {
         let shown = row("three-newsletters")
         XCTAssertTrue(shown.waitForExistence(timeout: 5), "the cursor row was not scrolled into view: \(visibleRowKeys())")
         shot("after thirty J")
-        // A key held down repeats; the keyboard's own auto-repeat cannot be sent by XCUITest, so that
-        // one is pressed by hand: hold J for two seconds and the cursor ends where it ends, one row each repeat.
     }
 
     func testReturnOpensFullWidthAndEscReturns() {
@@ -121,7 +116,7 @@ final class MailTriageKeysTests: MacMailTestCase {
 
     func testUTogglesReadAndIsAnUndoStep() {
         launchMail()
-        settle(2.6) // the pane has had it for two seconds: read (T51)
+        settle(2.6)
         press("u")
         settle(0.3)
         XCTAssertFalse(anyToastIsUp, "marking has no toast")

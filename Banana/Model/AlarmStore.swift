@@ -1,17 +1,8 @@
 #if os(iOS)
-// AlarmKit is iPhone-only — a sleeping Mac can't wake you.
-
 import AlarmKit
 import SwiftUI
 import Foundation
 
-/// A one-off alarm the user sets for a specific moment ("wake me at 4pm today"). Unlike the
-/// recurring slot/smart alarms, it fires once and is then pruned. Lives alongside — not
-/// instead of — Smart Schedule and manual slots.
-
-/// Owns all alarm state: which 15-minute slots are enabled, the mapping from
-/// slot → system alarm id (so we can cancel), and the AlarmKit authorization
-/// status. This is the single source of truth for the alarm UI.
 @MainActor
 final class AlarmStore: ObservableObject {
     @Published private(set) var enabled: Set<Int> = []
@@ -21,11 +12,10 @@ final class AlarmStore: ObservableObject {
             reportStatus()
         }
     }
-    @Published private(set) var wakeAlarmTimes: [Date] = [] {   // currently-armed per-day wake one-shots
+    @Published private(set) var wakeAlarmTimes: [Date] = [] {
         didSet { reportStatus() }
     }
 
-    /// What every other device's alarm controls show: permission, and the next alarm armed here.
     private func reportStatus() {
         let next = wakeAlarmTimes.filter { $0 > Date() }.min()
         let allowed = authorization == .authorized
@@ -34,18 +24,14 @@ final class AlarmStore: ObservableObject {
             $0.nextAlarm = next
         }
     }
-    @Published private(set) var oneOffAlarms: [OneOffAlarm] = []   // user's ad-hoc one-shot alarms
-    /// Fired after the one-off alarm set changes, so the timeline can re-materialize them.
+    @Published private(set) var oneOffAlarms: [OneOffAlarm] = []
     var onOneOffChange: (() -> Void)?
-    /// Transient, user-facing error (e.g. hit the system alarm limit). UI shows and clears it.
     @Published var errorMessage: String?
-    /// True while any scheduled alarm is currently ringing.
     @Published private(set) var isAlerting = false
 
     private var lastAlertAt: Date?
     private var consumedAlertAt: Date?
 
-    /// slot (minutes-of-day) → system alarm id. Persisted so toggles survive relaunch.
     private var idMap: [Int: UUID] = [:]
 
     private let manager = AlarmManager.shared
@@ -64,32 +50,18 @@ final class AlarmStore: ObservableObject {
     }
 
     init() {
-        // Seed so the first frame doesn't flash the permission gate. The synchronous
-        // `authorizationState` read is itself a daemon round-trip, so the previously-authorized
-        // case (every launch after onboarding) seeds from the cached value instantly and lets
-        // the deferred refresh below confirm; only the not-yet-authorized case (onboarding, or
-        // a rare revocation) pays the synchronous read — where the gate is showing anyway.
         if defaults.bool(forKey: Keys.authWasAuthorized) {
             authorization = .authorized
         } else {
             authorization = manager.authorizationState
         }
         load()
-        // Deferred: the orphan reconcile and the initial alerting read are each a synchronous
-        // round-trip to the alarm daemon, and this init sits in the first-frame path. One main-
-        // actor task runs them right after first paint; correctness is unchanged — RootView
-        // reacts to `isAlerting` via onChange, so a wake that was already ringing still triggers
-        // the moment the deferred read lands, and `alarmUpdates` keeps it live from then on.
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.reconcileScheduledAlarms()
             await self.armOneOffsFromOtherDevices()
             let live = (try? self.manager.alarms) ?? []
             self.updateAlerting(from: live)
-            // Post-restore divergence: UserDefaults (this mirror) survive a device restore; the
-            // alarm daemon's schedule does not. If tracked smart alarms are missing from the
-            // daemon, clear the mirror — otherwise the re-arm diff would skip a set that looks
-            // armed but isn't, and the first morning after a restore would wake nobody.
             if !self.smartAlarmIDs.isEmpty {
                 let liveIDs = Set(live.map(\.id))
                 if self.smartAlarmIDs.contains(where: { !liveIDs.contains($0) }) {
@@ -104,12 +76,7 @@ final class AlarmStore: ObservableObject {
         LaunchClock.mark("alarms.init")
     }
 
-    /// Cancel every scheduled AlarmKit alarm that isn't valid for the current mode.
-    /// Manual and smart are mutually exclusive: when Smart Schedule owns the alarm
-    /// (`manualSuspended`), only the tracked smart wakes are valid; otherwise only
-    /// the manual slots are. This removes duplicates AND any cross-mode strays.
     private func reconcileScheduledAlarms() {
-        // One-off alarms coexist with either mode, so they're always "expected".
         let base: Set<UUID> = manualSuspended ? Set(smartAlarmIDs) : Set(idMap.values)
         let expected = base.union(oneOffAlarms.map(\.id))
         for alarm in (try? manager.alarms) ?? [] where !expected.contains(alarm.id) {
@@ -117,16 +84,9 @@ final class AlarmStore: ObservableObject {
         }
     }
 
-    // MARK: - Public API
-
     var isAuthorized: Bool { authorization == .authorized }
 
     #if DEBUG
-    /// Screenshot seeding only — see the note in OccurrenceStore.
-    ///
-    /// Sticky, because `refreshAuthorization()` re-reads AlarmKit on appear and a simulator has
-    /// granted nothing. Setting the value alone let it be overwritten moments after launch, so
-    /// the "Alarms aren't connected" card reappeared before the capture.
     private(set) var auditAuthorized = false
     func markAuthorizedForAudit() {
         auditAuthorized = true
@@ -137,9 +97,6 @@ final class AlarmStore: ObservableObject {
 
     func isOn(_ slot: Int) -> Bool { enabled.contains(slot) }
 
-    /// Toggle a slot on/off. Scheduling is async and can fail (permission denied,
-    /// system alarm limit), in which case `enabled` simply isn't updated so the
-    /// UI reverts, and `errorMessage` is set.
     func setEnabled(_ on: Bool, slot: Int) async {
         if on {
             await enable(slot)
@@ -151,8 +108,6 @@ final class AlarmStore: ObservableObject {
     func requestAuthorization() async {
         _ = await ensureAuthorized()
     }
-
-    // MARK: - Scheduling
 
     private func enable(_ slot: Int) async {
         guard !enabled.contains(slot) else { return }
@@ -190,7 +145,6 @@ final class AlarmStore: ObservableObject {
                                    title: String) -> AlarmManager.AlarmConfiguration<BananaMetadata> {
         let time = Alarm.Schedule.Relative.Time(hour: hour, minute: minute)
         let schedule = Alarm.Schedule.relative(.init(time: time, repeats: .weekly(weekdays)))
-        // System provides the Stop button (wired to stopIntent); we add an "Open" secondary.
         let alert = AlarmPresentation.Alert(
             title: LocalizedStringResource(stringLiteral: title),
             secondaryButton: AlarmButton(text: "Open", textColor: .white, systemImageName: "arrow.up.forward.app"),
@@ -201,8 +155,6 @@ final class AlarmStore: ObservableObject {
             metadata: BananaMetadata(),
             tintColor: .orange
         )
-        // stopIntent → start the wake source (works even from a locked Lock Screen);
-        // secondaryIntent → open the app.
         return AlarmManager.AlarmConfiguration.alarm(
             schedule: schedule,
             attributes: attributes,
@@ -211,13 +163,9 @@ final class AlarmStore: ObservableObject {
             sound: .default)
     }
 
-    // MARK: - Smart schedule (calendar-driven wake)
-
     private var smartAlarmIDs: [UUID] = []
     private(set) var manualSuspended = false
 
-    /// Cancel manual slot alarms without forgetting which slots are on, so Smart
-    /// Schedule can own the alarm. `enabled` is preserved for later resume.
     func suspendManual() {
         guard !manualSuspended else { return }
         for id in idMap.values { try? manager.cancel(id: id) }
@@ -225,7 +173,6 @@ final class AlarmStore: ObservableObject {
         defaults.set(true, forKey: Keys.manualSuspended)
     }
 
-    /// Re-schedule the manual slot alarms from the preserved `enabled` set.
     func resumeManual() async {
         guard manualSuspended else { return }
         manualSuspended = false
@@ -241,7 +188,6 @@ final class AlarmStore: ObservableObject {
         persist()
     }
 
-    /// Replace the smart wake alarms with a new set of (time, weekdays) entries.
     func scheduleSmartWakes(_ entries: [(minutes: Int, weekdays: [Int])]) async {
         guard await ensureAuthorized() else { return }
         cancelSmartWakes()
@@ -265,17 +211,9 @@ final class AlarmStore: ObservableObject {
         saveSmartIDs()
     }
 
-    /// Arm the wake alarm as per-day one-shots from the occurrence timeline — so a skipped
-    /// day gets no alarm and a moved day fires at the new time (exceptions already applied
-    /// upstream). Replaces the weekly-repeat wakes; tracked under the same `smartAlarmIDs`.
     func scheduleWakeOccurrences(_ dates: [Date]) async {
         let now = Date()
         let wanted = dates.filter { $0 > now }
-        // Diff before touching the daemon: this runs on EVERY recompute (tab switch, foreground,
-        // calendar sync), and a blind cancel+re-arm is up to ~40 XPC round-trips for a set that
-        // almost never changed. The count guard matters: `wakeAlarmTimes` only tracks per-day
-        // one-shots, so if other smart alarms (the weekly repeats) are still armed, fall through
-        // and let the replace clear them.
         if wanted == wakeAlarmTimes, smartAlarmIDs.count == wakeAlarmTimes.count { return }
         guard await ensureAuthorized() else { return }
         cancelSmartWakes()
@@ -299,11 +237,6 @@ final class AlarmStore: ObservableObject {
         saveSmartIDs()
     }
 
-    /// From the background calendar refresh (`WakeFollow`): each new alarm is armed BEFORE the
-    /// one it stands in for is cancelled, so a pass that is cut short part-way can leave a day
-    /// with two alarms and never with none. Only when already authorized (nothing can be asked
-    /// from the background), and only when the bookkeeping pairs every id with its time.
-    /// - Returns: how many alarms were armed.
     @discardableResult
     func applyInBackground(_ changes: [WakeFollow.Change]) async -> Int {
         guard DeviceRole.current.isHub, !changes.isEmpty,
@@ -330,7 +263,6 @@ final class AlarmStore: ObservableObject {
                 ids.append(id)
                 times.append(change.new)
             }
-            // After each one, so a pass cut short has recorded what it did.
             let order = times.indices.sorted { times[$0] < times[$1] }
             smartAlarmIDs = order.map { ids[$0] }
             wakeAlarmTimes = order.map { times[$0] }
@@ -342,11 +274,6 @@ final class AlarmStore: ObservableObject {
         return armed
     }
 
-    // MARK: - One-off alarms (ad-hoc, from Today)
-
-    /// Set a one-shot alarm at `fire`. On the phone it's armed first; returns false (and sets
-    /// `errorMessage`) if the time is in the past, permission is denied, or the system limit is
-    /// hit. On an iPad it's only added to the synced list, and the phone arms it when it syncs.
     @discardableResult
     func addOneOff(at fire: Date, label: String) async -> Bool {
         pruneExpiredOneOffs()
@@ -372,7 +299,6 @@ final class AlarmStore: ObservableObject {
         return true
     }
 
-    /// - Returns: the alarm that was cancelled, for `restoreOneOff` (Undo).
     @discardableResult
     func cancelOneOff(_ id: UUID) -> OneOffAlarm? {
         if DeviceRole.current.isHub { try? manager.cancel(id: id) }
@@ -385,9 +311,6 @@ final class AlarmStore: ObservableObject {
         return alarm
     }
 
-    /// Brings back a cancelled alarm (Undo): the same alarm, listed where it was and, on the
-    /// phone, armed again. Never asks for permission; without it the alarm is listed, as one
-    /// from another device is. Returns what went wrong, or nil.
     func restoreOneOff(_ alarm: OneOffAlarm) async -> String? {
         guard alarm.fire > Date() else { return "its time has passed" }
         if DeviceRole.current.isHub, manager.authorizationState == .authorized {
@@ -405,9 +328,6 @@ final class AlarmStore: ObservableObject {
         return nil
     }
 
-    /// The phone: arm each listed alarm that isn't armed yet — added on the iPad or the Mac, or
-    /// changed there. Never asks for permission: this runs on a sync, not on a tap, so without
-    /// permission it leaves them listed and says so in its status.
     func armOneOffsFromOtherDevices() async {
         guard DeviceRole.current.isHub, manager.authorizationState == .authorized else {
             reportArmedOneOffs()
@@ -425,7 +345,6 @@ final class AlarmStore: ObservableObject {
         reportArmedOneOffs()
     }
 
-    /// Which of the listed alarms the phone has armed, for the lists on the iPad and the Mac.
     private func reportArmedOneOffs() {
         guard DeviceRole.current.isHub else { return }
         let live = Set(((try? manager.alarms) ?? []).map(\.id))
@@ -433,7 +352,6 @@ final class AlarmStore: ObservableObject {
         HubStatusStore.shared.update { $0.armedAlarms = armed }
     }
 
-    /// Drop (and cancel) any one-off alarms whose time has passed — they've fired.
     func pruneExpiredOneOffs() {
         let now = Date()
         let expired = oneOffAlarms.filter { $0.fire <= now }
@@ -461,7 +379,7 @@ final class AlarmStore: ObservableObject {
     func cancelSmartWakes() {
         for id in smartAlarmIDs { try? manager.cancel(id: id) }
         smartAlarmIDs = []
-        wakeAlarmTimes = []   // keep the diff's mirror honest: nothing armed → nothing recorded
+        wakeAlarmTimes = []
         defaults.set([Date](), forKey: Keys.wakeTimes)
         saveSmartIDs()
     }
@@ -484,11 +402,7 @@ final class AlarmStore: ObservableObject {
         }
     }
 
-    // MARK: - Authorization
-
     private func ensureAuthorized() async -> Bool {
-        // Alarms ring on the phone (and its Watch). An iPad has AlarmKit too, but arming there
-        // would ring a second set; every schedule path asks here first, so this is the one check.
         guard DeviceRole.current.isHub else { return false }
         switch manager.authorizationState {
         case .authorized:
@@ -522,8 +436,6 @@ final class AlarmStore: ObservableObject {
         authorization = manager.authorizationState
     }
 
-    /// Returns true once if an alarm rang within the last 10 minutes and hasn't
-    /// been acted on yet — used to auto-start the wake podcast when the app opens.
     func consumeRecentAlarm() -> Bool {
         guard let last = lastAlertAt else {
             Log.wake.notice("consumeRecentAlarm: no recent alarm recorded (lastAlertAt nil)")
@@ -539,7 +451,7 @@ final class AlarmStore: ObservableObject {
             return false
         }
         consumedAlertAt = last
-        defaults.set(consumedAlertAt, forKey: Keys.consumedAlert)   // relaunch inside the window must not re-fire
+        defaults.set(consumedAlertAt, forKey: Keys.consumedAlert)
         Log.wake.notice("consumeRecentAlarm: OK (\(Int(elapsed))s since alarm)")
         return true
     }
@@ -557,14 +469,9 @@ final class AlarmStore: ObservableObject {
         let alerting = alarms.contains { $0.state == .alerting }
         if alerting && !isAlerting {
             lastAlertAt = Date()
-            defaults.set(lastAlertAt, forKey: Keys.lastAlert)   // survive a relaunch within the window
+            defaults.set(lastAlertAt, forKey: Keys.lastAlert)
             Log.wake.notice("alarm entered alerting state — recorded lastAlertAt")
         }
-        // `alarmUpdates` fires once per daemon change even when the value doesn't move — the
-        // launch-time wake re-arm alone can push ~40 same-value publishes. Both RootView and
-        // WeekView observe this store, so an unconditional assign re-renders the whole shell and
-        // the day grid on every one of them (see the WeekView CPU-storm evidence). Guard so a
-        // same-value publish never fires.
         if isAlerting != alerting { isAlerting = alerting }
     }
 
@@ -572,10 +479,6 @@ final class AlarmStore: ObservableObject {
         Task { [weak self] in
             guard let updates = self?.manager.authorizationUpdates else { return }
             for await state in updates {
-                // The live AlarmKit stream bypasses refreshAuthorization()'s guard entirely, so
-                // guarding only there left the seed to be overwritten a moment after launch — the
-                // card kept coming back. Every writer has to respect the audit flag, not just the
-                // one that looked like the obvious source.
                 #if DEBUG
                 if self?.auditAuthorized == true { continue }
                 #endif
@@ -583,8 +486,6 @@ final class AlarmStore: ObservableObject {
             }
         }
     }
-
-    // MARK: - Persistence
 
     private func load() {
         lastAlertAt = defaults.object(forKey: Keys.lastAlert) as? Date
@@ -594,9 +495,6 @@ final class AlarmStore: ObservableObject {
            let decoded = try? JSONDecoder().decode([UUID].self, from: data) {
             smartAlarmIDs = decoded
         }
-        // The armed-wake mirror persists so the re-arm DIFF survives relaunch: the daemon keeps
-        // the alarms armed across our process's death, and without this line every cold launch
-        // saw an empty mirror and paid the full ~40-XPC cancel+re-arm for an unchanged set.
         if let times = defaults.array(forKey: Keys.wakeTimes) as? [Date] {
             wakeAlarmTimes = times
         }
@@ -609,7 +507,7 @@ final class AlarmStore: ObservableObject {
         }
         if let data = defaults.data(forKey: Keys.oneOff),
            let decoded = try? JSONDecoder().decode([OneOffAlarm].self, from: data) {
-            oneOffAlarms = decoded.filter { $0.fire > Date() }   // drop any that already fired
+            oneOffAlarms = decoded.filter { $0.fire > Date() }
         }
     }
 
@@ -627,7 +525,6 @@ final class AlarmStore: ObservableObject {
     }
 }
 
-// One-off alarms are one list on every device (CloudControlsSync); only the phone rings them.
 extension AlarmStore: CloudControlSource {
     func cloudItems(_ kind: ControlKind) -> [String: Data] {
         OneOffAlarmList.cloudItems(oneOffAlarms)
@@ -636,12 +533,10 @@ extension AlarmStore: CloudControlSource {
     func applyCloud(_ kind: ControlKind, id: String, item: Data?) -> Bool {
         guard let uuid = UUID(uuidString: id) else { return true }
         let alarm = item.flatMap { try? JSONDecoder().decode(OneOffAlarm.self, from: $0) }
-        if item != nil, alarm == nil { return true }   // a newer build's alarm this one can't read
+        if item != nil, alarm == nil { return true }
         let previous = oneOffAlarms.first { $0.id == uuid }
         let next = OneOffAlarmList.applying(alarm, id: uuid, to: oneOffAlarms, now: Date())
         guard next != oneOffAlarms else { return true }
-        // Moved, relabelled or deleted elsewhere: whatever the phone armed for it goes; the arm
-        // pass below arms the new version.
         if DeviceRole.current.isHub, previous != nil { try? manager.cancel(id: uuid) }
         oneOffAlarms = next
         saveOneOffs()

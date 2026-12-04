@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Local precious intent, Gmail-owned content, service-serialized provider operations.
-/// All database work uses the existing GRDB writer off the main actor.
 actor MailDraftDriver {
     enum Failure: Error { case notFound, changed, notEditable, unsupportedSchedule, attachmentsNotReady }
     let scope: String
@@ -70,8 +68,6 @@ actor MailDraftDriver {
     func pendingRecords(after: String = "") async throws -> [MailDraftRecord] {
         try await store.pendingDraftRecords(scope: scope, after: after)
     }
-    /// Drain durable work and return the earliest reason to wake again. A clean outbox
-    /// has no timer. The first subsequent dirty transition wakes the live source.
     func deliverPending(at now: Date = Date()) async throws -> Date? {
         var cursor = "", next: Date?
         let retry = now.addingTimeInterval(30)
@@ -85,13 +81,12 @@ actor MailDraftDriver {
                    record.acknowledgedRevision == record.revision, record.pending == nil, !record.wantsDelete {
                     next = min(next ?? due, due)
                 } else {
-                    // A queued edit may be delivered before its send hold expires.
                     let due = record.state == .held ? record.sendAt : nil
                     let wake = due.flatMap { $0 > now ? min(retry, $0) : nil } ?? retry
                     next = min(next ?? wake, wake)
                     do { try await flush(record.snapshot.id, now: now) }
                     catch is CancellationError { throw CancellationError() }
-                    catch { continue } // Preserve the operation and service other drafts.
+                    catch { continue }
                 }
             }
             cursor = last.snapshot.id.raw
@@ -116,7 +111,6 @@ actor MailDraftDriver {
     func records(after: String = "") async throws -> [MailDraftRecord] {
         try await store.draftRecords(scope: scope, after: after)
     }
-    /// Fetch one bounded provider page. A partial listing never proves a draft was deleted.
     func syncPage(account: String, pageToken: String? = nil, scan: String? = nil) async throws -> String? {
         guard await allowed(account) else { return nil }
         let reference = try await token(account)
@@ -129,7 +123,6 @@ actor MailDraftDriver {
             if let scan { try await store.markDraftSeen(scope: scope, account: account, remoteID: remoteID, scan: scan) }
             if existing?.remote?.message.id == messageID,
                existing?.snapshot.format != .foreign || existing?.snapshot.checkedDraftFormat == true { continue }
-            // Our in-flight update can already be visible in Gmail. Its receipt must settle first.
             if existing?.pending != nil { continue }
             let wire = try await api.draft(token: reference, id: remoteID)
             guard wire.id == remoteID, await allowed(account) else { continue }
@@ -138,8 +131,6 @@ actor MailDraftDriver {
         }
         return page.nextPageToken
     }
-    /// Only called after every listing page succeeded. Absence from the listing alone is
-    /// insufficient: a structured provider not-found response must confirm each disappearance.
     func finishScan(account: String, scan: String) async throws {
         guard await allowed(account) else { return }
         let reference = try await token(account)
@@ -182,12 +173,9 @@ actor MailDraftDriver {
             }
             return
         }
-        // The same Gmail message is the acknowledged copy of our editor state. Gmail may
-        // represent it as HTML, so importing it again would turn our own reply read-only.
         if replacingConflict == nil, existing?.snapshot.format == .banana,
            existing?.remote?.message.id == messageID { return }
         let headers = MessageHeaders(payload: payload), extracted = MIMEStructure.extract(payload)
-        // Do not turn an unavailable MIME body into an apparently empty editable draft.
         guard extracted.structure.cut == nil, extracted.missingBodyPartIDs.isEmpty, !extracted.bodyTooLarge, !extracted.malformedBody else { throw Failure.notEditable }
         let prepared = try MailHTMLPreparer.prepare(plain: extracted.plain, html: extracted.html, preserveBlankLines: true)
         var body = prepared.text
@@ -195,7 +183,6 @@ actor MailDraftDriver {
            body.blocks.allSatisfy({ block in
                block.kind == .paragraph && block.runs.allSatisfy { $0.style.isEmpty && $0.link == nil }
            }) {
-            // Use the sender's line breaks when the two alternatives differ only in spacing.
             let rendered = body.blocks.map { $0.runs.map(\.text).joined() }.joined(separator: " ")
             if rendered.split(whereSeparator: \.isWhitespace) == plain.split(whereSeparator: \.isWhitespace) {
                 body = try MailHTMLPreparer.prepare(plain: plain, html: nil, preserveBlankLines: true).text
@@ -319,7 +306,6 @@ actor MailDraftDriver {
         _ = try await mutate(draft.id) { value in
             guard value.legacyReview != true, value.state == .editing || value.state == .failed || (value.pending?.action != .send && value.state == .uncertain) else { throw Failure.notEditable }
             if value.state == .failed {
-                // Only a terminal provider refusal enters failed; unknown operations retain identity.
                 value.pending = nil; value.pendingRevision = nil; value.pendingFiles = nil; value.state = .editing; value.sendAt = nil
             }
             guard value.snapshot.account == draft.account else { throw Failure.changed }
@@ -399,7 +385,6 @@ actor MailDraftDriver {
             if let editToken, editToken != (value.snapshot.editToken ?? "local") { throw Failure.changed }
             value.snapshot.attachments.removeAll { $0.id == attachment }; value.revision += 1
         }
-        // An older in-flight operation may still need this immutable file. Cleanup follows its receipt.
     }
     private func materializeFiles(_ before: MailDraftRecord) async throws -> MailDraftRecord {
         let missing = Set(before.snapshot.attachments.filter { $0.file == nil }.map(\.id))
@@ -504,7 +489,6 @@ actor MailDraftDriver {
         }
         try await flush(id)
     }
-    /// Retry always uses the saved operation identity. It cannot turn an ambiguous send into a new send.
     func flush(_ id: MailDraftID, now: Date = Date()) async throws {
         guard running.insert(id).inserted else { return }
         defer { running.remove(id) }
@@ -566,7 +550,6 @@ actor MailDraftDriver {
                     if let refusal = error as? GmailDraftRejection, refusal.terminal {
                         current.state = .failed; current.conflict = refusal.status == 409
                     } else if pending.action == .send { current.state = .uncertain }
-                    // Keep the exact request and current editor snapshot, including newer edits.
                 }
                 throw error
             }

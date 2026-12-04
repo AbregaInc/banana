@@ -1,8 +1,5 @@
 import Foundation
 
-/// The user's absolute destination, retained independently of a view or provider request.
-/// A recovered operation must be reconciled before retry: a lost response may follow a
-/// successful remote write. In particular, never blindly replay a recurring-series shift.
 struct CalendarMoveIntent: Codable, Equatable, Identifiable, Sendable {
     enum Scope: String, Codable, Sendable { case occurrence, series, following }
     let id: UUID
@@ -13,8 +10,6 @@ struct CalendarMoveIntent: Codable, Equatable, Identifiable, Sendable {
     let destination: Date
     let scope: Scope
     let createdAt: Date
-    /// Persisted before dispatch. A retry compares this exact target/version instead of
-    /// deriving another relative series shift from potentially changed provider data.
     var prepared: PreparedMove?
 
     struct PreparedMove: Codable, Equatable, Sendable {
@@ -49,10 +44,6 @@ struct CalendarMoveIntent: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// Foundation's atomic replacement, serialized off the main actor. One file per intent
-/// makes enqueue/acknowledgement independent of total calendar history or outbox size.
-/// No timeout, launch recovery or failed request removes an intent. Only explicit discard
-/// or confirmed provider reconciliation may acknowledge it.
 actor CalendarMoveJournal {
     enum JournalError: Error, LocalizedError {
         case conflictingIntent, malformedRecord(String)
@@ -83,7 +74,6 @@ actor CalendarMoveJournal {
         return intent
     }
 
-    /// Idempotent for exactly the same intent; never silently replaces another operation.
     func enqueue(_ intent: CalendarMoveIntent) throws {
         guard !intent.eventID.isEmpty else { throw JournalError.malformedRecord(intent.id.uuidString) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -95,8 +85,6 @@ actor CalendarMoveJournal {
         try JSONEncoder().encode(intent).write(to: file, options: .atomic)
     }
 
-    /// The provider target is resolved once. Save it before issuing a network mutation.
-    /// Repeating the same preparation is safe; replacing it after dispatch is forbidden.
     func prepare(_ id: UUID, mutation: CalendarMoveIntent.PreparedMove) throws -> CalendarMoveIntent {
         let file = url(id)
         var intent = try read(file)
@@ -113,19 +101,16 @@ actor CalendarMoveJournal {
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         let files = try FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: nil)
-        // Atomic-write scratch files and unrelated files are not acknowledged operations.
         let entries = try files.filter { $0.pathExtension == "json" }.map(read)
         return entries.sorted {
             $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt < $1.createdAt
         }
     }
 
-    /// Call only after confirmed success/reconciliation, or explicit user discard.
-    /// A failed removal throws and leaves the intent available for recovery.
     func acknowledge(_ id: UUID) throws {
         let file = url(id)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
-        _ = try read(file) // Refuse to erase corrupt/mismatched recovery records.
+        _ = try read(file)
         try FileManager.default.removeItem(at: file)
     }
 }

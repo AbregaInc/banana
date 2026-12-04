@@ -90,7 +90,7 @@ def main():
     rows = [dict(scenario=name, status='unmeasured-not-started') for name, _, _ in matrix]
     def save():
         (args.out / 'summary.json').write_text(json.dumps(rows, indent=2)+'\n')
-    save()  # Preserve every planned case even if installation or the runner is interrupted.
+    save()
     installed = call('install', 'xcrun', 'devicectl', 'device', 'install', 'app', '--device', args.device,
                      str(args.app.resolve()))
     missing_results = 0

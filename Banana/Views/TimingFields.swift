@@ -1,15 +1,9 @@
 import SwiftUI
 
-/// "When" for something done each day: at a time, or around a moment — after your workout,
-/// 30 min before breakfast, after another reminder — with its own time as what happens otherwise
-/// (`TimingAnchor`, docs/design/ANCHORED-TIMING.md). Used by Taken's editors and reminders'.
 struct TimingFields: View {
     @Binding var anchor: TimingAnchor?
     @Binding var time: Date
-    /// Other things it could follow: Taken items and repeating reminders, by name.
     var others: [TimingAnchor.Moment] = []
-    /// False where the form already has its own time field (a reminder's): that time is what
-    /// happens otherwise, and isn't asked twice.
     var showsOwnTime = true
 
     private enum Mode: String, CaseIterable, Identifiable {
@@ -63,7 +57,6 @@ struct TimingFields: View {
         }
     }
 
-    /// "Workout", "Waking", "Breakfast", "First meal", or the item's own name.
     static func name(_ moment: TimingAnchor.Moment) -> String {
         switch moment {
         case .workout: return "Workout"
@@ -78,8 +71,6 @@ struct TimingFields: View {
 
 #if BANANA_MODULE_FOOD
 extension AnchoredTimingHub {
-    /// A Taken item's time as its row says it: "8:00 AM", "After your workout", "After your
-    /// workout · 9:42 AM" once its moment came, "Not today" on a day it skips.
     func timeText(_ supplement: SupplementSchedule, on day: Date = Date(), now: Date = Date(),
                   calendar: Calendar = .current) -> String {
         let usual = calendar.date(bySettingHour: supplement.safeHour, minute: supplement.safeMinute, second: 0,
@@ -96,7 +87,6 @@ extension AnchoredTimingHub {
         }
     }
 
-    /// What a Taken item could be due around besides the usual moments: the other Taken items.
     static func otherMoments(excluding id: UUID?, supplements: [SupplementSchedule]) -> [TimingAnchor.Moment] {
         supplements.filter { $0.id != id }.map { .dose(id: $0.id, name: $0.name) }
     }

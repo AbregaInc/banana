@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import GRDB
 
-/// Cached original and prepared content from MAIL-ENGINE 4.7. Durable intent is separate.
 enum MailBlobSchema {
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v1") { db in try db.execute(sql: schema) }
@@ -10,7 +9,6 @@ enum MailBlobSchema {
             try db.execute(sql: "ALTER TABLE prepared ADD COLUMN source_rev INTEGER NOT NULL DEFAULT 0")
         }
         migrator.registerMigration("v3-content-by-date") { db in
-            // The re-preparation pass walks stored originals newest first (`MailReprepare`).
             try db.execute(sql: "CREATE INDEX content_by_date ON content(internal_date DESC, account DESC, gmail_id DESC) WHERE level=2")
         }
     }

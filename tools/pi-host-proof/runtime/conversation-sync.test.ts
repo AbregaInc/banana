@@ -126,11 +126,9 @@ test('conversation sync exports text-only turns, round-trips idempotently, merge
     const phone = await runtime.Harness.open(new runtime.MemoryStorage(), { models: runtime.createModels(), registry: runtime.createRegistry() }, ctx);
     const mac = await runtime.Harness.open(new runtime.MemoryStorage(), { models: runtime.createModels(), registry: runtime.createRegistry() }, ctx);
     try {
-      // Empty root conversation on phone is not exported.
       const phoneRoot = await phone.root(ctx, { agent: agentConfig });
       assert.deepEqual(await runtime.exportSyncedConversations(phone, 'phone-1', ctx), []);
 
-      // Add a conversation on phone with private thinking + tool calls (must be stripped).
       const conv = await phone.createConversation({ ownership: { kind: 'ownerless' }, agent: agentConfig }, ctx);
       await phone.commit(async (tx: any) => {
         await tx.appendEntry(conv.id, { kind: runtime.UserEntry.kind, model: [{ role: 'user', content: 'Plan tomorrow', timestamp: 100 }] });
@@ -146,20 +144,16 @@ test('conversation sync exports text-only turns, round-trips idempotently, merge
       assert.equal(exportedFromPhone[0]!.messages[1]!.text, 'You have 2 meetings tomorrow.');
       assert.equal(JSON.stringify(exportedFromPhone).includes('PRIVATE_THINKING'), false);
 
-      // Import onto Mac with peer set; idempotent second import adds 0.
       const macImport1 = await runtime.importSyncedConversations(mac, exportedFromPhone, 'mac-1', 'mac-peer', agentConfig, ctx);
       assert.equal(macImport1.importedCount, 2);
       const macImport2 = await runtime.importSyncedConversations(mac, exportedFromPhone, 'mac-1', 'mac-peer', agentConfig, ctx);
       assert.equal(macImport2.importedCount, 0);
 
-      // Concurrent new turn added on both Mac and Phone without syncing yet.
       const exportedOnMac = await runtime.exportSyncedConversations(mac, 'mac-1', ctx);
       assert.equal(exportedOnMac.length, 1);
-      // Exporting Mac back to Phone duplicates nothing.
       const phoneRoundTrip = await runtime.importSyncedConversations(phone, exportedOnMac, 'phone-1', null, agentConfig, ctx);
       assert.equal(phoneRoundTrip.importedCount, 0);
 
-      // Add message on Mac and another on Phone.
       const macCat = await mac.commit((tx: any) => tx.scanConversations({ order: 'descending' }, 20), ctx);
       const macConvId = macCat.items.find((c: any) => !c.owner)!.id;
       await mac.commit(async (tx: any) => {
@@ -183,7 +177,6 @@ test('conversation sync exports text-only turns, round-trips idempotently, merge
         ['Plan tomorrow', 'You have 2 meetings tomorrow.', 'Mac follow-up', 'Phone offline question'],
       );
 
-      // Tombstone on Mac prevents resurrection from older phone snapshot.
       const stalePhoneSnapshot = await runtime.exportSyncedConversations(phone, 'phone-1', ctx);
       await runtime.tombstoneConversation(mac, macConvId, 1000, ctx);
       const macTombstoneExport = await runtime.exportSyncedConversations(mac, 'mac-1', ctx);
@@ -193,7 +186,6 @@ test('conversation sync exports text-only turns, round-trips idempotently, merge
       assert.equal(tryResurrect.importedCount, 0);
       assert.equal(await runtime.isConversationTombstoned(mac, macConvId, ctx), true);
 
-      // Syncing tombstone to phone tombstones phone conversation cleanly.
       const phoneDel = await runtime.importSyncedConversations(phone, macTombstoneExport, 'phone-1', null, agentConfig, ctx);
       assert.equal(phoneDel.tombstonedCount, 1);
       assert.equal(await runtime.isConversationTombstoned(phone, conv.id, ctx), true);
@@ -225,7 +217,6 @@ test('exportSyncedConversations bounds message count and byte size, and import s
       assert.equal(bounded[0]!.messages.length, 3);
       assert.ok(bounded[0]!.messages[0]!.text.startsWith('msg-8-'));
 
-      // Busy deferral check: submit a queued/pending input on h2 so h2's conversation is busy.
       await runtime.importSyncedConversations(h2, bounded, 'd2', null, agentConfig, ctx);
       const h2Cat = await h2.commit((tx: any) => tx.scanConversations({ order: 'descending' }, 10), ctx);
       const h2ConvId = h2Cat.items[0]!.id;
@@ -260,11 +251,9 @@ test('peer-inference upgrade respects explicit pinConversationOnDevice and force
       const root = await h.root(ctx, { agent: agentConfig });
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), false);
 
-      // Legacy / offline conversation auto-upgrades cleanly.
       assert.equal(await runtime.upgradeConversationPeer(h, root.id, 'mac-1', ctx), true);
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), true);
 
-      // Explicit pin on device prevents automatic upgrade.
       await runtime.pinConversationOnDevice(h, root.id, ctx);
       assert.equal(await runtime.isConversationLockedLocal(h, root.id, ctx), true);
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), false);
@@ -272,7 +261,6 @@ test('peer-inference upgrade respects explicit pinConversationOnDevice and force
       await runtime.grantFreshConversation(h, root.id, 'mac-1', ctx);
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), false);
 
-      // User force upgrade clears local pin.
       assert.equal(await runtime.upgradeConversationPeer(h, root.id, 'mac-1', ctx, { force: true }), true);
       assert.equal(await runtime.isConversationLockedLocal(h, root.id, ctx), false);
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), true);

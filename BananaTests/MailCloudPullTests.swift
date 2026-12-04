@@ -1,12 +1,10 @@
 import XCTest
 import GRDB
 
-/// Message text from Banana Cloud in bulk (MAIL-CLOUD-SYNC §5a): fakes only, no network.
 final class MailCloudPullTests: XCTestCase {
     static let account = "a@example.com"
     typealias Entry = MailCloudFeedPage.Entry
 
-    /// A whole `full` message with a plain body, as the cloud stores it.
     static func full(_ id: String, thread: String? = nil, date: Int64, history: UInt64 = 100) -> GmailMessage {
         let json = """
         {"id":"\(id)","threadId":"\(thread ?? "t-" + id)","historyId":"\(history)","internalDate":"\(date)","labelIds":["INBOX"],
@@ -16,7 +14,6 @@ final class MailCloudPullTests: XCTestCase {
         return try! JSONDecoder().decode(GmailMessage.self, from: Data(json.utf8))
     }
 
-    /// The cloud: a feed, and the content it holds. Records each bulk request.
     actor Cloud: MailCloudFeedSource {
         var entries: [Entry] = []
         var enumerationComplete = true
@@ -30,10 +27,8 @@ final class MailCloudPullTests: XCTestCase {
         func append(_ more: [Entry]) { entries += more }
         var asked: [[String]] = []
         var askedAccounts: [String] = []
-        /// Every bulk request, failed ones included.
         var attempts = 0
         var failure: Error?
-        /// Fail only this many requests, then answer again (a dropped connection that comes back).
         var failuresLeft = Int.max
         var latency: Duration = .zero
         func set(_ entries: [Entry]) { self.entries = entries }
@@ -61,7 +56,6 @@ final class MailCloudPullTests: XCTestCase {
         }
     }
 
-    /// Gmail: answers the per-message path, slowly if asked; counts what it was asked.
     actor Gmail: GmailAPI {
         var messages: [String: GmailMessage] = [:]
         var calls: [String] = []
@@ -85,7 +79,6 @@ final class MailCloudPullTests: XCTestCase {
                 .map { m -> GmailMessage in var h = m; h.payload?.body = nil; return h }
             return GmailThread(id: id, historyId: 100, messages: list)
         }
-        /// How long an attachment read takes before it fails (a body that has to be fetched in parts).
         var attachmentWait: Duration = .zero
         func slowAttachments(_ value: Duration) { attachmentWait = value }
         func attachment(token: String, messageID: String, attachmentID: String) async throws -> GmailPartBody {
@@ -103,7 +96,6 @@ final class MailCloudPullTests: XCTestCase {
         func untrash(token: String, id: String) async throws { XCTFail("no writes") }
     }
 
-    /// Thirty days after the epoch: the fixtures' small dates are old mail, not new arrivals.
     final class Clock: @unchecked Sendable { var now: Int64 = 30 * 86_400_000 }
 
     private func stores() async throws -> MailStores {
@@ -123,7 +115,6 @@ final class MailCloudPullTests: XCTestCase {
         var total: Int { lock.lock(); defer { lock.unlock() }; return count }
     }
 
-    /// The feed applied (as a sync pass does), and a pull over it.
     private func setup(_ cloud: Cloud, gmail: Gmail = Gmail(), clock: Clock = Clock(), accounts: [String] = [account],
                        pace: @escaping @Sendable () -> MailWorkPace = { .full },
                        stored: @escaping @Sendable (String, Int) -> Void = { _, _ in }) async throws -> (MailStores, MailCloudPull) {
@@ -138,10 +129,7 @@ final class MailCloudPullTests: XCTestCase {
         return (stores, MailCloudPull(stores: stores, loader: loader, source: cloud, clock: { clock.now }, pace: pace, sleep: { _ in }, stored: stored))
     }
 
-    /// HTML with more pieces than preparation walks, and no plain part: shown as its words, "deep".
-    /// (Depth alone is no bound: deep content is read flat.)
     static func tooComplex(_ id: String, date: Int64, labels: [String] = ["INBOX"]) -> GmailMessage {
-        // Void elements fill the node budget while keeping the entire fixture under the tag limit.
         let html = "<html><body>" + String(repeating: "<br>", count: MailHTMLPreparer.maximumNodes) + "deep</body></html>"
         let data = Data(html.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         let json = """
@@ -151,11 +139,9 @@ final class MailCloudPullTests: XCTestCase {
         """
         return try! JSONDecoder().decode(GmailMessage.self, from: Data(json.utf8))
     }
-    /// A message whose headers are fine but whose body cannot be stored here (no MIME type).
     static func unstorable(_ id: String, date: Int64, labels: [String] = ["INBOX"]) -> GmailMessage {
         var m = full(id, date: date); m.labelIds = labels; m.payload?.mimeType = ""; return m
     }
-    /// A message whose body Gmail left out of the `full` read: it must be read in parts.
     static func bodyInParts(_ id: String, date: Int64, labels: [String] = ["INBOX"]) -> GmailMessage {
         let json = """
         {"id":"\(id)","threadId":"t-\(id)","historyId":"100","internalDate":"\(date)","labelIds":\(String(decoding: try! JSONEncoder().encode(labels), as: UTF8.self)),
@@ -193,7 +179,6 @@ final class MailCloudPullTests: XCTestCase {
         while try await pull.step(fill: true).worked {}
         let m2 = try await stores.blobs.read { try MailCloudText.text(account: Self.account, gmailID: "m2", in: $0) }
         XCTAssertTrue(m2.contains("monthly rent 2400") && m2.contains("lease.pdf"), "with the message")
-        // The cloud reads m1's attachment after this device stored m1: the feed says so again.
         let prepared = { try await stores.blobs.read { try Row.fetchOne($0, sql: "SELECT made_at, bytes FROM prepared WHERE gmail_id='m1'") } }
         let before = try await prepared()
         await cloud.holdText("m1", [.init(partId: "2", name: "invoice.docx", text: "hetzner invoice")])
@@ -220,7 +205,6 @@ final class MailCloudPullTests: XCTestCase {
         await cloud.hold(dates.enumerated().map { Self.full("m\($0.offset + 1)", date: $0.element) })
         let counts = ProgressCounts()
         let (stores, pull) = try await setup(cloud, stored: { _, count in counts.add(count) })
-        // Rows 10–14 are on screen (an older stretch of the list): they come first.
         _ = try await pull.onScreen((10...14).map { conversation("m\($0)") })
         let first = try await pull.step(fill: true)
         XCTAssertEqual(first.tier, .screen)
@@ -255,7 +239,6 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertTrue(opened)
         let next = try await pull.step(fill: true)
         XCTAssertEqual(next.tier, .screen)
-        // Scrolling away replaces what is wanted: rows no longer on screen are not pulled as such.
         _ = try await pull.onScreen([conversation("m30")])
         let pending = await pull.pending
         XCTAssertEqual(pending.screen, [id("m30")])
@@ -264,7 +247,7 @@ final class MailCloudPullTests: XCTestCase {
     func testWhatTheCloudLacksFallsBackForOpenedRowsAndClearsTheFlagForTheFill() async throws {
         let cloud = Cloud()
         await cloud.set([entry("a", date: 3000), entry("b", date: 2000), entry("c", date: 1000)])
-        await cloud.hold([Self.full("a", date: 3000)])   // b and c: the feed said so, the store no longer has them
+        await cloud.hold([Self.full("a", date: 3000)])
         let (stores, pull) = try await setup(cloud)
         _ = try await pull.open(conversation("b"))
         let opened = try await pull.step(fill: false)
@@ -320,7 +303,7 @@ final class MailCloudPullTests: XCTestCase {
         await cloud.set((1...60).map { entry("m\($0)", date: Int64($0) * 1000) })
         await cloud.hold((1...60).map { Self.full("m\($0)", date: Int64($0) * 1000) })
         let (stores, pull) = try await setup(cloud)
-        _ = try await pull.step(fill: true)    // the newest 25, then the process goes
+        _ = try await pull.step(fill: true)
         let gmail = Gmail()
         let again = MailCloudPull(stores: stores, loader: GmailConversationLoader(stores: stores, writer: MailWriter(stores: stores, sink: nil), api: gmail,
             token: { _ in "fixture" }), source: cloud)
@@ -333,7 +316,6 @@ final class MailCloudPullTests: XCTestCase {
     }
 
     func testStoredCloudMailKeepsNewerLabelsFromTheFeed() async throws {
-        // Invariant 23: the cloud's copy carries an older position than what the feed applied.
         let cloud = Cloud()
         await cloud.set([Entry(id: "a", thread: "t-a", history: "200", date: 1000, labels: ["INBOX", "STARRED"], deleted: nil, content: true)])
         await cloud.hold([Self.full("a", date: 1000, history: 150)])
@@ -347,15 +329,10 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertTrue(ok)
     }
 
-    // MARK: New Inbox mail known only by id (Beta 108: a badge of 4, an Inbox without them)
-
     private func fetchState(_ stores: MailStores, _ m: String) async throws -> Int? {
         try await stores.index.read { try Int.fetchOne($0, sql: "SELECT fetch_state FROM message WHERE gmail_id=?", arguments: [m]) }
     }
 
-    /// One message in the batch whose HTML the preparer refuses used to fail the whole batch, and
-    /// the same newest-first batch was asked again on every kick: nothing in it, nor in any later
-    /// account, was ever stored. Now the others are stored and it is listed with its headers.
     func testOneMessageThatCannotBeStoredDoesNotHoldBackItsBatch() async throws {
         let cloud = Cloud()
         await cloud.set((1...5).map { entry("m\($0)", date: Int64($0) * 1000) })
@@ -374,8 +351,6 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertFalse(idle.worked, "no batch is asked again and again")
     }
 
-    /// HTML beyond what native text is made from (here more pieces than are walked) is stored with
-    /// its words, once: it is not pulled and prepared again on every screen change.
     func testAMessageTooComplexToMakeNativeIsStoredOnceWithItsWords() async throws {
         let cloud = Cloud()
         await cloud.set([entry("d", date: 2000), entry("p", date: 1000)])
@@ -387,15 +362,13 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertEqual(step.problems, [])
         let body = try await MailBlobStore(stores: stores).prepared(account: Self.account, messageID: "d")
         XCTAssertEqual(body?.text.blocks.map { $0.runs.map(\.text).joined() }.joined(), "deep")
-        _ = try await pull.onScreen([conversation("p"), conversation("d")])   // the rows move
+        _ = try await pull.onScreen([conversation("p"), conversation("d")])
         let again = try await pull.step(fill: true)
         XCTAssertFalse(again.worked, "nothing left to pull")
         let asked = await cloud.asked
         XCTAssertEqual(asked.count, 1)
     }
 
-    /// New mail is listed as soon as its batch arrives, before any body is made: a body that has to
-    /// be read in parts does not keep the rows of its batch off the list.
     func testArrivalsAreListedBeforeTheirBodiesAreMade() async throws {
         let cloud = Cloud(), clock = Clock(), gmail = Gmail()
         let entries = [entry("n1", date: clock.now - 60_000, labels: ["INBOX", "UNREAD"]),
@@ -408,7 +381,6 @@ final class MailCloudPullTests: XCTestCase {
         let reader = MailIndexReader(stores: stores)
         let inbox = PageRequest(view: .unified(.inbox), account: nil, filters: [], before: nil, limit: 50)
         let step = Task { try await pull.step(fill: true) }
-        // Wait until the body read in parts has started: the batch is not done.
         for _ in 0..<500 where !(await gmail.calls.contains("attachment:n2")) { try await Task.sleep(for: .milliseconds(10)) }
         let calls = await gmail.calls
         XCTAssertTrue(calls.contains("attachment:n2"))
@@ -421,9 +393,6 @@ final class MailCloudPullTests: XCTestCase {
         _ = try? await step.value
     }
 
-    /// New Inbox mail known only by id is not listed until its headers arrive, so it comes first,
-    /// newest first, even while the work pace stops the screen and the fill (a warm device, Low
-    /// Power Mode). Archived new mail and old mail wait for the fill.
     func testNewInboxArrivalsComeFirstWhateverThePace() async throws {
         let cloud = Cloud(), clock = Clock()
         let old = (1...30).map { entry("o\($0)", date: Int64($0) * 1000) }
@@ -457,8 +426,6 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertEqual(archived, 0, "not in the Inbox: left to the fill")
     }
 
-    /// An arrival the network dropped goes the per-message way at once and is asked again after the
-    /// retry time, without another push and without asking in a loop meanwhile.
     func testAnArrivalTheNetworkDroppedIsAskedAgainAfterItsRetryTime() async throws {
         let cloud = Cloud(), clock = Clock()
         await cloud.set([entry("n1", date: clock.now - 60_000, labels: ["INBOX", "UNREAD"])])
@@ -484,8 +451,6 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertNil(none, "nothing left waiting")
     }
 
-    /// An arrival the cloud does not hold yet: the per-message way at once, then asked again later,
-    /// each wait longer than the last, never in a loop.
     func testAnArrivalTheCloudLacksIsAskedAgainLaterNotInALoop() async throws {
         let cloud = Cloud(), clock = Clock()
         await cloud.set([entry("n1", date: clock.now - 60_000, content: false, labels: ["INBOX", "UNREAD"])])
@@ -509,8 +474,6 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertEqual(asked.count, 3)
     }
 
-    /// One account's long backlog no longer keeps another account's newer mail waiting: the fill
-    /// takes the newest across accounts (it used to take the first account that had any).
     func testTheFillGoesNewestFirstAcrossAccounts() async throws {
         let cloud = Cloud(), other = "b@example.com"
         await cloud.set((1...40).map { entry("a\($0)", date: Int64($0) * 1000) }, for: Self.account)
@@ -527,7 +490,6 @@ final class MailCloudPullTests: XCTestCase {
     }
 }
 
-/// The live source with the cloud: a push catches up; a row on screen opens with its text here.
 @MainActor final class MailCloudPullLiveTests: XCTestCase {
     private final class Access: MailAccountAccess {
         var connectedAccountIDs = [MailCloudPullTests.account]
@@ -559,13 +521,13 @@ final class MailCloudPullTests: XCTestCase {
             var latest: MailListSnapshot?
             let observation = source.observeList(scope, limit: 50) { latest = $0 }
             source.activate()
-            source.askGmail(scope) // The visible list's bottom edge can ask before routing is known.
+            source.askGmail(scope)
             let deadline = ContinuousClock.now + .seconds(3)
             while ContinuousClock.now < deadline {
                 if await cloud.pageCalls > 0, latest?.hasMore == !complete, latest?.remote == nil { break }
                 await Task.yield()
             }
-            source.askGmail(scope) // Repeated bottom-edge callbacks must remain local/cloud-owned.
+            source.askGmail(scope)
             source.checkNow()
             for _ in 0..<100 { await Task.yield() }
             let calls = await gmail.listCalls
@@ -609,7 +571,6 @@ final class MailCloudPullTests: XCTestCase {
         await cloud.set([Entry(id: "n1", thread: "t-n1", history: "100", date: 5000, labels: ["INBOX", "UNREAD"], deleted: nil, content: true)])
         await cloud.hold([MailCloudPullTests.full("n1", date: 5000)])
         let (stores, source) = try await source(cloud: cloud, gmail: gmail)
-        // Mail is not on screen (never activated): only the push's window runs anything.
         let ok = await source.catchUpFromPush(budget: .seconds(5))
         XCTAssertTrue(ok)
         let body = await source.body(id("n1"))
@@ -621,8 +582,6 @@ final class MailCloudPullTests: XCTestCase {
     }
     typealias Entry = MailCloudFeedPage.Entry
 
-    /// Mail on screen, the cloud pull dropped by the network: the new message is asked again at its
-    /// retry time and listed, with no push and no reopening of Mail. The badge's count follows the list.
     func testANewArrivalTheNetworkDroppedLoadsWhileMailIsOpenWithoutAnotherPush() async throws {
         let cloud = MailCloudPullTests.Cloud(), gmail = MailCloudPullTests.Gmail()
         let date = Int64(Date().timeIntervalSince1970 * 1000) - 60_000
@@ -630,7 +589,7 @@ final class MailCloudPullTests: XCTestCase {
         await cloud.hold([MailCloudPullTests.full("n1", date: date, labels: ["INBOX", "UNREAD"])])
         await cloud.fail(URLError(.networkConnectionLost), times: 1)
         let (stores, source) = try await source(cloud: cloud, gmail: gmail)
-        _ = await source.catchUpFromPush(includeContent: false)   // the feed only: n1 known by id
+        _ = await source.catchUpFromPush(includeContent: false)
         var unread: [Int] = []
         let places = source.observePlaces { unread.append($0.mailboxCounts[.inbox]?.unread.value ?? 0) }
         defer { places.cancel() }
@@ -653,8 +612,6 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertEqual(unread.last, 1, "counted once listed")
     }
 
-    /// Inside a push's window: a pull the network dropped is tried again when its retry time
-    /// comes inside the window.
     func testAPushRetriesAPullTheNetworkDroppedInsideItsWindow() async throws {
         let cloud = MailCloudPullTests.Cloud(), gmail = MailCloudPullTests.Gmail()
         let date = Int64(Date().timeIntervalSince1970 * 1000) - 60_000
@@ -670,10 +627,6 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertEqual(attempts, 2)
     }
 
-    /// The user-visible effect, measured honestly on the component: the time from opening a
-    /// conversation to its text being readable, with a modelled 150 ms per network request.
-    /// Before: the per-message path a conversation took when opened (a thread read, then the
-    /// body). After: the row was on screen first, so its text was pulled before the open.
     func testOpeningARowThatWasOnScreenFindsItsTextAlreadyHere() async throws {
         let latency = Duration.milliseconds(150)
         let messages = (1...12).map { MailCloudPullTests.full("m\($0)", date: Int64($0) * 1000) }
@@ -693,10 +646,6 @@ final class MailCloudPullTests: XCTestCase {
         func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
         let opened = ["m5", "m6", "m7", "m8", "m9"]
 
-        // Before: the open's critical path as it was, a thread read then the body read (each a
-        // modelled round trip plus the profile check), timed on the loader directly. (Timed
-        // through a live source, the fake mailbox's sync backoff also held the per-message queue,
-        // which would overstate it.)
         let gmail = MailCloudPullTests.Gmail()
         await gmail.hold(messages); await gmail.slow(latency)
         let (beforeStores, _) = try await source(cloud: nil, gmail: gmail)
@@ -712,16 +661,14 @@ final class MailCloudPullTests: XCTestCase {
             beforeMS.append(Double(d.seconds) * 1000 + Double(d.attoseconds) / 1e15)
         }
 
-        // After: the cloud holds the text; the rows are on screen for a moment before the tap.
         let cloud = MailCloudPullTests.Cloud(), quiet = MailCloudPullTests.Gmail()
         await cloud.set(entries); await cloud.hold(messages); await cloud.slow(latency)
         let (_, after) = try await source(cloud: cloud, gmail: quiet)
-        _ = await after.catchUpFromPush(includeContent: false)   // the feed only: rows known, no text yet
+        _ = await after.catchUpFromPush(includeContent: false)
         let early = await after.body(id("m7"))
         XCTAssertEqual(early, .notOnDevice, "nothing pulled before the row is shown")
         after.setVisible(true)
         after.onScreen(opened.map { MailConversationID(account: MailCloudPullTests.account, thread: "t-" + $0) })
-        // The rows stay on screen until their text is here (a person reading the list), timed.
         let shown = ContinuousClock.now
         var ready = false
         while !ready, ContinuousClock.now - shown < .seconds(10) {
@@ -745,13 +692,10 @@ final class MailCloudPullTests: XCTestCase {
     }
 }
 
-/// Preparation happens ahead: on arrival from the cloud, after a preparer change, and an open
-/// reads prepared output (MAIL-ENGINE 10.2). Fakes only.
 @MainActor final class MailPrepareAheadTests: XCTestCase {
     typealias Entry = MailCloudFeedPage.Entry
     static let account = MailCloudPullTests.account
 
-    /// A newsletter-sized HTML message (about 60 KB): paragraphs, links, emphasis, a table.
     static func html(_ id: String, date: Int64) -> GmailMessage {
         var html = "<html><body><table><tr><td><h1>Issue \(id)</h1></td></tr></table>"
         for n in 0..<220 {
@@ -779,7 +723,6 @@ final class MailCloudPullTests: XCTestCase {
     private func id(_ m: String) -> MailMessageID { MailMessageID(account: Self.account, message: m) }
     private func conversation(_ m: String) -> MailConversationID { MailConversationID(account: Self.account, thread: "t-" + m) }
 
-    /// Originals stored through the cloud pull, prepared as they arrive.
     private func stored(_ messages: [GmailMessage]) async throws -> (MailStores, GmailConversationLoader, MailCloudPull) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("prepare-ahead-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -796,7 +739,6 @@ final class MailCloudPullTests: XCTestCase {
         while try await pull.step(fill: true).worked {}
         return (stores, loader, pull)
     }
-    /// Marks every prepared body as made by the previous preparer: what a version change does.
     private func bumpVersion(_ stores: MailStores) async throws {
         try await stores.blobs.write { try $0.execute(sql: "UPDATE prepared SET prep_version=?", arguments: [MailHTMLPreparer.version - 1]) }
     }
@@ -837,7 +779,6 @@ final class MailCloudPullTests: XCTestCase {
         for n in 1...count { let ok = try await current(stores, "m\(n)"); XCTAssertTrue(ok, "m\(n)") }
         let idle = try await pass.step()
         XCTAssertEqual(idle, MailReprepare.Step())
-        // Stopped (warm, Low Power, Mail not in use): nothing runs.
         try await bumpVersion(stores)
         let stopped = MailReprepare(stores: stores, loader: loader, pace: { .stopped })
         let none = try await stopped.step()
@@ -856,8 +797,6 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertEqual(none, [])
     }
 
-    /// The live source: an open reads what is prepared and never calls the preparer; it prepares
-    /// on open only when nothing current is there. Also measures open → text readable, p50/p95.
     func testOpeningReadsPreparedOutputAndMeasuresTheOpen() async throws {
         let messages = (1...24).map { Self.html("m\($0)", date: Int64($0) * 1000) }
         let (stores, _, _) = try await stored(messages)
@@ -867,9 +806,6 @@ final class MailCloudPullTests: XCTestCase {
 
         func percentile(_ values: [Double], _ p: Double) -> Double { let s = values.sorted(); return s[min(s.count - 1, Int((Double(s.count - 1) * p).rounded()))] }
         func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
-        /// Open → the reader has the body and its styled blocks (the conversation read, the body
-        /// read and decode, styling off the main thread; not SwiftUI layout). `styling` is that
-        /// styling's own cost, which no longer runs on the main thread.
         func open(_ m: String) async -> (total: Double, styling: Double) {
             let start = ContinuousClock.now
             let reader = MailReaderModel(id: conversation(m), source: source)
@@ -888,7 +824,6 @@ final class MailCloudPullTests: XCTestCase {
             return (total, styling)
         }
 
-        /// As it was: the body read, then styled on the main thread when the card is drawn.
         func openStyledOnMain(_ m: String) async -> (total: Double, main: Double) {
             let start = ContinuousClock.now
             let observation = source.observeConversation(conversation(m)) { _ in }
@@ -902,7 +837,6 @@ final class MailCloudPullTests: XCTestCase {
             return (ms(start.duration(to: .now)), ms(s0.duration(to: .now)))
         }
 
-        // Prepared ahead: no preparation on open at all.
         source.setVisible(true)
         var oldTotal: [Double] = [], oldMain: [Double] = []
         for n in 1...12 { let r = await openStyledOnMain("m\(n)"); oldTotal.append(r.total); oldMain.append(r.main) }
@@ -911,9 +845,6 @@ final class MailCloudPullTests: XCTestCase {
         var counts = await source.preparationCounts()
         XCTAssertEqual(counts.onRequest, 0, "an open with a prepared body never calls the preparer")
 
-        // A preparer change with no walk (as before this change): each open prepares on request.
-        // Timed on the path an open's body request takes (`GmailConversationLoader.body`), then
-        // the reader's read and styling. Counted: every one is a preparation on request.
         source.setVisible(false)
         try await bumpVersion(stores)
         let staleNow = try await current(stores, "m1")
@@ -932,11 +863,9 @@ final class MailCloudPullTests: XCTestCase {
         let onOpen = await unwalked.preparedOnRequest
         XCTAssertEqual(onOpen, 12, "without the walk, every stale open prepared on request")
 
-        // With the walk: a preparer change is made good newest first while Mail is open.
         try await bumpVersion(stores)
         let aheadBefore = await source.preparationCounts().ahead
         source.setVisible(true)
-        // After the walk: every body current again; opens prepare nothing.
         let walkStart = ContinuousClock.now
         while ContinuousClock.now - walkStart < .seconds(60) {
             var all = true

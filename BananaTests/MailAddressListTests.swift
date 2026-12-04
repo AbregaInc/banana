@@ -1,11 +1,5 @@
 import XCTest
 
-/// Reading an address header (MAIL-ENGINE 10.8, RFC 5322 section 3.4).
-///
-/// The reader is for text a stranger wrote, so each test is one shape such text takes, and
-/// what it asks of the answer is the same every time: something *defined* comes back, nothing
-/// that was written is lost without being said (an unreadable piece is kept as one), and
-/// what the sender put apart stays apart — a name is never merged into the address beside it.
 final class MailAddressListTests: XCTestCase {
 
     private func parse(_ text: String) -> MailAddressList { MailAddressList.parse(text) }
@@ -14,8 +8,6 @@ final class MailAddressListTests: XCTestCase {
         if case .mailbox(let mailbox) = item { return mailbox }
         return nil
     }
-
-    // MARK: - The ordinary shapes
 
     func testAnAddressWithNoDisplayNameIsAMailboxWithNoName() {
         let list = parse("bob@example.com")
@@ -56,8 +48,6 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertEqual(parse("a@x.com,\r\n\tb@x.com").mailboxes.map(\.address), ["a@x.com", "b@x.com"])
     }
 
-    /// Two bare addresses with no comma between them are not two mailboxes but one thing that
-    /// cannot be read: which is whose cannot be told, and the first is the one a forger chose.
     func testTwoBareAddressesWithNoSeparatorAreOneItemThatCannotBeRead() {
         let list = parse("a@x.com b@x.com")
         XCTAssertEqual(list.items, [.unreadable("a@x.com b@x.com")])
@@ -65,10 +55,6 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertEqual(parse("a@x.com b@x.com c@x.com").items.count, 1)
     }
 
-    // MARK: - What is in quotes is a name, never an address (L11)
-
-    /// The four shapes of the code review's first table: a quoted string holding the victim's
-    /// address, beside something an address-trying reader would have taken for the sender.
     func testAQuotedNameBesideABareAddressIsItsNameAndNotASecondAddress() {
         let list = parse(#""ceo@victim.example" attacker@evil.example"#)
         XCTAssertEqual(list.items, [.mailbox(MailAddress(name: "ceo@victim.example", address: "attacker@evil.example"))])
@@ -116,8 +102,6 @@ final class MailAddressListTests: XCTestCase {
         }
     }
 
-    // MARK: - Groups
-
     func testAGroupGivesItsMembers() {
         let list = parse(#"Team: a@x.com, "B" <b@x.com>;"#)
         XCTAssertEqual(list.items, [.mailbox(MailAddress(name: nil, address: "a@x.com")),
@@ -153,10 +137,6 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertEqual(parse("a: b: c@x.com;").mailboxes.map(\.address), ["c@x.com"])
     }
 
-    // MARK: - A name with no address, an address with no name
-
-    /// Nothing that was written is dropped: text with no usable address is kept as such, so a
-    /// reader knows something was there and could not be read.
     func testANameWithNoAddressIsKeptAsUnreadable() {
         XCTAssertEqual(parse("John Smith").items, [.unreadable("John Smith")])
         XCTAssertEqual(parse("a@x.com, nonsense, b@x.com").items.map { mailbox($0)?.address ?? "?" },
@@ -182,17 +162,12 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertTrue(parse("bob@localhost").hasUnreadable)
     }
 
-    // MARK: - Unbalanced quotes, brackets and comments
-
-    /// A quote that never closes is a character; the address after it is still found.
     func testAQuoteThatNeverClosesIsText() {
         let list = parse(#""Bob <bob@example.com>"#)
         XCTAssertEqual(list.mailboxes.map(\.address), ["bob@example.com"])
         XCTAssertEqual(list.mailboxes.first?.name, "\"Bob")
     }
 
-    /// An address is found only in brackets that close: `Bob <bob@example.com` is not read as
-    /// bob@example.com, which is what "closes" would have to mean to be a statement about it.
     func testABracketThatNeverClosesIsTextAndNoAddressIsTakenFromIt() {
         let list = parse("Bob <bob@example.com")
         XCTAssertTrue(list.mailboxes.isEmpty)
@@ -222,10 +197,6 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertEqual(parse("Bob <bob@example.com> Alice <alice@example.com>").mailboxes.map(\.name), ["Bob", "Alice"])
     }
 
-    // MARK: - Spoofing shapes: a name is not an address
-
-    /// `from-name-is-address`: the name says one address and the brackets another. Both are
-    /// kept, apart, and `displayName` is what refuses the name.
     func testANameThatIsAnAddressStaysApartFromTheRealAddress() {
         let list = parse(#""noor@plan.example" <x@evil.example>"#)
         XCTAssertEqual(list.items, [.mailbox(MailAddress(name: "noor@plan.example", address: "x@evil.example"))])
@@ -242,21 +213,16 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertNil(MailAddressRules.displayName(list.mailboxes[0].name, address: "x@evil.example"))
     }
 
-    /// With no quotes at all the words before the brackets are still the name: one mailbox
-    /// whose name looks like an address, not two mailboxes.
     func testAnUnquotedAddressBeforeBracketsIsTheNameNotASecondMailbox() {
         let list = parse("noor@plan.example <x@evil.example>")
         XCTAssertEqual(list.items, [.mailbox(MailAddress(name: "noor@plan.example", address: "x@evil.example"))])
     }
 
-    /// Two bracketed addresses in a row are two mailboxes: neither is hidden behind the other.
     func testTwoBracketedAddressesInARowAreTwoMailboxes() {
         let list = parse("Sam <sam@plan.example> <x@evil.example>")
         XCTAssertEqual(list.mailboxes.map(\.address), ["sam@plan.example", "x@evil.example"])
     }
 
-    /// What an encoded word decodes to is a name and nothing else: it cannot add an address, a
-    /// comma or a group, because the list was split before anything was decoded.
     func testAnEncodedWordThatDecodesToAnAddressAddsNoMailbox() {
         let angle = parse("=?utf-8?Q?Bob_=3Cevil=40x.com=3E?= <bob@example.com>")
         XCTAssertEqual(angle.mailboxes.map(\.address), ["bob@example.com"])
@@ -267,16 +233,12 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertEqual(comma.mailboxes.map(\.address), ["real@y.com"])
     }
 
-    /// `correspondent-poison`: a name planted on a lookalike address is the same name on a
-    /// different address, and is kept as that: a name never decides who someone is.
     func testTheSameNameOnAnotherAddressIsAnotherPerson() {
         let real = parse("Jane Park <jane.park@plan.example>").mailboxes[0]
         let fake = parse(#""Jane Park" <jane.park@z0-ai.example>"#).mailboxes[0]
         XCTAssertEqual(real.name, fake.name)
         XCTAssertNotEqual(real.key, fake.key)
     }
-
-    // MARK: - Domains
 
     func testAHomographDomainIsGivenInItsPunycodeForm() {
         let list = parse("Apple Support <support@\u{0430}pple.com>")
@@ -289,15 +251,11 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertEqual(parse("<üser@example.com>").mailboxes.map(\.address), ["üser@example.com"])
     }
 
-    // MARK: - Right-to-left and zero-width
-
     func testDirectionControlsAndInvisibleCharactersAreRemovedFromANameAndKeptOutOfAnAddress() {
         let name = parse("\u{202E}Alice\u{200B} <a@x.com>")
         XCTAssertEqual(name.mailboxes.first?.name, "Alice")
         XCTAssertEqual(name.mailboxes.first?.address, "a@x.com")
 
-        // In an address they are not removed — that would turn the sender's mailbox into a
-        // different, real one — the address is refused and kept as unreadable.
         let address = parse("Sam <sam\u{200B}@plan.example>")
         XCTAssertTrue(address.mailboxes.isEmpty)
         XCTAssertTrue(address.hasUnreadable)
@@ -309,8 +267,6 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertEqual(list.mailboxes.first?.name, "שלום עולם")
     }
 
-    // MARK: - Names with line breaks and controls
-
     func testAFoldedHeaderReadsLikeAnUnfoldedOne() {
         XCTAssertEqual(parse("Bob\r\n Smith\r\n <bob@example.com>").mailboxes.first?.name, "Bob Smith")
     }
@@ -320,10 +276,6 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertEqual(list.mailboxes.first?.name, "abc")
     }
 
-    // MARK: - Incomplete input
-
-    /// A value that was cut may end in half an address. "b@example.co" is a whole address and
-    /// "b@example.com" cut at the o is not a different one, so the last piece goes either way.
     func testWhenTheTextWasCutTheLastPieceIsLeftOutAndTheListIsIncomplete() {
         let list = MailAddressList.parse("a@example.com, b@example.co", isComplete: false)
         XCTAssertEqual(list.mailboxes.map(\.address), ["a@example.com"])
@@ -341,8 +293,6 @@ final class MailAddressListTests: XCTestCase {
         XCTAssertGreaterThan(list.mailboxes.count, 1_000)
         XCTAssertLessThanOrEqual(list.mailboxes.count, MailAddressList.maxInputCharacters / entry.count)
     }
-
-    // MARK: - Size
 
     func testAHundredThousandCharacterWordIsOneUnreadablePieceCutShort() {
         let list = parse(String(repeating: "x", count: 100_000))

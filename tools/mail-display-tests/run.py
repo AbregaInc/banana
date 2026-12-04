@@ -18,8 +18,6 @@ if not a.checks_only and subprocess.run(['pgrep', '-x', 'xcodebuild'], capture_o
 paths = [root / 'Banana/Model/Mail/MailContract.swift',
          root / 'Banana/Model/MailUI/Pure/MailRowDisplay.swift',
          root / 'Banana/Model/MailUI/Pure/MailScheduleCopy.swift']
-# Compile the actual subject cleaner and toast value; the remaining toast actions depend
-# on the triage model and are unrelated to row preparation. No display/row adapters.
 toast = root / 'Banana/Model/MailUI/Pure/MailToastText.swift'
 s = toast.read_text()
 start = s.index('    static func cleanSubject(')

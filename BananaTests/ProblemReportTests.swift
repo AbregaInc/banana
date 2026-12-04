@@ -1,10 +1,6 @@
 import XCTest
 
-/// Problem reports (docs/design/PROBLEM-REPORTS.md): scrubbing the log, the daily allowance, the
-/// request body, and the outbox that keeps reports until the service has them.
 final class ProblemReportTests: XCTestCase {
-
-    // MARK: - Scrubbing
 
     func testScrubbingTakesOutWhatIsTheirsAndKeepsTheReadings() {
         let line = #"11-08 09:14:02.118  PLAY "Dinner with Sam"  local playing@1.00x"#
@@ -18,7 +14,6 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertEqual(ReportScrubber.scrub("call +1 (415) 555-0134 now"), "call ‹› now")
         XCTAssertEqual(ReportScrubber.scrub("account 4111111111111111 charged"), "account ‹› charged")
 
-        // The log's own words and numbers stay.
         let power = "11-08 09:15:00.002  ⚡ POWER 60s  cpu=12.5% avg/40.1% max mem=512MB wakeups=1234 syscalls=12345678 csw=9876543"
         XCTAssertEqual(ReportScrubber.scrub(power), power)
         let storm = "11-08 09:15:00.002  🌀 STORM: occurrences↻ at 154/s  cpu=92% over 15s — occurrences↻×2310 TodayView×2290"
@@ -28,20 +23,15 @@ final class ProblemReportTests: XCTestCase {
     }
 
     func testMarkedValuesGoWhateverTheyLookLike() {
-        let title = ReportScrubber.mark("Pick up Lina")   // what PlaybackDiagnostics.personal writes
+        let title = ReportScrubber.mark("Pick up Lina")
         let line = "↻ missed  \(title): moved on to Nov 9, 3 missed"
-        // Reads as it is in the local log…
         XCTAssertTrue(line.contains("Pick up Lina"))
-        // …and is gone from a report.
         XCTAssertEqual(ReportScrubber.scrub(line), "↻ missed  ‹›: moved on to Nov 9, 3 missed")
-        // A mark inside the value can't end the span early; an unclosed mark takes the rest.
         XCTAssertEqual(ReportScrubber.scrub("a " + ReportScrubber.mark("x\u{2069}y") + " b"), "a ‹› b")
         XCTAssertEqual(ReportScrubber.scrub("a \u{2068}secret"), "a ‹›")
         XCTAssertEqual(ReportScrubber.scrub(lines: (1...300).map { "line \($0)" }).count, 200)
         XCTAssertEqual(ReportScrubber.scrub(lines: (1...300).map { "line \($0)" }).last, "line 300")
     }
-
-    // MARK: - Allowance
 
     func testAKindGoesThreeTimesADay() {
         var allowance = ProblemReportAllowance()
@@ -53,8 +43,6 @@ final class ProblemReportTests: XCTestCase {
         let tomorrow = morning.addingTimeInterval(86_400)
         XCTAssertTrue(allowance.take("storm", now: tomorrow, calendar: calendar), "a new day starts again")
     }
-
-    // MARK: - The request
 
     private let device = ProblemReport.Device(platform: "iphone", channel: "testflight", variant: "beta",
                                               version: "1.0 (84)", os: "27.1", model: "iPhone18,1")
@@ -109,8 +97,6 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([String: ProblemReport.Value].self, from: JSONEncoder().encode(values)), values)
     }
 
-    // MARK: - The outbox
-
     private func folder() -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("problem-reports-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
@@ -139,7 +125,6 @@ final class ProblemReportTests: XCTestCase {
         await outbox.add(first, device: device)
         await outbox.add(second, device: device)
 
-        // Offline: nothing is lost, and the next try waits.
         service.answers = [nil]
         let now = Date()
         let offline = await outbox.send(host: "service.test", transport: transport, now: now, automatic: true)?.value
@@ -149,7 +134,6 @@ final class ProblemReportTests: XCTestCase {
         let tooSoon = await outbox.send(host: "service.test", transport: transport, now: now.addingTimeInterval(5), automatic: true)
         XCTAssertNil(tooSoon, "backs off after a failure")
 
-        // Back online, a minute later: both go, oldest first.
         let sent = await outbox.send(host: "service.test", transport: transport, now: now.addingTimeInterval(61), automatic: true)?.value
         XCTAssertEqual(sent, 2)
         XCTAssertEqual(service.ids, ["first-0001", "first-0001", "second-0001"])
@@ -200,14 +184,12 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertFalse(allowed)
     }
 
-    // MARK: - The main thread's stack
-
     func testTheMainThreadsStackIsReadWhileItWaits() throws {
         MainThreadSampler.remember()
         let done = DispatchSemaphore(value: 0)
         var sample: String?
         DispatchQueue.global().async {
-            usleep(100_000)   // the main thread is in the wait below by now
+            usleep(100_000)
             sample = MainThreadSampler.sample()
             done.signal()
         }

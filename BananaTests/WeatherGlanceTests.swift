@@ -1,7 +1,5 @@
 import XCTest
 
-/// The plan's weather chip shows the hour it is now for today, and midday for another day
-/// (`WeatherGlance`).
 final class WeatherGlanceTests: XCTestCase {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -31,7 +29,6 @@ final class WeatherGlanceTests: XCTestCase {
     }
 
     func testAForecastThatStartsLaterShowsItsNearestHour() {
-        // The forecast for today may begin at the hour it was fetched.
         XCTAssertEqual(WeatherGlance.hourIndex(of: hours(of: 8, from: 18), on: at(8, 0), now: at(8, 15), calendar: calendar), 0)
     }
 
@@ -40,7 +37,6 @@ final class WeatherGlanceTests: XCTestCase {
     }
 }
 
-/// The forecast is never on screen without Apple Weather's mark and legal link (App Review 5.2.5).
 final class WeatherAttributionFooterTests: XCTestCase {
     private let light = URL(string: "https://weatherkit.apple.com/assets/branding/combined-mark-light.png")!
     private let dark = URL(string: "https://weatherkit.apple.com/assets/branding/combined-mark-dark.png")!

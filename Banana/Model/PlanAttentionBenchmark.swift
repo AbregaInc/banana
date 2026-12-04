@@ -2,7 +2,6 @@
 import Darwin
 import Foundation
 
-/// Same-binary comparison, available only inside the isolated scale fixture.
 @MainActor
 enum PlanAttentionBenchmark {
     struct Sample: Codable {
@@ -67,8 +66,6 @@ enum PlanAttentionBenchmark {
             index.forEachDueRoutine(in: rows, routines: routines, now: time) { _, _ in result += 1 }
             return result
         }
-        // Completing, skipping or rescheduling a cue replaces its occurrence snapshot.
-        // A routine's kind can change independently, and the clock can also move backwards.
         var edited = mixed
         edited[0].completed = true
         edited[1].start = now

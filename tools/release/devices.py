@@ -24,7 +24,6 @@ import tempfile
 import time
 
 KINDS = {"phone": ("iPhone", "BANANA_RELEASE_PHONE_MODEL"), "ipad": ("iPad", "BANANA_RELEASE_PAD_MODEL")}
-# Words in devicectl/xcodebuild output that mean "try again when the device is back".
 TRANSIENT = ("locked", "passcode", "unavailable", "not connected", "disconnected", "timed out",
              "timeout", "tunnel", "could not connect", "connection", "not reachable", "unreachable",
              "kAMDMobileImageMounter", "busy", "0xe8000065", "DeviceNotAvailable")

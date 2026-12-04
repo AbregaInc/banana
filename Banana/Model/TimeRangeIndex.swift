@@ -1,7 +1,5 @@
 import Foundation
 
-/// Immutable interval tree. A visible range visits matching records and the tree paths to them,
-/// rather than scanning all retained history. Subtree maxima preserve long/overnight intervals.
 struct TimeRangeIndex<Element> {
     private let rows: [Element]
     private let starts: [Date]
@@ -11,7 +9,6 @@ struct TimeRangeIndex<Element> {
     init(_ values: [Element], start: (Element) -> Date, end: (Element) -> Date) {
         let dates = values.map(start)
         if dates.indices.dropFirst().allSatisfy({ dates[$0 - 1] <= dates[$0] }) {
-            // The published timeline is normally chronological. Share its array storage.
             rows = values
             starts = dates
         } else {
@@ -25,8 +22,6 @@ struct TimeRangeIndex<Element> {
 
     private static func subtreeMaxima(_ ends: [Date]) -> [Date] {
         var maxima = ends
-        // Each midpoint starts with its own end. Visit only nonempty children and
-        // acquire mutable access to the output array once for the whole construction.
         maxima.withUnsafeMutableBufferPointer { buffer in
             func build(_ lower: Int, _ upper: Int) -> Date {
                 let middle = (lower + upper) / 2
@@ -58,8 +53,6 @@ struct TimeRangeIndex<Element> {
     }
 }
 
-/// Calendar boundaries are computed once per visible day, never once per retained event.
-/// Uses calendar arithmetic so spring/fall DST days retain their actual 23/25-hour length.
 struct CalendarDayRange {
     let start: Date
     let end: Date
@@ -75,8 +68,6 @@ struct CalendarDayRange {
     }
 }
 
-/// Finds the first source record within a strict one-minute tolerance, without scanning
-/// history in every event view. Neighboring buckets preserve matches across minute boundaries.
 struct MinuteMatchIndex<Element> {
     private struct Entry { let order: Int; let date: Date; let value: Element }
     private var buckets: [Int: [Entry]] = [:]

@@ -80,7 +80,6 @@ final class MailRemovalCoordinatorTests: XCTestCase {
         let pending = try await intent.pendingRemovalReviews()
         XCTAssertEqual(pending, [review.id])
         XCTAssertEqual(try Data(contentsOf: protected), Data([42]))
-        // Correct the invalid cache reference; no user file is deleted by repair.
         try await stores.blobs.write { try $0.execute(sql: "UPDATE attachment SET path=NULL") }
         try await coordinator.recover(at: 3)
         let remaining = try await intent.pendingRemovalReviews()

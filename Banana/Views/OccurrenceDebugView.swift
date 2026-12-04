@@ -1,9 +1,6 @@
 #if DEBUG
 import SwiftUI
 
-/// Throwaway inspector for the L1 occurrence engine — shown under `--occurrences`. Dumps the
-/// merged timeline (authored cues + derived + external meetings) grouped by day so we can
-/// sanity-check the producers/store before rewiring the real Today view.
 struct OccurrenceDebugView: View {
     @ObservedObject private var store = OccurrenceStore.shared
     @State private var loaded = false

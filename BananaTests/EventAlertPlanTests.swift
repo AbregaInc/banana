@@ -1,9 +1,5 @@
 import XCTest
 
-/// Which calendar events get a "starting soon" notification.
-///
-/// A notification that never arrives is indistinguishable from an event that never had one, so
-/// the rules are tested directly rather than left to be noticed in the wild.
 final class EventAlertPlanTests: XCTestCase {
 
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -41,8 +37,6 @@ final class EventAlertPlanTests: XCTestCase {
         XCTAssertTrue(items.isEmpty)
     }
 
-    /// An event still to come whose only lead has already passed is worth announcing immediately,
-    /// not dropping — otherwise a 30-minute lead silently loses everything in the next half hour.
     func testAnImminentEventStillFiresRatherThanBeingDropped() {
         let items = EventAlertPlan.items(from: [event("soon", inMinutes: 5)], leads: [30], now: now)
         XCTAssertEqual(items.count, 1)
@@ -56,16 +50,12 @@ final class EventAlertPlanTests: XCTestCase {
         XCTAssertTrue(items.isEmpty)
     }
 
-    /// iOS keeps 64 pending notifications for the whole app and silently drops the rest, so events
-    /// take a bounded share rather than starving the bedtime and leave-by alerts.
     func testThePendingCountIsCapped() {
         let many = (0..<200).map { event("e\($0)", inMinutes: Double($0 + 1) * 10) }
         let items = EventAlertPlan.items(from: many, leads: [5], now: now)
         XCTAssertEqual(items.count, EventAlertPlan.maximumPending)
     }
 
-    /// When capped, the SOONEST events must survive — a cap that kept next week and dropped this
-    /// afternoon would be worse than no notifications.
     func testTheCapKeepsTheSoonestEvents() {
         let many = (0..<200).map { event("e\($0)", inMinutes: Double($0 + 1) * 10) }
         let items = EventAlertPlan.items(from: many, leads: [5], now: now)
@@ -79,9 +69,6 @@ final class EventAlertPlanTests: XCTestCase {
         XCTAssertEqual(items.count, 1)
     }
 
-    // MARK: - Several lead times per event
-
-    /// The shipped default: told five minutes ahead, and again as it starts.
     func testTheDefaultGivesTwoAlertsPerEvent() {
         let items = EventAlertPlan.items(from: [event("a", inMinutes: 60)],
                                          leads: EventAlertPlan.defaultLeads, now: now)
@@ -91,9 +78,6 @@ final class EventAlertPlanTests: XCTestCase {
         XCTAssertEqual(Set(items.map(\.id)).count, 2, "each alert needs its own identifier")
     }
 
-    /// An event closer than the longest lead should get the alerts that still make sense and no
-    /// duplicate for the one that has passed — the reason the imminent-event rule only fires when
-    /// nothing else would.
     func testAPassedLeadDoesNotAddAnExtraAlertWhenAnotherStillFires() {
         let items = EventAlertPlan.items(from: [event("a", inMinutes: 3)],
                                          leads: EventAlertPlan.defaultLeads, now: now)
@@ -101,7 +85,6 @@ final class EventAlertPlanTests: XCTestCase {
         XCTAssertEqual(items[0].fireAt, now.addingTimeInterval(3 * 60))
     }
 
-    /// But an event whose every lead has passed is still announced rather than lost.
     func testAnEventWithEveryLeadPassedIsStillAnnounced() {
         let items = EventAlertPlan.items(from: [event("a", inMinutes: 2)], leads: [30, 15], now: now)
         XCTAssertEqual(items.count, 1)
@@ -113,8 +96,6 @@ final class EventAlertPlanTests: XCTestCase {
         XCTAssertTrue(EventAlertPlan.items(from: [event("a", inMinutes: 60)], leads: [], now: now).isEmpty)
     }
 
-    /// The cap counts NOTIFICATIONS, not events — two leads means half as many events covered, and
-    /// the soonest still have to win.
     func testTheCapCountsNotificationsAcrossLeads() {
         let many = (0..<200).map { event("e\($0)", inMinutes: Double($0 + 1) * 10) }
         let items = EventAlertPlan.items(from: many, leads: EventAlertPlan.defaultLeads, now: now)
@@ -123,9 +104,6 @@ final class EventAlertPlanTests: XCTestCase {
         XCTAssertTrue(items.first?.id.hasPrefix("e0#") == true)
     }
 
-    /// Banana owns its own alerts. Whether the event also has a calendar alarm is irrelevant —
-    /// an alarm on the data says nothing about whether any app is allowed to show it, and
-    /// silencing another app's notifications is done in that app.
     func testEveryEventIsAnnouncedRegardlessOfWhatElseMight() {
         let items = EventAlertPlan.items(from: [event("a", inMinutes: 60), event("b", inMinutes: 90)],
                                          leads: [10], now: now)
@@ -150,7 +128,6 @@ final class EventAlertPlanTests: XCTestCase {
             return calendars.isEmpty || calendars.contains { !quiet.contains($0) }
         }
 
-        // Exact parity across nil, single muted/unmuted, raw vs info IDs, and merged calendars.
         let sampleInputs: [(String?, [String], Set<String>)] = [
             (nil, [], muted),
             (infoCalendars[0], [], []),
@@ -171,7 +148,6 @@ final class EventAlertPlanTests: XCTestCase {
             )
         }
 
-        // 10,000 occurrences across 12 Google calendars with 6 muted.
         let workload: [(cal: String?, alsoOn: [String])] = (0..<10_000).map { i in
             let primary = infoCalendars[i % infoCalendars.count]
             let secondary = i.isMultiple(of: 5) ? [infoCalendars[(i + 1) % infoCalendars.count]] : []

@@ -2,7 +2,6 @@ name: WatchRecoveryTests
 options:
   deploymentTarget:
     watchOS: "26.0"
-# The team comes from Config/Local.xcconfig through Base.xcconfig, as in the main project.
 configFiles:
   Debug: ../../Config/Base.xcconfig
   Release: ../../Config/Base.xcconfig

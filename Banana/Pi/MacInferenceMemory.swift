@@ -2,10 +2,6 @@
 import Darwin
 import Foundation
 
-/// macOS-native reclaimable headroom from Darwin VM statistics and `kern.memorystatus_level`:
-/// free non-speculative pages, volatile purgeable memory, and reclaimable file-backed cache
-/// (`external_page_count`), or the kernel's headroom above the foreground reserve and post-load
-/// kernel floor when VM page counts underreport reclaimable caches.
 struct MacInferenceMemory {
     let pressure: Int32
     let headroom: UInt64
@@ -15,11 +11,7 @@ struct MacInferenceMemory {
     var swapinBytes: UInt64 = 0
 
     static let gib: UInt64 = 1 << 30
-    // Admission keeps its conservative allocation allowance even for smaller qualified worker caches.
     static let coldCacheAllowance = 2 * gib
-    // Separate the backend envelope from memory left available to foreground applications.
-    // For the bundled 4B, 3.03 GB weights + cache + scratch exceeds the observed 5.8 GB
-    // peak GPU allocation (tools/pi-evaluation/RESULTS-SWIFT-MLX-2026-11-01.md).
     static let runtimeScratch = gib
     static let coldKernelFloorPercent: Int32 = 20
     static let residentWarningFloorPercent: Int32 = 15
@@ -43,8 +35,6 @@ struct MacInferenceMemory {
         !isNormalPressure && !isWarningPressure
     }
 
-    /// Headroom above `max(reserve, 20% * physicalBytes)` derived from `kern.memorystatus_level`
-    /// without double-counting `reserve` when compared against `requiredColdHeadroom(weightBytes:)`.
     static func kernelHeadroomBytes(memorystatusLevel: Int32?, physicalBytes: UInt64) -> UInt64 {
         guard let level = memorystatusLevel, level > coldKernelFloorPercent else { return 0 }
         let clamped = UInt64(min(level, 100))
@@ -55,9 +45,6 @@ struct MacInferenceMemory {
         return kernelAvailable > extraFloor ? kernelAvailable - extraFloor : 0
     }
 
-    /// Reclaimable bytes from a `vm_statistics64` snapshot without double-counting
-    /// speculative pages (present in both `free_count` and `external_page_count` on Darwin),
-    /// taking the greater of direct reclaimable pages and kernel `kern.memorystatus_level` headroom.
     static func headroomBytes(
         from vm: vm_statistics64,
         pageSize: UInt64,
@@ -107,8 +94,6 @@ struct MacInferenceMemory {
         )
     }
 
-    /// Detect bidirectional swap thrashing or low-memory swap bursts from machine-wide VM counters.
-    /// Tolerates one-way cold page flushing when kernel-free headroom remains healthy.
     struct SwapWindow {
         private var samples: [(time: ContinuousClock.Instant, swapouts: UInt64, swapins: UInt64)] = []
 
@@ -143,7 +128,6 @@ struct MacInferenceMemory {
                     return "system swap spike under memory pressure"
                 }
             }
-            // Readiness and completion may check repeatedly within one second.
             if samples.last.map({ $0.time.duration(to: time) >= .milliseconds(250) }) ?? true {
                 samples.append((time, swapouts, swapins))
             }
@@ -162,8 +146,6 @@ struct MacInferenceMemory {
         if isCriticalOrUnknownPressure {
             return "macOS memory pressure is critical"
         }
-        // Once the weights are loaded, exhausted warning pressure or active swap thrashing governs yielding.
-        // Keep the foreground reserve for cold allocation so reclaimed file cache can serve the app.
         if resident {
             if isWarningPressure {
                 if let level = memorystatusLevel {

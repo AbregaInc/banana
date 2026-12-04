@@ -1,14 +1,10 @@
 import SwiftUI
 
-/// What a tap on a routine moment in the calendar opens — tomorrow's wake-up, a workout cue: its
-/// exact time and day, and what set it. It used to open the routine's settings, which describe
-/// the rule ("Before your first meeting") but never the time it came to.
 struct CueOccurrenceSheet: View {
     enum Action { case move, edit, addAnother }
 
     let occurrence: Occurrence
     let routine: Routine
-    /// The wake plan, for why a meeting-timed cue lands where it does.
     let plan: WakePlan?
     var onAction: (Action) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -88,7 +84,6 @@ struct CueOccurrenceSheet: View {
         .presentationDetents([.medium, .large])
     }
 
-    /// The next sheet opens once this one has gone (`onDismiss` in the calendar).
     private func finish(_ action: Action) {
         onAction(action)
         dismiss()

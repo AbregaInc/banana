@@ -89,14 +89,10 @@ final class MacPermissionGuideModel: ObservableObject {
 }
 
 enum MacPermissionGuidePlacement {
-    /// Window-server coordinates start at the primary screen's top left; AppKit's
-    /// global coordinates start at its bottom left, including on secondary displays.
     static func appKitFrame(_ bounds: CGRect, primaryTop: CGFloat) -> CGRect {
         CGRect(x: bounds.minX, y: primaryTop - bounds.maxY, width: bounds.width, height: bounds.height)
     }
 
-    /// Stay beside the settings controls. If neither side fits, leave Settings
-    /// unobstructed rather than covering it with a floating guide.
     static func frame(beside settings: CGRect, size: CGSize, visible: CGRect) -> CGRect? {
         let y = min(max(settings.maxY - size.height, visible.minY), visible.maxY - size.height)
         guard size.height <= visible.height else { return nil }
@@ -134,8 +130,6 @@ private actor MacSettingsWindowReader {
     }
 }
 
-/// A normal AppKit panel owned by Banana. It observes only Settings' public window
-/// metadata; it never moves another app, captures its contents, or injects input.
 @MainActor
 final class MacPermissionGuide: NSObject, NSWindowDelegate {
     static let shared = MacPermissionGuide()
@@ -352,7 +346,6 @@ struct MacPermissionGuideView: View {
     }
 }
 
-/// A local illustration, never an operating-system grant or a synthetic mouse event.
 private struct MacPermissionExample: View {
     let appName: String
     let permission: SystemSettingsLink

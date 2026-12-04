@@ -2,26 +2,16 @@
 import Foundation
 import GRDB
 
-/// Keeps every stored original prepared for the current preparer, so an open reads prepared
-/// output and never waits on `MailHTMLPreparer` (MAIL-ENGINE 10.2: "prepared once, when the
-/// message is fetched"). Two things leave an original without a current prepared body: a new
-/// `MailHTMLPreparer.version` (every prepared body is stale at once), and an original stored while
-/// preparing it failed or was stopped. This pass walks the stored originals newest first, a
-/// piece at a time, and prepares what is stale, at the work pace of invariant 31. A conversation
-/// being opened goes first (`stale(in:)` names its stale messages for the caller to prepare now).
 actor MailReprepare {
-    /// Originals read per piece of the walk.
     static let piece = 64
     struct Step: Equatable, Sendable {
         var prepared = 0
-        /// More may remain; false once the walk reached the oldest, or the pace says stop.
         var more = false
     }
     private let stores: MailStores
     private let loader: GmailConversationLoader
     private let pace: @Sendable () -> MailWorkPace
     private let sleep: @Sendable (TimeInterval) async throws -> Void
-    /// The walk's position: the last original looked at, by (date, account, id), going down.
     private var after: (date: Int64, account: String, id: String)?
     private var finished = false
 
@@ -30,8 +20,6 @@ actor MailReprepare {
         self.stores = stores; self.loader = loader; self.pace = pace; self.sleep = sleep
     }
 
-    /// The messages of a conversation whose original is here and whose prepared body is not
-    /// current: an open prepares these first.
     func stale(in conversation: MailConversationID) async throws -> [MailMessageID] {
         let account = conversation.account.lowercased()
         let ids = try await stores.index.read { db in
@@ -53,14 +41,11 @@ actor MailReprepare {
         }
     }
 
-    /// Starts the walk again from the newest (a new launch, new mail stored raw).
     func restart() { after = nil; finished = false }
 
-    /// One piece of the walk: up to `piece` originals looked at, the stale ones prepared one by
-    /// one, each followed by the pace's pause.
     func step() async throws -> Step {
         guard !finished else { return Step() }
-        guard pace().pause(afterWorking: 0) != nil else { return Step() }   // stopped: warm, Low Power, not on screen
+        guard pace().pause(afterWorking: 0) != nil else { return Step() }
         let version = MailHTMLPreparer.version, position = after
         let page = try await stores.blobs.read { db in try Self.page(after: position, limit: Self.piece, version: version, in: db) }
         guard let last = page.rows.last else { finished = true; return Step() }
@@ -79,8 +64,6 @@ actor MailReprepare {
         return step
     }
 
-    /// A page of the walk: the originals looked at, and which of them are stale — missing a
-    /// prepared body, made by an older preparer, or made from an older revision of the original.
     static func page(after: (date: Int64, account: String, id: String)?, limit: Int, version: Int,
                      in db: Database) throws -> (rows: [(date: Int64, account: String, id: String)], stale: [MailMessageID]) {
         var arguments: StatementArguments = [version]

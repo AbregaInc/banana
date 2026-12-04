@@ -2,8 +2,6 @@
 import EventKit
 import Foundation
 
-/// The asynchronous read/save boundary, shared by the live EventKit adapter and fault tests.
-/// A local EventKit identifier can disappear after a full sync or differ on another device.
 @MainActor
 enum NoteReminderWriter {
     static func write(previousID: String?, marker: URL, title: String, notes: String,
@@ -20,8 +18,6 @@ enum NoteReminderWriter {
             if let existing = matches.first(where: { $0.url == marker }) {
                 reminder = existing
             } else if let previousID {
-                // A complete successful fetch found neither the ID nor the stable marker.
-                // Respect an external deletion; a failed fetch must remain pending instead.
                 return previousID
             } else {
                 guard let fresh = create() else { return nil }

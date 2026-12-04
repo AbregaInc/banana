@@ -1,5 +1,3 @@
-// The data platform's routes (src/sync-routes.js) on the Node adapters: /v2/sync, blobs, the
-// Health consent, export, account deletion, the sync push, the change stream, /v1/account's move state.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -9,7 +7,6 @@ import { sha256Hex } from "../src/crypto.js";
 
 const clock = (ms, device = "phone") => `${String(ms).padStart(13, "0")}.0000.${device}`;
 
-/** Ann with an iPhone and a Mac that take pushes, and an iPad that doesn't. */
 async function ann() {
   const s = setup();
   s.google.person("c1", "sub-1", "ann@example.com");
@@ -45,7 +42,6 @@ test("sync: the personal space is made on first use, the device row says what th
   assert.deepEqual(await s.db.all("SELECT id, owner, kind FROM spaces"), [{ id: space, owner: phone.account.id, kind: "personal" }]);
   assert.deepEqual(await s.db.all("SELECT space_id, account_id, role FROM space_members"), [{ space_id: space, account_id: phone.account.id, role: "owner" }]);
   assert.equal((await s.db.first("SELECT last_sync_at FROM devices WHERE id = 'phone-0001'")).last_sync_at, START);
-  // The Mac pulls it; a hub-only type from the Mac is refused whatever its body says.
   const pulled = await sync(mac, { device: "mac-00000001", since: 0, changes: [{ type: "core.hubStatus", id: "h", set: { v: 1 }, clocks: { v: clock(START, "mac") } }], platform: "iphone" });
   assert.deepEqual(pulled.json.rejected, [{ type: "core.hubStatus", id: "h", reason: "hub_only" }]);
   assert.deepEqual(pulled.json.changes.map((c) => c.id), ["e1"]);
@@ -76,7 +72,6 @@ test("sync push: to the account's other devices with a push token, at most once 
   assert.deepEqual(s.apns.sends[0].payload, { aps: { "content-available": 1 }, b: { k: "sync" } });
   assert.match((await s.db.first("SELECT push_status FROM devices WHERE id = 'mac-00000001'")).push_status, /^200/);
 
-  // Within 3 s: no push at once, one when the window ends (the test clock jumps to it).
   s.advance(1000);
   await sync(phone, { device: "phone-0001", changes: [extra("Run", START + 1000)] });
   assert.equal(s.apns.sends.length, 1);
@@ -84,7 +79,7 @@ test("sync push: to the account's other devices with a push token, at most once 
   assert.deepEqual([s.sleeps, s.now(), s.apns.sends.map((p) => p.token)], [[2000], START + 3000, [pushToken(2), pushToken(2)]]);
 
   s.advance(3000);
-  await sync(phone, { device: "phone-0001", changes: [extra("Run", START + 1000)] });   // a retry: nothing changes
+  await sync(phone, { device: "phone-0001", changes: [extra("Run", START + 1000)] });
   await sync(phone, { device: "phone-0001", changes: [] });
   await s.settle();
   assert.equal(s.apns.sends.length, 2, "a no-op pushes nothing");
@@ -109,7 +104,6 @@ test("trailing sync push: one per window, to every device once two devices' chan
     "the leading push to the Mac, then the trailing one to both");
   assert.deepEqual(await s.db.first("SELECT sync_push_due_at, sync_push_from FROM accounts"), { sync_push_due_at: null, sync_push_from: null });
 
-  // A slot whose waiter died with its isolate: stale after 10 s, then the next change opens a new one.
   s.advance(10_000);
   await s.db.run("UPDATE accounts SET last_sync_push_at = ?, sync_push_due_at = ?, sync_push_from = 'phone-0001'", s.now() - 1000, s.now() - 11_000);
   await sync(mac, { device: "mac-00000001", changes: [extra("Hike", s.now())] });
@@ -155,8 +149,6 @@ test("blobs: put streams with its hash checked, always indexes, get and head str
   assert.deepEqual([head.status, head.headers.get("content-length"), await head.text()], [200, String(bytes.length), ""]);
   assert.equal((await s.call("GET", `/v2/blobs/${"1".repeat(64)}`, { session: phone.session })).status, 404);
 
-  // A blob already in storage but missing from the index (a Worker died between the two): the
-  // next put answers 204 and indexes it.
   const other = new TextEncoder().encode("a photo");
   const otherSha = await sha256Hex("a photo");
   await s.deps.blobs.put(`s/${space}/${otherSha}`, [other], { sha256: otherSha });
@@ -170,7 +162,6 @@ test("consent: written to the space, then the log, both safe to retry; withdrawi
   const { s, phone, mac, space, sync } = await ann();
   assert.deepEqual((await sync(phone, { device: "phone-0001", changes: [meal("Oats")] })).json.rejected, [{ type: "food.meal", id: "m1", reason: "consent" }]);
   assert.equal((await s.call("PUT", "/v2/consents/health", { body: {}, session: phone.session })).status, 400);
-  // A T2 blob needs the yes as well: refused before, nothing stored.
   const before = await putBlob(s, mac.session, new TextEncoder().encode("early.jpg"), { type: "food.mealPhoto" });
   assert.deepEqual([before.status, before.json], [403, { error: "consent" }]);
   assert.ok(!existsSync(join(s.dir, "blobs", "s", space, before.sha)));
@@ -181,7 +172,6 @@ test("consent: written to the space, then the log, both safe to retry; withdrawi
     [{ account_id: phone.account.id, kind: "health", version: "1", granted_at: START, withdrawn_at: null, device: "phone-0001", via: "app" }]);
 
   const photo = await putBlob(s, mac.session, new TextEncoder().encode("oats.jpg"), { type: "food.mealPhoto" });
-  // Uploaded for a T2 type but never named by a patch (the app stopped before sending it).
   const samples = await putBlob(s, mac.session, new TextEncoder().encode("samples"), { type: "health.workout" });
   const voice = await putBlob(s, mac.session, new TextEncoder().encode("voice"));
   assert.deepEqual([photo.status, samples.status, voice.status], [204, 204, 204]);
@@ -255,14 +245,12 @@ test("/v1/account: `seeded` is the recent iPhone's types; `icloud` is purge only
   await s.db.run("UPDATE accounts SET icloud_purge_ok = 0");
   assert.deepEqual([(await account()).flipped, (await account()).icloud], [true, "keep"], "flipped needs no flag; the purge does");
 
-  // A month later only the Mac has been in touch: the stale phone and iPad don't count.
   await s.db.run("UPDATE accounts SET icloud_purge_ok = 1");
   await state(ipad, "ipad-0001", { flippedAt: null });
   s.advance(31 * DAY);
   await sync(mac, { device: "mac-00000001", changes: [] });
   assert.deepEqual([(await account()).seeded, (await account()).flipped, (await account()).icloud], [null, true, "purge"]);
 
-  // The device row moving to another account forgets its move state.
   s.google.person("c2", "sub-2", "bob@example.com");
   await s.signIn("c2", device("mac-00000001", { platform: "mac" }));
   assert.deepEqual(await s.db.first("SELECT seeded_at, flipped_at FROM devices WHERE id = 'mac-00000001'"), { seeded_at: null, flipped_at: null });
@@ -274,14 +262,11 @@ test("blob put races: a withdrawal during the upload removes what it put; a tras
   const exists = (prefix, sha) => existsSync(join(s.dir, "blobs", prefix, space, sha));
   await s.call("PUT", "/v2/consents/health", { body: { version: "1" }, session: phone.session });
 
-  // The consent goes while the bytes are on their way: the space refuses them, the route deletes them.
   s.deps.blobs = { ...blobs, async head(key) { await s.deps.spaces.get(space).withdrawConsent("health"); return blobs.head(key); } };
   const raced = await putBlob(s, phone.session, new TextEncoder().encode("late samples"), { type: "health.workout" });
   assert.deepEqual([raced.status, raced.json, exists("s", raced.sha)], [403, { error: "consent" }, false]);
   s.deps.blobs = blobs;
 
-  // Bytes already stored (for a T2 type) are uploaded again for a T1 one, and the withdrawal's
-  // trash move runs between the route's look and the index: the file comes back.
   await s.call("PUT", "/v2/consents/health", { body: { version: "1" }, session: phone.session });
   const bytes = new TextEncoder().encode("shared bytes");
   const first = await putBlob(s, phone.session, bytes, { type: "health.workout" });
@@ -320,7 +305,6 @@ test("the consent log names a handful of consent texts, not one row per made-up 
   for (let i = 0; i < 21; i++) last = await s.call("PUT", "/v2/consents/health", { body: { version: `health-2026-10-${String(i).padStart(2, "0")}`, device: "phone-0001" }, session: phone.session });
   assert.equal(last.status, 409);
   assert.equal(await s.count("consents_log", "withdrawn_at IS NULL"), 20);
-  // The same version again adds nothing.
   assert.equal((await s.call("PUT", "/v2/consents/health", { body: { version: "health-2026-10-00", device: "phone-0001" }, session: phone.session })).status, 204);
   assert.equal(await s.count("consents_log"), 20);
 });

@@ -3,8 +3,6 @@ import EventKit
 import CalendarKit
 import KVKCalendar
 
-// Isolated renderer benchmark. No account, provider, production store or write-back access.
-// Measures synchronous API/layout/flush work, NOT input-to-visible or display delivery.
 @MainActor
 final class CKController: DayViewController {
     let store: FixtureStore
@@ -59,7 +57,6 @@ final class KVKController: UIViewController, CalendarDataSource {
     }
     func move(to date: Date) {
         self.date = date
-        // Bounded feed is app-side adaptation, not a library modification; account for its cost.
         widget.scrollTo(date, animated: false)
         refresh()
     }
@@ -202,7 +199,6 @@ final class BenchmarkController: UIViewController {
 
     func run() async {
         guard !running else { return }; running = true
-        // Automated rendering must remain visible; restore normal idle behavior on every return.
         let application = UIApplication.shared
         let previousIdleTimer = application.isIdleTimerDisabled
         application.isIdleTimerDisabled = true

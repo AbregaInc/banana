@@ -81,7 +81,6 @@ vm.runInContext(bundle.slice(0, close) + `
 ` + bundle.slice(close), scope);
 const base = JSON.parse(JSON.stringify(await scope.firstUseRequest()));
 const noRouter = noRouterFlag || process.env.FIRST_USE_NO_ROUTER === '1';
-// FIRST_USE_NO_ROUTER=1 or --no-router measures Pi without the hand-written router: every request goes to the model.
 const route = noRouter ? (request, generate, signal) => generate(request, signal) : scope.firstUseRoute;
 const fixturesPath = argumentsByName.get('--mail-fixtures');
 const mailFixtures = fixturesPath ? readFileSync(fixturesPath, 'utf8') : undefined;
@@ -373,8 +372,6 @@ try {
     try {
       const result = c.surface === 'compose' ? await generate(request, appleRunner ? 'composer-apple' : 'composer-qwen') :
         await route(request, input => generate(input));
-      // A deterministic route has no model call in production. Shadow it to satisfy
-      // the request for fresh inference on each prompt, without changing the route verdict.
       if (!trace.length) await generate(appleRunner ? {...request, tools: []} : request, 'shadow-only').catch(e => {
         if (!trace.length) throw e;
       });
@@ -408,7 +405,6 @@ try {
         trace, elapsedMs: Math.round(performance.now() - began)};
     } catch (error) {
       if (appleRunner && trace.some(step => step.raw.error) && !trace.some(step => step.raw.result)) {
-        // A provider rejection remains a scored failure even when a text-only probe succeeds.
         if (request.tools.length && !trace.some(step => step.phase === 'shadow-only'))
           await generate({...request, tools: []}, 'shadow-after-provider-error').catch(() => {});
       }

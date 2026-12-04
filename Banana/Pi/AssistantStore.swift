@@ -16,7 +16,6 @@ struct AssistantMessage: Decodable, Identifiable, Equatable {
     var card: AssistantCard? = nil
 }
 
-/// Schedule presentation uses native dates, never model-generated clock conversions.
 struct AssistantAgenda: Decodable, Equatable {
     struct Item: Decodable, Equatable {
         var title: String
@@ -96,7 +95,6 @@ private struct AssistantSnapshot: Decodable {
     var workspace: AssistantWorkspaceState?
 }
 
-/// Live token preview isolated from `AssistantStore` so per-token updates only invalidate the leaf preview row.
 @MainActor
 final class AssistantStreamingState: ObservableObject {
     static let shared = AssistantStreamingState()
@@ -125,7 +123,6 @@ final class AssistantStreamingState: ObservableObject {
     }
 }
 
-/// SwiftUI state is a view of Pi's durable records. Pi owns conversations and execution.
 @MainActor
 final class AssistantStore: ObservableObject {
     static let shared = AssistantStore()
@@ -144,7 +141,6 @@ final class AssistantStore: ObservableObject {
     @Published private(set) var surface: AssistantNutritionSurface?
     #endif
     @Published private(set) var updatingSurface = false
-    /// A nutrition surface is on screen. Only a build with Food has one.
     var hasSurface: Bool {
         #if BANANA_MODULE_FOOD
         surface != nil
@@ -153,8 +149,6 @@ final class AssistantStore: ObservableObject {
         #endif
     }
     @Published var error: String?
-    /// Notes Pi saved, by conversation, in order: the conversation shows each as the note it
-    /// is (its words, a way to it), not only as a "Saved a note" step.
     @Published private(set) var savedNotes: [String: [SavedNote]] = [:]
     var isDiagnostic: Bool { diagnostic }
     #if DEBUG
@@ -171,7 +165,6 @@ final class AssistantStore: ObservableObject {
     private var transitions: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var diagnostic = false
-    /// Whether the running Pi was started on the Mac's own model (vs Apple's, while it isn't ready).
     private var hostUsesLocalModel = false
     private var hostLocalModelId: String? = nil
     private var hostMailAvailable = false
@@ -481,7 +474,6 @@ final class AssistantStore: ObservableObject {
             self.recordSavedNote(request)
             return result
         }
-        // The calls and what they returned, for a 👎 on an answer (Report a problem).
         if let tools = host.toolHandler {
             host.toolHandler = { [weak self] request in
                 AssistantStreamingState.shared.clear()
@@ -510,8 +502,6 @@ final class AssistantStore: ObservableObject {
             AssistantStreamingState.shared.update(text: text, for: self?.selected)
         }
         #if os(macOS)
-        // The Mac's own model, once `LocalModel` has verified files on disk; Apple's on-device
-        // model until then. Downloads start only when the user asks, never silently at launch.
         hostUsesLocalModel = false
         hostLocalModelId = nil
         if !diagnostic {
@@ -611,7 +601,7 @@ final class AssistantStore: ObservableObject {
 
     private func setActive(_ value: Bool) {
         #if DEBUG
-        if Self.isStoreCapture { return }   // the canned conversation is all there is; no model starts
+        if Self.isStoreCapture { return }
         #endif
         let previous = transitions
         transitions = Task { [weak self] in
@@ -651,7 +641,6 @@ final class AssistantStore: ObservableObject {
                             catch is MacLocalInference.MemoryUnavailable { local = false }
                         }
                         let targetModelId = local ? resolved?.modelId : nil
-                        // Rebuild an idle host when eligibility or selected model changes, preserving an active turn.
                         if let host = self.host, local != self.hostUsesLocalModel || targetModelId != self.hostLocalModelId {
                             if self.busy || self.sending || self.retryingInput || host.hasPendingRequests {
                                 self.refreshHostPending = true
@@ -822,15 +811,12 @@ final class AssistantStore: ObservableObject {
         try FileManager.default.removeItem(at: pendingURL)
     }
 
-    /// The newest tool calls, per conversation, with what they returned: what a report on an
-    /// answer carries. Only in memory, never written anywhere; each cut to 16 KB.
     struct ToolCall: Encodable, Equatable {
         var request: String
         var result: String
         var at: Date
     }
     private(set) var toolCalls: [String: [ToolCall]] = [:]
-    /// The model answering, when it isn't Apple's (the Mac's own).
     private(set) var modelName: String?
 
     private func noteToolCall(_ request: String, result: String) {
@@ -854,7 +840,6 @@ final class AssistantStore: ObservableObject {
         toolCalls[conversation] = Array(calls.suffix(20))
     }
 
-    /// The conversation in front, its model, and the tool calls made in it.
     var reportFacts: (conversation: String?, model: String?, tools: [ToolCall]) {
         (selected, modelName, selected.flatMap { toolCalls[$0] } ?? [])
     }
@@ -878,7 +863,6 @@ final class AssistantStore: ObservableObject {
         return Self.savedNotesKey(diagnostic: false)
     }
 
-    /// After a successful create_note: remember which note this conversation made.
     private func recordSavedNote(_ request: String) {
         guard let value = try? JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
               value["name"] as? String == "create_note", let selected,
@@ -891,8 +875,6 @@ final class AssistantStore: ObservableObject {
         UserDefaults.standard.set(savedNotes.mapValues { $0.map { ["id": $0.id.uuidString, "text": $0.text] } }, forKey: savedNotesKey)
     }
 
-    /// The note behind the `index`-th "Saving a note" step of the loaded messages, counted from
-    /// the newest, so earlier pages not loaded yet don't shift the match.
     func savedNote(forNoteStepFromNewest index: Int) -> SavedNote? {
         guard let selected, let list = savedNotes[selected], index < list.count else { return nil }
         return list[list.count - 1 - index]
@@ -1075,8 +1057,6 @@ final class AssistantStore: ObservableObject {
     }
     #endif
 
-    // MARK: - Conversation Sync (Desktop Link & SpaceSync)
-
     private struct ExportSyncEnvelope: Decodable {
         var conversations: [AssistantSyncedConversation]
     }
@@ -1212,7 +1192,6 @@ final class AssistantStore: ObservableObject {
         do {
             try await importIntoHost(pending, runtimeHost: runtimeHost)
         } catch {
-            // Re-queue transient failure for next retry without failing the UI turn.
             for item in pending {
                 if item.deletedAt != nil && !syncMirror.keys.contains(item.syncId) {
                     pendingCloudRemovals.insert(item.syncId)
@@ -1386,10 +1365,6 @@ extension AssistantStore: AssistantConversationSyncSource {
 
 #if DEBUG
 extension AssistantStore {
-    /// `--store-capture --assistant-canned`: a marketing capture of the Assistant. A simulator cannot
-    /// run a model, so the conversation is written out here, about the day the capture's calendar
-    /// shows (`SmartScheduleStore.injectStoreCaptureAgenda`: design sync 9:30, dentist 1:00, board
-    /// prep 3:30 tomorrow). Nothing is sent anywhere and no model is started.
     static var isStoreCapture: Bool {
         let arguments = ProcessInfo.processInfo.arguments
         return arguments.contains("--store-capture") && arguments.contains("--assistant-canned")
@@ -1421,7 +1396,6 @@ extension AssistantStore {
         ]
         available = true
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        // An iPhone or iPad linked to a Mac runs the Assistant on the Mac's model; the capture says so.
         selectionUsesPeer = true
         #endif
         availabilityReason = modelLocation

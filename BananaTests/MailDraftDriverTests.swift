@@ -387,7 +387,6 @@ final class MailDraftDriverTests: XCTestCase {
         let requests = await api.requests
         XCTAssertEqual(requests.map(\.action), [.create])
         XCTAssertEqual(requests.first?.content?.attachments.first?.bytes, 42)
-        // A later autosave from the original UI snapshot must not erase the materialized file.
         local.subject = "Later edit"; try await source.save(local)
         let saved = try await source.record(local.id)
         XCTAssertNotNil(saved?.snapshot.attachments.first?.file)
@@ -416,8 +415,6 @@ final class MailDraftDriverTests: XCTestCase {
         let source = driver(store, api)
         let start = Date(timeIntervalSince1970: 100)
         let end = start.addingTimeInterval(3600)
-        // The former live pass refreshed the pending index at least every 30 seconds.
-        // Both schedules read the same SQLite store and advance from the wake they return.
         func countPasses(reference: Bool) async throws -> Int {
             var due: Date? = start, passes = 0
             while let now = due, now <= end {
@@ -526,7 +523,6 @@ final class MailDraftDriverTests: XCTestCase {
     }
 }
 
-
 extension MailDraftDriverTests {
     func testLegacyUnknownSendWaitsForExplicitKeepAsDraftAndNeverResends() async throws {
         let (_, store, api) = try await setup()
@@ -575,7 +571,6 @@ extension MailDraftDriverTests {
         XCTAssertTrue(sent.active.isEmpty)
         XCTAssertEqual(sent.suppressed, [value.conversation])
 
-        // Prune consumed remote DRAFT message directly in index DB
         let stores = try await Task.detached {
             try MailStores.open(directories, migrations: MailSlices.migrations())
         }.value
@@ -617,7 +612,6 @@ extension MailDraftDriverTests {
         XCTAssertEqual(MailBodyHTML.html(imported.body),
                        "<p>First paragraph</p><p>Second paragraph</p><p>Third paragraph</p>")
 
-        // Double blank lines encoded by Banana HTML (`<p>a</p><p><br></p><p>b</p>`) also round-trip.
         let pHTML = "<p>Alpha</p><p><br></p><p>Beta</p>"
         let pPrepared = try MailHTMLPreparer.prepare(plain: nil, html: pHTML, preserveBlankLines: true)
         XCTAssertEqual(String(MailRichText.attributed(pPrepared.text).characters), "Alpha\n\n\nBeta")

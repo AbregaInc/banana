@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Per-id evidence and generation-wide removal policy. Network errors never enter
-/// this API as deletion evidence; the worker accepts only a structured notFound.
 enum MailVerificationIndex {
     enum Failure: Error { case transactionRequired, staleGeneration, invalidMessage, unreadRows }
     struct Request: Equatable, Sendable {
@@ -50,7 +48,6 @@ enum MailVerificationIndex {
         guard message.id == request.messageID, message.threadId == request.threadID,
               let labels = message.labelIds, labels.allSatisfy({ !$0.isEmpty }) else { throw Failure.invalidMessage }
         guard try pending(request, account: account, in: db) else { return MailStoreChange() }
-        // A message's own history position takes precedence over the request floor.
         let floor = message.historyId ?? request.floor
         let change = try MailMessageImporter.apply(FetchedMessage(wire: message, floor: floor,
             headers: MessageHeaders(payload: message.payload), structure: nil), account: account, myAddresses: [account], in: db)
@@ -62,15 +59,12 @@ enum MailVerificationIndex {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
         guard try generation(account: account, in: db).generation == request.generation else { throw Failure.staleGeneration }
         guard try pending(request, account: account, in: db) else { return }
-        // A concurrent history update invalidates this read's absence evidence.
         try db.execute(sql: """
             UPDATE verify_queue SET outcome=1,observed_history=? WHERE msg_pk=? AND generation=?
             AND EXISTS(SELECT 1 FROM message m WHERE m.msg_pk=verify_queue.msg_pk AND m.history_id IS ? AND m.vis!=4)
             """, arguments: [request.storedHistory, request.messagePK, request.generation, request.storedHistory])
     }
 
-    /// At most 50 positive removals per commit. The aggregate hold decision is
-    /// persisted once, so splitting a generation into batches cannot bypass it.
     static func resolveBatch(account: String, nowMS: Int64, in db: Database) throws -> Applied {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
         let state = try generation(account: account, in: db)
@@ -79,8 +73,6 @@ enum MailVerificationIndex {
         let pk: Int64 = owner[0], rawHistory: String? = owner[1]
         let key = "reconcile-removal:" + account
         var result = Applied()
-        // Re-read changed messages before any further decision. This also handles
-        // a newer history page arriving after a previous resolve batch committed.
         let stale = try Int64.fetchAll(db, sql: """
             SELECT q.msg_pk FROM verify_queue q JOIN message m ON m.msg_pk=q.msg_pk
             WHERE m.account_pk=? AND q.generation=? AND q.outcome=1
@@ -94,7 +86,6 @@ enum MailVerificationIndex {
             result.needsRead = true
             return result
         }
-        // Kept messages are outside removal accounting and future verification.
         try db.execute(sql: "DELETE FROM verify_queue WHERE generation=? AND msg_pk IN (SELECT msg_pk FROM message WHERE account_pk=? AND vis=4)", arguments: [state.generation, pk])
         let unread = try Int.fetchOne(db, sql: "SELECT count(*) FROM verify_queue q JOIN message m ON m.msg_pk=q.msg_pk WHERE m.account_pk=? AND q.generation=? AND q.outcome IS NULL", arguments: [pk, state.generation])!
         guard unread == 0 else { result.needsRead = true; return result }
@@ -144,8 +135,6 @@ enum MailVerificationIndex {
             try db.execute(sql: "DELETE FROM verify_queue WHERE msg_pk=?", arguments: [message])
         }
         if !result.deleted.isEmpty {
-            // Record only deletions actually committed, not all promised by the
-            // persisted decision. A crash cannot count unprocessed rows as applied.
             let cached = try Int.fetchOne(db, sql: "SELECT count(*) FROM message WHERE account_pk=? AND vis!=4", arguments: [pk])!
             var hours = try MailRemovalRules.decide(removals: 0, cachedMessages: cached, previous: history, hasUnresolvedHold: false, nowMS: nowMS).history
             hours.append(.init(hour: nowMS / 3_600_000, count: result.deleted.count))

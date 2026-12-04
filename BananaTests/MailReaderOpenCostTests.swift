@@ -4,7 +4,6 @@ import GRDB
 import Darwin
 import XCTest
 
-/// Replays the two read-only operations the live source calls for an on-device message.
 @MainActor private final class DiskReaderSource: MailSource {
     let stores: MailStores
     var callback: ((MailConversation?) -> Void)?
@@ -129,7 +128,6 @@ private func seed(_ stores: MailStores) async throws {
     return report
 }
 
-/// Disk read, projection and delivery to the reader model. This does not drive the screen.
 @MainActor final class MailReaderOpenCostTests: XCTestCase {
     func testPreparedBodyOpensOnDiskAndAfterEviction() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("reader-open-" + UUID().uuidString)

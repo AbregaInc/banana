@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The clock beside Send (MAIL-UX 6.3.6): it opens the time picker, and ⇧⌘L does. Choosing a time
-/// changes Send to Schedule and says when it will go.
 struct MailSendLaterButton: View {
     @ObservedObject var model: MailComposerModel
 
@@ -21,8 +19,6 @@ struct MailSendLaterButton: View {
     }
 }
 
-/// What sits above the footer when a time is being chosen, or has been: the picker, and the line
-/// that reads the time back.
 struct MailSendLaterPanel: View {
     @ObservedObject var model: MailComposerModel
 
@@ -55,22 +51,15 @@ struct MailSendLaterPanel: View {
     }
 }
 
-/// The time picker (MAIL-UX 6.5): a field that reads what is typed ("fri 9am", "in 2 hours"), and
-/// a few times to take without typing, each saying when it is. Here it is a panel in the composer,
-/// not an overlay: the same under a keyboard on a phone as on a Mac. `↑` `↓` move, `↵` takes the
-/// highlighted time, `Esc` shuts the picker and nothing else.
 struct MailTimePickerPanel<Extra: View>: View {
     @ObservedObject var picker: MailTimePickerModel
     let choose: (Date) -> Void
     let close: () -> Void
-    /// Rows a job adds under the times: a snooze's "Pick a date and time…" and Unsnooze.
     @ViewBuilder var extra: Extra
 
     @Environment(\.layoutClass) private var layoutClass
     @FocusState private var isTyping: Bool
 
-    /// The Mac always has a keyboard in hand, and sets no `layoutClass` (it is the touch shells'),
-    /// so the width test that keeps a phone's caret out of the field would keep the Mac's out too.
     private var takesTheCaret: Bool {
         #if os(macOS)
         true
@@ -134,8 +123,6 @@ struct MailTimePickerPanel<Extra: View>: View {
                 .accessibilityIdentifier(MailID.timePickerRow(row.id))
             }
             extra
-            // Who sends it, and when: `MailScheduleCopy` says, for the time under the highlight.
-            // A snooze has no one to name: every device and Banana Cloud bring it back.
             if !picker.note.isEmpty {
                 MailDivider(axis: .horizontal)
                 Text(picker.note)
@@ -149,9 +136,6 @@ struct MailTimePickerPanel<Extra: View>: View {
         .overlay {
             RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous).strokeBorder(DS.Palette.separator)
         }
-        // A thumb takes a time from the list; the keyboard is for a hand that is already typing.
-        // The field is made in the update that opens the picker, so on the Mac the first assignment
-        // finds nothing to focus: it is chased until the field has the caret (`MailCaretChase`).
         .task {
             guard takesTheCaret else { return }
             isTyping = true

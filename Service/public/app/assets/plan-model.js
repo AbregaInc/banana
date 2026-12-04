@@ -1,4 +1,3 @@
-// Day and Week are the same clock grid (PlannerTab/WeekView); week start is the synced setting.
 export const localDay=(date)=>{const d=new Date(date);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 export function stepDay(key,by){const d=new Date(key+'T12:00:00');d.setDate(d.getDate()+by);return localDay(d);}
 export function visibleDays(selected,mode,firstWeekday=2){
@@ -14,7 +13,6 @@ export function eventMinutes(e,key){
   const start=new Date(e.start.dateTime),end=new Date(e.end.dateTime),from=new Date(key+'T00:00:00'),to=new Date(stepDay(key,1)+'T00:00:00');
   return {start:start<from?0:start.getHours()*60+start.getMinutes(),end:end>=to?1440:end.getHours()*60+end.getMinutes()};
 }
-// Partition overlapping intervals, so two distinct meetings in one slot both remain readable.
 export function layoutEvents(events,key){
   const ordered=events.map(event=>({event,...eventMinutes(event,key)})).sort((a,b)=>a.start-b.start||a.end-b.end||String(a.event.id).localeCompare(String(b.event.id)));
   const groups=[];let group=[],until=-1;
@@ -22,8 +20,6 @@ export function layoutEvents(events,key){
   if(group.length)groups.push(group);
   return groups.flatMap(group=>{const lanes=[];for(const item of group){let lane=lanes.findIndex(end=>end-item.start<1);if(lane<0)lane=lanes.length;lanes[lane]=item.end;item.lane=lane;}return group.map(item=>({...item,lanes:lanes.length}));});
 }
-// OccurrenceProducers.authored/calendarBoundCues/oneOffAlarms and ExceptionStore's read side.
-// Untimed/manual/workout-start cues remain in the routines list, never assigned a guessed time.
 export function authoredEvents({routines=[],alarms=[],extras=[],overrides=[],wakePlan=null,meetings=[],days=[]}){
   const plain=r=>r.fields.v??r.fields,byID=new Map(routines.map(r=>[r.id,{...plain(r),id:r.id}])),exceptions=new Map(overrides.map(r=>[r.id,plain(r)]));
   const wakeDays=wakePlan?.plan?.days??[],out=[];

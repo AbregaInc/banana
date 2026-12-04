@@ -9,7 +9,6 @@ import subprocess
 import time
 
 SERVICE = pathlib.Path(__file__).resolve().parents[1]
-# Match the verified deployment CLI rather than an unrelated global installation.
 WRANGLER = ['npx', '--yes', 'wrangler@4.158.0']
 
 
@@ -69,8 +68,6 @@ def main():
     if not args.apply:
         print(f'Validated {args.access} for {args.feature} in {args.environment}; no changes made.')
         return
-    # Remote --file uses D1's import flow and does not return the SELECT receipt.
-    # Pass this small statement as an argv value, never through a shell.
     database = 'banana-service' if args.environment == 'stable' else 'banana-service-beta'
     command = [*WRANGLER, 'd1', 'execute', database, '--remote', '--command', sql, '--json']
     if args.environment == 'beta':

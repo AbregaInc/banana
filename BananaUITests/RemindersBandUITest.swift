@@ -1,8 +1,5 @@
 import XCTest
 
-/// Reminders with no time — overdue ones especially — are on the iPhone's calendar, above the
-/// grid, and can be ticked off there. They weren't drawn anywhere on it, so a badge could count
-/// one nobody could find.
 final class RemindersBandUITest: XCTestCase {
     func testUntimedRemindersShowAboveTheDayAndTickOff() {
         let app = XCUIApplication()

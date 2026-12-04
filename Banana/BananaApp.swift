@@ -5,15 +5,7 @@ import Darwin
 #endif
 
 #if DEBUG && os(iOS)
-/// The one list of launch-argument routes that render the real screen without starting
-/// production services (CloudKit, EventKit, notification scheduling, background work). Both
-/// `BananaApp` (which view to route to) and `RootView` (whether the scenePhase-active handler
-/// may run its production resync) key off this same set — keeping it in one place is what stops
-/// a route added to the router from leaving the resync guard stale, the same class of drift as
-/// the return-home travel gate this list was introduced alongside.
 enum VisualAuditRoute {
-    // `--rhythm` stays for one release: RootView routes it to Workouts, and an unlisted
-    // route would start the production graph and crash the unsigned Simulator build.
     static let flags: Set<String> = [
         "--src-sleep", "--morning", "--ui-preview", "--listenmap", "--rhythm",
         "--routines", "--trim", "--transcript-demo", "--voicenote-demo", "--day",
@@ -32,11 +24,8 @@ enum VisualAuditRoute {
 @main
 struct BananaApp: App {
     #if os(iOS)
-    /// Only for background-download completion — iOS delivers that to a UIApplicationDelegate and
-    /// nowhere else. See AppDelegate.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #elseif os(macOS)
-    /// Pushes from the Banana service. See MacAppDelegate.
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
     #endif
 
@@ -44,13 +33,6 @@ struct BananaApp: App {
     #if BANANA_MODULE_WORKOUTS
     @StateObject private var health = HealthKitStore()
     #endif
-    // `.shared`, not a bare `SmartScheduleStore()`: the background calendar-refresh task (see
-    // `SmartScheduleStore.shared`'s doc comment) falls back to the same singleton whenever
-    // `OccurrenceStore.shared.smart` isn't wired yet (a headless background launch skips this
-    // `.task`/wireUp entirely). Using `.shared` here too means there is only ever one settings +
-    // travel-route-cache object in a live foreground session — a background pass that warms the
-    // cache actually stays warm for the next foreground open, instead of the two silently
-    // diverging into separate objects with separate caches.
     private let smart = SmartScheduleStore.shared
     #if BANANA_MODULE_WORKOUTS
     private let fitness = FitnessStore.shared
@@ -69,7 +51,6 @@ struct BananaApp: App {
     private let routines = RoutineStore.shared
 
     #if BANANA_MODULE_PODCASTS
-    // Shared with the background AlarmKit stop intent — one graph, one PlayerController.
     private let library = WakeCoordinator.shared.library
     private let player = WakeCoordinator.shared.player
     #endif
@@ -85,8 +66,6 @@ struct BananaApp: App {
         PhysicalStressReview.requireValidLaunch()
         #endif
         #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
-        // Seed the persisted preference, not NSArgumentDomain: a -planMode launch argument
-        // overrides subsequent picker writes and makes mode-switching tests misleading.
         if ScaleStress.days != nil,
            let initialMode = ProcessInfo.processInfo.environment["STRESS_INITIAL_PLAN_MODE"],
            PlanMode(rawValue: initialMode) != nil {
@@ -94,22 +73,13 @@ struct BananaApp: App {
         }
         #endif
         #if DEBUG && os(macOS)
-        // `--mail-key-script`: the offscreen key driver. A process nobody is meant to see, before any
-        // window can exist (MailKeyDriver.swift).
         if MailKeyDriver.requested { MainActor.assumeIsolated { MailKeyDriver.prepareProcess() } }
         #endif
         #if os(iOS)
-        // A page's switch in the top bar (`PageSwitch`) gives each word its own width, padded
-        // alike. Split evenly, "Workouts" filled its third edge to edge while "Food" sat in
-        // space. Only in the bar: a form's two-choice switch keeps its even halves.
         UISegmentedControl.appearance(whenContainedInInstancesOf: [UINavigationBar.self])
             .apportionsSegmentWidthsByContent = true
         #endif
         #if os(macOS) && !PI_DEVELOPMENT
-        // One-time carry-over from the retired Mac identities (`<id>.mac`, and Beta's
-        // `<id>.mac.beta` until 18 Oct 2026). The Mac bundle id now matches iOS (shared App Store
-        // record, one App ID, one Google client); without this, every per-bundle-id preference
-        // would silently reset on the identity change.
         let macDefaultsMigrationKey = "didMigrateMacBundleDefaults"
         if !UserDefaults.standard.bool(forKey: macDefaultsMigrationKey),
            let legacyDomain = AppVariant.legacyMacBundleID(Bundle.main.bundleIdentifier) {
@@ -119,8 +89,6 @@ struct BananaApp: App {
             }
             UserDefaults.standard.set(true, forKey: macDefaultsMigrationKey)
         }
-        // After the carry-over above, so a value that arrived from the old identity moves too;
-        // before any view reads the key.
         MenuBarAgendaSetting.migrateLegacyKey()
         #endif
         DiagnosticJournal.shared.startProcessSession(attributes: [
@@ -130,28 +98,18 @@ struct BananaApp: App {
             "build": Bundle.main.object(
                 forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
         ])
-        // All @StateObject property initializers above have already run by this line — the
-        // store-level marks (alarms.init, settings.init, …) land before this one, so the gaps
-        // between consecutive marks attribute the cost of each construction.
         LaunchClock.mark("app.init.body")
-        // Activate WatchConnectivity + wire the receive path at LAUNCH (not in the UI
-        // task), so a watch→phone workout transfer is delivered even when the app is
-        // background-launched to receive it.
         #if !STRESS_DEVICE_AUDIT
         MainActor.assumeIsolated {
-            // A cloud-model call that never came back took the app down: not again on this OS
-            // build (`CloudModelGuard`). Before anything can ask a model anything.
             if CloudModelGuard.checkAtLaunch() {
                 PlaybackDiagnostics.shared.log("🧠 cloud model", "took the app down last time; on-device only on iOS \(CloudModelGuard.osBuild)")
             }
-            // Every store's edits go to the sync from the first one.
             ControlChangeReporter.connectToSpace()
             #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
             PhoneConnectivity.shared.fitnessStore = FitnessStore.shared
             PhoneConnectivity.shared.activate()
             #endif
             #if BANANA_MODULE_PODCASTS
-            // BG task registration must happen before launch finishes.
             TranscriptCoordinator.shared.registerBackgroundTasks()
             #endif
             #if BANANA_MODULE_PODCASTS
@@ -159,26 +117,17 @@ struct BananaApp: App {
             #endif
             CalendarWriteBackRefresh.register()
             #if BANANA_MODULE_FOOD
-            // Taken's reminders: "Taken" on the notification, and where a tap goes.
             DoseReminders.register()
             #endif
-            // Event alerts (docs/design/EVENT-ALERTS.md): their dismissal is heard, invitations offer Accept / Decline.
             EventAlerts.register()
             #if !BANANA_PUBLIC
             MailPushes.register()
             #endif
             #if BANANA_MODULE_FOOD
             #if os(iOS)
-            // Meal photos (docs/design/MEAL-BACKLOG.md, "Scanner"): the library scan — its BG
-            // refresh task, and passes on coming to the front, which it follows itself — and the
-            // notification delegate + category the iPhone's "What did you eat?" questions are
-            // answered through.
             MealPhotoScanner.register()
             MealPhotoNotifications.register()
-            // Meals still waiting when the app closes: estimated on the next charge.
             MealEstimateCatchUp.register()
-            // A reply to "What did you eat?" can wake the app in the background, before launch has
-            // started the estimating: start it here if so.
             MealPhotoNotifications.onAnswered = {
                 Task { @MainActor in
                     await WellnessStore.shared.whenLoaded()
@@ -186,51 +135,40 @@ struct BananaApp: App {
                 }
             }
             #else
-            // The Mac looks for meal photos too — on power, it does most of the looking.
             MealPhotoScanner.register()
             #endif
             #endif
         }
         #endif
-        PlaybackDiagnostics.shared.noteLaunch()   // says so out loud if the last run was killed mid-episode
-        // The "needs you" counts behind the tab, sidebar and app-icon badges.
+        PlaybackDiagnostics.shared.noteLaunch()
         MainActor.assumeIsolated { ActionBadges.shared.start() }
-        // A copy from before modules existed keeps showing everything, and says so for the others.
         MainActor.assumeIsolated {
             ModuleStore.shared.settleForExistingInstall(
                 onboardingCompleted: UserDefaults.standard.bool(forKey: "onboardingCompleted"))
         }
-        MainActor.assumeIsolated { PerfWatchdog.start() }   // names the view that's burning the CPU
+        MainActor.assumeIsolated { PerfWatchdog.start() }
         #if os(iOS)
-        Metrics.start()   // MetricKit: daily CPU/battery + cpu_resource_fatal diagnostics → the journal
+        Metrics.start()
         #endif
-        MainActor.assumeIsolated { ProblemReporter.start() }   // spikes, hangs and reports from Report a problem
-        MainActor.assumeIsolated { DiagnosticReports.start() }   // and the same reports, anonymously, to the service
+        MainActor.assumeIsolated { ProblemReporter.start() }
+        MainActor.assumeIsolated { DiagnosticReports.start() }
         #if DEBUG && os(iOS)
-        // `--frame-probe`: a real CADisplayLink-driven fps/hitch reading for the "is this view
-        // actually dropping frames" class of investigation (see `FrameProbe`'s doc comment) —
-        // runs for the whole session once armed, so whatever's on screen shows up in the journal.
         if FrameProbe.isRequested {
             MainActor.assumeIsolated { FrameProbe.start(label: "session") }
         }
         #endif
         #if DEBUG
-        // `--storm-selftest`: fake a runaway publisher so the storm detector can be proven to catch
-        // it and name it — an instrument that has never fired is not evidence of anything.
         if ProcessInfo.processInfo.arguments.contains("--storm-selftest") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
                 for _ in 0..<800 {
                     OccurrenceStore.shared.objectWillChange.send()
-                    try? await Task.sleep(for: .milliseconds(8))   // ~125/s, like the bike ride
+                    try? await Task.sleep(for: .milliseconds(8))
                 }
             }
         }
         #if BANANA_MODULE_PODCASTS
         if ProcessInfo.processInfo.arguments.contains("--library-publish-regression") {
-            // Reproduce the exact source named by a production journal without touching a
-            // real feed or account. The Plan subtree must remain stable while unrelated catalogue
-            // state changes rapidly above it.
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1))
                 for _ in 0..<120 {
@@ -252,8 +190,6 @@ struct BananaApp: App {
         #endif
         #endif
         #if DEBUG && os(macOS)
-        // A visible WindowServer capture can happen before a root-view `.task` runs. Seed explicit
-        // audit launches here so screenshots never leak personal state or catch an empty library.
         if ProcessInfo.processInfo.arguments.contains("--ui-audit") {
             MainActor.assumeIsolated {
                 injectMacVisualAuditSamples()
@@ -265,33 +201,25 @@ struct BananaApp: App {
         #endif
 
         #if DEBUG && os(iOS)
-        TimelineVerification.runIfRequested()   // --verify-timeline: L1–L4 assumption checks
-        CPUVerification.runIfRequested()          // --verify-cpu: what does a second of playback cost?
+        TimelineVerification.runIfRequested()
+        CPUVerification.runIfRequested()
         #if BANANA_MODULE_PODCASTS
-        PlaybackVerification.runIfRequested()     // --verify-stall: does playback survive a dead stream?
+        PlaybackVerification.runIfRequested()
         #endif
         #if BANANA_MODULE_WORKOUTS
-        FitnessBatchVerification.runIfRequested() // --verify-fitness-batch: publishes-per-batch, not per-record
+        FitnessBatchVerification.runIfRequested()
         #endif
         #endif
         #if DEBUG
-        // Background downloads are iPhone-specific, but the peer fixture provider intentionally
-        // runs on Mac so a phone/simulator can prove the LAN path without a second physical phone.
         #if BANANA_MODULE_PODCASTS
         DownloadVerification.runIfRequested()
         #endif
-        // Cross-platform for the same reason: the Mac is the easiest Apple-Intelligence host to
-        // measure on, and the numbers this reports are platform-independent.
         #endif
         #if os(macOS)
-        // Before any window exists, so it can be run on a machine nobody is sitting at.
         GoogleRoundTripProbe.runIfRequested()
         #endif
         #if os(macOS)
         if !CalendarWriteBack.isDiagnosticLaunch {
-            // After launch has finished, not during it: SwiftUI's MenuBarExtra hung the whole app
-            // inside AppKit's status-item sizing at launch (2026-09-25), so the item is plain
-            // AppKit, created once the run loop is going.
             DispatchQueue.main.async {
                 JoinMeetingHotKey.shared.register()
                 MenuBarAgendaItem.shared.start(smart: SmartScheduleStore.shared)
@@ -307,9 +235,7 @@ struct BananaApp: App {
     var body: some Scene {
         mainScene
         #if os(macOS)
-        // The system's Settings scene keeps the app menu and ⌘, available.
         Settings {
-            // Its own toast host: deleting a booking type offers Undo.
             configured(SettingsView().toastHost())
         }
         #endif
@@ -318,9 +244,6 @@ struct BananaApp: App {
     private var mainScene: some Scene {
         #if DEBUG && os(macOS)
         let _ = scheduleHeadlessAppStoreSnapshotIfNeeded()
-        // The key driver hosts the real shell in a window of its own that is never shown; this
-        // scene's own window is not made (`defaultLaunchBehavior` below). It is not `configuredRoot`:
-        // nothing here starts the production graph.
         let _ = MailKeyDriver.startIfNeeded(root: AnyView(configuredPlatformRoot))
         #endif
         #if os(macOS)
@@ -343,9 +266,6 @@ struct BananaApp: App {
             if PerformanceScenarioRunner.isRequested {
                 configured(PerformanceScenarioView())
                     .task {
-                        // The silent control deliberately avoids the production service startup:
-                        // restored smart alarms or notifications must never fire during an
-                        // overnight no-audio baseline. Playback still wires the real graph.
                         if PerformanceScenarioRunner.requestedScenarioID == "playback.local" {
                             await wireUp()
                         }
@@ -369,12 +289,10 @@ struct BananaApp: App {
                 configuredPlatformRoot
                 #endif
             } else if ProcessInfo.processInfo.arguments.contains("--verify-timeline") {
-                VerificationView()   // isolated harness UI; RootView/wireUp stays out of the way
+                VerificationView()
             } else if ProcessInfo.processInfo.arguments.contains("--occurrences") {
-                OccurrenceDebugView()   // L1 occurrence-engine inspector
+                OccurrenceDebugView()
             } else if ProcessInfo.processInfo.arguments.contains("--day-real-calendar") {
-                // Physical-device validation: real EventKit data, but no service startup,
-                // fixture injection, CloudKit restore UI, notifications, or write-back.
                 configured(WeekView(dayMode: true))
             } else if isVisualAuditLaunch {
                 configuredPlatformRoot
@@ -402,8 +320,6 @@ struct BananaApp: App {
             } else if let outputURL = routineEditorSnapshotURL {
                 configured(MacRoutineEditorSnapshotHarness(outputURL: outputURL))
             } else if let outputURL = appStoreSnapshotURL {
-                // A named view is captured by the offscreen path alone; the on-screen harness
-                // would otherwise win the race whenever the display is awake and capture the root.
                 if ProcessInfo.processInfo.arguments.contains("--snapshot-view") {
                     Color.clear
                 } else {
@@ -417,10 +333,6 @@ struct BananaApp: App {
                 #endif
             } else if ProcessInfo.processInfo.arguments.contains("--ui-audit") {
                 configuredPlatformRoot
-                    // `@StateObject` access from `App.init` is only an early best-effort seed:
-                    // SwiftUI has not installed those objects in the scene yet and can vend a
-                    // transient instance. Seed again from the installed view hierarchy so the
-                    // capture and its environment objects are guaranteed to be the same graph.
                     .task {
                         injectInstalledMacVisualAuditSamples()
                         #if BANANA_MODULE_NOTES && BANANA_MODULE_PODCASTS
@@ -454,10 +366,6 @@ struct BananaApp: App {
     }
 
     #if DEBUG
-    /// A marketing capture's extras (`tools/app-store/generate.py`), on iPhone, iPad and Mac:
-    /// `--search-text <words>` opens "Search or ask" on those words; `--assistant-canned` opens the
-    /// Assistant on its written-out conversation (`AssistantStore.injectStoreCaptureConversation`);
-    /// with `--settings-desktop-link` an iPhone or iPad shows as linked to a Mac.
     @MainActor
     private func applyStoreCaptureExtras(_ arguments: [String]) {
         guard SmartScheduleStore.isStoreCapture else { return }
@@ -496,17 +404,11 @@ struct BananaApp: App {
         debugOutputURL(after: "--snapshot-app-store")
     }
 
-    /// Produce Mac App Store artwork even when the login session is locked.
-    ///
-    /// A normal `WindowGroup` does not open a visible scene behind the lock screen, so a
-    /// view-level `.task` never runs. This constructs the same configured root hierarchy in
-    /// an offscreen AppKit window and captures its backing store directly.
     @MainActor
     private func scheduleHeadlessAppStoreSnapshotIfNeeded() {
         guard let outputURL = appStoreSnapshotURL,
               !Self.appStoreSnapshotScheduled else { return }
         Self.appStoreSnapshotScheduled = true
-        // `--appearance light|dark`: judge both appearances without changing the system's.
         if let flag = ProcessInfo.processInfo.arguments.firstIndex(of: "--appearance"),
            ProcessInfo.processInfo.arguments.indices.contains(flag + 1) {
             NSApp.appearance = NSAppearance(named: ProcessInfo.processInfo.arguments[flag + 1] == "light" ? .aqua : .darkAqua)
@@ -519,12 +421,6 @@ struct BananaApp: App {
             let compactWindow = arguments.contains("--compact-window")
             let captureWidth: CGFloat = compactWindow ? 942 : 1120
             var captureHeight: CGFloat = compactWindow ? 655 : 780
-            // DEBUG harness override, verification-only: a long scrollable surface (e.g. the
-            // Settings form) only shows its first `captureHeight` points in one capture — there is
-            // no scroll interaction in this headless flow. Rather than script a scroll gesture into
-            // a running window, let a capture ask for a taller offscreen window instead so the
-            // whole surface renders in one shot. Clamped like `--snapshot-delay` so a typo can't
-            // hang or corrupt the capture.
             if let flag = arguments.firstIndex(of: "--capture-height"),
                arguments.indices.contains(flag + 1), let override = Double(arguments[flag + 1]) {
                 captureHeight = CGFloat(min(max(override, 200), 6000))
@@ -566,19 +462,11 @@ struct BananaApp: App {
             window.layoutIfNeeded()
             hosting.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
-            // The publisher-storm audit needs to keep the real view tree alive through both
-            // five-second watchdog samples. Ordinary artwork captures should remain fast.
             let captureDelay: Int
             if arguments.contains("--storm-selftest") {
                 captureDelay = 11_000
             } else if let flag = arguments.firstIndex(of: "--snapshot-delay"),
                       arguments.indices.contains(flag + 1), let override = Int(arguments[flag + 1]) {
-                // DEBUG harness override: the 1000 ms default is tuned for fast, static artwork
-                // captures, but a view whose content depends on real on-device analysis of a large
-                // dataset (e.g. `HandPathView` on a 70-lap swim's motion analysis) can take
-                // noticeably longer than that to settle, and a capture taken before it settles is
-                // just a loading spinner. Clamped so a typo can't hang the harness indefinitely or
-                // capture before the window has even laid out.
                 captureDelay = min(max(override, 0), 60_000)
             } else {
                 captureDelay = 1_000
@@ -619,16 +507,11 @@ struct BananaApp: App {
         return URL(fileURLWithPath: arguments[flag + 1])
     }
 
-
-    /// Render the shipping Mac views without starting services that can present permission alerts.
-    /// Seed only the stores needed to make the selected App Store surfaces legible.
     @MainActor
     private func injectMacVisualAuditSamples() {
         routines.injectSampleForPreview()
         #if BANANA_MODULE_WORKOUTS
         fitness.injectSampleForPreview()
-        // And again once the store has read its index: that read replaces what's there, and on a
-        // Mac it finishes after this, which left the Workouts page with nothing on it.
         Task { [fitness] in
             await fitness.whenLoaded()
             fitness.injectSampleForPreview()
@@ -651,8 +534,6 @@ struct BananaApp: App {
         #endif
         #if BANANA_MODULE_FOOD
         wellness.injectPreviewData()
-        // `--energy-balance`: four weeks of meals for the logs-against-weight card instead of the
-        // week (they'd double up); HealthKitStore seeds the weight and energy it reads.
         if let preview = EnergyBalance.Preview.requested() {
             wellness.injectPreviewMeals(preview.sample().meals)
         } else {
@@ -661,8 +542,6 @@ struct BananaApp: App {
         #endif
     }
 
-    /// Run after SwiftUI installs this App's StateObjects. This is the authoritative Mac visual
-    /// fixture; the early App.init seed merely reduces first-frame placeholder flashes.
     @MainActor
     private func injectInstalledMacVisualAuditSamples() {
         injectMacVisualAuditSamples()
@@ -675,30 +554,16 @@ struct BananaApp: App {
     #endif
 
     #if DEBUG && os(iOS)
-    /// Deterministic UI routes must not start CloudKit, EventKit, notification scheduling, or
-    /// other production services. Besides making screenshots flaky, those services can put a
-    /// system permission alert over the very screen the route exists to verify.
     private var isVisualAuditLaunch: Bool { VisualAuditRoute.matches() }
 
     @MainActor
     private func injectVisualAuditSamples() {
         let arguments = ProcessInfo.processInfo.arguments
-        // Seed CONNECTION STATE, not just content.
-        //
-        // A simulator has granted nothing, so every permission-gated card renders its "not
-        // connected" variant no matter how much sample data is loaded around it. That is how the
-        // App Store's first screenshot came to lead with three red CTAs — "Calendar isn't
-        // connected", "Reminders isn't connected", "Alarms aren't connected" — pushing the actual
-        // plan below the fold and telling every visitor the app does not work.
-        //
-        // These flags are what the cards read, so the fixtures have to set them too.
         smart.calendarAuthorized = true
         OccurrenceStore.shared.markRemindersAuthorizedForAudit()
         store.markAuthorizedForAudit()
-        // A marketing capture shows several connected accounts, on the Settings page as in the left menu.
         if SmartScheduleStore.isStoreCapture { GoogleCalendarService.shared.injectStoreCaptureCalendars() }
         applyStoreCaptureExtras(arguments)
-        // Before the day's sample below, which draws its routine moments from these.
         if arguments.contains("--wake-following-sample") { routines.injectSampleForPreview() }
         if arguments.contains("--custom-routine-completion-preview") {
             var therapy = CueType.custom.makeRoutine()
@@ -711,7 +576,6 @@ struct BananaApp: App {
                 ExceptionStore.shared.clearOverride("\(therapy.id.uuidString)|main|\(Occurrence.dayKey(Date()))")
             }
         }
-        // `--routine-start-sample`: a Manual routine with a show to play, for the Start button.
         #if BANANA_MODULE_PODCASTS
         if arguments.contains("--routine-start-sample") {
             Task { @MainActor [library, routines] in
@@ -724,8 +588,6 @@ struct BananaApp: App {
         #if BANANA_MODULE_WORKOUTS
         if arguments.contains("--dummy-health") || arguments.contains("--workout") || arguments.contains("--trim") {
             fitness.injectSampleForPreview()
-            // And again once the store has read its index, as on the Mac: that read replaces
-            // what's there, which left the list with symbols and no route thumbnails.
             Task { [fitness] in
                 await fitness.whenLoaded()
                 fitness.injectSampleForPreview()
@@ -737,12 +599,9 @@ struct BananaApp: App {
             history.injectSampleForPreview()
         }
         #endif
-        // `--plan`: the whole Plan tab, its List · Day · Week switch included, on the week's sample.
         let week = arguments.contains("--week") || arguments.contains("--plan")
         if week || arguments.contains("--day") {
-            // The paging audit needs the same three meetings during overnight test runs.
             smart.injectSampleAgenda(anchoredToBusinessHours: arguments.contains("--calendar-business-hours-sample"))
-            // `--trip-sample`: a flight out this week and home next, for the second time zone.
             if ProcessInfo.processInfo.arguments.contains("--trip-sample") { smart.injectTripSample() }
             if arguments.contains("--event-states-sample") { smart.injectEventStateSamples() }
         }
@@ -751,7 +610,6 @@ struct BananaApp: App {
                 ? smart.todayMeetings + smart.tomorrowMeetings
                 : smart.todayMeetings
             if arguments.contains("--back-to-back-sample") {
-                // A 15-minute blocker straight before a long event (DayBlockHeightUITest).
                 let cal = Calendar.current
                 let at = { (h: Int, m: Int) in cal.date(bySettingHour: h, minute: m, second: 0, of: Date()) ?? Date() }
                 meetings += [
@@ -809,11 +667,9 @@ struct BananaApp: App {
                 meetings = [event("Long event", 0, 24), event("First overlap", 9, 1),
                             event("Second overlap", 9, 1), event("Expanded event", 11, 1)]
             }
-            if week { meetings += smart.storeCaptureOtherDays() }   // empty but for a marketing capture
+            if week { meetings += smart.storeCaptureOtherDays() }
             var previewNow = Date()
             if arguments.contains("--reminder-grid-preview") {
-                // Fixed midday geometry: late-night runs must not collide with Wind down or
-                // move the reminder to tomorrow. The later task overlaps this one meeting.
                 routines.injectSampleForPreview()
                 let calendar = Calendar.current
                 previewNow = calendar.date(bySettingHour: 10, minute: 10, second: 0, of: previewNow) ?? previewNow
@@ -825,7 +681,6 @@ struct BananaApp: App {
                 meetings: meetings,
                 denseDayEventCount: arguments.contains("--dense-day-regression") ? 60 : 0,
                 now: previewNow)
-            // Geometry/mirror fixtures exclude the live-clock demo visit and reminder filler.
             if arguments.contains("--lane-expansion-preview") || arguments.contains("--shared-mirror-preview") {
                 OccurrenceStore.shared.injectStress(meetings)
             }
@@ -836,7 +691,6 @@ struct BananaApp: App {
         #if BANANA_MODULE_PODCASTS
         if arguments.contains("--library") || arguments.contains("--library-detail") {
             library.injectSampleForPreview()
-            // A couple of shows with downloads, so the row's download count is on screen too.
             downloads.markDownloadedForPreview(library.podcasts.prefix(2).flatMap { $0.episodes.prefix(3).map(\.id) })
         }
         #endif
@@ -846,17 +700,12 @@ struct BananaApp: App {
         }
         #endif
         #if PI_DEVELOPMENT
-        // The agent walk through the real shell: sample meals from launch, so Review's rows and
-        // the agent's answers read the same data (not seeded lazily by the first tool call).
         #if BANANA_MODULE_FOOD
         if arguments.contains("--assistant-test-navigation"), arguments.contains("--ui-preview") {
             wellness.injectPreviewData()
         }
         #endif
         #endif
-        // `--ui-preview --tab nutrition --wellness`: the Nutrition tab inside the real tabs — the
-        // wide page on an iPad — on the sample the standalone `--wellness` route loads for itself.
-        // The same sample has the guided plan the Workouts tab's `--workouts-route plan` opens.
         #if BANANA_MODULE_FOOD
         if arguments.contains("--wellness"), arguments.contains("--ui-preview") {
             wellness.injectPreviewData()
@@ -884,8 +733,6 @@ struct BananaApp: App {
             #endif
             #if os(macOS) && !BANANA_PUBLIC
             .task {
-                // A Mac keeps old mail filling in with Mail off screen (MailLiveSource.worksUnseen):
-                // once launch settles, the engine starts where Mail has been used, as a push would.
                 try? await Task.sleep(for: .seconds(10))
                 if MailPushWake.mailWasOpened { _ = await MailPushWake.catchUp() }
             }
@@ -898,9 +745,6 @@ struct BananaApp: App {
             .spaceSyncQuestions()
     }
 
-    /// The real production view tree and environment, without service startup side effects.
-    /// Debug screenshot routes use this so visual verification cannot be blocked by CloudKit,
-    /// EventKit, or background-service initialization.
     private var configuredPlatformRoot: some View {
         configured(platformRoot)
     }
@@ -948,8 +792,6 @@ struct BananaApp: App {
             #if BANANA_MODULE_FOOD
             .environmentObject(wellness)
             #endif
-            // WeekView uses explicit publishers for its four visible Smart Schedule inputs. Pass
-            // the installed instance without subscribing the whole calendar to every status bit.
             .environment(\.weekSmartStore, WeekSmartStoreReference(smart))
             .environment(\.alarmStore, AlarmStoreReference(store))
             .modifier(SyncedCalendarWeekStart(store: smart))
@@ -979,7 +821,6 @@ struct BananaApp: App {
     }
 
     #if PI_DEVELOPMENT
-    /// The isolated build uses the real local app graph, without production cloud/background duties.
     @MainActor private func wireUpPiApp() async {
         let occ = OccurrenceStore.shared
         occ.settings = settings; occ.routines = routines; occ.smart = smart
@@ -1032,17 +873,12 @@ struct BananaApp: App {
             return
         }
         #endif
-        // A day-plan request now uses the same graph the Plan screen reads.
-        // Start sync without waiting for the calendar and route lookups.
         Task { await occ.recomputeIfStale(reason: "Pi app launch") }
     }
     #endif
 
     private static var wiring: Task<Void, Never>?
 
-    /// Connect the object graph once per launch, whoever asks first: a window's view, or the app
-    /// itself on a Mac started with no window (`wireUpEvenWithoutAWindow`). A second asker waits
-    /// for the first.
     private func wireUp() async {
         if let wiring = Self.wiring { return await wiring.value }
         let task = Task { @MainActor in await connectObjectGraph() }
@@ -1053,8 +889,6 @@ struct BananaApp: App {
     #if os(macOS)
     private static var windowlessWiringArmed = false
 
-    /// Whether this launch shows the production root (and so runs `wireUp` from its window): the
-    /// snapshot and preview routes below don't, and must not start services.
     private var showsProductionRoot: Bool {
         #if PI_DEVELOPMENT
         return false
@@ -1070,12 +904,6 @@ struct BananaApp: App {
         #endif
     }
 
-    /// A Mac app started with no window (reopened in the background after an update, at login,
-    /// behind the lock screen) builds its scenes and opens none, so no view's `.task` ever runs
-    /// `wireUp`. On 8 Oct 2026 an updated Banana ran that way for hours: its calendar reads went on
-    /// (they start with their store), none of its iCloud syncs had started, and a workout trimmed
-    /// on the iPad never reached it. The app's duties aren't a window's: a few seconds in, they
-    /// start here if no window has started them.
     private func wireUpEvenWithoutAWindow() {
         guard !Self.windowlessWiringArmed, showsProductionRoot else { return }
         Self.windowlessWiringArmed = true
@@ -1090,9 +918,6 @@ struct BananaApp: App {
     private func connectObjectGraph() async {
         LaunchClock.mark("wireUp.start")
         defer { LaunchClock.mark("wireUp.done") }
-        // Close the blind spot that let AlarmStore's same-value `isAlerting` republishes go
-        // uncounted (09-01 WeekView storm): these four are @StateObjects, not singletons, so
-        // PerfWatchdog.start() (a static context from App.init) couldn't reach them earlier.
         PerfWatchdog.registerLateSinks(alarms: store, smart: smart, onboarding: onboarding, settings: settings)
         #if BANANA_MODULE_WORKOUTS
         CalendarSignals.shared.watch(health: health, fitness: fitness)
@@ -1100,34 +925,31 @@ struct BananaApp: App {
         #if BANANA_MODULE_PODCASTS
         CalendarSignals.shared.watch(player: player)
         #endif
-        Task.detached(priority: .utility) { FlightParser.warmUp() }   // the airport table, before it's needed
+        Task.detached(priority: .utility) { FlightParser.warmUp() }
         #if BANANA_MODULE_PODCASTS
-        // player↔library↔downloads are already wired inside WakeCoordinator.
         player.history = history
         #endif
         #if os(iOS)
-        WidgetAgendaPublisher.shared.start(smart: smart)   // Lock Screen + Home Screen widgets
+        WidgetAgendaPublisher.shared.start(smart: smart)
         #if BANANA_MODULE_NOTES
-        VoiceNoteStore.shared.player = player   // capture context + pause/resume around a voice note
-        VoiceNoteStore.shared.connectivity = connectivity   // cross-device pause/resume sync
+        VoiceNoteStore.shared.player = player
+        VoiceNoteStore.shared.connectivity = connectivity
         #endif
         #endif
         #if BANANA_MODULE_PODCASTS
         player.settings = settings
         history.settings = settings
         #endif
-        WeatherStore.shared.smart = smart   // so the travel-weather fetch honors excluded calendars
+        WeatherStore.shared.smart = smart
         #if BANANA_MODULE_PODCASTS
         downloads.connectivity = connectivity
         downloads.settings = settings
-        connectivity.downloads = downloads     // send paths (fitnessStore + activate done in init)
+        connectivity.downloads = downloads
         connectivity.wake = wake
         connectivity.library = library
         downloads.observeCompletions()
         connectivity.player = player
         player.onStateChange = { [weak connectivity] in connectivity?.sendNowPlaying() }
-        // Current can move with no local playback — a CloudKit merge from the Mac does exactly
-        // that — and the Watch only reaches the rest of the world through this device.
         library.onCurrentEpisodeChanged = { [weak connectivity] in connectivity?.syncCurrentEpisode() }
         connectivity.sendNowPlaying()
         player.onProgressCommit = { [weak connectivity] id, pos, dur, done in
@@ -1137,14 +959,12 @@ struct BananaApp: App {
         #endif
         #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
         connectivity.settings = settings
-        connectivity.syncSettings()                                   // push units to the Watch now
+        connectivity.syncSettings()
         #endif
         #if BANANA_MODULE_PODCASTS
         connectivity.skipPlans = skipPlans
         player.setAutomaticSkipEnabled(settings.automaticAdSkip)
         #endif
-        // `onChange` also fires for a settings blob adopted from another device, so the ad-skip
-        // switch has to be re-read here rather than only where the toggle is drawn.
         #if BANANA_MODULE_PODCASTS
         let adSkipSettings = settings
         settings.onChange = { [weak connectivity, weak player, weak adSkipSettings] in
@@ -1156,15 +976,12 @@ struct BananaApp: App {
         #endif
         #if BANANA_MODULE_FOOD
         #if os(iOS)
-        // wellness.load() now happens off-main (WellnessStore.init); wait for it so this doesn't
-        // push an empty plan to the Watch and prune the real one before the decode lands.
         await wellness.whenLoaded()
         connectivity.syncWorkoutPlan()
         wellness.onWorkoutPlansChanged = { [weak connectivity] in connectivity?.syncWorkoutPlan() }
         #endif
         #endif
         #if BANANA_MODULE_PODCASTS
-        // Automatic downloads wait for Wi-Fi; start them the moment it's back.
         NetworkMonitor.shared.onWiFiAvailable = { [weak downloads] in downloads?.startWaitingForWiFi() }
         #endif
 
@@ -1173,11 +990,8 @@ struct BananaApp: App {
         downloads.onPeerSettings = { [weak smart] in smart?.adoptSettingsSnapshot($0) }
         #endif
         smart.primePeerSettings()
-        // Busy blocks on/off and their calendar: the same synced choice on every device.
         CalendarWriteBack.shared.bindToSyncedSettings(smart)
-        // Where booking hours follow (docs/design/BOOKING.md §13): the phone publishes it.
         WhereaboutsStore.shared.start(flightLegs: smart.$flightLegs)
-        // The phone's jobs pressed on an iPad or the Mac (docs/design/ADAPTIVE-LAYOUT.md, rule 5).
         HubStatusStore.shared.onRequest = { kind in
             switch kind {
             case .watchResync:
@@ -1191,17 +1005,12 @@ struct BananaApp: App {
         }
 
         #if BANANA_MODULE_WORKOUTS
-        // A workout deleted or hidden on an iPad or the Mac: the phone, which owns Apple Health,
-        // finishes it there.
         HealthRemovalInbox.shared.attach(fitness: fitness, health: health)
-        // A workout trimmed or reverted, here or on another device: Apple Health's copy follows.
         WorkoutHealthFollow.shared.attach(fitness: fitness, health: health)
-        // On every device: a Revert asked for where the original isn't, carried out where it is.
         WorkoutRevertInbox.shared.attach(fitness: fitness)
         #endif
 
         #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
-        // Keep the Watch's Workout source in sync with the Workout cue.
         let conn = connectivity
         conn.syncWorkoutSource()
         RoutineStore.shared.onChange = { conn.syncWorkoutSource() }
@@ -1212,13 +1021,12 @@ struct BananaApp: App {
         smart.health = health
         #endif
 
-        // Unified timeline (L1): merge cues + derived + calendar into one occurrence list.
         OccurrenceStore.shared.settings = settings
         OccurrenceStore.shared.routines = routines
         OccurrenceStore.shared.smart = smart
         OccurrenceStore.shared.alarms = store
         #if BANANA_MODULE_WORKOUTS
-        OccurrenceStore.shared.health = health   // so a workout already done isn't re-booked
+        OccurrenceStore.shared.health = health
         #endif
         let occ = OccurrenceStore.shared
         #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
@@ -1226,30 +1034,23 @@ struct BananaApp: App {
         connectivity.bindCalendarComplication(to: occ)
         #endif
         #endif
-        // Coalesced: editing a routine fires onChange per field commit, and a burst of edits
-        // used to cost a full recompute (EventKit + Reminders + alarm re-arm) per callback.
         #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
         RoutineStore.shared.onChange = { conn.syncWorkoutSource(); occ.requestRecompute(reason: "routines") }
         #else
         RoutineStore.shared.onChange = { occ.requestRecompute(reason: "routines") }
         #endif
-        store.onOneOffChange = { occ.requestRecompute(reason: "one-off alarms") }   // one-off alarms → timeline
+        store.onOneOffChange = { occ.requestRecompute(reason: "one-off alarms") }
 
         #if BANANA_MODULE_PODCASTS
-        // Transcripts: point the coordinator at the library + downloads, then ask the OS
-        // to run the overnight (charger-only) batch transcription.
         TranscriptCoordinator.shared.library = library
         TranscriptCoordinator.shared.downloads = downloads
         TranscriptCoordinator.shared.scheduleOvernight()
-        OvernightRefresh.schedule()   // feeds + auto-downloads + Watch backfill on the charger
+        OvernightRefresh.schedule()
         #endif
-        CalendarWriteBackRefresh.schedule()   // also re-armed on every background transition
+        CalendarWriteBackRefresh.schedule()
 
-        // Hub-and-spoke: the phone is the sole HealthKit writer — save each new
-        // Watch-recorded session as the single HKWorkout (with route).
         #if BANANA_MODULE_WORKOUTS
         AnchoredTimingHub.shared.start(health: health)
-        // What things are done after, learned from Health, meals, Taken and Reminders' ticks.
         AnchorSuggestionStore.shared.start(health: health)
         #else
         AnchoredTimingHub.shared.start()
@@ -1259,17 +1060,10 @@ struct BananaApp: App {
         fitness.onIngest = { [health] session in
             Task {
                 await health.writeWorkout(session)
-                // A Watch workout just ended: what's due after a workout is due from now.
                 AnchoredTimingHub.shared.workoutEnded()
             }
         }
         #endif
-        // The data platform (docs/design/DATA-PLATFORM.md), unless `--no-space-sync` (`SpaceSyncFlag`):
-        // once the stores it reads have loaded, the adapters join the engine and the move off iCloud
-        // may start (`MoveOver`). Not behind the rest of this launch (restoring the smart schedule,
-        // starting each iCloud sync): a legacy channel that hasn't started yet makes the move wait
-        // for the next step, it doesn't hold the adapters back. A new device that finds the
-        // account's space in use belongs to someone coming back, as a backup found today says.
         MoveOver.onReturningPerson = { [onboarding] in onboarding.completeForReturningUser() }
         var syncStores = SyncStores(
             routines: routines, alarms: store, wake: wake, exceptions: ExceptionStore.shared,
@@ -1308,39 +1102,21 @@ struct BananaApp: App {
             #endif
             SpaceSyncLaunch.storesReady(readyStores)
         }
-        // A restored smart schedule can need Notifications and Location. Never let launch-time
-        // restoration get ahead of onboarding and present an unexplained system permission sheet.
         if onboarding.completed {
-            await smart.apply()   // restore smart schedule if it was on
+            await smart.apply()
         }
-        // Day can already be running this real-calendar pass while wireUp awaits Smart Schedule.
-        // Join it instead of forcing a second complete 31-day traversal on a large calendar.
-        // A changed wake plan has its own requestRecompute trigger and still earns the one trailing
-        // pass required to make a pass that began with the old plan final.
-        //
         Task { await occ.recomputeIfStale(maxAge: 0, reason: "launch") }
 
         #if BANANA_MODULE_PODCASTS
-        // Everything below reads the library's contents, and the catalogue now decodes off-main
-        // (see PodcastLibrary.init) — running these against a not-yet-loaded library would resend
-        // nothing to the Watch, push an empty manifest (pruning real episodes!), and seed sync
-        // from an empty progress set.
         await library.whenLoaded()
 
-        // An install, jetsam, or crash terminates AVPlayer without a pause callback. Rebuild that
-        // item after its feed exists again, but leave it paused: recovery must never surprise the
-        // person by starting audio on launch.
         if let interrupted = PlaybackDiagnostics.shared.takeInterruptedPlayback() {
             _ = player.restorePaused(interrupted)
         }
 
-        downloads.backfillWatch()      // resend anything that didn't make it to the Watch
-        downloads.removePlayedDownloads()   // played anywhere: free this device's copy (pushes the manifest)
+        downloads.backfillWatch()
+        downloads.removePlayedDownloads()
 
-        // Advance the catalogue and downloads without requiring a manual per-podcast refresh.
-        // Detached from the launch path — six feed fetches must not delay the rest of
-        // wire-up. reconcile() starting new downloads is what ultimately feeds the Watch
-        // (finishDownload sends each completed episode of a synced feed).
         Task { [downloads] in
             await downloads.refreshFeedsAndReconcile()
         }
@@ -1356,8 +1132,6 @@ struct BananaApp: App {
             if old.downloadRule != new.downloadRule { downloads?.reconcile(new) }
             if new.syncToWatch, !old.syncToWatch { downloads?.backfillWatch() }
         }
-        // Subscribed on another device: read the feeds for their episodes, then read progress and
-        // show settings again — anything that came before the shows did had nothing to apply to.
         library.onShowsArrivedFromCloud = { [weak library, weak downloads] ids in
             Task { @MainActor in
                 guard let library else { return }
@@ -1365,15 +1139,12 @@ struct BananaApp: App {
                 for id in ids { if let podcast = library.podcast(id) { downloads?.reconcile(podcast) } }
             }
         }
-        // Unsubscribed on another device: the same as unsubscribing here.
         library.onShowRemovedFromCloud = { [weak downloads, weak wake] podcast in
             downloads?.removeAllDownloads(for: podcast)
             wake?.clearIfPodcast(podcast.id)
         }
         #endif
         #if BANANA_MODULE_FOOD
-        // The meal backlog: estimate what's ready here, and drop this device's copies of photos
-        // nothing refers to any more.
         MealBacklogProcessor.shared.start(wellness: wellness)
         GroundedEstimateProbe.runIfRequested()
         MealPhotoRepeatProbe.runIfRequested(wellness: wellness)
@@ -1381,7 +1152,6 @@ struct BananaApp: App {
         MealDepthProbe.runIfRequested()
         let mealPhotos = Set(MealInboxStore.shared.items.flatMap { $0.photos.map(\.id) }).union(wellness.meals.flatMap(\.photoIDs))
         MealPhotoStore.shared.pruneOrphans(keeping: mealPhotos)
-        // And the prints made of them here (`MealPhotoPrints`), off the main actor.
         Task { await MealPhotoPrints.shared.prune(keeping: mealPhotos) }
         #endif
         #if DEBUG
@@ -1393,7 +1163,6 @@ struct BananaApp: App {
         #if BANANA_MODULE_PODCASTS
         if ProcessInfo.processInfo.arguments.contains("--listenmap") { history.injectSampleForPreview() }
         #endif
-        // (--runmap injects in FitnessDebugDetail.onAppear so listens anchor to the workout)
         #if BANANA_MODULE_PODCASTS && BANANA_MODULE_WORKOUTS
         MemoryLog.extraInfo = { [weak player, weak library, weak fitness] in
             let p = player?.debugSummary ?? "player:-"
@@ -1404,8 +1173,6 @@ struct BananaApp: App {
             return "\(p)  lib:\(feeds)f/\(eps)ep  fit:\(sess)s/\(smp)smp"
         }
         #endif
-        // Memory sampling is a developer instrument, not normal app behavior. Leaving this timer
-        // on in every Debug install kept waking the daily-driver phone forever with no consumer.
         if ProcessInfo.processInfo.arguments.contains("--memory-trace") {
             MemoryLog.startPeriodicLogging()
         }
@@ -1417,8 +1184,6 @@ private extension View {
     @ViewBuilder
     func bananaToggleStyle() -> some View {
         #if os(macOS)
-        // A forced switch style disables Toggle/Picker actions inside native menus.
-        // Let each context choose its native style, including menu checkmarks.
         toggleStyle(.automatic)
         #else
         self

@@ -35,7 +35,6 @@ def master() -> Image.Image:
 def icon(size: int, *, beta: bool = False, mac: bool = False) -> Image.Image:
     canvas = master().copy()
     if beta:
-        # Keep the eyes, eyebrow and subtle mouth unobscured.
         draw = ImageDraw.Draw(canvas)
         draw.rounded_rectangle((85, 88, 380, 218), radius=28, fill=INK)
         face = ImageFont.truetype(str(ROOT/"tools/app-store/fonts/IBMPlexMono-700.ttf"), 66)
@@ -58,8 +57,6 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=ROOT/"AppStore/Generated")
     args = parser.parse_args()
     brand = ROOT/"Brand"
-    # SVG consumers use an embedded raster with a platform-like corner mask.
-    # The opaque raster is canonical; never reconstruct it from the historical flat SVG.
     import base64
     encoded = base64.b64encode((brand / "BananaMascot.png").read_bytes()).decode()
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">'
@@ -87,7 +84,6 @@ def main() -> None:
     ImageDraw.Draw(mask).ellipse((0,0,99,99), fill=255)
     glyph.putalpha(mask)
     glyph.save(widget/"ComplicationIcon.imageset/complication-icon.png", optimize=True)
-    # Tinted faces use a true transparent feature glyph, never the opaque yellow tile.
     old = widget/"BananaMark.symbolset"
     if old.exists(): shutil.rmtree(old)
     template = widget/"BananaMark.imageset"
@@ -105,14 +101,11 @@ def main() -> None:
     for name, size in [("apple-touch-icon.png",180),("favicon-48.png",48)]:
         icon(size).save(site/name, optimize=True)
     raster(SOURCE.read_text(),192).save(site/"assets/img/mark-192.webp", "WEBP", quality=92)
-    # One command keeps the cloud app and its compact SVG wrapper in step too.
     import importlib.util
     spec = importlib.util.spec_from_file_location("banana_site_brand", ROOT / "LandingPage/build_site.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.cloud_brand()
-    # Booking pages remain self-contained. Their 16px footer needs only a 3x raster,
-    # also reused as the inline favicon rather than embedding the large master.
     compact = io.BytesIO()
     Image.open(brand / "BananaMascotReference.png").resize((48, 48), Image.Resampling.LANCZOS).save(compact, "PNG", optimize=True)
     data = "data:image/png;base64," + base64.b64encode(compact.getvalue()).decode()

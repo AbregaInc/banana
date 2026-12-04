@@ -1,70 +1,52 @@
 #if BANANA_MODULE_WORKOUTS
 import Foundation
 
-/// One recorded data point during a session. Kept compact (short keys) because
-/// high-frequency motion produces a lot of these before they sync to the phone.
 struct FitnessSample: Codable, Hashable, Sendable {
     enum Kind: String, Codable, Sendable {
-        case heartRate      // v1 = bpm
-        case energy         // v1 = cumulative active kcal
-        case distance       // v1 = cumulative meters
-        case accel          // v1,v2,v3 = x,y,z (g)
-        case gyro           // v1,v2,v3 = x,y,z (rad/s)
-        case location       // v1,v2 = lat,lon ; v3 = speed (m/s)
-        case altitude       // v1 = metres above sea level
-        case cadence        // v1 = steps/crank revolutions per minute
-        case power          // v1 = watts (measured by HealthKit/sensor)
-        case strideLength   // v1 = metres
-        case verticalOscillation // v1 = metres
-        case groundContactTime   // v1 = seconds
-        case strokeCount    // v1 = cumulative strokes
-        case speed          // v1 = metres per second (native workout metric)
-        /// v1,v2,v3 = rotation vector (axis × angle, radians — Rodrigues form; see
-        /// `RotationVector`). Captured from `CMDeviceMotion.attitude` in place of raw gyro
-        /// when the gyro is unavailable or silent (`WorkoutRecorder.startOrientationFallback`).
+        case heartRate
+        case energy
+        case distance
+        case accel
+        case gyro
+        case location
+        case altitude
+        case cadence
+        case power
+        case strideLength
+        case verticalOscillation
+        case groundContactTime
+        case strokeCount
+        case speed
         case orientation
-        // Added when explicit `enableCollection(for:predicate:)` replaced reliance on
-        // HealthKit's undocumented per-activity default type set (see `WorkoutRecorder
-        // .performanceTypes`) — appended after `orientation`, never inserted, per the on-disk
-        // byte contract documented on `Kind.code` below.
-        case stepCount           // v1 = cumulative steps (HKQuantityTypeIdentifierStepCount)
-        case physicalEffort      // v1 = kcal/(kg·hr), system-derived, no new sensor
-        case effortScore         // v1 = appleEffortScore, system-ESTIMATED (not user-rated RPE)
-        case perfusionIndex      // v1 = %, PPG signal-quality companion to `.heartRate`
-        case underwaterDepth     // v1 = metres, pool/open-water swims only
-        case waterTemperature    // v1 = degrees C, pool/open-water swims only
-        /// Absolute barometric altitude (`CMAltimeter`), metres above sea level. A separate
-        /// signal from `.altitude` (GPS-derived) — see `WorkoutRecorder.startSensors` for why
-        /// both are kept: GPS altitude is left exactly as it was so nothing regresses.
+        case stepCount
+        case physicalEffort
+        case effortScore
+        case perfusionIndex
+        case underwaterDepth
+        case waterTemperature
         case barometricAltitude
-        /// `HKSwimmingStrokeStyle` raw value, one sample per completed lap (from the lap event's
-        /// `HKMetadataKeySwimmingStrokeStyle`, not a `didCollectDataOf` quantity callback).
         case strokeStyle
     }
 
-    var t: TimeInterval     // seconds since session start
+    var t: TimeInterval
     var kind: Kind
     var v1: Double
     var v2: Double?
     var v3: Double?
 }
 
-/// A complete recorded workout session with its raw samples and a summary.
-/// This is the "custom store" that syncs to the iPhone for later analysis.
 struct FitnessSession: Codable, Identifiable, Hashable, Sendable {
     var id: UUID
     var start: Date
     var end: Date?
     var activity: String
 
-    // Live-updated summary
     var avgHeartRate: Double?
-    var totalEnergy: Double?      // kcal
-    var totalDistance: Double?    // meters
+    var totalEnergy: Double?
+    var totalDistance: Double?
     var poolLengthMeters: Double? = nil
     var laps: [FitnessLap] = []
     var outdoorConditions: OutdoorConditions? = nil
-    /// The stretches it was paused for (`WorkoutPauses`).
     var pauses: [FitnessPause] = []
 
     var samples: [FitnessSample]
@@ -74,24 +56,19 @@ struct FitnessSession: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// A single GPS point (kept tiny; a downsampled route lives in the summary).
 struct RoutePoint: Codable, Hashable, Sendable {
     var lat: Double
     var lon: Double
 }
 
 extension Array where Element == RoutePoint {
-    /// How far a track may wander and still be one place: a gym, a studio, a session with a
-    /// trainer. GPS indoors jitters by tens of metres; a trace of that is noise, not a route.
     static let placeRadiusMeters = 100.0
 
-    /// The middle of the track.
     var center: RoutePoint? {
         guard !isEmpty else { return nil }
         return RoutePoint(lat: map(\.lat).reduce(0, +) / Double(count), lon: map(\.lon).reduce(0, +) / Double(count))
     }
 
-    /// Every point within `placeRadiusMeters` of the middle: shown as a place (a dot), not a line.
     var isOnePlace: Bool {
         guard count > 1, let center else { return false }
         let metersPerDegree = 111_320.0
@@ -105,15 +82,11 @@ extension Array where Element == RoutePoint {
 }
 
 extension FitnessSessionSummary {
-    /// Its GPS never left one place (a gym, a studio): speed, moving time and climb worked out
-    /// from that track are jitter, not facts, and aren't shown.
     var stayedInOnePlace: Bool { route.isOnePlace }
 }
 
-/// One heart-rate reading at a time offset, downsampled into the summary so a device without the
-/// raw sample file (the Mac) can still draw the HR graph. Same idea as the route track.
 struct HRPoint: Codable, Hashable, Sendable {
-    var t: TimeInterval   // seconds since session start
+    var t: TimeInterval
     var bpm: Double
 }
 
@@ -122,16 +95,11 @@ struct SpeedPoint: Codable, Hashable, Sendable {
     var metersPerSecond: Double
 }
 
-/// A compact time/value series for measured workout metrics. Values are deliberately raw SI
-/// units; each surface formats them for the athlete's chosen units without losing precision.
 struct WorkoutMetricPoint: Codable, Hashable, Sendable {
     var t: TimeInterval
     var value: Double
 }
 
-/// Derived only from recorded measurements — no estimated power, cadence, or elevation is ever
-/// shown as though a sensor supplied it. This compact roll-up makes a workout comparable across
-/// devices while the full stream remains available for deeper analysis.
 struct WorkoutInsights: Codable, Hashable, Sendable {
     var movingDuration: TimeInterval?
     var averageSpeed: Double?
@@ -154,24 +122,18 @@ struct DistancePoint: Codable, Hashable, Sendable {
     var meters: Double
 }
 
-/// Weather captured with an outdoor workout. It is stored with the workout so a later forecast
-/// refresh cannot rewrite history.
 struct OutdoorConditions: Codable, Hashable, Sendable {
     var temperatureF: Double
     var humidity: Double
     var condition: String
 }
 
-/// A completed pool length. It is part of the compact synced summary so the phone and Mac can
-/// show the same exact lap table without needing the Watch's raw sample file.
 struct FitnessLap: Codable, Hashable, Identifiable, Sendable {
     var number: Int
     var duration: TimeInterval
     var id: Int { number }
 }
 
-/// Lightweight per-session metadata kept in memory for the Fitness list. The heavy
-/// `samples` array lives in a separate binary file, loaded only when a session is opened.
 struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
     var id: UUID = UUID()
     var start: Date = .distantPast
@@ -181,10 +143,10 @@ struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
     var totalEnergy: Double?
     var totalDistance: Double?
     var sampleCount: Int = 0
-    var signalCounts: [String: Int] = [:]   // kind.rawValue -> count (for the detail view)
-    var route: [RoutePoint] = []            // downsampled GPS for the row trace
-    var heartRateSeries: [HRPoint] = []     // downsampled HR, so the Mac can chart it without raw samples
-    var speedSeries: [SpeedPoint] = []      // GPS speed for outdoor activities
+    var signalCounts: [String: Int] = [:]
+    var route: [RoutePoint] = []
+    var heartRateSeries: [HRPoint] = []
+    var speedSeries: [SpeedPoint] = []
     var elevationSeries: [WorkoutMetricPoint] = []
     var cadenceSeries: [WorkoutMetricPoint] = []
     var powerSeries: [WorkoutMetricPoint] = []
@@ -192,31 +154,17 @@ struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
     var verticalOscillationSeries: [WorkoutMetricPoint] = []
     var groundContactSeries: [WorkoutMetricPoint] = []
     var strokeSeries: [WorkoutMetricPoint] = []
-    /// Running cadence (steps/min), computed from measured speed × stride length — see
-    /// `derivedCadenceSeries(from:)`. Deliberately its own field, not folded into `cadenceSeries`
-    /// (the genuinely sensor-reported cycling cadence): see that property's `Kind` doc comment
-    /// and the `WorkoutInsights` doc comment on never showing a computed number as though a
-    /// sensor supplied it.
     var derivedCadenceSeries: [WorkoutMetricPoint] = []
     var insights: WorkoutInsights?
-    /// Standard 1 km checkpoints reconstructed from the recorded cumulative distance stream.
-    /// Unlike display units, these are immutable workout facts and can be formatted as mi or km.
     var distanceSplits: [DistanceSplit] = []
     var distanceSeries: [DistancePoint] = []
-    /// Present for pool swims. Persisted at workout time, rather than inferred from the current
-    /// preference, because a later pool-setting change must not rewrite history.
     var poolLengthMeters: Double?
     var laps: [FitnessLap] = []
     var outdoorConditions: OutdoorConditions?
-    /// Set while this workout stands edited (trimmed, or its pool length corrected) and the
-    /// original can be brought back. It travels with the summary, so every device offers Revert.
     var edit: SessionEdit?
-    /// The stretches it was paused for (`WorkoutPauses`).
     var pauses: [FitnessPause] = []
 
-    /// Start to end, by the clock: what the charts and the trim handles span.
     var duration: TimeInterval { (end ?? start).timeIntervalSince(start) }
-    /// The workout's time as it's shown, and what pace is worked out over: pauses left out.
     var activeDuration: TimeInterval { max(0, duration - WorkoutPauses.pausedSeconds(pauses)) }
 
     init(session: FitnessSession) {
@@ -236,11 +184,9 @@ struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
         }
         signalCounts = counts
 
-        // Downsample the GPS track to ~40 points for the row trace.
         let step = max(1, locs.count / 40)
         route = locs.enumerated().compactMap { i, point in i % step == 0 ? point : nil }
 
-        // Downsample HR to ~120 points — enough for a smooth graph, a few KB to sync.
         let hrStep = max(1, heartRates.count / 120)
         heartRateSeries = heartRates.enumerated().compactMap { i, point in i % hrStep == 0 ? point : nil }
         speedSeries = Self.speedSeries(from: session.samples)
@@ -262,9 +208,6 @@ struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
         pauses = session.pauses
     }
 
-    /// Prefer Core Location's instantaneous speed. For pre-existing recordings where that was
-    /// not persisted, calculate speed between adjacent GPS fixes so historic outdoor workouts
-    /// receive the same chart when their summaries are upgraded.
     static func speedSeries(from samples: [FitnessSample]) -> [SpeedPoint] {
         let native = samples.compactMap { $0.kind == .speed && $0.v1 >= 0 ? SpeedPoint(t: $0.t, metersPerSecond: $0.v1) : nil }
         if native.count > 1 {
@@ -298,23 +241,6 @@ struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
         return values.enumerated().compactMap { index, point in index % step == 0 ? point : nil }
     }
 
-    /// Running cadence isn't a HealthKit quantity at all — the only cadence identifier HealthKit
-    /// defines is `HKQuantityTypeIdentifierCyclingCadence` (cycling-only; confirmed by grepping
-    /// `HKTypeIdentifiers.h`, no running-cadence identifier exists). So it's derived once here,
-    /// from two independently-timed measured streams already recorded for a run:
-    /// steps/min = (speed in m/s × 60) ÷ stride length in metres.
-    ///
-    /// `.speed` and `.strideLength` samples arrive from separate HealthKit callbacks at their own
-    /// rates and offsets, never paired. Each stride-length sample is matched against the most
-    /// recently known speed at or before its timestamp (forward-fill) — a stride-length sample
-    /// with no speed sample at or before it yet (nothing to hold) is skipped, not zero-filled.
-    /// A zero (or non-finite) stride length is skipped outright: dividing by it would produce
-    /// `.infinity`, and a fabricated cadence value from a bad denominator is worse than a gap.
-    ///
-    /// Full resolution (not downsampled) — `derivedCadenceSeries` below thins this to ~120 points
-    /// for the chart; `WorkoutMotionAnalysis.stepRateAnchorHz` needs the un-thinned series so a
-    /// 10 s analysis window can match against a nearby sample instead of one smeared across the
-    /// ~38 s a 120-point-over-an-hour downsample would otherwise space them at.
     static func matchedStepRatePoints(from samples: [FitnessSample]) -> [WorkoutMetricPoint] {
         let strides = samples
             .filter { $0.kind == .strideLength && $0.v1.isFinite }
@@ -359,7 +285,6 @@ struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
                 moving += max(0, pair.1.t - pair.0.t)
             }
         }
-        // Ignore sub-1.5 m GPS/barometer jitter rather than converting it into fictitious climb.
         var gain = 0.0, loss = 0.0
         for pair in zip(elevation, elevation.dropFirst()) {
             let delta = pair.1.value - pair.0.value
@@ -422,34 +347,6 @@ struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
         return 6_371_000 * 2 * atan2(sqrt(a), sqrt(1 - a))
     }
 
-    /// Tolerant decoder (keeps saved index valid if fields are added later) — this store gained
-    /// several fields in a single session (new sample kinds, `speedSeries`,
-    /// `derivedCadenceSeries`, and more), and Swift's synthesized `Decodable` throws `keyNotFound`
-    /// for an absent key even when the stored property declares a default, so any one of those
-    /// additions would otherwise have made every summary saved before it existed fail to decode.
-    ///
-    /// `id`/`start` are the two fields kept required rather than defaulted — the same "point of
-    /// the record" reasoning `MealEntry.items`/`WorkoutCompletion.startedAt`/`.endedAt` use
-    /// elsewhere, but sharper here: defaulting either wouldn't just drop descriptive metadata, it
-    /// would fabricate false history. A fabricated fresh `id` would silently orphan this session's
-    /// real `<id>.samples` file — looked up by id, see `FitnessStore`'s doc comment on the
-    /// index/samples split — forever, since nothing would reference that file's true id again. A
-    /// fabricated `.distantPast` `start` would misplace a real recorded workout at the dawn of
-    /// time in every chronological list and chart. Both stay required so a summary that can't
-    /// produce them is dropped by the enclosing `LossyArray<FitnessSessionSummary>`
-    /// (`FitnessIndexSnapshot`, below) instead of being kept with invented identity or history.
-    /// Every other field here is genuinely descriptive-once-`id`/`start` are known, so it keeps
-    /// its existing default.
-    ///
-    /// Every downsampled point series (`route`, `heartRateSeries`, `speedSeries`, …) decodes via
-    /// `LossyArray` rather than a plain `[Element]`: `RoutePoint`/`HRPoint`/etc. have no
-    /// defaultable fields of their own (a route point with no `lon` isn't a recoverable point), so
-    /// a synthesized array decode fails ENTIRELY the moment one element is malformed — and without
-    /// `LossyArray` here that failure propagates out of this whole `init(from:)`, costing an
-    /// entire workout, and its multi-megabyte `.samples` companion file's only index, over one bad
-    /// point. `insights`/`outdoorConditions` use `FailableDecodable` for the same reason at
-    /// single-value granularity: plain `decodeIfPresent` only tolerates an ABSENT key, not a
-    /// malformed VALUE at a key that IS present.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -487,9 +384,6 @@ struct FitnessSessionSummary: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// A workout that stands edited: what its original looked like, and when the edit was made.
-/// The first lets a device tell whether the recording it holds is that original (so it can keep
-/// it, and revert by itself); the second names the edit, for a Revert asked for on another device.
 struct SessionEdit: Codable, Hashable, Sendable {
     var originalStart: Date
     var originalEnd: Date?
@@ -505,7 +399,6 @@ struct SessionEdit: Codable, Hashable, Sendable {
         editedAt = now
     }
 
-    /// Whether `summary` is the original this edit was made from.
     func describes(_ summary: FitnessSessionSummary) -> Bool {
         abs(summary.start.timeIntervalSince(originalStart)) < 1
             && abs((summary.end ?? summary.start).timeIntervalSince(originalEnd ?? originalStart)) < 1
@@ -514,85 +407,15 @@ struct SessionEdit: Codable, Hashable, Sendable {
     }
 }
 
-// MARK: - Plausibility guard (closes the hole a syntactically valid but corrupt `start` leaves)
-//
-// `start`'s tolerant-decoder doc comment above already explains why a MISSING `start` is refused
-// (required, not defaulted) rather than silently becoming `.distantPast`. This guard is for the
-// harder case: a `start` that IS present and decodes without error, but whose value is
-// `.distantPast` (or something equally implausible) anyway — e.g. a `FitnessSessionSummary`
-// literal built with no explicit `start` (this struct's own default), then encoded and handed to
-// this app by something other than a normal `install(_:)`/`ingest`. `id`/`start`-required decode
-// cannot catch this: the JSON is perfectly well-formed. Only a plausibility check on the decoded
-// VALUE can. See `CloudFitnessRecordRouting`'s doc comment for the concrete bug (a misrouted
-// CloudKit record) that this guard exists to close, and `CloudFitnessSync.apply`/
-// `FitnessIndexSnapshot.init(from:)` below for the two places it is actually enforced — every path
-// a workout can reach this app's index through, cloud and local disk alike.
 extension FitnessSessionSummary {
-    /// The earliest `start` a genuine workout recording can plausibly carry.
-    ///
-    /// Anchored to HealthKit's own existence rather than to this app's: every real source this
-    /// app ever adopts a workout from — live capture on the Watch/phone, or `FitnessStore`'s
-    /// launch-time HealthKit backfill sweep — ultimately reads through HealthKit, which shipped
-    /// with iOS 8 in September 2014. No genuine `HKWorkout` can predate that, no matter how old
-    /// the recording a backfill later imports. This floor sits a few years earlier still, for
-    /// margin, and is otherwise arbitrary — the goal is not to model exactly where "real" begins,
-    /// only to sit far below every real workout's `start` (earliest on this account: 7 Jul 2026)
-    /// and far above every implausible one, chiefly `Date.distantPast` (year 1 on the Gregorian
-    /// calendar) — the value a corrupt or misrouted payload decodes `start` to when it falls back
-    /// to this struct's own default instead of carrying a real recording.
-    ///
-    /// A floor is used instead of comparing against the exact sentinel (`start == .distantPast`)
-    /// on purpose: it also catches any other implausible value a future bug might produce
-    /// (`Date(timeIntervalSince1970: 0)`, a zeroed struct, a mis-decoded field, …) without needing
-    /// to know its exact shape in advance — "simpler and safer than detecting the exact sentinel."
-    static let earliestPlausibleStart = Date(timeIntervalSince1970: 1_262_304_000)   // 2010-01-01 UTC
+    static let earliestPlausibleStart = Date(timeIntervalSince1970: 1_262_304_000)
 
-    /// Whether `start` is late enough to be a real recording rather than a corrupt/sentinel
-    /// payload. Deliberately `start`-only — NOT also gated on `sampleCount`/empty series, even
-    /// though every phantom record observed in this bug's blast radius happened to have
-    /// `sampleCount == 0`: a real workout logged without HealthKit sample access (a manual Health
-    /// app entry, or an import from a third-party app that reports only summary totals) can be
-    /// genuine and still carry zero raw samples. That correlation held for the corruption this
-    /// guard was written for, but it is not a safe REJECTION rule on its own — rejecting on
-    /// `start` alone is the one check that has zero false-positive risk against real data.
     var hasPlausibleStart: Bool { start >= Self.earliestPlausibleStart }
 }
 
-// MARK: - Index snapshot persistence (decode-and-quarantine)
-//
-// `FitnessStore` decoded `summaries.json` via a single
-// `try? JSONDecoder().decode([FitnessSessionSummary].self, ...) ?? []` — the exact anti-pattern
-// `Shared/SnapshotPersistence.swift` documents: ONE summary that failed to decode (a corrupt byte,
-// or simply a field added without the tolerant decoder above) failed the WHOLE array decode,
-// `try?` swallowed it to nil, and the store started completely empty. The very next `saveIndex()`
-// — any workout ingested from the Watch, any trim — would then have written that emptiness
-// permanently over `summaries.json`, discarding years of recorded history. Of every store in this
-// sweep this one is the highest-value and the most asymmetric: a dropped summary also leaves its
-// multi-megabyte `<id>.samples` companion file orphaned on disk (see `FitnessStore`'s doc comment
-// on the index/samples split).
-//
-// Kept free of `FitnessStore`'s CloudKit/AppSupport/singleton dependency chain — Foundation only —
-// so it's directly testable against throwaway temp files (and, read-only, against the real
-// `summaries.json`), the same reasoning `WellnessSnapshot`/`WellnessSnapshotLoader`
-// (`Shared/WellnessModels.swift`) were split out for.
-
-/// The on-disk shape of `summaries.json`: a bare JSON array (unlike the keyed-object snapshots the
-/// other stores use), so this wraps `LossyArray<FitnessSessionSummary>` directly against the
-/// decoder itself rather than pulling values out of a keyed container.
 struct FitnessIndexSnapshot: Sendable {
     var summaries: [FitnessSessionSummary] = []
-    /// How many summaries failed to decode and were dropped — diagnostic only. This type is never
-    /// encoded (`FitnessStore.saveIndex` writes `[FitnessSessionSummary]` directly), so there's no
-    /// risk of this leaking onto disk.
     var droppedCount = 0
-    /// Summaries that decoded fine but were dropped by the plausibility guard
-    /// (`FitnessSessionSummary.hasPlausibleStart`) because `start` isn't a real recording — the
-    /// local-disk half of the same guard `CloudFitnessSync.apply` enforces on the cloud-adopt
-    /// side. Kept separate from `droppedCount` (a genuine decode failure) rather than folded in:
-    /// the two have different causes and a caller may want to log them differently. The ids alone
-    /// (not the full summaries) are enough for a caller's log line, and cost nothing extra to
-    /// keep since `summaries.rejected` would otherwise need re-deriving from `summaries` after
-    /// the fact.
     var rejectedImplausibleIDs: [UUID] = []
 }
 
@@ -613,25 +436,15 @@ extension FitnessIndexSnapshot: Decodable {
     }
 }
 
-/// Outcome of attempting to load a `summaries.json`-shaped file. A type-specific alias over the
-/// generic `SnapshotLoadResult` (`Shared/SnapshotPersistence.swift`).
 typealias FitnessIndexLoadResult = SnapshotLoadResult<FitnessIndexSnapshot>
 
-/// Reads and decodes a `summaries.json`-shaped file without ever risking the original — see
-/// `SnapshotLoader` for the mechanics (decode-or-quarantine, never mutating `url` itself).
 enum FitnessIndexLoader {
     static func load(from url: URL, now: Date = Date()) -> FitnessIndexLoadResult {
         SnapshotLoader.load(from: url, as: FitnessIndexSnapshot.self, now: now)
     }
 }
 
-// MARK: - Compact binary coding for samples (≈33 bytes/sample vs ~80 for JSON)
-
 extension FitnessSample.Kind {
-    // New kinds are always APPENDED here, never inserted — this code is the on-disk byte, and
-    // an older build decoding a code it doesn't recognise skips that one record rather than
-    // failing (see `decodeBinary`'s `guard let kind = Kind(code:)`), so renumbering an existing
-    // case would silently reinterpret old recordings as the wrong signal instead.
     var code: UInt8 {
         switch self {
         case .heartRate: return 0; case .energy: return 1; case .distance: return 2
@@ -664,7 +477,7 @@ extension FitnessSample.Kind {
 }
 
 extension FitnessSample {
-    static let recordSize = 33   // 1 (kind) + 4×8 (t, v1, v2, v3 as Double bit patterns)
+    static let recordSize = 33
 
     static func encodeBinary(_ samples: [FitnessSample]) -> Data {
         var data = Data(capacity: samples.count * recordSize)
@@ -672,21 +485,14 @@ extension FitnessSample {
         return data
     }
 
-    /// Append one compact record into an existing buffer. The Watch's sensor hot path uses this
-    /// directly; wrapping every 33-byte sample in a temporary one-element Array + Data at 50 Hz
-    /// created thousands of short-lived allocations per workout minute.
     static func appendBinary(_ sample: FitnessSample, to data: inout Data) {
         data.append(sample.kind.code)
         appendBits(&data, sample.t)
         appendBits(&data, sample.v1)
-        appendBits(&data, sample.v2 ?? .nan)   // NaN = "absent"
+        appendBits(&data, sample.v2 ?? .nan)
         appendBits(&data, sample.v3 ?? .nan)
     }
 
-    /// - Parameter kinds: when non-nil, records whose `kind` isn't in this set are skipped before
-    ///   any of the per-field decode work — lets a caller that only needs a couple of kinds (e.g.
-    ///   heart rate + location for a chart) avoid allocating/retaining the full 25Hz accel+gyro
-    ///   stream, which can be tens of MB for a long workout. `nil` decodes everything, unchanged.
     static func decodeBinary(_ data: Data, kinds: Set<Kind>? = nil) -> [FitnessSample] {
         let count = data.count / recordSize
         var out: [FitnessSample] = []
@@ -713,25 +519,11 @@ extension FitnessSample {
     }
 }
 
-// MARK: - Fast Float-array packing (shared by any `Codable` type with a large `[Float]` payload)
-
-/// A plain synthesized `Codable [Float]` calls its `Encoder`/`Decoder` once per element — measured
-/// at roughly 2 µs/element on real motion-analysis data (`WorkoutMotionAnalysis.Cycle.phaseX/Y/Z`,
-/// `SpectrogramFrame.bins`, `WorkoutHandPath.Lap.points`): a real swim's ~530,000 combined floats
-/// took ~920 ms to encode+decode as plain JSON arrays, close to as slow as `WorkoutMotionCache`'s
-/// own from-scratch re-derivation — which would defeat the entire point of
-/// `WorkoutMotionDiskCache`. Packing the same floats as one raw `Data` blob per array turns that
-/// into a single bulk memory copy, encoded by `JSONEncoder`/`JSONDecoder` as one base64 string
-/// (Foundation's `Data` has its own efficient `Codable` conformance) instead of thousands of
-/// individual container calls. Used by any type that hand-writes its own `Codable` to route a big
-/// `[Float]` field through `Data` instead of the type's default array coding.
 extension Array where Element == Float {
     var packedData: Data {
         withUnsafeBufferPointer { Data(buffer: $0) }
     }
 
-    /// `nil` only when `data`'s length isn't a whole number of `Float`s — never expected from a
-    /// blob this same type wrote, but a corrupt/truncated cache file must not crash the reader.
     init?(packedData data: Data) {
         guard data.count % MemoryLayout<Float>.stride == 0 else { return nil }
         let n = data.count / MemoryLayout<Float>.stride
@@ -745,12 +537,6 @@ extension Array where Element == Float {
         }
     }
 }
-
-// MARK: - Tolerant decoders
-// Custom `init(from:)` in extensions (so the memberwise init is preserved):
-// missing keys fall back to defaults, so adding a field later won't fail-and-drop
-// data saved by an earlier version. `FitnessSample` being lenient also lets a
-// `FitnessSession` decode succeed even if individual samples gain fields.
 
 extension FitnessSample {
     init(from decoder: Decoder) throws {
@@ -777,13 +563,6 @@ extension FitnessSession {
     }
 }
 
-// MARK: - CloudKit record routing (fitness zone)
-
-// MARK: - Night motion (Watch → phone)
-
-/// A night's steps minute by minute, read on the Watch from Core Motion and sent to the phone to
-/// time night wake-ups. Health keeps the Watch's steps only as chunks of several minutes, which
-/// can't say which minutes you walked in; this can.
 struct NightMotionReport: Codable, Sendable {
     struct Minute: Codable, Hashable, Sendable {
         var start: Date
@@ -798,27 +577,16 @@ struct NightMotionReport: Codable, Sendable {
     struct Window: Codable, Hashable, Sendable {
         var start: Date
         var end: Date
-        /// Minutes with steps; the rest of the window had none.
         var minutes: [Minute]
-        /// When Core Motion thought you were walking.
         var walking: [Span]
     }
 
-    /// Evening-to-morning windows.
     var windows: [Window]
-    /// The last couple of hours, whatever the time — for checking against a walk you timed.
     var probe: Window?
     var generated: Date
 }
 
-// MARK: - Workouts from the data platform
-
-/// Other devices' summaries and deletes from the data platform (`FitnessStore.adoptSpaceSummaries`
-/// and `removeSpaceWorkouts`), worked out here so the rule is tested without the store: while an
-/// iCloud batch is open (`FitnessStore.applyingCloudBatch`) the change goes into its working copy,
-/// which the batch publishes and saves at its end; otherwise into the list itself, once.
 enum FitnessSpaceChanges {
-    /// `list` with `incoming` put in by id, newest first.
     static func adopting(_ incoming: [FitnessSessionSummary], into list: [FitnessSessionSummary]) -> [FitnessSessionSummary] {
         var next = list
         for summary in incoming {
@@ -828,9 +596,6 @@ enum FitnessSpaceChanges {
         return next
     }
 
-    /// Applies `change` to the open batch's working copy (nil: no batch is open) or to
-    /// `summaries`. True when something changed: the caller saves (no batch) or marks the batch's
-    /// index dirty.
     static func apply(_ change: ([FitnessSessionSummary]) -> [FitnessSessionSummary],
                       summaries: inout [FitnessSessionSummary], working: inout [FitnessSessionSummary]?,
                       batchOpen: Bool) -> Bool {

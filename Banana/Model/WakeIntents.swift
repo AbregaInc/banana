@@ -1,13 +1,7 @@
 #if os(iOS)
-// AlarmKit AppIntents — the Lock Screen stop button.
-
 import AppIntents
 import AlarmKit
 
-/// Runs when the user taps **Stop** on the alarm — including from the Lock Screen
-/// with the app not open. A `LiveActivityIntent` runs in the app's process
-/// (background-launching it if needed), so it can start the wake audio without
-/// foregrounding the app.
 struct WakeStopIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Stop Alarm & Wake"
     static let description = IntentDescription("Stops the alarm and starts your wake podcast or music.")
@@ -29,7 +23,6 @@ struct WakeStopIntent: LiveActivityIntent {
     }
 }
 
-/// Secondary alarm button: just open the app (the on-open path then starts the wake).
 struct WakeOpenIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Open Banana"
     static let openAppWhenRun = true

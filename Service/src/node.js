@@ -1,7 +1,3 @@
-// Node 24 entry: the same app on @hono/node-server, Node's built-in SQLite, a timer for the job,
-// a SQLite file per space and blobs in a directory, under DATA_DIR.
-//   DATABASE_PATH=./banana.db DATA_DIR=./data PORT=8787 node src/node.js     (settings: see README.md)
-
 import "./node-runtime.js";
 
 import { serve } from "@hono/node-server";
@@ -32,13 +28,12 @@ const spaces = spacesSqlite(join(dataDir, "spaces"), { blobs });
 spaces.resume();
 const deps = {
   db: sqlite(process.env.DATABASE_PATH || "./banana.db"),
-  email: memoryEmail(),          // no provider on Node yet: messages are kept in memory and logged
+  email: memoryEmail(),
   limit: memoryLimits(),
-  // The address the rate limits count: the socket's peer, never a header the client wrote.
   clientIp: (c) => { try { return getConnInfo(c).remote.address ?? null; } catch { return null; } },
   pageCache: memoryPageCache(),
   google: createGoogle(config, fetch),
-  apns: createApns(config, http2Fetch), // APNs only speaks HTTP/2; Node's fetch speaks HTTP/1.1
+  apns: createApns(config, http2Fetch),
   config,
   spaces,
   blobs,
@@ -47,7 +42,6 @@ const deps = {
   now: Date.now,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   random: (n) => crypto.getRandomValues(new Uint8Array(n)),
-  // Sender images (src/sender-images.js): public pictures fetched by the service, BIMI SVGs drawn here.
   outbound: fetch,
   rasterSvg: await nodeSvgRasterizer(),
 };
@@ -70,7 +64,6 @@ async function job() {
 setInterval(job, 15 * 60 * 1000);
 job();
 
-// Operations nothing is finishing are resumed every minute (src/operation-sweep.js).
 let sweeping = false;
 setInterval(async () => {
   if (sweeping) return;
@@ -82,7 +75,6 @@ setInterval(async () => {
   finally { sweeping = false; }
 }, 60 * 1000);
 
-// Booking's scheduled work (src/booking/jobs.js): a minute's and a quarter hour's.
 if (config.bookUrl) {
   const work = bookingContext(deps, { push: (a, o) => pushTo(deps, a, o), signer: createSigner(config.tokenKey) });
   let minuteRunning = false;

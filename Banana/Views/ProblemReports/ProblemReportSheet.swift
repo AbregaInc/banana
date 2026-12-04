@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Report a problem: one optional field, what goes with it, and Send. System controls only.
 struct ProblemReportSheet: View {
     @State var draft: ProblemReportDraft
     let send: (ProblemReportDraft) -> Void
@@ -15,7 +14,6 @@ struct ProblemReportSheet: View {
         #endif
     }
 
-    /// What goes with the note, and what the person can switch off. The same rows on every platform.
     @ViewBuilder private var attachmentRows: some View {
         if let screenshot = draft.screenshot {
             Toggle(isOn: $draft.includeScreenshot) {
@@ -70,10 +68,6 @@ struct ProblemReportSheet: View {
     #endif
 
     #if os(macOS)
-    /// A Mac sheet is a window of its own, so it carries its own title and buttons instead of a
-    /// navigation bar and toolbar (a hand-built window sheet shows neither): a field that is plainly
-    /// a field and has the caret when it opens, the rows, and Cancel and Send at the bottom. It sizes
-    /// itself to its content, so nothing is cut off.
     private var macSheet: some View {
         VStack(alignment: .leading, spacing: DS.Space.l) {
             Text("Report a Problem").font(.headline)
@@ -98,7 +92,7 @@ struct ProblemReportSheet: View {
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
         .task {
-            await Task.yield()   // the window is up before the caret goes in
+            await Task.yield()
             noteFocused = true
         }
     }

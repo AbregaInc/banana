@@ -38,7 +38,6 @@ import Testing
                 hasHeadphones: true))
     }
 
-    /// The Watch's speaker is never the place for a podcast: no headphones, no auto-start.
     @Test func noHeadphonesMeansASilentWorkout() {
         #expect(
             WorkoutMediaRouting.shouldAutoStartOnWatch(
@@ -47,8 +46,6 @@ import Testing
                 hasHeadphones: false) == false)
     }
 
-    /// Finding out about headphones opens the Watch's audio session, so it's only asked when
-    /// the workout would otherwise start something.
     @Test func headphonesAreOnlyCheckedWhenAudioWouldStart() {
         var asked = false
         func check() -> Bool { asked = true; return true }

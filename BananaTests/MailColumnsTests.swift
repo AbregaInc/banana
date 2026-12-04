@@ -1,9 +1,6 @@
 #if DEBUG || MAIL_FIXTURES
 import XCTest
 
-/// What the reading pane, the details column and the control column are given, prepared: the
-/// facts about a conversation, what a message's card says, the places and their counts, and the
-/// two toggles that hide a column.
 @MainActor
 final class MailColumnsTests: XCTestCase {
 
@@ -17,8 +14,6 @@ final class MailColumnsTests: XCTestCase {
         let found = await MailFixtureSource().conversation(id(key))
         return try XCTUnwrap(found)
     }
-
-    // MARK: Facts
 
     func testTheFactsOfTheOrdinaryConversation() async throws {
         let facts = MailConversationFacts(try await conversation("q3"))
@@ -68,21 +63,16 @@ final class MailColumnsTests: XCTestCase {
         XCTAssertEqual(MailMessageDisplay(mine.messages[1]).sender, "me")
     }
 
-    // MARK: The reader's prepared values
-
     func testTheReaderPreparesItsTitleItsCardsAndItsFactsWhenTheConversationArrives() async throws {
         let source = MailFixtureSource()
         let reader = MailReaderModel(id: id("q3"), source: source)
         XCTAssertEqual(reader.title, "Q3 numbers before Thursday")
         XCTAssertEqual(reader.messages.count, 3)
         XCTAssertEqual(reader.facts?.messageCount, 3)
-        // And again when it changes: starring does not change the facts, reading does.
         source.apply(.read(true), to: .conversations([id("q3")]))
         XCTAssertEqual(reader.facts?.unreadCount, 0)
         XCTAssertEqual(reader.facts?.messageLine, "3 messages")
     }
-
-    // MARK: Places
 
     func testThePlacesAndTheirCountsFollowTheMailbox() {
         let source = MailFixtureSource()
@@ -93,7 +83,7 @@ final class MailColumnsTests: XCTestCase {
         let starred = places.total(of: .starred) ?? 0
         XCTAssertGreaterThan(starred, 0)
 
-        source.apply(.done, to: .conversations([id("q3")]))   // starred, and now Done
+        source.apply(.done, to: .conversations([id("q3")]))
         XCTAssertEqual(places.total(of: .inbox), 39)
         XCTAssertEqual(places.total(of: .done), 1)
         XCTAssertEqual(places.total(of: .starred), starred, "Done does not unstar it")
@@ -112,8 +102,6 @@ final class MailColumnsTests: XCTestCase {
         XCTAssertEqual(MailScope(place: .mailbox(.done)).mailbox, .done)
         XCTAssertNil(MailScope(place: .search("x")).mailbox)
     }
-
-    // MARK: The toggles
 
     func testThePaneStartsOnTheDetailsOffAndBothAreKeptWhenHeMakesThem() throws {
         let suite = "MailColumnsTests.toggles"

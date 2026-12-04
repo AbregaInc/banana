@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Render the original SVG fixture sources, never a third-party podcast's cover.
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, dirname } from 'node:path';

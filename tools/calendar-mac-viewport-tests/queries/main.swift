@@ -41,7 +41,6 @@ for count in [0,1,25,100,300,1000,5000,10000] {
                 let mode = (step+trial)%3
                 let start = ProcessInfo.processInfo.systemUptime
                 let cpuStart = cpu()
-                // Include preparing an extra frame array once per full set of 24 scroll queries.
                 let frames = mode == 2 ? rows.map(\.frame) : []
                 let queryStart = ProcessInfo.processInfo.systemUptime
                 let values = rects.map { rect in

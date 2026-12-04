@@ -1,6 +1,3 @@
-// The shared cloud mailbox (docs/design/MAIL-CLOUD-SYNC.md): one Google download per message for
-// every device, Gmail's order kept, the device feed, content from the store, deletion, pacing.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, DAY, pushToken } from "./helpers.js";
@@ -30,7 +27,6 @@ async function mailbox({ count = 0, labels, config = {}, push = false } = {}) {
   const read = (who, id, format = "full", extra = {}) => s.call("POST", "/v1/mail/read", { session: who.session,
     body: { email: EMAIL, resource: "message", id, query: [{ name: "format", value: format }], ...extra } });
   const status = () => s.mailboxes.get("sub-noor").status();
-  /** Runs the mailbox's alarms, moving the test clock to each next one, until `done()` or `rounds`. */
   async function drain(done = async () => false, rounds = 400) {
     for (let i = 0; i < rounds; i++) {
       await s.mailboxes.due();
@@ -46,7 +42,6 @@ async function mailbox({ count = 0, labels, config = {}, push = false } = {}) {
     const st = await status();
     return st?.complete && st.counts.verify === 0 && st.counts.fetch === 0;
   };
-  /** Every entry from `after` to the head. */
   async function all(who, after = null) {
     const out = [];
     let cursor = after;
@@ -79,7 +74,6 @@ test("two devices: every message is downloaded from Google once, and both get th
     }
   }
   for (const id of phone.keys()) assert.equal(t.gmail.reads("message", id, "full"), 1, id);
-  // The profile the devices ask for before each read comes from the mailbox, not Google.
   const profiles = t.gmail.reads("profile");
   assert.equal((await t.s.call("POST", "/v1/mail/read", { session: t.mac.session, body: { email: EMAIL, resource: "profile", query: [] } })).json.emailAddress, EMAIL);
   assert.equal(t.gmail.reads("profile"), profiles);
@@ -87,13 +81,12 @@ test("two devices: every message is downloaded from Google once, and both get th
 
 test("an archive applied from history is never undone by a listing that began before it", async () => {
   const t = await mailbox({ count: 5, labels: () => ["INBOX"] });
-  assert.equal((await t.feed(t.phone)).status, 200);   // handshake: the scan's floor is now
+  assert.equal((await t.feed(t.phone)).status, 200);
   const before = t.gmail.messages.get("m3");
-  // The Inbox listing still answers from before the archive (Gmail's listing behind its history).
   t.gmail.stale.set("INBOX", [...t.gmail.messages.values()].map((m) => ({ id: m.id, threadId: m.threadId })));
   t.gmail.modify("m3", [], ["INBOX"]);
   t.s.advance(11_000);
-  assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);   // history poll applies the archive first
+  assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
   await t.drain(async () => { await t.s.mailboxes.due(); return t.settled(); });
   const m3 = t.latest((await t.all(t.mac)).entries).get("m3");
   assert.deepEqual(m3.labels, []);
@@ -111,7 +104,7 @@ test("the Inbox comes first: its newest messages are listed and downloaded befor
   assert.equal(lists[0].label, "INBOX");
   const otherList = lists.find((c) => c.label !== "INBOX").i;
   const headReads = calls.map((c, i) => ({ ...c, i })).filter((c) => c.resource === "message" && c.format === "full");
-  assert.equal(headReads.length, 30);    // the 30 Inbox messages fit the head page
+  assert.equal(headReads.length, 30);
   assert.ok(headReads.every((c) => c.i < otherList), "head content before other labels");
 });
 
@@ -123,7 +116,7 @@ test("a message a listing skipped is put back in the Inbox by the Inbox check", 
   assert.deepEqual(t.latest((await t.all(t.phone)).entries).get("m4").labels, []);
   t.gmail.skip.clear();
   t.s.advance(10 * 60_000);
-  assert.equal((await t.feed(t.phone)).status, 200);   // a device is reading
+  assert.equal((await t.feed(t.phone)).status, 200);
   await t.drain(async () => (t.latest((await t.all(t.phone)).entries).get("m4").labels.length > 0), 50);
   assert.deepEqual(t.latest((await t.all(t.phone)).entries).get("m4").labels, ["INBOX"]);
 });
@@ -136,7 +129,6 @@ test("a device catches up from zero, then from its cursor, and starts again afte
   assert.equal(t.latest(first.entries).size, 12);
   assert.equal(first.page.complete, true);
   assert.match(first.page.epoch, /^[0-9a-f]{32}$/);
-  // Nothing new: the cursor answers nothing.
   assert.deepEqual((await t.all(t.phone, first.cursor)).entries, []);
   t.gmail.add("m13", ["INBOX", "UNREAD"]);
   t.gmail.modify("m1", [], ["UNREAD"]);
@@ -150,7 +142,6 @@ test("a device catches up from zero, then from its cursor, and starts again afte
   assert.equal(changes.get("m2").deleted, true);
   assert.deepEqual(changes.get("m13").labels, ["INBOX", "UNREAD"]);
   assert.equal(changes.get("m1").labels.includes("UNREAD"), false);
-  // Tombstones last 30 days; a cursor from before the horizon starts again from zero.
   t.s.advance(31 * DAY);
   await t.feed(t.phone);
   await t.drain(async () => (await t.feed(t.phone, { after: first.cursor })).status === 410, 50);
@@ -173,7 +164,6 @@ test("a change made on the phone reaches the Mac with Gmail's own position", asy
   assert.deepEqual(changes.map((e) => e.id), ["m1"]);
   assert.deepEqual(changes[0].labels, ["INBOX"]);
   assert.equal(changes[0].history, String(t.gmail.messages.get("m1").hist));
-  // The history record of that same change, polled later, is not newer: nothing moves again.
   t.s.advance(11_000);
   await t.feed(t.mac, { fresh: true });
   await t.drain(t.settled, 20);
@@ -184,7 +174,7 @@ test("content is stored sealed on the first read, served from the store after, w
   const t = await mailbox({ count: 3, labels: () => ["Label_1"] });
   await t.feed(t.phone);
   await t.drain(t.settled);
-  assert.equal(t.gmail.reads("message", "m2", "full"), 0);   // not in the Inbox head
+  assert.equal(t.gmail.reads("message", "m2", "full"), 0);
   const first = await t.read(t.phone, "m2");
   assert.equal(first.status, 200);
   assert.equal(t.gmail.reads("message", "m2", "full"), 1);
@@ -192,7 +182,6 @@ test("content is stored sealed on the first read, served from the store after, w
   assert.equal(keys.length, 1);
   const stored = new Uint8Array(await new Response((await t.s.deps.blobs.get(keys[0])).body).arrayBuffer());
   assert.equal(Buffer.from(stored).includes("Subject m2"), false, "content is sealed at rest");
-  // A label change after it was stored: the copy served carries the newer state.
   t.gmail.modify("m2", ["STARRED"], []);
   t.s.advance(11_000);
   await t.feed(t.mac, { fresh: true });
@@ -201,14 +190,12 @@ test("content is stored sealed on the first read, served from the store after, w
   assert.deepEqual(second.json.labelIds, ["Label_1", "STARRED"]);
   assert.equal(second.json.historyId, String(t.gmail.messages.get("m2").hist));
   assert.equal(second.json.payload.headers[0].value, "Subject m2");
-  // Attachments are stored the same way; verification reads (minimal) always ask Gmail.
   const attachment = { resource: "attachment", id: "m2", attachmentID: "att-1", query: [] };
   for (const who of [t.phone, t.mac]) assert.equal((await t.s.call("POST", "/v1/mail/read", { session: who.session, body: { email: EMAIL, ...attachment } })).json.data, "YWJj");
   assert.equal(t.gmail.reads("attachment", "m2"), 1);
   const minimal = t.gmail.reads("message", "m2", "minimal");
   await t.read(t.mac, "m2", "minimal");
   assert.equal(t.gmail.reads("message", "m2", "minimal"), minimal + 1);
-  // A message Gmail deleted is not served from the store.
   t.gmail.remove("m2");
   t.s.advance(11_000);
   await t.feed(t.mac, { fresh: true });
@@ -220,20 +207,17 @@ test("a content read that Google's token endpoint or Gmail drops answers later (
   const t = await mailbox({ count: 3, labels: () => ["Label_1"] });
   await t.feed(t.phone);
   await t.drain(t.settled);
-  // Google's token endpoint fails for a moment (not a refusal of the grant).
   const refresh = t.s.google.refresh;
   t.s.google.refresh = async () => { throw new Error("token endpoint unreachable"); };
-  t.s.advance(3_600_000);   // past the cached access token
+  t.s.advance(3_600_000);
   const offline = await t.read(t.phone, "m2");
   assert.equal(offline.status, 429, offline.text);
   t.s.google.refresh = refresh;
-  // Gmail's connection drops mid-request.
   const mailRead = t.s.google.mailRead;
   t.s.google.mailRead = async () => { throw new TypeError("Network connection lost."); };
   const dropped = await t.read(t.phone, "m2");
   assert.equal(dropped.status, 429, dropped.text);
   t.s.google.mailRead = mailRead;
-  // Both are "later": the next read stores and serves it.
   const ok = await t.read(t.phone, "m2");
   assert.equal(ok.status, 200);
   assert.equal(ok.json.id, "m2");
@@ -244,8 +228,6 @@ test("a device's catch-up check publishes what Gmail still has and what it delet
   await t.feed(t.phone);
   await t.drain(t.settled);
   const { cursor } = await t.all(t.phone);
-  // The device holds m1 (known), and two ids from before the mailbox: one Gmail still has (added
-  // outside the mailbox's view), one it deleted.
   t.gmail.messages.set("old", { id: "old", threadId: "t-old", labels: new Set(["Label_1"]), internalDate: 1, hist: 900 });
   const answer = await t.s.call("POST", "/v1/mail/check", { session: t.mac.session, body: { email: EMAIL, ids: ["m1", "old", "gone-long-ago"] } });
   assert.deepEqual(answer.json, { read: 2 });
@@ -287,14 +269,12 @@ test("every Google read the mailbox makes is paced, and backfill never queues ah
   await t.feed(t.phone);
   await t.drain(t.settled);
   const pacing = async () => Number((await t.s.db.first("SELECT next_at FROM mail_read_pacing WHERE google_sub='sub-noor'")).next_at);
-  // A content miss reserves its 60 units like any other read.
   t.gmail.add("new-1", ["Label_1"]);
   t.s.advance(11_000);
   await t.feed(t.mac, { fresh: true });
   await t.drain(t.settled, 20);
   const before = await pacing();
   await t.s.db.run("UPDATE mail_read_pacing SET next_at=? WHERE google_sub='sub-noor'", t.s.now() + 5_000);
-  // Backfill (a new scan after history expired) takes no slot that isn't free now.
   t.gmail.oldest = Number.MAX_SAFE_INTEGER;
   t.s.advance(11_000);
   await t.s.mailboxes.get("sub-noor").poke();
@@ -305,7 +285,6 @@ test("every Google read the mailbox makes is paced, and backfill never queues ah
   assert.ok(t.s.mailboxes.wakes()["sub-noor"] >= start + 5_000, "the step waits for the slot instead of reading");
   assert.ok(t.gmail.calls.slice(calls).every((c) => c.resource !== "messages"), "no listing taken from a busy queue");
   assert.ok(before > 0);
-  // Eventually it all settles again, paced.
   t.gmail.oldest = 0;
   await t.drain(t.settled);
   assert.ok(await pacing() > before);
@@ -339,20 +318,14 @@ test("listings add and never remove; a read older than what is stored changes no
   const [entry] = box.feed(port, { after: null, limit: 10 }).entries;
   assert.deepEqual(entry.labels, ["INBOX", "STARRED"]);
   assert.equal(entry.history, "150");
-  // A later listing without STARRED says nothing about it.
   box.applyListing(port, { label: "UNREAD", ids: [], floor: 160, now: 4, mark: false });
   assert.deepEqual(box.feed(port, { after: null, limit: 10 }).entries[0].labels, ["INBOX", "STARRED"]);
-  // A deleted message is not stored again by a read in flight (invariant 29).
   box.applyGone(port, "a", { now: 5 });
   assert.equal(box.applyRead(port, { id: "a", threadId: "t", labelIds: ["INBOX"], historyId: "200" }, { now: 6 }).gone, true);
   assert.equal(box.feed(port, { after: null, limit: 10 }).entries[0].deleted, true);
 });
 
-// ---- the content fill, the bulk pull, Gmail push (MAIL-CLOUD-SYNC §2a, §5) ----
-
-/** Full reads made after `from` (an index into gmail.calls), in order. */
 const fullReads = (gmail, from = 0) => gmail.calls.slice(from).filter((c) => c.resource === "message" && c.format === "full").map((c) => c.id);
-/** Runs alarms until the fill says it is done. */
 async function fillDone(t) { await t.drain(async () => (await t.status()).fill.done !== null, 2000); }
 
 test("the fill stores every message's content newest first after the scan, and skips Spam and Trash", async () => {
@@ -366,25 +339,22 @@ test("the fill stores every message's content newest first after the scan, and s
   assert.deepEqual(filled, expected, "newest first, each once, the Inbox head already there");
   const st = await t.status();
   assert.equal(st.counts.cached, 38);
-  // The devices learn it from the feed: every stored message says so.
   const entries = t.latest((await t.all(t.mac)).entries);
   for (const [id, e] of entries) assert.equal(e.content === true, !["m7", "m8"].includes(id), id);
 });
 
 test("the fill stops at its window and resumes from its watermark after a restart", async () => {
-  // The fake's mail is dated 1 September; the clock is 15 October; a 30-day window holds none of it.
   const t = await mailbox({ count: 60, labels: () => ["Label_1"], config: { mailFillDays: 30 } });
   assert.equal((await t.feed(t.phone)).status, 200);
   await t.drain(t.settled);
   let from = t.gmail.calls.length;
-  // A few reads, then the process goes (the Durable Object is evicted) and comes back.
   for (let i = 0; i < 6; i++) { await t.s.mailboxes.due(); t.s.advance(2000); }
   const before = fullReads(t.gmail, from);
   assert.ok(before.length >= 3 && before.length < 20, String(before.length));
   const mark = (await t.status()).fill.after;
   assert.equal(mark, before.at(-1));
   t.s.mailboxes.close();
-  assert.equal((await t.feed(t.phone)).status, 200);   // arms the alarm again
+  assert.equal((await t.feed(t.phone)).status, 200);
   from = t.gmail.calls.length;
   await fillDone(t);
   const after = fullReads(t.gmail, from);
@@ -393,7 +363,6 @@ test("the fill stops at its window and resumes from its watermark after a restar
   assert.equal(before.length + after.length, 20, "twenty in a row older than the window end it");
   const done = (await t.status()).fill;
   assert.ok(done.done !== null);
-  // Done is done: hours later nothing more is read until the next walk is due.
   const quiet = t.gmail.calls.length;
   t.s.advance(60 * 60 * 1000);
   await t.s.mailboxes.due();
@@ -410,7 +379,6 @@ test("the fill takes only free background slots, at the ceiling less the reserve
     if (request.resource === "message") times.push({ at: t.s.now(), id: request.id });
     return real(token, request);
   };
-  // Someone's read holds the identity's next slot 5 s ahead: the fill reads nothing until it frees.
   const reserved = t.s.now() + 5000;
   await t.s.db.run("UPDATE mail_read_pacing SET next_at = ? WHERE google_sub = 'sub-noor'", reserved);
   await t.s.mailboxes.due();
@@ -418,22 +386,21 @@ test("the fill takes only free background slots, at the ceiling less the reserve
   assert.ok(times[0].at >= reserved, "no fill read while a person's slot is reserved");
   assert.equal(times.length, 20);
   for (let i = 1; i < times.length; i++) assert.ok(times[i].at - times[i - 1].at >= 729, `read ${i} ${times[i].at - times[i - 1].at} ms after the last`);
-  // A device's read in the middle of a fill is served at once (its own lane), from the store.
   const answer = await t.read(t.phone, "m3");
   assert.equal(answer.status, 200);
 });
 
 test("a walk finished under a narrower window starts again at once when the window grows", async () => {
   const t = await mailbox({ count: 30, labels: () => ["Label_1"], config: { mailFillDays: 30 } });
-  t.s.advance(400 * DAY);   // all mail is older than 30 days: the capped walk ends without reading
+  t.s.advance(400 * DAY);
   assert.equal((await t.feed(t.phone)).status, 200);
   await t.drain(t.settled);
   await fillDone(t);
   assert.ok((await t.status()).fill.done !== null);
   assert.ok((await t.status()).counts.cached < 30, "the capped walk stopped short");
   const from = t.gmail.calls.length;
-  delete t.s.deps.config.mailFillDays;   // the cap is lifted (a deploy): every message is wanted
-  t.s.advance(60 * 1000);                 // well inside the six hours a finished walk waits
+  delete t.s.deps.config.mailFillDays;
+  t.s.advance(60 * 1000);
   await t.feed(t.phone, { fresh: true });
   await fillDone(t);
   const before = (await t.status()).counts.cached;
@@ -443,7 +410,7 @@ test("a walk finished under a narrower window starts again at once when the wind
 
 test("by default the fill takes every message, however old", async () => {
   const t = await mailbox({ count: 30, labels: () => ["Label_1"] });
-  t.s.advance(400 * DAY);   // every message is now more than a year old
+  t.s.advance(400 * DAY);
   assert.equal((await t.feed(t.phone)).status, 200);
   await t.drain(t.settled);
   const from = t.gmail.calls.length;
@@ -482,7 +449,6 @@ test("attachment text is read once, sealed, published again and handed to the de
   const t = await mailbox({ count: 4, labels: () => ["INBOX"] });
   const converted = [];
   t.s.deps.ai = { async toMarkdown(doc) {
-    // As Workers AI: a file without a media type is refused.
     if (!doc.blob.type) throw Object.assign(new Error("Too small: expected string to have >=1 characters"), { name: "AiInternalError" });
     converted.push(doc.name);
     return { name: doc.name, format: "markdown", data: `# ${doc.name}\n\n${await doc.blob.text()}` };
@@ -499,7 +465,6 @@ test("attachment text is read once, sealed, published again and handed to the de
   assert.equal(t.gmail.reads("attachment"), 1, "one read: the inline calendar file needs none");
   const st = await t.status();
   assert.equal(st.counts.textStored, 1);
-  // The devices learn it from the feed, and pull it with the message.
   const entries = t.latest((await t.all(t.mac)).entries);
   assert.equal(entries.get("m2").text, true);
   for (const id of ["m1", "m3", "m4"]) assert.equal(entries.get(id).text, undefined, id);
@@ -510,12 +475,10 @@ test("attachment text is read once, sealed, published again and handed to the de
   assert.match(byID.m2.attachmentText[0].text, /monthly rent 2400/);
   assert.match(byID.m2.attachmentText[1].text, /Board meeting/);
   assert.equal(byID.m3.attachmentText, undefined);
-  // Sealed like the message.
   const key = `mail/${await sha256Hex("sub-noor")}/${await sha256Hex("m2")}/a-${await sha256Hex("banana-attachment-text-v1")}`;
   const object = await t.s.deps.blobs.get(key);
   assert.ok(object);
   assert.ok(!new TextDecoder().decode(new Uint8Array(await new Response(object.body).arrayBuffer())).includes("monthly rent"));
-  // Done is done: nothing is read again.
   const reads = t.gmail.reads("attachment");
   t.s.advance(7 * 60 * 60 * 1000);
   await textDone(t);
@@ -530,13 +493,12 @@ test("without Workers AI only text attachments are read, and a refused file cost
   await textDone(t);
   let pull = await t.s.call("POST", "/v1/mail/content", { session: t.mac.session, body: { email: EMAIL, ids: ["m1"] } });
   assert.deepEqual(pull.json.messages[0].attachmentText.map((a) => a.name), ["notes.txt"]);
-  // A file the converter refuses: asked once, and the message keeps its other files' text.
   let calls = 0;
   t.s.deps.ai = { async toMarkdown() { calls++; throw new Error("conversion failed"); } };
   t.gmail.add("m9", ["INBOX", "UNREAD"]);
   t.gmail.messages.get("m9").attachments = [{ filename: "broken.docx", text: "?" }, { filename: "list.csv", text: "eggs,milk" }];
   t.s.advance(11_000);
-  await t.feed(t.phone, { fresh: true });   // new mail: its content is fetched, then its attachments
+  await t.feed(t.phone, { fresh: true });
   await textDone(t);
   assert.equal(calls, 1);
   pull = await t.s.call("POST", "/v1/mail/content", { session: t.mac.session, body: { email: EMAIL, ids: ["m9"] } });
@@ -562,10 +524,10 @@ test("content stored before attachment text existed is queued to be looked at on
 test("a device pulls many messages' content at once, from the store only, and only its own", async () => {
   const t = await mailbox({ count: 6, labels: () => ["INBOX"] });
   assert.equal((await t.feed(t.phone)).status, 200);
-  await t.drain(t.settled);   // the Inbox head: all six stored
+  await t.drain(t.settled);
   t.gmail.add("m7", ["Label_1"]);
   t.s.advance(11_000);
-  await t.feed(t.phone, { fresh: true });   // m7 is known; its content is owed
+  await t.feed(t.phone, { fresh: true });
   await t.s.db.run("UPDATE mail_read_pacing SET next_at = ? WHERE google_sub = 'sub-noor'", t.s.now() + 60_000);
   const reads = t.gmail.calls.length;
   const pull = await t.s.call("POST", "/v1/mail/content", { session: t.mac.session, body: { email: EMAIL, ids: ["m6", "m2", "m7", "nope"] } });
@@ -577,7 +539,6 @@ test("a device pulls many messages' content at once, from the store only, and on
   assert.ok(byID.m6.message.payload, "the full message");
   assert.equal(byID.m7.missing, true);
   assert.equal(byID.nope.missing, true);
-  // Sealed: the stored bytes are not the message, and one message's object does not open as another's.
   const keyOf = async (id) => `mail/${await sha256Hex("sub-noor")}/${await sha256Hex(id)}/m`;
   const sealed = await t.s.deps.blobs.get(await keyOf("m6"));
   const bytes = new Uint8Array(await new Response(sealed.body).arrayBuffer());
@@ -586,7 +547,6 @@ test("a device pulls many messages' content at once, from the store only, and on
   assert.ok(await t.s.deps.blobs.put(await keyOf("m2"), new Blob([bytes]).stream(), { sha256: sha }));
   const swapped = await t.s.call("POST", "/v1/mail/content", { session: t.mac.session, body: { email: EMAIL, ids: ["m2"] } });
   assert.equal(swapped.json.messages[0].missing, true, "m6's object does not open as m2");
-  // Another person's session cannot read this address.
   t.s.google.person("other", "sub-other", "other@plan.example");
   const other = (await t.s.signIn("other", device("device-other"))).json;
   const refused = await t.s.call("POST", "/v1/mail/content", { session: other.session, body: { email: EMAIL, ids: ["m6"] } });
@@ -595,7 +555,6 @@ test("a device pulls many messages' content at once, from the store only, and on
   assert.equal((await t.s.call("POST", "/v1/mail/content", { session: t.mac.session, body: { email: EMAIL, ids: Array.from({ length: 51 }, (_, i) => `x${i}`) } })).status, 400);
 });
 
-// Pub/Sub's OIDC token, checked for real: an RSA key of the test's own stands in for Google's.
 async function pushSigner() {
   const pair = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
   const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
@@ -633,7 +592,6 @@ test("a Pub/Sub push token is accepted only from Google, for our audience and se
 const PUSH_CONFIG = { mailPushTopic: "projects/PROJECT/topics/gmail", mailPushServiceAccount: "push@project.iam.gserviceaccount.com" };
 const notice = (email, historyId = "1") => ({ message: { data: Buffer.from(JSON.stringify({ emailAddress: email, historyId })).toString("base64"), messageId: "1" }, subscription: "projects/PROJECT/subscriptions/gmail" });
 
-/** A mailbox with a push topic: the fake Google takes watches and accepts `token-good` as Pub/Sub's. */
 async function pushed(options = {}) {
   const t = await mailbox({ ...options, config: { ...PUSH_CONFIG, ...(options.config ?? {}) }, push: true });
   const g = t.s.google;
@@ -657,15 +615,12 @@ test("Gmail's push wakes the right mailbox, which reads history, stores the new 
   assert.equal(t.s.google.mailWatches.length, 1, "the mailbox started its watch");
   assert.equal(t.s.google.mailWatches[0].topicName, PUSH_CONFIG.mailPushTopic);
   assert.ok((await t.status()).watchExpires > t.s.now() + 6 * DAY, "recorded");
-  // A third device on the account whose build has no Mail (Stable): it takes no mail push.
   const stable = device("device-stable", { platform: "ipad", push: pushToken(3), capabilities: [] });
-  // Google answers a sign-in with every scope the person has granted Banana, Gmail included.
   t.s.google.person("noor-stable", "sub-noor", EMAIL, "noor-stable", { scopes: "https://www.googleapis.com/auth/gmail.modify" });
   assert.equal((await t.s.signIn("noor-stable", stable, t.phone.session)).status, 200);
   t.s.apns.sends.length = 0;
-  // A burst of new mail, a notice for each.
   for (const id of ["n1", "n2", "n3"]) t.gmail.add(id, ["INBOX", "UNREAD"]);
-  t.s.advance(1000);   // well inside every poll interval: only the push can wake it now
+  t.s.advance(1000);
   for (let i = 0; i < 3; i++) assert.equal((await t.post(notice(EMAIL, "99999999"))).status, 204);
   await t.s.mailboxes.due();
   for (const id of ["n1", "n2", "n3"]) assert.equal(t.gmail.reads("message", id, "full"), 1, id);
@@ -674,7 +629,6 @@ test("Gmail's push wakes the right mailbox, which reads history, stores the new 
   assert.ok(!mailPushes.some((p) => p.token === stable.push), "none to the device without Mail");
   assert.deepEqual(mailPushes[0].payload, { aps: { "content-available": 1 }, b: { k: "mail" } });
   assert.ok(!JSON.stringify(mailPushes[0].payload).includes("@"), "no address in a push");
-  // More mail right after: coalesced, the next push waits out the gap.
   t.gmail.add("n4", ["INBOX"]);
   await t.post(notice(EMAIL));
   await t.s.mailboxes.due();
@@ -682,7 +636,6 @@ test("Gmail's push wakes the right mailbox, which reads history, stores the new 
   t.s.advance(15_000);
   await t.s.mailboxes.due();
   assert.equal(t.s.apns.sends.filter((p) => p.collapseId === "mail").length, 4);
-  // The new entries reach a device with their content stored.
   const entries = t.latest((await t.all(t.phone)).entries);
   for (const id of ["n1", "n2", "n3", "n4"]) assert.equal(entries.get(id).content, true, id);
 });
@@ -698,7 +651,6 @@ test("the push endpoint refuses a bad token and ignores what it cannot place", a
   assert.equal((await t.post({ message: { data: "not base64 json" } })).status, 204);
   await t.s.mailboxes.due();
   assert.equal(t.gmail.reads("history"), polls, "nothing woke");
-  // Without push configured the route does not exist.
   const plain = await mailbox({ count: 1 });
   assert.equal((await plain.s.call("POST", "/v1/mail/push", { body: notice(EMAIL), headers: { authorization: "Bearer token-good-0123456789abcdef" } })).status, 404);
 });
@@ -708,7 +660,7 @@ test("with a live watch the idle poll is stretched; without one it is not", asyn
     const t = config ? await pushed({ count: 1 }) : await mailbox({ count: 1 });
     assert.equal((await t.feed(t.phone)).status, 200);
     await t.drain(t.settled);
-    t.s.advance(2 * DAY);   // nobody read the feed for two days: the idle cadence
+    t.s.advance(2 * DAY);
     await t.s.mailboxes.due();
     const before = t.gmail.reads("history");
     t.s.advance(60 * 60 * 1000);
@@ -738,9 +690,6 @@ test("the quarter-hour job renews a watch a day before it ends, and disconnectin
 });
 
 
-// ---- the fill uses the free budget (MAIL-CLOUD-SYNC §5a) ----
-
-/** Times of the mailbox's full reads, and of every sleep a read made waiting for its slot. */
 function recordReads(t) {
   const reads = [], waits = [];
   const real = t.gmail.mailRead;
@@ -770,7 +719,6 @@ test("a slow answer from Google doesn't slow the fill: its pace is counted from 
   assert.equal((await t.feed(t.phone)).status, 200);
   await t.drain(t.settled);
   const { reads } = recordReads(t);
-  // Each message read takes 400 ms, as Gmail's full reads did on Beta (27 Nov 2026).
   t.answer = async (token, request, real) => {
     if (request.resource === "message") t.s.advance(400);
     return real(token, request);
@@ -787,12 +735,12 @@ test("a person's read arriving during a fill burst gets a slot within one slot i
   await t.drain(t.settled);
   const { reads, waits } = recordReads(t);
   const start = t.s.now();
-  await t.drain(async () => reads.length >= 10, 2000);   // the fill is running flat out
+  await t.drain(async () => reads.length >= 10, 2000);
   t.gmail.add("fresh", ["Label_1"]);
   t.s.advance(11_000);
-  await t.feed(t.phone, { fresh: true });                // knows "fresh"; not stored
+  await t.feed(t.phone, { fresh: true });
   waits.length = 0;
-  const answer = await t.read(t.phone, "fresh");         // a person opens it: an interactive read
+  const answer = await t.read(t.phone, "fresh");
   assert.equal(answer.status, 200);
   assert.ok(waits.every((ms) => ms <= 720), `waited ${waits} ms`);
   assert.ok(reads.length >= 10 && start <= t.s.now());
@@ -824,12 +772,10 @@ test("listings and verification go before the fill", async () => {
   assert.equal((await t.feed(t.phone)).status, 200);
   await t.drain(t.settled);
   const before = t.gmail.calls.length;
-  // A device asks the mailbox to check five messages (verification), and Gmail's history expires
-  // (a new scan): both run ahead of any fill read.
   await t.s.call("POST", "/v1/mail/check", { session: t.phone.session, body: { email: EMAIL, ids: ["m1", "m2", "m3", "m4", "m5"] } });
   t.gmail.oldest = Number.MAX_SAFE_INTEGER;
   t.s.advance(11_000);
-  await t.feed(t.phone, { fresh: true });   // the poll's 404 expires the position: a new scan
+  await t.feed(t.phone, { fresh: true });
   t.gmail.oldest = 0;
   await t.drain(async () => (await t.status()).fill.done !== null, 3000);
   const calls = t.gmail.calls.slice(before).map((c, i) => ({ ...c, i }));
@@ -965,8 +911,6 @@ test("a content pull's budget counts what is stored before reading it: one large
   await t.drain(t.settled);
   const blobs = t.s.deps.blobs, get = blobs.get.bind(blobs);
   let opened = 0;
-  // Each stored object as if it held 5 MiB: two would pass the 8 MiB budget. Its bytes are counted
-  // only when something reads them.
   blobs.get = async (key) => {
     const o = await get(key);
     if (!o || !key.startsWith("mail/")) return o;

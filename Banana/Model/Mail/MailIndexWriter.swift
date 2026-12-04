@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Derived rows are written inside MailWriter's index transaction, after durable intent.
-/// Callers supply the complete effective facts for this thread, not a partial network page.
 enum MailIndexWriter {
     enum Failure: Error { case transactionRequired, missingThread }
 
@@ -32,7 +30,6 @@ enum MailIndexWriter {
         var labelPKs: [Int64] = []
         var labelsChanged = false
         for id in summary.labels.sorted() {
-            // Listing labels can arrive before labels.list. Keep existing names/colors intact.
             let kind = SystemLabel(rawValue: id) == nil ? 1 : 0
             try statement("INSERT OR IGNORE INTO label(account_pk,gmail_id,name,kind) VALUES (?,?,?,?)").execute(
                            arguments: [accountPK, id, id, kind])
@@ -44,8 +41,6 @@ enum MailIndexWriter {
         let people = String(decoding: try encoder.encode(summary.people), as: UTF8.self)
         let recipients = String(decoding: try encoder.encode(summary.recipients), as: UTF8.self)
         let labels = labelPKs.sorted().map(String.init).joined(separator: ",")
-        // Attention is independently owned; summarising mail must not erase it. The snooze times
-        // are the labels' (section 8), so they are summarised with everything else.
         try statement("""
             UPDATE thread SET last_date=?,message_count=?,fetched_count=?,unread_count=?,flags=?,
               subject=?,snippet=?,people=?,people_total=?,recipients=?,recipients_total=?,labels=?,pending=?,
@@ -77,8 +72,6 @@ enum MailIndexWriter {
             conversations: [MailConversationID(account: account, thread: gmailID)], labelsChanged: labelsChanged)
     }
 
-    /// Removes a stale cached Gmail `DRAFT` message once the local draft has been sent or deleted
-    /// and rebuilds its thread summary so `.hasDraft` clears immediately without waiting for resync.
     static func pruneConsumedDraftMessage(account: String, gmailID: String, myAddresses: Set<String>,
                                           in db: Database) throws -> MailStoreChange {
         guard let row = try Row.fetchOne(db, sql: """

@@ -1,10 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Turns an incoming email into the few quick answers only the owner can give (yes/no, a choice the
-/// sender offered, a time, an amount, or a short fact). The model only classifies and quotes; native code
-/// checks every quote and option against the email, so a control never offers something the sender did
-/// not say. The owner's answers then become the writing instruction for the composer.
 enum MailReplyPicker {
     enum Reply: String { case needed, acknowledge, none }
     enum Control: String, CaseIterable { case yesNo = "yes_no", pickOne = "pick_one", pickMany = "pick_many", dateTime = "date_time", amount, text }
@@ -63,8 +59,6 @@ enum MailReplyPicker {
                 "tools": [[String: Any]](), "responseSchema": schema, "temperature": 0.0, "maxTokens": 600]
     }
 
-    /// Validate a model answer against the email. Ungrounded questions and options are removed; a pick
-    /// control left with fewer than two grounded options becomes a text field.
     static func parse(_ raw: String, selectedText: String) throws -> Picker {
         guard let object = structured(raw), let replyText = object["reply"] as? String, let reply = Reply(rawValue: replyText),
               let items = object["questions"] as? [[String: Any]] else { throw Malformed() }
@@ -86,14 +80,11 @@ enum MailReplyPicker {
             }
             questions.append(Question(question: text, control: control, options: options, quote: span))
         }
-        // An ask the email verifiably contains needs the owner's answer, whatever label the model chose.
         if !questions.isEmpty { return Picker(reply: .needed, questions: questions) }
         guard reply == .needed else { return Picker(reply: reply, questions: []) }
-        // The model's asks were not in the email: offer the sender's own questions instead.
         return Picker(reply: .needed, questions: senderQuestions(in: selectedText))
     }
 
-    /// Explains why proposed picker questions were rejected when none survived validation.
     static func rejectionReason(for rawQuestions: [[String: Any]], selectedText: String) -> String {
         if rawQuestions.isEmpty {
             return "Provide 1-3 concise questions with a verbatim quote from the email."
@@ -116,7 +107,6 @@ enum MailReplyPicker {
 
     private static let yesNoOpening = try! NSRegularExpression(pattern: #"(?i)^(?:do|does|did|are|is|was|were|can|could|would|will|should|shall|have|has|may|might)\b"#)
 
-    /// Question sentences the sender wrote (not quoted history), at most three, newest last.
     static func senderQuestions(in text: String) -> [Question] {
         var own = [String]()
         for line in text.components(separatedBy: .newlines) {
@@ -135,7 +125,6 @@ enum MailReplyPicker {
         return Array(found.suffix(maxQuestions))
     }
 
-    /// The owner's answers as a writing instruction for the composer.
     static func instruction(_ answers: [(Question, String)]) -> String {
         guard !answers.isEmpty else { return "Write my reply." }
         return "Write my reply. My answers: " + answers.map { "\($0.0.question) → \($0.1)" }.joined(separator: "; ")

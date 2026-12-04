@@ -123,8 +123,6 @@ import CoreText
         add(counts)
     }
 
-    // Needs MailSession (Mail UI models), which tools/mail-index-tests, the engine-only harness,
-    // does not compile. The app's BananaTests runs it.
     #if !MAIL_ENGINE_HARNESS
     func testOffscreenSessionPullsOnceWithoutStartingForegroundPolling() async throws {
         for reference in [true, false] {
@@ -132,11 +130,9 @@ import CoreText
             let clock = ManualMailClock(start: Date())
             let (_, _, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider(),
                                                              feed: feed, clock: clock)
-            // The former session initializer also activated the foreground engine.
             if reference { source.activate() }
             let session = MailSession(source: source, now: clock.now, deviceName: "Test", present: { _, _ in })
             defer { source.setVisible(false) }
-            // A shell read remains available without a Mail screen.
             let local = expectation(description: "Read the existing inbox row")
             var delivered = false
             let token = source.observeList(MailScope(place: .mailbox(.inbox)), limit: 5) { page in
@@ -202,8 +198,6 @@ import CoreText
         let requests = await feed.requests
         XCTAssertEqual(requests.filter { $0 == offline }.count, 8)
         XCTAssertEqual(requests.filter { $0 == healthy }.count, 181)
-        // Delivery does not wait for Mail to be shown: the star reached Gmail during the outage,
-        // once, while the failing feed kept backing off.
         var waiting = try await intent.assertions()
         let deliveredBy = ContinuousClock.now + .seconds(5)
         while !waiting.isEmpty && ContinuousClock.now < deliveredBy {
@@ -216,11 +210,10 @@ import CoreText
         let healthyCursor = try await stores.index.read { try MailCloudFeedIndex.state(account: healthy, in: $0)?.cursor }
         XCTAssertEqual(healthyCursor, "1")
         await feed.recover()
-        clock.advance(by: 15) // The next eligible time after the 615-second attempt.
+        clock.advance(by: 15)
         _ = await source.catchUpFromPush(budget: .seconds(2), includeContent: false)
         let recoveredCursor = try await stores.index.read { try MailCloudFeedIndex.state(account: offline, in: $0)?.cursor }
         XCTAssertEqual(recoveredCursor, "1")
-        // Recreate the live source before delivery, as after returning to Mail in a new process.
         let access = Access()
         access.grant = .granted
         let reopenedIntent = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
@@ -337,7 +330,6 @@ import CoreText
         }
         var decisions = 0, generations = 0
         let question = "Can you confirm the room is Oak?"
-        // One scripted model: eligibility decisions, then the Pi reply, which must finish with submit_reply.
         let model: ([String: Any]) async throws -> String = { request in
             let tools = (request["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
             if tools.contains("submit_reply") {
@@ -552,8 +544,6 @@ import CoreText
         XCTAssertTrue(unknown.isEmpty)
     }
 
-    // Earlier mail with the same correspondent in other threads joins the automatic history only when it
-    // shares distinctive terms with the question, predates it, and every reply recipient was on it.
     func testComposerHistoryAddsRelevantEarlierMailWithTheCorrespondent() async throws {
         let stores = try await stores()
         let access = Access()
@@ -965,7 +955,6 @@ import CoreText
         XCTAssertTrue(inserted)
         try await prepareDrafts(source, intent)
 
-        // The original has cached headers only, and the provider cannot supply its body.
         let reply = await source.newDraft(.reply(to: message))
         XCTAssertNotEqual(reply.id, imported.snapshot.id)
         XCTAssertEqual(reply.format, .banana)
@@ -1077,7 +1066,6 @@ import CoreText
         XCTAssertEqual(MailPlainText.string(text), "The latest resumed reply")
     }
 
-    /// The composer's To on a real account: the people in the index, not the empty not-yet default.
     func testLiveSuggestionsComeFromThePeopleInTheIndex() async throws {
         let (stores, _, source, _) = try await actionSource()
         let wire = GmailMessage(id: "from-jane", threadId: "tj", labelIds: ["INBOX"], historyId: 2, internalDate: 2000,
@@ -1094,8 +1082,6 @@ import CoreText
         XCTAssertTrue(mine.isEmpty, "his own address is never suggested")
     }
 
-    /// The From picker on a real account: the draft is told, and saved; another account's address
-    /// is not a change it can make.
     func testLiveChangeOfFromIsSavedOnTheDraft() async throws {
         let (_, intent, source, _) = try await actionSource()
         try await prepareDrafts(source, intent)
@@ -1140,7 +1126,6 @@ import CoreText
         try await prepareDrafts(source, intent)
         var draft = await source.newDraft(.new(account: "a@example.com"))
         let originalID = draft.id
-        // A stale editor from another account is refused by the durable store.
         draft.account = "different@plan.example"; draft.subject = "Unsaved edit"
         let refused = expectation(description: "Send refuses after save failure")
         let events = source.observeEvents { event in
@@ -1182,8 +1167,6 @@ import CoreText
         places.cancel(); rows.cancel()
     }
 
-    // MARK: The Inbox's unread, for the shell's Mail badge
-
     func testCachedInboxShowsProviderDraftAndKeepsChronologicalOrder() async throws {
         let (stores, _, source, original) = try await actionSource()
         try await arrive(stores, id: "reply-draft", thread: original.id.thread, labels: ["DRAFT"], date: 2000)
@@ -1211,10 +1194,8 @@ import CoreText
         }
     }
 
-    /// The live source publishes the unified Inbox's unread conversations with the places, and
-    /// keeps them current: a new unread arrival, marking read and unread, archiving while unread.
     func testInboxUnreadFollowsArrivalReadUnreadAndArchive() async throws {
-        let (stores, _, source, _) = try await actionSource()   // one read conversation
+        let (stores, _, source, _) = try await actionSource()
         var latest: MailPlaceCount?
         let places = source.observePlaces { latest = $0.mailboxCounts[.inbox] }
         func settle(_ unread: Int, _ why: String) async {
@@ -1230,7 +1211,6 @@ import CoreText
         XCTAssertEqual(source.badges.value.unreadInFirstSplit, 1)
         XCTAssertEqual(MailBadgeCounts.mirrored(in: .standard)?.unreadInFirstSplit, 1, "the launch mirror")
 
-        // As the screen acts: on the row as read from the Inbox.
         func shown() async throws -> MailTarget {
             let rows = try await MailIndexReader(stores: stores).page(PageRequest(view: .unified(.inbox), account: nil, filters: [], before: nil, limit: 50))
             let row = try XCTUnwrap(rows.first { $0.thread == "t2" })
@@ -1246,7 +1226,6 @@ import CoreText
         places.cancel()
     }
 
-    /// The launch's read-only count reads the same number, and makes nothing.
     func testTheLaunchCountReadsTheInboxReadOnly() async throws {
         let stores = try await stores()
         try await arrive(stores, id: "m1", thread: "t1", labels: ["INBOX", "UNREAD"], date: 1000)
@@ -1266,8 +1245,6 @@ import CoreText
         XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
     }
 
-    /// What the launch's count costs on a full Inbox, off the main thread: 2,000 conversations,
-    /// half unread. Printed for the launch report; bounded loosely so a regression shows.
     func testTheLaunchCountOfALargeInboxIsQuick() async throws {
         let budget = CostBudget(self)
         let stores = try await stores()
@@ -1396,8 +1373,6 @@ import CoreText
         observation.cancel()
     }
 
-    /// Leaving Mail, or leaving and coming back at once, does not interrupt a write already on
-    /// its way to Gmail or send it twice.
     func testLeavingMailDoesNotInterruptDelivery() async throws {
         let api = GmailIntentDeliveryTests.Provider()
         await api.configure(onWrite: { try await Task.sleep(for: .milliseconds(300)) })
@@ -1609,7 +1584,7 @@ import CoreText
             if snapshot.rows.count == 3, !delivered { delivered = true; arrived.fulfill() }
         }
         defer { observation.cancel(); source.setVisible(false) }
-        source.activate() // Starts with no eligible grant, so no requests are started.
+        source.activate()
         XCTAssertEqual(source.accounts.first?.state, .notConnected)
         access.grant = .granted
         source.accessChanged()
@@ -1676,7 +1651,7 @@ import CoreText
         let blobs = MailBlobStore(stores: stores)
         try await blobs.put(wire, account: id.account, extraction: MIMEStructure.extract(wire.payload!), ftsRowID: 1, at: 1000)
         _ = try await blobs.prepare(account: id.account, messageID: messageID.message, at: 1001)
-        source.checkNow() // The metadata commit must invalidate the observed conversation.
+        source.checkNow()
         await fulfillment(of: [ready], timeout: 5)
         let body = await source.body(messageID)
         guard case .text(let text, _, _) = body else { return XCTFail("Prepared body missing") }
@@ -1720,7 +1695,7 @@ import CoreText
                 delivered = true; ready.fulfill()
             }
         }
-        source.setVisible(false) // The reader survives while its queued download is cancelled.
+        source.setVisible(false)
         source.activate()
         await fulfillment(of: [ready], timeout: 5)
         let body = await source.body(MailMessageID(account: id.account, message: "m1"))
@@ -1984,7 +1959,6 @@ import CoreText
         let access = Access()
         let owner = try XCTUnwrap(access.connectedAccountIDs.first)
 
-        // Long thread (5 messages + 1 draft + 1 cached attachment metadata) + 2 quote threads for maxThreads comparison.
         var wires: [GmailMessage] = []
         for idx in 1...5 {
             wires.append(GmailMessage(
@@ -2048,7 +2022,6 @@ import CoreText
         XCTAssertEqual(page1.attachments.map(\.filename), ["notes.md"])
         let longKey = try XCTUnwrap(page1.choices.first?.key)
 
-        // SelectionKey-only lookup + message pagination backward.
         let page2 = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
             "selectionKey": longKey, "limit": 2, "cursor": try XCTUnwrap(page1.nextCursor),
         ]))
@@ -2056,13 +2029,11 @@ import CoreText
         XCTAssertTrue(page2.hasMoreMessages)
         XCTAssertEqual(page2.nextCursor, "m:4")
 
-        // includeDrafts includes the draft message.
         let withDraft = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
             "selectionKey": longKey, "includeDrafts": true, "limit": 2,
         ]))
         XCTAssertTrue(withDraft.messages.contains { $0.isDraft && $0.text.contains("Draft response") })
 
-        // maxThreads comparison across 2 threads.
         let compared = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
             "query": "Roof Quote", "maxThreads": 2,
         ]))
@@ -2150,7 +2121,6 @@ import CoreText
                 """, arguments: [unlinked])
         }
 
-        // Put fees.csv in its own folder under part-2 and plan.pdf under part-3 matching MailComposerEvidenceReader's path structure.
         let folder2 = stores.directories.attachments.appendingPathComponent("\(ownerHash)/att-msg-1/part-2")
         let folder3 = stores.directories.attachments.appendingPathComponent("\(ownerHash)/att-msg-1/part-3")
         try FileManager.default.createDirectory(at: folder2, withIntermediateDirectories: true)
@@ -2166,7 +2136,6 @@ import CoreText
 
         let source = MailLiveSource(stores: stores, access: access, api: GmailPageLoaderTests.Provider(count: 0))
 
-        // Lookup by filename alone across authorized accounts only.
         let csvOnly = try await source.assistantAttachmentEvidence(try AssistantMailQuery.AttachmentRequest.parse(["filename": "fees.csv"]))
         XCTAssertEqual(csvOnly.matches, ["Clinic Estimate"])
         XCTAssertEqual(csvOnly.attachments.count, 1)

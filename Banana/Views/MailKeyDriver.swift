@@ -3,31 +3,6 @@ import AppKit
 import SwiftUI
 import CoreGraphics
 
-// A scripted key driver for the Mac's Mail, for a screen nobody is looking at.
-//
-//   Banana Beta --mail-key-script <file> --mail-key-out <dir> --ui-audit --disable-icloud ...
-//
-// It hosts the app's real Mac shell (`MacGatedRootView`, so `MacRootView`, `MacKeyMonitor`, the
-// Mail section on the sample mailbox, the Plan section) in a window of its own: ordered in at the back,
-// at (-30000, -30000), fully transparent, made key without the app being activated (a window that is
-// never ordered in does not take text), then plays a script of steps: keys with modifiers, typed
-// strings, clicks on an element by its accessibility identifier or label, window sizes, waits. After
-// each step it writes a PNG of the window and the state to log.json, and `expect` lines check it.
-//
-// REAL: keys are `NSEvent`s handed to the application through its own event queue
-// (`MailKeyDriver+Events.swift`), so the local key monitor, `MailKeyDispatch`, the type-ahead queue,
-// AppKit's first responder and the text views all see them as they see a keyboard's.
-// NOT REAL: the events do not come from the HID system (no auto-repeat, a fixed US layout); the window
-// claims `isKeyWindow` while the app is never active, so for a Command chord the driver does what
-// AppKit does for an active app (offers it to the window's views, then the menu), and the mouse reaches
-// SwiftUI only in the same off-screen way; the main window's own (SwiftUI) window is never made.
-//
-// Debug only (Release has none of this), a Mac only, and an audit launch: it never starts
-// `wireUp()` (nothing here is `configuredRoot`), it is in `CalendarWriteBack.diagnosticArguments`
-// (no calendar write, no menu-bar item, no global hot key), and `MacRootView` leaves the
-// CloudKit poll alone while it runs. `tools/mac-mail-keydriver.sh` runs a COPY of the app with
-// another bundle identifier, no entitlements, a throwaway HOME and no network, so that it can run
-// beside the installed Beta without sharing a preference, a file or a connection with it.
 @MainActor
 final class MailKeyDriver {
 
@@ -41,7 +16,6 @@ final class MailKeyDriver {
 
     private static var started = false
 
-    /// Before the first window can exist: a process nobody is meant to see.
     static func prepareProcess() {
         NSApplication.shared.setActivationPolicy(.accessory)
     }
@@ -54,8 +28,6 @@ final class MailKeyDriver {
         Task { @MainActor in await driver.run() }
     }
 
-    // MARK: State of a run
-
     let root: AnyView
     let scriptURL: URL
     let out: URL
@@ -63,14 +35,11 @@ final class MailKeyDriver {
     var steps: [Step] = []
     var number = 0
     var failures: [String] = []
-    /// Milliseconds between two keys of one `type` line.
     var gap = 5
-    /// Milliseconds the app is given after each step before it is photographed.
     var settle = 250
     var delivery = Delivery.post
     var log: [[String: Any]] = []
     var pressedKeys = 0
-    /// What the recording monitor saw, since the last step.
     var seen: [String] = []
     private var seenMonitor: Any?
 
@@ -89,11 +58,8 @@ final class MailKeyDriver {
         self.out = out
     }
 
-    // MARK: The run
-
     func run() async {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        // If the run hangs (a system prompt nobody can answer, a deadlock), it ends itself.
         let limit = Double(ProcessInfo.processInfo.environment["MAIL_KEY_TIMEOUT"] ?? "") ?? 150
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [out] in
             try? "timed out after \(limit) s\n".write(to: out.appendingPathComponent("TIMEOUT.txt"), atomically: true, encoding: .utf8)
@@ -125,8 +91,6 @@ final class MailKeyDriver {
         return result
     }
 
-    // MARK: The window
-
     private func host() async {
         let size = CGSize(width: 1120, height: 780)
         window = MailKeyDriverWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -137,16 +101,11 @@ final class MailKeyDriver {
         let hosting = NSHostingView(rootView: root)
         hosting.frame = NSRect(origin: .zero, size: size)
         window.contentView = hosting
-        // A frame far from every screen, in case anything ever orders it in. It is not ordered in.
         window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
-        // Ordered in at the back, off every screen and invisible, and made key without the app being
-        // activated: a window that was never ordered in does not take text (its input context is
-        // not active). `--mail-key-never-ordered 1` leaves it unordered, for comparison.
         if Self.argument("--mail-key-never-ordered") == nil {
             window.alphaValue = 0
             window.ignoresMouseEvents = false
             window.orderBack(nil)
-            // Key, though the app is not active: never `NSApp.activate`, never ordered front.
             window.makeKey()
         }
         window.layoutIfNeeded()
@@ -160,13 +119,6 @@ final class MailKeyDriver {
         await pause(0.5)
     }
 
-    /// A monitor installed before the app's own, which only writes down what reaches the app.
-    ///
-    /// It is the last monitor to be asked, so a key the app's own monitor took never gets here. It
-    /// is also where the driver stands in for something AppKit does for an active app and skips for
-    /// this one (which is never activated): a Command or Control chord is offered to the window's
-    /// views (`performKeyEquivalent`: SwiftUI's hidden-button shortcuts, the text view's own) and
-    /// then to the main menu (its item's target, or the first responder's chain), in AppKit's order.
     private func installRecorder() {
         seenMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             MainActor.assumeIsolated {
@@ -188,8 +140,6 @@ final class MailKeyDriver {
         }
     }
 
-    /// The main menu's answer to a chord, when the app is not active: find the item, run its action
-    /// on its target, or on whatever of the first responder's chain takes it.
     private func performMenuKeyEquivalent(_ event: NSEvent, window: NSWindow) -> String? {
         guard let menu = NSApp.mainMenu, let wanted = event.charactersIgnoringModifiers?.lowercased(), !wanted.isEmpty else { return nil }
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -207,8 +157,6 @@ final class MailKeyDriver {
         else { ok = window.firstResponder?.tryToPerform(action, with: item) ?? window.tryToPerform(action, with: item) }
         return ok ? item.title : nil
     }
-
-    // MARK: Steps
 
     func perform(_ step: Step) async {
         number += 1
@@ -259,9 +207,6 @@ final class MailKeyDriver {
         window.contentView?.layoutSubtreeIfNeeded()
     }
 
-    // MARK: Expectations
-
-    /// `expect <field> is|isnot|contains|notcontains|exists|absent [value]`, against `state()`.
     func checkExpectation(_ text: String, line: Int) {
         let words = text.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true).map(String.init)
         guard words.count >= 2 else {
@@ -288,10 +233,7 @@ final class MailKeyDriver {
     }
 
     var expectations: [String] = []
-    /// Things a step noticed that are not state: where a click landed, and on what.
     var notes: [String] = []
-
-    // MARK: Output
 
     func record(label: String, extra: [String: Any]) {
         var entry: [String: Any] = ["step": number, "label": label, "state": state(), "monitorSaw": seen]
@@ -328,21 +270,16 @@ final class MailKeyDriver {
     }
 }
 
-/// The window the shell is hosted in. It is never shown, so it has to say what a window that was
-/// would: that it can be key, that it is, and (instead of the beep an unhandled key makes) that a
-/// key nobody wanted is nobody's business.
 final class MailKeyDriverWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
 
-    /// The last responder in the chain: the default answer to a key is a beep.
     override func noResponder(for eventSelector: Selector) {}
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
-    /// What AppKit posts when a window becomes key, which SwiftUI listens for.
     func announceKey() {
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: self)
         NotificationCenter.default.post(name: NSWindow.didBecomeMainNotification, object: self)
@@ -353,7 +290,6 @@ final class MailKeyDriverWindow: NSWindow {
 #if DEBUG && os(macOS) && BANANA_PUBLIC
 import SwiftUI
 
-/// Email compiled out (a Stable configuration): there is no Mail for the key driver to drive.
 @MainActor
 enum MailKeyDriver {
     static var requested: Bool { false }

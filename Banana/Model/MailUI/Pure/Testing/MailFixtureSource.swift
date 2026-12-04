@@ -3,19 +3,6 @@
 import Foundation
 import Combine
 
-/// `MailSource` in memory, over the sample mailbox (`MailFixtureConversations`): no Gmail, no
-/// network, no database. A change is applied the way the contract says one is — to the one
-/// mailbox, shown in every observed list and conversation before the call returns, answered
-/// with a receipt — and Undo puts back exactly what that change changed.
-///
-/// It implements what the screens use: the list reads, one conversation and its bodies,
-/// `apply` and `undo`, the places' counts and the badge, and drafts and sending
-/// (`MailFixtureSource+Drafts.swift`). Every other member is answered by
-/// `MailSource+NotYet.swift` until a later package declares it. A row's membership is decided
-/// by `MailRowRules`, the engine's own pure rule, so the row shown at the key press is the row
-/// a reading finds (MAIL-ENGINE invariant 32).
-///
-/// State lives as long as the object: a relaunch is a fresh mailbox.
 @MainActor
 final class MailFixtureSource: MailSource {
     private var eventObservers: [UUID: @MainActor (MailEvent) -> Void] = [:]
@@ -35,24 +22,19 @@ final class MailFixtureSource: MailSource {
         }
     }
 
-    /// Controlled provider/store failures for session integration tests.
     func emit(_ event: MailEvent) {
         for observer in Array(eventObservers.values) { observer(event) }
     }
 
-    /// Everything about one conversation that a change can touch, and so what Undo puts back.
     struct Stored: Equatable {
         var row: MailRow
         var conversation: MailConversation
-        /// Its files' words, as MailCloudText stores them; searched, and excerpted when they matched.
         var fileText = ""
         var excludedMailbox: MailMailbox? = nil
         var mailboxBeforeTrash: MailMailbox? = nil
         var inboxBeforeTrash = false
     }
 
-    // Not `private`: the draft and send members are in a file of their own, and they change what
-    // these hold.
     var threads: [MailConversationID: Stored] = [:] {
         didSet {
             if !maintainingThreadCaches {
@@ -62,9 +44,6 @@ final class MailFixtureSource: MailSource {
             }
         }
     }
-    // The fixture remains in-memory; this is not a substitute for the production SQL engine.
-    // Bound retained scopes so repeated filter combinations cannot retain the whole mailbox
-    // indefinitely. Every thread mutation invalidates before observers receive their next read.
     private var maintainingThreadCaches = false
     private var placeTotals: (total: [MailMailbox: Int], unread: [MailMailbox: Int])?
     private var memberCache: [MailScope: [MailRow]] = [:]
@@ -73,44 +52,26 @@ final class MailFixtureSource: MailSource {
     private var searchDefinitions: [String: LiveFilter?] = [:]
     var bodies: [MailMessageID: MailBody] = [:]
     var originalFragments: [MailMessageID: String] = [:]
-    /// Every conversation, as a change last left it.
     var sequence: UInt64 = 0
-    /// What each command changed, as it was, for Undo.
     var before: [UInt64: [Stored]] = [:]
 
-    /// The drafts he has not sent, and a draft inside its undo hold: it is a draft again until
-    /// the hold ends.
     var drafts: [MailDraftID: MailDraft] = [:]
-    /// A discarded draft, by the receipt that discarded it, so Undo can bring it back.
     var discarded: [UInt64: MailDraft] = [:]
-    /// What a send did, until its hold ends.
     var held: [MailDraftID: HeldSend] = [:]
     var releases: [MailDraftID: Task<Void, Never>] = [:]
-    /// What each message this source "sent" would have gone out as: its HTML and its plain text.
     var sentParts: [MailMessageID: (html: String, plain: String)] = [:]
-    /// A file taken off a draft, until the launch ends, so that Undo can put it back as it was.
     var removedFiles: [MailDraftID: [MailDraftAttachment]] = [:]
     var attachmentProgresses: [MailAttachmentID: MailProgress] = [:]
     var draftNumber = 0
-    /// What time it is, for the undo hold. Not the sample mail's clock, which stands still.
     let clock: () -> Date
-    /// What a scheduled message sleeps on until its time (`MailFixtureSource+Schedule.swift`): the
-    /// system's, and a test's own.
     let wakeClock: MailClock
-    /// Where scheduled messages are kept, so that one whose time passes while the app is not
-    /// running is still there to be shown late. Nil keeps nothing, as for every other sample change.
     let defaults: UserDefaults?
-    /// The sample's Gmail: conversations a search finds only by asking (`+GmailSearch`), and
-    /// how long it takes to answer. Nil: Gmail is never asked.
     let gmailDelay: Duration?
     var gmailOnly: [MailConversationID: Stored] = [:]
     var asked = Set<GmailSearchKey>()
     var answered = Set<GmailSearchKey>()
-    /// The drafts he has written something into: only these are a Drafts place's.
     var kept: Set<MailDraftID> = []
-    /// What a draft's row says, as last told, so a save that changes nothing it says tells no one.
     var draftLines: [MailDraftID: [String]] = [:]
-    /// The tasks that wake a scheduled message at its time.
     var wakers: [MailDraftID: Task<Void, Never>] = [:]
 
     private var listObservers: [UUID: (scope: MailScope, limit: Int,
@@ -124,7 +85,6 @@ final class MailFixtureSource: MailSource {
     var syncProgress: MailSyncProgress?
     let badges = MailBadges(MailBadgeCounts(unreadInFirstSplit: 0, needsAnswer: 0))
 
-    /// Where the sample mail's clock stands.
     var now: Date { MailFixtureConversations.now }
 
     init(samples: some Sequence<MailFixtureConversations.Sample> = MailFixtureConversations.threads(),
@@ -152,7 +112,6 @@ final class MailFixtureSource: MailSource {
                 for (id, body) in built.bodies { bodies[id] = body }
             }
         }
-        // Files the last launch left are gone with it: the sample's staging is this launch's own.
         Task { await MailSampleFiles.sweepPreviousLaunches() }
         for sample in samples {
             let built = Self.build(sample)
@@ -186,9 +145,6 @@ final class MailFixtureSource: MailSource {
         }
         #endif
         #if DEBUG && targetEnvironment(simulator)
-        // `--mail-case <input.html>` (Debug, Simulator): the receipt's message is that HTML, prepared
-        // as received mail is, so a renderer case (tools/reports/mail-cases) can be looked at in the
-        // reader on sample data (`--mail-open receipt`).
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "--mail-case"), arguments.indices.contains(index + 1),
            let html = try? String(contentsOfFile: arguments[index + 1], encoding: .utf8),
@@ -220,14 +176,9 @@ final class MailFixtureSource: MailSource {
         publishCounts()
     }
 
-    // MARK: - Life
-
     func activate() {}
     func setVisible(_ visible: Bool) {}
 
-    // MARK: - Reads
-
-    /// Two accounts, and a second "send as" address on the first (`MailFixtureSource+Schedule.swift`).
     var accounts: [MailAccount] {
         [MailAccount(id: MailFixtureConversations.account, shortName: "z0",
                      state: .connected, health: .live, lastSyncAt: MailFixtureConversations.now,
@@ -273,9 +224,6 @@ final class MailFixtureSource: MailSource {
         return forgetting { $0.conversationObservers[token] = nil }
     }
 
-    /// What an observation does when it is cancelled or let go: the observer is dropped. A
-    /// cancel may come from any thread (the contract says so); from the main one, which is every
-    /// cancel here, it is dropped before `cancel()` returns.
     private func forgetting(_ forget: @escaping @MainActor (MailFixtureSource) -> Void) -> MailObservation {
         MailObservation { [weak self] in
             if Thread.isMainThread {
@@ -290,8 +238,6 @@ final class MailFixtureSource: MailSource {
         conversationValue(id)
     }
 
-    // What the sample mailbox can do: compose, hold a send, switch accounts. It keeps every
-    // body, so a row on screen asks for nothing.
     var canCompose: Bool { true }
     var supportsScheduledSend: Bool { true }
     var supportsAccountSwitching: Bool { true }
@@ -325,8 +271,6 @@ final class MailFixtureSource: MailSource {
         #endif
         return bodies[id] ?? draftBody(id) ?? .notOnDevice
     }
-
-    // MARK: - Changes
 
     @discardableResult
     func apply(_ change: MailChange, to target: MailTarget) -> MailReceipt {
@@ -362,8 +306,6 @@ final class MailFixtureSource: MailSource {
 
     @discardableResult
     func undo(_ receipt: MailReceipt) -> MailReceipt {
-        // A send whose hold is over has gone, whether or not the timer that says so has run:
-        // what Undo then puts back is the Done alone.
         for (id, sent) in held where sent.receipt == receipt && clock() >= sent.until { release(id) }
         sequence += 1
         if let failure = nextUndoFailure, let saved = before[receipt.sequence], !saved.isEmpty {
@@ -382,8 +324,6 @@ final class MailFixtureSource: MailSource {
             stored.conversation.appliedThrough = sequence
             updateThread(stored)
         }
-        // A discarded draft comes back whole; the conversation it was a reply in has its marker
-        // back with the rest of what it was.
         if let draft {
             drafts[draft.id] = draft
             kept.insert(draft.id)
@@ -394,9 +334,6 @@ final class MailFixtureSource: MailSource {
         return answer
     }
 
-    /// A read/star change must not scan all retained messages merely to repaint one row.
-    /// Keep pages whose membership/order is unchanged; invalidate only pages needing a refill.
-    /// Other fixture mutation paths still use the dictionary's conservative invalidation.
     private func updateThread(_ value: Stored) {
         let old = threads[value.row.id]
         maintainingThreadCaches = true
@@ -436,12 +373,8 @@ final class MailFixtureSource: MailSource {
         }
     }
 
-    // MARK: - What a change does
-
     static let inboxScope = MailScope(place: .mailbox(.inbox))
 
-    /// The row through the engine's own rule; the conversation made to agree with it. This
-    /// source is Gmail as well, and Gmail takes a change at once, so nothing is left pending.
     static func changed(_ stored: Stored, by change: MailChange, at sequence: UInt64) -> Stored {
         var stored = stored
         let wasInInbox = stored.row.inInbox
@@ -471,7 +404,6 @@ final class MailFixtureSource: MailSource {
         conversation.isMuted = stored.row.isMuted
         if case .snoozed(let until, _) = stored.row.reason { conversation.snoozedUntil = until } else { conversation.snoozedUntil = nil }
         if stored.row.isUnread {
-            // Marked unread: the newest message is the one he has not read.
             if !conversation.messages.contains(where: \.isUnread), !conversation.messages.isEmpty {
                 conversation.messages[conversation.messages.count - 1].isUnread = true
             }
@@ -482,8 +414,6 @@ final class MailFixtureSource: MailSource {
         stored.conversation = conversation
         return stored
     }
-
-    // MARK: - Lists
 
     private func belongs(_ stored: Stored, to scope: MailScope) -> Bool {
         let row = stored.row
@@ -502,8 +432,6 @@ final class MailFixtureSource: MailSource {
         case .mailbox(.trash): inPlace = stored.excludedMailbox == .trash
         case .mailbox(.sent): inPlace = stored.conversation.messages.contains(where: \.isMine)
         case .search(let text):
-            // Parsed once per text, not once per conversation: a search over the stress mailbox
-            // reads every conversation for each page it is scrolled to.
             let definition: LiveFilter?
             if let parsed = searchDefinitions[text] { definition = parsed } else {
                 definition = LiveFilter.fromSearchExpression(text, scope: "mail")
@@ -556,7 +484,6 @@ final class MailFixtureSource: MailSource {
         let page: (rows: [MailRow], total: Int)
         switch scope.place {
         case .mailbox(.drafts), .mailbox(.outbox):
-            // These collections have their own mutation/publication rules.
             let all = members(of: scope)
             page = (Array(all.prefix(key.limit)), all.count)
         default:
@@ -594,8 +521,6 @@ final class MailFixtureSource: MailSource {
     }
 
     private func places() -> MailPlaces {
-        // Counting does not need order. Previously three whole-mailbox sorts ran on every
-        // read/star/archive, even with no places observer attached.
         if placeTotals == nil {
             placeTotals = ([:], [:])
             for stored in threads.values where !Self.isUnsent(stored) {
@@ -620,8 +545,6 @@ final class MailFixtureSource: MailSource {
                           outboxNeedsAnswer: false, labels: [:])
     }
 
-    /// Every observer hears of a change before the command that made it returns (the contract's
-    /// promise 2): the lists, the conversations, the counts.
     func publish() {
         for observer in Array(listObservers.values) {
             observer.onChange(withGmail(snapshot(for: observer.scope, limit: observer.limit), limit: observer.limit))
@@ -639,15 +562,12 @@ final class MailFixtureSource: MailSource {
         for observer in Array(placeObservers.values) { observer(current) }
     }
 
-    /// Every word of the search is in the files' text (the engine's all-words attachment query).
     static func filesMatch(_ fileText: String, words: [String]) -> Bool {
         guard !fileText.isEmpty else { return false }
         let found = Set(MailRankedIndex.words(fileText))
         return words.allSatisfy { found.contains(MailRankedIndex.folded($0)) }
     }
 
-    /// The engine's rule for a search row (MailRankedIndex.page): a row whose subject and snippet lack a
-    /// searched word shows the file and the words around the match.
     static func searchRow(_ stored: Stored, scope: MailScope) -> MailRow {
         guard case .search(let text) = scope.place, !stored.fileText.isEmpty else { return stored.row }
         let words = MailRankedIndex.words(LiveFilter.fromSearchExpression(text, scope: "mail")?.text ?? text)
@@ -659,9 +579,6 @@ final class MailFixtureSource: MailSource {
         return row
     }
 
-    // MARK: - Building the mailbox
-
-    /// A sample as the contract's row, conversation and bodies.
     static func build(_ sample: MailFixtureConversations.Sample)
         -> (stored: Stored, bodies: [MailMessageID: MailBody]) {
         let account = MailFixtureConversations.account
@@ -718,7 +635,6 @@ final class MailFixtureSource: MailSource {
         return (Stored(row: row, conversation: conversation, fileText: fileText), bodies)
     }
 
-    /// A body line starting with ">" is a quote, one level for each; "• " is a list item.
     static func text(from lines: [String]) -> MailText {
         var blocks: [MailTextBlock] = []
         for line in lines {
@@ -736,8 +652,6 @@ final class MailFixtureSource: MailSource {
         return MailText(blocks: blocks)
     }
 
-    /// The same number in every process, unlike `hashValue`: a row's tie-break is part of its
-    /// place in the list.
     static func stableHash(_ text: String) -> Int64 {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in text.utf8 {
@@ -748,8 +662,6 @@ final class MailFixtureSource: MailSource {
     }
 }
 
-/// A page-sized min-heap: exact counts still scan the in-memory fixture, but selecting fifty
-/// rows must not sort or allocate sixty thousand. The SQL engine will use its own indexed query.
 private struct MailTopRows {
     let limit: Int
     private var heap: [MailRow] = []

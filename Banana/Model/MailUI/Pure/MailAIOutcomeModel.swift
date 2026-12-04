@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// One assistant reply request as the composer and a report see it: what came back, and how it was
-/// made (the model, the thinking level and which banana-mail tools ran, by name and count).
 struct MailAIRun: Equatable {
     var outcome: MailAIOutcome
     var model: String?
@@ -10,7 +8,6 @@ struct MailAIRun: Equatable {
     var tools: [String: Int] = [:]
 }
 
-/// A route's assistant outcome for a screenshot (`--mail-state ai-*`); `noting` opens 👎's note.
 struct MailAIPicture: Equatable {
     var run: MailAIRun
     var noting = false
@@ -35,7 +32,6 @@ struct MailAIPicture: Equatable {
     }
 }
 
-/// Counts the native tool calls of one reply. Tool closures may run off the main actor.
 final class MailAIToolTally: @unchecked Sendable {
     private let lock = NSLock()
     private var counts: [String: Int] = [:]
@@ -43,8 +39,6 @@ final class MailAIToolTally: @unchecked Sendable {
     var snapshot: [String: Int] { lock.withLock { counts } }
 }
 
-/// What the composer shows for an outcome. A draft goes into the text; questions become the picker;
-/// a note or a no-reply reason is one line.
 enum MailAIDisplay: Equatable {
     case draft(String)
     case picker(MailReplyPicker.Picker)
@@ -66,16 +60,11 @@ enum MailAIDisplay: Equatable {
     }
 }
 
-/// The owner's answers to the picker, as he gives them. Only answered questions go into the
-/// instruction; the free answer field is added last.
 struct MailPickerForm: Equatable {
     let picker: MailReplyPicker.Picker
-    /// Yes/No and the option buttons, by question index.
     var choices: [Int: [String]] = [:]
     var dates: [Int: Date] = [:]
-    /// Amount and text fields, by question index.
     var texts: [Int: String] = [:]
-    /// The short answer under the questions.
     var other = ""
 
     init(_ picker: MailReplyPicker.Picker) { self.picker = picker }
@@ -89,12 +78,10 @@ struct MailPickerForm: Equatable {
 
     func isChosen(_ option: String, at index: Int) -> Bool { choices[index]?.contains(option) == true }
 
-    /// Yes/no and pick one replace the choice; pick many toggles it. Tapping the chosen one clears it.
     mutating func choose(_ option: String, at index: Int) {
         var current = choices[index] ?? []
         if picker.questions[index].control == .pickMany {
             if let at = current.firstIndex(of: option) { current.remove(at: at) } else { current.append(option) }
-            // Keep the email's order whatever order they were tapped in.
             let order = options(index)
             current.sort { (order.firstIndex(of: $0) ?? 0) < (order.firstIndex(of: $1) ?? 0) }
         } else {
@@ -122,7 +109,6 @@ struct MailPickerForm: Equatable {
 
     var canWrite: Bool { !answers().isEmpty || !other.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// The next instruction for the assistant, within its 1000-character limit.
     func instruction(formatDate: (Date) -> String = MailPickerForm.dateText) -> String {
         var text = MailReplyPicker.instruction(answers(formatDate: formatDate))
         let extra = other.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -130,7 +116,6 @@ struct MailPickerForm: Equatable {
         return String(text.prefix(1000))
     }
 
-    /// The answers as the report carries them: question → answer, one per line.
     func summary(formatDate: (Date) -> String = MailPickerForm.dateText) -> String {
         var lines = answers(formatDate: formatDate).map { "\($0.0.question) → \($0.1)" }
         let extra = other.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -143,7 +128,6 @@ struct MailPickerForm: Equatable {
     }
 }
 
-/// An overnight outcome kept for the morning, as the intent store holds it (JSON in one column).
 struct MailAIStoredOutcome: Codable, Equatable {
     struct Question: Codable, Equatable {
         var question: String
@@ -153,13 +137,11 @@ struct MailAIStoredOutcome: Codable, Equatable {
     }
     enum Kind: String, Codable { case draft, questions, note, noReply }
     var kind: Kind
-    /// The draft, the note or the no-reply reason. Empty for questions.
     var text: String
     var questions: [Question]
     var model: String?
     var thinking: String
     var tools: [String: Int]
-    /// The message the outcome answers; shown only while the reply is to that message.
     var anchor: String
 
     init(_ run: MailAIRun, anchor: String) {
@@ -200,8 +182,6 @@ struct MailAIStoredOutcome: Codable, Equatable {
     static func decode(_ data: Data) -> MailAIStoredOutcome? { try? JSONDecoder().decode(Self.self, from: data) }
 }
 
-/// 👍 / 👎 on one assistant outcome. The report carries the outcome, the owner's instruction or
-/// picker answers, the model, the thinking level and the tools that ran. Never the email.
 struct MailAIFeedback: Equatable {
     struct Payload: Encodable, Equatable {
         var outcome: String
@@ -239,7 +219,6 @@ struct MailAIFeedback: Equatable {
                        tools: run.tools, overnight: overnight)
     }
 
-    /// The facts a count may carry: kinds and numbers, no text of the owner's or the model's.
     var facts: [String: ProblemReport.Value] {
         let payload = payload
         var facts: [String: ProblemReport.Value] = [
@@ -250,12 +229,10 @@ struct MailAIFeedback: Equatable {
         return facts
     }
 
-    /// 👍: a count with the facts.
     func rating(_ rating: ProblemReport.Rating) -> ProblemReport {
         ProblemReport(kind: .rating, rating: rating, page: Self.page, context: facts)
     }
 
-    /// 👎 sent: the owner's note and the outcome as an `ai` attachment.
     func report(note: String) -> ProblemReport {
         var context = facts
         context["rating"] = .text(ProblemReport.Rating.down.rawValue)

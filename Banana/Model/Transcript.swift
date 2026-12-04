@@ -2,18 +2,12 @@
 import Foundation
 import CryptoKit
 
-/// Stores episode transcripts as small JSON files, loaded on demand. Keeps memory flat
-/// (a 1-hour episode is a few thousand words) and survives relaunches.
 @MainActor
 final class TranscriptStore: ObservableObject {
     static let shared = TranscriptStore()
 
-    /// The transcript for the episode currently open in the transcript view.
     @Published private(set) var current: Transcript?
 
-    /// Created once. As a computed property this ran `createDirectory` on EVERY access — and
-    /// `has()` sits under status reads that fire at 1 Hz from TranscriptView and 5 Hz from the
-    /// continued-processing ticker, for hours.
     private let dir: URL = {
         let d = AppSupport.directory
             .appendingPathComponent("Transcripts", isDirectory: true)
@@ -28,9 +22,6 @@ final class TranscriptStore: ObservableObject {
         dir.appendingPathComponent("\(sanitized(episodeID)).json")
     }
 
-    /// Sanitized ids with a transcript on disk — one directory listing, then pure memory.
-    /// `has()` used to stat the filesystem per call, at the tick rates above.
-    /// (partial-*.json checkpoints share this directory; they are not finished transcripts.)
     private lazy var knownIDs: Set<String> = {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         return Set(names.filter { $0.hasSuffix(".json") && !$0.hasPrefix("partial-") }
@@ -44,9 +35,6 @@ final class TranscriptStore: ObservableObject {
         return try? JSONDecoder().decode(Transcript.self, from: data)
     }
 
-    /// Same decode as `transcript(for:)` but off the main actor, with no iCloud round-trip.
-    /// For callers that only need whatever is already on local disk (voice-note excerpt capture,
-    /// Watch note ingest) and would rather skip a transcript than block on a cloud fetch.
     func localTranscriptAsync(for episodeID: String) async -> Transcript? {
         let fileURL = url(episodeID)
         return await Task.detached(priority: .userInitiated, operation: { () -> Transcript? in
@@ -55,20 +43,14 @@ final class TranscriptStore: ObservableObject {
         }).value
     }
 
-    /// Large transcripts can contain tens of thousands of words. Reading and decoding one on the
-    /// main actor is exactly the "tap Transcript → app freezes/crashes" path; views and background
-    /// orchestration use this async version.
     func transcriptAsync(for episodeID: String) async -> Transcript? {
         let fileURL = url(episodeID)
         let local: Transcript? = await Task.detached(priority: .userInitiated, operation: { () -> Transcript? in
             guard let data = try? Data(contentsOf: fileURL) else { return nil }
             return try? JSONDecoder().decode(Transcript.self, from: data)
         }).value
-        // A publisher transcript is already the highest-quality tier; no remote read can improve it.
         if local?.source == .feed { return local }
 
-        // The data platform's copy, when another device has a better one (its text comes down on
-        // first use, `TranscriptAdapter`).
         if await SpaceSyncLaunch.ensureBlob(type: TranscriptAdapter.type, id: episodeID, field: TranscriptAdapter.bodyField) {
             await spaceWrites[episodeID]?.value
             if let better = await Task.detached(priority: .userInitiated, operation: { () -> Transcript? in
@@ -82,10 +64,7 @@ final class TranscriptStore: ObservableObject {
         return await remoteOrLocal(local, episodeID: episodeID)
     }
 
-    /// iCloud Drive's copy when it's better than `local`.
     private func remoteOrLocal(_ local: Transcript?, episodeID: String) async -> Transcript? {
-        // Completed transcripts are tiny relative to audio. Checking only when an episode or a
-        // contextual note needs one gives cross-device upgrades without a polling daemon.
         let remote = await Task.detached(priority: .utility, operation: {
             TranscriptCloudFiles.read(episodeID: episodeID)
         }).value
@@ -110,10 +89,6 @@ final class TranscriptStore: ObservableObject {
         VoiceNoteStore.shared.backfillContext(using: transcript)
     }
 
-    /// Persists `transcript` unless a higher-quality transcript already exists (locally or in
-    /// iCloud), in which case that existing transcript wins and is returned instead — callers
-    /// that want "whatever is now current for this episode" should use the return value rather
-    /// than assuming their input was the one that got saved.
     @discardableResult
     func saveAsync(_ transcript: Transcript) async -> Transcript {
         if let existing = await transcriptAsync(for: transcript.episodeID),
@@ -122,8 +97,6 @@ final class TranscriptStore: ObservableObject {
         return transcript
     }
 
-    /// Where a transcript being kept came from: made here (it goes everywhere), iCloud Drive's
-    /// copy, or the data platform's.
     private enum Origin { case local, icloud, space }
 
     private func persist(_ transcript: Transcript, origin: Origin) async {
@@ -152,14 +125,9 @@ final class TranscriptStore: ObservableObject {
         try? FileManager.default.removeItem(at: url(episodeID))
         knownIDs.remove(sanitized(episodeID))
         if current?.episodeID == episodeID { current = nil }
-        // Only this device's copy goes: a transcript is worked out, not a person's to delete
-        // everywhere (`TranscriptAdapter`).
         if syncIndex?.removeValue(forKey: episodeID) != nil { saveSyncIndex() }
     }
 
-    /// Another account signed in on this device and the person said to clear it first
-    /// (docs/design/DATA-PLATFORM.md §2): every transcript here goes, with its index and packed
-    /// copies. This device only: nothing is reported and iCloud Drive isn't touched.
     func clearForAccountChange() {
         for task in spaceWrites.values { task.cancel() }
         spaceWrites = [:]
@@ -172,22 +140,15 @@ final class TranscriptStore: ObservableObject {
         try? FileManager.default.removeItem(at: Self.syncBlobDirectory)
     }
 
-    // MARK: - The data platform (docs/design/DATA-PLATFORM.md, `TranscriptAdapter`)
-
-    /// Every finished transcript here by episode id, with its source: the adapter lists them
-    /// without reading one. Built once, off the main actor, then kept up as transcripts are kept.
     private var syncIndex: [String: Transcript.Source]?
     private nonisolated static var syncIndexURL: URL {
         AppSupport.directory.appendingPathComponent("transcripts-sync-index.json")
     }
-    /// The packed copies that go up (`TranscriptAdapter.packed`).
     nonisolated static var syncBlobDirectory: URL {
         AppSupport.directory.appendingPathComponent("TranscriptBlobs", isDirectory: true)
     }
-    /// Transcripts that came down from the space, still being read and kept.
     private var spaceWrites: [String: Task<Void, Never>] = [:]
 
-    /// Reads (or, the first time, builds) the index, before the adapter registers.
     func prepareSyncIndex() async {
         guard syncIndex == nil else { return }
         let directory = dir
@@ -209,8 +170,6 @@ final class TranscriptStore: ObservableObject {
         }.value
         guard syncIndex == nil else { return }
         syncIndex = index
-        // Built after the adapter joined: a seed under way enters these with their seed clocks
-        // (before one, the seed reads them itself).
         SyncReport.arrived(TranscriptAdapter.type, Array(index.keys))
     }
 
@@ -220,8 +179,6 @@ final class TranscriptStore: ObservableObject {
         Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }
     }
 
-    /// A transcript was kept here: into the index, and reported to the move off iCloud (made
-    /// here: an edit; from iCloud Drive: a late arrival; from the space: neither).
     private func noteSynced(_ transcript: Transcript, origin: Origin) {
         if syncIndex != nil {
             syncIndex?[transcript.episodeID] = transcript.source
@@ -234,7 +191,6 @@ final class TranscriptStore: ObservableObject {
         }
     }
 
-    /// Load a transcript into `current` for the transcript view (nil if none yet).
     func open(_ episodeID: String) { current = transcript(for: episodeID) }
     func closeCurrent() { current = nil }
 }
@@ -262,11 +218,7 @@ extension TranscriptStore: TranscriptSyncSource {
     }
 }
 
-/// File-per-episode iCloud transport for finished transcript text only. Audio and partial ASR
-/// checkpoints remain local; syncing either would multiply network, disk and conflict states for no
-/// product benefit. Files are LZFSE-compressed because word-level JSON is highly repetitive.
 private enum TranscriptCloudFiles {
-    /// Nil once transcripts no longer come from iCloud (`LegacyCloud`, off).
     private static var root: URL? {
         guard LegacyCloud.mayRead(.personal), let container = FileManager.default.url(
             forUbiquityContainerIdentifier: AppCloud.containerID) else { return nil }

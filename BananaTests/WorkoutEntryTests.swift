@@ -1,10 +1,5 @@
 import XCTest
 
-/// Coverage for the two pure pieces of the "delete leaves the Fitness entry" fix:
-/// `WorkoutEntry.merge` dropping hidden HealthKit workouts (`HealthKitStore.hiddenWorkoutIDs`),
-/// and `PendingRemoval`'s match window/expiry (the tombstone `HealthKitStore.expectRemoval`
-/// records for a Banana-summary delete whose paired Health workout hasn't imported yet).
-/// Both types are plain data (`HealthWorkout.swift`), so this needs no live `HealthKitStore`.
 final class WorkoutEntryTests: XCTestCase {
 
     private func healthWorkout(_ start: Date, activity: String = "Running",
@@ -24,11 +19,9 @@ final class WorkoutEntryTests: XCTestCase {
         base.addingTimeInterval(TimeInterval(offsetMinutes * 60))
     }
 
-    // MARK: - WorkoutEntry.merge drops hidden health workouts
-
     func testMergeDropsHiddenHealthOnlyWorkout() {
         let shown = healthWorkout(date(0))
-        let hidden = healthWorkout(date(200))   // far enough from `shown` to be its own bucket
+        let hidden = healthWorkout(date(200))
 
         let entries = WorkoutEntry.merge(summaries: [], health: [shown, hidden],
                                          hiddenHealthIDs: [hidden.id])
@@ -36,9 +29,6 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(entries.map(\.id), [WorkoutEntry(health: shown, summary: nil).id])
     }
 
-    /// A hidden Health workout must disappear even when it would otherwise have paired with a
-    /// Banana summary — the summary itself stays (as a summary-only entry), only the Health
-    /// stats vanish.
     func testMergeDropsHiddenHealthWorkoutEvenWhenPairedWithASummary() {
         let start = date(0)
         let pairedHealth = healthWorkout(start)
@@ -64,14 +54,9 @@ final class WorkoutEntryTests: XCTestCase {
 
     func testMergeDefaultParameterHidesNothing() {
         let a = healthWorkout(date(0))
-        // No `hiddenHealthIDs` argument at all — the default must not drop anything.
         let entries = WorkoutEntry.merge(summaries: [], health: [a])
         XCTAssertEqual(entries.count, 1)
     }
-
-    // MARK: - PendingRemoval match window + expiry
-
-    // A deleted workout is gone from the list at once, while its Undo is offered (`WorkoutRemoval`).
 
     func testAWorkoutDeletedAMomentAgoIsHidden() {
         let run = WorkoutEntry(health: nil, summary: summary(date(0)))
@@ -81,8 +66,6 @@ final class WorkoutEntryTests: XCTestCase {
     }
 
     func testItStaysHiddenWhenItsHealthHalfArrives() {
-        // The entry's own id changes from "s-…" to "h-…" once Health's copy is paired with it;
-        // what hides it is its Banana record's id, which doesn't.
         let recorded = summary(date(0))
         let alone = WorkoutEntry(health: nil, summary: recorded)
         let paired = WorkoutEntry(health: healthWorkout(date(0)), summary: recorded)
@@ -94,8 +77,6 @@ final class WorkoutEntryTests: XCTestCase {
     func testPendingRemovalMatchesWithinWindow() {
         let start = date(0)
         let tombstone = PendingRemoval(start: start, now: start)
-        // Just inside the 90s window WorkoutEntry.matchTolerance defines. The workout already
-        // ended by the tombstone's creation time, same as the original deleted workout would have.
         let nearby = start.addingTimeInterval(PendingRemoval.matchWindow - 1)
         XCTAssertTrue(tombstone.matches(nearby, start, now: start))
     }
@@ -107,8 +88,6 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertFalse(tombstone.matches(farAway, start, now: start))
     }
 
-    /// The window is symmetric — a workout that imported slightly *before* the delete (clock
-    /// skew, or the summary's own start rounding) still matches.
     func testPendingRemovalMatchesSymmetrically() {
         let start = date(10)
         let tombstone = PendingRemoval(start: start, now: start)
@@ -116,22 +95,18 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertTrue(tombstone.matches(earlier, earlier, now: start))
     }
 
-    /// The race this tombstone exists to close: the owner mis-taps, records a few seconds, and
-    /// deletes it — then immediately starts a REAL workout that happens to start within the match
-    /// window of the mis-tap. The real workout is still recording (ends well after the tombstone
-    /// was created), so it must never be swept up and deleted just because its start lines up.
     func testPendingRemovalDoesNotMatchWorkoutThatStartedAfterTombstone() {
         let deletedAt = date(0)
         let tombstone = PendingRemoval(start: deletedAt, now: deletedAt)
         let newWorkoutStart = deletedAt.addingTimeInterval(PendingRemoval.matchWindow / 2)
-        let newWorkoutEnd = deletedAt.addingTimeInterval(45 * 60)   // still recording 45 min later
+        let newWorkoutEnd = deletedAt.addingTimeInterval(45 * 60)
         XCTAssertFalse(tombstone.matches(newWorkoutStart, newWorkoutEnd, now: deletedAt))
     }
 
     func testPendingRemovalExpiresAfterTTL() {
         let recorded = date(0)
         let tombstone = PendingRemoval(start: recorded, now: recorded)
-        let sameStart = recorded   // would match on window alone
+        let sameStart = recorded
         let justBeforeExpiry = recorded.addingTimeInterval(PendingRemoval.ttl - 1)
         let justAfterExpiry = recorded.addingTimeInterval(PendingRemoval.ttl + 1)
 
@@ -139,10 +114,6 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertFalse(tombstone.matches(sameStart, sameStart, now: justAfterExpiry))
     }
 
-    // MARK: - A stored route id still finds its workout
-
-    /// Opened while only our recording existed ("s-…"); after the Health copy imports the merged
-    /// entry's id is "h-…". The restored screen must still open the same workout.
     func testRouteIDFromBeforeTheHealthImportStillMatches() {
         let ours = summary(date(0))
         let before = WorkoutEntry(health: nil, summary: ours)
@@ -152,8 +123,6 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertFalse(WorkoutEntry(health: healthWorkout(date(60)), summary: nil).matches(routeID: before.id))
     }
 
-    // MARK: Which detail a workout opens in
-
     func testAWorkoutBananaRecordedOpensInTheLayoutsOwnDetail() {
         let entry = WorkoutEntry(health: nil, summary: summary(date(0)))
         XCTAssertEqual(entry.detail(wide: true), .wide)
@@ -161,7 +130,6 @@ final class WorkoutEntryTests: XCTestCase {
     }
 
     func testOneThatIsOnlyInHealthOpensToo() {
-        // On the Mac its row went nowhere: the wide detail needs a Banana recording.
         let entry = WorkoutEntry(health: healthWorkout(date(0)), summary: nil)
         XCTAssertEqual(entry.detail(wide: true), .healthOnly)
         XCTAssertEqual(entry.detail(wide: false), .healthOnly)

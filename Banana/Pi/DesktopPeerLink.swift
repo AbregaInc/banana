@@ -4,8 +4,6 @@ import Foundation
 import Network
 import Security
 
-/// Versioned, authenticated transport shared by future desktop capabilities. One request per
-/// connection, so a dropped connection can cancel the work and a request is never replayed.
 enum DesktopPeerLink {
     static let port = NWEndpoint.Port(rawValue: 47979)!
     static let serviceType = "_banana-link._tcp"
@@ -29,7 +27,6 @@ enum DesktopPeerLink {
         func parameters(localOnly: Bool = false) -> NWParameters {
             let tls = NWProtocolTLS.Options()
             let options = tls.securityProtocolOptions
-            // Network.framework's external PSK API is TLS 1.2. Offer only the PSK cipher.
             sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
             sec_protocol_options_set_max_tls_protocol_version(options, .TLSv12)
             sec_protocol_options_append_tls_ciphersuite(options, tls_ciphersuite_t(rawValue: 0x00a8)!)
@@ -110,7 +107,6 @@ enum DesktopPeerLink {
         }
     }
 
-    /// Only an explicit Tailscale IPv4 address is accepted. This path never resolves public DNS.
     static func tailnetEndpoint(_ input: String) -> NWEndpoint? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let address = IPv4Address(value) else { return nil }
@@ -124,8 +120,6 @@ enum DesktopPeerLink {
         return address
     }
 
-    /// Bonjour gets a brief head start at home; away from home Tailscale starts right after
-    /// without waiting for Bonjour's full timeout, and failed LAN TCP/TLS still falls through.
     @MainActor static func connect(to pairing: Pairing, tailscaleAddress: String?,
                                   cloudFallback: Bool,
                                   localHeadStart: Duration = .milliseconds(350)) async throws -> (NWConnection, Route)? {

@@ -1,8 +1,6 @@
 import Foundation
 import CoreGraphics
 
-/// Foreground page preparation on native Swift concurrency workers. No view or layer
-/// crosses the worker boundary. Cancellation propagates through the structured group.
 @MainActor
 final class AsyncTilePreparation {
     struct Request: Sendable {
@@ -47,7 +45,6 @@ final class AsyncTilePreparation {
         dispatchCancellation = cancellation
         let task = Task.detached(priority: .userInitiated) {
             await withTaskGroup(of: [Result].self, returning: [Result].self) { group in
-                // At most two child tasks; do not create a task for every event or tile.
                 for worker in 0..<min(workers, requests.count) {
                     group.addTask {
                         if !queues.isEmpty {

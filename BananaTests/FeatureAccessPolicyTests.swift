@@ -124,7 +124,7 @@ final class FeatureAccessPolicyTests: XCTestCase {
         var stored = cache()
         stored.context = context
         stored.receivedAt = time
-        stored.lastOffers = nil // A cache from the previous app, before grace metadata.
+        stored.lastOffers = nil
         defaults.set(try JSONEncoder().encode(stored), forKey: "featureAccess.sessionPolicy.v1")
         let store = FeatureAccessStore(defaults: defaults, now: { time })
         var transitions: [String] = []

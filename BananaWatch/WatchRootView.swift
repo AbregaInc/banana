@@ -27,8 +27,6 @@ struct WatchRootView: View {
     }
 
     var body: some View {
-        // A running workout takes over the whole screen with its own paged view, so the
-        // metrics never have to share space with (or scroll past) the podcast list.
         Group {
             if recorder.isRecovering {
                 ProgressView("Recovering workout…")
@@ -84,7 +82,6 @@ struct WatchRootView: View {
             }
             #endif
         }
-        // Asked to play with no headphones: nothing plays from the speaker, and this says why.
         .alert("Connect headphones", isPresented: Binding(
             get: { audio.needsHeadphones },
             set: { if !$0 { audio.dismissHeadphonesPrompt() } })) {
@@ -113,17 +110,11 @@ struct WatchRootView: View {
     }
 }
 
-// MARK: - Workout tab
-
-/// Curated workout types the watch can start. This order is the stable fallback until workout
-/// history gives the picker a personalized order.
 struct WatchWorkoutType: Identifiable {
     let name: String
     let activity: HKWorkoutActivityType
     let icon: String
     let indoor: Bool
-    /// Pool or open water. Swimming is the one activity where the type alone doesn't describe the
-    /// session, so it gets two rows rather than a single "Swimming" that HealthKit can't classify.
     var swimmingLocation: HKWorkoutSwimmingLocationType? = nil
     var id: String { name }
 
@@ -133,8 +124,6 @@ struct WatchWorkoutType: Identifiable {
         .init(name: "Strength", activity: .traditionalStrengthTraining, icon: "dumbbell.fill", indoor: true),
         .init(name: "Walking", activity: .walking, icon: "figure.walk", indoor: false),
         .init(name: "Cycling", activity: .cycling, icon: "figure.outdoor.cycle", indoor: false),
-        // Lap length is NOT baked in here — it comes from the phone setting, because it describes
-        // the pool rather than the workout type.
         .init(name: "Pool Swim", activity: .swimming, icon: "figure.pool.swim", indoor: true,
               swimmingLocation: .pool),
         .init(name: "Open Water", activity: .swimming, icon: "figure.open.water.swim", indoor: false,
@@ -146,16 +135,12 @@ struct WatchWorkoutType: Identifiable {
         .init(name: "Other", activity: .other, icon: "figure.mixed.cardio", indoor: false),
     ]
 
-    /// How far back the picker looks when ranking types by use. A type you did a lot last winter
-    /// but not since should not outrank what you actually do now.
     static let rankingWindow: TimeInterval = 90 * 24 * 60 * 60
 
     static func ordered(by completedWorkouts: [WorkoutSummary], now: Date = Date()) -> [WatchWorkoutType] {
         let cutoff = now.addingTimeInterval(-rankingWindow)
         let recentCounts = Dictionary(grouping: completedWorkouts.filter { $0.start >= cutoff }, by: \.activity)
             .mapValues(\.count)
-        // All-time use only breaks ties between types with the same recent count, so a type you
-        // used to do still edges out one you never have — without dominating the recent order.
         let allTimeCounts = Dictionary(grouping: completedWorkouts, by: \.activity)
             .mapValues(\.count)
         let fallbackPositions = Dictionary(uniqueKeysWithValues:
@@ -229,8 +214,6 @@ struct WatchWorkoutView: View {
                             .id("more")
                         }
 
-                        // A deliberate thick rule so the eye can tell "start something" from
-                        // "look back" while scrolling — the rows otherwise look identical.
                         WatchSectionRule()
 
                         NavigationLink {
@@ -270,7 +253,6 @@ struct WatchWorkoutView: View {
                     if ProcessInfo.processInfo.arguments.contains("--splits-page") {
                         recorder.debugSeedSplits()
                     }
-                    // `--paused`: the workout paused, to look at the stopped clock and Resume.
                     if ProcessInfo.processInfo.arguments.contains("--paused") { recorder.pause() }
                     if ProcessInfo.processInfo.arguments.contains("--phone-now-playing") {
                         remote.debugSeedNowPlaying()
@@ -278,20 +260,19 @@ struct WatchWorkoutView: View {
                         audio.debugSeedNowPlaying()
                     }
                 }
-                return   // skip the real auth check so it can't downgrade the fake state
+                return
             }
             if ProcessInfo.processInfo.arguments.contains("--workout-picker") {
                 recorder.isAuthorized = true
                 return
             }
             #endif
-            await recorder.refreshAuthorization()   // don't re-prompt if already granted
+            await recorder.refreshAuthorization()
         }
     }
 
 }
 
-/// A thick horizontal rule used as a list row: separates the workout starters from History.
 private struct WatchSectionRule: View {
     var body: some View {
         Rectangle()
@@ -337,8 +318,6 @@ private struct WatchWorkoutStartRow: View {
         .accessibilityHint("Hold for one and a half seconds to start")
     }
 
-    /// Pool swims say which pool they will measure against, before you're in the water: every
-    /// length is counted at this value, and a wrong one is invisible once the swim has started.
     private var subtitle: String {
         guard type.swimmingLocation == .pool else { return "Hold to start" }
         return "Hold to start · \(Self.poolLabel(episodes.poolLengthMeters)) pool"
@@ -368,7 +347,6 @@ private struct WatchWorkoutStartRow: View {
             remote.send("pause")
             return
         }
-        // Without headphones a workout starts in silence rather than on the Watch's speaker.
         if WorkoutMediaRouting.shouldAutoStartOnWatch(
             hasWatchEpisode: audio.currentID != nil,
             phoneIsPlaying: remote.isPlaying,
@@ -424,19 +402,7 @@ private struct WatchWorkoutHistoryView: View {
     }
 }
 
-// MARK: - Active workout (its own paged screen while recording)
-
-/// Full-screen workout view shown while recording. Three vertically-paged screens so
-/// nothing has to scroll on a watch face:
-///   • Metrics — hero timer, HR / energy / distance, and split time.
-///   • Splits — current progress, recent splits, and the hold-to-end control.
-///   • Media — now playing + transport.
 struct ActiveWorkoutView: View {
-    // Only isRecording/isPoolSwimming/isSwimTouchInputLocked/etc. remain @Published on
-    // WorkoutRecorder itself — the 1 Hz-ticking numbers live on `recorder.live`
-    // (WorkoutLiveMetrics, see WorkoutRecorder.swift), which this view hands down to
-    // WorkoutMetricsPage/WorkoutSplitsPage. That keeps this view (and mediaPage, which reads
-    // none of the ticking fields) from re-rendering every second.
     @EnvironmentObject var recorder: WorkoutRecorder
     @EnvironmentObject var audio: WatchAudioPlayer
     @EnvironmentObject var episodes: WatchEpisodeStore
@@ -464,17 +430,9 @@ struct ActiveWorkoutView: View {
                 onPauseToggle: { recorder.togglePause() },
                 onEnd: { recorder.stop() }
             ).tag(1)
-            // Always reachable — even with nothing playing yet. Gating this page on
-            // `currentID != nil` was the "no way to switch podcasts mid-workout" bug: if the
-            // workout started with no episode auto-picked (or the audio is on the phone), the
-            // page vanished and the picker with it. Now the page is always there and shows a
-            // "choose episode" state when the watch isn't playing anything.
             mediaPage.tag(2)
         }
         .tabViewStyle(.verticalPage)
-        // Water Lock is the primary protection and gives the swimmer the familiar Crown-to-eject
-        // water escape hatch. This invisible shield closes the start-up race before watchOS has
-        // acknowledged the lock, so neither a page swipe nor the end control can fire from water.
         .overlay {
             if recorder.isSwimTouchInputLocked {
                 Color.black.opacity(0.001)
@@ -489,8 +447,6 @@ struct ActiveWorkoutView: View {
         }
         #endif
     }
-
-    // MARK: Media page
 
     @ViewBuilder private var mediaPage: some View {
         Group {
@@ -515,7 +471,6 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    /// Transport controls for a podcast whose audio remains on the iPhone.
     private var phoneNowPlayingControls: some View {
         VStack(spacing: 8) {
             Spacer(minLength: 0)
@@ -550,7 +505,6 @@ struct ActiveWorkoutView: View {
             .buttonStyle(.plain).tint(.orange).font(.title2)
 
             HStack(spacing: 14) {
-                // The phone's speed, for what the phone is playing.
                 WatchSpeedButton(speed: remote.speed) { remote.cycleSpeed() }
                 Button { showEpisodePicker = true } label: {
                     Label("Switch", systemImage: "list.bullet").font(.caption2)
@@ -564,7 +518,6 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    /// Transport + "Switch" — shown when the watch is the thing playing audio.
     private var nowPlayingControls: some View {
         VStack(spacing: 8) {
             Spacer(minLength: 0)
@@ -591,8 +544,6 @@ struct ActiveWorkoutView: View {
             }
             .buttonStyle(.plain).tint(.orange).font(.title2)
 
-            // Switch what's playing without leaving the workout — the pool auto-picks one on start,
-            // but you can change your mind mid-run.
             HStack(spacing: 14) {
                 WatchSpeedButton(speed: audio.speed) { audio.cycleSpeed() }
                 Button { showEpisodePicker = true } label: {
@@ -607,9 +558,6 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    /// Start/stop a voice note without leaving the workout. The Action Button is the eyes-free way to
-    /// do this on the Ultra; this on-screen button is the fallback for every other watch. The recorder
-    /// routes itself (records on whichever device holds the audio), so here we just toggle it.
     private var workoutNoteButton: some View {
         let rec = voice.anyRecording
         return Button { voice.toggle() } label: {
@@ -619,8 +567,6 @@ struct ActiveWorkoutView: View {
         .buttonStyle(.plain).tint(rec ? .red : .orange)
     }
 
-    /// Nothing playing on the watch — a prominent way into the picker so a workout that started
-    /// silent (nothing auto-picked, or audio living on the phone) can still choose something.
     private var chooseEpisodePrompt: some View {
         VStack(spacing: 10) {
             Spacer(minLength: 0)
@@ -632,23 +578,12 @@ struct ActiveWorkoutView: View {
             }
             .buttonStyle(.borderedProminent).tint(.orange)
 
-            // A note doesn't need audio playing — capture a thought mid-set even in silence.
             workoutNoteButton
             Spacer(minLength: 0)
         }
     }
 }
 
-/// Six equal tiles filling the screen — time, heart rate, pace, distance, calories, and split.
-///
-/// The old layout centred a stack in the middle of the watch and let the edges go to waste,
-/// which meant the numbers had to be small to fit. Giving every value the same rectangle and
-/// pushing them to the edges means each one can be as large as its cell allows: the type is set
-/// big and shrinks only if a value genuinely needs the room (a 3-digit heart rate, 10:00 pace).
-/// Read at arm's length, while moving, which is the only way this screen is ever read.
-///
-/// Observes `WorkoutLiveMetrics` directly (not `WorkoutRecorder`) so this is the only page that
-/// re-renders on the 1 Hz tick — the splits page, media page, and the rest of the app don't.
 private struct WorkoutMetricsPage: View {
     @ObservedObject var live: WorkoutLiveMetrics
     let showsPace: Bool
@@ -662,7 +597,6 @@ private struct WorkoutMetricsPage: View {
     var body: some View {
         VStack(spacing: 3) {
             HStack(spacing: 3) {
-                // Paused: the time stands still and says why.
                 tile(clock(live.elapsed), live.isPaused ? "PAUSED" : "TIME", live.isPaused ? .yellow : .orange)
                 tile(live.heartRate > 0 ? "\(Int(live.heartRate))" : "—", "BPM", .red)
             }
@@ -694,8 +628,6 @@ private struct WorkoutMetricsPage: View {
             } else {
             HStack(spacing: 3) {
                 if showsPace {
-                    // Running/walking/hiking: pace earns a tile. On a rowing machine or under a
-                    // barbell it would be noise, so distance takes the whole row instead.
                     tile(paceLabel(live.pace), useMiles ? "¼ MI" : "400 M", .green)
                 }
                 tile(distanceLabel(live.distance), isPoolSwimming ? "LAPS" : "DIST", .cyan)
@@ -708,10 +640,10 @@ private struct WorkoutMetricsPage: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)   // take the whole face, not a band in the middle
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 3)
         .padding(.bottom, 2)
-        .ignoresSafeArea(edges: .bottom)   // the bottom inset is reserved for a home indicator the watch doesn't have
+        .ignoresSafeArea(edges: .bottom)
     }
 
     private var splitTileTime: String {
@@ -727,8 +659,6 @@ private struct WorkoutMetricsPage: View {
 
     private func distanceLabel(_ meters: Double) -> String {
         if isPoolSwimming, let lapLength = live.splitDistanceMeters, lapLength > 0 {
-            // Pool distance is useful to the swimmer as a count of completed lengths. HealthKit
-            // still records metres underneath; this is only the Watch presentation.
             return "\(Int((meters / lapLength).rounded(.down)))"
         }
         if useMiles {
@@ -738,19 +668,15 @@ private struct WorkoutMetricsPage: View {
         return meters >= 1000 ? String(format: "%.2f km", meters / 1000) : "\(Int(meters)) m"
     }
 
-    /// `pace` is seconds per meter. Shown as minutes per mile/km — the units a runner actually
-    /// thinks in. An em-dash until there's enough movement to be honest about it: a made-up pace
-    /// is worse than none, because you'd chase it.
     private func paceLabel(_ secondsPerMeter: Double) -> String {
         guard secondsPerMeter > 0 else { return "—" }
         let perUnit = secondsPerMeter * (useMiles ? 1609.344 : 1000)
-        guard perUnit.isFinite, perUnit < 60 * 60 else { return "—" }   // slower than an hour: not a pace
+        guard perUnit.isFinite, perUnit < 60 * 60 else { return "—" }
         let minutes = Int(perUnit) / 60
         let seconds = Int(perUnit) % 60
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    /// One value in a tinted rectangle that fills its share of the screen.
     private func tile(_ value: String, _ unit: String, _ color: Color) -> some View {
         VStack(spacing: 0) {
             Text(value)
@@ -770,9 +696,6 @@ private struct WorkoutMetricsPage: View {
     }
 }
 
-/// Current progress, recent splits, and the hold-to-end control. Observes `WorkoutLiveMetrics`
-/// directly (see `WorkoutMetricsPage` doc comment) so it re-renders only on an actual split
-/// crossing/distance update, not on every 1 Hz elapsed tick.
 private struct WorkoutSplitsPage: View {
     @ObservedObject var live: WorkoutLiveMetrics
     let isPoolSwimming: Bool
@@ -830,8 +753,6 @@ private struct WorkoutSplitsPage: View {
                 Spacer(minLength: 0)
             }
 
-            // Pause beside End: a tap, since a pause is taken back with another tap. (End is a
-            // hold because it isn't.)
             HStack(spacing: 4) {
                 PauseResumeButton(isPaused: live.isPaused, action: onPauseToggle)
                 HoldToEndButton(duration: 2, action: onEnd)
@@ -856,10 +777,6 @@ private struct WorkoutSplitsPage: View {
     }
 }
 
-// MARK: - Hold-to-confirm controls
-
-/// The only path to `action` is completion of the native long-press gesture. A tap starts and
-/// immediately cancels the visual fill; it never primes a second interaction or fires a haptic.
 struct HoldToConfirmButton<Label: View>: View {
     var duration: Double = 2
     var tint: Color
@@ -892,8 +809,6 @@ struct HoldToConfirmButton<Label: View>: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            // The background owns the progress geometry. Its bounds are the button's exact
-            // bounds, so the fill starts at x = 0 rather than at a scaled shape's visible edge.
             shape.fill(drawsRestingBackground ? Color.white.opacity(0.10) : Color.clear)
                 .overlay(alignment: .leading) {
                     GeometryReader { proxy in
@@ -912,9 +827,6 @@ struct HoldToConfirmButton<Label: View>: View {
             guard isEnabled, !completing else { return }
             completing = true
             holding = true
-            // The gesture threshold and the fill animation end together. Keep the completed
-            // state on screen briefly so the Watch can render a genuinely full final frame
-            // before the action changes views.
             withAnimation(.linear(duration: 0.1)) { progress = 1 }
             #if os(watchOS)
             WKInterfaceDevice.current().play(.success)
@@ -945,7 +857,6 @@ struct HoldToConfirmButton<Label: View>: View {
     }
 }
 
-/// Pause a workout, or carry on: one tap either way.
 struct PauseResumeButton: View {
     let isPaused: Bool
     let action: () -> Void
@@ -970,7 +881,6 @@ struct PauseResumeButton: View {
     }
 }
 
-/// Full-size workout tile using the same one-step hold interaction as workout start rows.
 struct HoldToEndButton: View {
     var duration: Double = 2
     var action: () -> Void
@@ -993,16 +903,12 @@ struct HoldToEndButton: View {
     }
 }
 
-// MARK: - Podcasts tab
-
 struct WatchPodcastsView: View {
     @EnvironmentObject var episodes: WatchEpisodeStore
     @EnvironmentObject var audio: WatchAudioPlayer
     @EnvironmentObject var downloader: WatchDownloadManager
     @EnvironmentObject var remote: WatchPhoneRemote
 
-    /// When the running binary was built, read from the executable's own file date. Reflects the
-    /// actual installed build, so it changes every deploy — the reliable "did my new build land" tell.
     static let buildStamp: String = {
         guard let url = Bundle.main.executableURL,
               let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
@@ -1012,8 +918,6 @@ struct WatchPodcastsView: View {
         return f.string(from: date)
     }()
 
-    /// Interrupt the phone's podcast to record a voice note. The phone does the recording (it holds
-    /// the AirPods mic); this is the trigger. Reflects the live recording state pushed back.
     @ObservedObject private var voice = WatchVoiceRecorder.shared
     private var noteButton: some View {
         let rec = voice.anyRecording
@@ -1030,12 +934,7 @@ struct WatchPodcastsView: View {
         NavigationStack {
             List {
                 #if DEBUG
-                // Dev builds only. This section interpolates `audio.currentTime`, which ticks at
-                // 1 Hz during playback — shipping it in release forced a whole-List re-render
-                // (plus the orderedEpisodes sort) every second the Podcasts tab was up.
                 Section("DEBUG") {
-                    // The installed binary's own build time. Ends the "is this actually on my watch?"
-                    // guessing — glance here and you know exactly which build is running.
                     Text("build \(Self.buildStamp)")
                         .font(.caption2.weight(.semibold)).foregroundStyle(.green)
                     Text("pool(\(episodes.workoutPodcasts.count)): \(episodes.workoutPodcasts.joined(separator: " · "))")
@@ -1064,7 +963,6 @@ struct WatchPodcastsView: View {
                             Button { remote.send("skipFwd") } label: { Image(systemName: "goforward.30") }
                         }
                         .buttonStyle(.plain).tint(.orange)
-                        // The phone's speed, for what the phone is playing.
                         WatchSpeedButton(speed: remote.speed, labelled: true) { remote.cycleSpeed() }
 
                         noteButton
@@ -1107,11 +1005,6 @@ struct WatchPodcastsView: View {
                     }
                 } else {
                     ForEach(episodes.orderedEpisodes) { episode in
-                        // Two different questions, and conflating them was the trap. `isLoaded` is
-                        // "this is in the player right now" and decides whether a tap toggles or
-                        // starts. `isCurrent` is "this is the one you'd resume" and drives the
-                        // icon — it also covers the episode the PHONE handed over, which has no
-                        // player state here yet. Toggling that one would do nothing at all.
                         let isLoaded = audio.currentID == episode.id
                         let isCurrent = isLoaded
                             || (audio.currentID == nil && episodes.currentEpisodeID == episode.id)
@@ -1149,7 +1042,6 @@ struct WatchPodcastsView: View {
     }
 }
 
-/// The only active-workout media subview that needs one-second playhead updates.
 private struct WatchMediaProgress: View {
     @ObservedObject var clock: WatchPlaybackClock
     let duration: TimeInterval
@@ -1176,12 +1068,8 @@ private struct WatchDebugClockText: View {
 }
 #endif
 
-/// Isolates live playhead observation to a 28×28 progress ring instead of invalidating and
-/// re-sorting the complete podcast list every second.
-/// The speed button: shows the speed, and a tap goes to the next one up (round to the slowest).
 struct WatchSpeedButton: View {
     let speed: Double
-    /// A row of its own in a list ("Speed 1.5×"); otherwise just the number, beside other buttons.
     var labelled = false
     let action: () -> Void
 
@@ -1244,8 +1132,6 @@ private func clock(_ seconds: TimeInterval) -> String {
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
 }
 
-/// A quick list of the episodes downloaded to the Watch, so you can change what's playing during a
-/// workout. Shows the ones you're mid-way through first.
 struct EpisodePickerView: View {
     @EnvironmentObject var episodes: WatchEpisodeStore
     @Environment(\.dismiss) private var dismiss

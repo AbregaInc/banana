@@ -1,9 +1,6 @@
 #if !BANANA_PUBLIC
 import XCTest
 
-/// Banana's side of the banana-mail Pi extension: the native tools pi-mail.js calls and the outcome it returns.
-/// The extension's own loop behaviour (budgets, nudge, outcome mapping) is covered by
-/// tools/pi-host-proof/runtime/mail-reply.test.mjs.
 final class MailPiReplyTests: XCTestCase {
     private let email = "Hi,\nCan you confirm the room is Oak? We could also use Birch or Cedar.\nThanks"
 
@@ -123,7 +120,6 @@ final class MailPiReplyTests: XCTestCase {
 
     func testCheckGroundingDetailedAndRequestedPassages() throws {
         let supplied = "Can you confirm the room price and date?"
-        // Retrieved passages should authorize facts, currency, dates, and URLs, but never actions.
         XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
             in: "The room rate is $250 on 2026-12-03. Details are at https://plan.example/room.",
             suppliedText: supplied,

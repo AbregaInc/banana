@@ -2,16 +2,6 @@
 import SwiftUI
 import AVKit
 
-/// The full player, in three zones that never trade places:
-///
-/// 1. The artwork — or, in its place, Up next or the transcript. They open *inside* the player so
-///    the controls stay exactly where your thumb left them.
-/// 2. What's playing: date line, title, and the show in its own colour.
-/// 3. The scrubber and one transport row — speed · −15 · play · +30 · sleep — then transcript,
-///    output and Up next (and, on iPhone, a voice note).
-///
-/// The background is a wash of the artwork's colour (`ArtworkTint`), so each show looks like
-/// itself. Previous/next episode moved into Up next, where you can see what they'd play.
 struct NowPlayingView: View {
     @EnvironmentObject var player: PlayerController
     #if os(iOS)
@@ -38,8 +28,6 @@ struct NowPlayingView: View {
 
         let _ = RenderStats.note("NowPlayingView")
         VStack(spacing: DS.Space.l) {
-            // The player's views, as a switch with words (`PageSwitch`). They were three icons
-            // in the bottom row with nothing to say what they were or that they were a set.
             PageSwitch(label: "Showing", selection: $panel, choices: [Panel.artwork, .transcript, .notes, .upNext], title: {
                 switch $0 {
                 case .artwork: "Playing"
@@ -54,7 +42,6 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(.snappy(duration: 0.25), value: panel)
 
-            // With a panel open its header already names the episode; the block would say it twice.
             if panel == .artwork {
                 info
             }
@@ -80,15 +67,11 @@ struct NowPlayingView: View {
         .presentationDragIndicator(.visible)
         .task(id: artworkURL) { tint = await ArtworkTint.color(for: artworkURL) }
         #if os(iOS)
-        // Over the full player the player shows the recording screen itself — it's on top;
-        // everywhere else RootView's VoiceCaptureHost does.
         .sheet(isPresented: Binding(get: { notes.isRecording }, set: { _ in })) {
             VoiceCaptureView()
         }
         #endif
     }
-
-    // MARK: - Zone 1
 
     @ViewBuilder private var zoneOne: some View {
         switch panel {
@@ -121,13 +104,11 @@ struct NowPlayingView: View {
         }
     }
 
-    /// The artwork shrunk to a row while a panel is open; tap it to go back.
     private var panelHeader: some View {
         Button { panel = .artwork } label: {
             HStack(spacing: DS.Space.m) {
                 Artwork(url: artworkURL, size: 56)
                 VStack(alignment: .leading, spacing: DS.Space.hair) {
-                    // What's playing; the switch above already says which panel this is.
                     Text(player.currentEpisode?.title ?? "")
                         .font(.headline)
                         .lineLimit(1)
@@ -170,8 +151,6 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Zone 2
-
     private var info: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             if let date = player.currentEpisode?.pubDate {
@@ -179,7 +158,6 @@ struct NowPlayingView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            // The title opens the episode's notes, where podcast apps keep an episode's details.
             Button { panel = panel == .notes ? .artwork : .notes } label: {
                 Text(player.currentEpisode?.title ?? "")
                     .font(.title3.weight(.semibold))
@@ -200,9 +178,6 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Zone 3
-
-    /// Speed · −15 · play · +30 · sleep. Nothing here ever moves.
     private var transport: some View {
         HStack {
             speedMenu
@@ -234,7 +209,6 @@ struct NowPlayingView: View {
         .foregroundStyle(.primary)
     }
 
-    /// Where the sound goes, and a note about this moment.
     private var secondaryRow: some View {
         HStack {
             Spacer()
@@ -308,7 +282,6 @@ struct NowPlayingView: View {
 }
 
 #if os(iOS)
-/// The system's output picker (AirPlay, Bluetooth, the phone's speaker).
 private struct AirPlayButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
@@ -320,7 +293,6 @@ private struct AirPlayButton: UIViewRepresentable {
     func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }
 #else
-/// The Mac's output picker (AirPlay speakers, headphones).
 private struct AirPlayButton: NSViewRepresentable {
     func makeNSView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
@@ -331,9 +303,6 @@ private struct AirPlayButton: NSViewRepresentable {
 }
 #endif
 
-/// The draggable scrubber + elapsed/remaining time labels — the only part of the full player
-/// that needs the 1 Hz (up to ~3 Hz at high playback speed) clock tick, isolated so the tick
-/// re-renders this view alone, not the whole sheet. Mirrors `NowPlayingBar`'s `ClockTimeLabel`.
 private struct PlaybackScrubber: View {
     @EnvironmentObject var clock: PlaybackClock
     @EnvironmentObject var player: PlayerController
@@ -366,7 +335,6 @@ private struct PlaybackScrubber: View {
     }
 
     private var displayTime: Double { scrubbing ? scrubValue : clock.time }
-    /// The clock reads 0 until the item has loaded; the feed's length stands in until then.
     private var duration: Double {
         clock.duration > 0 ? clock.duration : (player.currentEpisode?.duration ?? 0)
     }
@@ -379,17 +347,12 @@ private struct PlaybackScrubber: View {
     }
 }
 
-/// The speed/sleep control row's sleep-timer button. Keeps a (declared-but-unread-in-body)
-/// `@EnvironmentObject var clock` purely to retain the per-second re-evaluation that makes the
-/// "N min" countdown caption tick — the same pattern already shipped for
-/// `NowPlayingBar`'s `SleepCountdownLabel` (NowPlayingBar.swift:170-179).
 private struct SleepTimerMenu: View {
     @EnvironmentObject var clock: PlaybackClock
     @EnvironmentObject var player: PlayerController
 
     var body: some View {
         Menu {
-            // "When episode ends" is how people actually use a sleep timer, so it comes first.
             Button("When episode ends") {
                 let left = max(60, clock.duration - clock.time)
                 player.startSleepTimer(minutes: Int((left / 60).rounded(.up)))
@@ -423,8 +386,6 @@ private struct SleepTimerMenu: View {
     }
 }
 
-/// The playing episode's show notes, in the player. Built off the main thread with `ShowNotes`
-/// (the WebKit importer froze the Episode info sheet); links open in the browser.
 private struct EpisodeNotesPanel: View {
     let episode: Episode
     @State private var notes: AttributedString?

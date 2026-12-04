@@ -202,23 +202,18 @@ final class MailActionCoordinatorTests: XCTestCase {
         XCTAssertNil(recovered.first?.sentSeq)
         try await intent.markInFlight([key])
         try await intent.confirmed([key])
-        // Simulate termination between durable confirmation and index cleanup.
         try await restarted.recover()
         let rows = try await inbox(stores)
         XCTAssertFalse(rows.first { $0.account == id.account }!.flags.contains(.starred))
         XCTAssertEqual(rows.first { $0.account == id.account }?.pending, 0)
-        try await restarted.recover() // Recovery is idempotent.
+        try await restarted.recover()
         let remaining = try await intent.assertions()
         XCTAssertTrue(remaining.isEmpty)
     }
-    /// Startup recovery walks the overlay, not every message. Overlay rows whose messages are
-    /// gone must not end that walk before a real change further on is settled.
     func testStartupRecoveryReachesAChangePastOrphanedOverlayRows() async throws {
         let (stores, intent, _) = try await setup()
         let writer = MailWriter(stores: stores, sink: nil)
         try await stores.index.write { db in
-            // 150 overlay rows for messages that no longer exist, below the real one, and one
-            // kept placeholder so the next imported message is numbered after all of them.
             try db.execute(sql: "INSERT INTO message(msg_pk,account_pk,gmail_id,thread_pk) VALUES (999,1,'placeholder',1)")
             for pk in 10..<160 {
                 try db.execute(sql: "INSERT INTO overlay(msg_pk,label_pk,want) VALUES (?,1,1)", arguments: [pk])
@@ -239,7 +234,6 @@ final class MailActionCoordinatorTests: XCTestCase {
         let key = SentKey(account: late.account, messageID: "late", labelRef: "STARRED", sentSeq: sequence)
         try await intent.markInFlight([key])
         try await intent.confirmed([key])
-        // Terminated between Gmail's confirmation and the index cleanup: the next start settles it.
         let restarted = MailActionCoordinator(stores: stores, intent: intent, writer: MailWriter(stores: stores, sink: nil))
         try await restarted.recover()
         let row = try await inbox(stores).first { $0.account == late.account && $0.subject == "Late" }

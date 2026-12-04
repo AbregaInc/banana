@@ -1,7 +1,5 @@
 import XCTest
 
-/// Playback speed across devices (`PlaybackSpeeds`): the list, what the Watch can play, and when
-/// an ad's start comes at a faster speed.
 final class PlaybackSpeedsTests: XCTestCase {
     func testTheWatchOffersTheSpeedsItCanPlay() {
         XCTAssertEqual(PlaybackSpeeds.watchOptions, [0.8, 1.0, 1.25, 1.5, 1.75, 2.0])
@@ -25,8 +23,6 @@ final class PlaybackSpeedsTests: XCTestCase {
     }
 
     func testAnAdsStartComesSoonerAtAFasterSpeed() {
-        // Thirty seconds of audio away: 30 s by the clock at 1×, 20 s at 1.5×. The Watch timed
-        // its ad skips as if it always played at 1×.
         XCTAssertEqual(PlaybackSpeeds.wallClock(from: 100, to: 130, rate: 1), 30)
         XCTAssertEqual(PlaybackSpeeds.wallClock(from: 100, to: 130, rate: 1.5), 20)
         XCTAssertNil(PlaybackSpeeds.wallClock(from: 130, to: 130, rate: 1))

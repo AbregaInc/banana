@@ -39,8 +39,6 @@ def km(a_lat, a_lon, b_lat, b_lon):
     h = math.sin(d_lat / 2) ** 2 + math.cos(math.radians(a_lat)) * math.cos(math.radians(b_lat)) * math.sin(d_lon / 2) ** 2
     return 2 * 6371 * math.asin(min(1, math.sqrt(h)))
 
-# The city an airport is known by, where neither source says it: the airport sits in a
-# neighbouring town, and that town is what the data names.
 CITY = {
     "NRT": "Tokyo", "TPE": "Taipei", "EZE": "Buenos Aires", "BGY": "Bergamo", "IAD": "Washington",
     "KEF": "Reykjavik", "CIA": "Rome", "DFW": "Dallas", "HHN": "Frankfurt", "BVA": "Paris",
@@ -108,7 +106,6 @@ def main():
         if not name or not r["iso_country"] or not (-90 <= lat <= 90 and -180 <= lon <= 180):
             continue
         row = dict(code=code, lat=lat, lon=lon, city=name, country=r["iso_country"], size=kind, scheduled=scheduled)
-        # A code listed twice: the bigger airport, then the one with scheduled service.
         rank = ("LMS".index(kind), 0 if scheduled else 1)
         if code not in rows or rank < rows[code][0]:
             rows[code] = (rank, row)

@@ -1,11 +1,5 @@
 import XCTest
 
-/// What happens to a downloaded file when its episode is finished.
-///
-/// The rules differ by how the file arrived, and the distinction is deliberate: a rolling window
-/// moving past a manual download is not a reason to bin something you asked for, but FINISHING it
-/// is — that is the one case where the file has certainly done its job, and these run to hundreds
-/// of megabytes each.
 final class DownloadRetentionTests: XCTestCase {
 
     private func show(rule: DownloadRule = .latest(3), completed: Set<String> = []) -> Podcast {
@@ -22,8 +16,6 @@ final class DownloadRetentionTests: XCTestCase {
         return podcast
     }
 
-    /// The keep-window is the newest N UNPLAYED episodes, so finishing one drops it out and the
-    /// next unplayed one takes its place.
     func testAPlayedEpisodeLeavesTheKeepWindow() {
         let podcast = show(completed: ["ep6"])
         let keep = Set(podcast.nextUnplayed(3).map(\.id))
@@ -31,8 +23,6 @@ final class DownloadRetentionTests: XCTestCase {
         XCTAssertEqual(keep, ["ep5", "ep4", "ep3"])
     }
 
-    /// The case that protects a manual download the window has simply moved past: still wanted,
-    /// because nothing about it says you are done with it.
     func testAnUnplayedEpisodeOutsideTheWindowIsStillUnplayed() {
         let podcast = show()
         let keep = Set(podcast.nextUnplayed(3).map(\.id))
@@ -40,8 +30,6 @@ final class DownloadRetentionTests: XCTestCase {
         XCTAssertFalse(podcast.completed.contains("ep1"), "but it has not been played")
     }
 
-    /// A show with nothing newer can legitimately still want a played episode downloaded — and
-    /// deleting it would only make the next reconcile fetch it again.
     func testAPlayedEpisodeInsideTheWindowIsKept() {
         var podcast = show(rule: .latest(6), completed: ["ep6"])
         podcast.episodes = Array(podcast.episodes.prefix(6))
@@ -56,11 +44,6 @@ final class DownloadRetentionTests: XCTestCase {
                        "reconcile returns early, so nothing this show holds is ever pruned")
     }
 
-    // MARK: - The regression that made opening a show take seconds
-
-    /// `isMuted` used to rebuild the show's narrator roster for EVERY episode, and the roster runs
-    /// a regex over every summary in the feed. On a real 799-episode show that measured 64 seconds
-    /// against 146 ms with the roster built once — and the podcast detail view called it on open.
     func testFilteringDoesNotRebuildTheRosterPerEpisode() {
         var podcast = show()
         podcast.episodes = (1...400).map { index in
@@ -78,7 +61,6 @@ final class DownloadRetentionTests: XCTestCase {
                           "400 episodes took \(Int(elapsed * 1000)) ms — the roster is being rebuilt per episode again")
     }
 
-    /// The common case — nothing muted — must not parse anything at all.
     func testNothingMutedCostsNothing() {
         var podcast = show()
         podcast.episodes = (1...400).map { index in

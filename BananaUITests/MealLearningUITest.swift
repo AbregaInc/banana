@@ -1,7 +1,5 @@
 import XCTest
 
-/// Estimates that learn, from the person's side (docs/design/MEAL-LEARNING.md): a food you usually
-/// have around now is one tap, and the one portion question is answered with one.
 final class MealLearningUITest: XCTestCase {
     func testAUsualFoodIsOneTap() {
         let app = XCUIApplication()
@@ -9,7 +7,6 @@ final class MealLearningUITest: XCTestCase {
         app.withoutSpaceSync()
         app.launch()
 
-        // The chip, not the meal behind the sheet that has yogurt in it too.
         let chip = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
                                                     "foodText.usual", "Greek yogurt")).firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "offered around the time it's usually had\n\(app.debugDescription)")

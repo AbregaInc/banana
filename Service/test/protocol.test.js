@@ -1,5 +1,3 @@
-// The sync protocol fixtures shared with the app (Shared/SyncProtocolFixtures.json, made by
-// tools/make-protocol-fixtures.mjs): every case replayed against space.js, answers compared whole.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";

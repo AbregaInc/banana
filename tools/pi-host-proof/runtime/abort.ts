@@ -5,14 +5,13 @@ export interface PolyfillAbortSignal extends BaseSignal {
   throwIfAborted(): void;
 }
 
-// The dependency supplies EventTarget dispatch/idempotence. These are the newer DOM AbortSignal APIs Pi uses.
 const reasons = new WeakMap<object, unknown>();
 const owners = new WeakMap<object, AbortController>();
 const abortedGetter = Object.getOwnPropertyDescriptor(BaseSignal.prototype, 'aborted')?.get;
 Object.defineProperty(BaseSignal.prototype, 'reason', {
   configurable: true,
   get(this: BaseSignal) {
-    abortedGetter?.call(this); // Preserve the dependency's invalid-receiver check.
+    abortedGetter?.call(this);
     return reasons.get(this);
   },
 });

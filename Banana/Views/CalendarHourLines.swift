@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Decorative grid only. Interactive events and their accessibility remain separate.
-/// Apple recommends Canvas for noninteractive drawings; adoption is gated by pixel and UI tests.
 struct CalendarHourLines: View {
     let hourHeight: CGFloat
     let hourColor: Color

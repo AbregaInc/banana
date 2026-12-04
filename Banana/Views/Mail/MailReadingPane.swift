@@ -1,15 +1,11 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The reading pane: the conversation under the cursor, so `J` and `K` read through mail without
-/// opening and closing anything. What it shows is `MailPaneModel`'s, which follows the cursor
-/// once it has rested; nothing in the list reads it.
 struct MailReadingPane: View {
     let session: MailSession
     @ObservedObject var pane: MailPaneModel
     @ObservedObject var navigation: MailNavigation
     let arrangement: MailArrangement
-    /// An upright iPad: the subject and one "…" (`MailPaneMoreMenu`), not the row of icons.
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
 
@@ -17,11 +13,9 @@ struct MailReadingPane: View {
         VStack(spacing: 0) {
             if !bottomBarShell {
                 MailPaneHeader(session: session, arrangement: arrangement, hasConversation: pane.reader != nil)
-                // No rule under it in the shells: the approved images have none.
                 if !wideShell { MailDivider(axis: .horizontal) }
             }
             if let composer = navigation.composer, composer.host == nil, !bottomBarShell, !wideShell {
-                // A new message is written here, alone, with the list beside it.
                 ScrollView {
                     MailComposerView(session: session, model: composer, frame: .card)
                         .id(ObjectIdentifier(composer))
@@ -30,13 +24,9 @@ struct MailReadingPane: View {
                         .frame(maxWidth: .infinity)
                 }
             } else if let composer = boxComposer, navigation.dock?.mode == .full {
-                // The box at full height: the editor over the conversation.
                 box(composer)
             } else {
                 if let reader = pane.reader {
-                    // A reply is written in the pane — unless a conversation is open full width over
-                    // it, which then holds the one composer: two editors on one draft, one of them
-                    // covered, were found doubling the work and taking the caret.
                     MailConversationContent(session: session, reader: reader, inlineComposer: navigation.reader == nil,
                                             titleMenu: bottomBarShell)
                         .id(reader.id)
@@ -46,13 +36,10 @@ struct MailReadingPane: View {
                 if let composer = boxComposer { box(composer) }
             }
         }
-        // A container, so the header's buttons keep their own identifiers under this one.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.pane)
     }
 
-    /// On an iPad on its side and the Mac the box docks at the foot of the reader (direction A): a
-    /// new message, or a reply to the conversation shown, unless one is open full width over it.
     private var boxComposer: MailComposerModel? {
         guard wideShell, navigation.reader == nil, let composer = navigation.composer else { return nil }
         return composer.host == nil || composer.host == pane.reader?.id ? composer : nil
@@ -73,9 +60,6 @@ struct MailReadingPane: View {
     }
 }
 
-/// What can be done to the conversation in the pane: the same actions as the keys, with the
-/// cursor's conversation as the target, and the way to open it full width. With a conversation
-/// open the pane is covered, so nothing here needs a Back.
 private struct MailPaneHeader: View {
     let session: MailSession
     let arrangement: MailArrangement
@@ -127,8 +111,6 @@ private struct MailPaneHeader: View {
     }
 }
 
-/// The reader's "…" beside the subject, on an upright iPad: what the pane's icons do (the keys do
-/// the same), with the details column's toggle where there is room for it.
 struct MailPaneMoreMenu: View {
     let session: MailSession
     @ObservedObject private var navigation: MailNavigation
@@ -184,7 +166,6 @@ struct MailPaneMoreMenu: View {
     }
 }
 
-/// Every reader exposes the same durable disposal actions, including touch-only layouts.
 struct MailSpamItems: View {
     let session: MailSession
     private var inSpam: Bool { session.scope.place == .mailbox(.spam) }
@@ -269,7 +250,6 @@ struct MailBlockSenderItem: View {
     }
 }
 
-/// Dialogs belong to the persistent screen, not a menu item removed on dismissal.
 struct MailSenderBlockHost: ViewModifier {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
@@ -295,7 +275,6 @@ struct MailSenderBlockHost: ViewModifier {
     }
 }
 
-/// Nothing is under the cursor: an empty place, or a place emptied.
 private struct MailPaneEmpty: View {
     var body: some View {
         VStack(spacing: DS.Space.xs) {

@@ -25,13 +25,9 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = Path(__file__).resolve().parent
 MANIFEST = TOOL / "manifest.json"
-# A flavour is another listing's set: its scenes, the build settings that give the app its module
-# set, its metadata folder and where its images go (flavours/<name>.json). Without one, the
-# full app's set as before.
 FLAVOURS = TOOL / "flavours"
 DERIVED = ROOT / ".build/sim"
 MAC_DERIVED = ROOT / ".build/mac-check"
-# Every core, and the shared build lock and derived-data guard (tools/config.sh, tools/agents/).
 JOBS = os.environ.get("BUILD_JOBS") or str(os.cpu_count() or 4)
 
 
@@ -50,11 +46,8 @@ def _bundle_id() -> str:
 
 
 BUNDLE_ID = _bundle_id()
-# Tells the app's sample data this is a marketing capture: a day that reads the same whatever
-# the hour of the run, and workouts without the layout tests' deliberately awkward strings.
 STORE_CAPTURE = "--store-capture"
 WATCH_BUNDLE_ID = BUNDLE_ID + ".watchkitapp"
-# The Mac capture runs the Beta variant: see `build_mac`.
 MAC_APP = "Banana Beta.app"
 
 
@@ -265,8 +258,6 @@ def mac_window_id(pid: int, app: Path | None = None) -> str:
         finder.parent.mkdir(parents=True, exist_ok=True)
         run(["xcrun", "swiftc", str(source), "-o", str(finder)])
 
-    # A minute: the first launch of a freshly built app on a busy Mac has taken longer than 20 s
-    # to put its window up, and the run then failed with the window on screen.
     started = time.monotonic()
     deadline = started + 60
     asked_again = False
@@ -274,10 +265,6 @@ def mac_window_id(pid: int, app: Path | None = None) -> str:
         identifier = run([str(finder), str(pid)], check=False, capture=True).strip()
         if identifier.isdigit():
             return identifier
-        # A Mac app launched while someone is working in another app can come up without being
-        # brought forward, and then opens no window at all (9 Oct 2026: three runs in a row waited
-        # a minute for a window that never came). Asking the running app to open, the way a click
-        # on its Dock icon does, brings one up.
         if app is not None and not asked_again and time.monotonic() - started > 8:
             asked_again = True
             run(["open", str(app)], check=False)
@@ -337,8 +324,6 @@ def settled_screenshot(udid: str, destination: Path, settle: float) -> None:
         time.sleep(settle * (attempt + 1))
         run(["xcrun", "simctl", "io", udid, "screenshot", "--type=png", str(destination)])
         stddev = ImageStat.Stat(Image.open(destination).convert("L")).stddev[0]
-        # A light calendar day with a handful of events measures about 25; an empty window
-        # background is in single digits. 30 turned the Plan tab's own Day view away as blank.
         if stddev >= 15:
             return
         print(f"  blank frame (stddev {stddev:.1f}), waiting for first render…")
@@ -358,22 +343,15 @@ def forget_retired_scenes(scenes: list[dict], *folders: Path) -> None:
 def capture_ios(manifest: dict, output: Path, skip_build: bool, ios_app: Path | None,
                 platform: str, folder: str, udid: str | None = None) -> None:
     """The iPhone set or the iPad set: the same app, another simulator and another canvas."""
-    # By name, there can be one per installed iOS version, and the one picked may be a simulator
-    # nobody has booted in months. `--ios-udid` names the one to use.
     udid = udid or available_device(manifest["capture"][f"{platform}_device"])
     boot(udid)
     deterministic_status_bar(udid)
     if platform == "ipad":
-        # Orca's simulator helper rotates without opening/focusing Simulator.app.
-        # The caller must coordinate ownership of this existing simulator first.
         emulator = [os.environ.get("ORCA_CLI_COMMAND", "orca"), "emulator"]
         target = ["--device", udid, "--worktree", "path:" + str(ROOT), "--json"]
         run([*emulator, "attach", *target])
         run([*emulator, "rotate", manifest["capture"]["ipad_orientation"], *target])
-    # The sets are light; a simulator left in Dark Mode by something else would mix them.
     run(["xcrun", "simctl", "ui", udid, "appearance", "light"], check=False)
-    # A simulator's first keyboard shows a "slide to type" card over the lower half of the screen;
-    # mark it seen so it never lands in the quick-add capture.
     run(["xcrun", "simctl", "spawn", udid, "defaults", "write", "com.apple.keyboard.preferences",
          "DidShowContinuousPathIntroduction", "-bool", "true"], check=False)
     if ios_app is not None:
@@ -389,13 +367,9 @@ def capture_ios(manifest: dict, output: Path, skip_build: bool, ios_app: Path | 
     captured_binary = binary_hash(executable)
     run(["xcrun", "simctl", "uninstall", udid, BUNDLE_ID], check=False)
     run(["xcrun", "simctl", "install", udid, str(app)])
-    # The quick-add scene looks a guest up in Contacts; grant it so no permission sheet lands in the capture.
     run(["xcrun", "simctl", "privacy", udid, "grant", "contacts", BUNDLE_ID], check=False)
     data_path = Path(run(["xcrun", "simctl", "get_app_container", udid, BUNDLE_ID, "data"], capture=True).strip())
     write_demo_audio(data_path)
-    # A first launch after an install is not like the rest: on 9 Oct 2026 the first scene came out
-    # as an empty day under a "Calendar isn't connected" card, and the same scene launched again
-    # had its sample. Launch once and throw it away.
     run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE_ID,
          "--ui-audit", "--disable-icloud", "--ui-preview"])
     time.sleep(10)
@@ -415,12 +389,10 @@ def capture_ios(manifest: dict, output: Path, skip_build: bool, ios_app: Path | 
             [
                 "xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE_ID,
                 "--ui-audit", "--disable-icloud", STORE_CAPTURE,
-                # The "Finish setup" line above the plan is for someone who has just installed.
                 "-finishSetupDismissed", "YES", "-planNotificationsLater", "YES",
                 "-planRemindersLater", "YES", "-planBusyCalendarsLater", "YES", *scene["route"],
             ]
         )
-        # A scene may ask for longer: a map draws its tiles after the screen is up.
         settled_screenshot(udid, raw, scene.get("settle_seconds", manifest["capture"]["settle_seconds"]))
         with Image.open(raw) as image:
             if platform == "ipad" and image.size != expected:
@@ -474,7 +446,6 @@ def capture_watch(manifest: dict, output: Path, skip_build: bool) -> None:
             ]
         )
         settled_screenshot(udid, destination, manifest["capture"]["settle_seconds"])
-        # Apple requires an opaque RGB upload, even when the simulator emits RGBA.
         with Image.open(destination) as capture:
             flattened = Image.new("RGBA", capture.size, (0, 0, 0, 255))
             flattened.alpha_composite(capture.convert("RGBA"))
@@ -491,11 +462,7 @@ def capture_mac(manifest: dict, output: Path, skip_build: bool, mac_app: Path | 
     else:
         app = build_mac(manifest)
     if app.name != MAC_APP:
-        # See `build_mac`: only the Beta variant keeps its files apart from the installed app's.
         raise RuntimeError(f"The Mac capture runs {MAC_APP}, not {app.name}")
-    # macOS reports processes under the canonical `/private/tmp/...` path even when the launcher
-    # was handed `/tmp/...`. Use one canonical spelling for launch, discovery, and cleanup or a
-    # timed-out capture can fail to find (and therefore fail to terminate) the app it just opened.
     app = app.resolve()
     if not app.exists():
         raise RuntimeError(f"Missing Mac build: {app}")
@@ -520,14 +487,11 @@ def capture_mac(manifest: dict, output: Path, skip_build: bool, mac_app: Path | 
             run(
                 [
                     "open", "-n", str(app), "--args", "--ui-audit", "--disable-icloud", STORE_CAPTURE,
-                    # Start from the default window, not whatever the last (killed) run left saved.
                     "-ApplePersistenceIgnoreState", "YES",
                     "-planBusyCalendarsLater", "YES",
-                    # Light, as the phone and iPad sets are, whatever the Mac's own appearance.
                     "--appearance", manifest["capture"].get("mac_appearance", "light"),
                     "--mac-section", scene["section"],
                     "--mac-window-size", manifest["capture"]["mac_window"],
-                    # The modules switched on: every one the build carries, unless the set says.
                     "--modules", manifest["capture"].get("mac_modules", "workouts,food,notes,podcasts"),
                     *scene.get("route", []),
                 ]
@@ -560,10 +524,8 @@ def write_metadata(output: Path, manifest: dict) -> None:
             shutil.copy2(path, destination / path.name)
     for filename in ("submission-checklist.md", "app-preview-storyboard.md"):
         shutil.copy2(TOOL / filename, output / filename)
-    # A flavour's own notes beside its listing (its App Privacy changes, its screenshot plan).
     for extra in sorted(source.parent.glob("*.md")) if manifest["flavour"].get("metadata") else []:
         shutil.copy2(extra, output / extra.name)
-    # The manifest the images were composed from, flavour included.
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
@@ -597,7 +559,6 @@ def contact_sheet(
 
 
 def publish_landing_assets(output: Path, platforms: tuple[str, ...], manifest: dict) -> None:
-    # A flavour's set goes in its own folder, laid out the same way.
     assets = ROOT / manifest["flavour"].get("landing", "LandingPage/assets/screenshots")
     if "iphone" in platforms:
         replace_pngs(output / "raw/iphone", assets / "iphone/raw")
@@ -690,11 +651,7 @@ def main() -> None:
         args.output.mkdir(parents=True, exist_ok=True)
     write_metadata(args.output, manifest)
     run([sys.executable, str(TOOL / "brand.py"), "--output", str(args.output)])
-    # In this order: the iPhone composes last, because its continuity and workout scenes embed
-    # the Mac and Watch captures. (It used to run first whatever this said, so a full run
-    # composed them with the previous run's.)
     platforms = ("watch", "mac", "ipad", "iphone") if args.platform == "all" else (args.platform,)
-    # A flavour without a set for a platform (calendar-only has no Watch app) skips it.
     platforms = tuple(p for p in platforms if f"{p}_scenes" in manifest)
     if not platforms:
         parser.error(f"the {manifest['flavour']['name']} set has no {args.platform} scenes")
@@ -711,7 +668,6 @@ def main() -> None:
         capture[platform]()
     publish_landing_assets(args.output, platforms, manifest)
     if manifest["flavour"]["name"] == "full":
-        # The served website's images are the full app's; a flavour leaves the site alone.
         refresh_site_screenshots(args.output, platforms)
     if (args.output / "raw/mac/01-plan.png").exists() and (args.output / "raw/iphone/01-plan.png").exists():
         run([sys.executable, str(TOOL / "creative.py"), "--output", str(args.output)])

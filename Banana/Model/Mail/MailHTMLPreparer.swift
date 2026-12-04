@@ -6,11 +6,7 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
     var version: Int
     var text: MailText
     var shownAsText: Bool
-    /// Index of the final quoted run, which may be followed by signature pictures.
-    /// Made with the text, so opening a message does not parse it again.
     var quoteStartsAt: Int? = nil
-    /// Use formatted HTML when the native grid cannot preserve a data table's structure.
-    /// Optional so older cached bodies remain decodable until background preparation catches up.
     var prefersOriginal: Bool? = nil
 
     var body: MailBody {
@@ -43,7 +39,6 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
             guard case .quote = blocks[start - 1].kind else { break }
             start -= 1
         }
-        // A message that is only a quote (a forward) has nothing to fold it under.
         return start == 0 ? nil : start
     }
 
@@ -80,16 +75,12 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
     }
 }
 
-/// Runs on the preparation worker, before opening. Uses the pinned library's parser.
 enum MailHTMLPreparer {
     static let version = 16
     static let maximumBytes = 2 * 1024 * 1024
     static let maximumNodes = 50_000
-    /// Tags counted before parsing (one pass over the bytes): the parser's work grows with them,
-    /// so a message of many small tags is read only up to this many.
     static let maximumTags = 100_000
 
-    /// The HTML up to its `maximumTags`th tag, or nil when it has fewer.
     static func cutAtTagLimit(_ html: String) -> String? {
         var tags = 0
         for (offset, byte) in html.utf8.enumerated() where byte == UInt8(ascii: "<") {
@@ -98,12 +89,9 @@ enum MailHTMLPreparer {
         }
         return nil
     }
-    /// How deep the walk recurses; deeper content is read flat, in document order.
     static let maximumDepth = 48
     enum Failure: Error { case tooLarge, tooComplex }
 
-    /// The draft editor can round-trip this subset of Gmail's compose markup. The reader's
-    /// ability to display a richer message is not evidence that the editor can save it.
     static func editableDraftHTML(_ html: String) throws -> (body: String, signature: MailDraftPart?, quote: MailDraftPart?)? {
         guard html.utf8.count <= 384 * 1024 else { return nil }
         let document = try SwiftSoup.parse(html)
@@ -128,7 +116,6 @@ enum MailHTMLPreparer {
                 if keys.contains("type"), tag != "blockquote" { return nil }
                 if keys.contains("type"), try element.attr("type") != "cite" { return nil }
                 if keys.contains("style") {
-                    // Gmail's default reply border. Keep arbitrary styles out of the editable subset.
                     guard tag == "blockquote", try element.attr("style").filter({ !$0.isWhitespace })
                         == "margin:000.8ex;border-left:1px#cccsolid;padding-left:1ex" else { return nil }
                 }
@@ -178,35 +165,18 @@ enum MailHTMLPreparer {
             previous = now
         }
         if let html {
-            // Beyond what native text is made from: the plain part, else the words of as much of
-            // the HTML as is taken. A message is never left without a body, so it is prepared once
-            // and never asked for again (a failure here was retried on every pull, for ever).
             guard html.utf8.count <= maximumBytes else {
                 if let shown = usablePlain(plain) { return shown }
                 return try wordsOnly(SwiftSoup.parse(String(decoding: html.utf8.prefix(maximumBytes), as: UTF8.self)))
             }
-            // More tags than are parsed in time: the plain part, else the words of the first ones.
             if let cut = cutAtTagLimit(html) {
                 if let shown = usablePlain(plain) { return shown }
                 return try wordsOnly(SwiftSoup.parse(cut))
             }
-            // Parsed as a document, not a body fragment: SwiftSoup builds a document's tree in one
-            // bulk pass, but registers every node of a fragment with its document as it is inserted,
-            // walking up its ancestors, which was half the parse. What moves to the head is title,
-            // style, meta, link and base, never shown as text, and a noscript before any body
-            // content, now not shown; a frameset document has no body and shows its plain part.
             let source = try SwiftSoup.parse(MailCharset.recoverUTF8HTML(html))
             mark("parse")
-            // Bound subsequent walks independently of the parser's input-size bound.
-            // Depth is not a limit: below `maximumDepth` the walk reads a subtree's words flat
-            // (`flatText`), so a newsletter of tables in tables, or a long chain of quoted replies,
-            // still shows every word without recursing deeper. More pieces than are walked in time:
-            // the plain part, else the document's words.
             if !withinBounds(source) { return try usablePlain(plain) ?? wordsOnly(source) }
             mark("bounds")
-            // Native text reads only text nodes, the listed formatting tags and checked http/https/mailto
-            // links, so it walks the parsed tree directly. Script and style content are data nodes and are
-            // never read. The Original view prepares its own cleaned document (MailOriginalDocument).
             guard let body = source.body() else { return plainBody(plain ?? "", shownAsText: true) }
             let needs = DocNeeds(html)
             let (native, pictures, allowTrailingSignature) = try nativeText(body, needs: needs,
@@ -225,9 +195,6 @@ enum MailHTMLPreparer {
         return plainBody(clipped(plain ?? ""), shownAsText: false)
     }
 
-    /// Use formatted layout when native blocks lose a visual relationship or omit a table image.
-    /// Fonts, colors, wrapper tables, and quoted history alone are not evidence.
-    /// This uses the same visibility and table rules as native preparation.
     private static func needsFormattedLayout(_ root: Element, needs: DocNeeds, native: MailText) -> Bool {
         var stack: [Element] = [root]
         while let element = stack.popLast() {
@@ -246,8 +213,6 @@ enum MailHTMLPreparer {
                 return true
             }
             if tag == "table", hasOwnDataSemantics(element) {
-                // Native cells already include an image's text alternative. Only a graphic
-                // without one needs the formatted renderer. Tracking pixels never justify layout.
                 if let images = try? element.select("img") {
                     for image in images {
                         if (try? image.attr("role")) == "presentation" || (try? image.attr("aria-hidden")) == "true" { continue }
@@ -256,7 +221,6 @@ enum MailHTMLPreparer {
                            image.alt.isEmpty { return true }
                     }
                 }
-                // Native grids currently have no caption slot. Do not silently drop one.
                 if elements(element).contains(where: { $0.tagNameNormal() == "caption" }) || tableShape(element, needs: needs) == nil { return true }
             }
             stack.append(contentsOf: elements(element))
@@ -264,8 +228,6 @@ enum MailHTMLPreparer {
         return false
     }
 
-    /// An image-only cell can describe the same artwork as a CSS background and as an alternate
-    /// image, hidden when its background is in use. Keep that image with its own description.
     private static func backgroundAlternate(in cell: Element) -> (image: Element, source: String)? {
         guard let style = try? cell.attr("style") else { return nil }
         let values = style.split(separator: ";").compactMap { declaration -> String? in
@@ -319,8 +281,6 @@ enum MailHTMLPreparer {
         return false
     }
 
-    /// A panel must keep its label and value in the same cell. A heading-only row may
-    /// label cells in a later row or a separate part of the template.
     private static func plainPanelCells(_ row: Element, needs: DocNeeds) -> [Element]? {
         guard let cells = compactRowCells(row, needs: needs, allowingHeadings: true),
               cells.allSatisfy({ hasPanelValue($0, needs: needs) }) else { return nil }
@@ -380,8 +340,6 @@ enum MailHTMLPreparer {
         let followingTable: Element?
     }
 
-    /// Heading cells identify their columns by position. Preserve the association only
-    /// where the body repeats that shape, including optional empty gutters.
     private static func headedRecords(_ row: Element, needs: DocNeeds) -> HeadedRecords? {
         var parent = row.parent()
         while let current = parent, current.tagNameNormal() != "table" { parent = current.parent() }
@@ -457,7 +415,6 @@ enum MailHTMLPreparer {
             default: continue
             }
             rowCount += rows.count
-            // A row of headings by itself has no data relationships to preserve.
             if rowCount > 1, hasHeader { return true }
             for row in rows {
                 for cell in elements(row) {
@@ -473,8 +430,6 @@ enum MailHTMLPreparer {
         return false
     }
 
-    /// Whether native text can be made from the tree in time: at most `maximumNodes` pieces. Depth is
-    /// not counted; the walk reads what lies below `maximumDepth` flat.
     static func withinBounds(_ root: Node) -> Bool {
         var stack: [Node] = [root], nodes = 0
         while let node = stack.popLast() {
@@ -485,19 +440,15 @@ enum MailHTMLPreparer {
         return true
     }
 
-    /// A plain part worth showing instead of HTML that cannot be made native.
     private static func usablePlain(_ plain: String?) -> MailPreparedBody? {
         guard let plain, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return plainBody(clipped(plain), shownAsText: true)
     }
 
-    /// The document's words, in order, without its structure. The walk is iterative, so no
-    /// nesting depth can exhaust the stack.
     private static func wordsOnly(_ document: Document) throws -> MailPreparedBody {
         plainBody(clipped(try (document.body() ?? document).text()), shownAsText: true)
     }
 
-    /// At most `maximumBytes` of text, cut at a character boundary.
     private static func clipped(_ value: String) -> String {
         guard value.utf8.count > maximumBytes else { return value }
         var end = value.utf8.index(value.utf8.startIndex, offsetBy: maximumBytes)
@@ -511,10 +462,6 @@ enum MailHTMLPreparer {
             shownAsText: shownAsText)
     }
 
-    // MARK: Native text
-
-    /// Characters that take no room on screen: zero-width and joiner characters, soft hyphens, the
-    /// combining grapheme joiner and byte-order marks. Newsletters pad their preview line with them.
     @inline(__always) private static func isInvisible(_ v: UInt32) -> Bool {
         switch v {
         case 0x00AD, 0x034F, 0x061C, 0x180E, 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2064, 0x2066...0x206F, 0xFEFF: return true
@@ -529,7 +476,6 @@ enum MailHTMLPreparer {
         }
     }
 
-    /// Text as a browser lays it out: invisible characters gone, every run of white space one space.
     static func collapse(_ value: String) -> String {
         var out = String.UnicodeScalarView()
         var lastSpace = false
@@ -586,8 +532,6 @@ enum MailHTMLPreparer {
         static let k_visibility = Array("visibility".utf8)
     }
 
-    /// Which attributes the message could possibly use that matter here, found in one pass over its bytes. Reading an
-    /// attribute through the parser is the slowest thing the walk does, so a message that cannot use one never pays for it.
     struct DocNeeds {
         var style = false, hidden = false, quote = false, outlook = false, preview = false, span = false, signature = false
 
@@ -627,7 +571,6 @@ enum MailHTMLPreparer {
                         else if match(i, "moz-cite-prefix") { quote = true }
                         else if match(i, "mail-editor-reference-message-container") { outlook = true }
                     case UInt8(ascii: "h"):
-                        // The attribute (` hidden>` or ` hidden=`), not the CSS value (`overflow: hidden;`).
                         if match(i, "hidden"), i > 0, b[i - 1] == 32, i + 6 < n, b[i + 6] == 62 || b[i + 6] == 61 || b[i + 6] == 32 || b[i + 6] == 47 { hidden = true }
                     case UInt8(ascii: "g"):
                         if match(i, "gmail_attr") { quote = true }
@@ -644,8 +587,6 @@ enum MailHTMLPreparer {
         }
     }
 
-    /// What an element's own attributes say about layout, read in one pass over the bytes (no lower-cased copy
-    /// of the style, no Character walks: preparation runs on every message that arrives).
     struct Look: OptionSet {
         let rawValue: Int
         static let hidden = Look(rawValue: 1)
@@ -700,9 +641,7 @@ enum MailHTMLPreparer {
         case "head", "title", "template", "meta", "link", "base", "object", "embed", "canvas", "audio", "video": return .hidden
         default: break
         }
-        // Each attribute read costs a weak-reference load inside the parser: look only where layout or hiding is decided.
         guard looksAt.contains(tag) else { return look }
-        // `attr` on an element that has no attributes allocates nothing; `getAttributes()` would.
         if needs.style, let style = try? element.attr(Bytes.k_style), !style.isEmpty { look.formUnion(styleLook(style)) }
         if needs.preview || needs.quote || needs.signature, let value = try? element.attr(Bytes.k_class), !value.isEmpty {
             if needs.preview, contains(value, "mcnpreviewtext") { look.insert(.hidden) }
@@ -717,15 +656,12 @@ enum MailHTMLPreparer {
         if needs.signature, let value = try? element.attr(Bytes.k_data_smartmail), contains(value, "gmail_signature") {
             look.insert(.signature)
         }
-        // Zero font size hides a leaf (preview padding). On a container it is a layout trick: its cells set their own size.
         if look.contains(.zeroFont) {
             if !element.getChildNodes().contains(where: { $0 is Element }) { look.insert(.hidden) }
         }
         return look
     }
 
-    /// `display`, `visibility`, `opacity`, `max-height`/`overflow`, `font-size` and `float`: what decides whether text is
-    /// seen and whether boxes stand beside each other. Names and values are compared lower-cased without white space.
     private static func styleLook(_ style: [UInt8]) -> Look {
         var look: Look = []
         var name: [UInt8] = [], value: [UInt8] = []
@@ -781,8 +717,6 @@ enum MailHTMLPreparer {
         "table", "ul", "ol", "section", "article", "header", "footer", "main", "aside", "nav", "address", "figure", "figcaption", "dl", "dt", "dd", "form", "center", "hr"]
     private static let cellSeparator = "\u{2003}\u{2003}"
 
-    /// A link shown as its own address: where it goes, without scheme, tracking query or length. A search
-    /// engine's redirect shows the page it redirects to.
     static func displayAddress(_ text: String) -> String {
         guard text.count > 40, let url = URL(string: text), let host = url.host else { return text }
         var target = url
@@ -796,9 +730,6 @@ enum MailHTMLPreparer {
         return shown
     }
 
-
-    // MARK: Pictures
-
     static let maximumPictures = 40
 
     struct PictureCounts {
@@ -807,10 +738,8 @@ enum MailHTMLPreparer {
                                       ("fineprint", fineprint), ("capped", capped), ("unsupported", unsupported), ("cid", cid)] }
     }
 
-    /// Path pieces that name a tracking pixel when the picture says nothing about its size.
     private static let trackerPaths: [StaticString] = ["/open", "/o/", "/e/o", "pixel", "beacon", "/track", "/imp/", "impression", "spacer", "blank.gif", "clear.gif", "transparent.gif"]
 
-    /// A number of CSS pixels from an attribute or a style value: `120`, `120px`; not `100%` or `auto`.
     private static func pixels(_ value: String) -> Int? {
         let text = value.trimmingCharacters(in: .whitespaces).lowercased()
         let digits = text.hasSuffix("px") ? String(text.dropLast(2)) : text
@@ -829,7 +758,6 @@ enum MailHTMLPreparer {
         return (width, height)
     }
 
-    /// The picture an `img` stands for, or nil when it is a tracker, a spacer, an icon or something that cannot be shown.
     private static func picture(of element: Element, link: URL?, counts: inout PictureCounts, preserveSmall: Bool = false) -> MailPicture? {
         let raw = ((try? element.attr("src")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { counts.unsupported += 1; return nil }
@@ -840,7 +768,6 @@ enum MailHTMLPreparer {
             width = width ?? declared.width
             height = height ?? declared.height
         }
-        // One to three pixels is a pixel or a spacer, whatever its address.
         if let width, width <= 3 { counts.tracker += 1; return nil }
         if let height, height <= 3 { counts.tracker += 1; return nil }
         let source: MailPicture.Source
@@ -860,35 +787,25 @@ enum MailHTMLPreparer {
             counts.unsupported += 1
             return nil
         }
-        // A small icon (social buttons, bullets, check marks) is decoration, also when only one side is given.
         if !preserveSmall, let side = width ?? height, let other = height ?? width, side <= 32, other <= 32 { counts.decorative += 1; return nil }
-        // Unlinked small remote chrome icons (headers, section glyphs, logos) add text noise without content or action.
         if !preserveSmall, link == nil, case .remote = source, let width, let height,
            max(width, height) <= 64, min(width, height) <= 48 { counts.decorative += 1; return nil }
         if case .cid = source { counts.cid += 1 }
         var alt = collapse((try? element.attr("alt")) ?? "").trimmingCharacters(in: .whitespaces)
-        // "Shop, opens a new tab": what a screen reader is told about the link, not about the picture.
         for hint in [", opens a new tab", ", opens in a new tab", ", opens in a new window", " (opens in a new window)", " (opens in a new tab)", " - opens in a new window"] {
             if let range = alt.range(of: hint, options: [.caseInsensitive, .backwards]) { alt.removeSubrange(range) }
         }
         return MailPicture(source: source, width: width, height: height, alt: String(alt.prefix(200)), link: MailBodyHTML.safeLink(link))
     }
 
-
-    // MARK: Tables
-
     struct TableCell { var element: Element; var header: Bool; var span: Int }
     static let maximumTableRows = 40
     static let maximumTableColumns = 8
-    /// What a cell of a data table never holds: these lay a page out.
     private static let layoutInCell: Set<String> = ["table", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "hr"]
     private static let longestCell = 300
 
     private static func elements(_ node: Node) -> [Element] { node.getChildNodes().compactMap { $0 as? Element } }
 
-    /// The rows and cells of a table that holds data: rows of the same width (two to eight columns),
-    /// every cell short words with no layout inside, at least half the cells filled, and two rows
-    /// with two filled cells. Anything else lays a page out (a single row is a row of links or a footer).
     static func tableShape(_ table: Element, needs: DocNeeds) -> (rows: [[TableCell]], columns: Int)? {
         var trs: [Element] = []
         for child in elements(table) {
@@ -900,8 +817,6 @@ enum MailHTMLPreparer {
             guard trs.count <= maximumTableRows else { return nil }
         }
         guard !trs.isEmpty else { return nil }
-        // First what costs nothing (tags and words), so a table that lays a page out is left before
-        // any attribute is read: reading one through the parser is the slowest thing the walk does.
         var found: [(tr: Element, cells: [(cell: Element, header: Bool)])] = [], cells = 0, filled = 0, richRows = 0
         for tr in trs {
             var row: [(cell: Element, header: Bool)] = [], rowFilled = 0
@@ -927,7 +842,6 @@ enum MailHTMLPreparer {
             found.append((tr, row))
         }
         guard richRows >= 2, filled * 2 >= cells else { return nil }
-        // Then hidden rows and cells, and spans.
         var rows: [[TableCell]] = []
         for (tr, row) in found where !look(of: tr, tag: "tr", needs: needs).contains(.hidden) {
             var kept: [TableCell] = []
@@ -949,8 +863,6 @@ enum MailHTMLPreparer {
         return (rows, columns)
     }
 
-    /// Short cells in a layout row still belong on one line (receipt labels and amounts).
-    /// Rich/nested content keeps the normal walk; this never turns a layout table into a grid.
     private static func compactRowCells(_ row: Element, needs: DocNeeds, allowingHeadings: Bool = false) -> [Element]? {
         let cells = elements(row).filter { ["td", "th"].contains($0.tagNameNormal()) }
         guard (2...maximumTableColumns).contains(cells.count) else { return nil }
@@ -969,8 +881,6 @@ enum MailHTMLPreparer {
                     guard length <= 120 else { return nil }
                 } else if let element = node as? Element {
                     let tag = element.tagNameNormal()
-                    // A one-cell nested table only wraps a label or amount. Rich grids keep
-                    // their structure and are handled by the ordinary table walk.
                     if tag == "table" {
                         guard !allowingHeadings else { return nil }
                         var rows = 0, columns = 0, visited = 0, descendants = element.getChildNodes()
@@ -998,9 +908,6 @@ enum MailHTMLPreparer {
         return (2...4).contains(kept.count) ? kept : nil
     }
 
-    // MARK: Lists written as text
-
-    /// "1." "2)" "(3)" number a list; "a." "b)", "•", "-" and the like mark one.
     static func listMarker(_ text: String) -> (number: Int?, length: Int)? {
         let scalars = Array(text.unicodeScalars.prefix(6))
         guard let first = scalars.first else { return nil }
@@ -1020,13 +927,11 @@ enum MailHTMLPreparer {
 
     private static func plainText(_ runs: [MailTextRun]) -> String { runs.map(\.text).joined() }
 
-    /// "b. Pears": a marker, a space and words.
     static func startsWithMarker(_ text: String) -> Bool {
         guard let marker = listMarker(text) else { return false }
         return text.unicodeScalars.dropFirst(marker.length).first == " "
     }
 
-    /// The runs without their first `count` characters (a list marker) and the space after it.
     private static func dropping(_ count: Int, from runs: [MailTextRun]) -> [MailTextRun] {
         var left = count
         var out: [MailTextRun] = []
@@ -1043,14 +948,12 @@ enum MailHTMLPreparer {
         return out
     }
 
-    /// The lines of a block, split where it breaks.
     private static func lines(_ runs: [MailTextRun]) -> [[MailTextRun]] {
         var out: [[MailTextRun]] = [[]]
         for run in runs { if run.text == "\n" { out.append([]) } else { out[out.count - 1].append(run) } }
         return out.filter { !$0.isEmpty }
     }
 
-    /// A line that starts with a marker and a space, as an item; nil otherwise.
     private static func item(_ runs: [MailTextRun]) -> MailTextBlock? {
         let text = plainText(runs)
         guard let marker = listMarker(text) else { return nil }
@@ -1059,9 +962,6 @@ enum MailHTMLPreparer {
         return MailTextBlock(kind: .item(ordered: marker.number != nil, depth: 0, number: marker.number), runs: dropping(marker.length, from: runs))
     }
 
-    /// Lists a sender wrote as text become lists: a marker on its own line followed by its words ("1."
-    /// then "Deposit $5,000…"), two or more lines that each start with a marker, and short lines that
-    /// follow a sentence ending in a colon ("…for the following reasons:" then one reason a line).
     static func listsFromLines(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
         var out: [MailTextBlock] = []
         out.reserveCapacity(blocks.count)
@@ -1070,14 +970,12 @@ enum MailHTMLPreparer {
             let block = blocks[i]
             guard case .paragraph = block.kind else { out.append(block); i += 1; continue }
             let text = plainText(block.runs).trimmingCharacters(in: .whitespaces)
-            // A marker alone, its words in the next paragraph.
             if let marker = listMarker(text), marker.length == text.unicodeScalars.count, i + 1 < blocks.count,
                case .paragraph = blocks[i + 1].kind, !plainText(blocks[i + 1].runs).isEmpty {
                 out.append(MailTextBlock(kind: .item(ordered: marker.number != nil, depth: 0, number: marker.number), runs: blocks[i + 1].runs))
                 i += 2
                 continue
             }
-            // Lines that each start with a marker, in one paragraph or in several.
             let split = lines(block.runs)
             if split.count >= 2, case let items = split.compactMap(item), items.count == split.count {
                 out.append(contentsOf: items); i += 1; continue
@@ -1091,7 +989,6 @@ enum MailHTMLPreparer {
             }
             out.append(block)
             i += 1
-            // A lead-in ending in a colon, then short lines that are not sentences: one item each.
             guard text.hasSuffix(":"), text.count >= 12 else { continue }
             var j = i
             func isShortLine(_ b: MailTextBlock) -> Bool {
@@ -1108,11 +1005,6 @@ enum MailHTMLPreparer {
         return out
     }
 
-    // MARK: Pictures beside their own link
-
-    /// A linked picture next to a link to the same page, or to a link whose words its description names
-    /// (a profile photo above the name, a logo by the shop's name), says nothing the words don't: it keeps its link but no description, so a picture
-    /// that cannot be shown leaves no second label.
     static func picturesWithoutRepeatedLinks(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
         var out = blocks
         for index in out.indices {
@@ -1133,8 +1025,6 @@ enum MailHTMLPreparer {
         return out
     }
 
-    /// Repeated vertically stacked metric cards whose label and numeric lines each carry the same link
-    /// read as one bullet per metric (`Label  Value  Delta`), keeping the link on the label only.
     static func compactLinkedMetricCards(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
         func startsNumericValue(_ text: String) -> Bool {
             guard let first = text.first else { return false }
@@ -1197,9 +1087,6 @@ enum MailHTMLPreparer {
         return out
     }
 
-    /// Layout cards often make both a short label and their surrounding prose clickable.
-    /// Keep the label as the action and let longer copy read as text. Compare full URLs so
-    /// links to related actions, such as following an author or expanding a post, stay separate.
     private static func proseWithNearbyLinks(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
         var out = blocks
         for index in blocks.indices where blocks[index].kind == .paragraph {
@@ -1241,8 +1128,6 @@ enum MailHTMLPreparer {
         return out
     }
 
-    // MARK: Fine print
-
     private static let finePrintNeedles: [StaticString] = ["unsubscribe", "manage preferences", "manage your preferences", "email preferences", "update your preferences",
         "update preferences", "privacy policy", "all rights reserved", "\u{00A9}", "you are receiving", "you're receiving", "you received this", "you are subscribed",
         "you're subscribed", "opt out", "opt-out", "this email was sent", "this message was sent", "view in browser", "view this email", "terms of service"]
@@ -1258,8 +1143,6 @@ enum MailHTMLPreparer {
         return false
     }
 
-    /// From the first piece of boilerplate in the last part of a sender's message to its end. Replies people write
-    /// have none of these words in their closing lines; a newsletter's footer starts with them.
     private static func markingFinePrint(_ blocks: [MailTextBlock], counts: inout PictureCounts) -> [MailTextBlock] {
         guard blocks.count >= 3 else { return blocks }
         let earliest = max(1, blocks.count / 2)
@@ -1268,7 +1151,6 @@ enum MailHTMLPreparer {
             if case .paragraph = blocks[index].kind, isFinePrint(blocks[index]) { start = index; break }
         }
         guard var first = start else { return blocks }
-        // A strip of small linked remote icons (social badges) immediately above the boilerplate belongs to the footer.
         var badgeCursor = first
         while badgeCursor > earliest, case .picture(let pic) = blocks[badgeCursor - 1].kind,
               case .remote = pic.source, pic.link != nil,
@@ -1286,7 +1168,6 @@ enum MailHTMLPreparer {
                 }
             }
         }
-        // The line or two above it that only name the sender or give its address belong with it.
         while first > earliest, case .paragraph = blocks[first - 1].kind, blocks[first - 1].runs.reduce(0, { $0 + $1.text.utf8.count }) <= 80,
               blocks[first - 1].runs.allSatisfy({ $0.link == nil }) { first -= 1 }
         var out = blocks
@@ -1296,7 +1177,6 @@ enum MailHTMLPreparer {
             default: break
             }
         }
-        // Pictures under the boilerplate are its social icons, badges and logos.
         let before = out.count
         out = Array(out[..<first]) + out[first...].filter { if case .picture = $0.kind { return false }; return true }
         counts.fineprint += before - out.count
@@ -1313,10 +1193,8 @@ enum MailHTMLPreparer {
         var outlookQuote = false
         var emittedRecords: Set<ObjectIdentifier> = []
         var readingColumnLabel = false
-        // A list item whose text sits in a div or p (Outlook, Apple Mail): the first block inside it is the item.
         var pendingItem: MailTextBlock.Kind?
         var counts = PictureCounts()
-        // Inside a data table's cell: words only, no pictures and no blocks of its own.
         var inCell = false
         var seenQuote = false
         var nonSignatureAfterLastQuote = false
@@ -1345,7 +1223,6 @@ enum MailHTMLPreparer {
             let value = plainText(runs)
             if let marker = listMarker(value), marker.number == nil, value.first?.isLetter == false {
                 let rest = value.unicodeScalars.dropFirst(marker.length)
-                // A separate marker node must not consume the pending semantic list item.
                 if rest.isEmpty { return (runs, true) }
                 if rest.first == " " { return (dropping(marker.length, from: runs), false) }
             }
@@ -1355,7 +1232,6 @@ enum MailHTMLPreparer {
         func flush() {
             defer { runs.removeAll(keepingCapacity: true); hasVisible = false }
             guard hasVisible else { return }
-            // Trim the block, and keep one space between runs, never two.
             var cleaned: [MailTextRun] = []
             cleaned.reserveCapacity(runs.count)
             var atStart = true
@@ -1399,8 +1275,6 @@ enum MailHTMLPreparer {
                 cleaned = stripped
             }
             pendingItem = nil
-            // A break before a word that goes on in lower case only wrapped the line to the sender's
-            // column ("Bank with the Power<br>of Membership"): in this column the sentence flows on.
             if k != .preformatted {
                 for i in cleaned.indices.dropLast() where cleaned[i].text == "\n" {
                     guard let next = cleaned[i + 1].text.first, next.isLowercase, !startsWithMarker(cleaned[i + 1].text) else { continue }
@@ -1413,7 +1287,6 @@ enum MailHTMLPreparer {
 
         func append(_ text: String, style: MailTextStyle, link: URL?) {
             guard !text.isEmpty else { return }
-            // A link around nothing but space (a padded table cell) is no link: there is nothing to tap.
             let link = link != nil && text.allSatisfy({ $0 == " " || $0 == "\n" }) ? nil : link
             if text != " " && text != "\n" { hasVisible = hasVisible || text.contains(where: { $0 != " " }) }
             if let last = runs.last, last.style == style, last.link == link, text != "\n", last.text != "\n" {
@@ -1543,7 +1416,6 @@ enum MailHTMLPreparer {
                     paragraphHadBreak = previousParagraphHadBreak
                 }
             }
-            // Floated and inline-block boxes sit side by side (a label and its value): one line, a gap between.
             let sideBySide = traits.contains(.sideBySide)
             let isBlock = blockTags.contains(tag) || (traits.contains(.block) && !sideBySide)
             if sideBySide, hasVisible { append(cellSeparator, style: [], link: nil) }
@@ -1615,8 +1487,6 @@ enum MailHTMLPreparer {
             if tag == "a" {
                 nextLink = safeHref(try element.attr("href"))
             }
-            // A visually hidden inline supplement adds words to a column label.
-            // Preserve that spoken label when the template has no separating space.
             if readingColumnLabel, tag == "span", runs.last?.text.last?.isLetter == true,
                let classes = try? element.attr("class"),
                classes.lowercased().split(whereSeparator: \.isWhitespace).contains(where: {
@@ -1646,7 +1516,6 @@ enum MailHTMLPreparer {
                       element.getChildNodes().contains(where: { ($0 as? TextNode)?.getWholeText().contains("\u{00A0}") == true }) {
                 recordBlock(MailTextBlock(kind: .paragraph, runs: []))
             }
-            // One gap between cells however many empty cells lie between them (a calendar's blank days).
             if tag == "td" || tag == "th", hasVisible, runs.last?.text.hasSuffix(cellSeparator) != true { append(cellSeparator, style: [], link: nil) }
             for child in element.getChildNodes() {
                 try walk(child, style: nextStyle, link: nextLink, quote: quote, pre: pre || tag == "pre", depth: depth + 1)
@@ -1664,8 +1533,6 @@ enum MailHTMLPreparer {
                 if tag == "ul" || tag == "ol" { _ = lists.popLast() }
             }
         }
-        /// A subtree below `maximumDepth`, read without recursion: its words in document order, a block
-        /// element ending a line, a break a line break, its links kept; hidden parts and pictures skipped.
         func flatText(_ start: Element, style: MailTextStyle, link: URL?) {
             enum Step { case enter(Node, URL?), leave }
             var steps: [Step] = [.enter(start, link)]
@@ -1704,7 +1571,6 @@ enum MailHTMLPreparer {
             return blocks
         }
 
-        /// The runs a cell's content makes, its lines joined by line breaks.
         func cellRuns(_ cell: Element, depth: Int, style: MailTextStyle = [], link: URL? = nil,
                       columnLabel: Bool = false) throws -> [MailTextRun] {
             var out: [MailTextRun] = []
@@ -1715,8 +1581,6 @@ enum MailHTMLPreparer {
             return out
         }
 
-        /// A table of data as a grid (or, when its first column only numbers or bullets the rows, as a
-        /// list); nil for a table that lays a page out, which is read as text as before.
         func table(_ element: Element, depth: Int) throws -> [MailTextBlock]? {
             guard let shape = tableShape(element, needs: needs) else { return nil }
             var grid: [[MailTable.Cell]] = []
@@ -1730,24 +1594,18 @@ enum MailHTMLPreparer {
                 while cells.count < shape.columns { cells.append(MailTable.Cell(runs: [])) }
                 grid.append(Array(cells.prefix(shape.columns)))
             }
-            // What each cell says, worked out once.
             let words = grid.map { row in row.map { MailHTMLPreparer.plainText($0.runs).trimmingCharacters(in: .whitespaces) } }
-            // Empty columns (spacer cells) and empty rows are not part of the table.
             let used = (0..<shape.columns).filter { column in words.contains { !$0[column].isEmpty } }
             let kept = grid.indices.filter { row in used.contains { !words[row][$0].isEmpty } }
             guard used.count >= 2, !kept.isEmpty else { return nil }
             grid = kept.map { row in used.map { grid[row][$0] } }
             let shown = kept.map { row in used.map { words[row][$0] } }
-            // "1." | "Deposit $5,000…": a list laid out in a table.
             if used.count == 2, grid.count >= 2, shown.allSatisfy({ listMarker($0[0])?.length == $0[0].unicodeScalars.count && !$0[1].isEmpty }) {
                 return zip(grid, shown).map { row, text in
                     let number = listMarker(text[0])?.number
                     return MailTextBlock(kind: .item(ordered: number != nil, depth: 0, number: number), runs: row[1].runs)
                 }
             }
-            // A wide header above a single record describes fields, with no rows to compare.
-            // Keep labels next to their values at reading width. A trailing single-cell note
-            // belongs under the record rather than under an individual field.
             if used.count >= 4, grid.count >= 2,
                grid[0].allSatisfy(\.header), shown[0].allSatisfy({ !$0.isEmpty }),
                grid.dropFirst().allSatisfy({ $0.allSatisfy { !$0.header } }),
@@ -1786,7 +1644,6 @@ enum MailHTMLPreparer {
         return (MailText(blocks: proseWithNearbyLinks(compacted)), counts, seenQuote && !nonSignatureAfterLastQuote)
     }
 
-    /// "On Tue, Nov 3, Ann wrote:" that a client wrote as a plain line above its quote belongs to the quote.
     private static func attributionsJoinedToTheirQuotes(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
         var out = blocks
         var i = 0

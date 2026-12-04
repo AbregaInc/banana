@@ -1,11 +1,8 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-// The app-only half of MailPiReply: the model choice and the dedicated Pi runtime. The pure half
-// (tools, outcome) is in MailPiReply.swift, which the unit tests also compile.
 #if BANANA_AI
 extension MailAIModel {
-    /// The local Mac model when it is configured and memory admits it, else Apple's on-device model.
     @available(iOS 26.0, macOS 26.0, *)
     @MainActor
     static func current() -> MailAIModel {
@@ -31,7 +28,6 @@ extension MailPiReply {
         }
     }
 
-    /// The owner's included Google calendars, as the assistant reads them.
     @MainActor
     static func ownerCalendar(_ name: String, _ arguments: [String: Any]) async throws -> String {
         switch name {
@@ -42,7 +38,6 @@ extension MailPiReply {
         }
     }
 
-    /// Run one reply on a dedicated Pi runtime (own JavaScriptCore context, temporary database path).
     @MainActor
     static func run(task: String, email: Email, tools: Tools, model: MailAIModel, thinking: MailAIThinking = .off,
                     reasoningBudget: Int? = nil, picker: Bool = true, checkAccess: @escaping () throws -> Void = {}) async throws -> MailAIOutcome {
@@ -66,7 +61,6 @@ extension MailPiReply {
             let result = try await handle(raw, tools: configured, passages: passages, provider: model.provider)
             return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
         }
-        // An access failure ends the reply with that error, not a model failure.
         var denied: Error?
         host.modelHandler = { raw in
             do { try checkAccess() } catch { denied = error; throw error }

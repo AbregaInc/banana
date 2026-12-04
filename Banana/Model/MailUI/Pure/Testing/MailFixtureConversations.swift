@@ -2,31 +2,11 @@
 #if DEBUG || MAIL_FIXTURES
 import Foundation
 
-/// The sample mailbox: forty conversations, drawn from the set MAIL-UX 13.2 names, so a later
-/// package that needs one finds it here under the same key (`q3`, `forty`, `rtl`…). The key is the
-/// thread id, so `--mail-open q3` and the accessibility identifier `mail.list.row.q3` agree.
-///
-/// **Not Gmail's mailbox.** MAIL-UX 13.2 says the engine's package C0 defines the mailbox once, at
-/// Gmail's level, and builds both sources from it. That is not built yet, so this is the same
-/// conversations written at the screens' level: the rows and the conversations the contract hands
-/// them. When C0 lands this file is what it replaces.
-///
-/// What is left out of 13.2's table: the conversations whose point is a state of the device that
-/// this slice draws nothing for (`failed-send`, `draft-reply`, `unseen-reply`, `headers-only`,
-/// `program`, the outbox, drafts and Done ones). A sample conversation without the state that
-/// makes it interesting would only mislead.
-///
-/// **Now** is fixed: Monday 5 October 2026, 9:41 AM in the machine's time zone, so "9:12 AM" and
-/// "Yesterday" never drift and a screenshot taken tomorrow is the same picture.
 enum MailFixtureConversations {
 
     nonisolated static let account = "noor@plan.example"
-    /// The second account, and the second "send as" address of the first (MAIL-UX 6.3.3: From is
-    /// shown only when there is more than one identity to choose).
     nonisolated static let secondAccount = "noor@work.example"
     nonisolated static let alias = "hello@plan.example"
-
-    // MARK: The clock
 
     nonisolated static var calendar: Calendar { .current }
 
@@ -34,14 +14,11 @@ enum MailFixtureConversations {
         calendar.date(from: DateComponents(year: 2026, month: 10, day: 5, hour: 9, minute: 41)) ?? Date()
     }
 
-    /// `day` days from today (negative is the past), at a time of day.
     nonisolated static func date(day: Int, _ hour: Int, _ minute: Int) -> Date {
         let today = calendar.startOfDay(for: now)
         let that = calendar.date(byAdding: .day, value: day, to: today) ?? today
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: that) ?? that
     }
-
-    // MARK: People
 
     nonisolated static let me = MailPerson(name: "Noor", address: account, isMe: true, isKnown: true,
                                            fromTheirMail: false)
@@ -56,11 +33,8 @@ enum MailFixtureConversations {
     nonisolated static let linear = person("Linear", "notifications@linear.example")
     nonisolated static let airline = person("Meridian Air", "bookings@meridianair.example")
     nonisolated static let dentist = person("Dr. Alvarez's office", "front-desk@alvarezdental.example")
-    /// A sender with no name: the row shows the address.
     nonisolated static let noName = MailPerson(name: nil, address: "no-reply@accounts.example.com",
                                                isMe: false, isKnown: false, fromTheirMail: false)
-    /// His own address as a stranger's name: the engine withholds the name (MAIL-UX 6.2.3), so the
-    /// row shows the address that actually sent it.
     nonisolated static let lookalike = MailPerson(name: nil, address: "billing@z0-support.example",
                                                   isMe: false, isKnown: false, fromTheirMail: false)
     nonisolated static let dana = person("דנה כהן", "dana@cohen.example")
@@ -73,10 +47,6 @@ enum MailFixtureConversations {
 
     nonisolated static let invoices = MailLabelRef(id: "Label_1", name: "Invoices", colorHex: "#0B8043")
 
-    // MARK: Shapes
-
-    /// One message. A body line starting with ">" is a quote (one level per ">"); "• " is a list
-    /// item; anything else is a paragraph.
     struct Message {
         var from: MailPerson
         var to: [MailPerson] = [MailFixtureConversations.me]
@@ -87,13 +57,9 @@ enum MailFixtureConversations {
         var body: [String]
         var quoteStartsAt: Int? = nil
         var files: [(name: String, bytes: Int)] = []
-        /// For a file that is not what its name says: its name, and the extension of what it is.
         var actually: [String: String] = [:]
-        /// What a file says, as Banana Cloud would read it (MailCloudText): its name, and its words.
         var fileText: [String: String] = [:]
         var replyTo: [MailPerson] = []
-        /// Which of his addresses it was sent to; the account's own when nil. A reply is from the
-        /// identity the message was sent to.
         var deliveredTo: String?
     }
 
@@ -106,7 +72,6 @@ enum MailFixtureConversations {
         var labels: [MailLabelRef] = []
         var invite: MailInvite?
         var unsubscribe: MailUnsubscribe?
-        /// A designed message in the real mailbox, shown here as text.
         var designed = false
     }
 
@@ -135,9 +100,6 @@ enum MailFixtureConversations {
         }
     }
 
-    // MARK: The mailbox
-
-    /// Newest first is not promised: the source sorts by key.
     nonisolated static func threads() -> [Sample] {
         var all: [Sample] = []
         all += today()
@@ -240,7 +202,6 @@ enum MailFixtureConversations {
                                "Your booking reference is KQ4T9R."])
             ], starred: true, important: false),
         ]
-        // Eight notifications from one sender on one day: what multi-select is for.
         let pulls = ["Add retry to the webhook sender", "Fix empty invoice state", "Bump SwiftSoup",
                      "Rename the weekly digest job", "Remove dead feature flag", "Tighten the sync backoff",
                      "Add tests for the cursor", "Update the release notes"]
@@ -278,8 +239,6 @@ enum MailFixtureConversations {
             ]),
             forty(),
             Sample(key: "attachments", subject: "Signed documents and the logo pack", messages: [
-                // Older than the rest, so the conversation sorts where it did. A text file, a CSV, and
-                // an "invoice.pdf" that is really a picture: shown as what it is.
                 Message(from: jane, day: -5, hour: 10, minute: 5,
                         body: ["The dashboard export and my notes from the call, before the signed copy.",
                                "The invoice is the scan the vendor sent, so it may not be what it says."],
@@ -382,9 +341,6 @@ enum MailFixtureConversations {
         ]
     }
 
-    // MARK: The big ones
-
-    /// Six plain messages between two people, quotes nested five deep.
     nonisolated private static func plainChain() -> Sample {
         let lines = [
             "Can we move the Northwind kickoff to Thursday?",
@@ -398,7 +354,6 @@ enum MailFixtureConversations {
         for (index, line) in lines.enumerated() {
             let mine = index % 2 == 1
             var body = [line]
-            // Each reply quotes everything before it, one level deeper for each step back, to five.
             for back in 1...max(1, min(index, 5)) where index >= back {
                 body.append(String(repeating: ">", count: back) + " " + lines[index - back])
             }
@@ -408,7 +363,6 @@ enum MailFixtureConversations {
         return Sample(key: "plain-chain", subject: "Northwind kickoff", messages: messages)
     }
 
-    /// Forty messages between nine people, the last three unread.
     nonisolated private static func forty() -> Sample {
         let others = [sam, jane, ana, tom, mei, person("Priya Nair", "priya@northwind.example"),
                       person("Marcus Tran", "marcus@northwind.example"),
@@ -436,8 +390,6 @@ enum MailFixtureConversations {
         return Sample(key: "forty", subject: "Re: Re: Re: Email variants for the pilot", messages: messages)
     }
 
-    /// Twelve recipients with long names, a 300-character subject, a body of about 30,000
-    /// characters: for truncation, and the day the reader cuts a long body.
     nonisolated private static func longThread() -> Sample {
         let recipients = (1...12).map {
             person("Alexandria-Wilhelmina Featherstonehaugh-Montgomery the \($0)th", "long\($0)@names.example")

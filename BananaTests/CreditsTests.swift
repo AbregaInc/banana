@@ -1,6 +1,5 @@
 import XCTest
 
-/// Settings credits everything `NOTICE.md` lists, and nothing it doesn't.
 final class CreditsTests: XCTestCase {
     func testSettingsAndTheNoticesFileListTheSameSources() throws {
         let root = SourceTree.root
@@ -15,7 +14,6 @@ final class CreditsTests: XCTestCase {
         XCTAssertEqual(credited.subtracting(listed), [], "in Settings, not in NOTICE.md")
     }
 
-    /// Apple Weather is the one forecast source: the Open-Meteo fallback stays out.
     func testNoSourceAsksOpenMeteo() throws {
         let root = SourceTree.root
         for folder in ["Banana", "Shared", "BananaMac"] {

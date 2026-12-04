@@ -1,18 +1,11 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// Meals, supplements and doses (`food.meal`, `food.supplement`, `food.dose`): `WellnessStore`'s
-/// lists, as the data platform sees them (docs/design/DATA-PLATFORM.md §3, §6). Ids are the
-/// Wellness zone's (`WellnessCloudRecord.catalogRecord`): a meal's or supplement's UUID, a dose's
-/// `<supplement UUID>-<yyyyMMdd>`, so what the legacy drain reports names the same records.
 @MainActor protocol WellnessSyncPort: AnyObject {
     var meals: [MealEntry] { get }
     var supplements: [SupplementSchedule] { get }
     var supplementLogs: [SupplementLog] { get }
-    /// Another device's changes in one save: the store's adopt-from-cloud path
-    /// (`WellnessCloudMerge.apply`), never reported back. Caps prune here only.
     func applySpaceChanges(_ changes: WellnessCloudChanges)
-    /// When the legacy sync saw the item last edited (§3 seeding rule 3); nil when it doesn't know.
     func editedAt(_ record: WellnessCloudRecord) -> Date?
 }
 
@@ -20,12 +13,10 @@ enum WellnessSpace {
     static let meal = "food.meal", supplement = "food.supplement", dose = "food.dose"
     static let types = [meal, supplement, dose]
 
-    /// A dose's record id.
     static func doseID(_ log: SupplementLog, calendar: Calendar = .current) -> String {
         WellnessCloudRecord.dose(log, calendar: calendar).catalogRecord.id
     }
 
-    /// `<36-character UUID>-<yyyyMMdd>`.
     static func doseKey(_ id: String) -> WellnessCloudChanges.DoseKey? {
         guard id.count == 36 + 1 + 8, let uuid = UUID(uuidString: String(id.prefix(36))),
               id.dropFirst(36).first == "-" else { return nil }
@@ -34,8 +25,6 @@ enum WellnessSpace {
         return .init(supplementID: uuid, day: day)
     }
 
-    /// The doses that go with a supplement deleted here: the deleting device sends their deletes
-    /// in the same request (§3 "Cascades are sent by the deleting device").
     static func doseIDs(of supplement: UUID, in logs: [SupplementLog], calendar: Calendar = .current) -> [String] {
         Array(Set(logs.filter { $0.supplementID == supplement }.map { doseID($0, calendar: calendar) })).sorted()
     }
@@ -45,7 +34,6 @@ enum WellnessSpace {
 final class WellnessAdapter: RecordAdapter {
     let port: any WellnessSyncPort
     private let calendar: Calendar
-    /// Each item's own time, from the last snapshot: the seed asks for every id right after it.
     private var ownTimes: [String: [String: Date]] = [:]
 
     init(port: any WellnessSyncPort, calendar: Calendar = .current) {
@@ -97,9 +85,6 @@ final class WellnessAdapter: RecordAdapter {
         }
     }
 
-    /// One per supplement and day, the latest if two; each with its day filled in, as sync files it.
-    /// Only those of a supplement the store has: a dose left behind by a supplement deleted
-    /// elsewhere isn't sent anywhere.
     private func doses(_ logs: [SupplementLog]) -> [String: any Encodable & Sendable] {
         let supplements = Set(port.supplements.map(\.id))
         var latest: [String: SupplementLog] = [:]
@@ -155,12 +140,9 @@ final class WellnessAdapter: RecordAdapter {
             }
         }
         if !changes.isEmpty { port.applySpaceChanges(changes) }
-        // A malformed record is dropped, as the Wellness zone drops one; nothing here waits.
         return Dictionary(records.map { ($0.id, true) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// Through the store's adopt path, without a cascade: a supplement's doses go only by their
-    /// own deletes, which the deleting device sends.
     func remove(_ type: String, ids: [String]) {
         var changes = WellnessCloudChanges()
         changes.cascadesDoses = false

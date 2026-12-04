@@ -17,7 +17,6 @@ final class AssistantHealthQueryTests: XCTestCase {
     }
 
     func testWorkoutsPeriodResolutionAndValidation() throws {
-        // Wednesday 2026-12-02 10:00 EST.
         let now = try date(2026, 12, 2, 10, 0)
 
         let thisWeek = try AssistantHealthQuery.Workouts.Request.parse([:], now: now, calendar: calendar)

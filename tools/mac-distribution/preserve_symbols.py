@@ -29,12 +29,11 @@ def preserve(archive, installed_root, output, read_uuids=uuids):
         return []
     wanted = read_uuids(executable(installed))
     if not wanted or wanted != read_uuids(executable(app)):
-        return []  # A different candidate is not the installed app's symbol source.
+        return []
     symbols = {p: read_uuids(p) for p in (archive / 'dSYMs').glob('*.dSYM')}
     if sum(identity == wanted for identity in symbols.values()) != 1:
         raise RuntimeError('Installed Mac build matches archive but matching symbols are missing; keep the archive')
     retained = []
-    # Keep embedded frameworks and update helpers with their matching main executable too.
     for source, identity in symbols.items():
         if not identity:
             raise RuntimeError('Archive symbol UUID is missing; keep the archive')

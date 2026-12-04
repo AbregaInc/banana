@@ -1,7 +1,5 @@
 import XCTest
 
-/// Opening a composer from the keyboard: R, Return in an open conversation, F, C and Cmd-N, and the
-/// rule that everything typed after one of them is the composer's (MAIL-UX K12), however fast.
 final class MailReplyKeysTests: MacMailTestCase {
 
     private func expectNothingWasDone(_ context: String) {
@@ -11,7 +9,7 @@ final class MailReplyKeysTests: MacMailTestCase {
 
     func testRThenEachTypedAtOnceLandsInTheReplyAndMarksNothingDone() {
         launchMail()
-        type("rEach") // R, then E a, c, h, with nothing between them but the typist's few milliseconds
+        type("rEach")
         XCTAssertTrue(el(MailID.composer).waitForExistence(timeout: 8), "R opened no composer")
         settle(1.5)
         shot("after R then Each")

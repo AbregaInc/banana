@@ -2,7 +2,6 @@ import Foundation
 import CoreText
 import CoreGraphics
 
-/// Offscreen preparation availability, including publication on the main actor. Never UI latency.
 @main
 struct TileAvailability {
     @MainActor
@@ -27,8 +26,6 @@ struct TileAvailability {
                 let viewport = CGRect(x: 0, y: 0, width: width, height: 800)
                 check(renderer.install(days: model.layouts, width: width, height: 1920, gutter: 48,
                     scale: scale, viewport: viewport, style: style, lookahead: true), "Initial pixels missing")
-                // These fixed fixtures fit two neighboring bands on the phone-sized surface,
-                // and one on the desktop-sized surface under the unchanged 64 MiB policy.
                 let offsets = width == 393 ? [model.dayCount, -model.dayCount] : [model.dayCount]
                 var expected: [(RasterKey, [DayGeometry])] = []
                 for offset in offsets {
@@ -58,7 +55,6 @@ struct TileAvailability {
                 }
                 let allMS = (ProcessInfo.processInfo.systemUptime - began) * 1000
                 let bytes = renderer.cache.bytes
-                // Pixel and coverage comparisons are deliberately outside availability timing.
                 for (key, days) in expected {
                     let actual = renderer.cache.get(key)!
                     let reference = autoreleasepool {

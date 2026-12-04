@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Eligibility to ask the local writer for a suggestion. A positive result does not
-/// authorize sending, a business decision, or replacing another draft.
 enum MailAutomaticReplyEligibility {
     enum Decision: Equatable {
         case candidate(MailMessageID)
@@ -59,8 +57,6 @@ enum MailAutomaticReplyEligibility {
         return permitsAutomaticReply(to: text)
     }
 
-    /// One bounded, read-only classification. The selector receives no tools and cannot write.
-    /// The exact quote connects its proposed reply to the newest author's own text.
     @MainActor
     static func decide(_ conversation: MailConversation, ownerAddresses: Set<String>, body: MailBody,
                        for messageID: MailMessageID, generate: ([String: Any]) async throws -> String) async throws -> Decision {
@@ -70,9 +66,6 @@ enum MailAutomaticReplyEligibility {
             return .abstain
         }
         guard permitsAutomaticReply(to: authored) else { return .abstain }
-        // When a person asks us to consult an identified source and answer a factual
-        // question, the check belongs to the writer. Only its actual read can establish
-        // what the source says, or whether it is available to this account.
         if matches(readRequest, authored), matches(factualQuestion, authored), !matches(decisionLanguage, authored) {
             return .candidate(id)
         }
@@ -108,7 +101,6 @@ enum MailAutomaticReplyEligibility {
               Set(result.keys) == ["action", "quote"], let quote = result["quote"] else { return .abstain }
         switch result["action"] {
         case "draft":
-            // Some providers return the literal quotation marks around a verbatim excerpt.
             let excerpt = quote.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”").union(.whitespacesAndNewlines))
             guard (3...480).contains(excerpt.count), excerpt.contains(where: { $0.isLetter || $0.isNumber }),
                   authored.contains(excerpt), !matches(courtesy, excerpt), !matches(socialOnly, excerpt),
@@ -148,14 +140,11 @@ enum MailAutomaticReplyEligibility {
         return lines.joined(separator: "\n")
     }
 
-    // Financial authorization, unsettled policy, and contacting a different party are
-    // choices for the owner. These guards are only applied to unattended reply-to-sender.
     private static let authority = pattern(#"\b(?:(?:would you like|do you want) (?:me|us) to|(?:do|can|will|could) you (?:approve|authorize)|(?:may|shall) (?:I|we) (?:pay|proceed|cancel|book|charge)|(?:refund|payment|wire|transfer).{0,60}(?:which card|which account|amount)|(?:amount|which card|which account).{0,60}(?:refund|payment|wire|transfer)|(?:cancellation|refund|payment|reimbursement) polic(?:y|ies)|(?:which|what) (?:hourly |pay )?rate (?:should|do|is|applies)|yes or no (?:works|is fine))\b"#)
     private static let thirdParty = pattern(#"\b(?:please |(?:can|could|would) you (?:please )?)(?:tell|email|notify|contact|remind|forward (?:this|it) to) (?!me\b|us\b)(?:[\p{L}]+)"#)
     private static let problem = pattern(#"\b(?:I|we|it|the [\p{L}]+)\b.{0,90}\b(?:can['’]t|cannot|couldn['’]t|unable|fails?|failed|stops?|stopped|crash(?:es|ed)?|dropped|missing|stuck|blocked|problem|error|trouble|already (?:taken|claimed)|before me)\b"#)
     private static let socialOnly = pattern(#"^\s*(?:(?:hi|hello|hey|thanks|thank you|best|regards|noted|received|sounds good|great|okay|ok)(?:[\s,!.-]+|$))+(?:(?:again|very much|for (?:your|the) (?:help|update|note|reply)))?[\s,!.?-]*$"#)
     private static let readRequest = pattern(#"\b(?:please\s+(?:use|check|read|consult|look (?:at|up))|(?:can|could|would|will) you\s+(?:please\s+)?(?:check|read|consult|look (?:at|up)))\b[^.!?\n]{0,100}\b(?:attached|attachment|file|document|sheet|earlier (?:e-?mail|message)|previous (?:e-?mail|message))\b"#)
-    // A referenced document can describe the options without authorizing a choice.
     private static let decisionLanguage = pattern(#"\b(?:should|prefer|choose|choice|approve|authorize|consent|want|willing|commit|promise|agree|shall)\b"#)
     private static let factualQuestion = pattern(#"\b(?:what|which|where|when|how (?:many|much|long))\b[^.!?\n]{1,160}\?"#)
     private static let sentence = pattern(#"[^.!?。！？\n]+[.!?。！？]*"#)
@@ -163,8 +152,6 @@ enum MailAutomaticReplyEligibility {
         guard text.count <= 4800, !matches(authority, text), !matches(choice, text),
               !matches(thirdParty, text), !matches(socialOnly, text), !requestsGoAhead(text) else { return false }
         guard matches(courtesy, text) else { return true }
-        // A courtesy offer is not a request. Allow an independent question or explicit
-        // problem elsewhere in the same message without using wording as a general gate.
         return sentence.matches(in: text, range: NSRange(text.startIndex..., in: text)).contains { match in
             guard let range = Range(match.range, in: text) else { return false }
             let part = String(text[range])
@@ -173,8 +160,6 @@ enum MailAutomaticReplyEligibility {
         }
     }
 
-    // A correspondent asking whether *they* should act needs the owner's decision.
-    // The guard runs before selecting a writing workflow and again before durable saving.
     private static let selfModal = pattern(#"\b(?:(?:should|shall|may|can|could)\s+(?:I|we)|whether\s+(?:I|we)\s+(?:should|may|can)|(?:is|would) it (?:be )?(?:okay|ok|all right|acceptable) if (?:I|we))\s+"#)
     private static let informationSlot = pattern(#"\b(?:(?:which|what) (?:[\p{L}’-]+ ){0,4}|(?:where|when|how|why) )$"#)
     private static let interpretReference = pattern(#"^\s*(?:use|read|cite|list|enter|look for)\b"#)
@@ -182,8 +167,6 @@ enum MailAutomaticReplyEligibility {
     private static let requestForInformation = pattern(#"^(?:ask (?:what|where|when|which|who|how)|(?:get|have|see|obtain) (?:a copy|(?:the|your) (?:details|address|reference number|tracking number)))\b"#)
 
     private static func requestsGoAhead(_ text: String) -> Bool {
-        // Keep exemptions local to each question. A reference in the preceding
-        // sentence cannot authorize changing a reservation or spending money.
         for match in sentence.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let range = Range(match.range, in: text) else { continue }
             let clause = String(text[range])
@@ -191,8 +174,6 @@ enum MailAutomaticReplyEligibility {
             for (index, modal) in modals.enumerated() {
                 guard let trigger = Range(modal.range, in: clause) else { continue }
                 let before = String(clause[..<trigger.lowerBound])
-                // “Which reference should I use?” asks for a value. “Should I change
-                // the reference?” asks the owner to authorize an action.
                 if matches(informationSlot, before) { continue }
                 let end = index + 1 < modals.count ? Range(modals[index + 1].range, in: clause)!.lowerBound : clause.endIndex
                 let after = String(clause[trigger.upperBound..<end])
@@ -207,8 +188,6 @@ enum MailAutomaticReplyEligibility {
 
     enum Request { case yes, no, unknown }
 
-    // English cues are positive evidence for an unattended run; other or ambiguous
-    // wording can still be handled when the owner explicitly invokes the composer.
     static func request(in text: String, established: Bool) -> Request {
         if matches(noReply, text) || (!established && matches(solicitation, text)) { return .no }
         if matches(choice, text) || requestsGoAhead(text) { return .unknown }

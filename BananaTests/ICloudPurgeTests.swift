@@ -1,14 +1,11 @@
 import XCTest
 
-/// The private database, held in memory: zones and subscriptions per container.
 @MainActor
 final class FakePurgeCloudKit: ICloudPurgeCloudKit {
     var zones: [String: Set<String>] = [:]
     var subscriptions: [String: Set<String>] = [:]
-    /// Listed, but gone by the time they're deleted (another device purged meanwhile).
     var vanishing: Set<String> = []
     var offline = false
-    /// Run at every call (a test changes the world mid-run).
     var onCall: (() -> Void)?
     private(set) var deletedZones: [String] = []
     private(set) var deletedSubscriptions: [String] = []
@@ -60,7 +57,6 @@ final class FakePurgeCloudKit: ICloudPurgeCloudKit {
     }
 }
 
-/// iCloud Drive, held in memory: the files of each reachable container, by path.
 @MainActor
 final class FakePurgeDrive: ICloudPurgeDrive {
     var reachable: Set<String> = []
@@ -85,7 +81,6 @@ final class FakePurgeDrive: ICloudPurgeDrive {
     }
 }
 
-/// iCloud's key-value store, held in memory, counting what was written.
 final class PurgeKeyValues: LegacyKeyValueStore {
     var values: [String: Any] = [:]
     private(set) var writes: [String] = []
@@ -97,9 +92,6 @@ final class PurgeKeyValues: LegacyKeyValueStore {
     func synchronize() -> Bool { synchronized += 1; return true }
 }
 
-/// The purge (docs/design/DATA-PLATFORM.md §8 step 4): its gate, what it deletes, the kept keys,
-/// idempotency, the weekly repeat, and never while a tier writes iCloud. Against fakes: nothing
-/// here touches iCloud.
 @MainActor
 final class ICloudPurgeTests: XCTestCase {
     private let container = "iCloud.test.banana"
@@ -114,7 +106,6 @@ final class ICloudPurgeTests: XCTestCase {
     private var now = Date()
     private var logs: [String] = []
 
-    /// Not Banana's: left alone.
     private let otherZone = "Elsewhere"
 
     override func setUp() async throws {
@@ -167,7 +158,6 @@ final class ICloudPurgeTests: XCTestCase {
             now: { [unowned self] in self.now }, log: { [unowned self] in self.logs.append($0) }))
     }
 
-    /// Both tiers past their seed: personal flipped, health held (no consent).
     private func situation(asked: Bool = true, icloud: String? = "purge", _ edit: (inout MoveOver.State) -> Void = { _ in })
     -> ICloudPurge.Situation {
         var move = MoveOver.State()
@@ -186,8 +176,6 @@ final class ICloudPurgeTests: XCTestCase {
         XCTAssertEqual(drive.removed, [], line: line)
         XCTAssertNotNil(defaults.data(forKey: "ckSyncEngine.controls.state"), line: line)
     }
-
-    // MARK: - The gate
 
     func testEachMissingConditionDeletesNothing() async {
         let cases: [(String, ICloudPurge.Situation, ICloudPurge.Skip)] = [
@@ -211,16 +199,12 @@ final class ICloudPurgeTests: XCTestCase {
     }
 
     func testNeverWhileATierWritesICloud() async {
-        // The modes say readWrite (the modes made with the platform off, nothing moved), whatever the
-        // state says.
         let writing = LegacyCloudModeStore(defaults: UserDefaults(suiteName: "icloud-purge-rw-\(UUID().uuidString)")!,
                                            account: "acc", enabled: false)
         let outcome = await purge(modes: writing).runIfDue(situation())
         XCTAssertEqual(outcome, .skipped(.notFlipped(.personal)))
         assertNothingDeleted()
 
-        // Current mode stores refuse health writes altogether. Inject a legacy/invalid writer
-        // at the purge boundary so the safety gate remains tested independently of that floor.
         let half = ICloudPurge(ICloudPurge.Dependencies(
             cloudKit: cloudKit, drive: drive, keyValues: keyValues, keyValueCopies: defaults,
             container: container, legacyContainer: legacy, iCloudAllowed: true,
@@ -234,8 +218,6 @@ final class ICloudPurgeTests: XCTestCase {
     }
 
     func testATierWritingAgainMidRunStopsEveryLaterStep() async {
-        // The modes say read-only and the purge's turning-off doesn't take; then a tier writes
-        // again as the first CloudKit call is made.
         var mode = LegacyCloudMode.readOnly
         let purge = ICloudPurge(ICloudPurge.Dependencies(
             cloudKit: cloudKit, drive: drive, keyValues: keyValues, keyValueCopies: defaults,
@@ -265,8 +247,6 @@ final class ICloudPurgeTests: XCTestCase {
         guard case .done = outcome else { return XCTFail("\(outcome)") }
     }
 
-    // MARK: - What goes
-
     func testTheFullSetOfDeletes() async throws {
         let purge = purge()
         let outcome = await purge.runIfDue(situation())
@@ -295,7 +275,6 @@ final class ICloudPurgeTests: XCTestCase {
         XCTAssertEqual(report.zonesGone, 0)
         XCTAssertEqual(report.keysRemoved, 18)
 
-        // This device's bookkeeping for the zones goes; its data and other settings stay.
         for key in ["ckSyncEngine.controls.state", "ckSyncEngine.fitness.revisions", "zonePoll.wellness",
                     "dbChanges.private.token", "mealsPush.subscribed.v1"] {
             XCTAssertNil(defaults.object(forKey: key), key)
@@ -307,7 +286,6 @@ final class ICloudPurgeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("wellness.json").path))
         XCTAssertEqual(report.localCleared, 5 + ICloudPurge.LocalState.files.count)
 
-        // The legacy channels stay off; the run is kept for the weekly repeat.
         XCTAssertEqual(modes.mode(.personal), .off)
         XCTAssertEqual(modes.mode(.health), .off)
         XCTAssertEqual(purge.record.purgedAt, now)
@@ -326,8 +304,6 @@ final class ICloudPurgeTests: XCTestCase {
         XCTAssertFalse(ICloudPurge.keys.contains("podcastPeerGroupToken.v1"))
     }
 
-    /// A key no store has read since the move: its value is kept on this device before it leaves
-    /// iCloud, and a copy already made isn't overwritten.
     func testAKeyNotReadSinceTheMoveKeepsItsDeviceCopy() async {
         defaults.set(["v": Data("mine".utf8)], forKey: LegacyKVS.localKey("modules"))
         _ = await purge().runIfDue(situation())
@@ -355,8 +331,6 @@ final class ICloudPurgeTests: XCTestCase {
         XCTAssertNil(report.legacyReachable)
         XCTAssertEqual(drive.files.filter { $0.hasPrefix(FakePurgeDrive.documents(legacy).path) }.count, 3)
     }
-
-    // MARK: - Idempotent, retried, weekly
 
     func testASecondRunDeletesNothingNew() async {
         _ = await purge().runIfDue(situation())
@@ -421,7 +395,6 @@ final class ICloudPurgeTests: XCTestCase {
         let same = await first.runIfDue(situation())
         XCTAssertEqual(same, .skipped(.ranThisLaunch))
 
-        // An old build makes a zone again.
         cloudKit.zones[container]?.insert("Progress")
         newLaunch()
         now = now.addingTimeInterval(86_400)

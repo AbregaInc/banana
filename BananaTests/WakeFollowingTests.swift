@@ -1,7 +1,5 @@
 import XCTest
 
-/// A routine can follow your wake-up as one follows a workout (`WakeFollowing`): it starts at the
-/// day's wake plus its minutes, and moves when the wake does.
 final class WakeFollowingTests: XCTestCase {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -14,7 +12,6 @@ final class WakeFollowingTests: XCTestCase {
     }
 
     func testItStartsItsMinutesAfterTheDaysPlannedWake() {
-        // An early meeting moved Wednesday's wake to 5:40.
         let start = WakeFollowing.start(on: at(7, 0), plannedWake: at(7, 5, 40), wakeRoutine: (6, 30), own: (8, 0),
                                         minutesAfter: 15, calendar: calendar)
         XCTAssertEqual(start, at(7, 5, 55))

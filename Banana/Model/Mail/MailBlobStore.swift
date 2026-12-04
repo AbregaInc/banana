@@ -10,7 +10,6 @@ struct MailStoredContent: Sendable {
     var plain: String?
 }
 
-/// Original provider content. Preparation and index promotion happen only after this commit.
 struct MailBlobStore: Sendable {
     let stores: MailStores
     enum Failure: Error { case incomplete, invalidIdentity, corrupt, removed }
@@ -29,13 +28,6 @@ struct MailBlobStore: Sendable {
         let plain = try extraction.plain.map { try MailBlobCodec.encode(Data($0.utf8)) }
         let bytes = headerData.count + structureData.count + (html?.count ?? 0) + (plain?.count ?? 0)
         try await stores.blobs.write { db in
-            // Keep this check inside the serialized blob write. If index deletion
-            // happens after the check, its following cleanup waits for this write;
-            // if cleanup already ran, the retained tombstone rejects this late body.
-            // Use the existing serialized index connection for this tiny read.
-            // Acquiring a pooled reader here can block behind unrelated list
-            // snapshots while holding the blob writer. No extra connection/cache
-            // is needed. Index writers must never synchronously wait on blobs.
             let removed = try stores.index.writeWithoutTransaction { index in
                 try Bool.fetchOne(index, sql: "SELECT EXISTS(SELECT 1 FROM tombstone t JOIN account a ON a.account_pk=t.account_pk WHERE a.email=? AND t.gmail_id=?)",
                     arguments: [account, id]) == true
@@ -56,7 +48,6 @@ struct MailBlobStore: Sendable {
         }
     }
 
-    /// Recover a missing indexed identity from the original headers without decoding the body.
     func parsedSender(account: String, messageID: String) async throws -> (address: MailAddress, authenticated: Bool)? {
         try await stores.blobs.read { db in
             guard let data = try Data.fetchOne(db, sql: "SELECT headers FROM content WHERE account=? AND gmail_id=? AND level=2",
@@ -91,7 +82,6 @@ struct MailBlobStore: Sendable {
         }
     }
 
-    /// Nonisolated async work stays off the main actor. Reading never invokes HTML parsing.
     func prepare(account: String, messageID: String, at: Int64) async throws -> MailPreparedBody? {
         guard let content = try await content(account: account, messageID: messageID) else { return nil }
         try Task.checkCancellation()

@@ -1,8 +1,6 @@
 #if BANANA_AI
 import SwiftUI
 
-/// An answer as a report carries it: the prompt before it, the answer, the conversation up to it
-/// and the tool calls made in it. For an eval case (tools/reports/ai_case.py).
 struct AssistantAnswerReport: Encodable {
     struct Message: Encodable { var role: String; var text: String }
     var conversation: String?
@@ -14,7 +12,6 @@ struct AssistantAnswerReport: Encodable {
 }
 
 extension ProblemReportPageContext {
-    /// The answer `id`, or the newest one. `rating` is "down" for a 👎.
     @MainActor
     static func assistant(answer id: String? = nil, rating: String? = nil) -> ProblemReportPageContext? {
         let store = AssistantStore.shared
@@ -39,7 +36,6 @@ extension ProblemReportPageContext {
     }
 }
 
-/// A quiet 👍 / 👎 under an answer. 👍 is counted; 👎 opens Report a problem with the answer.
 struct AnswerRating: View {
     let messageID: String
     @State private var rated: ProblemReport.Rating?

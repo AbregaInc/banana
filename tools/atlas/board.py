@@ -22,7 +22,6 @@ ATLAS = ROOT / "design-atlas"
 SHOTS = ATLAS / "screens"
 IMAGES = ATLAS / "board-images"
 
-# Shown size on the canvas (CSS px) and the uploaded image's width (2x).
 SIZE = {"phone": (260, 565), "pad": (420, 560), "mac": (660, 420), "watch": (208, 248)}
 AREA_DEVICE = {"ipad": "pad", "mac": "mac", "watch": "watch"}
 
@@ -52,8 +51,6 @@ def present(m: dict) -> list:
     return [s for s in m["screens"] if shot_path(s).exists()]
 
 
-# MARK: - images
-
 def images() -> None:
     from PIL import Image
     for s in present(manifest()):
@@ -67,8 +64,6 @@ def images() -> None:
     print(IMAGES)
 
 
-# MARK: - layout
-
 def layout(area: dict, screens: list) -> tuple[dict, list]:
     """Column and row for each screen reached from the first; the rest are states."""
     ids = [s["id"] for s in screens]
@@ -81,7 +76,7 @@ def layout(area: dict, screens: list) -> tuple[dict, list]:
                 depth[t] = depth[here] + 1
                 order.append(t)
     columns: dict[int, list] = {}
-    for i in ids:  # manifest order within a column
+    for i in ids:
         if i in depth:
             columns.setdefault(depth[i], []).append(i)
     place = {i: (c, r) for c, col in columns.items() for r, i in enumerate(col)}
@@ -171,7 +166,6 @@ def area_board(m: dict, area: dict, screens: list, assets: dict) -> tuple[str, i
             out.append(s["note"])
         return out
 
-    # Which arrows are drawn: into the next column only.
     drawn: dict[str, set] = {}
     for s in screens:
         if s["id"] not in place:
@@ -181,7 +175,6 @@ def area_board(m: dict, area: dict, screens: list, assets: dict) -> tuple[str, i
     captions = {s["id"]: caption(s, drawn.get(s["id"], set())) for s in screens}
     cap_lines = {i: sum(text_lines(line, cw // 7) for line in lines) for i, lines in captions.items()}
 
-    # Levels run down the board (the first screen at the top), siblings side by side.
     nlevels = max((c for c, _ in place.values()), default=0) + 1
     per_level = {lv: max(r for c, r in place.values() if c == lv) + 1 for lv in range(nlevels)}
     HG, VG = 80, 170
@@ -197,7 +190,6 @@ def area_board(m: dict, area: dict, screens: list, assets: dict) -> tuple[str, i
     parts.append(f'<div style="position: absolute; left: {M}px; top: {M}px; font-size: 40px; line-height: 48px; font-weight: 700; letter-spacing: -0.5px">{esc(area["title"])}</div>')
     parts.append(f'<div style="position: absolute; left: {M}px; top: {M + 60}px; width: 980px; font-size: 18px; line-height: 28px; color: {MUTED}">{esc(area["summary"])}</div>')
 
-    # A plain chain (one screen a level) reads better left to right.
     chain = nlevels > 2 and max(per_level.values()) == 1
     if chain:
         row_y = flow_top
@@ -210,7 +202,6 @@ def area_board(m: dict, area: dict, screens: list, assets: dict) -> tuple[str, i
     def bottom_of(lv: int) -> int:
         return level_y[lv] + 30 + ih + 12 + level_cap[lv] * 18 + 18
 
-    # Arrows first (paint order), then the screens.
     for s in screens:
         if s["id"] not in place:
             continue
@@ -292,7 +283,6 @@ def main_board(m: dict, counts: dict) -> tuple[str, int, int]:
     p.append(f'<div style="position: absolute; left: {M}px; top: {M + 84}px; width: 1000px; font-size: 20px; line-height: 30px; color: {MUTED}">'
              "Every page and state of the app as built, on iPhone, iPad, Mac and Apple Watch, with the taps that lead from one to the next. "
              "Made so a designer can see the whole of it before cleaning it up. Each area below is one board: read it left to right.</div>")
-    # How the app is held together: the shell.
     y0 = 300
     p.append(f'<div style="position: absolute; left: {M}px; top: {y0}px; font-size: 24px; line-height: 32px; font-weight: 700">How it fits together (iPhone)</div>')
     tabs = [("Plan", "Day and week of the calendar"), ("Body", "Workouts · Food · Taken"), ("Notes", "Voice and written"),
@@ -319,7 +309,6 @@ def main_board(m: dict, counts: dict) -> tuple[str, int, int]:
         p.append(f'<div style="position: absolute; left: {x}px; top: {ty}px; width: {cw}px; height: {ch}px; box-sizing: border-box; padding: 12px; display: flex; '
                  f'align-items: center; justify-content: center; text-align: center; background: {CARD}; border: 1px solid #d9dade; border-radius: 14px; font-size: 15px; line-height: 21px">'
                  f'<span><b>{esc(name)}</b><br>{esc(sub)}</span></div>')
-    # Reading notes.
     ny = ty + ch + 72
     notes = [
         f"{sum(counts.values())} screens: iPhone {counts.get('phone', 0)}, iPad {counts.get('pad', 0)}, Mac {counts.get('mac', 0)}, Watch {counts.get('watch', 0)}.",

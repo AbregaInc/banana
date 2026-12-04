@@ -1,15 +1,10 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The list column: its header, and the list under it. The list host is made again when the
-/// place changes, because it is built on that place's feed (`.id(scope)`). The list scrolls on
-/// through the whole place: older mail is asked for ahead of the screen, and its last row says
-/// whether more is coming (`MailPaging`, `MailListStatusRow`).
 struct MailListColumn: View {
     let session: MailSession
     let arrangement: MailArrangement
     let scope: MailScope
-    /// The new shells search from their field: no search row of the page's own.
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
 
@@ -33,24 +28,18 @@ struct MailListColumn: View {
     }
 }
 
-/// The place, how many it holds, and the reading pane's toggle. With no control column the
-/// place's name is a menu of places, which is how a phone changes place. It watches the feed
-/// for the count: that publishes once per action, never for a cursor move.
 private struct MailListHeader: View {
     let session: MailSession
     @ObservedObject var feed: MailListFeed
     let arrangement: MailArrangement
     let scope: MailScope
-    /// The bottom-bar shell's one top row: a large name whose menu holds places and accounts.
     @Environment(\.bottomBarShell) private var bottomBarShell
-    /// The wide shell has the place's name in its toolbar: not again over the list.
     @Environment(\.wideShell) private var wideShell
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var textSize
     #endif
 
     var body: some View {
-        // An upright iPad's top row (`MailShellTopRow`) names the place over both columns.
         if !(bottomBarShell && arrangement.showsPane) { header }
     }
 
@@ -58,7 +47,6 @@ private struct MailListHeader: View {
         HStack(alignment: headerAlignment, spacing: DS.Space.s) {
             if !wideShell { title }
             if bottomBarShell, case .search = scope.place {
-                // A search the field opened: the way back to the inbox, beside its name.
                 Button { session.show(.inbox) } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
@@ -164,7 +152,6 @@ private struct MailListHeader: View {
     }
 }
 
-/// An emptied list (MAIL-UX 7.8): the place stays in front and says so.
 private struct MailEmptyState: View {
     @ObservedObject var feed: MailListFeed
     let scope: MailScope
@@ -218,8 +205,6 @@ private struct MailEmptyState: View {
     }
 }
 
-/// A search the shell's field opened, back in that field to change: the first item of the
-/// place menu while a search shows (the page has no search field of its own).
 struct MailEditSearchButton: View {
     let expression: String
 
@@ -233,14 +218,11 @@ struct MailEditSearchButton: View {
     }
 }
 
-/// The same live filter control as Calendar, Notes and Workouts. Search scopes keep
-/// the existing account and mailbox flags and continue using bounded disk-index pages.
 private struct MailSearchField: View {
     let session: MailSession
     let scope: MailScope
     @State private var filter = LiveFilter(scope: "mail")
     @State private var returnScope: MailScope?
-    /// `--mail-search-typed <words>` (Debug): the search field opens with words typed in it.
     private static var typed: String? {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments

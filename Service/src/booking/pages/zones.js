@@ -1,7 +1,3 @@
-// What the zone picker searches beyond the zone names: abbreviations, countries and cities that have
-// no zone of their own, and the major cities it shows, by offset, before anything is typed. Sent in
-// the page's data rather than the script (the script's budget is for code).
-
 export const ALIASES = "America/Los_Angeles:pst pdt pacific la sf san francisco seattle california|America/Denver:mst mdt mountain colorado utah|America/Phoenix:arizona" +
   "|America/Chicago:cst cdt central texas dallas houston austin|America/New_York:est edt eastern nyc ny boston miami washington dc atlanta" +
   "|America/Anchorage:alaska|Pacific/Honolulu:hawaii hst|America/Toronto:canada ontario|America/Mexico_City:mexico|America/Sao_Paulo:brazil brt rio" +

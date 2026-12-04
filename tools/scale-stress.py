@@ -33,7 +33,6 @@ if not 0 <= a.idle_seconds <= 60:
 def run(*args, check=True):
     return subprocess.run(args, check=check, text=True, capture_output=True, timeout=300)
 
-# simctl only: never install on a physical device or launch the Mac production app.
 devices = json.loads(run('xcrun', 'simctl', 'list', 'devices', 'available', '-j').stdout)['devices']
 if not any(d['udid'] == a.device for group in devices.values() for d in group):
     p.error('device must be an available Simulator UUID')
@@ -53,7 +52,7 @@ commit = run('git', '-C', str(ROOT), 'rev-parse', 'HEAD').stdout.strip()
 failed = False
 for days in a.days:
     run('xcrun', 'simctl', 'terminate', a.device, bundle, check=False)
-    report_path.unlink(missing_ok=True)  # Only this harness's prior result, never user data.
+    report_path.unlink(missing_ok=True)
     idle_path.unlink(missing_ok=True)
     host_load = os.getloadavg()
     started = time.monotonic()
@@ -96,7 +95,6 @@ for days in a.days:
         regressions = []
         for metric in report['metrics']:
             before = old[metric['name']]['medianMS']
-            # Both an absolute floor and a relative margin: don't fail on sub-ms timer noise.
             if metric['medianMS'] - before > max(5, before * .25):
                 regressions.append(metric['name'])
         if report['residentMB'] - baseline['residentMB'] > max(64, baseline['residentMB'] * .20):

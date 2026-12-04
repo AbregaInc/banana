@@ -1,14 +1,9 @@
 #if DEBUG || MAIL_FIXTURES
 import XCTest
 
-/// The Drafts place (MAIL-UX 6.6): every draft he has written something into, replies and new
-/// messages, newest first, with who it is to, what it is called and what it begins with; choosing
-/// one opens its composer; discarding from there has Undo. And what a reply draft left in its
-/// conversation stays.
 @MainActor
 final class MailDraftsPlaceTests: XCTestCase {
 
-    /// Three drafts, written a minute apart: a new message, a reply and another new message.
     private func threeDrafts(_ h: MailWriteHarness) async -> [MailDraftID] {
         var ids: [MailDraftID] = []
         let first = await h.newMessage()
@@ -47,7 +42,6 @@ final class MailDraftsPlaceTests: XCTestCase {
         XCTAssertEqual(rows[0].people, [], "nobody yet")
         XCTAssertEqual(rows[2].reason, .draft(firstLine: "Are you free on Thursday?"))
 
-        // What the row says, as the list draws it.
         let displays = rows.map { MailRowDisplay($0, now: h.session.now) }
         XCTAssertEqual(displays.map(\.who), ["No recipient", "Sam Lee", "pat@quinn.example"])
         XCTAssertEqual(displays.map(\.subject), ["No one yet", "Q3 numbers before Thursday", "Lunch"])

@@ -4,9 +4,6 @@ import UIKit
 import AppKit
 #endif
 
-// A single native backing store retains grid pixels independently of event redraws.
-// AppKit needs an explicitly retained image: a transparent sibling otherwise causes
-// underlying views to redraw. Keep only the current size/scale/style, never page history.
 @MainActor
 final class CalendarGridView: PlatformView {
     var paint: ((CGRect) -> Void)?

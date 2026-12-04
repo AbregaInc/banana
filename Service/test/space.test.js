@@ -1,5 +1,3 @@
-// The space core (src/space.js) on node:sqlite: the merge fixtures shared with the app, convergence
-// across simulated devices, paging, retries, clamping, and the checks a sync makes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -82,8 +80,6 @@ test("canonical JSON sorts keys at every depth and compares as UTF-8, null lowes
   assert.equal(space.compareValues(false, null), 1);
 });
 
-// ---- convergence: a tiny client, as the app's mirror will be (DATA-PLATFORM.md §3, §4, §6) ----
-
 function rng(seed) {
   let a = seed >>> 0;
   return () => {
@@ -96,7 +92,6 @@ function rng(seed) {
 }
 
 function device(name, skew, world) {
-  // issued: every clock this device made, with the offset it had then (to stamp it again).
   const me = { name, offset: 0, last: "", seen: "", records: new Map(), pending: new Map(), cursor: 0, issued: new Map() };
   const top = (a, b) => (a > b ? a : b);
   const ms = (c) => Number(c.slice(0, 13));
@@ -131,9 +126,6 @@ function device(name, skew, world) {
     since: me.cursor,
     changes: withChanges ? [...me.pending.values()].map((p) => ({ type: p.type, id: p.id, set: { ...p.set }, clocks: { ...p.clocks }, delete: p.delete })) : [],
   });
-  // A "clock" rejection: every clock this device made too far ahead is stamped again with the
-  // offset it has now learned (its own time less the error), wherever it is: what's waiting to go,
-  // its own records, and the test's list of edits. Then it issues from there.
   me.restamp = (most) => {
     const moved = new Map();
     for (const [c, offset] of [...me.issued]) {
@@ -159,7 +151,6 @@ function device(name, skew, world) {
     const localNow = world.t + skew + me.offset;
     if (Math.abs(answer.now - localNow) > 30_000) me.offset += answer.now - localNow;
     if (answer.rejected.some((r) => r.reason === "clock")) me.restamp(answer.now + 5 * 60_000);
-    // An outgoing field is done once the space holds its clock or a higher one (a higher one won).
     for (const a of answer.applied) {
       const p = me.pending.get(key(a.type, a.id));
       Object.values(a.clocks).forEach(me.receive);
@@ -185,11 +176,11 @@ function converge(seed) {
   const pick = (list) => list[Math.floor(random() * list.length)];
   const world = { t: NOW, edits: [] };
   const p = port();
-  const skews = [0, 4 * 60_000, -4 * 60_000, 7 * 60_000, 90_000];   // one device 7 min fast: clamped until it learns
+  const skews = [0, 4 * 60_000, -4 * 60_000, 7 * 60_000, 90_000];
   const devices = skews.map((s, i) => device(`dev${i}`, s, world));
   const records = Array.from({ length: 20 }, (_, i) => (i < 15 ? ["core.smartSettings", `s${i}`] : ["podcast.progress", `p${i}`]));
   const values = [1, 2, 3, null, "x", "", [2, 1], { b: 1, a: 2 }, true];
-  const late = [];   // requests that reach the service again later (a duplicate on the network)
+  const late = [];
   let refused = 0;
   const page = () => ({ pageRecords: pick([3, 1000]), pageBytes: pick([400, 4 * 1024 * 1024]) });
   const send = (d, request) => {
@@ -202,16 +193,13 @@ function converge(seed) {
     let request = d.request();
     for (let pages = 0; pages < 50; pages++) {
       const answer = send(d, request);
-      // A request the network delivers again, a little later (one refused for its clocks isn't:
-      // a duplicate minutes late, after the clock came within reach, isn't how HTTP fails).
       if (lossy && random() < 0.1 && !answer.rejected.length) late.push(request);
-      // An edit made while the request was out, often to a field it carried: it must stay pending.
       if (lossy && request.changes.length && random() < 0.3) {
         const sent = pick(request.changes);
         d.edit(sent.type, sent.id, pick(Object.keys(sent.set).concat(sent.type === "podcast.progress" ? ["v"] : ["a"])), pick(values));
       }
-      if (lossy && random() < 0.2) return;           // the answer is lost: nothing changes on the device
-      if (lossy && random() < 0.1) d.take(send(d, request));   // sent twice, both answers read
+      if (lossy && random() < 0.2) return;
+      if (lossy && random() < 0.1) d.take(send(d, request));
       if (!d.take(answer)) return;
       request = d.request(false);
     }
@@ -227,7 +215,6 @@ function converge(seed) {
     else if (r < 0.95) syncOnce(d, { lossy: true });
     else if (late.length) send(d, late.splice(Math.floor(random() * late.length), 1)[0]);
   }
-  // Everyone comes online for good. Time passes too, past the fast device's clocks.
   for (let round = 0; round < 40 && (round < 3 || devices.some((d) => d.pending.size)); round++) {
     world.t += 30_000;
     for (const d of devices) syncOnce(d, { lossy: false });
@@ -236,8 +223,6 @@ function converge(seed) {
 
   const held = new Map(rows(p, "SELECT type, id, fields, clocks, deleted FROM records")
     .map((r) => [`${r.type}|${r.id}`, canonical({ fields: JSON.parse(r.fields), clocks: JSON.parse(r.clocks), deleted: r.deleted ?? null })]));
-  // And that state is what every edit ever made adds up to, worked out without the merge: per field
-  // the highest clock issued anywhere, and the highest delete clock.
   const expected = new Map();
   for (const e of world.edits) {
     const r = expected.get(e.key) ?? { fields: {}, clocks: {}, deleted: null };
@@ -260,8 +245,6 @@ test("convergence: devices with skewed clocks (one refused until it stamps again
   assert.ok(refused > 0, "the fast device was refused for its clock at least once");
 });
 
-// ---- the sync call ----
-
 test("paging: 1,000 records a page, `next` is the last one's seq, `more` until the end", () => {
   const p = port();
   for (let batch = 0; batch < 3; batch++) {
@@ -275,7 +258,6 @@ test("paging: 1,000 records a page, `next` is the last one's seq, `more` until t
   assert.deepEqual([second.changes.length, second.next, second.more], [200, 1200, false]);
   const empty = syncAs(p, [], { since: second.next }).answer;
   assert.deepEqual([empty.changes.length, empty.next, empty.more], [0, 1200, false]);
-  // A cursor past the head (the space was started over) reads from the start.
   assert.equal(syncAs(p, [], { since: 5000 }).answer.changes[0].seq, 1);
 });
 
@@ -295,7 +277,6 @@ test("paging: about 4 MB a page, and always at least one record", () => {
     if (!page.more) break;
   }
   assert.equal(total, 25);
-  // A page smaller than one record still carries it.
   assert.equal(syncAs(p, [], { pageBytes: 10 }).answer.changes.length, 1);
 });
 
@@ -309,10 +290,8 @@ test("a retry is not a change: no new seq, no history, but `applied` again", () 
   assert.deepEqual([again.answer.head, again.accepted.length], [1, 0]);
   assert.deepEqual(again.answer.applied.map((a) => a.clocks.title), [clock(NOW), clock(NOW)]);
   assert.equal(rows(p, "SELECT COUNT(*) AS n FROM history")[0].n, 1);
-  // A lower clock loses and changes nothing either; the answer shows the clock that's held.
   const older = syncAs(p, [{ ...change, set: { title: "Muesli" }, clocks: { title: clock(NOW - 1) } }]);
   assert.deepEqual([older.answer.head, older.answer.applied[0].clocks.title], [1, clock(NOW)]);
-  // A real edit: one history row with the changed field only.
   syncAs(p, [{ ...change, set: { title: "Porridge" }, clocks: { title: clock(NOW + 1) } }], { device: "mac-0001" });
   const h = rows(p, "SELECT seq, device, before, after FROM history ORDER BY seq");
   assert.deepEqual(h.map((r) => [r.seq, r.device]), [[1, "phone-0001"], [2, "mac-0001"]]);
@@ -323,20 +302,16 @@ test("a retry is not a change: no new seq, no history, but `applied` again", () 
 
 test("a clock more than 5 minutes ahead: the whole record is refused, until the device stamps it again; an edit made meanwhile stands", () => {
   const p = port();
-  const fast = (ms) => clock(ms + 10 * 60_000, 0, "phone");   // the phone is 10 minutes fast
+  const fast = (ms) => clock(ms + 10 * 60_000, 0, "phone");
   const phone = { type: "plan.extra", id: "e", set: { title: "Phone", note: "salty" }, clocks: { title: fast(NOW), note: fast(NOW) } };
   const first = syncAs(p, [phone]).answer;
   assert.deepEqual([first.rejected, first.applied, first.head, first.now], [[{ type: "plan.extra", id: "e", reason: "clock" }], [], 0, NOW]);
   assert.equal("clamped" in first, false);
 
-  // The Mac edits the title a second later.
   syncAs(p, [{ type: "plan.extra", id: "e", set: { title: "Mac" }, clocks: { title: clock(NOW + 1000, 0, "mac") } }], { device: "mac-0001", platform: "mac", now: NOW + 1000 });
-  // The phone's retries change nothing at all.
   for (let i = 0; i < 3; i++) assert.deepEqual(syncAs(p, [phone], { now: NOW + 2000 + i }).answer.rejected.map((r) => r.reason), ["clock"]);
   assert.deepEqual([rows(p, "SELECT value FROM meta WHERE key = 'head'")[0].value, rows(p, "SELECT COUNT(*) AS n FROM history")[0].n], ["1", 1]);
 
-  // Stamped again with the offset it learned (its edit was made at NOW): the note is taken; the
-  // title the Mac set later stays.
   const again = { ...phone, clocks: { title: clock(NOW), note: clock(NOW) } };
   const taken = syncAs(p, [again], { now: NOW + 3000 }).answer;
   assert.deepEqual(taken.rejected, []);
@@ -351,7 +326,6 @@ test("epoch: the same for the life of a space, new after a wipe", () => {
   assert.match(first.epoch, /^[0-9a-f]{24}$/);
   assert.equal(syncAs(p, [], { since: 1 }).answer.epoch, first.epoch);
   space.wipe(p, { space: "sp_acc", now: NOW });
-  // A wipe (its account deleted) gives the space a new epoch, and it takes no more syncs.
   assert.notEqual(rows(p, "SELECT value FROM meta WHERE key = 'epoch'")[0].value, first.epoch);
   assert.throws(() => syncAs(p, [], { since: 1 }), (e) => e.name === "SpaceClosed");
   assert.notEqual(syncAs(port(), []).answer.epoch, first.epoch, "every space its own");
@@ -371,7 +345,7 @@ test("a pull writes nothing; a request's own records come back in its answer", (
 });
 
 test("equal clocks from two devices: the greater value wins in either order", () => {
-  const c = clock(NOW, 0, "dup");   // only a duplicate (or a bug) makes two values with one clock
+  const c = clock(NOW, 0, "dup");
   for (const order of [["x", "y"], ["y", "x"]]) {
     const p = port();
     for (const [i, v] of order.entries()) syncAs(p, [{ type: "plan.extra", id: "e", set: { v: { pick: v } }, clocks: { v: c } }], { device: `dev-000${i}` });
@@ -387,8 +361,6 @@ test('a "__proto__" key inside a value is kept like any other', () => {
   const back = syncAs(p, []).answer.changes[0].fields.slots;
   assert.equal(canonical(back), '{"__proto__":{"x":1},"a":2}');
 });
-
-// ---- the trash (src/trash.js) ----
 
 async function trashSpace(n) {
   const p = port();
@@ -423,13 +395,11 @@ test("trash: a batch at a time until done, the next alarm set after each; a fail
   for (let i = 0; i < 3; i++) retries.push((await trashStep(again.p, down, { now: NOW, log: (l) => logs.push(l) })).next);
   assert.deepEqual(retries, [NOW + 60_000, NOW + 120_000, NOW + 240_000]);
   assert.match(logs[0], /^trash: batch failed \(Error\), try 1$/);
-  // The blob stayed on the list through the failures, and moves once R2 is back.
   assert.deepEqual(await trashStep(again.p, again.blobs, { now: NOW }), { next: null, wiped: false });
   assert.deepEqual([await again.blobs.list("s/"), (await again.blobs.list("trash/")).length], [[], 1]);
 });
 
 test("trash: bytes uploaded again come back, whether before, during or after their move", async () => {
-  // Before: the upload takes the sha off the list, and the batch skips it.
   const before = await trashSpace(1);
   space.withdrawConsent(before.p, "health", { space: "sp_acc" });
   space.setConsent(before.p, "health", { version: "1", at: NOW });
@@ -437,7 +407,6 @@ test("trash: bytes uploaded again come back, whether before, during or after the
   await trashStep(before.p, before.blobs, { now: NOW });
   assert.deepEqual(await before.blobs.list("s/"), [`s/sp_acc/${before.shas[0]}`]);
 
-  // During: the upload lands while the file moves; the batch moves it back.
   const during = await trashSpace(1);
   space.withdrawConsent(during.p, "health", { space: "sp_acc" });
   const racing = { ...during.blobs, async move(from, to) {
@@ -447,7 +416,6 @@ test("trash: bytes uploaded again come back, whether before, during or after the
   await trashStep(during.p, racing, { now: NOW });
   assert.deepEqual([await during.blobs.list("s/"), await during.blobs.list("trash/")], [[`s/sp_acc/${during.shas[0]}`], []]);
 
-  // After: the index says so ({restore: true}); the route brings the file back (test/sync.test.js).
   const after = await trashSpace(1);
   space.withdrawConsent(after.p, "health", { space: "sp_acc" });
   await trashStep(after.p, after.blobs, { now: NOW });
@@ -483,7 +451,6 @@ test("checks: unknown types, bad changes, hub-only types, the 256 KB cap", () =>
   ], { platform: "mac" });
   assert.deepEqual(answer.rejected.map((r) => r.reason), ["unknown_type", "bad", "bad", "bad", "bad", "bad", "bad", "hub_only", "too_large", "bad"]);
   assert.deepEqual([answer.head, answer.applied.length], [0, 0]);
-  // The iPhone writes hub types.
   assert.deepEqual(syncAs(p, [{ type: "core.hubStatus", id: "x", set: { v: 1 }, clocks: { v: c } }]).answer.rejected, []);
 });
 
@@ -493,7 +460,7 @@ test("blobs: a patch naming a blob not in the index is rejected until the blob i
   const change = { type: "notes.voiceNote", id: "n", set: { audio: ref }, clocks: { audio: clock(NOW) } };
   assert.deepEqual(syncAs(p, [change]).answer.rejected, [{ type: "notes.voiceNote", id: "n", reason: "blob_missing" }]);
   space.recordBlob(p, sha(1), 3, NOW, "notes.voiceNote");
-  space.recordBlob(p, sha(1), 999, NOW + 1, "notes.voiceNote");   // never overwritten
+  space.recordBlob(p, sha(1), 999, NOW + 1, "notes.voiceNote");
   assert.deepEqual(syncAs(p, [change]).answer.rejected, []);
   assert.deepEqual(rows(p, "SELECT sha, size FROM blobs"), [{ sha: sha(1), size: 3 }]);
 });
@@ -513,27 +480,23 @@ test("consent: T2 needs it, in the same transaction; withdrawing deletes T2 and 
 
   space.setConsent(p, "health", { version: "1", at: NOW, device: "phone-0001" });
   assert.deepEqual(space.recordBlob(p, sha(1), 1, NOW, "food.mealPhoto"), { ok: true, restore: false });
-  space.recordBlob(p, sha(5), 5, NOW, "health.workout");   // uploaded, never named by a patch
-  space.recordBlob(p, sha(3), 3, NOW, "health.workout");   // the same bytes as a T1 upload: stays T1
+  space.recordBlob(p, sha(5), 5, NOW, "health.workout");
+  space.recordBlob(p, sha(3), 3, NOW, "health.workout");
   const taken = syncAs(p, [meal, workout]).answer;
   assert.deepEqual([taken.rejected, taken.consents], [[], { health: true }]);
   syncAs(p, [{ ...meal, set: { title: "Porridge" }, clocks: { title: clock(NOW + 1) } }]);
   assert.deepEqual(space.counts(p), { "podcast.listen": 1, "food.meal": 1, "health.workout": 1 });
 
   const withdrawn = space.withdrawConsent(p, "health", { space: "sp_acc" });
-  // sha(5) goes though nothing named it; sha(3) is named by a T1 listen too, so it stays.
   assert.deepEqual({ ...withdrawn, blobs: withdrawn.blobs.sort() }, { records: 2, blobs: [sha(1), sha(5)] });
   assert.deepEqual(space.counts(p), { "podcast.listen": 1 });
   assert.deepEqual(rows(p, "SELECT type FROM history"), [{ type: "podcast.listen" }]);
   assert.deepEqual(rows(p, "SELECT sha FROM blobs ORDER BY sha").map((r) => r.sha), [sha(2), sha(3)]);
   assert.deepEqual(space.trashList(p, 10), { space: "sp_acc", wiping: null, shas: [sha(1), sha(5)] });
 
-  // A batch that comes after can't bring T2 back.
   const after = syncAs(p, [{ ...meal, set: { title: "Again" }, clocks: { title: clock(NOW + 5) } }]).answer;
   assert.deepEqual([after.rejected.map((r) => r.reason), after.consents], [["consent"], { health: false }]);
-  // Withdrawing again is harmless.
   assert.deepEqual(space.withdrawConsent(p, "health", { space: "sp_acc" }), { records: 0, blobs: [] });
-  // A retried yes keeps its first time.
   space.setConsent(p, "health", { version: "1", at: NOW + 9 });
   space.setConsent(p, "health", { version: "1", at: NOW + 99 });
   assert.equal(rows(p, "SELECT at FROM consent")[0].at, NOW + 9);
@@ -550,15 +513,12 @@ test('keep "latest": a new Health snapshot sends the one before to the trash, un
   assert.equal(second.trashed, 1);
   assert.deepEqual(space.trashList(p, 10), { space: "sp_acc", wiping: null, shas: [sha(1)] });
   assert.deepEqual(rows(p, "SELECT sha FROM blobs ORDER BY sha").map((r) => r.sha), [sha(2), sha(3), sha(4)]);
-  // Both versions stay in the history; the first one's blob is gone.
   assert.equal(rows(p, "SELECT COUNT(*) AS n FROM history WHERE type = 'health.snapshot'")[0].n, 2);
 
-  // A blob another type names (here a workout's samples, kept forever) stays when the snapshot moves on.
   syncAs(p, [{ type: "health.workout", id: "w", set: { samples: { $blob: sha(3) } }, clocks: { samples: clock(NOW) } }], { space: "sp_acc" });
   syncAs(p, [snapshot(3, NOW + 2)], { space: "sp_acc" });
   assert.equal(syncAs(p, [snapshot(4, NOW + 3)], { space: "sp_acc" }).trashed, 0);
   assert.deepEqual(space.trashList(p, 10).shas, [sha(1), sha(2)]);
-  // An older snapshot arriving late loses and trashes nothing; other types never trash.
   assert.equal(syncAs(p, [snapshot(1, NOW - 5)], { space: "sp_acc" }).trashed, 0);
   syncAs(p, [{ type: "health.workout", id: "w", set: { samples: { $blob: sha(4) } }, clocks: { samples: clock(NOW + 9) } }], { space: "sp_acc" });
   assert.ok(rows(p, "SELECT 1 FROM blobs WHERE sha = ?", sha(3)).length, "the workout's old samples stay");
@@ -659,8 +619,6 @@ test("web revisions cover consent purge/regrant and calendar edits without repea
   space.setCalendarPreference(p,request);assert.deepEqual(space.webStatus(p,['core.smartSettings']).revisions,changed);
 });
 
-// ---- bytes no record names, and what a space holds ----
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 const listenChange = (id, blob, ms) => ({ type: "podcast.listen", id, set: { route: { $blob: blob, size: 9, ext: "route" } }, clocks: { route: clock(ms) } });
 
@@ -674,7 +632,6 @@ test("uploaded bytes no record names go to the trash after the wait; named bytes
     assert.ok(await blobs.put(`s/sp_acc/${h[n]}`, [new TextEncoder().encode(`route ${n}`)], { sha256: h[n] }));
     space.recordBlob(p, h[n], n, NOW, "podcast.listen", "sp_acc");
   }
-  // 1 is named by a record; 2 never is; 3 is uploaded again a day before the wait is over.
   assert.equal(syncAs(p, [listenChange("l1", h[1], NOW)]).answer.rejected.length, 0);
   space.recordBlob(p, h[3], 3, NOW + space.UNNAMED_GRACE - DAY_MS, "podcast.listen", "sp_acc");
   assert.deepEqual(space.collectUnnamed(p, NOW + space.UNNAMED_GRACE - 1), { trashed: 0, next: NOW + space.UNNAMED_GRACE });
@@ -684,7 +641,6 @@ test("uploaded bytes no record names go to the trash after the wait; named bytes
   await trashStep(p, blobs, { now: NOW + space.UNNAMED_GRACE });
   assert.deepEqual((await blobs.list("s/sp_acc/")).sort(), [`s/sp_acc/${h[1]}`, `s/sp_acc/${h[3]}`].sort());
   assert.deepEqual(await blobs.list("trash/sp_acc/"), [`trash/sp_acc/${h[2]}`]);
-  // A record that names the collected bytes is refused, and the upload that follows brings them back.
   assert.deepEqual(syncAs(p, [listenChange("l2", h[2], NOW + 1)], { now: NOW + space.UNNAMED_GRACE }).answer.rejected.map((r) => r.reason), ["blob_missing"]);
   assert.deepEqual(space.recordBlob(p, h[2], 2, NOW + space.UNNAMED_GRACE, "podcast.listen", "sp_acc"), { ok: true, restore: true });
 });
@@ -693,7 +649,7 @@ test("a blob a current record names is never collected, even when the index hold
   const p = port();
   space.recordBlob(p, sha(4), 4, NOW, "podcast.listen", "sp_acc");
   syncAs(p, [listenChange("l1", sha(4), NOW)]);
-  p.exec("DELETE FROM blob_refs");   // a space from before references were kept
+  p.exec("DELETE FROM blob_refs");
   assert.deepEqual(space.collectUnnamed(p, NOW + 10 * space.UNNAMED_GRACE), { trashed: 0, next: null });
   assert.equal(rows(p, "SELECT COUNT(*) AS n FROM blobs")[0].n, 1);
   assert.equal(rows(p, "SELECT COUNT(*) AS n FROM blob_refs WHERE sha = ?", sha(4))[0].n, 1, "the reference is written, so it is not looked at again");
@@ -723,7 +679,7 @@ test("usage: blobs by type and month, unnamed bytes, record and history sizes", 
 
 test("a space that only syncs still finds its unnamed bytes: looked at once a day, and it learns its own id", () => {
   const p = port();
-  space.recordBlob(p, sha(7), 7, NOW, "podcast.listen");   // from before uploads named the space
+  space.recordBlob(p, sha(7), 7, NOW, "podcast.listen");
   assert.equal(space.unnamedDue(p, NOW + 1), NOW + space.UNNAMED_GRACE);
   assert.equal(space.unnamedDue(p, NOW + 2), null, "once a day");
   assert.deepEqual(space.collectUnnamed(p, NOW + space.UNNAMED_GRACE), { trashed: 0, next: null }, "no id yet: nothing moves");

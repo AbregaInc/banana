@@ -1,6 +1,5 @@
 import XCTest
 
-/// Nutrition Facts as text recognition reads them off a package.
 final class NutritionLabelParserTests: XCTestCase {
     func testATraderJoesStyleLabel() throws {
         let label = try XCTUnwrap(NutritionLabelParser.parse("""
@@ -31,8 +30,6 @@ final class NutritionLabelParserTests: XCTestCase {
         XCTAssertEqual(label.per100g.calories, 150, accuracy: 0.001)
     }
 
-    /// What the camera actually makes of one: the big calories number on its own line, an O for a
-    /// zero, words run together, the serving's weight on the line after.
     func testTextRecognitionNoise() throws {
         let label = try XCTUnwrap(NutritionLabelParser.parse([
             "Nutrition Facts", "8 servings per container", "Servingsize", "2/3 cup (55g)",
@@ -82,8 +79,6 @@ final class NutritionLabelParserTests: XCTestCase {
         XCTAssertNil(ProductNameReading.name(from: []))
     }
 
-    /// Without the serving's weight nothing can be scaled to what was eaten; without calories it
-    /// isn't a nutrition label.
     func testNothingWithoutAWeightOrCalories() {
         XCTAssertNil(NutritionLabelParser.parse(["Serving size 1 cup", "Amount per serving", "Calories 210"]))
         XCTAssertNil(NutritionLabelParser.parse(["Serving size 1 cup (140g)", "Total Fat 3g", "Protein 5g"]))
@@ -91,7 +86,6 @@ final class NutritionLabelParserTests: XCTestCase {
     }
 }
 
-/// Your foods: matching, usual amounts, ranking.
 final class MyFoodsTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
     private func daysAgo(_ days: Double) -> Date { now.addingTimeInterval(-days * 86_400) }
@@ -116,8 +110,6 @@ final class MyFoodsTests: XCTestCase {
                                   perServing: label.perServing, source: .barcode))
     }
 
-    /// A barcode product needs its serving's weight to be one of yours; without it, or without
-    /// nutrition, the label is photographed instead.
     func testFromABarcodeProductOnlyWithAWeighedServing() throws {
         let perServing = NutritionMacros(calories: 210, proteinGrams: 5, carbohydrateGrams: 40, fatGrams: 3.5)
         let product = BarcodeProduct(barcode: "0051", name: "Pumpkin Gnocchi", serving: "1 cup (140 g)", macros: perServing)
@@ -145,9 +137,6 @@ final class MyFoodsTests: XCTestCase {
         XCTAssertEqual(item.reference, food.reference)
     }
 
-    // MARK: - A product that states no serving (a pack of seaweed)
-
-    /// As scanned from Open Food Facts on 5 Oct 2026: a 72 g pack, nutrition per 100 g, no serving.
     private var nori: MyFood {
         MyFood(name: "Sushi Nori Roasted Seaweed", barcode: "0087703011274",
                per100g: NutritionMacros(calories: 416.67, proteinGrams: 41.67, carbohydrateGrams: 41.67, fatGrams: 0),
@@ -156,7 +145,6 @@ final class MyFoodsTests: XCTestCase {
     }
 
     func testWithNoServingOnThePackageNothingIsCountedInServings() {
-        // Its package is a measure; "100 g" isn't one, and there's no serving to count.
         XCTAssertEqual(MyFoods.measures(nori), [FoodPortion(label: "1 package", grams: 72)])
         XCTAssertEqual(ScanCorrection.amount(grams: 5, of: nori), .init(count: 5, unit: .grams))
         XCTAssertEqual(ScanCorrection.item(food: nori, grams: 5).serving, "5 g")
@@ -164,7 +152,6 @@ final class MyFoodsTests: XCTestCase {
     }
 
     func testWithNoServingTheAmountComesFromYourUsualOrTheEstimateNeverThePackage() {
-        // The photo's count of "servings" means nothing here, and neither does a whole pack.
         XCTAssertEqual(ScanCorrection.startingGrams(photoServings: 1, food: nori, estimatedGrams: 6, now: now), 6)
         XCTAssertEqual(ScanCorrection.startingGrams(photoServings: 1, food: nori, estimatedGrams: nil, now: now), 0,
                        "nothing says how much: asked for, not guessed")
@@ -179,16 +166,11 @@ final class MyFoodsTests: XCTestCase {
         XCTAssertEqual(ScanCorrection.amount(grams: 245, of: food), .init(count: 1.75, unit: .portion(cup)))
         XCTAssertEqual(ScanCorrection.amount(grams: 200, of: food), .init(count: 200, unit: .grams))
         XCTAssertEqual(MyFoods.measures(food), [cup, FoodPortion(label: "1 package", grams: 420)])
-        // A serving that's only a weight is "1 serving", not a thing called "30 g" to have two of.
         XCTAssertEqual(MyFoods.servingMeasure("30 g"), "1 serving")
         XCTAssertEqual(MyFoods.servingMeasure("egg"), "1 egg")
         XCTAssertEqual(MyFoods.servingMeasure("3/4 cup"), "3/4 cup")
     }
 
-    // MARK: - Putting right what was scanned mis-scaled
-
-    /// A Trader Joe's egg as it was stored: Open Food Facts' 140 kcal per 100 g taken for one
-    /// 50 g egg's, so 280 per 100 g.
     private var misScaledEgg: MyFood {
         MyFood(name: "Trader Joe's Pasture Raised Large Brown Eggs", barcode: "00621243",
                per100g: NutritionMacros(calories: 280, proteinGrams: 24, carbohydrateGrams: 0, fatGrams: 20),
@@ -196,7 +178,6 @@ final class MyFoodsTests: XCTestCase {
                standsFor: [MyFoods.key("egg")])
     }
 
-    /// The same barcode scanned today: what its source says.
     private var eggScannedNow: MyFood {
         MyFood(name: "Trader Joe's Eggs", barcode: "00621243",
                per100g: NutritionMacros(calories: 140, proteinGrams: 12, carbohydrateGrams: 0, fatGrams: 10),
@@ -214,17 +195,12 @@ final class MyFoodsTests: XCTestCase {
         XCTAssertEqual(fixed.standsFor, egg.standsFor)
     }
 
-    /// The first repair multiplied wherever a synced field read "not yet", and a device on an
-    /// older build saved corrected foods back without the field. Compared with the source, a
-    /// food already right is left alone however it got that way.
     func testCheckingAgainChangesNothingWhateverStateItArrivesIn() throws {
         let fixed = try XCTUnwrap(MyFoods.reconciled(misScaledEgg, with: eggScannedNow))
         XCTAssertNil(MyFoods.reconciled(fixed, with: eggScannedNow), "never twice")
-        // Corrected on another device, then saved by a build that doesn't know `numbers`.
         var stripped = fixed
         stripped.numbers = 1
         XCTAssertNil(MyFoods.reconciled(stripped, with: eggScannedNow), "right is right, marker or not")
-        // Corrected twice by that mistake: back to the source's, not multiplied again.
         var twice = fixed
         twice.per100g = NutritionMacros(calories: 70, proteinGrams: 6, carbohydrateGrams: 0, fatGrams: 5)
         XCTAssertEqual(MyFoods.reconciled(twice, with: eggScannedNow)?.per100g.calories, 140)
@@ -262,7 +238,6 @@ final class MyFoodsTests: XCTestCase {
     func testAMealLoggedFromItIsPutRightAtTheWeightItWasLoggedAt() throws {
         let old = misScaledEgg
         let new = try XCTUnwrap(MyFoods.reconciled(old, with: eggScannedNow))
-        // 61 g of egg, logged at 171 kcal.
         let logged = ScanCorrection.item(food: old, grams: 61)
         XCTAssertEqual(logged.macros.calories, 170.8, accuracy: 0.01)
         let fixed = try XCTUnwrap(MyFoods.repaired(logged, from: old, to: new))
@@ -298,7 +273,6 @@ final class MyFoodsTests: XCTestCase {
     func testTheUsualIsTheRecentMiddleNotOneBigBowl() throws {
         let steady = gnocchi(uses: [200, 210, 205, 600].map { MyFood.Use(at: daysAgo(3), grams: $0) })
         XCTAssertEqual(MyFoods.typicalGrams(steady, now: now), 205)
-        // Months of big portions, then two weeks of smaller ones: the habit changed.
         let changed = gnocchi(uses: [300, 300, 300].map { MyFood.Use(at: daysAgo(200), grams: $0) }
                                     + [150, 150].map { MyFood.Use(at: daysAgo(5), grams: $0) })
         XCTAssertEqual(MyFoods.typicalGrams(changed, now: now), 150)
@@ -325,9 +299,7 @@ final class MyFoodsTests: XCTestCase {
         let justScanned = MyFood(name: "Kale chips", per100g: .init(calories: 500), servingLabel: "1 oz", servingGrams: 28,
                                  source: .label, addedAt: now)
         let ranked = MyFoods.ranked([old, justScanned, current], now: now)
-        // Just bought outranks a cereal last had 200 days ago; not what you have every day.
         XCTAssertEqual(ranked.map(\.name), ["Trader Joe's Pumpkin Gnocchi", "Kale chips", "Old cereal"])
-        // A year on, still there — just further down.
         XCTAssertEqual(MyFoods.ranked([old], now: now.addingTimeInterval(365 * 86_400)).count, 1)
         XCTAssertEqual(MyFoods.usualNames([old, justScanned, current], now: now),
                        ["Trader Joe's Pumpkin Gnocchi", "Kale chips", "Old cereal"])
@@ -360,8 +332,6 @@ final class MyFoodsTests: XCTestCase {
         XCTAssertEqual(food.standsFor, [MyFoods.key("Pumpkin gnocchi with sage")])
     }
 
-    /// A scan that replaced "Pasta" mustn't make every pasta — a restaurant's included — your
-    /// gnocchi: a name is remembered only when it shares a word with the food's.
     func testAGenericNameWithNoWordInCommonIsntLearned() {
         let food = MyFoods.noting(gnocchi(), standsFor: "Pasta")
         XCTAssertTrue(food.standsFor.isEmpty)
@@ -400,7 +370,6 @@ final class MyFoodsTests: XCTestCase {
     }
 }
 
-/// Which item a scan corrects, and how much of it there was.
 final class ScanCorrectionTests: XCTestCase {
     private let food = "Trader Joe's Pumpkin Gnocchi"
 
@@ -413,7 +382,6 @@ final class ScanCorrectionTests: XCTestCase {
         XCTAssertEqual(ScanCorrection.target(foodName: food, items: meal), .item(meal[0].id))
     }
 
-    /// Gnocchi is pasta; the sauce only shares "pumpkin".
     func testTheSameKindOfFoodOverASharedWord() {
         let meal = items("Pumpkin cream sauce", "Pasta", "Side salad")
         XCTAssertEqual(ScanCorrection.target(foodName: food, items: meal), .item(meal[1].id))
@@ -427,9 +395,7 @@ final class ScanCorrectionTests: XCTestCase {
 
     func testNothingClearAsks() {
         XCTAssertEqual(ScanCorrection.target(foodName: food, items: items("Side salad", "Chicken breast")), .ask)
-        // Only a shared describing word: not enough to replace without asking.
         XCTAssertEqual(ScanCorrection.target(foodName: food, items: items("Pumpkin soup", "Bread")), .ask)
-        // Two of the kind, neither closer.
         XCTAssertEqual(ScanCorrection.target(foodName: food, items: items("Spaghetti", "Penne")), .ask)
         XCTAssertEqual(ScanCorrection.target(foodName: food, items: []), .ask)
     }
@@ -451,7 +417,6 @@ final class ScanCorrectionTests: XCTestCase {
     }
 }
 
-/// The estimate uses your foods before the database.
 final class GroundedEstimateMyFoodsTests: XCTestCase {
     private let now = Date()
 
@@ -491,7 +456,6 @@ final class GroundedEstimateMyFoodsTests: XCTestCase {
         XCTAssertEqual(item.macros.calories, 210, accuracy: 0.001)
     }
 
-    /// Twice the usual or more on the plate is a different meal, not noise.
     func testAPortionFarFromYourUsualStands() {
         let parts = GroundedFoodEstimate.preferringMine([part("gnocchi", grams: 600, portion: "")],
                                                         myFoods: [gnocchi], amountsFromWords: false, now: now)

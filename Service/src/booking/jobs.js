@@ -1,10 +1,3 @@
-// Booking's share of the scheduled work. Every minute: bookings whose event isn't made yet (the
-// answer's own try died, or Google failed: three tries, then failed), invites held past the Undo
-// window, cancelled events still at Google, and reminders. Every 15 minutes: busy snapshots older
-// than 10 minutes, what the host changed at Google, retention, and the daily check of guests' grants.
-//
-// Never logged: names, emails, ids.
-
 import { createVault } from "../crypto.js";
 import { GoogleRefused } from "../google.js";
 import { MINUTE } from "./slots.js";
@@ -14,19 +7,15 @@ import { GUEST_SESSION_MAX, forgetGuest } from "./guests.js";
 
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-const KEEP_BOOKINGS = 30 * DAY;      // the guest's details, after the meeting
-const KEEP_GUESTS = 730 * DAY;       // a guest account with no use
+const KEEP_BOOKINGS = 30 * DAY;
+const KEEP_GUESTS = 730 * DAY;
 const BATCH = 25;
-/** Guest sessions past their absolute lifetime (guests.js already refuses those). A session is never used before
- * it is made, so this also covers every one left unused that long; it reads the (kind, created_at) index. */
 export const GUEST_SESSIONS_SWEEP_SQL = "DELETE FROM sessions WHERE kind = 'guest' AND created_at < ?";
 
-/** Every minute. */
 export async function bookingMinute(ctx) {
   const { db, now } = ctx.deps;
   const t = now();
   const out = { completed: 0, invited: 0, moved: 0, deleted: 0, reminded: 0 };
-  // Work is bounded by the meeting: a reservation whose meeting ended before its event was made fails quietly.
   await db.run("UPDATE bookings SET status = 'failed', next_at = NULL WHERE status = 'pending' AND end_at <= ?", t);
   for (const r of await db.all("SELECT id FROM bookings WHERE status = 'pending' AND next_at <= ? AND end_at > ? ORDER BY next_at LIMIT ?", t, t, BATCH)) {
     if ((await complete(ctx, r.id)) === "confirmed") out.completed++;
@@ -43,21 +32,14 @@ export async function bookingMinute(ctx) {
     "SELECT id FROM bookings WHERE status = 'cancelled' AND google_pending = 1 AND next_at <= ? AND end_at > ? ORDER BY next_at LIMIT ?", t, t, BATCH)) {
     if (await deleteAtGoogle(ctx, r.id)) out.deleted++;
   }
-  // What the meeting outlived is let go: nothing about it matters any more.
   await db.run("UPDATE bookings SET google_pending = 0, patch_pending = 0, next_at = NULL WHERE (google_pending = 1 OR patch_pending = 1) AND end_at <= ?", t);
   out.reminded = await reminders(ctx);
   return out;
 }
 
-/**
- * The 24-hour and 1-hour emails, once each. One a booking made (or moved) inside its window is
- * skipped. Before sending, the event is read: gone or moved at Google, the guest gets that news
- * once instead. When Google can't be asked (the host's token refused, Google down), the row is sent.
- */
 export async function reminders(ctx) {
   const { db, now } = ctx.deps;
   const t = now();
-  // Windows already past at booking time, or passed while nothing ran: skipped, not sent late.
   await db.batch([
     { sql: "UPDATE bookings SET reminded_24 = 2 WHERE reminded_24 = 0 AND status = 'confirmed' AND (timed_at > start_at - ? OR start_at <= ?)", params: [DAY, t + HOUR] },
     { sql: "UPDATE bookings SET reminded_1 = 2 WHERE reminded_1 = 0 AND status = 'confirmed' AND (timed_at > start_at - ? OR start_at <= ?)", params: [HOUR, t] },
@@ -80,11 +62,6 @@ export async function reminders(ctx) {
   return sent;
 }
 
-/**
- * After a snapshot: the host's own changes to booked events, seen in it (an event moved, or missing
- * from the calendar), confirmed with one read each, and the guest told once. Only events on
- * calendars the snapshot read can be judged; the others are left to the reminders' read.
- */
 export async function reconcile(ctx, account, horizon) {
   const { db } = ctx.deps;
   if (!horizon?.busy) return 0;
@@ -106,7 +83,6 @@ export async function reconcile(ctx, account, horizon) {
   return told;
 }
 
-/** Every 15 minutes. */
 export async function bookingQuarter(ctx) {
   const { deps } = ctx;
   const { db, now } = deps;
@@ -131,7 +107,6 @@ export async function bookingQuarter(ctx) {
     await forgetGuest(deps, ctx.vault, g.account_id);
     out.guests++;
   }
-  // Once a day per grant: does Google still say yes? A refusal ends the grant (the guest connects again).
   for (const g of await db.all(
     "SELECT sub, refresh_token FROM guest_grants WHERE status = 'ok' AND refresh_token IS NOT NULL AND (checked_at IS NULL OR checked_at < ?) LIMIT ?", t - DAY, 100)) {
     try {
@@ -145,7 +120,6 @@ export async function bookingQuarter(ctx) {
   return out;
 }
 
-/** The context the jobs and routes share. */
 export function bookingContext(deps, { push, signer }) {
   return { deps, vault: createVault(deps.config.tokenKey, deps.random), signer, config: deps.config, push };
 }

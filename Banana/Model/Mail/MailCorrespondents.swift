@@ -2,18 +2,9 @@
 import Foundation
 import GRDB
 
-/// The people in his mail, for the composer's To, Cc and Bcc (MAIL-UX 6.3.3): who he writes to and
-/// who writes to him, how often and how lately, kept in the index's `correspondent` tables as each
-/// message's headers arrive (the first time only, so a message read again counts once).
-///
-/// A keystroke reads at most a few hundred rows by an indexed prefix of the name's words, the
-/// address or its domain, off the main thread, and ranks them: people he has written to first,
-/// then by how much and how lately they have been in his mail.
 enum MailCorrespondents {
     struct Mailbox: Equatable, Sendable { var address: String; var name: String? }
 
-    /// What a person's words and address are found by: each word of the name, the whole name, the
-    /// address and its domain, lower-cased.
     static func keys(name: String?, address: String) -> Set<String> {
         let address = address.lowercased()
         var keys: Set<String> = [address]
@@ -27,9 +18,6 @@ enum MailCorrespondents {
         return keys
     }
 
-    /// One message's people, counted once, when its headers first arrive: the people he wrote to
-    /// (sent), or its sender (received). The others on someone else's message are kept, uncounted,
-    /// so they can be offered by address, last. His own addresses are never kept.
     static func record(sender: Mailbox?, recipients: [Mailbox], fromMe: Bool, date: Int64,
                        mine: Set<String>, in db: Database) throws {
         func keep(_ person: Mailbox, sent: Int, received: Int) throws {
@@ -53,12 +41,9 @@ enum MailCorrespondents {
         }
     }
 
-    /// The people whose words, address or domain begin with what is typed, best first.
     static func search(_ text: String, limit: Int, mine: Set<String>, now: Date = Date(), in db: Database) throws -> [MailPerson] {
         let needle = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty, limit > 0 else { return [] }
-        // One indexed range of the keys, joined to the people it names; a person found by two of
-        // their keys (a word and the address) is one candidate.
         let rows = try Row.fetchAll(db.cachedStatement(sql: """
             SELECT c.addr,c.name,c.sent,c.received,c.last_date FROM correspondent_key k
             CROSS JOIN correspondent c ON c.addr=k.addr WHERE k.key>=? AND k.key<? LIMIT 400
@@ -72,7 +57,6 @@ enum MailCorrespondents {
             guard !mine.contains(address), seen.insert(address).inserted else { continue }
             let sent: Int = row[2], received: Int = row[3], last: Int64 = row[4]
             let name: String? = row[1]
-            // Frequency, damped by how long ago: a month away halves it.
             let days = max(0, (nowMS - Double(last)) / 86_400_000)
             let score = Double(sent * 3 + received + 1) / (1 + days / 30)
             let known = sent > 0
@@ -87,8 +71,6 @@ enum MailCorrespondents {
         return candidates.prefix(limit).map(\.person)
     }
 
-    /// For a cache that had mail before these tables were kept: the same counts, from what the
-    /// messages already hold. Names of people he wrote to arrive as they write back.
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v7-composer-correspondents") { db in
             let mine = Set(try String.fetchAll(db, sql: "SELECT email FROM account"))

@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Only direct, unfiltered message reads imply an empty label set when the field
-/// is omitted. History/listing messages keep the forgiving, unknown-field model.
 struct GmailReadMessage: Decodable, Sendable {
     var value: GmailMessage
     private enum CodingKeys: String, CodingKey { case labelIds }

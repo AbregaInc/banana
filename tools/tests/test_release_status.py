@@ -116,7 +116,6 @@ class PublishGuardTests(unittest.TestCase):
         self._publish_and_check_log(detached=False)
 
     def test_publish_from_detached_origin_main_deploys(self):
-        # A release worktree builds origin/main detached while local main is checked out elsewhere.
         self._publish_and_check_log(detached=True)
 
     def _publish_and_check_log(self, detached: bool):

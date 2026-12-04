@@ -54,7 +54,6 @@ final class MailIndexReaderTests: XCTestCase {
         let reader = try await reader(count: 6001)
         let snapshot = try await Task.detached { try reader.stores.index.makeSnapshot() }.value
         let boundary = MailOrderKey(group: 0, sortKey: 1000000 + 5000 / 3, tie: 5000)
-        // A later write must not change the set selected from the snapshot.
         try await reader.stores.index.write { db in
             try db.execute(sql: "DELETE FROM view_thread WHERE thread_pk % 2 = 0")
             try db.execute(sql: "UPDATE thread SET last_date=2000000")
@@ -120,11 +119,8 @@ final class MailIndexReaderTests: XCTestCase {
         XCTAssertEqual(counts.total.value, 9); XCTAssertEqual(counts.stillLoading, 1)
     }
 
-    /// The badge and the Inbox's unread number count what the list shows. An unread conversation
-    /// known only by id (key <= 0) is not listed, so it is not counted (Beta 108: a badge of 4 over
-    /// an Inbox that showed none of them).
     func testUnreadCountsOnlyWhatTheListShows() async throws {
-        let reader = try await reader(count: 10)   // unread: threads 3, 6 and 9
+        let reader = try await reader(count: 10)
         try await reader.stores.index.write { db in
             try db.execute(sql: "UPDATE view_thread SET sort_key=-9 WHERE thread_pk=9")
         }
@@ -191,9 +187,6 @@ final class MailIndexReaderTests: XCTestCase {
         try budget.finish()
     }
 
-    /// A small account scope is read from its own threads and a large one from the view
-    /// (`MailIndexReader.Scope`); both must give exactly the rows, order and counts that the
-    /// view's own membership implies, with filters, keyset pages and conversations still loading.
     func testAccountScopeReadsTheSameRowsFromEitherSide() async throws {
         let reader = try await reader(count: MailIndexReader.Scope.threadSideBound + 2050)
         try await reader.stores.index.write { db in
@@ -250,8 +243,6 @@ final class MailIndexReaderTests: XCTestCase {
         }
     }
 
-    /// The fixture first-page gate times an in-memory source. Exercise the disk-backed
-    /// list through the same visible-row, total, loading and continuation read as Mail.
     func testDiskBackedListWindowWithRetainedHistory() async throws {
         let reader = try await reader(count: 180_000)
         let accounts: Set<String> = ["a@example.com", "b@example.com"]
@@ -285,8 +276,6 @@ final class MailIndexReaderTests: XCTestCase {
 
     func testKeysetCostAgainstOffsetWithRetainedHistory() async throws {
         let budget = CostBudget(self)
-        // 90 days at 2,000 messages/day, deliberately one conversation per message.
-        // A native component comparison, not frame/input evidence or the full app workload.
         let reader = try await reader(count: 180000)
         let began = Date().timeIntervalSince1970
         let output = ProcessInfo.processInfo.environment["MAIL_INDEX_BENCHMARK_OUTPUT"]

@@ -3,7 +3,6 @@ import Foundation
 typealias Input = CalendarMacLaneNeighbors.Input
 typealias Neighbor = CalendarMacLaneNeighbors.Result
 
-/// Frozen rules from the AppKit viewport before it prepared neighbors per day.
 @inline(never) func reference(_ inputs: [Input]) -> [Neighbor] {
     inputs.map { item in
         let following = inputs.filter { $0.lane == item.lane && $0.start >= item.end }

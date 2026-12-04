@@ -1,8 +1,5 @@
 import XCTest
 
-/// What Mail says of a message that waits for a time, and of who sends it (`MailScheduleCopy`). The
-/// device that sends it is named in three places, each through `MailScheduleCopy.Holder`, and in no
-/// other line: that is what lets a service that holds scheduled messages change one type.
 final class MailScheduleCopyTests: XCTestCase {
 
     private var calendar: Calendar = {
@@ -12,12 +9,10 @@ final class MailScheduleCopyTests: XCTestCase {
     }()
     private let locale = Locale(identifier: "en_US")
 
-    /// The system puts a narrow no-break space before AM and PM; a test reads a plain one.
     private func plain(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{202F}", with: " ")
     }
 
-    /// Wednesday 7 October 2026, 10:10 AM, and Thursday 8:00 AM.
     private var now: Date { calendar.date(from: DateComponents(year: 2026, month: 10, day: 7, hour: 10, minute: 10))! }
     private var thursday: Date { calendar.date(from: DateComponents(year: 2026, month: 10, day: 8, hour: 8))! }
 

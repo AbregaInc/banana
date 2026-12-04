@@ -71,8 +71,6 @@ struct TileCancellationChecks {
                     result.record(produced: page != nil); finished.signal()
                 }
                 check(started.wait(timeout: .now() + 5) == .success, "Worker did not start")
-                // This is an offscreen worker-stop probe. Blocking this CLI thread does not
-                // represent the app's main-thread/input path or claim UI response latency.
                 Thread.sleep(forTimeInterval: 0.001)
                 let cancelTime = ProcessInfo.processInfo.systemUptime
                 token.cancel()

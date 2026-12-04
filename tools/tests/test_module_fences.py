@@ -92,7 +92,6 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(found("#if os(iOS) && BANANA_MODULE_NOTES\nlet a = VoiceNoteStore.shared\n#endif"), [])
 
     def test_the_wrong_modules_fence_does_not_cover_it_in_a_build_with_nothing_on(self):
-        # Notes' fence keeps this out of a no-module build too: it is skipped, so it is not a problem there.
         self.assertEqual(found("#if BANANA_MODULE_NOTES\nlet a = WellnessStore.shared\n#endif"), [])
 
     def test_the_else_of_a_module_fence_is_compiled_so_it_is_checked(self):

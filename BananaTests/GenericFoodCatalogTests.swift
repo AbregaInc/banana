@@ -1,10 +1,5 @@
 import XCTest
 
-/// Exercises the real bundled `GenericFoods.json` — not a fixture — so a bad number typed into
-/// the table fails the build. `GenericFoodCatalog.loadTable(from:)` is given the *test* bundle
-/// explicitly: `GenericFoodCatalog.match(name:)`'s own default reads from `Bundle.main`, which
-/// inside the test host doesn't carry the resource (mirrors `BarcodeProductLookup`'s explicit
-/// `databaseURL` testing seam).
 final class GenericFoodCatalogTests: XCTestCase {
     private func loadedTable() throws -> GenericFoodTable {
         try XCTUnwrap(GenericFoodCatalog.loadTable(from: Bundle(for: Self.self)))
@@ -16,8 +11,6 @@ final class GenericFoodCatalogTests: XCTestCase {
         XCTAssertFalse(table.source.isEmpty)
     }
 
-    /// Spot-checks a handful of foods against their true USDA-sourced values. A typo in the JSON
-    /// (a fat-fingered digit, a shifted decimal) fails one of these.
     func testKnownFoodsMatchTrueUSDAValues() throws {
         let table = try loadedTable()
 
@@ -49,8 +42,6 @@ final class GenericFoodCatalogTests: XCTestCase {
         XCTAssertNil(GenericFoodCatalog.match(name: "xyz-not-a-real-food-123", in: table))
     }
 
-    /// The longer, more specific alternative name wins when an extracted name could plausibly
-    /// match two rows — e.g. "wheat toast" also contains "toast" (a plain-white-bread alt name).
     func testLongestMatchingNameWinsOverAShorterGenericOne() throws {
         let table = try loadedTable()
 
@@ -72,11 +63,8 @@ final class GenericFoodCatalogTests: XCTestCase {
         }
     }
 
-    // MARK: - Whole words, not substrings
-
     func testAFoodInsideAnotherWordIsNotThatFood() throws {
         let table = try loadedTable()
-        // Each was matched at full confidence: an egg, a tablespoon of butter, a cup of corn.
         XCTAssertNil(GenericFoodCatalog.match(name: "eggplant", in: table))
         XCTAssertNil(GenericFoodCatalog.match(name: "buttermilk", in: table))
         XCTAssertNil(GenericFoodCatalog.match(name: "cornbread", in: table))
@@ -92,8 +80,6 @@ final class GenericFoodCatalogTests: XCTestCase {
     }
 
     func testEveryNameInTheCatalogFindsItsOwnRow() throws {
-        // The reading of words is the same for what's typed and for the catalog: no row is lost
-        // to it.
         let table = try loadedTable()
         for food in table.foods {
             for name in food.names {
@@ -103,7 +89,6 @@ final class GenericFoodCatalogTests: XCTestCase {
     }
 
     func testALabelThatIsNotAnAmountIsOneOfIt() throws {
-        // "large egg", "2-inch slice (28 g)": no amount to read, so a number said is that many.
         let table = try loadedTable()
         let unread = table.foods.filter { $0.unitQuantity == nil }
         XCTAssertFalse(unread.isEmpty)
@@ -111,7 +96,6 @@ final class GenericFoodCatalogTests: XCTestCase {
             XCTAssertEqual(food.units(in: FoodPhrase.quantity("2")), 2, food.unitLabel)
             XCTAssertEqual(food.units(in: nil), 1, food.unitLabel)
         }
-        // And every label that does state a weight gives it.
         for food in table.foods where food.unitLabel.contains(" g)") {
             XCTAssertNotNil(food.unitGrams, food.unitLabel)
         }

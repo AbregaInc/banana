@@ -1,5 +1,3 @@
-// One projection for both the owner's preview and the invited person's view.
-// No grant makes the guest a member of the underlying native sync space.
 import { calendarAgenda } from './calendar.js';
 import { hmacHex } from '../crypto.js';
 
@@ -44,7 +42,6 @@ export function normalizePolicy(value) {
   return { calendars, sections, ...(expiresOn ? { expiresOn } : {}), ...(value.allowFeeds ? { allowFeeds: true } : {}) };
 }
 
-/** A feed can lose rights immediately, but never inherit a later expansion of its share. */
 export function feedPolicy(issued, current) {
   if (!issued?.allowFeeds || !current?.allowFeeds) return null;
   const sections = Object.fromEntries(Object.keys(SECTIONS).map(k => [k, Boolean(issued.sections[k] && current.sections[k])]));
@@ -71,8 +68,6 @@ export function allowedViews(policy) {
     ...(policy.sections.listening ? ['podcasts'] : [])];
 }
 export function projectHealthSnapshot(payload, policy) {
-  // A Health snapshot contains workout history AND trends. Never hand out the unfiltered blob
-  // when only one of those was selected. Unknown future payload fields stay private.
   const hidden = new Set(Array.isArray(payload?.hiddenWorkoutIDs) ? payload.hiddenWorkoutIDs : []);
   return {
     workouts: policy.sections.workouts && Array.isArray(payload?.workouts) ? payload.workouts.filter(w => !hidden.has(w.id)) : [],
@@ -81,13 +76,10 @@ export function projectHealthSnapshot(payload, policy) {
   };
 }
 
-// `secret` names busy blocks: a key for that purpose alone (derived-keys.js), never TOKEN_KEY itself.
 export async function sharedCalendar(fetched, policy, { secret, shareID, settings }) {
   const modes = new Map(policy.calendars.map(c => [calendarKey(c.sub, c.id), c.access]));
   const full = fetched.filter(r => modes.get(calendarKey(r.sub, r.calendar.id)) === 'details');
   const events = calendarAgenda(full, settings, { includeBusy: true, allDay: true, ownedCalendarIDs: new Set(), details: true });
-  // Remove provenance for calendars the guest was not given. Full details are sourced only
-  // from the selected full calendars; busy copies can never enrich a detailed meeting.
   const intervals = [];
   for (const r of fetched) {
     if (modes.get(calendarKey(r.sub, r.calendar.id)) !== 'busy') continue;
@@ -99,8 +91,6 @@ export async function sharedCalendar(fetched, policy, { secret, shareID, setting
     const end = Date.parse(e.end?.dateTime ?? `${e.end?.date}T00:00:00Z`);
     if (Number.isFinite(start) && Number.isFinite(end) && end > start) intervals.push({ start, end, allDay });
   }
-  // Union busy time across private calendars. Event counts, calendar names, descriptions,
-  // attendees, original IDs and account addresses never cross the permission boundary.
   intervals.sort((a, b) => Number(a.allDay) - Number(b.allDay) || a.start - b.start);
   const merged = [];
   for (const interval of intervals) {
@@ -120,5 +110,4 @@ export async function sharedCalendar(fetched, policy, { secret, shareID, setting
   return events.sort((a, b) => Date.parse(a.start.dateTime ?? a.start.date) - Date.parse(b.start.dateTime ?? b.start.date));
 }
 
-// Access includes the selected UTC date and ends at the following midnight.
 export const policyExpired = (policy, now) => Boolean(policy?.expiresOn && now >= Date.parse(policy.expiresOn) + 86_400_000);

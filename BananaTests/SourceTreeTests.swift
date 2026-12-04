@@ -1,8 +1,5 @@
 import XCTest
 
-/// Sources are compiled with their paths mapped (`/^src`, for the shared compilation cache), so a
-/// test that finds a file from `#filePath` reads a path that doesn't exist. SourceTree.root is the
-/// one way to the tree; `#filePath` stays fine as a failure location (`file: StaticString`).
 final class SourceTreeTests: XCTestCase {
     func testOnlySourceTreeTurnsFilePathIntoAPath() throws {
         let folder = SourceTree.root.appendingPathComponent("BananaTests")

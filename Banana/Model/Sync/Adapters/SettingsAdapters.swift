@@ -1,16 +1,5 @@
 import Foundation
 
-/// The settings-like singletons (`core.*`), each one record:
-/// - `core.appSettings` (`appSettings`): one field per setting, so the Mac changing units and the
-///   phone changing the pool length both stand (today's key-value blob had no time at all). Seeds
-///   only what differs from the compiled default (§3 seeding rule 5).
-/// - `core.modules` (`modules`): the choice as one value `v`; seeds only when it isn't "everything".
-/// - `core.smartSettings` (`smart-settings`): the Smart Schedule snapshot every device already
-///   exchanges, as one value, at its own `updatedAt`; the later one stands, as today.
-/// - `core.wakePlan` (`wakePlan`, the phone's only): the plan the phone works out, as one value.
-/// - `core.hubStatus` (`hubStatus`, the phone's only): what the phone reports, as one value.
-/// - `core.hubRequest` (`requests`): what an iPad or the Mac asked the phone to do, a field per
-///   kind of request; the phone does each once per new moment, as today.
 enum SettingsAdapters {
     @MainActor
     static func adapter(_ stores: SyncStores) -> BoundAdapter {

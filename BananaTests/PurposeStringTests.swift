@@ -1,12 +1,6 @@
 import XCTest
 
-/// Every protected resource the iPhone app's code asks for has its purpose string in the app's
-/// Info.plist (`project.yml`). Without one, iOS ignores the request or kills the app at the first
-/// use, and App Store Connect refuses the build (ITMS-90683). Build 52's upload was refused for
-/// `NSMotionUsageDescription`: "Learn from my trips" had asked for Motion and Always location
-/// since it was written, and neither string was there.
 final class PurposeStringTests: XCTestCase {
-    /// How an API is written in source, and the Info.plist key asking for it needs.
     private static let needs: [(marker: String, key: String)] = [
         ("CMMotionActivityManager(", "NSMotionUsageDescription"),
         ("CMPedometer(", "NSMotionUsageDescription"),
@@ -21,9 +15,8 @@ final class PurposeStringTests: XCTestCase {
 
     private static let root = SourceTree.root
 
-    /// The keys the iPhone app's sources call for: `Banana/` and `Shared/` are what it compiles.
     private func keysTheSourcesNeed() throws -> [String: String] {
-        var needed: [String: String] = [:]   // key → the first file that needs it
+        var needed: [String: String] = [:]
         for folder in ["Banana", "Shared"] {
             let files = FileManager.default.enumerator(at: Self.root.appendingPathComponent(folder),
                                                        includingPropertiesForKeys: nil)
@@ -38,7 +31,6 @@ final class PurposeStringTests: XCTestCase {
         return needed
     }
 
-    /// One target's block of `project.yml`: from its `  Name:` line to the next target's.
     private func target(_ name: String) throws -> String {
         let project = try String(contentsOf: Self.root.appendingPathComponent("project.yml"), encoding: .utf8)
         let targets = try XCTUnwrap(project.range(of: "\ntargets:\n"), "project.yml has no targets")

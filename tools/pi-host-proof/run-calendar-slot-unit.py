@@ -30,7 +30,6 @@ with tempfile.TemporaryDirectory(prefix="banana-calendar-scope-") as workspace:
     folder = Path(workspace)
     provider = (ROOT / "Banana/Model/GoogleCalendarService.swift").read_text()
     scoped = method(provider, "private func composerWindowFetch(", "private func buildCalendarWindow(")
-    # The private entry is called by the assertion harness in another Swift source file.
     scoped = scoped.replace("private func composerWindowFetch(", "func composerWindowFetch(", 1)
     projection = folder / "ScopedRead.swift"
     projection.write_text("import Foundation\nextension GoogleCalendarService {\n" + scoped + "}\n")

@@ -1,7 +1,5 @@
 import XCTest
 
-/// Things due around other things (`AnchoredTiming`, docs/design/ANCHORED-TIMING.md): due at the
-/// moment plus its offset, waiting until then, at its own time — or skipped — when it doesn't come.
 final class AnchoredTimingTests: XCTestCase {
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; return c }
     private func at(_ hour: Int, _ minute: Int = 0) -> Date {
@@ -11,7 +9,6 @@ final class AnchoredTimingTests: XCTestCase {
     private let creatine = TimingAnchor(moment: .workout)
 
     func testWaitingIsNotLate() {
-        // Creatine's own time is 8 PM; it's 9 AM and no workout yet.
         XCTAssertEqual(AnchoredTiming.due(creatine, usual: at(20), signals: .init(), now: at(9), calendar: calendar),
                        .waiting("After your workout"))
     }
@@ -62,7 +59,6 @@ final class AnchoredTimingTests: XCTestCase {
     func testAfterAnotherReminderIsTicked() {
         let afterWorkoutReminder = TimingAnchor(moment: .reminder(id: "series-1", title: "Workout"))
         var signals = AnchoredTiming.Signals()
-        // A completed copy of a repeating reminder can carry another id: its title still finds it.
         signals.ticked = ["workout": at(9, 30)]
         XCTAssertEqual(AnchoredTiming.due(afterWorkoutReminder, usual: at(20), signals: signals, now: at(9, 31), calendar: calendar),
                        .at(at(9, 30)))
@@ -101,7 +97,6 @@ final class AnchoredTimingTests: XCTestCase {
         XCTAssertEqual(count, 0, "waiting for the workout isn't due")
     }
 
-    /// What Taken shows in yellow is what the badge counts: due, and not yet taken or skipped.
     func testDueSinceIsTheBadgesRule() {
         let item = SupplementSchedule(name: "Magnesium", hour: 8)
         XCTAssertEqual(ActionItems.dueSince(item, marked: false, due: at(8), now: at(9)), at(8))
@@ -113,8 +108,6 @@ final class AnchoredTimingTests: XCTestCase {
         XCTAssertNil(ActionItems.dueSince(off, marked: false, due: at(8), now: at(9)))
     }
 
-    /// Ticking the reminder that is your workout counts as the workout, recorded or not; one
-    /// that's something done around a workout doesn't.
     func testTickingTheWorkoutReminderIsTheWorkoutEnding() {
         XCTAssertTrue(AnchorSuggestions.isWorkout("Workout"))
         XCTAssertTrue(AnchorSuggestions.isWorkout("Gym"))
@@ -135,7 +128,6 @@ final class AnchoredTimingTests: XCTestCase {
                        "Creatine 15m after \u{201C}Workout\u{201D} was ticked")
     }
 
-    /// Taken's reminders show while the app is in front; nothing else changes.
     func testOnlyTakenRemindersShowOverTheApp() {
         let id = UUID()
         XCTAssertTrue(SupplementSchedule.isReminder(notificationID: SupplementSchedule.notificationPrefix + id.uuidString))
@@ -143,8 +135,6 @@ final class AnchoredTimingTests: XCTestCase {
         XCTAssertFalse(SupplementSchedule.isReminder(notificationID: "mealPhoto.\(id.uuidString)"))
     }
 
-    /// A Watch workout is a moment as soon as the phone has it, before Health does — and the same
-    /// workout from both counts once.
     func testTodaysWorkoutsComeFromEverySourceOnce() {
         let health = (start: at(7), end: at(7, 45))
         let watchCopy = (start: at(7, 0).addingTimeInterval(30), end: at(7, 46))
@@ -165,7 +155,6 @@ final class AnchoredTimingTests: XCTestCase {
     }
 }
 
-/// A tied reminder on the day, and in Reminders.
 final class AnchoredReminderTests: XCTestCase {
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; return c }
     private func at(_ hour: Int, _ minute: Int = 0, day: Int = 3) -> Date {
@@ -199,16 +188,12 @@ final class AnchoredReminderTests: XCTestCase {
     }
 
     func testRemindersMovesTodayToTheMomentAndOtherDaysBack() {
-        // The workout ended at 10:50: today's 8 PM creatine moves there.
         XCTAssertEqual(AnchoredTiming.reminderMove(storedDue: at(20), hasTime: true, usualMinutes: 20 * 60,
                                                    today: .at(at(10, 50)), now: at(11), calendar: calendar), at(10, 50))
-        // Already there: nothing to do.
         XCTAssertNil(AnchoredTiming.reminderMove(storedDue: at(10, 50), hasTime: true, usualMinutes: 20 * 60,
                                                  today: .at(at(10, 50)), now: at(11), calendar: calendar))
-        // Ticked, the series came back tomorrow at 10:50: put back to 8 PM.
         XCTAssertEqual(AnchoredTiming.reminderMove(storedDue: at(10, 50, day: 4), hasTime: true, usualMinutes: 20 * 60,
                                                    today: nil, now: at(11), calendar: calendar), at(20, day: 4))
-        // Waiting today at a moved time: back to its own.
         XCTAssertEqual(AnchoredTiming.reminderMove(storedDue: at(10, 50), hasTime: true, usualMinutes: 20 * 60,
                                                    today: .waiting("After your workout"), now: at(9), calendar: calendar), at(20))
         XCTAssertNil(AnchoredTiming.reminderMove(storedDue: at(10, 50), hasTime: false, usualMinutes: 20 * 60,
@@ -216,7 +201,6 @@ final class AnchoredReminderTests: XCTestCase {
     }
 
     func testTodaysWorkoutsRespectsDSTTransitionsAndStaysFastAcrossHistory() {
-        // 2026-11-01 fall-back (25h) and 2026-03-08 spring-forward (23h) in America/New_York.
         let fallDay = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 23, minute: 30))!
         let fallLate = (
             start: calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 22, minute: 0))!,

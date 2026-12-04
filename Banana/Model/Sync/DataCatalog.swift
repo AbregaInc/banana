@@ -1,8 +1,5 @@
 import Foundation
 
-/// Every kind of data that syncs (`Shared/DataCatalog.json`, docs/design/DATA-PLATFORM.md §5).
-/// The service validates against the same file; here it drives the mirror, the seeding rules and
-/// the blob downloads.
 struct DataCatalog: Decodable, Sendable {
     enum Tier: String, Decodable, Sendable { case t1 = "T1", t2 = "T2" }
     enum Writers: String, Decodable, Sendable { case any, hub }
@@ -18,11 +15,8 @@ struct DataCatalog: Decodable, Sendable {
         var blobs: [String: BlobRule]?
         var day: String?
         var analytics: [String]?
-        /// Types whose arrival can unblock records of this type a store couldn't take yet: their
-        /// arrival replays this type (§5).
         var after: [String]?
 
-        /// Needs the Health consent (§7).
         var isHealth: Bool { tier == .t2 }
         var blobFields: [String: BlobRule] { blobs ?? [:] }
     }
@@ -43,7 +37,6 @@ struct DataCatalog: Decodable, Sendable {
         self.unblocks = unblocks.mapValues { $0.sorted() }
     }
 
-    /// The types to replay when records of `type` arrive (the ones that list it in `after`).
     func replayed(after type: String) -> [String] { unblocks[type] ?? [] }
 
     init(from decoder: Decoder) throws {
@@ -60,7 +53,6 @@ struct DataCatalog: Decodable, Sendable {
         try JSONDecoder().decode(DataCatalog.self, from: data)
     }
 
-    /// The copy bundled into the app.
     static func bundled(_ bundle: Bundle = .main) throws -> DataCatalog {
         guard let url = bundle.url(forResource: "DataCatalog", withExtension: "json") else {
             throw CocoaError(.fileNoSuchFile)

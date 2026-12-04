@@ -55,8 +55,6 @@ enum MailDraftPrompt {
                 """
         }
         let reference = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
-        // A standalone disposition of this draft belongs to the composer. Keep
-        // promises about other deliverables and explicitly dictated sentences intact.
         let writingInstruction = envelope == nil ? instruction : instruction.replacingOccurrences(
             of: #"(?im)(?:^|(?<=[.!?])\s+)(?:I (?:will|shall)|I['’]ll)\s+send\s+(?:(?:this|the)\s+(?:e-?mail|reply|response|draft|message))\s+myself[.!]?\s*$"#,
             with: "", options: .regularExpression)
@@ -153,9 +151,6 @@ extension MailDraftPrompt {
         return suppliedLower.contains(verbStem) && objects.allSatisfy { instrLower.contains($0) }
     }
 
-    /// Validate only facts with recognizable spellings. The caller adds exact quotes from
-    /// checked citations to suppliedText. A correspondent cannot authorize a claim of action
-    /// by the writer, so that check uses the owner's instruction separately.
     static func checkGrounding(in body: String, suppliedText: String, authorInstruction: String,
                                optionalThreadPassages: [String] = []) throws {
         do {
@@ -169,8 +164,6 @@ extension MailDraftPrompt {
         }
     }
 
-    /// Detailed grounding check partitioning explicitly retrieved tool passages (all facts, links, quantities)
-    /// from optional background thread passages (quantities only) and owner instructions (action authority).
     static func checkGroundingDetailed(in body: String, suppliedText: String, authorInstruction: String,
                                        optionalThreadPassages: [String] = [],
                                        requestedPassages: [String] = []) throws {
@@ -193,10 +186,6 @@ extension MailDraftPrompt {
         }
     }
 
-    /// A quick answer the owner gave in the reply picker (“Did you send the documents? → Yes, they have been
-    /// sent”) authorizes a claim or offer about the same action on the same thing. It applies only to picker
-    /// answers, within one question → answer pair, when the answer is affirmative and unconditional, and when
-    /// every object word of the claim appears in that pair. Free-text instructions keep the exact rules.
     static func ownerMentions(verb: String, detail: String, in instruction: String) -> Bool {
         guard let marker = instruction.range(of: "My answers: ") else { return false }
         let pairs = instruction[marker.upperBound...].components(separatedBy: "; ")
@@ -223,8 +212,6 @@ extension MailDraftPrompt {
         return false
     }
 
-    // Exact decimal arithmetic allows common conversions without equating different dimensions.
-    // Keep compound units, fractions and ranges literal so their scalar parts cannot authorize a claim.
     private static let units: [String: (dimension: String, factor: Int)] = {
         var units: [String: (String, Int)] = [:]
         func add(_ dimension: String, _ factor: Int, _ names: String) {
@@ -275,14 +262,11 @@ extension MailDraftPrompt {
     }
 
     private enum Grounding {
-        // The comparison is deterministic. Parsing never fills missing date parts from today's clock.
         static let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
         static let weekday = expression(#"(?i)\b(sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\b"#)
         static let monthNames = ["january", "february", "march", "april", "may", "june", "july",
                                  "august", "september", "october", "november", "december"]
         static let monthPattern = monthNames.map { String($0.prefix(3)) + "(?:" + $0.dropFirst(3) + ")?" }.joined(separator: "|")
-        // A space between digit groups is accepted only in three-digit groups so an
-        // adjacent calendar day or reference number cannot become part of a price.
         static let amount = #"[0-9]+(?:[.,][0-9]+|[\u00A0\u202F ][0-9]{3}\b)*"#
         static let currency = #"US\$|CA\$|C\$|AU\$|A\$|\$|€|£|¥|USD|EUR|GBP|CAD|AUD|JPY|CHF|dollars?|euros?|pounds?|yen"#
         static let currencyBefore = expression("(?i)(?<![A-Za-z0-9])([-−]?)(" + currency + ")\\s*([-−]?" + amount + ")")
@@ -296,7 +280,6 @@ extension MailDraftPrompt {
         static let numberID = expression(#"(?<!\w)#([0-9]+)\b"#)
 
         static func expression(_ pattern: String) -> NSRegularExpression {
-            // Each expression is constant and exercised by the native contract tests.
             try! NSRegularExpression(pattern: pattern)
         }
 
@@ -328,7 +311,6 @@ extension MailDraftPrompt {
             if let last = separators.last {
                 let end = digits[digits.index(after: last)...]
                 if end.count == 3 && separators.count == 1 && digits[last] == "." {
-                    // 1.250 alone may denote either a decimal or a grouped integer.
                     return "currency:" + key + negative + "literal:" + digits
                 }
                 if end.count <= 2 || Set(separators.map { digits[$0] }).count > 1 {
@@ -345,8 +327,6 @@ extension MailDraftPrompt {
             func addAmount(_ unit: String, _ amount: String) {
                 let fact = currencyFact(unit, amount)
                 result.insert(fact)
-                // A bare dollar amount can express an explicitly identified dollar unit.
-                // Naming the country in a draft requires that country to have been supplied.
                 if asEvidence, ["currency:USD","currency:CAD","currency:AUD"].contains(where: fact.hasPrefix) {
                     result.insert(currencyFact("$", amount))
                 }
@@ -390,16 +370,11 @@ extension MailDraftPrompt {
         }
 
         static let claim = expression(#"(?i)\b(?:I|we)(?:['’]ve|\s+(?:have|already|just|have\s+already))?\s+(read|reviewed|checked|looked\s+up|verified|logged|filed|reported|investigated|contacted|sent|paid|refunded|booked|scheduled|cancell?ed|approved|submitted|attached)\b"#)
-        // Sentence-initial subject-dropped claims (“Approved your $950 refund.”) still assert an owner action.
         static let ellipticalClaim = expression(#"(?im)(?:^|[.!?]\s+)(approved|authori[sz]ed|refunded|paid|wired|transferred|booked|scheduled|cancell?ed|confirmed)\s+(?:your|the|this|that)\b"#)
-        // Future undertakings have a different authority requirement from a request
-        // to the recipient. Match the owner as grammatical subject.
         static let undertaking = expression(#"(?i)\b(?:I|we)(?:['’]ll|\s+(?:will|shall|promise to|(?:am|are) going to))\s+(?:also\s+)?([\p{L}]+)\b"#)
         static let approval = expression(#"(?i)\b(?:I|we)\s+(?:(?:can|hereby)\s+)?(authori[sz]e|approve|consent to|agree to|accept|grant permission for)\b"#)
         static let negativeLead = expression(#"(?i)(?:do not|don't|don’t|never|avoid|without|whether|if)\b[^.!?;:\n]{0,65}$"#)
 
-        // A concrete offer can volunteer the owner without promising in the future tense.
-        // Polite speech acts such as “happy to explain” do not claim external work.
         static let volunteeredVerb = #"(?:attend|lead|host|meet(?!\s+(?:(?!(?:at|by|for|to|on|about|after|before|with|outside)\b)[\p{L}’-]+\s+){0,4}(?:needs?|requirements?|expectations?|standards?)\b)|visit|travel|drive|deliver|collect|transport|record|film|photograph|hire|pay|purchase|buy|order|book|reserve|cancel|reschedule|sign|donate|volunteer|proceed)"#
         static let willingness = #"(?:['’]d\s+be|['’]m|['’]re|\s+(?:would\s+be|am|are))\s+(?:more\s+than\s+)?(?:happy|glad|pleased|delighted|willing|prepared|ready)\s+to"#
         static let offer = expression(#"(?i)\b(?:I|we)"# + willingness + #"\s+("# + volunteeredVerb + #")\b"#)
@@ -419,8 +394,6 @@ extension MailDraftPrompt {
                 guard let range = Range(match.range, in: text), let verb = Range(match.range(at: 1), in: text) else { continue }
                 let lead = String(text[..<range.lowerBound])
                 if !captures(indirectOffer, lead).isEmpty { continue }
-                // Bind the complete object. A sentence tokenizer can split “Dr. Vale”
-                // after the title and authorize an entirely different person.
                 let tail = text[range.upperBound...].replacingOccurrences(
                     of: #"[.!?]\s+(?:thanks|thank you)[.!\s]*$"#, with: "",
                     options: [.regularExpression, .caseInsensitive])
@@ -437,7 +410,6 @@ extension MailDraftPrompt {
                     actionText = String(actionText[..<found.lowerBound])
                 }
                 let action = normalizedAction(actionText)
-                // A present-tense “glad to meet you” is a social greeting.
                 if conditions.isEmpty, ["meet you", "meet you too", "meet you both", "meet you all"].contains(action),
                    normalizedAction(String(text[range])).range(of: #"^(?:i'm|i am|we're|we are) (?:glad|pleased|delighted) to meet$"#,
                                                    options: .regularExpression) != nil { continue }
@@ -472,8 +444,6 @@ extension MailDraftPrompt {
     }
 }
 
-/// A bounded contradiction with a known empty native outgoing attachment list.
-/// Prior messages, sender attachments, unresolved deixis, quotes and questions do not establish this contradiction.
 enum MailOutgoingFileClaim {
     private static let asset = #"(?:attachments?|files?|documents?|forms?|reports?|receipts?|pdfs?|sheets?|spreadsheets?|workbooks?|images?|photos?|photographs?|statements?|records?|measurements?)"#
     private static let owner = #"(?:i|we)(?:['’]ve|\s+have)?\s+(?:(?:already|just)\s+)?"#
@@ -483,10 +453,6 @@ enum MailOutgoingFileClaim {
     private static let outgoing = #"(?:(?:on|to|with|in)\s+(?:this\s+(?:e-?mail|message|reply|note)|(?:my|our)\s+reply)|here)"#
     private static let end = #"(?=$|[.!,:;]|\s+(?:before|after|for)\b)"#
     private static let explicit = try! NSRegularExpression(pattern: #"(?ix)^(?:"# + owner + send + #"\s+"# + description + asset + #"(?:\s+as\s+an?\s+attachment)?|"# + instruction + description + #"(?:[\p{L}-]+)\s+(?:attached|enclosed|included))\s+"# + outgoing + end)
-    // “The measurements in my reply” may be ordinary text. Only a file object
-    // on the current message supports this implicit interpretation.
-    // Finite verbs encode an assertion of physical transfer, independent of the
-    // document name. A co-delivered or explicitly outgoing location is required.
     private static let definiteNoun = #"(?:(?:the|a|an|my|our|your|this|that|both|two|several)\s+)(?:[\p{L}\p{N}’-]+\s+){0,5}[\p{L}\p{N}’-]+"#
     private static let receiving = #"(?:you(?:['’]ll|\s+will)\s+(?:find|receive)|you\s+can\s+find)"#
     private static let containingFile = #"(?:(?:in|with)\s+(?:the|an?|my|our)\s+(?:attached|enclosed|accompanying)\s+(?:file|document|attachment|spreadsheet|workbook|pdf)|(?:in|with)\s+(?:this|the)\s+attachment)"#

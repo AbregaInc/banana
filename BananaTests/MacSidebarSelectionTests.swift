@@ -1,7 +1,5 @@
 import XCTest
 
-/// The Mac sidebar selects its rows by their ids (`AppSection.chosen`): a badge or any other
-/// modifier on a row can't stop a click from reaching its section.
 final class MacSidebarSelectionTests: XCTestCase {
     func testARowsIdChoosesItsSection() {
         for section in AppSection.macSidebar {

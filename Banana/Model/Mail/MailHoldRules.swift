@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Reasons to retain an entire conversation independently of its age (MAIL-ENGINE 5.4).
 struct MailClaims: OptionSet, Sendable {
     let rawValue: Int
     static let starred = Self(rawValue: 1 << 0)
@@ -17,8 +16,6 @@ enum MailHoldReason: Equatable, Sendable {
     case recentMail, recentAttention, claim(MailClaims), everything
 }
 
-/// Pure retention policy. Releasing local cache never asserts deletion at Gmail.
-/// Compute the shared edge once per pass, not once per conversation.
 enum MailHoldRules {
     static func edge(for limit: MailSyncLimit, now: Date, calendar: Calendar) -> Date? {
         let months: Int
@@ -29,8 +26,6 @@ enum MailHoldRules {
         case .oneYear: months = 12
         case .everything: return nil
         }
-        // Foundation handles month-end clamping and local calendar arithmetic.
-        // If it cannot represent the edge, conservatively retain instead of releasing.
         guard let date = calendar.date(byAdding: .month, value: -months,
                                        to: calendar.startOfDay(for: now)) else { return nil }
         return calendar.startOfDay(for: date)

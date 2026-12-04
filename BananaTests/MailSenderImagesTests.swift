@@ -3,10 +3,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Sender images on the device (`MailSenderImages`): one request for many rows, one answer per
-/// address however many rows ask, bytes kept on disk, and nothing asked again that is known.
 final class MailSenderImagesTests: XCTestCase {
-    /// A fake Banana Cloud: what it answers, and what it was asked.
     actor FakeCloud {
         var answers: [String: MailSenderImages.Answer] = [:]
         var pendingOnce: Set<String> = []

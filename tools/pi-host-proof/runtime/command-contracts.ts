@@ -37,8 +37,6 @@ export function nutritionCommand(value: string, activeChart: boolean, today?: st
       return { name: 'nutrition_view', arguments: { metric, responseMode: 'answer', ...(period ? { period } : { start: today, end: today }) } };
     }
   }
-  // These are the native chart's finite controls. An entity or extra clause
-  // prevents the shortcut, so routine schedules and energy comparisons stay queries.
   const c = literalCommand(value, ['show', 'chart', 'plot', 'graph', 'only', 'compare', 'stop']);
   if (!c) return null;
   const tail = [...c.tail];
@@ -80,7 +78,6 @@ const allDayForms = [
 ].map((pattern) => new RegExp(`^${pattern}(?:${review})?[.!?]*$`, 'i'));
 const spokenTime = `(?:noon|midnight|(?:(?:quarter|half) past )?(?:${hourWords.join('|')}|[0-9]{1,2})(?::[0-5][0-9])?(?: ?[ap]\\.?m\\.?| in the (?:morning|afternoon|evening)))`;
 const clockTime = '(?:[01][0-9]|2[0-3]):[0-5][0-9]';
-// An unquoted title needs an explicit new-event noun and title boundary.
 const namedEvent = '(?:a |an )?(?:calendar )?(?:event|draft) (?:called|named|titled|for) (?<plainTitle>[\\p{L}\\p{N}][\\p{L}\\p{N} ’\x27&-]{0,199}?)';
 
 const timedEvent = new RegExp(
@@ -190,8 +187,6 @@ export function availabilityCommand(value: string): Record<string, unknown> | nu
 }
 
 export function requestsUnsupportedAction(value: string): boolean {
-  // Recognize an explicit action on stored state; never scan quoted note/search data
-  // for commands. The model cannot grant a create tool authority to replace a record.
   const unquoted = hideQuotedData(value);
   const c = command(unquoted, ['replace', 'edit', 'update', 'change', 'move', 'remove', 'delete', 'cancel', 'reschedule', 'rename', 'rewrite', 'archive', 'trash', 'unsubscribe', 'invite', 'download', 'skip', 'seek', 'fast', 'rewind', 'pause', 'resume', 'start', 'stop', 'send']);
   if (!c) return false;
@@ -227,7 +222,6 @@ export function requestsUnsupportedAction(value: string): boolean {
   }
   if (c.tail.includes('draft')) return false;
   const content = c.tail.filter((w) => !['my', 'our', 'the', 'this', 'that', 'a', 'an', 'latest', 'last', 'recent', 'saved', 'existing', 'all', 'every'].includes(w));
-  // Editing prose supplied in chat is not an app-record mutation.
   if (['word', 'phrase', 'sentence', 'paragraph', 'string', 'spelling', 'grammar'].includes(content[0] ?? '')) return false;
   return c.tail.some((w) => ['note', 'notes', 'entry', 'entries', 'task', 'tasks', 'reminder', 'reminders', 'routine', 'routines', 'workout', 'workouts', 'sleep', 'podcast', 'podcasts', 'meal', 'meals', 'record', 'records', 'account', 'accounts', 'history', 'settings', 'goal', 'target', 'conversation', 'conversations', 'timezone', 'timezones', 'zone'].includes(w));
 }

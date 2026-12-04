@@ -1,9 +1,6 @@
 import XCTest
 import GRDB
 
-/// The steps `MailApplication.start()` takes before the inbox can show rows, timed against a
-/// large mailbox on disk. Each iteration reopens the stores as a new launch does; the OS file
-/// cache stays warm, so these are lower bounds for a first launch after a reboot.
 @MainActor
 final class MailColdStartCostTests: XCTestCase {
     private final class Access: MailAccountAccess {
@@ -35,8 +32,6 @@ final class MailColdStartCostTests: XCTestCase {
                        'Subject '||n,'[]',0,'[{"a":"to@example.com","u":false,"isMe":false}]',1
                 FROM seq
                 """, arguments: [count])
-            // Three messages per conversation, as a real mailbox has: work that walks every
-            // message at startup has to show up here.
             try db.execute(sql: """
                 WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < ?)
                 INSERT INTO message(msg_pk,account_pk,gmail_id,thread_pk,internal_date,fetch_state,prep_state,
@@ -52,8 +47,6 @@ final class MailColdStartCostTests: XCTestCase {
                 SELECT 1,last_date,tie,thread_pk,CASE WHEN thread_pk%3=0 THEN 1 ELSE 0 END FROM thread
                 """)
         }
-        // `MAIL_COLD_START_SEARCH_LOG`: the search log a phone was found with, 1.4 GB that
-        // nothing had checkpointed.
         if ProcessInfo.processInfo.environment["MAIL_COLD_START_SEARCH_LOG"] != nil {
             let megabyte = Data(repeating: 7, count: 1_048_576)
             try await stores.searchWriter.writeWithoutTransaction { try $0.execute(sql: "PRAGMA wal_autocheckpoint = 0") }
@@ -62,16 +55,10 @@ final class MailColdStartCostTests: XCTestCase {
                 try await stores.searchWriter.write { try $0.execute(sql: "INSERT INTO filler VALUES (?)", arguments: [megabyte]) }
             }
         }
-        // The app's writer checkpoints whenever the log passes 8 MiB; this bulk insert went
-        // around it, so do the same here, or every later open replays hundreds of megabytes.
         try await stores.index.writeWithoutTransaction { try $0.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
     }
 
     func testColdStartStepsBeforeTheFirstInboxRows() async throws {
-        // Built by an earlier process when `MAIL_COLD_START_REUSE` is set, so the first
-        // iteration is a fresh process opening an existing mailbox, as a launch does.
-        // A benchmark, not a check: it builds 540,000 messages. Run it on purpose with
-        // `TEST_RUNNER_MAIL_COLD_START_REUSE=1`, twice, and read the second process.
         let reuse = ProcessInfo.processInfo.environment["MAIL_COLD_START_REUSE"] != nil
         try XCTSkipUnless(reuse, "Set MAIL_COLD_START_REUSE to run the cold-start benchmark")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(reuse ? (ProcessInfo.processInfo.environment["MAIL_COLD_START_SEARCH_LOG"] != nil ? "mail-cold-search-log" : "mail-cold-reused-checkpointed") : "mail-cold-" + UUID().uuidString)

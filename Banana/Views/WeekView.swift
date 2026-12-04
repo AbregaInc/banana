@@ -7,7 +7,6 @@ import UIKit
 import AppKit
 #endif
 
-/// Loading a planning window changes its status indicator independently of the calendar grid.
 @MainActor
 private final class CalendarPageLoading: ObservableObject {
     @Published private(set) var active = false
@@ -24,7 +23,6 @@ private struct CalendarRefreshStatus<Content: View>: View {
     var body: some View { content(loading.active) }
 }
 
-/// A bounded local snapshot for the first body evaluation, before onAppear takes ownership.
 @MainActor
 private final class CalendarMountSnapshot<Value> {
     private var value: Value?
@@ -39,9 +37,6 @@ private final class CalendarMountSnapshot<Value> {
     func clear() { value = nil }
 }
 
-/// The label shown on a tap/drag-to-create draft rectangle. A rectangle alone doesn't say what
-/// it will create; the range does — this is what makes the gesture's result unmistakable once
-/// it takes over, on both the Mac click-drag grid and the mobile long-press-then-drag one.
 enum GridDraftSelection {
     static func rangeLabel(start: Date, durationMinutes: Int, calendar: Calendar = .current) -> String {
         let end = calendar.date(byAdding: .minute, value: durationMinutes, to: start)
@@ -50,18 +45,6 @@ enum GridDraftSelection {
     }
 }
 
-/// The slice of an occurrence that belongs to one day's column.
-///
-/// A calendar grid draws a day, not an event: an entry that runs past midnight is a band from its
-/// start to the bottom of this column and a fresh band on the next one. `gridY` always understood
-/// that — it clamps the top edge to 0…86,400s — but the block's HEIGHT was taken from the raw
-/// `resolvedEnd`, so the two disagreed for anything crossing midnight. A five-day car hire asked
-/// for 120 × 58pt = 6,958pt of block inside a 1,392pt day: it covered its own column from 17:00
-/// downwards and every row under it, which is why a full day could look like one giant item and
-/// nothing else.
-/// Whether a routine moment with no time is shown above the hours now (`UntimedMoments`): it
-/// leaves once it's done, whether marked done or, for a workout routine, once a workout has been
-/// recorded that day.
 @MainActor
 func untimedMomentIsDue(_ occurrence: Occurrence, routines: [Routine], signals: CalendarSignals,
                         now: Date = Date()) -> Bool {
@@ -94,9 +77,6 @@ enum DayColumn {
     }
 }
 
-/// Pure interval partitioning shared by the Mac and iOS calendar grids. EventKit can retain
-/// sub-minute seconds while our UI labels only minutes, so intervals whose displayed boundaries
-/// touch (within one minute) stay full width instead of looking spuriously simultaneous.
 enum CalendarLaneAllocator {
     struct Placement: Equatable, Identifiable {
         var id: String { occurrence.id }
@@ -123,8 +103,6 @@ private struct Stripes: View {
 
     var body: some View {
         Canvas { context, size in
-            // 45°, so the lines run from bottom-left to top-right across whatever box they land
-            // in. Drawn from -height so the leading edge is covered at every band height.
             var x = -size.height
             let path = Path { p in
                 while x < size.width + size.height {
@@ -135,14 +113,11 @@ private struct Stripes: View {
             }
             context.stroke(path, with: .color(color), lineWidth: 1)
         }
-        .drawingGroup()   // one rasterised layer per band rather than per-line compositing
+        .drawingGroup()
         .accessibilityHidden(true)
     }
 }
 
-/// A day blocked all day: a wash of the blocking event's calendar colour with its hatch over it,
-/// deep enough to read as "taken" at a glance, under whatever else is on the day. Shared by the
-/// Mac and iOS grids.
 private struct BlockedDayFill: View {
     let color: Color
 
@@ -157,9 +132,6 @@ private struct BlockedDayFill: View {
 }
 
 extension EnvironmentValues {
-    /// Set on a day blocked all day (`BlockedDayFill`): the solid card what's on that day sits
-    /// on. Block fills are translucent, so without it the hatch showed through every block and
-    /// read as drawn over them. Nil on every other day, which therefore draw as they always have.
     @Entry var blockedDayBase: Color? = nil
 }
 
@@ -177,19 +149,11 @@ private struct BlockedDayBase: ViewModifier {
 }
 
 private extension View {
-    /// Under everything a block draws, so a faded (done, skipped) block fades onto the card too.
     func blockedDayBase(cornerRadius: CGFloat) -> some View {
         modifier(BlockedDayBase(cornerRadius: cornerRadius))
     }
 }
 
-/// A flat band, drawn deliberately unlike an event: this is time consumed, not an
-/// appointment. Shared by the Mac and iOS week grids, and by both directions of a trip.
-///
-/// Travel is always `DS.Palette.travel`; the icon is the MODE (walk, transit, drive), never a
-/// colour, so the two directions read as one trip. With room it says how long and where —
-/// "24 min · Chelsea Piers" — and a place that is only a guess ends in "?", so a trip timed to
-/// the wrong Chelsea is visible on the grid instead of quietly wrong.
 private struct TravelBand: View {
     let minutes: Int
     let height: CGFloat
@@ -203,8 +167,6 @@ private struct TravelBand: View {
     }
     private var tint: Color { DS.Palette.travel }
 
-    /// "15 min": what a band too short for the place still says beside its mode. A band with
-    /// only a glyph read as broken drawing, and its length could not be checked.
     private var minutesText: String {
         "\(detail?.minutes ?? minutes) min"
     }
@@ -228,7 +190,6 @@ private struct TravelBand: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: height >= 22 ? .leading : .center)
-        // A flat wash, never hatching: stripes mean "tentative" on the grid.
         .background(tint.opacity(DS.Tint.subtle), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
         .blockedDayBase(cornerRadius: 3)
         .allowsHitTesting(false)
@@ -236,11 +197,6 @@ private struct TravelBand: View {
     }
 }
 
-/// A drag that landed on a repeating event and is waiting on this-one-vs-all-future.
-/// An event's colour comes from the calendar it lives in. Shared by both week grids.
-/// The hour the phone's grids open around: the one it is, or a fixed morning hour in a marketing
-/// capture, so the same day is framed the same way at any hour of the run (the Mac's grid has
-/// done this for every `--ui-audit` launch).
 enum GridOpeningHour {
     static var current: Int {
         #if DEBUG
@@ -260,12 +216,8 @@ func sourceCalendarColor(_ occ: Occurrence, colors: [String: String]) -> Color? 
     return calendarTint(hex)
 }
 
-/// A delete waiting on confirmation. Deleting is irreversible and a right-click is easy to
-/// hit by accident, so it always asks — and a repeating event has to say which it means.
-/// The items a column ran out of lanes for, shown in a popover so they stay reachable.
 struct OverflowCluster: Identifiable {
     let start: Date
-    /// How many did not fit — what the chip reads. `items` is everything at this time.
     let hidden: Int
     let items: [Occurrence]
     var id: Date { start }
@@ -285,19 +237,9 @@ struct PendingEventMove: Identifiable {
 }
 
 #if os(macOS)
-/// A desktop week is a spatial planning surface, not seven phone agenda sections stacked in a
-/// scroll view. Keep all seven days visible, put time on one shared vertical axis, and use the
-/// same occurrence actions/write-back sheets as the rest of the app.
-/// Diagonal hatching for the travel bands on the week grid. A flat fill would read as another
-/// event; hatching is the long-standing convention for "this time is consumed, but it isn't an
-/// appointment" — and unlike a text label it still reads at six points tall.
-
 struct MacWeekView: View {
     private let calendarScope = ShellCalendarScope.shared
-    /// Whether the toolbar offers the booking link.
     @ObservedObject private var booking = BookingCenter.shared
-    /// Match iPhone Day: observe only the two calendar publishers below, not every transient
-    /// occurrence-store publication while the native scroll view is moving.
     private var occurrences: OccurrenceStore { .shared }
     @EnvironmentObject private var routines: RoutineStore
     @Environment(\.weekSmartStore) private var installedSmartStore
@@ -309,8 +251,6 @@ struct MacWeekView: View {
     }
 
     @AppStorage("macWeekSpan") private var weekSpan: MacWeekSpan = .sevenDays
-    /// Day and Week deliberately share one spatial calendar implementation. Keeping the Day view
-    /// as a separate agenda made the two controls look like unrelated parts of the app.
     private let dayMode: Bool
 
     init(dayMode: Bool = false) {
@@ -338,54 +278,36 @@ struct MacWeekView: View {
     @State private var showSettings = false
     @State private var editing: Routine?
     @State private var movingOccurrence: Occurrence?
-    /// A routine moment opened for itself: its time, why it's there, skip, move, add another —
-    /// the sheet the phone opens. (A click used to open the whole routine's settings.)
     @State private var inspectingCue: Occurrence?
     @State private var addingExtraFor: Routine?
-    /// What to open once the sheet on screen has gone: one sheet leading to another, or to a question.
     @State private var afterSheet: (() -> Void)?
-    /// A new event Google didn't take, being asked about: try again, discard, keep for later.
     @State private var failedWriteToResolve: UUID?
-    /// Not observed: the calendar only cancels alarms (see AlarmStoreReference).
     @Environment(\.alarmStore) private var alarmsRef
-    /// Live drag-to-move: which block is being dragged, and by how far vertically. The commit
-    /// happens on release, so an abandoned drag costs nothing.
     @State private var draggingEventID: String?
     @State private var dragOffsetY: CGFloat = 0
     @State private var dragDayShift: Int = 0
     @State private var pendingRecurringMove: PendingEventMove?
     @State private var moveError: String?
-    /// Where a just-moved event should be drawn until the store catches up, and whether the
-    /// write is still in flight. Without this the block snapped back to its old time the instant
-    /// the finger lifted and jumped forward again a moment later — the move looked rejected.
     @State private var optimisticStart: [String: Date] = [:]
     @State private var savingEventIDs: Set<String> = []
     @State private var deletingMeeting: PendingEventDelete?
-    /// Every reminder past its time and not done, for today's Reminders row.
     @State private var mountedOverdueReminders: [Occurrence]?
     private var overdueReminders: [Occurrence] {
         mountedOverdueReminders ?? occurrences.occurrences.filter(\.isOverdueReminder)
     }
-    /// Whether a workout has happened today: a workout routine's moment is done then.
     @ObservedObject private var signals = CalendarSignals.shared
-    /// The Reminders row opened past the rows that fit ("+N more").
     @State private var remindersExpanded = false
-    /// The day whose whole "No time" list is open, from its "+N more".
     @State private var untimedOverflowDay: Date?
-    /// Only whether anything needs attention, and how much: the chips are their own subview
-    /// (`PlanAttentionChips`), so their stores' publishes never rebuild this grid.
     @ObservedObject private var attention = PlanAttention.shared
     @State private var reschedulingTask: Occurrence?
     @State private var editingTask: Occurrence?
     @State private var eventSheet: CalendarEventSheet?
     @State private var newEventRequest: MacNewEventRequest?
     @State private var showingNewTask = false
-    /// Preset time for the New Reminder sheet, when opened from a grid slot.
     @State private var newTaskDue: Date?
     @State private var showingAlarms = false
     @State private var draftSelection: MacGridSelection?
     @State private var weekOffset = 0
-    /// Not observed here: only the toolbar status reads it.
     @State private var loading = CalendarPageLoading()
     private static let nativeViewport: Bool = {
         #if DEBUG
@@ -397,20 +319,16 @@ struct MacWeekView: View {
     @State private var nativeInitialOffset: CGFloat?
     @State private var didSetInitialScroll = false
     @AppStorage("macDayScrollOffset") private var persistedDayScrollOffset: Double = -1
-    // Persistence bookkeeping is not presentation state: scrolling must not invalidate the grid.
     @State private var scrollBookkeeping = MacGridScrollBookkeeping()
     #if DEBUG
     @State private var didOpenDebugSheet = false
     #endif
 
-    /// A second column of hours while a trip is in view (see `TripTimeZone`).
     @State private var secondaryZone: TimeZone?
     private static let secondaryGutterWidth: CGFloat = 44
     private var timeGutterWidth: CGFloat { 58 + (secondaryZone == nil ? 0 : Self.secondaryGutterWidth) }
     private let hourHeight: CGFloat = 58
-    /// One line: "Mon 21". Was three lines (weekday, big date, "18 scheduled") at 68 pt.
     private let dayHeaderHeight: CGFloat = 30
-    /// Two 18 pt chips + 4 pt gaps, and a line more when some day has a "+N more" to show.
     private var allDayHeight: CGFloat {
         let crowded = days.contains { untimedItems($0).count > 2 }
         return crowded ? 64 : 48
@@ -426,7 +344,6 @@ struct MacWeekView: View {
 
         NavigationStack {
             VStack(spacing: 0) {
-                // A trip timed to a guessed place asks here too, as it does on the phone.
                 PlanPromptCard()
                 if dayMode { ReminderTimingOffers().padding(.vertical, DS.Space.xs) }
                 dayHeaders
@@ -488,13 +405,7 @@ struct MacWeekView: View {
                 #endif
             }
             .background(Color(.systemBackground))
-            // Page changes replace hundreds of blocks. Do not animate the entire retained
-            // grid for 160 ms on the navigation/input path.
-            // The period is the window title, so the content gets its full height: there is no
-            // second header row under the toolbar any more.
             .navigationTitle(dateRangeTitle)
-            // The dates are the period picker's, in the paging group: the window keeps its title
-            // (the Window menu) without a second one in the toolbar.
             .toolbar(removing: .title)
             .macToolbarLeading { plannerPaging }
             .macToolbarStatus { plannerStatus }
@@ -521,7 +432,6 @@ struct MacWeekView: View {
                         }
                         deletingMeeting = nil
                     }
-                    // Google expresses this by truncating the series' recurrence rule.
                     Button("Delete this and all future", role: .destructive) {
                         if let d = deletingMeeting {
                             ToastCenter.shared.deferDelete(d.meeting, span: .futureEvents, smart: smart)
@@ -551,8 +461,6 @@ struct MacWeekView: View {
                     }
                     pendingRecurringMove = nil
                 }
-                // The whole series: a move by drag has no "this and following" (it would split
-                // the series in two).
                 Button("Move entire series") {
                     if let move = pendingRecurringMove {
                         commitMove(move.meeting, occurrenceID: move.occurrenceID,
@@ -579,8 +487,6 @@ struct MacWeekView: View {
                         ExceptionStore.shared.reschedule(key, to: newStart)
                         Task { await occurrences.recompute() }
                     } else if let meeting = occurrence.meeting {
-                        // A calendar event: the move a drag makes, asking first when it repeats.
-                        // (This sheet used to do nothing for one.)
                         afterSheet = {
                             if smart.meetingRecurs(meeting) {
                                 pendingRecurringMove = PendingEventMove(meeting: meeting,
@@ -700,8 +606,6 @@ struct MacWeekView: View {
             }
         }
         #endif
-        // @Published emits before the store installs its new interval index. Rebuild on the
-        // next run-loop turn so the range query and its source snapshot agree.
         .onReceive(occurrences.$occurrences.receive(on: RunLoop.main)) { _ in
             rebuild(occurrences.occurrences)
             Task { await refreshVisibleWeek() }
@@ -712,16 +616,11 @@ struct MacWeekView: View {
         .onReceive(smart.$flightLegs.dropFirst()) { _ in
             DispatchQueue.main.async { updateSecondaryZone() }
         }
-        // Read directly rather than through @AppStorage: this view is expensive, and it must
-        // not re-render for defaults writes that have nothing to do with it. The update below
-        // only touches state when the zone actually changes.
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .debounce(for: .seconds(0.5), scheduler: RunLoop.main)) { _ in
             updateSecondaryZone()
         }
         .onReceive(MacNavigator.shared.$offeredSlots.dropFirst()) { slots in
-            // Offered times are the point of the panel: if none fall in the period on screen
-            // (on a Sunday the next five weekdays are all next week), go to the first of them.
             guard let first = slots.first?.start,
                   let firstDay = days.first?.date, let lastDay = days.last?.date,
                   !(firstDay...Calendar.current.date(byAdding: .day, value: 1, to: lastDay)!).contains(first)
@@ -729,7 +628,6 @@ struct MacWeekView: View {
             DispatchQueue.main.async { MacCommandCenter.shared.perform(.goTo(first)) }
         }
         .onReceive(ToastCenter.shared.$hiddenIDs.dropFirst()) { _ in
-            // @Published fires before the value is stored; rebuild once it is.
             DispatchQueue.main.async { rebuild(occurrences.occurrences) }
         }
         .onReceive(smart.$calendarColorHex.removeDuplicates().dropFirst()) { _ in
@@ -758,9 +656,7 @@ struct MacWeekView: View {
             default: break
             }
         }
-        // A booking push was tapped: its day, and its event in the drawer when it's still there.
         .onReceive(PlanOpenRequests.shared.$pending) { pending in
-            // The value handed over (`$pending` publishes before it is stored), taken once it is.
             guard let pending else { return }
             Task { @MainActor in
                 guard PlanOpenRequests.shared.take(pending) else { return }
@@ -768,13 +664,11 @@ struct MacWeekView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .macForceRefreshRequested)) { _ in
-            // ⌘R: same chain as iOS pull-to-refresh — refresh EventKit sources, force the
-            // Google fetch, then a full (not stale-gated) recompute so the grid re-renders.
             Task { await smart.refreshCalendar(); await occurrences.recompute() }
         }
         .onChange(of: weekSpan) {
             draftSelection = nil
-            weekOffset = 0   // rolling and aligned spans page by different units
+            weekOffset = 0
             rebuild(occurrences.occurrences)
             Task { await refreshVisibleWeek() }
         }
@@ -794,8 +688,6 @@ struct MacWeekView: View {
         }
     }
 
-    // MARK: - Fixed week chrome
-
     #if DEBUG
     private static let observationAuditEnabled = ScaleStress.days != nil
         && ProcessInfo.processInfo.arguments.contains("--calendar-observation-audit")
@@ -809,9 +701,6 @@ struct MacWeekView: View {
             return
         }
         #endif
-        // The identity-only store environment does not invalidate this view. These publishers
-        // affect visible colors/travel even when the occurrence snapshot compares equal.
-        // Their removeDuplicates operators suppress identical publications upstream.
         visibleSmartRevision &+= 1
     }
 
@@ -902,8 +791,6 @@ struct MacWeekView: View {
                 zoneHeader.frame(width: timeGutterWidth, height: dayHeaderHeight, alignment: .bottom)
                 ForEach(days) { day in
                     let overflow = timedLayout(for: day).overflow
-                    // "Mon 21" on one line; today's date sits in the accent pill. The per-day
-                    // count moved to the tooltip — a number on every column was noise.
                     HStack(spacing: DS.Space.xs) {
                         Text(day.date.formatted(.dateTime.weekday(.abbreviated)))
                             .font(day.isToday ? DS.Typeface.dayHeaderToday : DS.Typeface.dayHeader)
@@ -912,8 +799,6 @@ struct MacWeekView: View {
                             .font(DS.Typeface.dayHeaderToday)
                             .monospacedDigit()
                             .foregroundStyle(day.isToday ? DS.Palette.onAccent : Color.primary)
-                            // Today's number in a circle, as on the phone and the iPad: one
-                            // shape for each thing on every device (round marks, capsule chips).
                             .frame(width: 22, height: 22)
                             .background(day.isToday ? DS.Palette.accent : Color.clear, in: Circle())
                         if !overflow.isEmpty {
@@ -948,7 +833,6 @@ struct MacWeekView: View {
             HStack(spacing: 0) {
                 gutterLabel("No time")
                 ForEach(days) { day in
-                    // What blocks the day first: never behind "+N more".
                     let untimed = AllDayEvents.busyFirst(untimedItems(day), blocks: \.blocksWholeDay)
                     let fitting = AllDayEvents.fitting(untimed, limit: 2)
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -956,7 +840,6 @@ struct MacWeekView: View {
                             allDayChip(occurrence)
                         }
                         if fitting.more > 0 {
-                            // The rest, a click away — the line used to open nothing.
                             Button { untimedOverflowDay = day.date } label: {
                                 Text("+\(fitting.more) more")
                                     .font(DS.Typeface.eventMeta)
@@ -993,8 +876,6 @@ struct MacWeekView: View {
         .background(Color(.systemBackground))
     }
 
-    /// A row label in the time gutter ("NO TIME", "REMINDERS"): one style, right-aligned to the
-    /// same edge as the hour labels below it.
     private func gutterLabel(_ text: String) -> some View {
         Text(text.uppercased())
             .font(DS.Typeface.eyebrow)
@@ -1015,9 +896,6 @@ struct MacWeekView: View {
                 gutterLabel("To do")
                 ForEach(days) { day in
                     let line = reminderLine(day)
-                    // Past the rows that fit, the last one says how many more and opens them:
-                    // everything overdue is in this row and nowhere else, so none of it may sit
-                    // below an edge with nothing to say it's there.
                     let folded = !remindersExpanded && line.count > maxVisibleReminderRows
                     ScrollView(.vertical) {
                         LazyVStack(spacing: 3) {
@@ -1029,7 +907,6 @@ struct MacWeekView: View {
                                     reminderRow(occurrence)
                                 }
                             }
-                            // What else needs attention, beside today's reminders.
                             if day.isToday, attention.count > 0 {
                                 PlanAttentionChips(desktop: true)
                                     .frame(maxWidth: .infinity, minHeight: reminderRowHeight - 3, alignment: .leading)
@@ -1061,8 +938,6 @@ struct MacWeekView: View {
         .background(Color(.systemBackground))
         .accessibilityIdentifier("mac.week.reminders")
     }
-
-    // MARK: - Shared time grid
 
     private static let reusesGridColumns: Bool = {
         #if DEBUG
@@ -1198,8 +1073,6 @@ struct MacWeekView: View {
                 timeLabels(now: now)
                     .frame(width: timeGutterWidth, height: gridHeight)
                 if Self.reusesGridColumns {
-                    // Experimental: retain fixed column chrome across page changes. Events
-                    // and overflow groups still use their own content IDs and are replaced.
                     ForEach(days.indices, id: \.self) { index in
                         dayColumn(days[index], width: dayWidth)
                             .frame(width: dayWidth, height: gridHeight)
@@ -1216,12 +1089,9 @@ struct MacWeekView: View {
     }
 
     private func timeLabels(now: Date) -> some View {
-        // Where the now-line crosses the gutter, if today is on screen: the hour label it would
-        // collide with steps aside for a label saying the time.
         let nowY: CGFloat? = days.first(where: \.isToday).map { gridY(for: now, on: $0.date) }
         return HStack(spacing: 0) {
             if let secondaryZone {
-                // The other zone's hours, dimmer and to the left, like a watch's second dial.
                 ZStack(alignment: .topLeading) {
                     Color(.systemBackground)
                     ForEach(0..<24, id: \.self) { hour in
@@ -1250,8 +1120,6 @@ struct MacWeekView: View {
                         .opacity(nowY.map { abs($0 - y) < 12 } == true ? 0 : 1)
                 }
                 if let nowY {
-                    // Clock time only ("12:29"): the gutter is too narrow for the day part, and
-                    // a label that truncates to "12:29…" reads as broken.
                     Text(TimeRangeText.clockOnly(now))
                         .font(DS.Typeface.gutter.weight(.semibold))
                         .foregroundStyle(DS.Palette.onAccent)
@@ -1268,7 +1136,6 @@ struct MacWeekView: View {
         .overlay(alignment: .trailing) { verticalSeparator }
     }
 
-    /// Zone names over the hour columns, only when there are two.
     @ViewBuilder private var zoneHeader: some View {
         if let secondaryZone {
             let date = days.first?.date ?? Date()
@@ -1299,8 +1166,6 @@ struct MacWeekView: View {
     }
 
     private func dayColumn(_ day: MacWeekDay, width: CGFloat) -> some View {
-        // A day blocked all day (Busy all-day event): hatched in its calendar's colour, so a day
-        // that can't be booked reads as one at a glance.
         let blockedBy = day.items.first(where: \.blocksWholeDay)
         let background = (day.isToday ? DS.Palette.todayWash : Color(.systemBackground))
             .overlay {
@@ -1339,7 +1204,6 @@ struct MacWeekView: View {
                             .stroke(DS.Palette.accent, lineWidth: 1.5)
                     }
                     .overlay(alignment: .topLeading) {
-                        // The rectangle alone doesn't say what it will create — the range does.
                         Text(draftSelection.rangeLabel)
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .foregroundStyle(DS.Palette.accent)
@@ -1356,7 +1220,6 @@ struct MacWeekView: View {
                     .allowsHitTesting(false)
             }
 
-            // Share availability: the times being offered, beneath the events that bound them.
             OfferedSlotsOverlay(day: day.date, width: width, hourHeight: hourHeight)
         }
         .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(.systemBackground))
@@ -1370,9 +1233,6 @@ struct MacWeekView: View {
                 } label: {
                     Text("+\(cluster.hidden)")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
-                        // Opaque, and lifted off the grid. Color.secondary is a SEMI-TRANSPARENT
-                        // label colour, so the chip took on whatever was behind it and read as
-                        // part of the block it was overlapping instead of a control.
                         .foregroundStyle(Color(nsColor: .windowBackgroundColor))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
@@ -1448,9 +1308,6 @@ struct MacWeekView: View {
         }
     }
 
-    /// - Parameter showsIcon: decided once per column (see `DS.Event.iconMinColumnWidth`), so a
-    ///   "Lunch" block is drawn the same way on every day of the week — it used to lose its icon
-    ///   only on days where its lane happened to be narrow.
     private func occurrenceBlock(_ occurrence: Occurrence, height: CGFloat, width: CGFloat,
                                  showsIcon: Bool) -> some View {
         let tint = blockTint(for: occurrence)
@@ -1471,14 +1328,11 @@ struct MacWeekView: View {
             returnCaption: returnCaption)
         return CalendarPreparedArtwork(paint: paint, height: height, layout: .desktop, showsIcon: showsIcon)
         .blockedDayBase(cornerRadius: DS.Radius.block)
-        // Saving, or not saved: a new event Google hasn't taken says so, as on the phone. It
-        // looked like any other event here, and stayed that way.
         .overlay(alignment: .topTrailing) {
             if let sync = occurrence.syncState { EventSyncBadge(state: sync) }
         }
         .contentShape(Rectangle())
         .onTapGesture { activate(occurrence) }
-        // A reminder's circle, at the block's leading edge, ticks it; the rest opens it.
         .overlay(alignment: .topLeading) {
             if occurrence.behavior == .task, occurrence.reminderID != nil {
                 Button { TaskTick.toggle(occurrence) } label: {
@@ -1498,11 +1352,8 @@ struct MacWeekView: View {
 
     private func allDayChip(_ occurrence: Occurrence) -> some View {
         let tint = blockTint(for: occurrence)
-        // An all-day event that's Free — a birthday — is outlined: it's there, and blocks nothing.
         let outlined = occurrence.behavior == .allDay && !occurrence.blocksWholeDay
-        // …and one that blocks the day is solid, its calendar's colour.
         let solid = occurrence.blocksWholeDay
-        // A capsule, as the phone's all-day chips are.
         let shape = Capsule()
         return Button { activate(occurrence) } label: {
             HStack(spacing: DS.Space.xs) {
@@ -1558,11 +1409,9 @@ struct MacWeekView: View {
         }
         .padding(.horizontal, 5)
         .frame(maxWidth: .infinity, minHeight: reminderRowHeight, alignment: .leading)
-        // A capsule, as the phone's reminder chips are.
         .background(DS.Palette.task.opacity(DS.Tint.subtle), in: Capsule())
         .opacity(occurrence.completed ? 0.5 : 1)
         .contentShape(Rectangle())
-        // The circle ticks; a click on the rest opens the reminder, as on the phone.
         .onTapGesture { editingTask = occurrence }
         .contextMenu { occurrenceMenu(occurrence) }
         .accessibilityIdentifier("mac.week.reminder.\(occurrence.id)")
@@ -1571,11 +1420,8 @@ struct MacWeekView: View {
     private func reminderDetail(_ occurrence: Occurrence) -> String {
         if occurrence.completed { return "Completed" }
         if occurrence.overdue {
-            // Since when: one from Saturday sits in today's row now, and should say so — in the
-            // few words a week column has room for ("since Sat", in the overdue red).
             return OutstandingReminders.since(occurrence.schedule.constraints?.deadline ?? occurrence.start)
         }
-        // Tied to a moment that hasn't come ("After your workout"): say that, as the phone does.
         let when = occurrence.hasScheduledTime
             ? occurrence.start.formatted(.dateTime.hour().minute())
             : occurrence.waitingFor ?? "No time"
@@ -1583,16 +1429,11 @@ struct MacWeekView: View {
         return "\(when) · \(missed.text.lowercased())"
     }
 
-    // MARK: - Occurrence actions
-
     private func activate(_ occurrence: Occurrence) {
         switch occurrence.behavior {
         case .task:
-            // A click opens the reminder; its circle and the menu tick it.
             editingTask = occurrence
         case .event, .allDay:
-            // A new event that isn't in the calendar yet has nothing to inspect: one Google
-            // refused asks what to do with it (as on the phone), one still saving waits.
             if occurrence.syncState == .failed, let ticket = occurrence.pendingWriteID {
                 failedWriteToResolve = ticket
                 return
@@ -1608,7 +1449,6 @@ struct MacWeekView: View {
                 #endif
             }
         case .cue:
-            // That moment, not the whole routine: the sheet has Edit for the routine.
             if occurrence.routineID != nil { inspectingCue = occurrence }
         case .block, .alarm:
             break
@@ -1672,7 +1512,6 @@ struct MacWeekView: View {
             }
             #if BANANA_MODULE_FOOD
             if occurrence.isRepeatingTask {
-                // Something taken each day belongs in Taken: logged taken or skipped, checked for clashes.
                 Button { AnchorSuggestionStore.shared.move(reminder: occurrence) } label: {
                     Label("Move to Taken…", systemImage: "pills")
                 }
@@ -1701,7 +1540,6 @@ struct MacWeekView: View {
                 Button { movingOccurrence = occurrence } label: {
                     Label("Move…", systemImage: "clock.arrow.circlepath")
                 }
-                // An invitation: your reply, the current one ticked — as Calendar's own menu has it.
                 if let current = meeting.myResponse {
                     Menu {
                         replyItem("Yes", .accepted, ticked: current == .accepted, meeting)
@@ -1713,8 +1551,6 @@ struct MacWeekView: View {
                 }
                 Divider()
                 Button(role: .destructive) {
-                    // A single event goes straight to a deferred delete with Undo; only a
-                    // repeating one still has to ask which occurrences it means.
                     if smart.meetingRecurs(meeting) {
                         deletingMeeting = PendingEventDelete(meeting: meeting, recurring: true)
                     } else {
@@ -1729,7 +1565,6 @@ struct MacWeekView: View {
                 Button { activate(occurrence) } label: {
                     Label("Open event", systemImage: "calendar")
                 }
-                // Your copy Busy or Free: whether this day is blocked (`AllDayBlocking`).
                 Button { AllDayBlocking.set(meeting, busy: meeting.showsAsFree) } label: {
                     Label(meeting.showsAsFree ? "Block this day" : "Don\u{2019}t block this day",
                           systemImage: meeting.showsAsFree ? "calendar.badge.clock" : "calendar")
@@ -1753,9 +1588,7 @@ struct MacWeekView: View {
                     Label(occurrence.completed ? "Mark not completed" : "Mark completed", systemImage: occurrence.completed ? "circle" : "checkmark.circle")
                 }
             }
-            // The phone's menu for a routine moment (`cueMenu`), item for item.
             if occurrence.id.hasPrefix("extra:") {
-                // Named: this menu also edits the routine itself.
                 Button(role: .destructive) {
                     DeleteUndo.extra(String(occurrence.id.dropFirst("extra:".count)), named: occurrence.title) {
                         await OccurrenceStore.shared.recompute()
@@ -1805,8 +1638,6 @@ struct MacWeekView: View {
         }
     }
 
-    // MARK: - Layout and data
-
     private func makeDays(_ all: [Occurrence]) -> [MacWeekDay] {
         let calendar = Calendar.current
         let start = visibleWeekStart
@@ -1837,9 +1668,6 @@ struct MacWeekView: View {
         if overdue != mountedOverdueReminders { mountedOverdueReminders = overdue }
         let nextDays = makeDays(all)
         if nextDays != mountedDays {
-            // Geometry depends on the complete occurrence snapshot, including title/order
-            // and completion state. Replace this visible-page-only cache with that snapshot;
-            // never key reusable presentation solely by an event/date identifier.
             if Self.reuseTimedLayouts {
                 let previousDays = Dictionary(uniqueKeysWithValues: (mountedDays ?? []).map { ($0.date, $0) })
                 preparedTimedLayouts = MacWeekTimedLayoutCache.rebuild(
@@ -1852,7 +1680,6 @@ struct MacWeekView: View {
             }
             mountedDays = nextDays
             mountSnapshot.clear()
-            // What Report a problem says of the calendar: the days in view and their items' ids.
             ProblemReportCenter.shared.noteCalendar(
                 start: nextDays.first?.date,
                 end: nextDays.last.flatMap { Calendar.current.date(byAdding: .day, value: 1, to: $0.date) },
@@ -1861,9 +1688,6 @@ struct MacWeekView: View {
         updateSecondaryZone()
     }
 
-    /// How many lanes a column can show before each becomes unusable. Five reminders due at
-    /// 9:00 split a 150pt column into 28pt slivers: too narrow to read, and too narrow to hit.
-    /// Past this, the overflow collapses into one "+N" chip that opens the full list.
     private static let maxVisibleLanes = 3
 
     private func timedLayout(for day: MacWeekDay) -> TimedLayout {
@@ -1912,7 +1736,6 @@ struct MacWeekView: View {
         let firstVisibleHour: Int
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-audit") {
-            // QA captures show the same workday regardless of the clock.
             firstVisibleHour = 7
         } else {
             let hour = Calendar.current.component(.hour, from: Date())
@@ -1922,7 +1745,6 @@ struct MacWeekView: View {
         let hour = Calendar.current.component(.hour, from: Date())
         firstVisibleHour = min(18, max(5, hour - 1))
         #endif
-        // Never open below the earliest timed item, or cut off the first hour label.
         let calendar = Calendar.current
         let earliestHour = days.flatMap { day in
             day.items.filter { $0.hasScheduledTime && $0.behavior != .block
@@ -1953,7 +1775,6 @@ struct MacWeekView: View {
         days.contains { !untimedItems($0).isEmpty }
     }
 
-    /// Calendar items with no time. Due routines share the reminders row instead.
     private func untimedItems(_ day: MacWeekDay) -> [Occurrence] {
         day.items.filter { occurrence in
             !occurrence.hasScheduledTime && occurrence.behavior != .block
@@ -1961,7 +1782,6 @@ struct MacWeekView: View {
         }
     }
 
-    /// Shared to-do row: reminders (including everything outstanding today), then due routines.
     private func reminderLine(_ day: MacWeekDay) -> [Occurrence] {
         OutstandingReminders.line(untimed: day.reminders, overdue: overdueReminders, isToday: day.isToday,
                                   id: \.id, due: { $0.schedule.constraints?.deadline ?? $0.start })
@@ -1970,32 +1790,17 @@ struct MacWeekView: View {
 
     private var reminderRowsHeight: CGFloat {
         let largestDay = days.map { reminderLine($0).count + ($0.isToday ? attention.count : 0) }.max() ?? 0
-        // Opened ("+N more"): every reminder and the "Fewer" row under them.
         let visibleRows = remindersExpanded && largestDay > maxVisibleReminderRows
             ? largestDay + 1
             : min(maxVisibleReminderRows, max(1, largestDay))
         return CGFloat(visibleRows) * reminderRowHeight + 10
     }
 
-    /// The commute leg for a grid block, if the occurrence is a meeting with one. Matched by
-    /// start instant, the same way the list rows do it.
     private func leaveBy(forGrid occurrence: Occurrence) -> NotificationService.CommuteLeg? {
         guard occurrence.behavior == .event, occurrence.start > Date() else { return nil }
         return smart.commuteLegs.first { abs($0.start.timeIntervalSince(occurrence.start)) < 60 }
     }
 
-    /// The "Travel home" hold SmartScheduleStore reserved right after this meeting, matched the
-    /// same way `leaveBy(forGrid:)` matches the outbound leg. `.block` occurrences never get a
-    /// grid block of their own (filtered out of `timed` above), so this is the only place the
-    /// return leg reaches the Mac calendar grid.
-    /// The outbound travel for this meeting: its reserved "Travel to …" block if there is one,
-    /// otherwise the live commute leg.
-    ///
-    /// The block is preferred because it is an `Occurrence`, so it is already in the first-paint
-    /// snapshot and draws on the very first frame — the same reason "Travel home" has always
-    /// appeared instantly. `commuteLegs` starts empty on every launch and only fills once routing
-    /// returns, which is why trips TO places arrived late while trips home did not. The leg stays
-    /// as the fallback for when travel write-back is off and no block exists.
     private func outboundBand(forGrid occurrence: Occurrence) -> (leaveBy: Date, minutes: Int, detail: TravelLegDetail?)? {
         guard occurrence.behavior == .event, occurrence.start > Date() else { return nil }
         if let block = occurrences.outboundTravel(endingAt: occurrence.start) {
@@ -2004,10 +1809,6 @@ struct MacWeekView: View {
         return leaveBy(forGrid: occurrence).map { ($0.leaveBy, $0.travelMinutes, $0.detail) }
     }
 
-    /// The highest a travel band may start without covering the event before it.
-    ///
-    /// Same lane only: two events in different lanes are concurrent, and a band overlapping one of
-    /// those is honest — the trip really does run through it.
     private func travelBandTop(_ placement: MacWeekPlacement,
                                among placements: [MacWeekPlacement],
                                on day: Date,
@@ -2033,18 +1834,6 @@ struct MacWeekView: View {
         return occurrences.returnTravel(startingAt: departure)
     }
 
-    /// Drag an event block to a new time, and across columns to a new day.
-    ///
-    /// Only events move: cues, tasks and alarms are placed by their own rules and dragging one
-    /// would silently contradict the thing that scheduled it. Duration never changes — this
-    /// gesture means "same meeting, different time", and resizing is a separate affordance.
-    /// Commit a move, drawing it at the new time immediately.
-    ///
-    /// EventKit's save plus the timeline recompute take a beat, and until they land the store
-    /// still reports the old start. Rendering that truthfully meant the block snapped back to
-    /// where it came from and then jumped forward again — which reads as "rejected, then
-    /// changed its mind". The optimistic start is held until the store agrees or the write
-    /// fails, and a spinner says the difference between "done" and "still going".
     private func commitMove(_ meeting: MeetingInfo, occurrenceID: String, to newStart: Date, span: CalendarEditSpan) {
         optimisticStart[occurrenceID] = newStart
         savingEventIDs.insert(occurrenceID)
@@ -2052,20 +1841,17 @@ struct MacWeekView: View {
             let failure = await smart.moveMeeting(meeting, to: newStart, span: span)
             savingEventIDs.remove(occurrenceID)
             if let failure {
-                optimisticStart[occurrenceID] = nil   // put it back where it really is
+                optimisticStart[occurrenceID] = nil
                 moveError = failure
             } else {
                 ToastCenter.shared.offerMoveUndo(meeting, from: meeting.start, to: newStart,
                                                          span: span, smart: smart)
-                // Let the recompute land before dropping the override, so there is never a frame
-                // drawn from stale store data.
                 await occurrences.recompute()
                 optimisticStart[occurrenceID] = nil
             }
         }
     }
 
-    /// The start a block should be DRAWN at: the optimistic one while a save is in flight.
     private func displayStart(_ occ: Occurrence) -> Date {
         optimisticStart[occ.id] ?? occ.start
     }
@@ -2092,8 +1878,6 @@ struct MacWeekView: View {
                                                 dy: translation.height, dayShift: dayShift),
               abs(newStart.timeIntervalSince(occ.start)) >= 60 else { return }
 
-        // A repeating event has to ask before it writes: moving every future instance is
-        // not something to infer from a drag.
         if smart.meetingRecurs(meeting) {
             pendingRecurringMove = PendingEventMove(meeting: meeting,
                                                     occurrenceID: occ.id,
@@ -2103,8 +1887,6 @@ struct MacWeekView: View {
         }
     }
 
-    /// Where a drag landed: vertical pixels back into minutes on the five-minute grid the rest
-    /// of the app authors on, plus whole-column steps for a day change.
     private func draggedStart(for occ: Occurrence, on _: Date, dy: CGFloat, dayShift: Int) -> Date? {
         CalendarMoveGeometry.start(original: occ.start, dayShift: dayShift,
                                    minutes: Double(dy / hourHeight) * 60, calendar: .current)
@@ -2117,9 +1899,6 @@ struct MacWeekView: View {
         return CGFloat(seconds / 3_600) * hourHeight
     }
 
-    /// A five-minute sliver between adjacent blocks is technically free but visually reads as a
-    /// much larger invitation than it is. Join only same-lane neighbours; overlaps retain their
-    /// honest independent geometry and all scheduling still uses the real timestamps.
     private func visualEnd(for placement: MacWeekPlacement, among placements: [MacWeekPlacement]) -> Date {
         let end = placement.occurrence.resolvedEnd
         guard let next = placements
@@ -2136,8 +1915,6 @@ struct MacWeekView: View {
             interval = DateInterval(start: interval.start, end: min(visualEnd, interval.end.addingTimeInterval(5 * 60)))
         }
         let seconds = max(15 * 60, interval.duration)
-        // A time grid is a ruler: 2:30–3:00 and 3:00–3:30 must meet at 3:00. The old
-        // decorative 2pt inset made adjacent commitments look like there was free time.
         return max(22, CGFloat(seconds / 3_600) * hourHeight)
     }
 
@@ -2168,22 +1945,15 @@ struct MacWeekView: View {
             return calendar.date(byAdding: .day, value: weekOffset, to: today) ?? today
         }
         if weekSpan.isAlignedWeek {
-            // The calendar week: honors the configured week start, pages by whole weeks,
-            // and always contains today at offset 0.
             let current = calendar.dateInterval(of: .weekOfYear, for: Date())?.start
                 ?? calendar.startOfDay(for: Date())
             return calendar.date(byAdding: .weekOfYear, value: weekOffset, to: current) ?? current
         }
-        // Rolling N-day window: today is the first column at offset 0 — no workweek
-        // anchor games, so every span works on any day (weekends included) and the
-        // Today button always lands on a view that contains today. Pages by its span.
         let today = calendar.startOfDay(for: Date())
         return calendar.date(byAdding: .day, value: weekOffset * weekSpan.rawValue, to: today) ?? today
     }
 
-    /// The `weekOffset` whose page contains `date`, for "Go to …".
     private func periodOffset(to date: Date) -> Int {
-        // The same calendar the grid pages with, so "week" honours the configured week start.
         let calendar = Calendar.app
         let today = calendar.startOfDay(for: Date())
         let target = calendar.startOfDay(for: date)
@@ -2206,8 +1976,6 @@ struct MacWeekView: View {
         Task { await refreshVisibleWeek() }
     }
 
-    /// A booking push's tap: the booking's day, then its event, read again once if it isn't here
-    /// yet. A cancelled one is only its day.
     private func openFromPush(_ target: BananaService.BookingPushTarget) async {
         if let start = target.start { moveWeek(periodOffset(to: start) - weekOffset) }
         guard !target.cancelled, target.eventID != nil else { return }
@@ -2232,7 +2000,6 @@ struct MacWeekView: View {
     @MainActor
     private func refreshVisibleWeek() async {
         #if DEBUG
-        // Fixture paging reads the same indexed window, but must never refresh real providers.
         guard !ProcessInfo.processInfo.arguments.contains("--ui-audit") else { return }
         #endif
         let visibleStart = visibleWeekStart
@@ -2245,8 +2012,6 @@ struct MacWeekView: View {
         }
     }
 
-    /// Day requests the same buffered four-day window as iPhone, so moving one day retains three
-    /// days of usable cache while EventKit and Google backfill. Week keeps its exact visible span.
     private func planningWindowRange(visibleStart: Date) -> DateInterval {
         let calendar = Calendar.current
         let requestStart = dayMode
@@ -2263,8 +2028,6 @@ struct MacWeekView: View {
         if distance < 4 {
             draftSelection = MacGridSelection(
                 day: day,
-                // A click picks a slot, so it snaps to the nearest hour or half hour rather than
-                // to whatever five-minute mark the pointer landed on.
                 start: BookingGrid.snappedStart(on: day, atY: value.startLocation.y,
                                                 hourHeight: hourHeight, rounding: .nearest),
                 durationMinutes: 60
@@ -2273,11 +2036,7 @@ struct MacWeekView: View {
         }
         let top = min(value.startLocation.y, value.location.y)
         let bottom = max(value.startLocation.y, value.location.y)
-        // The start snaps to the hour or half hour; the end keeps the finer grid so a drag can
-        // still express an arbitrary length.
         let start = BookingGrid.snappedStart(on: day, atY: top, hourHeight: hourHeight, rounding: .down)
-        // A dragged NEW booking sizes in quarter hours; five-minute precision is for adjusting an
-        // event that already exists.
         let end = BookingGrid.snappedEnd(on: day, atY: bottom, hourHeight: hourHeight)
         let minutes = max(15, Int(end.timeIntervalSince(start) / 60))
         draftSelection = MacGridSelection(day: day, start: start, durationMinutes: minutes)
@@ -2296,8 +2055,6 @@ struct MacWeekView: View {
     private enum GridRounding { case down, nearest, up }
 
     private func date(on day: Date, atGridY y: CGFloat, rounding: GridRounding) -> Date {
-        // Fifths of an hour, i.e. 5-minute steps — the same grid `moveGesture`/`draggedStart`
-        // already snaps existing events to.
         let fifths = max(0, y) / hourHeight * 12
         let roundedFifths: CGFloat
         switch rounding {
@@ -2335,8 +2092,6 @@ struct MacWeekView: View {
 
     private func blockTint(for occurrence: Occurrence) -> Color {
         switch occurrence.behavior {
-        // The source calendar's own colour, as every calendar client does it. A flat blue for
-        // everything made work, personal and shared events indistinguishable at a glance.
         case .event, .allDay: return sourceCalendarColor(occurrence, colors: smart.calendarColorHex) ?? DS.Palette.info
         case .task: return DS.Palette.task
         case .alarm: return DS.Palette.accent
@@ -2373,7 +2128,6 @@ struct MacWeekView: View {
     }()
 }
 
-
 private final class MacGridScrollBookkeeping {
     var offset: CGFloat = 0
 }
@@ -2384,9 +2138,6 @@ private struct MacWeekDay: Identifiable, Equatable {
     let items: [Occurrence]
     var id: Date { date }
 
-    /// Only UNTIMED reminders belong in the row above the grid. One with a time is an
-    /// appointment in every sense that matters — it gets drawn at that time, like everything
-    /// else on a calendar. Listing it above the grid hid the one fact the grid exists to show.
     var reminders: [Occurrence] {
         items.filter { $0.behavior == .task && !$0.hasScheduledTime }
     }
@@ -2412,14 +2163,9 @@ private struct MacGridSelection {
     let start: Date
     let durationMinutes: Int
 
-    /// "9:15 – 10:00" — what the draft is about to create, so the rectangle doesn't have to
-    /// speak for itself.
     var rangeLabel: String { GridDraftSelection.rangeLabel(start: start, durationMinutes: durationMinutes) }
 }
 
-/// SwiftUI's `DragGesture` represents a click-and-drag on macOS; a two-finger trackpad swipe
-/// arrives as a precise scroll-wheel event instead. Observe those events without consuming them,
-/// so vertical calendar scrolling and click-drag event creation continue to work normally.
 private struct MacHorizontalPeriodSwipe: NSViewRepresentable {
     let move: (Int) -> Void
 
@@ -2491,16 +2237,10 @@ private struct MobileGridSelection: Identifiable {
     var rangeLabel: String { GridDraftSelection.rangeLabel(start: start, durationMinutes: durationMinutes) }
 }
 
-/// A single UIKit scroll view owns Day-mode interaction, avoiding SwiftUI's competing nested
-/// scroll and drag recognizers while keeping all per-frame movement inside UIKit.
-/// A scroll offset kept without SwiftUI observing it: written every scroll frame, read only when
-/// a pinch begins.
 final class ScrollOffsetBox {
     var y: CGFloat = 0
-    /// `y` when the current pinch began.
 }
 
-/// Where to scroll while pinching, so the time that was between the fingers stays between them.
 enum MobileZoom {
     static func offset(anchorHours: CGFloat, hourHeight: CGFloat, fingersAt onScreen: CGFloat,
                        contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
@@ -2509,9 +2249,6 @@ enum MobileZoom {
     }
 }
 
-/// Counts the fingers on the Day grid without taking part in any gesture: it never recognizes
-/// and cancels nothing. Tells the zoom gate when the last one lifts — after a pinch the second
-/// finger often stays down, then lifts over an event.
 #if DEBUG && STRESS_DEVICE_AUDIT
 private let calendarPressRace = ProcessInfo.processInfo.arguments.contains("--stress-calendar-press-race")
 #else
@@ -2567,7 +2304,7 @@ private final class FingerCounter: UIGestureRecognizer {
         down = max(0, down - count)
         guard down == 0 else { return }
         onAllLifted?()
-        state = .failed   // resets for the next touch
+        state = .failed
     }
 
     override func reset() {
@@ -2594,18 +2331,14 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
     let contentHeight: CGFloat
     let initialOffset: CGFloat
     let onHorizontalSwipe: (Bool) -> Void
-    /// False while an event is being dragged to a new time: its sideways drag moves it to another
-    /// day and must not also turn the page.
     let canBeginSwipe: () -> Bool
     let onVerticalOffset: (CGFloat) -> Void
     let canBeginCreate: (CGPoint) -> Bool
     let onCreateChanged: (CGPoint, CGPoint) -> Void
     let onCreateEnded: (CGPoint, CGPoint) -> Void
     let onCreateCancelled: () -> Void
-    /// The hour height drawn now, and how far a pinch may take it.
     let hourHeight: CGFloat
     let hourHeightRange: ClosedRange<CGFloat>
-    /// The hour height while a pinch is under way, then the one it settled on.
     let onZoomChanged: (CGFloat) -> Void
     let onZoomEnded: (CGFloat) -> Void
     var nativeItems: [CalendarViewportItem]? = nil
@@ -2684,13 +2417,8 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
 
         let horizontalPan = UIPanGestureRecognizer(target: context.coordinator,
                                                    action: #selector(Coordinator.didPan(_:)))
-        // Once a sideways swipe is under way, the touch is the swipe's: cancel it for the events
-        // under the finger. Left uncancelled, a swipe that started on an event still reached that
-        // event's tap on lift-off and opened it while the day changed.
         horizontalPan.cancelsTouchesInView = true
         horizontalPan.isEnabled = week == nil
-        // One finger: it no longer runs alongside everything, so a two-finger pinch to zoom
-        // must not be mistaken for a page swipe.
         horizontalPan.maximumNumberOfTouches = 1
         horizontalPan.delegate = context.coordinator
         scrollView.addGestureRecognizer(horizontalPan)
@@ -2702,9 +2430,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         createLongPress.cancelsTouchesInView = false
         createLongPress.delegate = context.coordinator
         scrollView.addGestureRecognizer(createLongPress)
-        // A quick drag moves beyond the long press's allowance immediately, so the native pan
-        // begins normally. A deliberate hold recognizes first and keeps the following drag from
-        // scrolling while it selects the event duration.
         if !calendarPressRace { scrollView.panGestureRecognizer.require(toFail: createLongPress) }
         if scrollView is CalendarDayCollectionView, CalendarDayCollectionView.nativeMovementEnabled {
             let eventPress = CalendarMovePressRecognizer(target: context.coordinator,
@@ -2719,15 +2444,10 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             if !calendarPressRace { scrollView.panGestureRecognizer.require(toFail: eventPress) }
             (scrollView as? CalendarDayCollectionView)?.auditMove("registered")
         }
-        // Pinch to zoom, anchored where the two fingers are: the time between them stays between
-        // them. A SwiftUI magnification gesture over this view had no way to move the scroll, so
-        // the day grew from its top and slid away under the fingers — and the scroll's own pan,
-        // following the first finger down, dragged it further.
         let pinch = UIPinchGestureRecognizer(target: context.coordinator,
                                              action: #selector(Coordinator.didPinch(_:)))
         pinch.delegate = context.coordinator
         scrollView.addGestureRecognizer(pinch)
-        // Knows when the last finger of a pinch is up, for the zoom gate (taps on events wait).
         let fingers = FingerCounter(target: nil, action: nil)
         fingers.onAllLifted = { GridZoom.gate.fingersLifted() }
         fingers.tracksDayDrag = week?.pagesBetweenDays == true
@@ -2751,8 +2471,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         }
         if let collection = scrollView as? CalendarDayCollectionView {
             collection.onRulerRepositioned = { [weak coordinator = context.coordinator, weak collection] offset in
-                // Persist only after UIKit finishes geometry, and only if the user has not
-                // moved again before the next turn of the main run loop.
                 DispatchQueue.main.async {
                     if let collection, collection.contentOffset.y == offset { coordinator?.onVerticalOffset(offset) }
                 }
@@ -2805,23 +2523,12 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         #endif
         if pageChanged {
             context.coordinator.resetToken = resetToken
-            // A horizontal page gesture is an explicit request, not a background publication.
-            // End any vertical coast exactly where it is so the destination day does not wait
-            // for deceleration to finish while the fixed date header has already changed.
             if rebasedX == nil { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
             context.coordinator.pendingRoot = nil
             context.coordinator.resetColumnRequest()
         }
-        // Always the current day. This used to be skipped unless a hand-kept token of the day's
-        // inputs changed — and every input the token missed stayed stale on screen until you paged
-        // away and back: the column's width (events squeezed to the left after a launch measured
-        // it narrow), a blocker, a routine's look. SwiftUI diffs an unchanged tree cheaply, and
-        // this only runs when the grid itself updated.
         let nextRoot = AnyView(content.id(resetToken))
         if !pageChanged && (scrollView.isDragging || scrollView.isDecelerating) {
-            // Calendar and service publications may legitimately arrive during a flick. Keep
-            // UIKit's active scroll entirely compositor-owned; swapping the hosted SwiftUI
-            // tree mid-deceleration is exactly what made a native scroll hitch on every update.
             context.coordinator.pendingRoot = nextRoot
             if let collection = scrollView as? CalendarDayCollectionView, let nativeItems {
                 let environment = context.environment
@@ -2852,9 +2559,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             context.coordinator.pendingRoot = nil
         }
         context.coordinator.heightConstraint?.constant = contentHeight
-        // `UIHostingController` does not always propagate its intrinsic height through a
-        // UIScrollView's content layout guide. The calendar has a fixed ruler, so state the
-        // scroll range directly instead of asking UIKit to infer it.
         scrollView.contentSize = CGSize(width: week?.contentWidth ?? scrollView.bounds.width, height: contentHeight)
         context.coordinator.applySelectedColumn(scrollView, preservingX: rebasedX)
         if let shift { context.coordinator.rebasePan(in: scrollView, by: shift) }
@@ -2863,9 +2567,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         context.coordinator.recordRebase("page after", in: scrollView, shift: shift)
         #endif
         let maximum = max(0, contentHeight - scrollView.bounds.height)
-        // Preserve the scroll view's live position in the same update transaction as the host
-        // replacement. Dispatching this to the next run-loop turn exposed a one-frame jump to the
-        // top on dense days and made a preserved position look reset.
         let targetOffset = min(maximum, max(0, preservedOffset))
         let targetPoint = CGPoint(x: week == nil ? 0 : scrollView.contentOffset.x, y: targetOffset)
         if scrollView.contentOffset != targetPoint { scrollView.setContentOffset(targetPoint, animated: false) }
@@ -2881,12 +2582,9 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate, UICollectionViewDelegate {
-        // The hosted view does not retain its view controller. This must be strong or the
-        // controller dies after `makeUIView`, making every later day update a silent no-op.
         var host: UIHostingController<AnyView>?
         var gutterHost: UIHostingController<AnyView>?
         var week: CalendarColumnScrollConfiguration?
-        // MARK: Header offset delivery
         var isUpdatingView = false
         private var pendingHorizontalOffset: CGFloat?
         private var horizontalDeliveryScheduled = false
@@ -2900,7 +2598,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         private func sendHorizontalOffset(_ x: CGFloat, programmatic: Bool = false) {
             guard let week else { return }
             guard (isUpdatingView || programmatic) && !referenceHeaderPublication else {
-                // A real drag supersedes any older programmatic offset still queued.
                 pendingHorizontalOffset = nil
                 week.onHorizontalOffset(x)
                 return
@@ -2916,23 +2613,18 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 self.week?.onHorizontalOffset(pending)
             }
         }
-        // MARK: Selected column geometry
         private var requestedColumn: Int?
         private var appliedViewportWidth: CGFloat = 0
         private var appliedColumnWidth: CGFloat = 0
         private var appliedContentWidth: CGFloat = 0
         private var dragStart = CGPoint.zero
         private var horizontalDayAnchorY: CGFloat?
-        // The intended date survives an interrupted coast. A column index alone becomes
-        // ambiguous as soon as the same three native columns are reused for the next day.
         private var dragOriginDay: Date?
         private var settlingDay: Date?
         private var interruptedDay: Date?
         private var continuingFromDay: Date?
         private var panTranslationAdjustment: CGFloat = 0
 
-        // UIKit keeps the offset at touch-down as its pan origin. Recentring a recycled
-        // date must move the recognizer's coordinates too, or its next input jumps a day.
         func rebasePan(in scrollView: UIScrollView, by shift: CGFloat) {
             let pan = scrollView.panGestureRecognizer
             guard pan.state == .began || pan.state == .changed else { return }
@@ -2975,8 +2667,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         private var remainingRebaseSamples = 0
         fileprivate var dayMotion: [[Double]] = []
         private var tracksDayMotion = false
-        // Only the signed stress test requests per-scroll coordinates. Day identity and
-        // offset together show whether rotating the three columns moved the user's date.
         private func recordDayMotion(in view: UIScrollView) {
             guard tracesFlicks, tracksDayMotion, let week, week.pagesBetweenDays else { return }
             if dayMotion.count >= 400 { dayMotion.removeFirst(100) }
@@ -3042,8 +2732,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             traceColumn("scroll offset=\(scrollView.contentOffset) content=\(scrollView.contentSize) bounds=\(scrollView.bounds.size) updating=\(isUpdatingView) tracking=\(scrollView.isTracking)")
             #endif
             (scrollView as? CalendarDayCollectionView)?.updatePinnedGutter()
-            // UIKit can adjust offsets during SwiftUI's layout, after updateUIView returns.
-            // Only actual scrolling input/coasting requires synchronous header feedback.
             sendHorizontalOffset(scrollView.contentOffset.x,
                                  programmatic: !scrollView.isTracking && !scrollView.isDragging && !scrollView.isDecelerating)
         }
@@ -3056,7 +2744,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             remainingRebaseSamples = 0
             #endif
             guard let week, week.pagesBetweenDays else { return }
-            // A date snaps to a column. Scrolling through hours keeps the usual vertical coast.
             let pan = scrollView.panGestureRecognizer
             let speed = pan.velocity(in: scrollView)
             let translation = pan.translation(in: scrollView)
@@ -3068,14 +2755,9 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             dragOriginDay = horizontal ? previous ?? week.centerDay : nil
             continuingFromDay = nil
             if horizontal, let previous, previous != week.centerDay {
-                // The finger can overtake the native coast. Rotate only when the same
-                // piece of both dates still fits in the three-column viewport.
                 let step = previous > week.centerDay ? 1 : -1
                 let x = scrollView.contentOffset.x - CGFloat(step) * week.columnWidth
                 let maximum = week.contentWidth - scrollView.bounds.width
-                // When the finger reverses it is heading back into dates we already
-                // display. Rotating toward the old destination can move it past the
-                // edge between this callback and SwiftUI's update of the three columns.
                 if direction.x * CGFloat(step) < 0, x >= 0, x <= maximum,
                    let next = Calendar.app.date(byAdding: .day, value: step, to: week.centerDay) {
                     interruptedDay = next
@@ -3098,13 +2780,9 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             let maximum = max(0, week.contentWidth - scrollView.bounds.width)
             var translation = scrollView.panGestureRecognizer.translation(in: scrollView)
             translation.x -= panTranslationAdjustment
-            // The pan can be recognized after much of a fast drag is already over. Use the
-            // single finger's window coordinates so that movement still counts after a rebase.
             if week.pagesBetweenDays, let actual = fingerCounter?.dayTranslation { translation = actual }
             if week.pagesBetweenDays, abs(translation.x) > abs(translation.y),
                !isPinching, eventMove == nil, scrollView.panGestureRecognizer.state != .cancelled {
-                // Selecting another date keeps the hour under the finger. UIKit can otherwise
-                // propose a small vertical adjustment even for a straight horizontal drag.
                 horizontalDayAnchorY = dragStart.y
                 targetContentOffset.pointee.y = dragStart.y
             }
@@ -3139,8 +2817,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             if horizontalDayAnchorY != nil,
                abs(translation.x) > 44, abs(velocity.x) > abs(velocity.y),
                velocity.x * translation.x < 0, abs(velocity.x) >= 0.3 {
-                // A decisive lateral flick advances one date, including on a wide viewport.
-                // The native deceleration rate determines how that date settles into place.
                 proposed = current + (velocity.x > 0 ? 1 : -1)
             }
             #if DEBUG
@@ -3179,7 +2855,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
 
         func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell,
                             forItemAt indexPath: IndexPath) {
-            // Retiring a cell also cancels its artwork task/releases its consumer image lease.
             cell.contentConfiguration = nil
         }
         var onHorizontalSwipe: (Bool) -> Void
@@ -3199,11 +2874,9 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         var onZoomChanged: (CGFloat) -> Void = { _ in }
         var onZoomEnded: (CGFloat) -> Void = { _ in }
         var hourHeightRange: ClosedRange<CGFloat> = 44...160
-        /// The hour height on screen — the pinch's own while it runs, SwiftUI's otherwise.
         var hourHeight: CGFloat = 56
         private(set) var isPinching = false
         private var pinchBase: CGFloat = 56
-        /// The time under the fingers when the pinch began, in hours from the top of the grid.
         private var pinchAnchorHours: CGFloat = 0
 
         init(
@@ -3228,7 +2901,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            // The finger counter only watches; nothing may cancel it.
             if gestureRecognizer is FingerCounter || otherGestureRecognizer is FingerCounter { return true }
             if calendarPressRace, let pan = (createLongPress?.view as? UIScrollView)?.panGestureRecognizer,
                (gestureRecognizer === pan && otherGestureRecognizer === createLongPress ||
@@ -3237,12 +2909,8 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             }
             if gestureRecognizer === eventPress || otherGestureRecognizer === eventPress {
                 if CalendarDayCollectionView.simultaneousMovementEnabled { return true }
-                // A second finger can turn a hold into a pinch; pinch startup cancels the move.
                 return gestureRecognizer === pinch || otherGestureRecognizer === pinch
             }
-            // The page swipe shares the touch with the vertical scroll and the create press only.
-            // Sharing it with everything let a block's button, under the finger where the swipe
-            // began, still take the lift-off as a tap and open while the day changed.
             guard gestureRecognizer === horizontalPan || otherGestureRecognizer === horizontalPan else { return true }
             let partner = gestureRecognizer === horizontalPan ? otherGestureRecognizer : gestureRecognizer
             return partner === (horizontalPan?.view as? UIScrollView)?.panGestureRecognizer
@@ -3356,12 +3024,10 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         @objc func didPinch(_ recognizer: UIPinchGestureRecognizer) {
             guard let scrollView = recognizer.view as? UIScrollView, recognizer.numberOfTouches >= 2
                     || recognizer.state == .ended || recognizer.state == .cancelled else { return }
-            let point = recognizer.location(in: scrollView)            // in the grid
-            let onScreen = point.y - scrollView.contentOffset.y          // in the viewport
+            let point = recognizer.location(in: scrollView)
+            let onScreen = point.y - scrollView.contentOffset.y
             switch recognizer.state {
             case .began:
-                // The pinch owns the touch now: stop the scroll the first finger started, which
-                // is what dragged the day to wherever that finger landed.
                 cancelActiveEventMove()
                 scrollView.panGestureRecognizer.isEnabled = false
                 scrollView.panGestureRecognizer.isEnabled = true
@@ -3383,8 +3049,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 #endif
                 let hours = (heightConstraint?.constant ?? scrollView.contentSize.height) / max(1, hourHeight)
                 hourHeight = height
-                // Size the grid now, in this frame, so the offset below isn't clamped to the old
-                // height; SwiftUI redraws the hours to match a moment later.
                 let contentHeight = hours * height
                 heightConstraint?.constant = contentHeight
                 scrollView.contentSize = CGSize(width: week?.contentWidth ?? scrollView.bounds.width, height: contentHeight)
@@ -3426,9 +3090,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
 
         private func finishScroll(_ scrollView: UIScrollView) {
             if isUpdatingView {
-                // Scrolling stopped inside a SwiftUI update. The pending root and the settled
-                // offset must still land: finish once the update returns, unless a new drag
-                // has started (its own end finishes it).
                 DispatchQueue.main.async { [weak self, weak scrollView] in
                     guard let self, let scrollView, !self.isUpdatingView,
                           !scrollView.isDragging, !scrollView.isDecelerating else { return }
@@ -3443,8 +3104,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 let delta = Calendar.app.dateComponents([.day], from: week.centerDay, to: destination).day ?? 0
                 if abs(delta) > 1,
                    let next = Calendar.app.date(byAdding: .day, value: delta > 0 ? 1 : -1, to: week.centerDay) {
-                    // Several flicks can ask for a date beyond the visible neighbors.
-                    // Reuse the neighbor that just arrived and coast the remaining distance.
                     continuingFromDay = next
                     week.selectDay(next)
                     return
@@ -3497,11 +3156,6 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
 }
 #endif
 
-/// The week planner: a 7‑day agenda from the unified occurrence timeline with the same
-/// interactive rows as Today, plus a live switcher for four ways of showing duration.
-/// An environment value passes the installed Smart Schedule instance down for actions and narrow
-/// publisher subscriptions without making the entire 24-hour grid an `@EnvironmentObject`
-/// observer. Identity equality also stops an unrelated parent rebuild from changing the value.
 struct WeekSmartStoreReference: Equatable {
     let store: SmartScheduleStore?
 
@@ -3514,9 +3168,6 @@ private struct WeekSmartStoreKey: EnvironmentKey {
     static let defaultValue = WeekSmartStoreReference()
 }
 
-/// The alarm store for actions only (cancelling a one-off alarm), without making the grid an
-/// observer: the store republishes several times at launch (permission, the armed wake list),
-/// and each one redrew the whole Day grid for nothing it shows.
 struct AlarmStoreReference: Equatable {
     let store: AlarmStore?
 
@@ -3542,10 +3193,6 @@ extension EnvironmentValues {
 }
 
 #if os(iOS)
-/// Held via plain `@State` (not `@ObservedObject`) on WeekView, so a per-scroll-frame write to
-/// `.x` invalidates only the small subview that observes it (`MobileDayHeaderStrip`) rather than
-/// WeekView's whole body — and with it the entire 7-column grid it would otherwise re-diff on
-/// every frame of a horizontal scroll.
 private final class HeaderScrollOffset: ObservableObject {
     private struct Position: Equatable { var x: CGFloat = 0; var stretch: CGFloat = 0 }
     @Published private var position = Position()
@@ -3560,12 +3207,6 @@ private final class HeaderScrollOffset: ObservableObject {
     }
 }
 
-/// The week header's day-letter/day-number strip, extracted out of WeekView's body so that
-/// tracking the day-columns scroller's live offset only re-renders this 44pt view, not the whole
-/// 7-column grid underneath it. Stays pixel-locked to the columns via `offset`.
-/// The week's all-day events, each under its own day's column and scrolling with the header
-/// strip above (`MobileDayHeaderStrip`): solid when it blocks the day, outlined when Free; two
-/// per day, then "+N".
 private struct MobileAllDayStrip: View {
     let days: [WeekView.DayData]
     let dayWidth: CGFloat
@@ -3574,19 +3215,14 @@ private struct MobileAllDayStrip: View {
     let onOpen: (Occurrence) -> Void
     let onBlock: (Occurrence, Bool) -> Void
     @State private var position = ScrollPosition()
-    /// The day whose whole list is open, from its "+N more".
     @State private var showingAll: Int?
 
-    /// How many of a day's fit in the strip; the rest are behind "+N more".
     private static let limit = 2
 
-    /// All-day calendar events stay under their dates; routines share the selected day's
-    /// reminders band. Blocking events stay first and outside the overflow.
     private func events(_ day: WeekView.DayData) -> [Occurrence] {
         AllDayEvents.busyFirst(day.items.filter { $0.behavior == .allDay }, blocks: \.blocksWholeDay)
     }
 
-    /// Tall enough for the busiest day: two chips, and a "+N more" line when one has more.
     private var height: CGFloat {
         let counts = days.map { events($0).count }
         let chips = CGFloat(min(Self.limit, counts.max() ?? 0))
@@ -3601,8 +3237,6 @@ private struct MobileAllDayStrip: View {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(fitting.shown) { chip($0) }
                         if fitting.more > 0 {
-                            // The rest of the day's, a tap away: a line that said how many and
-                            // opened nothing left them out of reach from the week.
                             Button { showingAll = day.id } label: {
                                 Text("+\(fitting.more) more")
                                     .font(DS.Typeface.small(.medium))
@@ -3642,7 +3276,6 @@ private struct MobileAllDayStrip: View {
         }
         #if DEBUG
         .task {
-            // `--all-day-more`: the first crowded day's list open, to look at.
             guard ProcessInfo.processInfo.arguments.contains("--all-day-more") else { return }
             try? await Task.sleep(for: .seconds(2))
             showingAll = days.first { events($0).count > Self.limit }?.id
@@ -3650,8 +3283,6 @@ private struct MobileAllDayStrip: View {
         #endif
     }
 
-    /// Everything all day on one day, from its "+N more": the same chips at a size to read, so
-    /// each opens, blocks and hides exactly as it does in the strip.
     private func allOf(_ day: WeekView.DayData) -> some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             Text(day.date.formatted(.dateTime.weekday(.wide).month().day()))
@@ -3671,7 +3302,6 @@ private struct MobileAllDayStrip: View {
         let shape = Capsule()
         return Button {
             guard inList else { return onOpen(occurrence) }
-            // One thing on screen at a time: the list goes, then the event opens.
             showingAll = nil
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
@@ -3684,13 +3314,10 @@ private struct MobileAllDayStrip: View {
                 .foregroundStyle(busy ? Color.white : Color.primary)
                 .padding(.horizontal, inList ? 10 : 6)
                 .frame(maxWidth: .infinity, minHeight: inList ? 30 : 18, alignment: .leading)
-                // Busy is solid, its calendar's colour: a blocked day reads at a glance. Otherwise a
-                // soft fill — an outline means "not answered" elsewhere.
                 .background(busy ? color : color.opacity(DS.Tint.soft), in: shape)
         }
         .buttonStyle(.plain)
         .contextMenu {
-            // Blocking and hiding are an all-day event's; a routine moment opens its own sheet.
             if occurrence.behavior == .allDay {
                 Button { onBlock(occurrence, !busy) } label: {
                     Label(busy ? "Don\u{2019}t block this day" : "Block this day",
@@ -3724,8 +3351,6 @@ private struct MobileDayHeaderStrip: View {
             LazyHStack(spacing: 0) {
                 ForEach(days) { day in
                     let selected = Calendar.current.isDate(day.date, inSameDayAs: selectedDay)
-                    // The day's letter and number select it and, with anything on it, open its
-                    // whole list (the list icon beside each number did that before).
                     Button {
                         onSelect(day)
                         if !day.items.isEmpty { onShowItems(day) }
@@ -3778,21 +3403,11 @@ private struct MobileDayHeaderStrip: View {
 struct WeekView: View {
     private let calendarScope = ShellCalendarScope.shared
     @Environment(\.tabBarPlacement) private var tabBarPlacement
-    /// The bottom-bar shell: one top row (the title menu and "…"), and the untimed items as one
-    /// sideways row (docs/design/BOTTOM-BAR-SHELL.md).
     @Environment(\.bottomBarShell) private var bottomBarShell
-    /// The wide shell (the rail, one toolbar): the Mac's paging group (`PlanPagingToolbar`) at the
-    /// left, "Search or ask" in the middle (`ReviewToolbarItem`), the assistant and "…".
     @Environment(\.wideShell) private var wideShell
-    /// Whether the top bar offers the booking link.
     @ObservedObject private var booking = BookingCenter.shared
-    /// Calendar publications are observed explicitly below. Observing the entire store here made
-    /// every transient store change rebuild the 24-hour SwiftUI grid, including while UIKit was
-    /// handling a vertical flick. The app has one canonical occurrence store, so actions can use
-    /// it directly without subscribing this whole view to unrelated `objectWillChange` traffic.
     private var occurrences: OccurrenceStore { .shared }
     @EnvironmentObject var routines: RoutineStore
-    /// Not observed: the grid only cancels alarms (see AlarmStoreReference).
     @Environment(\.alarmStore) private var alarmsRef
     private var alarms: AlarmStore? { alarmsRef.store }
     @Environment(\.weekSmartStore) private var installedSmartStore
@@ -3803,31 +3418,20 @@ struct WeekView: View {
         return store
     }
     @EnvironmentObject var weather: WeatherStore
-    /// Which days you worked out and what's playing — the two facts the cues need, without
-    /// redrawing the grid on every Health or player publish (see `CalendarSignals`).
     @ObservedObject private var signals = CalendarSignals.shared
 
-    /// Day and Week are the same calendar at different zoom levels. A separate agenda-style Day
-    /// screen made their controls and interactions drift apart.
     private let dayMode: Bool
-    /// Overdue reminders: their own group at the top of List (and not again under today), and
-    /// the first chips of today's reminders line in Day and Week.
     @State private var mountedOverdueTasks: [Occurrence]?
     private var overdueTasks: [Occurrence] {
         mountedOverdueTasks ?? occurrences.occurrences.filter(\.isOverdueReminder)
     }
-    /// The reminders line opened past its first few.
     @State private var showsEveryReminder = false
-    /// Only whether anything needs attention: the chips are their own subview
-    /// (`PlanAttentionChips`), so their stores' publishes never rebuild this grid.
     @ObservedObject private var attention = PlanAttention.shared
 
     init(dayMode: Bool = false) {
         self.dayMode = dayMode
     }
 
-    /// Drag-to-move on the mobile calendar layout. Gated behind a long press so a vertical drag
-    /// still scrolls the week — on touch the two gestures compete for the same movement.
     @State private var draggingEventID: String?
     @State private var dragOffsetY: CGFloat = 0
     @State private var dragDayShift: Int = 0
@@ -3836,8 +3440,6 @@ struct WeekView: View {
     @State private var optimisticStart: [String: Date] = [:]
     @State private var savingEventIDs: Set<String> = []
 
-    /// See MacWeekView.commitMove — the block is drawn at its new time immediately, with a
-    /// spinner while the write is in flight, instead of snapping back and jumping forward.
     private func commitMove(_ meeting: MeetingInfo, occurrenceID: String, to newStart: Date, span: CalendarEditSpan) {
         optimisticStart[occurrenceID] = newStart
         savingEventIDs.insert(occurrenceID)
@@ -3859,8 +3461,6 @@ struct WeekView: View {
     private func displayStart(_ occ: Occurrence) -> Date {
         optimisticStart[occ.id] ?? occ.start
     }
-    /// The briefing is otherwise reachable only in the ten minutes after a wake. (Routines and
-    /// Settings are in every page's "…" now: `MoreMenu`.)
     @State private var showBriefing = false
     @State private var showingAvailability = false
     @State private var days: [DayData] = []
@@ -3871,12 +3471,9 @@ struct WeekView: View {
     @State private var editingTask: Occurrence?
     @State private var addingExtraFor: Routine?
     @State private var eventSheet: CalendarEventSheet?
-    /// The Plan's width, panel included: whether an event opens beside it or over it.
     @State private var planWidth: CGFloat = 0
     private var eventsOpenBeside: Bool { LayoutClass.opensBeside(width: planWidth) }
-    /// A routine moment tapped in the calendar: its time and what set it (`CueOccurrenceSheet`).
     @State private var inspectingCue: Occurrence?
-    /// What that sheet asked for next — opened once it has gone.
     @State private var afterCueSheet: (() -> Void)?
 
     @State private var mountedDays: [DayData]?
@@ -3888,7 +3485,6 @@ struct WeekView: View {
             return (input, makeMobileDays(input))
         }
     }
-    // One bounded visible window, invalidated by data, navigation, midnight or calendar changes.
     private struct CalendarInput: Equatable {
         var occurrences: [Occurrence]
         var start: Date
@@ -3898,46 +3494,27 @@ struct WeekView: View {
     @State private var preparedCalendarInput: CalendarInput?
     @State private var lastAppearanceRefresh: Date?
     @State private var mobileWeekOffset = 0
-    /// Pinch-to-zoom for the mobile calendar grid: persisted so the chosen hour density
-    /// sticks. A pinch scales live via `mobileLiveHourHeight` and commits on end.
     @AppStorage("mobileWeekHourHeight") private var mobileStoredHourHeight: Double = 56
-    /// The hour height while a pinch is under way; nil otherwise.
     @State private var mobileLiveHourHeight: CGFloat?
-    /// Where the 3-day grid is scrolled, for anchoring its pinch. A plain reference, so scrolling
-    /// doesn't redraw the whole view every frame.
     @State private var mobileWeekScrollY = ScrollOffsetBox()
-    /// The time between the fingers when a 3-day pinch began (hours from the top) and the hour
-    /// height it began at.
     private static let mobileHourHeights: ClosedRange<CGFloat> = 44...160
     @State private var mobileWeekLoading = CalendarPageLoading()
     @State private var mobileSelectedDay = Date()
-    /// The orange block shown while a long-press drag is selecting a new event. Without it, the
-    /// iPhone gesture had no visible acknowledgement until a sheet appeared on release.
     @State private var mobileDraftSelection: MobileGridSelection?
     @State private var newEventRequest: MobileNewEventRequest?
     @State private var failedWriteToResolve: UUID?
     @State private var showingNewTask = false
-    /// Preset time when the reminder sheet is opened from the week's add menu.
     @State private var newTaskDue: Date?
     @State private var showingAlarms = false
     @State private var mobileVisibleDayID: Int?
-    /// The other zone's hours while a trip is on screen (`TripZoneForGrid`), as on the Mac.
     @State private var mobileSecondaryZone: TimeZone?
     @State private var mobileDayList: DayData?
     @State private var mobileDayListSelection: Occurrence?
     @State private var mobileDayListQuery = ""
-    /// The root deliberately removes the entire UI while backgrounded. This must therefore live
-    /// outside the view's @State or every return to the app reconstructs Day at midnight.
-    /// Where the Day view was left. -1 until the first scroll: a fresh install opens at the
-    /// current hour, not at midnight.
     @AppStorage("mobileDayScrollOffset") private var mobileDayScrollOffset: Double = -1
-    /// Only visible Smart Schedule fields advance this revision. Status, authorization, wake-plan,
-    /// and error publications no longer invalidate the 24-hour calendar.
     @State private var mobileVisibleSmartRevision = 0
-    /// Plan is behind another section: changes are noted, and drawn once Plan is back in front.
     @Environment(\.sectionInFront) private var sectionInFront
     @State private var mobileRebuildOwed = false
-
 
     struct DayData: Identifiable, Equatable {
         let id: Int
@@ -3957,8 +3534,6 @@ struct WeekView: View {
             self.letter = letter; self.isToday = isToday; self.items = items
             self.committed = committed
             let calendar = Calendar.current
-            // Match the renderer's local midnight boundaries, including 23/25-hour days.
-            // The wall-clock ruler has 24 labels; the underlying date interval can differ.
             let range = CalendarDayRange(day: date, calendar: calendar)
             preparedPlacements = WeekView.reuseGridLayouts
                 ? CalendarLaneAllocator.placements(items.filter {
@@ -3995,11 +3570,7 @@ struct WeekView: View {
             Group {
                 mobilePlanner
             }
-            // The grid's words grow with Dynamic Type as far as its time ruler can hold them.
             .dynamicTypeSize(...DS.Typeface.gridLargest)
-            // Day's calendar surface is systemBackground. Let that same color cover the bottom
-            // safe area under the collapsible tab/menu chrome; the grouped background otherwise
-            // leaks through as a solid gray strip when the chrome contracts.
             .background(Color(.systemBackground).ignoresSafeArea())
             .pageNavigationTitle("Plan")
             .confirmationDialog(
@@ -4015,8 +3586,6 @@ struct WeekView: View {
                     }
                     pendingRecurringMove = nil
                 }
-                // The whole series: a move by drag has no "this and following" (it would split
-                // the series in two).
                 Button("Move entire series") {
                     if let move = pendingRecurringMove {
                         commitMove(move.meeting, occurrenceID: move.occurrenceID,
@@ -4043,11 +3612,7 @@ struct WeekView: View {
                 if bottomBarShell { mobileTopRow }
             }
             .toolbar {
-                // The bottom-bar layout draws its own top row (`mobileTopRow`): the bar moved
-                // its items into an overflow menu, with room to spare, once Today joined "‹ ›",
-                // and the row has to fit a 13 mini.
                 if wideShell {
-                    // First: the sidebar button leads the bar, as on every page.
                     ReviewToolbarItem(section: .plan)
                     PlanPagingToolbar(days: dayMode ? 1 : 7,
                                       dates: PlanPaging.dates(start: mobileVisibleWeekStart, days: dayMode ? 1 : 7),
@@ -4065,8 +3630,6 @@ struct WeekView: View {
                         }
                     }
                 } else if !bottomBarShell {
-                    // Only the floating top tabs occupy the centre. With the sidebar open,
-                    // keep Day/Week in the title position instead of pushing it to the far left.
                     ToolbarItem(placement: tabBarPlacement == .topBar ? .topBarLeading : .principal) {
                         PlanModePicker(widest: tabBarPlacement == .topBar ? 120 : 204)
                             .controlSize(.small)
@@ -4082,8 +3645,6 @@ struct WeekView: View {
                     }
                 }
             }
-            // The one + of the page (`PageChrome`). It was a menu at the top right, with a
-            // second way to the same reminder sheet ("New task") inside "…".
             .addMenu(identifier: "mobile.week.newEvent", clearsList: false) {
                 Button {
                     newEventRequest = MobileNewEventRequest(
@@ -4105,7 +3666,6 @@ struct WeekView: View {
                 }
                 .accessibilityIdentifier("mobile.week.add.alarm")
             }
-            // The same three, picked from the + on the tab bar's row.
             .onAdd(.event, .reminder, .alarm) { kind in
                 switch kind {
                 case .event:
@@ -4120,9 +3680,7 @@ struct WeekView: View {
             }
             .sheet(isPresented: $showBriefing) { MorningBriefingView() }
             .sheet(isPresented: $showingAvailability) { AvailabilitySheet() }
-            // A booking push was tapped: its day, and its event when it's still there.
             .onReceive(PlanOpenRequests.shared.$pending) { pending in
-                // The value handed over (`$pending` publishes before it is stored), taken once it is.
                 guard let pending else { return }
                 Task { @MainActor in
                     guard PlanOpenRequests.shared.take(pending) else { return }
@@ -4130,8 +3688,6 @@ struct WeekView: View {
                 }
             }
             .sheet(item: $editing) { RoutineEditorView(draft: $0, isNew: false) }
-            // An event opens beside the calendar where there's room (an iPad on its side), as the
-            // Mac's drawer does, and as a sheet anywhere narrower (`LayoutClass.opensBeside`).
             .sheet(item: Binding(get: { eventsOpenBeside ? nil : eventSheet }, set: { eventSheet = $0 })) {
                 eventDetail($0)
             }
@@ -4144,10 +3700,8 @@ struct WeekView: View {
                 }
                 .inspectorColumnWidth(min: 320, ideal: 380, max: 460)
             }
-            // Measured outside the panel, so opening it never makes the room look too narrow for it.
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { planWidth = $0 }
             #if DEBUG
-            // `--open-event`: an invitation open as a tap would open it, beside or as a sheet.
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--open-event") {
                     try? await Task.sleep(for: .seconds(1))
@@ -4230,7 +3784,6 @@ struct WeekView: View {
         .onChange(of: calendarScope.calendarIDs) { _, _ in rebuildMobileCalendar(mobileWindowOccurrences()) }
         .onAppear {
             let _ = RenderStats.note("Calendar.appear")
-            // instant: draw from what the store already holds
             rebuildMobileCalendar(mobileWindowOccurrences())
         }
         .task {
@@ -4238,16 +3791,10 @@ struct WeekView: View {
             let arguments = ProcessInfo.processInfo.arguments
             let cacheBackfillValidation = arguments.contains("--day-cache-backfill-regression")
             let readOnlyCalendarValidation = arguments.contains("--day-real-calendar")
-            // On iOS, "--ui-audit" alone is the *macOS* route's own flag (MacRootView.swift) and
-            // is never passed on an iOS launch, so it could never catch --today/--day/--week/
-            // --tomorrow here -- this is the same class of stale-guard gap TodayView's `.task`
-            // guard already closed (see its comment). VisualAuditRoute is the complete iOS list.
             let isVisualAudit = VisualAuditRoute.matches(arguments)
             guard !isVisualAudit || cacheBackfillValidation || readOnlyCalendarValidation
             else { return }
             #endif
-            // Tab re-entry shouldn't restart the same provider reads or flash a loading state.
-            // Live publications and explicit refresh/navigation still bypass this appearance check.
             let refreshOnAppearance = lastAppearanceRefresh.map { Date().timeIntervalSince($0) >= 45 } ?? true
             let windowTask = Task { @MainActor in
                 if refreshOnAppearance {
@@ -4271,7 +3818,7 @@ struct WeekView: View {
             guard !arguments.contains("--ui-audit"),
                   !arguments.contains("--day-real-calendar") else { return }
             #endif
-            await weather.refreshIfStale()   // Week needs the whole week's forecast, not just today's
+            await weather.refreshIfStale()
         }
         #if DEBUG
         .task {
@@ -4287,30 +3834,17 @@ struct WeekView: View {
             else { return }
             try? await Task.sleep(for: .seconds(1))
             for _ in 0..<120 where !Task.isCancelled {
-                // Exercise the installed production SmartScheduleStore through SwiftUI's public
-                // view boundary. The publication deliberately changes no visible calendar value.
                 smart.objectWillChange.send()
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
         #endif
         .onReceive(occurrences.$occurrences) { _ in
-            // `@Published` announces a change BEFORE storing it, and the grid reads the store
-            // (`planningWindow` falls back to `occurrences`), so rebuilding here drew the
-            // previous timeline — an event just confirmed, or just added, was missing until
-            // something else rebuilt the day. Read once the new value is in.
             DispatchQueue.main.async { rebuildMobileCalendar(mobileWindowOccurrences()) }
         }
-        // Changes only, not the value replayed on subscribing: that one arrives while this view is
-        // still being put on screen, and a day written then was stored but never drawn — the
-        // grid's content had already been built from the empty one, and every rebuild after it
-        // found the days equal and wrote nothing. Switching to Day from List or Week left it
-        // blank until something changed. `onAppear` draws the first day.
         .onReceive(occurrences.$planningWindowRevision.dropFirst()) { _ in
             rebuildMobileCalendar(mobileWindowOccurrences())
         }
-        // Declined or deleted a moment ago: off the day now; back if undone. A turn later, as
-        // `@Published` announces before it stores.
         .onReceive(ToastCenter.shared.$hiddenIDs.dropFirst()) { _ in
             DispatchQueue.main.async { rebuildMobileCalendar(mobileWindowOccurrences()) }
         }
@@ -4322,7 +3856,6 @@ struct WeekView: View {
         }
         .onReceive(smart.$flightLegs.removeDuplicates().dropFirst()) { _ in
             smartChangedWhileMobile()
-            // `@Published` announces before it stores.
             DispatchQueue.main.async { updateMobileSecondaryZone() }
         }
         .onChange(of: sectionInFront) { _, inFront in
@@ -4353,12 +3886,7 @@ struct WeekView: View {
         }
     }
 
-    // MARK: - Mobile calendar
-
-    /// What "…" holds on the phone, whichever shell it is in.
     @ViewBuilder private var planMoreItems: some View {
-        // The plan had no way to ask for fresh data: pull-to-refresh was on the
-        // retired Today screen. The Mac has ⌘R.
         Button {
             Task { await smart.refreshCalendar(); await occurrences.recompute() }
         } label: {
@@ -4374,25 +3902,17 @@ struct WeekView: View {
             Label("Share availability", systemImage: "calendar.badge.checkmark")
         }
         .accessibilityIdentifier("mobile.week.availability")
-        // The setup list, while anything on it has never been asked for: the
-        // way back to it once its line above the plan has been hidden.
         SetupMenuItem()
     }
 
-    /// The forecast beside Plan's paging group: the day shown in Day, today in this week.
     @ViewBuilder private var mobileForecast: some View {
         if let day = mobileForecastDay { WeatherChip(day: day) }
     }
 
-    /// The day the forecast is for: the day shown in Day, today in this week, none otherwise.
     private var mobileForecastDay: Date? {
         dayMode ? mobileVisibleWeekStart : mobileWeekOffset == 0 ? Date() : nil
     }
 
-    /// The bottom-bar layout's one top row: the paging group every shell has (`PlanPagingRow`:
-    /// "‹", the period picker with its dates, "›", then Today), the forecast, and "…". What gives
-    /// way on a narrow phone, in order: the forecast, then the dates move under the period's name
-    /// (where the old title had them), and only on the narrowest go.
     private var mobileTopRow: some View {
         let days = dayMode ? 1 : 7
         let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
@@ -4410,8 +3930,6 @@ struct WeekView: View {
                 Spacer(minLength: 0)
             }
         }
-        // Widest first (`PlanPaging.topRowLayouts`): on the current period the forecast takes
-        // Today's place before it gives way, so it is reachable at every phone width.
         let hasForecast = mobileForecastDay.map { WeatherChip.hour(on: $0, in: weather) != nil } ?? false
         let layouts = PlanPaging.topRowLayouts(isCurrent: isCurrent, hasForecast: hasForecast)
         return HStack(spacing: DS.Space.s) {
@@ -4430,15 +3948,10 @@ struct WeekView: View {
         .padding(.vertical, DS.Space.xs)
     }
 
-    /// A real shared time axis. Three readable columns fit in portrait; horizontal scrolling
-    /// exposes the rest of the week, while landscape naturally shows most or all seven.
     private var mobilePlanner: some View {
         VStack(spacing: 0) {
             PlanPromptCard()
-            // A repeating reminder that follows a moment, offered it (`AnchorSuggestions`):
-            // above the day, where Plan's List had it.
             if dayMode { ReminderTimingOffers().padding(.bottom, DS.Space.xs) }
-            // Only outside both shells: their bars page (`PlanPaging`).
             if PlanPaging.drawsDateLine(PlanPaging.shell(bottomBar: bottomBarShell, wide: wideShell)) {
                 mobileWeekChrome
                 Divider()
@@ -4451,14 +3964,12 @@ struct WeekView: View {
     }
 
     private var mobileWeekChrome: some View {
-        // The one date line (`PageChrome`): this was the row it was lifted from.
         CalendarRefreshStatus(loading: mobileWeekLoading) { active in
             DateLine(current: dayMode ? "Today" : "This week", dates: mobileWeekRangeTitle,
                      isCurrent: mobileWeekOffset == 0, loading: active,
                      unit: dayMode ? "day" : "week", titleIdentifier: "mobile.day.title",
                      titleValue: dayMode ? Occurrence.dayKey(mobileVisibleWeekStart) : mobileWeekRangeTitle,
                      step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() }) {
-                // The forecast: the day shown in Day, today in this week. It ran down the List.
                 if dayMode {
                     WeatherChip(day: mobileVisibleWeekStart)
                 } else if mobileWeekOffset == 0 {
@@ -4473,30 +3984,22 @@ struct WeekView: View {
         mobileWeekCalendarGrid
     }
 
-    /// All-day calendar events for the day on screen: a trip, an offsite, a birthday.
-    /// Routines and reminders share the wrapping band below.
     @ViewBuilder private func mobileAllDayBand(_ day: DayData?) -> some View {
         let events = AllDayEvents.busyFirst((day?.items ?? []).filter { $0.behavior == .allDay },
                                             blocks: \.blocksWholeDay)
         if !events.isEmpty {
-            // Every one of the day's, wrapped onto as many lines as they take: one day has the
-            // room, and a row that scrolled sideways hid whatever was past the edge.
             WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs + 2, fitsWidth: true) {
                 ForEach(events) { allDayEventChip($0) }
             }
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.xs + 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The calendar's own white: these belong to the day, not to the header above it.
             .background(Color(.systemBackground))
-            // Its own container, so the grid's identifier doesn't land on every chip in place
-            // of the chip's own (as in the reminders line below).
             .accessibilityElement(children: .contain)
             Divider()
         }
     }
 
-    /// A routine moment with no time of its own: opens its sheet, as in List.
     private func untimedCueChip(_ occ: Occurrence) -> some View {
         let tint = occ.tint.color
         return Button { inspectingCue = occ } label: {
@@ -4548,15 +4051,9 @@ struct WeekView: View {
         .accessibilityIdentifier("allDay.chip")
     }
 
-    /// How many reminders the line shows before "+N more": two or three lines of chips, so the
-    /// day below keeps most of the screen however much is outstanding.
     private static let reminderLineLimit = 4
-    /// The attention chips the wrapping line shows before "+N more" opens the rest.
     private static let attentionLineLimit = 3
 
-    /// Due routines and reminders share one wrapping band above the hours. Today also includes
-    /// every outstanding reminder (`OutstandingReminders`). Existing actions and overflow stay
-    /// attached to their chips; the two kinds no longer reserve separate full-width bands.
     @ViewBuilder private func mobileRemindersBand(_ day: DayData?) -> some View {
         let untimed = (day?.items ?? [])
             .filter { $0.behavior == .task && !$0.hasScheduledTime }
@@ -4566,7 +4063,6 @@ struct WeekView: View {
         let moments = (day?.items ?? []).filter {
             untimedMomentIsDue($0, routines: routines.routines, signals: signals)
         }
-        // What else needs attention: today's, in the same row (`PlanAttentionChips`).
         let attends = (day?.isToday ?? false) && attention.count > 0
         if !reminders.isEmpty || !moments.isEmpty || attends {
             let shown = showsEveryReminder ? reminders : Array(reminders.prefix(Self.reminderLineLimit))
@@ -4589,19 +4085,13 @@ struct WeekView: View {
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.xs + 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The calendar's own white, as the all-day items above.
             .background(Color(.systemBackground))
-            // Its own container, as the sideways scroll it replaced was: without one, the grid's
-            // identifier lands on every chip in place of the chip's own.
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("mobile.plan.todo")
             Divider()
         }
     }
 
-    /// The bottom-bar shell's one row of untimed items: the day's all-day events (in Day; Week
-    /// has them under each column), its routines with no time, and its reminders, scrolling
-    /// sideways. Every one of them is in the row; none waits behind "+N more".
     @ViewBuilder private func mobileUntimedRow(_ day: DayData?) -> some View {
         let events = dayMode ? AllDayEvents.busyFirst((day?.items ?? []).filter { $0.behavior == .allDay },
                                                       blocks: \.blocksWholeDay) : []
@@ -4620,7 +4110,6 @@ struct WeekView: View {
                     ForEach(events) { allDayEventChip($0) }
                     ForEach(moments) { untimedCueChip($0) }
                     ForEach(reminders) { reminderChip($0) }
-                    // Every one of them, as the row's reminders are.
                     if attends { PlanAttentionChips() }
                 }
                 .padding(.horizontal, DS.Space.m)
@@ -4635,15 +4124,11 @@ struct WeekView: View {
         }
     }
 
-    /// Whether the reminders line on screen is today's: the shown day in Day, the selected one
-    /// in Week.
     private var remindersLineIsTodays: Bool {
         dayMode ? (calendarDays.first(where: { $0.id == 1 })?.isToday ?? false)
                 : Calendar.current.isDateInToday(mobileSelectedDay)
     }
 
-    /// What a day's column draws at its time. An overdue reminder is in today's reminders line
-    /// instead (`OutstandingReminders`), not in both.
     private func drawnAmongTheHours(_ occurrence: Occurrence, on day: DayData) -> Bool {
         occurrence.hasScheduledTime && occurrence.behavior != .block
             && !OutstandingReminders.leavesTheGrid(overdueReminder: occurrence.isOverdueReminder,
@@ -4651,21 +4136,16 @@ struct WeekView: View {
                                                    lineIsTodays: remindersLineIsTodays)
     }
 
-    /// When a reminder was due: its deadline, else its time.
     private static func due(_ reminder: Occurrence) -> Date {
         reminder.schedule.constraints?.deadline ?? reminder.start
     }
 
-    /// A reminder in the line: the circle ticks it, the words open it. The whole chip used to
-    /// tick, so one too long to read in the line could only be read by completing it.
     private func reminderChip(_ reminder: Occurrence) -> some View {
         let overdue = reminder.overdue && !reminder.completed
-        // A dose that is due (a reminder that reads as something taken: "Creatine") is amber
-        // across the whole chip, as a due dose is in Taken; it was the grey of any reminder.
         #if BANANA_MODULE_FOOD
         let dueDose = overdue && ReminderToTaken.readsAsTaken(reminder.title)
         #else
-        let dueDose = false   // Taken is Food's
+        let dueDose = false
         #endif
         return HStack(spacing: 0) {
             Button {
@@ -4693,7 +4173,6 @@ struct WeekView: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(dueDose ? DS.Palette.warning : DS.Palette.danger)
                     } else if let waiting = reminder.waitingFor, !reminder.completed {
-                        // Tied to a moment that hasn't come: not due, not late.
                         Text(waiting).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     } else if let missed = reminder.missed, !reminder.completed {
                         Text(missed.text).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -4717,24 +4196,17 @@ struct WeekView: View {
             let timeWidth = mobileGutterWidth
             let visibleDays = dayMode ? 1 : (geometry.size.width >= 700 ? 7
                 : (geometry.size.width >= 520 ? 5 : 3))
-            // Day is a single time axis as wide as this view. The UIKit bridge has no intrinsic
-            // width, so a GeometryReader inside it could report a tiny ideal width; this one is
-            // outside it. The screen width is only the fallback for such a tiny reading: beside
-            // an iPad sidebar or in a split, the screen is wider than the column.
             let measured = geometry.size.width > 100 ? geometry.size.width : UIScreen.main.bounds.width
             let dayWidth = dayMode
                 ? max(64, measured - timeWidth)
                 : max(64, (geometry.size.width - timeWidth) / CGFloat(visibleDays))
             let startHour = 0
             let endHour = 24
-            // Pinch to zoom: taller hours reveal more per event (see gridBlockContent).
             let hourHeight: CGFloat = mobileLiveHourHeight
                 ?? min(Self.mobileHourHeights.upperBound, max(Self.mobileHourHeights.lowerBound, mobileStoredHourHeight))
             let gridHeight = CGFloat(endHour - startHour) * hourHeight
 
             VStack(spacing: 0) {
-                // Day mode has no column header: the navigation row above already names the
-                // day ("Today · Sunday, Sep 27"), and saying it twice cost 44 pt of timeline.
                 if !dayMode {
                 HStack(spacing: 0) {
                     Color(.systemBackground).frame(width: timeWidth, height: 44)
@@ -4761,9 +4233,6 @@ struct WeekView: View {
                         )
                 }
                 Divider()
-                // All-day events under each day's own column, scrolling with the header — not the
-                // selected day's stretched across the week, which read as "all week" and hid
-                // every other day's (a Saturday trip with Sunday selected).
                 if calendarDays.contains(where: { $0.items.contains {
                     $0.behavior == .allDay
                 } }) {
@@ -4782,7 +4251,6 @@ struct WeekView: View {
                                 if let meeting = occurrence.meeting { AllDayBlocking.set(meeting, busy: busy) }
                             })
                     }
-                    // As tall as the strip says, not as tall as the gutter's colour would stretch.
                     .fixedSize(horizontal: false, vertical: true)
                     Divider()
                 }
@@ -4800,11 +4268,8 @@ struct WeekView: View {
                     mobileNativeCalendarViewport(timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: 1,
                         viewportHeight: nil, viewportWidth: geometry.size.width)
-                    // Day has no week header row: the grid fills down to the tab bar.
                     .frame(minHeight: 1, maxHeight: .infinity)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    // Day has no header row for the zones' names: a short row of their own above
-                    // the hours, so they never sit over the first hour's label.
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if let zone = mobileSecondaryZone {
                             TripZoneNames(secondary: zone, date: currentDay.date)
@@ -4826,15 +4291,8 @@ struct WeekView: View {
         .accessibilityIdentifier("mobile.week.timeGrid")
     }
 
-    /// The header strip (`MobileDayHeaderStrip`, extracted above) is a scroll-disabled ScrollView
-    /// steered to the day-columns scroller's live offset via `headerOffset`, so the two track
-    /// pixel-for-pixel without the header being independently draggable — and, since `headerOffset`
-    /// is read only through that subview's own @ObservedObject, without invalidating this whole
-    /// view's body on every scroll frame.
     @State private var headerOffset = HeaderScrollOffset()
 
-    /// The hour gutter: "10 AM" on one line at the hour labels' size (`DS.Typeface.small`), which
-    /// grows with Dynamic Type. At the old 36 points the 11-point label broke into "10 A / M".
     @Environment(\.dynamicTypeSize) private var typeSize
     private var mobileGutterWidth: CGFloat { DS.Typeface.Size.scaled(40, typeSize) }
 
@@ -4845,8 +4303,6 @@ struct WeekView: View {
         hourHeight: CGFloat
     ) -> some View {
         let gridHeight = CGFloat(endHour - startHour) * hourHeight
-        // The other zone's hour under this one's, while a trip is on screen and the rows are
-        // tall enough for two lines.
         let other = hourHeight >= 30 ? mobileSecondaryZone : nil
         let day = dayMode ? mobileVisibleWeekStart : calendarDays.first?.date ?? Date()
         return VStack(spacing: 0) {
@@ -5023,8 +4479,6 @@ struct WeekView: View {
                 },
                 onColumnSettled: { [center = mobileVisibleWeekStart] index in
                     if dayMode {
-                        // UIKit has already scrolled the adjacent date into view. Recenter that same
-                        // date at column one, keeping the live hour and fixed ruler in place.
                         if index != 1, let date = calendar.date(byAdding: .day, value: index - 1, to: center) { showMobileDay(date) }
                     } else if mobileVisibleDayID != index { mobileVisibleDayID = index }
                 }),
@@ -5058,10 +4512,8 @@ struct WeekView: View {
         let placements = nativePlacements ?? mobileDayPlacements(day, clock: clock, endHour: endHour)
         let neighbors = includesEvents && Self.prepareMobileNeighbors
             ? mobileNeighborPlan(placements, width: width, visibleStart: visibleStart, clock: clock) : nil
-        // A day blocked all day (Busy all-day event), hatched as on the Mac.
         let blockedBy = day.items.first(where: \.blocksWholeDay)
         return ZStack(alignment: .topLeading) {
-            // Today's wash marks a column among others; in Day mode there are no others.
             (day.isToday && !dayMode ? DS.Palette.todayWash : Color(.systemBackground))
                 .overlay {
                     if let blockedBy {
@@ -5093,9 +4545,6 @@ struct WeekView: View {
                             .stroke(DS.Palette.accent, lineWidth: 1.5)
                     }
                     .overlay(alignment: .topLeading) {
-                        // The long press that starts this drag has no visible affordance of its
-                        // own, so once it does take over, the range label is the confirmation
-                        // that something is happening — and what it's about to do.
                         Text(selection.rangeLabel)
                             .font(DS.Typeface.small(.semibold, design: .rounded))
                             .foregroundStyle(DS.Palette.accent)
@@ -5119,9 +4568,6 @@ struct WeekView: View {
                     max(displayStart(occurrence), visibleStart))
                 let end = clock.y(
                     min(visualEnd, visibleEnd))
-                // Its minutes, stretched to fit a title only where nothing is beneath it: a
-                // 15-minute blocker straight before a swim was stretched over the swim when
-                // zoomed out, while everything else stayed end to end.
                 let blockHeight = CalendarBlockHeight.height(
                     natural: end - start,
                     minimum: 24,
@@ -5129,13 +4575,7 @@ struct WeekView: View {
                         below: placement, among: placements, width: width,
                         visibleStart: visibleStart, clock: clock
                     )).map { $0 - start - 1 })
-                // Same band as the Mac grid: on a calendar layout travel is time, so it occupies
-                // the minutes it takes rather than being a caption on the event.
                 if let outbound = outboundBand(for: occurrence) {
-                    // Prefer the reserved block and clamp against the previous event, for the same
-                    // two reasons as the Mac grid: the block is in the first-paint snapshot so it
-                    // draws immediately, and an unclamped short leg was drawn through whatever ran
-                    // before it.
                     let preferred = clock.y(
                         max(outbound.leaveBy, visibleStart))
                     let travelTop = mobileTravelBandTop(
@@ -5147,11 +4587,6 @@ struct WeekView: View {
                             .offset(x: x, y: travelTop)
                     }
                 }
-                // Mirrors the outbound band above, using the house glyph and blue tint so both
-                // directions of the commute read as one visual language. The band starts at the
-                // meeting's actual drawn bottom edge (not its nominal end time — a short meeting
-                // gets stretched to the 24pt minimum block height) so it never overlaps the
-                // meeting block or steals its lane.
                 if let ret = returnLeg(forGrid: occurrence), (ret.end ?? ret.start) > Date() {
                     let returnEnd = ret.end ?? ret.start
                     let meetingBottom = max(0, start) + max(24, end - start)
@@ -5174,10 +4609,6 @@ struct WeekView: View {
                 }
                 let isDragging = draggingEventID == occurrence.id
                 gridBlock(occurrence, height: blockHeight, width: laneWidth)
-                    // Directly on the block, BEFORE the frame/offset/zIndex chain. Attached after
-                    // that chain the overlay silently never rendered — a border in this position
-                    // draws and the same overlay two modifiers later does not — so the badge is
-                    // kept adjacent to the thing it marks.
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
                             EventSyncBadge(state: sync)
@@ -5191,17 +4622,12 @@ struct WeekView: View {
                     .zIndex(isDragging ? 1 : 0)
                     .offset(x: x + (isDragging ? CGFloat(dragDayShift) * width : 0),
                             y: max(0, start) + (isDragging ? dragOffsetY : 0))
-                    // A failed write is the one block on the grid that is not a real event, so
-                    // tapping it offers the two things that can still be done with it rather than
-                    // opening a detail view for something no calendar holds.
                     .onTapGesture {
                         guard GridZoom.gate.allowsTap(), occurrence.syncState == .failed,
                               let ticket = occurrence.pendingWriteID else { return }
                         failedWriteToResolve = ticket
                     }
                     .animation(.snappy(duration: 0.18), value: optimisticStart[occurrence.id])
-                    // Explicit chronological order avoids a geometry-based accessibility sort
-                    // of hundreds of overlapping blocks and gives VoiceOver a stable sequence.
                     .accessibilitySortPriority(-occurrence.start.timeIntervalSince(day.date))
                     .gesture(mobileMoveGesture(for: occurrence, on: day.date,
                                                columnWidth: width, hourHeight: hourHeight))
@@ -5218,18 +4644,12 @@ struct WeekView: View {
                 }
             }
         }
-        // A ZStack of offset grid lines has almost no intrinsic height. Explicitly make this a
-        // full-day surface: otherwise blank hours do not participate in hit testing and only an
-        // existing event can receive a drag.
         .environment(\.blockedDayBase, blockedBy == nil ? nil : Color(.systemBackground))
         .frame(width: width, height: CGFloat(endHour - startHour) * hourHeight, alignment: .topLeading)
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color(.separator).opacity(0.5)).frame(width: 0.5)
         }
         .clipped()
-        // Keep each day as an accessibility container. Without this boundary SwiftUI flattens
-        // the full dense week into one spatial sort; 100 events/day made an AX snapshot take
-        // about five seconds and blocked the main thread during every assistive/UI-test query.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mobile.day.surface.\(day.id)")
         .accessibilityValue(
@@ -5237,14 +4657,12 @@ struct WeekView: View {
         )
     }
 
-    /// The native cells and the grid's accessibility value describe the same placement snapshot.
     private func mobileDayPlacements(_ day: DayData, clock: CalendarDayClockGeometry, endHour: Int) -> [GridPlacement] {
         let visibleStart = clock.boundary(clock.startHour)
         let visibleEnd = clock.boundary(endHour)
         let timed = day.items.filter {
             drawnAmongTheHours($0, on: day) && $0.start < visibleEnd && $0.resolvedEnd > visibleStart
         }
-        // Today's reminders band can remove an otherwise timed reminder from the grid.
         if Self.reuseGridLayouts, clock.startHour == 0, endHour == 24, day.preparedPlacements.count == timed.count {
             return day.preparedPlacements
         }
@@ -5275,9 +4693,6 @@ struct WeekView: View {
                     max(displayStart(occurrence), visibleStart))
                 let end = clock.y(
                     min(visualEnd, visibleEnd))
-                // Its minutes, stretched to fit a title only where nothing is beneath it: a
-                // 15-minute blocker straight before a swim was stretched over the swim when
-                // zoomed out, while everything else stayed end to end.
                 let blockHeight = CalendarBlockHeight.height(
                     natural: end - start,
                     minimum: 24,
@@ -5285,13 +4700,7 @@ struct WeekView: View {
                         below: placement, among: placements, width: width,
                         visibleStart: visibleStart, clock: clock
                     )).map { $0 - start - 1 })
-                // Same band as the Mac grid: on a calendar layout travel is time, so it occupies
-                // the minutes it takes rather than being a caption on the event.
                 if let outbound = outboundBand(for: occurrence) {
-                    // Prefer the reserved block and clamp against the previous event, for the same
-                    // two reasons as the Mac grid: the block is in the first-paint snapshot so it
-                    // draws immediately, and an unclamped short leg was drawn through whatever ran
-                    // before it.
                     let preferred = clock.y(
                         max(outbound.leaveBy, visibleStart))
                     let travelTop = mobileTravelBandTop(
@@ -5304,11 +4713,6 @@ struct WeekView: View {
                         })
                     }
                 }
-                // Mirrors the outbound band above, using the house glyph and blue tint so both
-                // directions of the commute read as one visual language. The band starts at the
-                // meeting's actual drawn bottom edge (not its nominal end time — a short meeting
-                // gets stretched to the 24pt minimum block height) so it never overlaps the
-                // meeting block or steals its lane.
                 if let ret = returnLeg(forGrid: occurrence), (ret.end ?? ret.start) > Date() {
                     let returnEnd = ret.end ?? ret.start
                     let meetingBottom = max(0, start) + max(24, end - start)
@@ -5347,10 +4751,6 @@ struct WeekView: View {
                                 if !CalendarDayCollectionView.localMovementFeedbackEnabled { cancelMobileMove() }
                             }) : nil) {
                     AnyView(gridBlock(occurrence, height: blockHeight, width: laneWidth)
-                    // Directly on the block, BEFORE the frame/offset/zIndex chain. Attached after
-                    // that chain the overlay silently never rendered — a border in this position
-                    // draws and the same overlay two modifiers later does not — so the badge is
-                    // kept adjacent to the thing it marks.
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
                             EventSyncBadge(state: sync)
@@ -5360,17 +4760,12 @@ struct WeekView: View {
                     }
                     .frame(width: laneWidth, height: blockHeight)
 
-                    // A failed write is the one block on the grid that is not a real event, so
-                    // tapping it offers the two things that can still be done with it rather than
-                    // opening a detail view for something no calendar holds.
                     .onTapGesture {
                         guard GridZoom.gate.allowsTap(), occurrence.syncState == .failed,
                               let ticket = occurrence.pendingWriteID else { return }
                         failedWriteToResolve = ticket
                     }
                     .animation(.snappy(duration: 0.18), value: optimisticStart[occurrence.id])
-                    // Explicit chronological order avoids a geometry-based accessibility sort
-                    // of hundreds of overlapping blocks and gives VoiceOver a stable sequence.
                     .accessibilitySortPriority(-occurrence.start.timeIntervalSince(day.date))
                     .gesture(mobileMoveGesture(for: occurrence, on: day.date,
                                                columnWidth: width, hourHeight: hourHeight),
@@ -5422,14 +4817,11 @@ struct WeekView: View {
             return Calendar.current.date(byAdding: .minute, value: minutes,
                                          to: Calendar.current.startOfDay(for: day)) ?? day
         }
-        // The start snaps to the hour or half hour, so a dragged booking begins where people
-        // actually book. The end keeps the five-minute grid so the length stays expressive.
         let start = BookingGrid.snappedStart(
             on: day,
             atY: top + CGFloat(startHour * 60) / 60 * hourHeight,
             hourHeight: hourHeight,
             rounding: .down)
-        // Quarter-hour steps, as on the Mac grid. `startHour` offsets the grid from midnight.
         let end = BookingGrid.snappedEnd(
             on: day,
             atY: bottom + CGFloat(startHour) * hourHeight,
@@ -5446,12 +4838,6 @@ struct WeekView: View {
             start: selection.start,
             durationMinutes: selection.durationMinutes)
     }
-
-    /// Long-press, then drag, to move an event on the mobile calendar layout.
-    ///
-    /// The long press is load-bearing rather than decorative: a bare DragGesture on a block
-    /// competes with the week's own vertical scrolling, and touch has no hover to disambiguate
-    /// intent. Holding first says "I mean this block", after which the drag is unambiguous.
 
     private func mobileMoveGesture(
         for occ: Occurrence, on day: Date, columnWidth: CGFloat, hourHeight: CGFloat
@@ -5510,7 +4896,6 @@ struct WeekView: View {
         return true
     }
 
-    /// Where a placement sits across the Day column: its lane of the column's width.
     private func mobileLaneSpan(_ placement: GridPlacement, width: CGFloat) -> Range<CGFloat> {
         let gap: CGFloat = 2
         let laneWidth = max(
@@ -5520,8 +4905,6 @@ struct WeekView: View {
         return x..<(x + laneWidth * CGFloat(placement.laneSpan) + gap * CGFloat(placement.laneSpan - 1))
     }
 
-    /// The top of the nearest block drawn beneath `placement` across the same stretch of the
-    /// column, for `CalendarBlockHeight` — nil when nothing is beneath it.
     private func mobileNeighborPlan(
         _ placements: [GridPlacement], width: CGFloat,
         visibleStart: Date, clock: CalendarDayClockGeometry
@@ -5639,21 +5022,16 @@ struct WeekView: View {
         }
     }
 
-    /// A visible Smart Schedule field changed: redraw now in front, or once Plan is back.
     private func smartChangedWhileMobile() {
         if sectionInFront { mobileVisibleSmartRevision &+= 1 } else if !mobileRebuildOwed { mobileRebuildOwed = true }
     }
 
     private func rebuildMobileCalendar(_ source: @autoclosure () -> [Occurrence]) {
-        // Behind Mail or another section the grid is not drawn: preparing its days then took the
-        // main thread from the screen being opened (the owner's phone, 26 Nov 2026). Its input is
-        // not even read until Plan is in front.
         guard sectionInFront else {
             if !mobileRebuildOwed { mobileRebuildOwed = true }
             return
         }
         let all = source()
-        // Everything outstanding, including reminders outside the visible days.
         let overdue = occurrences.occurrences.filter(\.isOverdueReminder)
         if overdue != mountedOverdueTasks { mountedOverdueTasks = overdue }
         let input = calendarInput(all)
@@ -5698,7 +5076,6 @@ struct WeekView: View {
         Task { await refreshMobileWeek() }
     }
 
-    /// The page that holds `date`: its day in Day, its week in Week.
     private func showMobileDay(_ date: Date) {
         let calendar = Calendar.app
         let target: Int
@@ -5713,8 +5090,6 @@ struct WeekView: View {
         mobileSelectedDay = date
     }
 
-    /// A booking push's tap: the booking's day, then its event, read again once if it isn't here
-    /// yet (a booking made a moment ago). A cancelled one is only its day.
     private func openFromPush(_ target: BananaService.BookingPushTarget) async {
         if let start = target.start { showMobileDay(start) }
         guard !target.cancelled, target.eventID != nil else { return }
@@ -5745,12 +5120,6 @@ struct WeekView: View {
         guard let end = calendar.date(byAdding: .day, value: dayMode ? 3 : 7, to: mobileVisibleWeekStart)
         else { return occurrences.occurrences }
         #if DEBUG
-        // "--ui-audit" alone is the macOS route's own flag and is never passed on an iOS
-        // launch, so this used to never catch --today/--day/--week/--tomorrow: the Day/Week
-        // grid read the live, request-scoped planning-window cache instead of the fixture
-        // injected straight into `occurrences.occurrences`, which starts empty on the
-        // Simulator -- so a screenshot route's grid rendered no meetings at all. Same class of
-        // stale-guard gap as the `.task` above; VisualAuditRoute is the complete iOS list.
         let arguments = ProcessInfo.processInfo.arguments
         if VisualAuditRoute.matches(arguments)
             && !arguments.contains("--day-cache-backfill-regression") {
@@ -5762,9 +5131,6 @@ struct WeekView: View {
 
     @MainActor
     private func refreshMobileWeek() async {
-        // A planning-window refresh publishes new occurrences. That publication rebuilds this
-        // view, but it must not initiate the exact same network refresh again or the Day pager
-        // spends its life rebuilding and looks visibly laggy.
         guard !mobileWeekLoading.active else { return }
         let requestedStart = mobileVisibleWeekStart
         let calendar = Calendar.current
@@ -5779,8 +5145,6 @@ struct WeekView: View {
             rebuildMobileCalendar(mobileWindowOccurrences())
             mobileWeekLoading.set(false)
         } else {
-            // Navigation happened while the old window was in flight. Finish it, then fetch the
-            // newly visible range once — never run both refresh loops concurrently.
             mobileWeekLoading.set(false)
             await refreshMobileWeek()
         }
@@ -5804,31 +5168,12 @@ struct WeekView: View {
         return formatter
     }()
 
-    // MARK: - Agenda
-
-    // MARK: - Styled row dispatch
-
-    // MARK: - Row contents (no card)
-
-    // MARK: - Trailing / duration text
-
     private func durMin(_ occ: Occurrence) -> Int { max(0, Int(occ.resolvedEnd.timeIntervalSince(occ.start) / 60)) }
     private func spanItem(_ occ: Occurrence) -> Bool { occ.behavior == .event || (occ.behavior == .task && occ.hasScheduledTime) }
-    /// Proportional card height for the .height style.
     private func blockHeight(_ occ: Occurrence) -> CGFloat {
         guard spanItem(occ) else { return 46 }
         return min(150, 46 + CGFloat(max(0, durMin(occ) - 30)) * 0.8)
     }
-    // MARK: - Time grid (per day)
-
-    /// Assign simultaneous items to deterministic side-by-side lanes. Previously every block
-    /// occupied the same full-width x position, so overlapping meetings/reminders covered each
-    /// other and only the topmost action could be used.
-
-    ///
-    /// (Widening a block into free lanes was tried on 1 Nov 2026 and reverted: a reminder is drawn
-    /// taller than its duration, so a widened neighbour covered its circle, and the empty slot
-    /// drag-to-create relies on disappeared.)
     private func gridPlacements(_ occurrences: [Occurrence]) -> [GridPlacement] {
         CalendarLaneAllocator.placements(occurrences)
     }
@@ -5836,11 +5181,9 @@ struct WeekView: View {
     @ViewBuilder private func gridBlock(_ occ: Occurrence, height: CGFloat = 24, width: CGFloat = .infinity) -> some View {
         switch occ.behavior {
         case .allDay:
-            EmptyView()   // above the grid, in the day's all-day band
+            EmptyView()
         case .event:
             if occ.syncState != nil || occ.pendingWriteID != nil {
-                // Not yet on any calendar, so there is nothing to open — and wrapping it in a
-                // button would swallow the tap that offers to retry a failed write.
                 gridBlockContent(occ, height: height)
             } else if let meeting = occ.meeting {
                 Button {
@@ -5849,11 +5192,6 @@ struct WeekView: View {
                 } label: { gridBlockContent(occ, height: height) }
                     .buttonStyle(.plain)
             } else {
-                // An event with no meeting info still has to be drawn. Every event read from a
-                // calendar carries one, so this used to be an `if` with no `else` — and an event
-                // the user had just created, which has no calendar identity yet, rendered as
-                // nothing at all: present in the day, in the placements, and invisible. There is
-                // nothing to open, so it is content without a button.
                 gridBlockContent(occ, height: height)
             }
         case .cue:
@@ -5869,17 +5207,13 @@ struct WeekView: View {
             }
         case .task:
             Button {
-                // A pinch that began on a task used to tick it off as the finger lifted.
                 guard GridZoom.gate.allowsTap(), occ.reminderID != nil else { return }
-                // The block opens the reminder; its circle ticks it (below).
                 editingTask = occ
             } label: {
                 gridBlockContent(occ, height: height)
             }
             .buttonStyle(.plain)
             .overlay(alignment: .topLeading) {
-                // Over the circle the block draws at its leading edge: a finger's worth of it,
-                // where the block has the room (`TaskTicks.blockHasTickTarget`).
                 if TaskTicks.blockHasTickTarget(width: width) {
                     Button {
                         guard GridZoom.gate.allowsTap(), occ.reminderID != nil else { return }
@@ -5909,13 +5243,7 @@ struct WeekView: View {
         }
     }
 
-
-
     private func gridBlockContent(_ occ: Occurrence, height: CGFloat) -> some View {
-        // Events take the colour of the calendar they came from, the way Apple Calendar and
-        // every other calendar client does it. Every event being the same grey made a mixed
-        // week — work, personal, shared — read as one undifferentiated wall. Falls back to grey
-        // when the source has no colour, or the calendar list hasn't loaded yet.
         let color = occ.behavior == .event
             ? (sourceCalendarColor(occ, colors: smart.calendarColorHex) ?? Color(.systemGray))
             : occ.tint.color
@@ -5934,13 +5262,9 @@ struct WeekView: View {
         return CalendarPreparedArtwork(paint: paint, height: height, layout: .mobile)
         .blockedDayBase(cornerRadius: DS.Radius.block)
         .contentShape(Rectangle())
-        // One element with one label. Without `.ignore` the label was given to each line of text
-        // inside as well, and VoiceOver read "Wake, 6:30 AM" three times.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(occ.title), \(occ.start.formatted(.dateTime.hour().minute()))")
     }
-
-    // MARK: - Menus
 
     @ViewBuilder private func cueMenu(_ r: Routine, _ occ: Occurrence) -> some View {
         if occ.occurrenceKey != nil, !occ.skipped {
@@ -5977,7 +5301,6 @@ struct WeekView: View {
         Button { reschedulingTask = occ } label: { Label("Reschedule…", systemImage: "clock.arrow.circlepath") }
         #if BANANA_MODULE_FOOD
         if occ.isRepeatingTask {
-            // Something taken each day belongs in Taken: logged taken or skipped, checked for clashes.
             Button { AnchorSuggestionStore.shared.move(reminder: occ) } label: {
                 Label("Move to Taken…", systemImage: "pills")
             }
@@ -5995,29 +5318,20 @@ struct WeekView: View {
         }
     }
 
-    // MARK: - Helpers
-
     private func leaveBy(for meeting: MeetingInfo) -> NotificationService.CommuteLeg? {
         smart.commuteLegs.first { abs($0.start.timeIntervalSince(meeting.start)) < 60 }
     }
-    /// The "Travel home" hold SmartScheduleStore reserved right after this meeting (its own
-    /// derived block, not a CommuteLeg — return-home has no notification leg to key off). The
-    /// block's start is pinned to exactly this meeting's departure (end ?? start), so a tight
-    /// tolerance is a safe match key, mirroring `leaveBy(for:)` above.
     private func returnLeg(for meeting: MeetingInfo) -> Occurrence? {
         let departure = meeting.end ?? meeting.start
         return occurrences.returnTravel(startingAt: departure)
     }
 
-    /// Grid-layout variant: a commute band is only meaningful before a meeting still to come.
     private func travelLeg(for occurrence: Occurrence) -> NotificationService.CommuteLeg? {
         guard occurrence.behavior == .event, occurrence.start > Date(),
               let meeting = occurrence.meeting else { return nil }
         return leaveBy(for: meeting)
     }
 
-    /// Mobile counterpart of the Mac grid's `outboundBand(forGrid:)` — reserved block first, live
-    /// commute leg as the fallback.
     private func outboundBand(for occurrence: Occurrence) -> (leaveBy: Date, minutes: Int, detail: TravelLegDetail?)? {
         guard occurrence.behavior == .event, occurrence.start > Date() else { return nil }
         if let block = occurrences.outboundTravel(endingAt: occurrence.start) {
@@ -6026,7 +5340,6 @@ struct WeekView: View {
         return travelLeg(for: occurrence).map { ($0.leaveBy, $0.travelMinutes, $0.detail) }
     }
 
-    /// The highest a travel band may start without covering the event before it, same lane only.
     private func mobileTravelBandTop(_ placement: GridPlacement,
                                      among placements: [GridPlacement],
                                      clock: CalendarDayClockGeometry,
@@ -6046,10 +5359,6 @@ struct WeekView: View {
         return top
     }
 
-    /// Grid-layout variant of `returnLeg(for:)`, matched by occurrence the same way
-    /// `travelLeg(for:)` matches the outbound leg — mirrors `returnLeg(forGrid:)` on the Mac
-    /// grid. `.block` occurrences never get a grid block of their own (filtered out of `timed`
-    /// in `mobileDayColumn`), so this is the only place the return leg reaches the mobile grid.
     private func returnLeg(forGrid occurrence: Occurrence) -> Occurrence? {
         guard occurrence.behavior == .event, let meeting = occurrence.meeting else { return nil }
         return returnLeg(for: meeting)
@@ -6064,8 +5373,6 @@ struct WeekView: View {
     }
 
     private func openEvent(_ meeting: MeetingInfo) {
-        // A meeting with no identifier is one Banana has created but no calendar has accepted yet.
-        // There is nothing to inspect.
         guard meeting.eventID != nil else { return }
         if GoogleCalendarService.isGoogleEventInfoID(meeting.eventID) {
             eventSheet = CalendarEventSheet(googleMeeting: meeting)
@@ -6079,9 +5386,6 @@ struct WeekView: View {
 #endif
 
 #if os(macOS)
-/// The slots the share-availability panel is offering, as dashed accent blocks on the grid —
-/// what Rise calls "options". Its own view, observing only the navigator, so adjusting the
-/// panel redraws these few rectangles and not the week.
 private struct OfferedSlotsOverlay: View {
     @ObservedObject private var nav = MacNavigator.shared
     let day: Date
@@ -6120,8 +5424,6 @@ private struct OfferedSlotsOverlay: View {
 }
 #endif
 
-/// Preserve every event/action while bounding accessibility geometry ordering to a day.
-/// The legacy flattened hierarchy remains available only as a DEBUG comparison.
 private struct AgendaDayAccessibility: ViewModifier {
     let date: Date
     let index: Int

@@ -110,13 +110,11 @@ class MacLaunchGateTests(unittest.TestCase):
                 'relationships': {'appStoreVersion': {'data': {'id': 'v1'}}}}
         for response in ({'data': [item]}, {'error': 500, 'body': 'unavailable'}, {'data': []}):
             with self.subTest(response=response):
-                self.owner_approves()   # a good submission spends it, so each run is approved afresh
+                self.owner_approves()
                 def get(path, **params):
                     if path == '/v1/apps':
                         return {'data': [{'id': 'app1'}]}
                     if path.endswith('/items'):
-                        # Sparse fieldsets omit relationships unless explicitly requested,
-                        # even when the related resource is in `included`.
                         self.assertIn('appStoreVersion', params['fields[reviewSubmissionItems]'].split(','))
                         return response
                     return {'data': {'attributes': {'state': 'WAITING_FOR_REVIEW',

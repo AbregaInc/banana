@@ -1,22 +1,15 @@
 #if BANANA_MODULE_NOTES
 import Foundation
 
-/// What the voice-note adapter needs of `VoiceNoteStore`.
 @MainActor
 protocol VoiceNoteSyncSource: AnyObject {
     var syncNotes: [VoiceNote] { get }
-    /// The note's recording on this device, if it has one.
     func syncAudioFile(_ note: VoiceNote) -> URL?
-    /// Another device's version, through the store's rule (the later `syncDate` stands); false
-    /// when the store's copy stands.
     func applySyncedNote(_ note: VoiceNote) -> Bool
-    /// The recording that came down, for the note it belongs to.
     func storeSyncedAudio(_ id: UUID, file: URL)
     func removeSyncedNotes(_ ids: [UUID])
 }
 
-/// `notes.voiceNote`: one record per note, the store's `VoiceNote`, plus its recording as the
-/// blob field `audio` (eager). Seeds at the note's own `syncDate`; the later one stands, as today.
 enum VoiceNoteAdapter {
     static let type = "notes.voiceNote"
     static let audioField = "audio"

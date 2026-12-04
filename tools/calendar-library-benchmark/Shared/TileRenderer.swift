@@ -1,8 +1,6 @@
 import Foundation
 import QuartzCore
 
-// Experimental explicit tiles use native CALayer contents. Unlike CATiledLayer,
-// a completed install means every requested tile already has pixels.
 @MainActor
 final class TileRenderer {
     let layer = CALayer()
@@ -62,8 +60,6 @@ final class TileRenderer {
         let last = min(Int(ceil(height / tileHeight))-1, Int(ceil(visible.maxY / tileHeight))-1)
         guard first <= last else { clear(); return true }
         var next: [Int: Active] = [:]
-        // Retain this request's hits before inserting any misses: an early allocation
-        // must not evict a later tile that was already available when paging began.
         var retained: [Int: RasterPage] = [:]
         if lookahead {
             for index in first...last {
@@ -74,8 +70,6 @@ final class TileRenderer {
             }
         }
         var textMemo: RasterTextMemo?
-        // Prepare all missing tiles before touching the active presentation.
-        // Allocation failure leaves the old layer intact but fails new-page coverage.
         for index in first...last {
             let top = CGFloat(index) * tileHeight
             let region = CGRect(x: 0, y: top, width: width, height: min(tileHeight, height-top))
@@ -137,9 +131,6 @@ final class TileRenderer {
         }
         return true
     }
-    /// Prepare a complete band without changing the visible layer. The caller commits
-    /// pixels, accessibility and heading together after validating its navigation request.
-    /// Returned pages retain cache hits even if their combined size exceeds the spare LRU.
     func prepareInstall(days: [DayGeometry], width: CGFloat, height: CGFloat, gutter: CGFloat,
                         scale: CGFloat, viewport: CGRect, style: RasterPage.Style,
                         workers: Int, tileHeight: CGFloat = 256) async -> [RasterKey: RasterPage]? {
@@ -195,8 +186,6 @@ final class TileRenderer {
             let rowBytes = ((Int(ceil(width * scale)) * 4 + 63) / 64) * 64
             let tileBytes = rowBytes * Int(ceil(tileHeight * scale))
             let pageTiles = last-first+1
-            // Reserve the visible band plus two scroll neighbors before preparing pages.
-            // Prefer returning to the last visited page when three bands cannot fit.
             if (pageTiles * 3 + 2) * tileBytes > cache.byteLimit || pageTiles * 3 + 2 > cache.countLimit {
                 let prior = previousDates?.first
                 let backward = calendar.date(byAdding: .day, value: -dayCount, to: date)
@@ -239,9 +228,6 @@ final class TileRenderer {
             }
         }
     }
-    // Native queue caps simultaneous bitmap allocations across page and scroll speculation.
-    // Each job owns its CGContext and Core Text layout objects. Only immutable pixels return.
-    // The explicit cooperative variant also polls cancellation during text/event drawing.
     nonisolated private static func prepare(on queue: OperationQueue, cancellation: Operation,
         days: [DayGeometry], width: CGFloat, height: CGFloat, gutter: CGFloat, scale: CGFloat,
         style: RasterPage.Style, region: CGRect, cooperative: Bool,
@@ -276,7 +262,6 @@ final class TileRenderer {
     func evict() {
         cancelWork()
         cache.clear(); invalidated = true
-        // The active visible layers retain their pixels until replacements are ready.
     }
     func clear() {
         cancelWork(); identity = nil; previousDates = nil

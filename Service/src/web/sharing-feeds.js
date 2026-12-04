@@ -10,7 +10,6 @@ import { purposeHmac } from '../derived-keys.js';
 const HOUR = 3_600_000;
 const parse = text => { try { return JSON.parse(text); } catch { return null; } };
 
-/** Independent read-only credentials. All content still uses the normal guest projection. */
 export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, body, spaceFor, webOrigin,
   recordsResponse, blobResponse, calendarResponse, checkedPolicy }) {
   const { db, now } = deps;
@@ -18,8 +17,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
   const fail = (c, status = 404, error = 'feed_unavailable') => c.json({ error }, status);
   const published = row => row && ['invited', 'active'].includes(row.status) && row.policy
     && !policyExpired(parse(row.policy), now()) && parse(row.policy)?.allowFeeds === true;
-  // Signatures are made with a key per purpose. Ones made before (with TOKEN_KEY itself) still
-  // verify: feed URLs already handed to subscribers, and blob links for their last hour.
   const sign = (purpose, text) => purposeHmac(deps.config.tokenKey, purpose, text);
   const signedBy = async (purpose, text, sig) => typeof sig === 'string'
     && (constantTimeEqual(sig, await sign(purpose, text)) || constantTimeEqual(sig, await hmacHex(deps.config.tokenKey, text)));
@@ -73,7 +70,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
       if (!result.changes) return fail(c, 409, 'Access changed or the connection limit was reached. Refresh or revoke an old connection.');
       const feed = await db.first('SELECT * FROM web_share_feeds WHERE id = ?', id);
       const url = new URL(baseURL(id)); url.searchParams.set('signature', await urlSignature(feed));
-      // The bearer secret and signed URL are returned only on creation, never in listings.
       return c.json({ ...summary(feed, who), ...issuedURLs(url), token }, 201);
     });
     app.delete(`${prefix}/:feed`, ...(ownerMode ? [owner] : [signedIn, shared]), async c => {
@@ -95,7 +91,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     });
   }
 
-  // A person can export their own explicitly selected data without a guest identity.
   app.get('/app/api/feeds', owner, async c => {
     const who = c.get('web');
     const feeds = await db.all('SELECT * FROM web_personal_feeds WHERE owner_id = ? ORDER BY created_at, id', who.account);
@@ -235,7 +230,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     for (const [field, value] of Object.entries(fields)) {
       if (!value?.$blob) continue;
       if (type === 'health.snapshot') {
-        // Reuse the bounded, consent-aware, workout/trend-projected blob response.
         const response = await blobResponse(c, { type, id: record.id, field });
         if (!response.ok) throw new Error('blob_unavailable');
         fields[field] = await response.json();
@@ -250,7 +244,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     }
     return { id: record.id, data, assets };
   }
-  // One bounded stream across the selected datasets. Legacy URLs below remain compatible.
   async function unifiedResponse(c, available) {
     let query;
     try { query = feedQuery(c.req.url, available, now(), { preview: c.get('feed').preview }); }
@@ -332,7 +325,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
       const next = page.records.length > limit ? selected.at(-1).id : page.next;
       const records = []; let bytes = 0;
       try {
-        // Decode one bounded blob at a time, stopping before a page can retain many snapshots.
         for (const raw of selected) {
           const record = await exportRecord(c, type, raw);
           bytes += new TextEncoder().encode(JSON.stringify(record)).byteLength;

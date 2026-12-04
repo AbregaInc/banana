@@ -5,11 +5,6 @@ import os.signpost
 import Darwin
 #endif
 
-/// The portable part of an OpenTelemetry/W3C trace context.
-///
-/// Banana does not need a tracing backend to benefit from the standard model. These identifiers
-/// are small enough to travel in WatchConnectivity metadata, iCloud records, and local peer
-/// messages, allowing work performed by several devices to be reconstructed as one trace.
 public struct DiagnosticTraceContext: Codable, Equatable, Hashable, Sendable {
     public let traceID: String
     public let spanID: String
@@ -30,7 +25,6 @@ public struct DiagnosticTraceContext: Codable, Equatable, Hashable, Sendable {
         self.traceFlags = traceFlags
     }
 
-    /// W3C `traceparent`: version-trace-id-parent-id-flags.
     public var traceparent: String {
         "00-\(traceID)-\(spanID)-\(traceFlags)"
     }
@@ -160,12 +154,6 @@ public struct DiagnosticRecoveredOperation: Equatable, Sendable {
     public let attributes: [String: String]
 }
 
-/// A bounded, crash-safe trace journal.
-///
-/// Only operation transitions and deliberately sparse checkpoints are persisted. An active-span
-/// sidecar is atomically rewritten at those same points, so a process that disappears without
-/// running cleanup leaves an explicit unfinished operation for the next launch. There is no timer,
-/// network exporter, or per-sample logging.
 public final class DiagnosticJournal: @unchecked Sendable {
     public static let shared = DiagnosticJournal()
 
@@ -236,7 +224,6 @@ public final class DiagnosticJournal: @unchecked Sendable {
         active = loadActiveRecords()
     }
 
-    /// Records launch and converts spans left by an older process into explicit incidents.
     @discardableResult
     public func startProcessSession(
         attributes: [String: String] = [:]
@@ -408,7 +395,6 @@ public final class DiagnosticJournal: @unchecked Sendable {
         }
     }
 
-    /// A correlated point event that does not need crash-recovery state of its own.
     public func record(
         operation: String,
         parent: DiagnosticTraceContext? = nil,
@@ -466,7 +452,6 @@ public final class DiagnosticJournal: @unchecked Sendable {
         return url
     }
 
-    /// Stores a Watch or peer-device snapshot beside the local journal, bounded by count and size.
     public func ingestPeerSnapshot(fileURL: URL, source: String) throws {
         var data = try Data(contentsOf: fileURL)
         if data.count > maxBytes {
@@ -497,7 +482,6 @@ public final class DiagnosticJournal: @unchecked Sendable {
         }
     }
 
-    /// Clears historical events without erasing the recovery markers of operations in progress.
     public func clearEvents() {
         lock.lock()
         try? Data().write(to: journalURL, options: .atomic)
@@ -599,9 +583,6 @@ public final class DiagnosticJournal: @unchecked Sendable {
     }
 
     private static func defaultDirectory() -> URL {
-        // `.documentDirectory` is the user's protected ~/Documents on macOS. The diagnostic
-        // journal starts on every launch and must never request access to a personal folder just
-        // to write internal telemetry.
         let root = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask).first ?? FileManager.default.temporaryDirectory

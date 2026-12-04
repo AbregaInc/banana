@@ -36,7 +36,6 @@ def translation(reference, frame):
 
 def motion(movie, times, rotation, before, audit, offset, offsets):
     screen_w, screen_h = map(round, audit["window"])
-    # At the centered resting position, x is one Day column wide. Exclude the fixed hour ruler.
     x = round(before["windowX"] + before["width"] - before["x"] + 8)
     y = round(before["windowY"] + before["height"] * 0.12)
     width = round(before["windowX"] + before["width"] - 8) - x

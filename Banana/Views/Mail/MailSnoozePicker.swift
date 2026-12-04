@@ -1,9 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// "…" › Snooze. On a Mac and an iPad a submenu that lists the four times, each saying when it is,
-/// so a snooze is two clicks; on a phone one row that opens the picker as a sheet (MAIL-UX 6.5).
-/// `target` nil is the conversation open, or under the cursor.
 struct MailSnoozeMenu: View {
     let session: MailSession
     var target: MailConversationID? = nil
@@ -27,7 +24,6 @@ struct MailSnoozeMenu: View {
                 Menu {
                     ForEach(MailTimePresets.snoozeRows(now: session.clock()), id: \.id) { preset in
                         Button {
-                            // Worked out again at the click: a menu drawn a while ago keeps its words.
                             let fresh = MailTimePresets.snoozeRows(now: session.clock()).first { $0.id == preset.id }
                             session.snooze(until: (fresh ?? preset).date, on: target)
                         } label: {
@@ -51,7 +47,6 @@ struct MailSnoozeMenu: View {
     }
 }
 
-/// Puts the snooze picker over the screen while `MailNavigation.snoozeAsk` is set.
 struct MailSnoozeSheetHost: ViewModifier {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
@@ -63,9 +58,6 @@ struct MailSnoozeSheetHost: ViewModifier {
     }
 }
 
-/// The snooze picker (MAIL-UX 6.5): the times, a field that reads a typed one ("fri 9am"), a date and
-/// time of his own, and Unsnooze for a conversation that is snoozed. The first row is highlighted,
-/// so `H` `↵` snoozes to Later today; `Esc`, or dismissing the sheet, changes nothing.
 struct MailSnoozeSheet: View {
     let session: MailSession
     let ask: MailSnoozeAsk
@@ -119,7 +111,6 @@ struct MailSnoozeSheet: View {
         .accessibilityIdentifier(id)
     }
 
-    /// A date and a time of his own, from now on, in five-minute steps (what a snooze label can say).
     private var customPicker: some View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             Text(picker.title).font(.headline)

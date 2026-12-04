@@ -1,7 +1,5 @@
 import XCTest
 
-/// The navigation layer's decisions (docs/design/BOTTOM-BAR-SHELL.md): which pages the switcher
-/// and the rail list, what the field shows, and where the podcast player sits.
 final class ShellRulesTests: XCTestCase {
     func testOnlyTheModulesThatAreOnAreListedWithSettingsLast() {
         XCTAssertEqual(ShellPage.listed(.init()), [.plan, .settings])
@@ -14,8 +12,6 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertTrue(ShellPage.listed(on).contains(.body), "Food alone keeps Body")
     }
 
-    /// One rule on the iPad and the Mac: the rail lights the section's own page, and a section
-    /// without one (Routines) lights nothing, never Plan.
     func testTheRailLightsTheSectionsOwnPageOrNone() {
         XCTAssertEqual(ShellPage.showing(.plan), .plan)
         XCTAssertEqual(ShellPage.showing(.nutrition), .body)
@@ -119,16 +115,12 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellLayout.of(width: 1_376), .rail, "a 13-inch iPad on its side")
     }
 
-    /// "‹ ›" say what they step.
     func testPlanStepButtonsNameTheStep() {
         XCTAssertEqual(PlanTopRow.stepLabels(days: 1).previous, "Previous day")
         XCTAssertEqual(PlanTopRow.stepLabels(days: 7).next, "Next week")
         XCTAssertEqual(PlanTopRow.stepLabels(days: 3).next, "Next 3 days")
     }
 
-    /// Plan pages from one place in each shell, the same group in both new ones: "‹", the period,
-    /// "›", then Today (only away from the current period). A date line under the bar only
-    /// outside both.
     func testPlanPagesFromOnePlacePerShell() {
         for shell in [PlanPaging.Shell.wide, .bottomBar] {
             XCTAssertEqual(PlanPaging.controls(shell, isCurrent: true), [.previous, .period, .next],
@@ -145,7 +137,6 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(PlanPaging.shell(bottomBar: false, wide: false), .classic)
     }
 
-    /// The dates beside the period's name.
     func testThePeriodPickerNamesTheDatesOnScreen() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
@@ -178,8 +169,6 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertLessThanOrEqual(ShellLayout.macRailColumn, 220)
     }
 
-    /// The switcher's badge adds up the pages' own counts, for the pages that are on: the old tab
-    /// bar's, and Mail's unread in the Inbox.
     func testBadgesAreTheOldTabCountsAddedUpOnTheSwitcher() {
         var counts = ActionItems.Counts()
         counts.plan = 2; counts.food = 1; counts.taken = 3
@@ -214,7 +203,6 @@ final class ShellRulesTests: XCTestCase {
         }
     }
 
-    /// The shell's symbols are the sections' own, without their fill: Library is headphones.
     func testPageSymbolsComeFromTheSectionsTable() {
         XCTAssertEqual(ShellPage.library.symbol, "headphones")
         XCTAssertEqual(ShellPage.plan.symbol, "calendar")
@@ -223,14 +211,10 @@ final class ShellRulesTests: XCTestCase {
         for page in ShellPage.allCases { XCTAssertFalse(page.symbol.contains(".fill"), page.rawValue) }
     }
 
-    /// Today only away from the current period, on every device; the forecast is in the top row
-    /// at every width on the current period and gives way to Today when paged away.
     func testTodayShowsOnlyAwayFromTheCurrentPeriod() {
         typealias Row = PlanPaging.TopRow
         let now = PlanPaging.topRowLayouts(isCurrent: true, hasForecast: true)
         XCTAssertTrue(now.allSatisfy { !$0.today }, "no Today on the current period")
-        // The forecast in Today's place before the dates beside the name: they move under it and
-        // go before the forecast does.
         XCTAssertEqual(Array(now.prefix(3)), [Row(dates: .beside, today: false, forecast: true),
                                               Row(dates: .under, today: false, forecast: true),
                                               Row(dates: .hidden, today: false, forecast: true)])
@@ -244,7 +228,6 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertTrue(PlanPaging.topRowLayouts(isCurrent: true, hasForecast: false).allSatisfy { !$0.today && !$0.forecast })
     }
 
-    /// Attention chips: all where they fit; past the limit, one fewer and "+N more" for the rest.
     func testAttentionChipsFoldOnlyPastTheLimit() {
         XCTAssertTrue(PlanAttentionLine.shown(2, limit: 3) == (2, 0))
         XCTAssertTrue(PlanAttentionLine.shown(3, limit: 3) == (3, 0))
@@ -252,8 +235,6 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertTrue(PlanAttentionLine.shown(9, limit: nil) == (9, 0))
     }
 
-    /// The grid observes only the attention count (`PlanAttention`): the stores behind the chips
-    /// publish often, and the clock grid must not rebuild for them (ui-performance-contract.md).
     func testThePlanGridDoesNotObserveTheAttentionStores() throws {
         let source = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/WeekView.swift"), encoding: .utf8)
         for store in ["MealInboxStore", "WellnessStore", "AnchoredTimingHub"] {
@@ -263,14 +244,11 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertFalse(source.contains("PlanAttentionBand"), "the attention band is gone")
     }
 
-    /// The Mac's rail has no Settings (the app menu's ⌘, opens its window); an iPad's keeps it.
     func testTheMacsRailHasNoSettings() {
         let on = ShellPage.Modules()
         XCTAssertEqual(ShellPage.rail(on, mac: true), [.plan])
         XCTAssertEqual(ShellPage.rail(on, mac: false), [.plan, .settings])
     }
-
-    // MARK: Google's calendar search, joined to Plan's
 
     func testGooglesEventsJoinPlansOnceInPlanOrder() {
         typealias Found = ShellSearchRules.PlanFound<String>
@@ -281,14 +259,13 @@ final class ShellRulesTests: XCTestCase {
         func found(_ calendarID: String, _ id: String, _ name: String, _ start: Date) -> Found {
             Found(start: start, key: ShellSearchRules.planKey(calendarID: calendarID, eventID: id), hit: name)
         }
-        // Plan's own search found tomorrow's review and last week's standup.
         let onDevice = [found("work", "review", "review", now + day), found("work", "standup", "standup", now - 7 * day)]
         let joined = ShellSearchRules.joinPlan(onDevice, adding: [
-            found("work", "review", "review again", now + day),        // the same event, from Google
-            found("home", "review", "review at home", now + day + 60), // the same id on another calendar
+            found("work", "review", "review again", now + day),
+            found("home", "review", "review at home", now + day + 60),
             found("work", "offsite", "offsite", now + 30 * day),
             found("work", "kickoff", "kickoff", now - 200 * day),
-            found("work", "lunch", "lunch", now - 3_600),               // earlier today: upcoming side
+            found("work", "lunch", "lunch", now - 3_600),
         ], now: now, calendar: calendar)
         XCTAssertEqual(joined.map(\.hit), ["lunch", "review", "review at home", "offsite", "standup", "kickoff"],
                        "each event once; today and later soonest first, then the past latest first")
@@ -305,18 +282,16 @@ final class ShellRulesTests: XCTestCase {
                   sameEvent: ShellSearchRules.sameEvent(start: start, end: end, title: title),
                   source: "src-" + calendarID + id, copyOf: copyOf)
         }
-        // An invitation that reached two accounts: the same time and title, written a little differently.
         let joined = ShellSearchRules.joinPlan([found("work", "a1", "Dinner with Sam")], adding: [
             found("home", "b7", "dinner with sam!"),
-            found("home", "b8", "Dinner with Sam", start: start + 1_800, end: end + 1_800), // another time
-            found("home", "b9", "Board meeting"),                                           // another event
-            found("family", "c1", "Busy", copyOf: ["src-worka1"]),                           // Banana's copy of it
+            found("home", "b8", "Dinner with Sam", start: start + 1_800, end: end + 1_800),
+            found("home", "b9", "Board meeting"),
+            found("family", "c1", "Busy", copyOf: ["src-worka1"]),
             found("family", "c2", "Busy", start: start - 86_400, end: start - 82_800, copyOf: ["src-elsewhere"]),
         ], now: now)
         XCTAssertEqual(Set(joined.map(\.hit)), ["work:Dinner with Sam", "home:Dinner with Sam", "home:Board meeting", "family:Busy"])
         XCTAssertEqual(joined.filter { $0.hit == "family:Busy" }.map(\.key), [ShellSearchRules.planKey(calendarID: "family", eventID: "c2")],
                        "a Busy copy whose original isn't listed stays, as in Day and Week")
-        // The copy arriving before its original goes once the original arrives.
         let copyFirst = ShellSearchRules.joinPlan([found("family", "c1", "Busy", copyOf: ["src-worka1"])],
                                                   adding: [found("work", "a1", "Dinner with Sam")], now: now)
         XCTAssertEqual(copyFirst.map(\.hit), ["work:Dinner with Sam"])

@@ -4,8 +4,6 @@ import Foundation
 import FoundationModels
 #endif
 
-/// Structured credits pulled from an episode's show notes / description by the on-device
-/// language model. Everything is optional — the model returns only what the notes state.
 struct EpisodeNarrator: Codable, Hashable, Identifiable {
     enum Role: String, Codable, Hashable {
         case primary
@@ -16,23 +14,18 @@ struct EpisodeNarrator: Codable, Hashable, Identifiable {
     var id: String { name.lowercased() }
     var name: String
     var role: Role = .unknown
-    /// Filled once audio diarization can link this credited person to a recurring voice.
     var voiceClusterID: String?
-    /// The evidence behind the name. A credit is stronger than an unconfirmed voice match.
     var confidence: Double = 1
 }
 
 struct EpisodeCredits: Codable, Hashable {
     var host: String?
     var guests: [String] = []
-    /// Every credited reader. Sleep stories can have a main reader plus guests or alternating parts.
     var narrators: [EpisodeNarrator] = []
-    /// Free-text roles the model couldn't slot elsewhere ("Music by …", "Producer …").
     var others: [String] = []
 
     var isEmpty: Bool { host == nil && guests.isEmpty && narrators.isEmpty && others.isEmpty }
 
-    /// Kept for old UI and callers while older cache files are migrated on read.
     var narratorNames: [String] { narrators.map(\.name) }
 
     private enum CodingKeys: String, CodingKey { case host, guests, narrators, narrator, others }
@@ -64,19 +57,10 @@ struct EpisodeCredits: Codable, Hashable {
     }
 }
 
-/// Extracts `EpisodeCredits` from episode metadata using Apple's on-device model
-/// (`FoundationModels`, iOS 26). Falls back to `nil` when the model is unavailable so
-/// callers can degrade gracefully.
 enum CreditsExtractor {
 
-    /// `extract`'s result, distinguishing "no credits found" from "this input deterministically
-    /// can't be processed" — only the latter is safe for a caller to remember and skip retrying.
     enum Outcome {
         case credits(EpisodeCredits?)
-        /// The model threw `exceededContextWindowSize` for this exact (title, showNotes) pair.
-        /// That input size doesn't change between calls in the same process, so a retry would
-        /// throw the same way — unlike `.refusal`/`.decodingFailure`, which are properties of a
-        /// sampled, non-deterministic generation and can succeed on a later attempt.
         case permanentlyUnavailable
     }
 
@@ -115,7 +99,6 @@ enum CreditsExtractor {
         return .credits(nil)
     }
 
-    /// Strip HTML tags and collapse whitespace — show notes are usually HTML.
     private static func cleaned(_ html: String) -> String {
         html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
             .replacingOccurrences(of: "&nbsp;", with: " ")

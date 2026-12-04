@@ -16,14 +16,12 @@ test('compactPriorToolResults leaves short sessions untouched and preserves acti
     { role: 'user', text: 'Where is it?' },
   ];
 
-  // Below threshold on 32K (no premature compaction / KV cache busting).
   const untouched = compactPriorToolResults(shortMessages, 32768, { instructions: 'System' });
   assert.equal(untouched.archivedCount, 0);
   assert.equal(untouched.purgedErrorsCount, 0);
   assert.equal(untouched.dedupedCount, 0);
   assert.deepEqual(untouched.messages, shortMessages);
 
-  // Under tight 4K pressure, prior bulky tool results are digested while active-turn results stay verbatim.
   const bulkyEvents = Array.from({ length: 30 }, (_, idx) => ({
     title: `Planning Sync ${idx}`,
     date: `2026-12-${String((idx % 28) + 1).padStart(2, '0')}`,
@@ -70,7 +68,6 @@ test('compactPriorToolResults leaves short sessions untouched and preserves acti
   assert.equal(firstArchived.role, 'toolResult');
   assert.match((firstArchived as any).text, /^\[Archived ctx:3 list_calendar_events 2026-12-01\.\.2026-12-31: 30 event\(s\), 1 overlap\(s\)/);
   assert.match((firstArchived as any).text, /re-query list_calendar_events/);
-  // Active-turn toolResult after lastUserIndex is NEVER compacted.
   assert.deepEqual(compacted.messages.at(-1), multiTurnMessages.at(-1));
 });
 
@@ -91,32 +88,26 @@ test('compactPriorToolResults prioritizes prior error purging and superseded ide
   });
 
   const messages: NativeMessage[] = [
-    // index 0..2: Unique useful read (oldest chronologically, should stay untouched if errors + dupes relieve enough pressure)
     { role: 'user', text: 'List my tasks' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 't1', name: 'list_tasks', arguments: {} }] },
     { role: 'toolResult', toolCallId: 't1', toolName: 'list_tasks', text: uniquePayload },
-    // index 3..5: Older identical call (different key order { endDate, startDate } vs { startDate, endDate })
     { role: 'user', text: 'Check week 1 calendar' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'c_old', name: 'list_calendar_events', arguments: { endDate: '2026-12-07', startDate: '2026-12-01' } }] },
     { role: 'toolResult', toolCallId: 'c_old', toolName: 'list_calendar_events', text: oldCalendarPayload },
-    // index 6..8: Prior failed call
     { role: 'user', text: 'Check weather' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'err1', name: 'read_weather', arguments: { period: 'today' } }] },
     { role: 'toolResult', toolCallId: 'err1', toolName: 'read_weather', text: longError, isError: true },
-    // index 9..11: Newer identical non-error calendar call (active turn or recent turn)
     { role: 'user', text: 'Re-check week 1 calendar' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'c_new', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-07' } }] },
     { role: 'toolResult', toolCallId: 'c_new', toolName: 'list_calendar_events', text: newerCalendarPayload },
   ];
 
-  // Budget tuned so error purge + dedup bring size below target without touching unique task read at index 2.
   const result = compactPriorToolResults(messages, 1350, { pressureRatio: 0.65, targetRatio: 0.65 });
   assert.equal(result.purgedErrorsCount, 1);
   assert.equal(result.dedupedCount, 1);
   assert.equal((result.messages[2] as any).text, uniquePayload);
   assert.match((result.messages[5] as any).text, /^\[Archived ctx:6 list_calendar_events: superseded by newer identical call\]$/);
   assert.match((result.messages[8] as any).text, /^\[Archived ctx:9 read_weather failed:/);
-  // Active-turn call at index 11 stays verbatim.
   assert.equal((result.messages[11] as any).text, newerCalendarPayload);
 });
 

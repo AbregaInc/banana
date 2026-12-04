@@ -1,8 +1,6 @@
 import XCTest
 import AppKit
 
-/// Real mouse/wheel interaction with the isolated renderer only. Pair with a trace;
-/// XCTest's gesture duration and polling are not input-to-visible measurements.
 final class CalendarPrototypeInteractionTests: XCTestCase {
     private var app: XCUIApplication!
 

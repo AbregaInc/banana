@@ -4,12 +4,7 @@ import simd
 import UniformTypeIdentifiers
 import XCTest
 
-/// Depth from meal photos (docs/design/MEAL-LEARNING.md §8): measuring plates, bowls and food on
-/// ray-cast depth maps of known size, reading a depth map out of a photo, and what the estimate
-/// and the review are told.
 final class MealPhotoDepthTests: XCTestCase {
-    // MARK: - Measuring
-
     func testAPlateFromAboveMeasuresItsSizeAndTheFoodOnIt() throws {
         let depth = try XCTUnwrap(MealPhotoDepth.measure(DepthScene(surface: DepthScene.plate(with: DepthScene.dome)).map()))
         XCTAssertEqual(depth.kind, .plate)
@@ -66,8 +61,6 @@ final class MealPhotoDepthTests: XCTestCase {
     }
 
     func testAPlateFillingMostOfTheShotStillStandsOnTheTable() throws {
-        // At 25 cm the plate's floor covers more of the photo than the table does: the table is
-        // the parallel plane a little below it.
         let depth = try XCTUnwrap(MealPhotoDepth.measure(
             DepthScene(surface: DepthScene.plate(with: DepthScene.dome), distance: 0.25).map()))
         XCTAssertEqual(depth.kind, .plate)
@@ -98,26 +91,20 @@ final class MealPhotoDepthTests: XCTestCase {
         XCTAssertEqual(MealPhotoDepth.measure(map), MealPhotoDepth.measure(map))
     }
 
-    // MARK: - Reading a photo's depth
-
     func testReadingTurnsTheMapUprightWithItsPhoto() throws {
-        // Stored as the sensor sees it, 8 × 6, with the photo to be turned a quarter clockwise.
         var depths = [Float](repeating: 0.4, count: 8 * 6)
-        depths[0] = 0.1   // stored top left → shown top right
-        depths[7] = 0.2   // stored top right → shown bottom right
+        depths[0] = 0.1
+        depths[7] = 0.2
         let data = try DepthPhoto.make(depths: depths, width: 8, height: 6, orientation: .right, focal35: 26)
         let map = try XCTUnwrap(MealPhotoDepth.read(from: data))
         XCTAssertEqual(map.width, 6)
         XCTAssertEqual(map.height, 8)
-        // A JPEG keeps its depth as an 8-bit image between the nearest and furthest reading:
-        // 1/255 of the range, give or take its compression.
         XCTAssertEqual(map.depths[5], 0.1, accuracy: 0.003)
         XCTAssertEqual(map.depths[7 * 6 + 5], 0.2, accuracy: 0.003)
         XCTAssertEqual(map.depths[0], 0.4, accuracy: 0.003)
         XCTAssertTrue(map.isAbsolute)
         XCTAssertEqual(map.stored, "depth")
         XCTAssertEqual(map.intrinsics, .exif)
-        // 26 mm on the 35 mm frame's 43.27 mm diagonal, across the map's 10-pixel diagonal.
         XCTAssertEqual(map.fx, 26 * 10 / 43.27, accuracy: 0.01)
         XCTAssertEqual(map.fy, map.fx)
     }
@@ -153,7 +140,6 @@ final class MealPhotoDepthTests: XCTestCase {
 
     func testPreparingAPhotoMeasuresItsDepthFromTheOriginal() throws {
         let map = DepthScene(surface: DepthScene.plate(with: DepthScene.dome)).map()
-        // Calibrated at four times the map's size, as a camera's sensor is.
         let data = try DepthPhoto.make(depths: map.depths, width: map.width, height: map.height,
                                        calibration: .init(fx: map.fx * 4, fy: map.fy * 4, cx: map.cx * 4, cy: map.cy * 4,
                                                           width: map.width * 4, height: map.height * 4))
@@ -174,8 +160,6 @@ final class MealPhotoDepthTests: XCTestCase {
         XCTAssertEqual(lens.oriented(.left, width: 8, height: 6), .init(fx: 11, fy: 10, cx: 2, cy: 5))
     }
 
-    // MARK: - Kept and synced
-
     func testPhotoDepthRoundTrips() throws {
         let depth = PhotoDepth(kind: .plate, acrossCm: 26.3, foodMl: 541, heightCm: 4.1, source: .lidar)
         XCTAssertEqual(try JSONDecoder().decode(PhotoDepth.self, from: JSONEncoder().encode(depth)), depth)
@@ -190,7 +174,6 @@ final class MealPhotoDepthTests: XCTestCase {
         XCTAssertEqual(depth.heightCm, 2.5)
         XCTAssertEqual(depth.source, .portrait)
 
-        // Not even an object: the photo keeps its place, with a measurement nothing reads.
         let photo = #"{"id":"6F1C2C1E-4C0B-4A44-9E43-6F7A0A4B3F10","depth":"26 cm"}"#
         let ref = try JSONDecoder().decode(MealPhotoRef.self, from: Data(photo.utf8))
         XCTAssertEqual(ref.depth?.isUsable, false)
@@ -210,8 +193,6 @@ final class MealPhotoDepthTests: XCTestCase {
         XCTAssertEqual(back.photos.first?.depth, measured.depth)
     }
 
-    // MARK: - What the estimate and the review are told
-
     func testLinesSayTheSizesRounded() {
         let plate = PhotoDepth(kind: .plate, acrossCm: 26.4, foodMl: 537, heightCm: 3.6)
         XCTAssertEqual(MealPhotoDepth.lines([plate]),
@@ -220,7 +201,6 @@ final class MealPhotoDepthTests: XCTestCase {
         XCTAssertEqual(MealPhotoDepth.lines([PhotoDepth(kind: .bowl, acrossCm: 14.8)]), ["the bowl is about 15 cm across"])
         XCTAssertEqual(MealPhotoDepth.lines([PhotoDepth(kind: .unknown, acrossCm: 11.2, foodMl: 262, heightCm: 3.9)]),
                        ["the food is about 11 cm across and about 260 ml, standing up to 4 cm"])
-        // Two photos of the same plate say it once; one nothing can read says nothing.
         XCTAssertEqual(MealPhotoDepth.lines([plate, plate, PhotoDepth(kind: .unknown, acrossCm: 0)]).count, 1)
         XCTAssertEqual(MealPhotoDepth.lines([]), [])
     }
@@ -236,19 +216,11 @@ final class MealPhotoDepthTests: XCTestCase {
     }
 }
 
-// MARK: - Made-up scenes
-
-/// A camera above a table, ray-cast into a depth map: what a phone over a plate would read.
 struct DepthScene {
-    /// Height above the table in metres at a spot on it; the photo is aimed at (0, 0).
     var surface: (SIMD2<Double>) -> Double
-    /// Nothing stands higher than this.
     var tallest = 0.12
-    /// Metres from the camera to (0, 0) on the table.
     var distance = 0.40
-    /// Away from straight down, the camera on the −y side.
     var tiltDegrees = 0.0
-    /// A LiDAR map's size, and a wide camera's focal length for it.
     var width = 256
     var height = 192
     var fx = 210.0
@@ -264,14 +236,12 @@ struct DepthScene {
         var depths = [Float](repeating: .nan, count: width * height)
         for v in 0..<height {
             for u in 0..<width {
-                // Its forward part is 1, so how far along it the ray hits is the depth the camera reads.
                 let ray = right * ((Double(u) - cx) / fx) + down * ((Double(v) - cy) / fx) + forward
                 guard ray.z < 0 else { continue }
                 func clear(_ t: Double) -> Bool {
                     let p = eye + ray * t
                     return p.z > surface(SIMD2(p.x, p.y))
                 }
-                // Down from `tallest` a millimetre at a time, then halving.
                 let step = 0.001 / simd_length(ray)
                 var t = max(0, (eye.z - tallest) / -ray.z)
                 while clear(t), t < 5 { t += step }
@@ -283,7 +253,7 @@ struct DepthScene {
                 var depth = high
                 if noise > 0 {
                     let a = max(1e-12, Double.random(in: 0..<1, using: &random)), b = Double.random(in: 0..<1, using: &random)
-                    depth += noise * (-2 * log(a)).squareRoot() * cos(2 * .pi * b)   // Box–Muller
+                    depth += noise * (-2 * log(a)).squareRoot() * cos(2 * .pi * b)
                 }
                 if holes > 0, Double.random(in: 0..<1, using: &random) < holes { continue }
                 depths[v * width + u] = Float(depth)
@@ -293,7 +263,6 @@ struct DepthScene {
                                        isAbsolute: absolute)
     }
 
-    /// A 26 cm plate: a floor 8 mm up out to 10 cm, a rim rising to 2 cm, flat for its last 5 mm.
     static func plate(with food: @escaping (SIMD2<Double>) -> Double = { _ in 0 }) -> (SIMD2<Double>) -> Double {
         { spot in
             let r = simd_length(spot)
@@ -303,7 +272,6 @@ struct DepthScene {
         }
     }
 
-    /// A 30 × 20 cm plate: the same floor, a rim 2.5 cm wide rising to 2 cm.
     static func tray(with food: @escaping (SIMD2<Double>) -> Double) -> (SIMD2<Double>) -> Double {
         { spot in
             let inside = min(0.15 - abs(spot.x), 0.10 - abs(spot.y))
@@ -313,18 +281,15 @@ struct DepthScene {
         }
     }
 
-    /// A mound 12 cm across and 4 cm high (part of a sphere), a little off the middle.
     static let dome = { (spot: SIMD2<Double>) -> Double in
         let r = simd_distance(spot, SIMD2(0.01, 0)), sphere = 0.065
         return r < 0.06 ? (sphere * sphere - r * r).squareRoot() - (sphere - 0.04) : 0
     }
     static let domeMl = Double.pi * 0.04 * (3 * 0.06 * 0.06 + 0.04 * 0.04) / 6 * 1_000_000
 
-    /// A 10 cm round, 3 cm high, with straight sides.
     static let puck = { (spot: SIMD2<Double>) -> Double in simd_distance(spot, SIMD2(-0.01, 0.01)) < 0.05 ? 0.03 : 0 }
     static let puckMl = Double.pi * 0.05 * 0.05 * 0.03 * 1_000_000
 
-    /// A 15 cm bowl, 6 cm high, with soup 4 cm up.
     static let bowl = { (spot: SIMD2<Double>) -> Double in
         let r = simd_length(spot)
         if r >= 0.075 { return 0 }
@@ -332,13 +297,10 @@ struct DepthScene {
         return max(0.04, 0.012 + 0.048 * (r / 0.07) * (r / 0.07))
     }
 
-    /// A burger straight on the table, 11 cm across and 7 cm high.
     static let burger = { (spot: SIMD2<Double>) -> Double in simd_length(spot) < 0.055 ? 0.07 : 0 }
     static let burgerMl = Double.pi * 0.055 * 0.055 * 0.07 * 1_000_000
 }
 
-/// Photos carrying a depth map the way a camera saves one: the map as auxiliary data, with Apple's
-/// depth metadata (accuracy, and the lens calibration when given).
 enum DepthPhoto {
     struct Calibration {
         var fx: Double, fy: Double, cx: Double, cy: Double
@@ -365,7 +327,7 @@ enum DepthPhoto {
         set("Filtered", "true")
         set("Quality", "high")
         if let c = calibration {
-            set("IntrinsicMatrix", [c.fx, 0, 0, 0, c.fy, 0, c.cx, c.cy, 1])   // column by column
+            set("IntrinsicMatrix", [c.fx, 0, 0, 0, c.fy, 0, c.cx, c.cy, 1])
             set("IntrinsicMatrixReferenceWidth", String(c.width))
             set("IntrinsicMatrixReferenceHeight", String(c.height))
             set("ExtrinsicMatrix", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])
@@ -398,7 +360,6 @@ enum DepthPhoto {
         return data as Data
     }
 
-    /// A photo with no depth at all.
     static func plain() -> Data {
         let data = NSMutableData()
         let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!

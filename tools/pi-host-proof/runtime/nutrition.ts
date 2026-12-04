@@ -84,7 +84,6 @@ export async function updateNutrition(
     ...before?.surface,
   };
   for (const key of Object.keys(fields)) if (Object.hasOwn(patch, key)) surface[key] = patch[key];
-  // A new range/filter discards a day or draft that may no longer be visible.
   if (['period', 'start', 'end', 'weekdaysOnly', 'search'].some((key) => Object.hasOwn(patch, key))) {
     if (!Object.hasOwn(patch, 'selectedDay')) surface.selectedDay = null;
     if (!Object.hasOwn(patch, 'draftMealID')) {

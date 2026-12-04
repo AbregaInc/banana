@@ -1,23 +1,13 @@
 import XCTest
 
-/// Coverage for `WorkoutMotionConsistency` — the scale-invariant "technique consistency" measure
-/// behind `WorkoutMotionAnalysis.Result.pageConsistency` and `MotionSignatureCard.consistencyText`.
-/// Every fixture here is a small, hand-built synthetic point cloud, matching this repo's
-/// "build everything directly in Swift" pattern (`WorkoutMotionAnalysisTests`,
-/// `HandPathSceneTests`) rather than reading a fixture file.
 final class WorkoutMotionConsistencyTests: XCTestCase {
 
-    // MARK: - Fixtures
-
-    /// A closed loop on the unit circle in the XY plane, `count` points, optionally rotated about
-    /// Z by `rotationRadians` and scaled uniformly by `scale` — enough to build both "identical
-    /// technique" and "rotated/scaled technique" cycles from one shape.
     private func circleLoop(count: Int = 40, radius: Double = 1, rotationRadians: Double = 0,
                              scale: Double = 1, noise: Double = 0, seed: UInt64 = 1) -> WorkoutMotionConsistency.Loop {
         var rngState = seed
         func nextNoise() -> Double {
             rngState = rngState &* 6364136223846793005 &+ 1_442_695_040_888_963_407
-            let unit = Double(rngState >> 40) / Double(1 << 24)   // [0, 1)
+            let unit = Double(rngState >> 40) / Double(1 << 24)
             return (unit - 0.5) * 2 * noise
         }
         var points: [WorkoutMotionConsistency.Point3] = []
@@ -28,13 +18,11 @@ final class WorkoutMotionConsistencyTests: XCTestCase {
             let y0 = radius * sin(theta)
             let x = (x0 * cos(rotationRadians) - y0 * sin(rotationRadians)) * scale + nextNoise()
             let y = (x0 * sin(rotationRadians) + y0 * cos(rotationRadians)) * scale + nextNoise()
-            let z = 0.3 * sin(theta * 2) * scale + nextNoise()   // a little out-of-plane wobble so alignment isn't degenerate
+            let z = 0.3 * sin(theta * 2) * scale + nextNoise()
             points.append(WorkoutMotionConsistency.Point3(x: x, y: y, z: z))
         }
         return WorkoutMotionConsistency.Loop(points: points)
     }
-
-    // MARK: - Degenerate input
 
     func testFewerThanTwoLoopsReturnsNil() {
         XCTAssertNil(WorkoutMotionConsistency.consistencyRatio(loops: []))
@@ -53,12 +41,6 @@ final class WorkoutMotionConsistencyTests: XCTestCase {
         XCTAssertNil(WorkoutMotionConsistency.consistencyRatio(loops: [flat, flat]))
     }
 
-    // MARK: - Identical shape, rotated only, is (near) perfectly consistent
-
-    /// Cycles that are the SAME shape but arbitrarily rotated relative to one another — the exact
-    /// case Procrustes alignment exists to see through — must report a ratio close to zero:
-    /// nothing "inconsistent" about a wrist that rotates the same stroke a different amount each
-    /// time the watch happens to be turned.
     func testIdenticalRotatedShapesReportNearZeroRatio() {
         let loops = [
             circleLoop(rotationRadians: 0),
@@ -72,14 +54,6 @@ final class WorkoutMotionConsistencyTests: XCTestCase {
         XCTAssertEqual(ratio, 0, accuracy: 0.01, "identical shapes differing only by rotation should align to ~0 spread")
     }
 
-    // MARK: - THE central property: scale invariance (the owner's own correction)
-    //
-    // "Wouldn't a diffuse cloud actually be correct assuming you move with a certain amount of
-    // force? The tightest cloud would be caused by extremely consistently low-G movement?" —
-    // multiplying every cycle's acceleration by the same constant (a harder push, not a less
-    // consistent one) must leave the ratio unchanged, because both the spread and the loop's own
-    // size scale together.
-
     func testConsistencyRatioIsInvariantToUniformlyScalingEveryCycle() {
         let baseLoops = [
             circleLoop(rotationRadians: 0.1, noise: 0.05, seed: 1),
@@ -92,10 +66,6 @@ final class WorkoutMotionConsistencyTests: XCTestCase {
         }
 
         for factor in [0.1, 2.0, 10.0, 50.0] {
-            // `scale`, not `radius` — `scale` multiplies x, y, AND z (including the z-wobble
-            // term) together, which is what a real "every cycle's acceleration × constant" scale
-            // means. `radius` alone only stretches the x/y circle, leaving z's amplitude fixed —
-            // that's a DIFFERENT (non-uniform) distortion, not the property under test here.
             let scaledLoops = [
                 circleLoop(rotationRadians: 0.1, scale: factor, noise: 0.05 * factor, seed: 1),
                 circleLoop(rotationRadians: 0.9, scale: factor, noise: 0.05 * factor, seed: 2),
@@ -110,9 +80,6 @@ final class WorkoutMotionConsistencyTests: XCTestCase {
         }
     }
 
-    /// Direct restatement using `scale`, not `radius`+`noise` recombined — belt and suspenders on
-    /// the same property, exercising the `scale` parameter's own multiplicative path (which also
-    /// scales the z-wobble term) rather than re-deriving radius/noise by hand at each call site.
     func testConsistencyRatioIsInvariantToUniformScaleParameter() {
         let unscaled = [
             circleLoop(rotationRadians: 0.2, noise: 0.04, seed: 11),
@@ -131,10 +98,6 @@ final class WorkoutMotionConsistencyTests: XCTestCase {
         XCTAssertEqual(scaledRatio, unscaledRatio, accuracy: 0.01)
     }
 
-    // MARK: - Genuinely inconsistent shapes report a larger ratio than consistent ones
-
-    /// Not just "doesn't crash" — the number must actually separate a well-drilled repeat from a
-    /// varying one, at the SAME absolute scale (so this isn't just re-testing scale invariance).
     func testVaryingShapesReportALargerRatioThanConsistentOnesAtTheSameScale() {
         let consistent = [
             circleLoop(rotationRadians: 0.1),
@@ -142,8 +105,6 @@ final class WorkoutMotionConsistencyTests: XCTestCase {
             circleLoop(rotationRadians: 1.5),
             circleLoop(rotationRadians: 2.3),
         ]
-        // Same nominal radius/scale, but each cycle's actual SHAPE differs (different radius per
-        // cycle before the shared rotation) — an inconsistency no rotation can align away.
         let inconsistent = [
             circleLoop(radius: 1.0, rotationRadians: 0.1),
             circleLoop(radius: 1.6, rotationRadians: 0.8),
@@ -157,14 +118,7 @@ final class WorkoutMotionConsistencyTests: XCTestCase {
         XCTAssertLessThan(consistentRatio, inconsistentRatio)
     }
 
-    /// The owner's exact scenario, stated as one test: a GENTLE but perfectly repeatable stroke
-    /// (small absolute cloud) must NOT report a better (lower) consistency ratio than a HARD but
-    /// equally repeatable stroke (large absolute cloud) just because its cloud is smaller — this is
-    /// precisely the confound "a tight cloud means consistent" got backwards.
     func testGentleAndForcefulEquallyConsistentStrokesReportTheSameRatio() {
-        // `scale`, not `radius` — see the identical note in
-        // `testConsistencyRatioIsInvariantToUniformlyScalingEveryCycle`: `scale` stretches x, y,
-        // AND z together (a real "harder push"), while `radius` alone only stretches x/y.
         let gentle = [
             circleLoop(rotationRadians: 0.1, scale: 0.2, noise: 0.01, seed: 21),
             circleLoop(rotationRadians: 0.6, scale: 0.2, noise: 0.01, seed: 22),

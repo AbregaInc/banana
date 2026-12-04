@@ -1,9 +1,6 @@
 import Foundation
 import ObjectiveC
 
-/// Test-runner-only compatibility probe for missing SpringBoard animation notifications.
-/// Appium WebDriverAgent also wraps these XCTest process selectors. No app method is changed.
-/// Explicit opt-in; preserve app quiescence and measure real Instruments intervals separately.
 enum PhysicalSystemIdlePolicy {
     static func installIfRequested() throws {
         guard ProcessInfo.processInfo.environment["STRESS_SYSTEM_ANIMATION_WAIT"] == "exclude" else { return }

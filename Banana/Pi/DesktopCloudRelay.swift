@@ -2,8 +2,6 @@
 import CryptoKit
 import Foundation
 
-/// Authenticated, one-request frames over Banana Cloud. The relay sees routing identifiers and
-/// ciphertext. A fresh Mac connection's challenge is included in every authenticated frame.
 enum DesktopCloudRelay {
     static let maximumFrame = 4 * 1024 * 1024 + 64
 

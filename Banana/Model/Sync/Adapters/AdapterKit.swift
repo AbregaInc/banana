@@ -1,20 +1,11 @@
 import CryptoKit
 import Foundation
 
-/// What every Stage D adapter is built from (docs/design/DATA-PLATFORM.md §3, §6): one adapter
-/// per area, made of one `Binding` per catalog type, each a few closures over a store's existing
-/// seams. Nothing in here knows a store; `SyncAdapters+Other.swift` binds the real ones, and the
-/// tests bind fakes and the stores they can compile.
-
-/// A store's item as the engine sees it: its record's fields, worked out when the engine encodes
-/// the item, which it does off the main actor (§3 seeding rule 8). Taking a snapshot only copies
-/// values; decoding a store's bytes, the canonical encoding and hashing a blob file happen here.
 struct PreparedItem: Encodable, Sendable {
     let make: @Sendable () throws -> JSONValue
 
     init(_ make: @escaping @Sendable () throws -> JSONValue) { self.make = make }
 
-    /// An item already encoded.
     init(fields: [String: JSONValue]) { make = { .object(fields) } }
 
     func encode(to encoder: Encoder) throws {
@@ -23,20 +14,11 @@ struct PreparedItem: Encodable, Sendable {
     }
 }
 
-/// A value carried into a `@Sendable` encoding closure. Only for plain value types a store hands
-/// over as a copy (its models don't all say `Sendable`); nothing shares them.
 struct Carried<Value>: @unchecked Sendable {
     let value: Value
     init(_ value: Value) { self.value = value }
 }
 
-/// How a store's value becomes a record's fields, and back.
-///
-/// - `fields`: a struct's own top-level keys are the fields (§3, "Fields, worked out
-///   generically"); each merges on its own.
-/// - `wrapped`: the whole value is the one field `v`. For a value that isn't an object (a number,
-///   a string enum), for one whose parts only make sense together (an enum with associated
-///   values, `whole` types), and for one entry of a former key-value dictionary.
 enum SyncShape: Sendable {
     case fields, wrapped
 
@@ -53,8 +35,6 @@ enum SyncShape: Sendable {
         }
     }
 
-    /// A record's fields as the store's value. `null` is a cleared field (§3): it reads as absent,
-    /// so an optional comes back nil and a tolerant decoder uses its default.
     func decode<T: Decodable>(_ type: T.Type, from fields: [String: JSONValue]) throws -> T {
         switch self {
         case .wrapped:
@@ -68,34 +48,24 @@ enum SyncShape: Sendable {
 
 enum SyncShapeError: Error { case missingValue, wrongID }
 
-/// What a store did with one record it was handed (`RecordAdapter.apply`).
 enum SyncApplied: Sendable, Equatable {
-    /// In the store (or, for an item the store can't read, deliberately left out of it).
     case taken
-    /// Can't be taken yet, its parent isn't here: the mirror keeps it for `replay`.
     case notYet
-    /// The store kept its own copy, which beats this one by the store's rule: it goes up.
     case keptOwn
 }
 
-/// One catalog type of an area, as closures over its store.
 @MainActor
 struct SyncBinding {
     let type: String
-    /// Every item, by the store's own id.
     var snapshot: @MainActor () -> [String: any Encodable & Sendable]
-    /// Some items; nil: the matching part of `snapshot`.
     var items: (@MainActor (Set<String>) -> [String: any Encodable & Sendable])?
     var apply: @MainActor ([(id: String, fields: [String: JSONValue])]) -> [String: SyncApplied]
-    /// Out of the store through its usual delete path, with no cascade.
     var remove: @MainActor ([String]) -> Void
     var seedClock: @MainActor (String) -> Date? = { _ in nil }
     var seedRank: @MainActor (String) -> Int = { _ in 0 }
-    /// The compiled default of a `default`-seeded singleton (§3 seeding rule 5).
     var defaultEncoding: (@MainActor () -> [String: JSONValue]?)?
     var blobFile: @MainActor (_ id: String, _ field: String) -> URL? = { _, _ in nil }
     var storeBlob: @MainActor (_ id: String, _ field: String, _ file: URL) -> Void = { _, _, _ in }
-    /// `RecordAdapter.pullCompleted`.
     var pullCompleted: @MainActor () -> Void = {}
 
     init(type: String,
@@ -111,7 +81,6 @@ struct SyncBinding {
     }
 }
 
-/// An area's adapter: its bindings, one per type.
 @MainActor
 final class BoundAdapter: RecordAdapter {
     let name: String
@@ -158,11 +127,6 @@ final class BoundAdapter: RecordAdapter {
     func storeBlob(_ type: String, id: String, field: String, file: URL) { bindings[type]?.storeBlob(id, field, file) }
 }
 
-// MARK: - Blobs
-
-/// A file a field names (§3, "Blobs"): its hash, size and extension, read off the main actor.
-/// Hashes are kept per path, size and modification date, so a route or a recording that hasn't
-/// changed isn't read again each time its record is encoded.
 enum BlobFiles {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cache: [String: (size: Int64, modified: Date, sha: String)] = [:]
@@ -185,7 +149,6 @@ enum BlobFiles {
         return BlobReference(sha256: sha, size: Int64(size), ext: ext ?? url.pathExtension.nilIfEmpty)
     }
 
-    /// The file's SHA-256 in lower-case hex, read in pieces.
     static func sha256(of url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
@@ -203,28 +166,15 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
-// MARK: - Times
-
-/// Times as the space keeps them: whole milliseconds (`CanonicalJSON`). A store that weighs its own
-/// time against one that came through the space weighs them at this grain. At a finer one, its own
-/// copy, a fraction of a millisecond later than the same edit come back, beats it every time and
-/// goes up again: two devices holding that edit sent it back and forth for good.
 enum SyncStamp {
     static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
     static func isLater(_ date: Date, than other: Date) -> Bool { ms(date) > ms(other) }
 }
 
-// MARK: - Common bindings
-
-/// Record ids for the keys of a former key-value dictionary.
 enum SyncKeys {
-    /// The field a hashed record keeps its key in.
     static let keyField = "key"
     static let longest = 200
 
-    /// A key as a record id: as it is when it's short and says nothing of anyone; otherwise
-    /// (a title, a person's name, a long key) a stable hash, the key travelling in `keyField`.
-    /// Nil for an empty key: there is nothing to keep.
     static func recordID(_ key: String, hashed: Bool) -> String? {
         guard !key.isEmpty else { return nil }
         guard hashed || key.count > longest else { return key }
@@ -233,10 +183,6 @@ enum SyncKeys {
 }
 
 extension SyncBinding {
-    /// One record per key of a dictionary a store keeps whole, as its key-value dictionaries were
-    /// (§3 seeding rule 5, `default`: no time per entry): each entry is its own record, so one
-    /// device's write no longer erases another's entries. `set` takes the entries that arrived
-    /// (nil: deleted) and keeps them the store's usual way.
     static func keyed<Value: Codable>(
         _ type: String, shape: SyncShape = .wrapped,
         hashKey: @escaping @Sendable (String) -> Bool = { _ in false },
@@ -244,7 +190,6 @@ extension SyncBinding {
         set: @escaping @MainActor ([String: Value?]) -> Void,
         seedClock: (@MainActor (String) -> Date?)? = nil
     ) -> SyncBinding {
-        // The key behind each record id, from the last entries handed over.
         var keys: [String: String] = [:]
         func current() -> [String: (key: String, value: Value)] {
             var byID: [String: (key: String, value: Value)] = [:]
@@ -276,11 +221,9 @@ extension SyncBinding {
                 var results: [String: SyncApplied] = [:]
                 for record in records {
                     results[record.id] = .taken
-                    // A long or personal key travels in its own field; the record's id is its hash.
                     let key = record.fields[SyncKeys.keyField]?.stringValue ?? record.id
                     var fields = record.fields
                     fields[SyncKeys.keyField] = nil
-                    // One a newer build wrote that this one can't read is left out.
                     guard !key.isEmpty, let value = try? shape.decode(Value.self, from: fields) else { continue }
                     changes[key] = .some(value)
                 }
@@ -295,11 +238,10 @@ extension SyncBinding {
         if let seedClock {
             binding.seedClock = { id in keys[id].flatMap(seedClock) ?? seedClock(id) }
         }
-        binding.defaultEncoding = { nil }   // nothing differs from "no entry": every entry seeds
+        binding.defaultEncoding = { nil }
         return binding
     }
 
-    /// The one record of a store that is one value (settings, the hub's status), under `id`.
     static func single<Value: Codable>(
         _ type: String, id: String, shape: SyncShape,
         value: @escaping @MainActor () -> Value?,
@@ -325,7 +267,7 @@ extension SyncBinding {
                 }
                 return results
             },
-            remove: { _ in })   // a store that is one value is never deleted, only changed
+            remove: { _ in })
         if let defaultValue {
             binding.defaultEncoding = {
                 (try? shape.encode(defaultValue()))?.objectValue
@@ -335,9 +277,6 @@ extension SyncBinding {
         return binding
     }
 
-    /// The one record of a store that is one value kept at its own time, the later standing
-    /// (Smart Schedule's settings). `ownStamp` is the store's time, nil when it has none;
-    /// `adopt` is handed every record that isn't older and applies it by the store's rule.
     static func stamped<Value: Codable>(
         _ type: String, id: String, shape: SyncShape = .wrapped,
         value: @escaping @MainActor () -> Value?,

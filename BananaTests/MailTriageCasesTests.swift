@@ -1,13 +1,5 @@
 import XCTest
 
-/// The forty worked cases of MAIL-UX 3.10, one test each, named for the case.
-///
-/// A list of ten, A (newest) to J (oldest), direction *older* unless a case says otherwise. Every
-/// case is run through the same loop as the rules (`TriageHarness`): keys go to the model, what
-/// it asks for is carried out, the source answers, and what is asserted is what the screen would
-/// show. The cases are the document's acceptance test for the model; where one is partly the
-/// engine's or the screen's — a toast's pixels, the status line's words, a composer reopening —
-/// the test says which part it holds the model to.
 @MainActor
 final class MailTriageCasesTests: XCTestCase {
 
@@ -21,8 +13,6 @@ final class MailTriageCasesTests: XCTestCase {
         "Marked \(quote.0)Subject \(letter)\(quote.1) Done"
     }
 
-    // MARK: 1 to 6: where the cursor goes
-
     func testCase01_cursorOnCInASplit_E_nineRowsCursorOnDWhereCWasOnScreen() {
         let h = TriageHarness()
         h.send(.place(h.id("C")))
@@ -30,8 +20,6 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertEqual(h.shown, "ABDEFGHIJ")
         XCTAssertEqual(h.cursor, "D")
         XCTAssertEqual(h.toasts.last, toast(marked("C")))
-        // D is where C was on screen: the model asks for no jump, only that D be shown whole,
-        // and the rows below close up under a host that keeps the visible ones still.
         XCTAssertTrue(effects.contains(.reveal(h.id("D"), beyond: .older)))
         XCTAssertFalse(effects.contains(.scrollToTop))
         XCTAssertFalse(effects.contains { if case .restoreViewport = $0 { return true } else { return false } })
@@ -84,8 +72,6 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertEqual(h.cursor, "B")
     }
 
-    // MARK: 7 to 9: an open conversation
-
     func testCase07_cOpen_E_dIsOpen() {
         let h = TriageHarness()
         h.send(.open(h.id("C")))
@@ -114,8 +100,6 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertTrue(effects.contains(.close))
         XCTAssertEqual(h.cursor, "B")
     }
-
-    // MARK: 10 to 13: a selection
 
     func testCase10_cdeSelectedCursorOnE_E_sevenRowsCursorOnFNothingSelectedToast3MarkedDone() {
         let h = TriageHarness()
@@ -155,8 +139,6 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertNil(h.cursor)
         XCTAssertEqual(h.stack.count, 1)
     }
-
-    // MARK: 14 to 16: undo
 
     func testCase14_case1_thenZ_tenRowsCursorOnCAtItsFormerScreenPositionUnreadIfItWas() {
         let h = TriageHarness()
@@ -201,8 +183,6 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertEqual(h.shown, "ABCDE")
     }
 
-    // MARK: 17 to 20: filters and search
-
     func testCase17_unreadFilterOnCursorOnCUnread_U_cIsReadAndKeptAndDimmedFromTheFirstReadingThatOmitsIt() {
         let h = TriageHarness(scope: MailScope(place: .split(MailSplit.importantID), filters: [.unread]))
         h.send(.place(h.id("C")))
@@ -213,7 +193,6 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertFalse(h.model.isDimmed(h.id("C")), "drawn like any other until a reading omits it")
         XCTAssertFalse(h.model.list.shown.dimmed.contains(h.id("C")))
 
-        // The first reading that omits it: the source has the change, and the filtered list does not.
         guard case .perform(let request)? = effects.first else { return XCTFail() }
         _ = h.apply(request.change, to: request.target)
         XCTAssertNotNil(h.row("C"))
@@ -243,8 +222,6 @@ final class MailTriageCasesTests: XCTestCase {
     }
 
     func testCase20_searchResultsCursorOnJNotInTheInboxAndRead_E_nothingSentNoToastCursorOnI() {
-        // "Changes nothing" is `MailRowRules`' answer for the row (T16). Done also marks read, so
-        // a J that is out of the inbox and read is the case; one that is unread is not.
         let h = TriageHarness(scope: MailScope(place: .search("subject")))
         h.mailbox[9].inInbox = false
         h.mailbox[9].isUnread = false
@@ -268,18 +245,16 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertEqual(h.cursor, "I")
     }
 
-    // MARK: 21 to 27: what changes under the hand
-
     func testCase21_cursorOnC_dMarkedDoneOnThePhoneWhileJIsHeld_dStaysUntilTheListHasBeenIdleThenItIsGone() {
         let h = TriageHarness()
         h.send(.place(h.id("C")))
-        h.send(.move(.older))                      // J is held: D, E, F
+        h.send(.move(.older))
         h.send(.move(.older))
         h.send(.move(.older))
         h.outsideDone("D")
         XCTAssertNotNil(h.row("D"), "D stays")
         XCTAssertEqual(h.shown, "ABCDEFGHIJ")
-        h.send(.idle)                               // three seconds
+        h.send(.idle)
         XCTAssertNil(h.row("D"))
         XCTAssertEqual(h.cursor, "F")
     }
@@ -310,7 +285,7 @@ final class MailTriageCasesTests: XCTestCase {
 
     func testCase24_listAtTheTopAndIdleCursorOnA_mailNArrives_nIsTheFirstRowCursorOnANowSecond() {
         let h = TriageHarness()
-        h.send(.idle)                               // entering the place was an input
+        h.send(.idle)
         h.arrive("N")
         XCTAssertEqual(h.model.rows.first?.id.thread, "N")
         XCTAssertEqual(h.cursor, "A")
@@ -319,11 +294,11 @@ final class MailTriageCasesTests: XCTestCase {
 
     func testCase25_listAtTheTopEPressedOneSecondAgo_mailNArrives_noRowMovesChipOneNewTwoSecondsLaterNJoins() {
         let h = TriageHarness()
-        h.press(.done)                              // one second ago
+        h.press(.done)
         h.arrive("N")
         XCTAssertEqual(h.shown, "BCDEFGHIJ", "no row moves")
         XCTAssertEqual(h.model.list.shown.arrivals, 1, "the chip reads 1 new")
-        h.send(.idle)                               // two seconds later: three in all
+        h.send(.idle)
         XCTAssertEqual(h.shown, "NBCDEFGHIJ")
         XCTAssertEqual(h.model.list.shown.arrivals, 0)
     }
@@ -343,7 +318,7 @@ final class MailTriageCasesTests: XCTestCase {
     func testCase27_cOpen_cMarkedDoneOnThePhone_cStaysOpenClosingShowsTheListCursorOnD() {
         let h = TriageHarness()
         h.send(.open(h.id("C")))
-        h.outsideDone("C")                          // covered, so at rest: applied at once
+        h.outsideDone("C")
         XCTAssertEqual(h.openLetter, "C")
         XCTAssertEqual(h.shown, "ABDEFGHIJ")
         h.send(.close)
@@ -364,13 +339,11 @@ final class MailTriageCasesTests: XCTestCase {
     func testCase27_whatWasWaitingIsAppliedAsTheConversationOpens() {
         let h = TriageHarness()
         h.send(.place(h.id("B")))
-        h.outsideDone("E")                          // waits: the list is not at rest
+        h.outsideDone("E")
         XCTAssertNotNil(h.row("E"))
-        h.send(.open(nil))                          // covered: at rest
+        h.send(.open(nil))
         XCTAssertNil(h.row("E"))
     }
-
-    // MARK: 28 to 31: sending, offline, a held key
 
     private func sendEntry(_ h: TriageHarness, holdEnds: TimeInterval) -> MailUndoEntry {
         MailUndoEntry(kind: .send(MailDraftID(raw: "draft-1"), holdEnds: h.now.addingTimeInterval(holdEnds),
@@ -380,8 +353,6 @@ final class MailTriageCasesTests: XCTestCase {
     }
 
     func testCase28_commandReturnOnAReply_thenWithinTheHold_Z_nothingWasSentAndTheComposerIsToReopen() {
-        // The composer's reopening is U9a's; what the model and the stack hold is that Z within
-        // the hold is `cancelSend`, never `undo`, and says "Undone".
         let h = TriageHarness()
         h.stack.push(sendEntry(h, holdEnds: 10), at: h.now)
         h.now = h.now.addingTimeInterval(4)
@@ -411,8 +382,6 @@ final class MailTriageCasesTests: XCTestCase {
         offline.send(.place(offline.id("C")))
         offline.press(.done)
 
-        // The model has no word for the network: the same keys give the same screen. ("Offline
-        // · 1 change waiting" is the status line's, U15b's.)
         XCTAssertEqual(offline.shown, online.shown)
         XCTAssertEqual(offline.cursor, online.cursor)
         XCTAssertEqual(offline.toasts, online.toasts)
@@ -420,15 +389,11 @@ final class MailTriageCasesTests: XCTestCase {
     }
 
     func testCase31_eHeldDownForTwoSeconds_oneConversationMarkedDone() {
-        // A held key reaches the model once: the keymap's K7 lets only J, K, ⇧J, ⇧K and Space
-        // repeat. The model holds its end: one input is one conversation, however long it took.
         let h = TriageHarness()
         h.press(.done)
         XCTAssertEqual(h.performed.count, 1)
         XCTAssertEqual(h.shown, "BCDEFGHIJ")
     }
-
-    // MARK: 32 to 35: marking, Esc
 
     func testCase32_cursorOnC_S_cIsStarredCursorOnCNothingElseChanges() {
         let h = TriageHarness()
@@ -472,8 +437,6 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertEqual(effects, [.leaveSearch], "not clearFilters: search is left first (K9)")
     }
 
-    // MARK: 36 to 40: what was shown, and what could not stand
-
     func testCase36_commandShiftATwelveSelected_aMessageArrives_E_twelveAreDoneTheArrivalIsInTheInboxUnread() {
         let h = TriageHarness(rows: 12)
         h.send(.selectAll)
@@ -486,12 +449,10 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertEqual(h.mailbox.first { $0.id.thread == "N" }?.isUnread, true)
         XCTAssertEqual(h.mailbox.first { $0.id.thread == "N" }?.inInbox, true)
         XCTAssertEqual(h.stack.top?.count, 12)
-        // Over the empty state, the chip says "1 new" until the list is at rest...
         XCTAssertEqual(h.shown, "")
         XCTAssertEqual(h.model.list.shown.arrivals, 1)
         XCTAssertTrue(h.model.list.shown.hasDelivered)
         XCTAssertNil(h.cursor)
-        // ...and then it is the list.
         h.send(.idle)
         XCTAssertEqual(h.shown, "N")
         XCTAssertEqual(h.model.list.shown.arrivals, 0)
@@ -520,7 +481,6 @@ final class MailTriageCasesTests: XCTestCase {
         h.send(.step(.older))
         h.send(.step(.older))
         XCTAssertEqual(h.openLetter, "F")
-        // The timers of D and E run out later and find a conversation that is not open.
         h.send(.readDelayElapsed(h.id("D")))
         h.send(.readDelayElapsed(h.id("E")))
         XCTAssertEqual(h.row("D")?.isUnread, true)
@@ -529,7 +489,6 @@ final class MailTriageCasesTests: XCTestCase {
     }
 
     func testCase39_cOpen_JHeldDown_dIsOpen() {
-        // As case 31: K7 lets a held J in an open conversation act once, so one step arrives.
         let h = TriageHarness()
         h.send(.open(h.id("C")))
         h.send(.step(.older))
@@ -546,14 +505,10 @@ final class MailTriageCasesTests: XCTestCase {
 
         h.refuse(h.stack.top!.receipt, .labelMissing)
         XCTAssertEqual(h.shown, "ABCDEFGHIJ", "back in the list")
-        // The row draws "Couldn't apply · label gone" from this reason (6.1.1). Listing it in
-        // Outbox is `status.value.refused`, the engine's.
         XCTAssertEqual(h.row("C")?.reason, .changeRefused(.labelMissing))
         XCTAssertEqual(h.toasts.last, toast(
             "Couldn't move \(quote.0)Subject C\(quote.1): that label no longer exists.", .retry))
     }
-
-    // MARK: 41 to 51: what the review added
 
     func testCase41_cursorOnC_shiftJ_cAndDAreSelectedCursorOnD() {
         let h = TriageHarness()
@@ -561,7 +516,6 @@ final class MailTriageCasesTests: XCTestCase {
         h.send(.extendSelection(.older))
         XCTAssertEqual(h.selected, "CD")
         XCTAssertEqual(h.cursor, "D")
-        // At the end of the list the cursor cannot move, and the press selects its conversation alone.
         let end = TriageHarness()
         end.send(.place(end.id("J")))
         end.send(.extendSelection(.older))
@@ -588,8 +542,8 @@ final class MailTriageCasesTests: XCTestCase {
         let h = TriageHarness()
         for index in 5..<10 { h.mailbox[index].isImportant = false }
         h.deliver()
-        h.observesWhileAway = false                 // Important is not observed while Other is in front
-        h.deliversOnUndo = false                    // and the undo reaches it no reading
+        h.observesWhileAway = false
+        h.deliversOnUndo = false
         h.send(.place(h.id("C")))
         h.press(.done)
         let doneSequence = h.sequence
@@ -598,7 +552,6 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertEqual(h.showing, h.important)
         XCTAssertEqual(h.shown, "ABCDE", "C is in its place, in that turn")
         XCTAssertEqual(h.cursor, "C")
-        // A reading older than the undo cannot take it away again.
         var stale = h.snapshot(for: h.important, appliedThrough: doneSequence)
         stale.rows.removeAll { $0.id.thread == "C" }
         h.model.handle(.snapshot(stale))
@@ -619,7 +572,7 @@ final class MailTriageCasesTests: XCTestCase {
     }
 
     func testCase45_thePlaceWasEnteredOneSecondAgo_mailNArrives_noRowMovesChipThenNJoins() {
-        let h = TriageHarness()                     // entered just now, with the list at its top
+        let h = TriageHarness()
         h.arrive("N")
         XCTAssertEqual(h.shown, "ABCDEFGHIJ", "no row moves as a thumb comes in")
         XCTAssertEqual(h.model.list.shown.arrivals, 1)
@@ -699,12 +652,12 @@ final class MailTriageCasesTests: XCTestCase {
             topMessage: MailMessageID(account: TriageHarness.account, message: "C-m2"), offset: 48,
             newestSeen: MailMessageID(account: TriageHarness.account, message: "C-m2"), hasUnseen: false)
         h.send(.reader(reading))
-        h.press(.sendAndDone)                       // C is Done, D is open
+        h.press(.sendAndDone)
         XCTAssertEqual(h.openLetter, "D")
         guard let screenHalf = h.settled.first else { return XCTFail("no screen half") }
-        h.completeSend(screenHalf, holdEnds: 10)    // the composer pushes the one entry
+        h.completeSend(screenHalf, holdEnds: 10)
         XCTAssertEqual(h.stack.count, 1)
-        h.now = h.now.addingTimeInterval(11)        // the hold has ended
+        h.now = h.now.addingTimeInterval(11)
         let outcome = h.undoTop()
         XCTAssertEqual(outcome, .alreadySent(MailToast(
             text: "Already sent. \u{201C}Subject C\u{201D} is back in the inbox.", action: nil)))
@@ -716,17 +669,15 @@ final class MailTriageCasesTests: XCTestCase {
                        "without the composer")
     }
 
-    // MARK: 52 to 54: which readings he asked for
-
     func testCase52_200RowsLoadedScrolledToThe150th_mailArrives_JHeld_theListGoesOnGrowingPastItsThreeHundredthRow() {
         let h = TriageHarness(rows: 1_000, limit: 100)
-        for _ in 0..<75 { h.send(.move(.older)) }       // 200 rows loaded
+        for _ in 0..<75 { h.send(.move(.older)) }
         XCTAssertEqual(h.model.rows.count, 200)
         h.send(.firstRowOnScreen(false))
-        h.send(.place(h.id("R150")))                     // scrolled to the 150th
-        h.arrive("N")                                    // the chip says "1 new"
+        h.send(.place(h.id("R150")))
+        h.arrive("N")
         XCTAssertEqual(h.model.list.shown.arrivals, 1)
-        for _ in 0..<130 { h.send(.move(.older)) }       // J held
+        for _ in 0..<130 { h.send(.move(.older)) }
         XCTAssertGreaterThan(h.model.rows.count, 300, "the list goes on growing past its 300th row")
         XCTAssertEqual(h.cursor, "R280")
         XCTAssertEqual(h.model.list.shown.arrivals, 1, "the chip still says \"1 new\"")
@@ -735,26 +686,26 @@ final class MailTriageCasesTests: XCTestCase {
 
     func testCase53_aPullFindsNothingNew_heKeepsScrolling_mailNArrivesFourSecondsLater_noRowMovesChip() {
         let h = TriageHarness()
-        h.send(.refresh)                                 // the pull
-        h.finishCheck()                                  // nothing new: the session says so at once
-        h.send(.scrolled(h.viewport("B", offset: 4)))    // the scroll that ends a pull, and more
+        h.send(.refresh)
+        h.finishCheck()
+        h.send(.scrolled(h.viewport("B", offset: 4)))
         h.send(.move(.older))
         h.send(.move(.older))
-        h.arrive("N")                                    // four seconds later; he has not paused
+        h.arrive("N")
         XCTAssertEqual(h.shown, "ABCDEFGHIJ", "no row moves")
         XCTAssertEqual(h.model.list.shown.arrivals, 1, "chip \"1 new\"")
     }
 
     func testCase54_aColdLaunchIntoMail_theCachedPageShows_theFirstRealReadingHasOneMore_noChipNoWait() {
         let h = TriageHarness()
-        let cached = h.snapshot(for: h.important)        // what was stored: A to J
-        h.arrive("N")                                    // by the time Mail is opened there is one more
+        let cached = h.snapshot(for: h.important)
+        h.arrive("N")
         let real = h.snapshot(for: h.important)
         let model = MailListModel(scope: h.important, deviceName: "iPhone", timePhrase: { _ in "" })
-        model.handle(.snapshot(cached))                  // `cachedFirstPage`: a first reading, not marked
+        model.handle(.snapshot(cached))
         model.handle(.enter)
         XCTAssertEqual(model.rows.map(\.id.thread).joined(), "ABCDEFGHIJ", "the cached page shows")
-        model.handle(.snapshot(real, answersEntry: true))   // the observation's first value, marked
+        model.handle(.snapshot(real, answersEntry: true))
         XCTAssertEqual(model.rows.map(\.id.thread).joined(), "NABCDEFGHIJ", "the list is the real reading")
         XCTAssertEqual(model.arrivals, 0, "no chip")
         XCTAssertFalse(model.hasWaitingReading, "and nothing waiting three seconds")
@@ -768,7 +719,7 @@ final class MailTriageCasesTests: XCTestCase {
         let model = MailListModel(scope: h.important, deviceName: "iPhone", timePhrase: { _ in "" })
         model.handle(.snapshot(cached))
         model.handle(.enter)
-        model.handle(.snapshot(real))                    // unmarked
+        model.handle(.snapshot(real))
         XCTAssertEqual(model.rows.map(\.id.thread).joined(), "ABCDEFGHIJ")
         XCTAssertEqual(model.arrivals, 1)
     }

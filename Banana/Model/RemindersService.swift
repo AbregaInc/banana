@@ -1,18 +1,15 @@
 import Foundation
 import EventKit
 
-/// One reminder as a schedulable task. `due` is the resolved due date (with a time when the
-/// reminder has one); `hasTime` distinguishes a timed task from a day-level deadline.
 struct TaskInfo: Identifiable, Hashable {
-    var id: String            // EKReminder.calendarItemIdentifier
-    var externalID: String? = nil   // Provider identifier; typically stable across synced devices
+    var id: String
+    var externalID: String? = nil
     var title: String
     var due: Date?
     var hasTime: Bool
     var isCompleted: Bool
     var priority: Int
     var recurrence: CalendarItemRecurrence = .never
-    /// When it was ticked, for something due after it (`AnchoredTiming`).
     var completedAt: Date? = nil
 }
 
@@ -21,7 +18,6 @@ enum ReminderCreationError: LocalizedError {
     case noDefaultList
     case emptyTitle
     case saveFailed(String)
-    /// Beta, and the reminder isn't in Beta's own list.
     case betaReadOnly
 
     var errorDescription: String? {
@@ -40,8 +36,6 @@ enum ReminderCreationError: LocalizedError {
     }
 }
 
-/// Reads Apple Reminders (EventKit) so tasks can live on the unified timeline. Separate
-/// authorization from calendar; needs `NSRemindersFullAccessUsageDescription`.
 final class RemindersService {
     let store = EKEventStore()
 
@@ -72,9 +66,6 @@ final class RemindersService {
     var authorized: Bool {
         if Self.isAuthorized { return true }
         #if os(macOS)
-        // Same sandbox-entitlement path as CalendarService.authorized: a sandboxed Mac build
-        // gets access from `com.apple.security.personal-information.reminders`, leaving TCC
-        // with nothing to record and `authorizationStatus` stuck at `.notDetermined`.
         if EKEventStore.authorizationStatus(for: .reminder) == .notDetermined,
            !store.calendars(for: .reminder).isEmpty {
             return true
@@ -83,8 +74,6 @@ final class RemindersService {
         return false
     }
 
-    /// Static so a store can seed its published mirror before any instance exists. Status-only:
-    /// the sandbox fallback above needs a live store, and a seed just needs a safe starting point.
     static var isAuthorized: Bool { EKEventStore.authorizationStatus(for: .reminder) == .fullAccess }
 
     @discardableResult
@@ -92,9 +81,6 @@ final class RemindersService {
         let before = EKEventStore.authorizationStatus(for: .reminder)
         Log.sync.notice("reminders authorization request started status=\(before.rawValue, privacy: .public)")
 
-        // macOS can refuse to re-prompt once a status is terminal, exactly as it does for
-        // calendar. Say so rather than silently returning false, which reads as a Connect button
-        // that does nothing.
         if before == .denied || before == .restricted || before == .writeOnly {
             Log.sync.error("reminders authorization skipped terminalStatus=\(before.rawValue, privacy: .public)")
             return false
@@ -108,25 +94,12 @@ final class RemindersService {
         }
         let after = EKEventStore.authorizationStatus(for: .reminder)
         Log.sync.notice("reminders authorization finished systemSaidGranted=\(systemSaidGranted, privacy: .public) status=\(after.rawValue, privacy: .public)")
-        // The partial-grant dead end, same as OnboardingStore.requestCalendar documents: the
-        // system reports the request granted while recording something less, and never prompts
-        // again. Nothing in-app can fix that state — only the privacy pane can.
         if systemSaidGranted && after != .fullAccess {
             Log.sync.error("reminders authorization partial grant status=\(after.rawValue, privacy: .public)")
         }
-        // Return the RECORDED status, never the request's own return value. `try?` turned a throw
-        // into `false` even when the grant landed, and the caller then skipped the refresh that
-        // would have shown the newly-readable tasks. CalendarService.requestAccess had the same
-        // bug; this one outlived it by a few hours.
         return after == .fullAccess
     }
 
-    /// Incomplete reminders that carry a due date (the ones that belong on a timeline).
-    ///
-    /// Bounded to `within` days ahead: the nil/nil predicate fetched **every incomplete reminder
-    /// ever**, then threw most of them away in Swift — on every recompute. No lower bound, so
-    /// long-overdue tasks still come back; anything due beyond the horizon was filtered out
-    /// downstream anyway (`OccurrenceProducers.tasks(horizonDays:)`), so the result is identical.
     func dueTasks(within days: Int = 14) async -> [TaskInfo] {
         guard authorized else { return [] }
         let horizonEnd = Calendar.current.date(byAdding: .day, value: days, to: Date())
@@ -134,9 +107,6 @@ final class RemindersService {
         return await fetchTasks(matching: predicate)
     }
 
-    /// A bounded range for an explicitly opened week. This is intentionally separate from the
-    /// rolling background horizon: moving through the calendar should load the selected week once,
-    /// not make every normal recompute scan months of reminders.
     func dueTasks(from start: Date, to end: Date) async -> [TaskInfo] {
         guard authorized else { return [] }
         let predicate = store.predicateForIncompleteReminders(
@@ -162,7 +132,6 @@ final class RemindersService {
         }
     }
 
-    /// Reminders completed today (so they stay on the timeline, checked off).
     func completedTodayTasks() async -> [TaskInfo] {
         guard authorized else { return [] }
         let cal = Calendar.current
@@ -182,10 +151,6 @@ final class RemindersService {
         }
     }
 
-    /// Reminders ticked between two dates, each with when — the history an anchor is learned from
-    /// (`AnchorSuggestions`) and a reminder's doses come from when it moves to Taken
-    /// (`ReminderToTaken`). A repeating reminder's ticks are completed copies of it, under its
-    /// title and often another id.
     func completedTasks(from start: Date, to end: Date) async -> [TaskInfo] {
         guard authorized else { return [] }
         let predicate = store.predicateForCompletedReminders(withCompletionDateStarting: start, ending: end, calendars: nil)
@@ -204,19 +169,13 @@ final class RemindersService {
         }
     }
 
-    /// What ending a reminder's repeat changed, so `restoreRepeat` can put back exactly that.
     struct EndedRepeat {
         let id: String
-        /// Copies of its repeat rules as they were — every field, not just the frequency.
         let rules: [EKRecurrenceRule]
         let due: DateComponents?
         let wasCompleted: Bool
     }
 
-    /// Stops a repeating reminder coming back, for something that has moved to Taken: its repeat
-    /// is removed and it's ticked. Nothing else changes and it isn't deleted — its earlier ticks
-    /// stay in Reminders' history. Two commits, repeat first: ticking a reminder that still
-    /// repeats would make Reminders file a completed copy and move the series on instead.
     func endRepeat(_ id: String) throws -> EndedRepeat {
         guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder else {
             throw ReminderCreationError.saveFailed("The reminder no longer exists.")
@@ -237,14 +196,12 @@ final class RemindersService {
             try save(reminder, commit: true)
         } catch {
             store.reset()
-            // Half done is the one state not to leave it in: put the repeat back.
             try? restoreRepeat(ended)
             throw ReminderCreationError.saveFailed(error.localizedDescription)
         }
         return ended
     }
 
-    /// Undoes `endRepeat`: the same repeat rules, due date and done-or-not as before.
     func restoreRepeat(_ ended: EndedRepeat) throws {
         guard let reminder = store.calendarItem(withIdentifier: ended.id) as? EKReminder else {
             throw ReminderCreationError.saveFailed("The reminder no longer exists.")
@@ -261,8 +218,6 @@ final class RemindersService {
         }
     }
 
-    /// Create a task from Banana's New Task sheet. Apple Reminders remains the source of truth;
-    /// timed reminders are picked up by OccurrenceStore and mirrored by calendar write-back.
     @discardableResult
     func createTask(
         title: String,
@@ -356,7 +311,6 @@ final class RemindersService {
         }
     }
 
-    /// The one way a reminder is saved. Beta saves only into its own list (`AppVariant`).
     private func save(_ reminder: EKReminder, commit: Bool) throws {
         guard AppVariant.current.mayChangeReminder(inListTitled: reminder.calendar?.title) else {
             throw ReminderCreationError.betaReadOnly
@@ -364,8 +318,6 @@ final class RemindersService {
         try store.save(reminder, commit: commit)
     }
 
-    /// Where a new reminder goes when no list was chosen. In Beta that is its own list, made the
-    /// first time one is needed, beside the default list.
     private func listForNewReminders() -> EKCalendar? {
         let standard = store.defaultCalendarForNewReminders()
         guard AppVariant.current == .beta else { return standard }
@@ -434,7 +386,6 @@ final class RemindersService {
         guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder else {
             throw ReminderCreationError.saveFailed("The reminder no longer exists.")
         }
-        // Checked before anything moves: saving only sees the list a reminder ends up in.
         guard AppVariant.current.mayChangeReminder(inListTitled: reminder.calendar?.title) else {
             throw ReminderCreationError.betaReadOnly
         }
@@ -456,8 +407,6 @@ final class RemindersService {
             from: due
         )
 
-        // Preserve richer provider rules (for example every two weeks) when the user only edits
-        // the title or time. Replace recurrence only when the simple frequency actually changed.
         if recurrence(for: reminder) != requestedRecurrence {
             for rule in reminder.recurrenceRules ?? [] {
                 reminder.removeRecurrenceRule(rule)
@@ -486,10 +435,6 @@ final class RemindersService {
         CalendarItemRecurrence(eventKitFrequency: reminder.recurrenceRules?.first?.frequency)
     }
 
-    /// Two-way completion sync.
-    /// Create a reminder and return its identifier, so a note can be updated in place once its
-    /// transcription lands. Uses the default reminders list; nil if access isn't granted or there
-    /// is no default list.
     @discardableResult
     func create(
         title: String,
@@ -528,9 +473,6 @@ final class RemindersService {
     }
 
     #if BANANA_MODULE_NOTES
-    /// Idempotent note write-back. The stable URL survives a crash between EventKit save
-    /// and the local outbox acknowledgement. Fetch completed reminders too, so retrying never
-    /// resurrects a reminder the user already completed.
     @MainActor
     func writeNoteReminder(noteID: UUID, previousID: String?, title: String, notes: String,
                            stillCurrent: () -> Bool) async -> String? {
@@ -551,15 +493,13 @@ final class RemindersService {
                 reminder.calendar = calendar
                 return reminder
             }, save: { reminder in
-                // Permission can be revoked while the fetch is suspended. Keep the outbox.
                 guard self.authorized else { throw ReminderCreationError.accessDenied }
-                try self.save(reminder, commit: true) // Also enforces Beta's list restriction.
+                try self.save(reminder, commit: true)
                 return reminder.calendarItemIdentifier
             })
     }
     #endif
 
-    /// Replace a reminder's title/notes in place (e.g. once a voice note is transcribed).
     func update(_ id: String, title: String?, notes: String?) {
         guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { return }
         if let title { r.title = title }
@@ -567,8 +507,6 @@ final class RemindersService {
         try? save(r, commit: true)
     }
 
-    /// Persist a burst of completion changes in one EventKit transaction. Rapidly checking a
-    /// sequence of tasks should not force one synchronous database commit per tap.
     func setCompleted(_ id: String, _ completed: Bool) {
         _ = setCompleted([id: completed])
     }
@@ -594,10 +532,6 @@ final class RemindersService {
         }
     }
 
-    /// Move a repeating reminder's outstanding instance to `target`'s day (keeping its time, or
-    /// its lack of one). Unsaved until the next commit unless `commit` — so completing it then
-    /// marks that day done and Reminders moves the series on from there.
-    /// - Returns: whether it's on that day now.
     @discardableResult
     func moveDue(_ id: String, to target: Date, commit: Bool = false) -> Bool {
         guard let r = store.calendarItem(withIdentifier: id) as? EKReminder, let old = r.dueDateComponents else { return false }
@@ -618,9 +552,6 @@ final class RemindersService {
         }
     }
 
-    /// One instance of a repeating reminder that won't be done: the reminder moves on to the next
-    /// without completing anything, so no done copy says it was.
-    /// - Returns: its due date before, for Undo (`restoreDue`), and the instance it's at now.
     func moveOn(_ id: String, past instanceDue: Date) -> (before: DateComponents, now: Date)? {
         guard let r = store.calendarItem(withIdentifier: id) as? EKReminder, let before = r.dueDateComponents,
               let next = ReminderRollover.next(after: instanceDue, recurrence: recurrence(for: r)),
@@ -628,7 +559,6 @@ final class RemindersService {
         return (before, next)
     }
 
-    /// Undoes `moveOn`: the due date exactly as it was.
     @discardableResult
     func restoreDue(_ id: String, to components: DateComponents) -> Bool {
         guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { return false }
@@ -643,7 +573,6 @@ final class RemindersService {
         }
     }
 
-    /// Change a reminder's due date/time (writes back to Reminders).
     func reschedule(_ id: String, to newDue: Date) {
         guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { return }
         r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: newDue)
@@ -651,7 +580,6 @@ final class RemindersService {
     }
 }
 
-/// Reminders repeat through EventKit, which speaks its own frequency type.
 extension CalendarItemRecurrence {
     var eventKitFrequency: EKRecurrenceFrequency? {
         switch self {

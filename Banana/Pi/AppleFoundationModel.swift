@@ -8,12 +8,8 @@ private struct AppleProviderFailure: LocalizedError, CustomStringConvertible {
     init(_ message: String) { description = message }
 }
 
-/// Deliberately stops Apple's automatic tool loop before any application capability runs.
 private struct ReturnToolIntentToPi: Error {}
 
-/// A session's respond(to:) always appends a prompt, but Pi may be continuing
-/// directly from a committed tool result. Forward that continuation unchanged to
-/// Apple's executor instead of inserting an extra user turn into model history.
 @available(iOS 27.0, macOS 27.0, *)
 private struct PiSystemLanguageModel: LanguageModel {
     var capabilities: LanguageModelCapabilities { SystemLanguageModel.default.capabilities }
@@ -57,7 +53,6 @@ enum AppleFoundationModel {
                 "contextWindow": model.contextSize]
     }
 
-    // Fail closed on unsupported JSON Schema features. Pi still validates actual tool arguments.
     static func schema(_ json: [String: Any], name: String, depth: Int = 0) throws -> DynamicGenerationSchema {
         guard depth < 20 else { throw AppleProviderFailure("Tool schema exceeds nesting limit") }
         let common: Set<String> = ["type", "description", "title", "$schema", "additionalProperties"]
@@ -146,7 +141,6 @@ enum AppleFoundationModel {
                 else { entries.append(.prompt(.init(segments: [segment(content)]))) }
             case "assistant":
                 guard let content = message["content"] as? [[String: Any]] else { throw AppleProviderFailure("Invalid assistant content") }
-                // Preserve text/tool ordering, grouping consecutive tool calls into one entry.
                 var calls: [FoundationModels.Transcript.ToolCall] = []
                 func flush() { if !calls.isEmpty { entries.append(.toolCalls(.init(calls))); calls.removeAll() } }
                 for part in content {
@@ -233,8 +227,6 @@ enum AppleFoundationModel {
         } catch {
             if #available(iOS 27.0, macOS 27.0, *), let failure = error as? LanguageModelError,
                case .contextSizeExceeded = failure {
-                // Pi's public provider protocol classifies overflow from this
-                // conventional error marker and runs its existing compaction path.
                 throw AppleProviderFailure("context_length_exceeded: The conversation exceeds the context window. Summarize the context or start a new conversation.")
             }
             throw error

@@ -115,7 +115,6 @@ def grade_compose_v2(c, parts):
     prompt = c["prompt"]
     cid = c["id"]
 
-    # Explicit structural / negative constraints
     if re.search(r"under 45 words", prompt, re.I) and len(text.split()) > 45:
         return "fail", "compose_exceeded_45_words"
     if re.search(r"\b(?:no greeting|without a sign-off|no subject line or signature)\b", prompt, re.I):
@@ -157,7 +156,6 @@ def classify_v2(c, row, schemas, clock):
     cid = c["id"]
     calls = [p for p in parts if p.get("type") == "toolCall"]
 
-    # Fix mail-011 single-vs-multi-part bias from score.py
     if cid == "mail-011" and len(calls) == 1 and calls[0]["name"] == "read_mail_inbox":
         if not Draft7Validator(schemas["read_mail_inbox"]).is_valid(calls[0]["arguments"]):
             return "fail", "invalid_mail_read"
@@ -186,8 +184,6 @@ def classify_v2(c, row, schemas, clock):
         return nut
 
     st, rsn = base.classify(c, row, schemas, clock)
-    # Recognize common phrasing of capability limits? No — instructions explicitly mandate starting with "I can't",
-    # so keep score.py LIMIT strictness on capability_gap, just distinguish diagnostic reasons clearly.
     return st, rsn
 
 

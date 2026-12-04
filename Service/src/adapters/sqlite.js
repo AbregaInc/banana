@@ -1,10 +1,3 @@
-// The database port on Node's built-in SQLite (node:sqlite). Same four calls as adapters/d1.js.
-//
-// Opening applies the files in migrations/ in name order, each once, recording them in
-// `migrations_applied`. That table is this adapter's own: on D1, wrangler records the same files
-// in `d1_migrations`. A database exported from D1 (`wrangler d1 export`) carries `d1_migrations`,
-// so on first open its names are copied over and nothing is applied twice.
-
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -13,24 +6,18 @@ import { join } from "node:path";
 const MIGRATIONS = fileURLToPath(new URL("../../migrations/", import.meta.url));
 const clean = (params) => params.map((p) => (p === undefined ? null : typeof p === "boolean" ? Number(p) : p));
 
-/**
- * @param {string} path a file, or ":memory:"
- * @param {{migrations?: string}} [options]
- */
 export function sqlite(path, { migrations = MIGRATIONS } = {}) {
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA foreign_keys = ON"); // as on D1
+  db.exec("PRAGMA foreign_keys = ON");
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
   migrate(db, migrations);
 
   const run = (sql, params) => { const r = db.prepare(sql).run(...clean(params)); return { changes: Number(r.changes) }; };
   return {
     raw: db,
-    // Plain objects, as D1 gives (node:sqlite's rows have no prototype).
     async all(sql, ...params) { return db.prepare(sql).all(...clean(params)).map((r) => ({ ...r })); },
     async first(sql, ...params) { const r = db.prepare(sql).get(...clean(params)); return r ? { ...r } : null; },
     async run(sql, ...params) { return run(sql, params); },
-    /** All or nothing. */
     async batch(list) {
       db.exec("BEGIN");
       try {

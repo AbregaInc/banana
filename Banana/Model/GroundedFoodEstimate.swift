@@ -5,38 +5,21 @@ import Foundation
 import FoundationModels
 #endif
 
-/// Estimates grounded in USDA data: the model says what each food is and how much of it there
-/// was, and the numbers come from the food it picked in Banana's bundled database
-/// (`FoodDatabase`), scaled to the grams — not from the model's memory of calories. The model
-/// finds those foods itself, through the `searchFoods` tool.
-///
-/// Used for backlog meals (photos and/or words, `MealBacklogProcessor`) and for the items the
-/// typed "Describe what you ate" flow can't answer from the catalog or past corrections.
 enum GroundedFoodEstimate {
 
-    /// One food as the model described it, before its numbers are resolved.
     struct ModelPart: Hashable, Sendable {
         var name: String
-        /// The `searchFoods` result it chose; empty when nothing fit.
         var foodID: String
         var grams: Double
         var portion: String
-        /// The model's own numbers, used only when no database food fits.
         var ownEstimate: NutritionMacros
         var confidence: Double
-        /// Where the amount came from, once something other than the model decided it: the
-        /// person's words, or their usual (`preferringMine`). Nil is the model's guess.
         var amount: EstimatedFood.Amount?
     }
 
-    /// What's known about a meal besides its photos and words (docs/design/MEAL-LEARNING.md).
     struct Context: Sendable {
-        /// The foods they often have around this time (`UsualFoods`), for the model to call things by.
         var usualNames: [String] = []
-        /// What the photos' depth measured (`MealPhotoDepth`), a line each.
         var measurements: [String] = []
-        /// How much more or less than the model guesses they usually have of a food
-        /// (`LearnedPortions`), by its name and database food. Applied only to a guessed amount.
         var portionFactor: @Sendable (_ name: String, _ referenceID: String?) -> Double? = { _, _ in nil }
 
         init(usualNames: [String] = [], measurements: [String] = [],
@@ -46,11 +29,9 @@ enum GroundedFoodEstimate {
             self.portionFactor = portionFactor
         }
 
-        /// The lines the model reads after the meal itself.
         var promptLines: String { usualLine(usualNames) + measurementLine(measurements) }
     }
 
-    /// One resolved item and where its amount came from, for the estimate kept with the meal.
     struct Resolved: Sendable {
         var item: MealItem
         var amount: EstimatedFood.Amount
@@ -59,36 +40,21 @@ enum GroundedFoodEstimate {
 
     enum Outcome: Sendable {
         case proposal(MealProposal)
-        /// Nothing here can read it (no model with vision for a photo, no Apple Intelligence).
         case unavailable(String)
-        /// What to tell the person, and the underlying error for the diagnostics log.
         case failed(String, detail: String = "")
     }
 
-    /// Bumped when estimates get meaningfully better, so meals still waiting for review can be
-    /// estimated again (`MealBacklogProcessor.redoOutdatedEstimates`). 2: amounts read from the
-    /// person's words in USDA's own measures, stricter matching (1 Oct 2026). 3: "egg drop soup"
-    /// stays whole, the calorie check only rejects a richer food, cans look for canned foods.
     static let version = 3
 
-    /// A database food with the portion estimated: the numbers are USDA's, the grams a guess.
     static let groundedConfidence = 0.8
-    /// The model's own numbers.
     static let guessConfidence = 0.35
 
-    // MARK: - Resolution (pure)
-
-    /// Each part's numbers, in order of trust: a correction the person has made to this food
-    /// before, the database food the model chose at the grams it estimated, the model's own guess.
     static func resolve(_ parts: [ModelPart],
                         lookup: (String) -> FoodMatch? = FoodDatabase.food(id:),
                         learned: (String) -> FoodCorrection? = { _ in nil }) -> [MealItem] {
         resolved(parts, lookup: lookup, learned: learned).map(\.item)
     }
 
-    /// `resolve`, keeping where each amount came from. `portionFactor`: what the person usually
-    /// has of a food compared with the model's guess (`LearnedPortions`) — applied to a guessed
-    /// amount only, never to one they said or their usual.
     static func resolved(_ parts: [ModelPart],
                          lookup: (String) -> FoodMatch? = FoodDatabase.food(id:),
                          learned: (String) -> FoodCorrection? = { _ in nil },
@@ -103,8 +69,6 @@ enum GroundedFoodEstimate {
                 return corrected(fix, name: name, part: part, portion: portion, grams: grams,
                                  match: id.isEmpty ? nil : lookup(id))
             }
-            // The amount as said ("1 tsp", "2 cups") in this food's own measures, over the model's
-            // gram guess — which was 2–20× off for a teaspoon, a cup or a bowl.
             if !id.isEmpty, let match = lookup(id),
                var grams = PortionGrams.grams(FoodPhrase.quantity(portion), portions: match.portions, food: name) ?? grams {
                 var amount = part.amount ?? .guess
@@ -126,10 +90,6 @@ enum GroundedFoodEstimate {
         }
     }
 
-    /// A food the person has corrected works like one of theirs: its numbers per gram are theirs,
-    /// and how much is their usual — the weight they corrected it at — unless their words say
-    /// otherwise, or the model saw something quite different (`MyFoods.grams`). A correction from
-    /// before weights were kept stays the fixed number it always was.
     static func corrected(_ fix: FoodCorrection, name: String, part: ModelPart, portion: String, grams: Double?,
                           match: FoodMatch?) -> Resolved {
         guard let usual = fix.grams, usual > 0 else {
@@ -152,15 +112,11 @@ enum GroundedFoodEstimate {
                         amount: amount)
     }
 
-    /// The estimate kept with a meal: each item as first proposed, and where its amount came from.
     static func estimate(_ resolved: [Resolved], from: MealEstimate.From, measured: Bool = false) -> MealEstimate {
         MealEstimate(estimator: version, from: from, measured: measured,
                      foods: resolved.map { EstimatedFood($0.item, amount: $0.amount, factor: $0.factor) })
     }
 
-    /// Parts whose amount is the person's own words: the portion appears in what they wrote
-    /// ("1/2 cup" of "1/2 cup rice and dal"). A portion the model made up for a food they didn't
-    /// quantify ("1 bowl") stays its guess.
     static func markingSaidAmounts(_ parts: [ModelPart], note: String) -> [ModelPart] {
         let said = " " + RepeatMeal.normalized(note) + " "
         guard said.count > 2 else { return parts }
@@ -175,7 +131,6 @@ enum GroundedFoodEstimate {
         }
     }
 
-    /// The on-device model's sketch of one food, before the app looks it up itself.
     struct Sketch: Hashable, Sendable {
         var name: String
         var grams: Double
@@ -183,18 +138,13 @@ enum GroundedFoodEstimate {
         var ownEstimate: NutritionMacros
     }
 
-    /// For the on-device model, which has too little room to read search results (a meal's worth
-    /// overflowed its 4,096 tokens): it names each food and its grams, and the app looks the food up
-    /// itself — the best USDA match for the words it gave.
     static func parts(fromSketches sketches: [Sketch],
                       search: (String) -> [FoodMatch] = { FoodDatabase.search($0, limit: 8) }) -> [ModelPart] {
         sketches.map { sketch in
-            // "1/2 can of tomato sauce": the amount is the portion, the rest is what to look up.
             let (quantity, food) = FoodPhrase.split(sketch.name)
             let portion = quantity?.text ?? sketch.portion
             let ownPer100g = sketch.grams > 0 && sketch.ownEstimate.calories > 0
                 ? sketch.ownEstimate.calories / sketch.grams * 100 : nil
-            // "Half a can of beans" is canned beans, not beans cooked from dry.
             var canned = false
             if case .measure(let measure)? = quantity?.unit, measure == "can" || measure == "tin" { canned = true }
             let match = (canned ? bestMatch(for: food, among: search("canned \(food)"), ownCaloriesPer100g: ownPer100g) : nil)
@@ -204,24 +154,13 @@ enum GroundedFoodEstimate {
         }
     }
 
-    /// The first search result (they come best first) that is really this food — or none, and
-    /// the model's own estimate is used, flagged: a confident wrong match is worse than a guess.
-    /// Each rule here is a match that happened: "beef bone broth" → a T-bone steak, "chicken broth"
-    /// → "Chicken, canned, no broth", "seafood blend" → a creamy seafood salad, "orzo" → dry orzo
-    /// weighed as if cooked.
     static func bestMatch(for food: String, among candidates: [FoodMatch], ownCaloriesPer100g: Double?) -> FoodMatch? {
         candidates.first { candidate in
             guard covers(query: food, name: candidate.reference.name) else { return false }
-            // A branded product's name says a lot more than the food (brand aside): "Shrimp &
-            // Seafood Blend In A Creamy Salad Dressing With Chopped Celery" isn't a seafood blend.
             if candidate.reference.id.hasPrefix("branded:"),
                extraWords(query: food, name: candidate.reference.name) > maxBrandedExtraWords {
                 return false
             }
-            // Far more calories per gram than the model thought this food has: some other food, or
-            // the same one dry when it was eaten cooked (orzo). Only that way round — the model
-            // guesses condiments and sauces high (its grams are off), so a plainer food than it
-            // expected is kept: rejecting plain mustard picked mustard oil instead.
             if let own = ownCaloriesPer100g {
                 let theirs = candidate.reference.per100g.calories
                 if theirs >= 40, theirs > max(own, 1) * maxCalorieDensityRatio { return false }
@@ -234,7 +173,6 @@ enum GroundedFoodEstimate {
     static let maxCalorieDensityRatio = 2.5
 
     private static let fillerWords = PlainWords.fillers
-    /// Words that say how it was made or kept, not what it is: never required for a match.
     private static let descriptorWords: Set<String> = [
         "cooked", "raw", "fresh", "grilled", "baked", "broiled", "fried", "boiled", "steamed", "roasted",
         "sauteed", "poached", "scrambled", "homemade", "canned", "frozen", "chopped", "sliced", "diced",
@@ -246,14 +184,10 @@ enum GroundedFoodEstimate {
 
     private static func stemmed(_ word: String) -> String { PlainWords.stemmed(word) }
 
-    /// The words of a name in order, lowercased and singular.
     private static func orderedWords(_ text: String) -> [String] { PlainWords.ordered(text) }
 
-    /// The plain words of a food's name: lowercase, plurals, fillers and numbers dropped.
     static func words(_ text: String) -> Set<String> { PlainWords.words(text) }
 
-    /// The words that say which food it is, in order: no amounts ("1/2 can of"), fillers or
-    /// descriptors ("cooked", "grilled").
     private static func foodWords(_ text: String) -> [String] {
         let (_, food) = FoodPhrase.split(text)
         var seen = Set<String>()
@@ -263,8 +197,6 @@ enum GroundedFoodEstimate {
         }
     }
 
-    /// What the food is: the last word before "with", "and"… — "broth" of "beef bone broth",
-    /// "curry" of "chicken curry with rice".
     static func headNoun(_ text: String) -> String? {
         let (_, food) = FoodPhrase.split(text)
         let ordered = orderedWords(food)
@@ -273,7 +205,6 @@ enum GroundedFoodEstimate {
         return head.last { wanted.contains($0) } ?? ordered.last { wanted.contains($0) }
     }
 
-    /// Words a name puts after "no" or "without": "broth" in "Chicken, canned, no broth".
     private static func negatedWords(_ name: String) -> Set<String> {
         var negated = Set<String>()
         for segment in name.lowercased().split(separator: ",") {
@@ -285,9 +216,6 @@ enum GroundedFoodEstimate {
         return negated
     }
 
-    /// Whether a database food is the food named: every word of a one- or two-word name, else
-    /// two thirds of them including what the food is (`headNoun`) — and none of them only after a
-    /// "no". Amounts, fillers and descriptors don't count.
     static func covers(query: String, name: String) -> Bool {
         let wanted = foodWords(query)
         guard !wanted.isEmpty else { return false }
@@ -298,21 +226,16 @@ enum GroundedFoodEstimate {
         return Double(found.count) / Double(wanted.count) >= 2.0 / 3.0
     }
 
-    /// Whether a name says what a product is, not just something in it: one of the last two
-    /// food words of the product's name — "chicken" or "tenders" of "Sundried Tomato And Basil
-    /// Chicken Tenders", never "tomato". A tomato was once logged as those tenders.
     static func namesTheKind(query: String, product: String) -> Bool {
         let kind = Set(foodWords(product).suffix(2))
         return foodWords(query).contains(where: kind.contains)
     }
 
-    /// Words in a database name that the food's own name didn't use, descriptors aside.
     static func extraWords(query: String, name: String) -> Int {
         let wanted = Set(foodWords(query))
         return words(name).filter { !wanted.contains($0) && !descriptorWords.contains($0) && $0.count > 1 }.count
     }
 
-    /// "1 cup · 158 g", "158 g", or the portion alone.
     static func serving(_ portion: String, grams: Double?) -> String {
         let weight = grams.map { "\(Int($0.rounded())) g" }
         switch (portion.isEmpty, weight) {
@@ -322,8 +245,6 @@ enum GroundedFoodEstimate {
         }
     }
 
-    /// "white rice" → "White rice"; USDA's "not specified" clauses dropped: "Yogurt, Greek, NS as
-    /// to type of milk, plain" → "Yogurt, Greek, plain", "Rice, NFS" → "Rice".
     static func displayName(_ name: String) -> String {
         let trimmed = name
             .replacingOccurrences(of: #",\s*NS as to [^,]*"#, with: "", options: .regularExpression)
@@ -333,19 +254,12 @@ enum GroundedFoodEstimate {
         return first.uppercased() + trimmed.dropFirst()
     }
 
-    /// The meal's name: the model's, else its items' names.
     static func mealName(_ proposed: String, items: [MealItem]) -> String {
         let trimmed = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return String(trimmed.prefix(80)) }
         return items.prefix(3).map(\.name).joined(separator: ", ")
     }
 
-    // MARK: - Asking the model
-
-    /// A whole meal from its photos and/or words.
-    ///
-    /// `myFoods`: what you've scanned (`MyFoodsStore`) — a food of yours that an item names is
-    /// used before any database food, at your usual amount when nothing says how much.
     @MainActor
     static func meal(images: [CGImage], note: String, eatenAt: Date,
                      learned: @escaping (String) -> FoodCorrection? = { _ in nil },
@@ -398,8 +312,6 @@ enum GroundedFoodEstimate {
         #endif
     }
 
-    /// The on-device model's meal: a sketch of foods and grams (no tools — its context is too
-    /// small for search results), each food then looked up by the app (`parts(fromSketches:)`).
     @MainActor
     private static func deviceMeal(images: [CGImage], note: String, eatenAt: Date,
                                    learned: @escaping (String) -> FoodCorrection?, myFoods: [MyFood],
@@ -411,7 +323,6 @@ enum GroundedFoodEstimate {
                                                            availability: availability) else {
             return .unavailable(unavailableText(photos: !images.isEmpty))
         }
-        // Smaller pictures for the small model: quicker, and room left for the answer.
         let small = images.prefix(2).map { scaled($0, maxPixels: 768) }
         let prompt = sketchPrompt(note: note, eatenAt: eatenAt, photoCount: small.count) + context.promptLines
         do {
@@ -442,7 +353,6 @@ enum GroundedFoodEstimate {
         #endif
     }
 
-    /// The proposal for review, with the estimate as first made kept beside it.
     static func proposal(_ resolved: [Resolved], mealName proposed: String, images: [CGImage], note: String,
                          context: Context) -> Outcome {
         let items = resolved.map(\.item)
@@ -454,7 +364,6 @@ enum GroundedFoodEstimate {
                                       estimate: estimate(resolved, from: from, measured: !context.measurements.isEmpty)))
     }
 
-    /// The image no larger than `maxPixels` on its longest side.
     static func scaled(_ image: CGImage, maxPixels: Int) -> CGImage {
         let longest = max(image.width, image.height)
         guard longest > maxPixels else { return image }
@@ -468,15 +377,12 @@ enum GroundedFoodEstimate {
         return context.makeImage() ?? image
     }
 
-    /// One typed item ("1 cup dal"), for the typed flow. Nil when no model can answer, so the
-    /// caller falls back to its own estimate.
     static func item(name: String, quantity: String,
                      availability: Intelligence.Availability = Intelligence.current) async -> MealItem? {
         #if canImport(FoundationModels)
         guard #available(iOS 26, macOS 26, *) else { return nil }
         let route = Intelligence.route(.knowledge, given: availability)
         if route == .device {
-            // The small model sketches it; the app looks it up.
             guard let (session, chosen) = Intelligence.session(for: .knowledge, instructions: sketchInstructions,
                                                                availability: availability) else { return nil }
             do {
@@ -485,7 +391,6 @@ enum GroundedFoodEstimate {
                                               options: .init(temperature: 0.2)).content
                 }
                 var sketch = generated.sketch
-                // Their words for the food and the amount, not the model's retelling of them.
                 sketch.name = name
                 if !quantity.trimmingCharacters(in: .whitespaces).isEmpty { sketch.portion = quantity }
                 var part = parts(fromSketches: [sketch]).first
@@ -573,29 +478,22 @@ enum GroundedFoodEstimate {
         return said + usualLine(usual)
     }
 
-    /// "Foods they often have: …" — so a photo of the gnocchi they always buy is called that, and
-    /// their own food is found for it. Short: the small model's context is 4,096 tokens.
     static func usualLine(_ usual: [String]) -> String {
         guard !usual.isEmpty else { return "" }
         return "\nFoods they often have (use these names when one is what you see): "
             + usual.prefix(12).joined(separator: "; ") + "."
     }
 
-    /// "Measured from the photo's depth: …" — sizes the model can't see in a flat picture.
     static func measurementLine(_ measurements: [String]) -> String {
         guard !measurements.isEmpty else { return "" }
         return "\nMeasured from the photo's depth (trust these sizes over how it looks): "
             + measurements.prefix(4).joined(separator: "; ") + "."
     }
 
-    /// Database foods, with yours first (`MyFoods.food(id:in:)`).
     static func lookup(_ myFoods: [MyFood]) -> (String) -> FoodMatch? {
         { id in MyFoods.food(id: id, in: myFoods) ?? FoodDatabase.food(id: id) }
     }
 
-    /// Each part that names a food of yours becomes it (`MyFoods.match`). How much: what the
-    /// person's words said, when they said it in a measure of that food; otherwise your usual,
-    /// unless the model saw something quite different (`MyFoods.grams`).
     static func preferringMine(_ parts: [ModelPart], myFoods: [MyFood], amountsFromWords: Bool,
                                now: Date = Date()) -> [ModelPart] {
         guard !myFoods.isEmpty else { return parts }
@@ -604,8 +502,6 @@ enum GroundedFoodEstimate {
             var part = part
             part.foodID = mine.reference.id
             let measures = MyFoods.foodMatch(mine).portions
-            // Said in their words (`markingSaidAmounts`), in a measure this food has: that stands.
-            // A portion the model made up doesn't outrank their usual.
             let stated = amountsFromWords && part.amount != .guess
                 && (part.amount == .words || part.amount == nil)
                 && PortionGrams.grams(FoodPhrase.quantity(part.portion), portions: measures, food: part.name) != nil
@@ -613,7 +509,6 @@ enum GroundedFoodEstimate {
             let estimated = part.grams.isFinite && part.grams > 0 ? part.grams : nil
             let usual = MyFoods.typicalGrams(mine, now: now)
             if let grams = MyFoods.grams(estimated: estimated, usual: usual) {
-                // "your usual" reads as no measure, so the weight chosen here stands.
                 if let usual, grams == usual {
                     part.portion = "your usual"
                     part.amount = .usual
@@ -643,12 +538,10 @@ enum GroundedFoodEstimate {
 }
 
 #if canImport(FoundationModels)
-/// The model's way into `FoodDatabase`.
 @available(iOS 26, macOS 26, *)
 struct FoodSearchTool: Tool {
     let name = "searchFoods"
     let description = "Search the USDA food database. Returns matching foods, each with its id, calories and macros per 100 g, and common portion weights in grams."
-    /// For the small on-device model: fewer, shorter results so its context doesn't fill up.
     var compact = false
 
     @Generable

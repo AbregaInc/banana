@@ -1,8 +1,5 @@
 import XCTest
 
-/// App Review 2.5.4 (Nov 2026): the two background modes Apple questioned are real features and
-/// stay declared: "audio" is the podcast player, "location" is "Record where I listen", which keeps
-/// recording after Banana leaves the screen (ListenRouteRecorder never lets iOS pause it).
 final class BackgroundModesTests: XCTestCase {
     private func modes(_ plist: String) throws -> [String] {
         let root = SourceTree.root

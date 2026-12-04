@@ -2,7 +2,6 @@ import Foundation
 import GRDB
 import XCTest
 
-/// Local replay of the production snapshot boundary. The retained report contains ranks and clocks only.
 @MainActor final class RankedMailReplayTests: XCTestCase {
     struct Topic: Decodable {
         let family, query: String
@@ -22,8 +21,6 @@ import XCTest
                 MailCloudText.register(in: &migrations)
             }
             if FileManager.default.fileExists(atPath: root.appendingPathComponent("fixture-migrations.json").path) {
-                // The read-only export may come from a later Beta. Its source schema is already materialized.
-                // Exercise ranked migrations on that private copy without changing the app’s downgrade guard.
                 let applied = try JSONDecoder().decode(
                     [String: [String]].self,
                     from: Data(contentsOf: root.appendingPathComponent("fixture-migrations.json")))
@@ -97,8 +94,6 @@ import XCTest
 extension RankedMailReplayTests {
     struct TopList: Encodable { let topic: Int, method: String, threads: [String] }
 
-    /// The first 50 conversations each method returns per topic, for comparison with another engine.
-    /// Writes Gmail thread IDs only. The file stays in the private work directory.
     func testTopLists() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let location = env["RANKED_MAIL_TOPLISTS"] else { return }
@@ -133,7 +128,6 @@ extension RankedMailReplayTests {
         try JSONEncoder().encode(lists).write(to: URL(fileURLWithPath: location))
     }
 
-    /// Run in its own process against the already-built disposable Beta export.
     func testReopenAndOneMessageChange() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let location = env["RANKED_MAIL_MAINTENANCE"] else { return }

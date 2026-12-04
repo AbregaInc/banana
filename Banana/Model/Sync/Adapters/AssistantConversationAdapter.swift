@@ -1,6 +1,5 @@
 import Foundation
 
-/// What `AssistantConversationAdapter` reads and hands back (`AssistantStore`; a fake in tests).
 @MainActor
 protocol AssistantConversationSyncSource: AnyObject {
     func syncSnapshotConversations() -> [String: AssistantSyncedConversation]
@@ -9,7 +8,6 @@ protocol AssistantConversationSyncSource: AnyObject {
     func removeSyncedConversationsFromCloud(_ ids: [String])
 }
 
-/// `assistant.conversation`: E2EE Pi Durable assistant conversations (`whole`, `T1`, `any`, `edited`).
 enum AssistantConversationAdapter {
     static let type = "assistant.conversation"
 

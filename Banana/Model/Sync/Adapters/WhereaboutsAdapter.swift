@@ -1,9 +1,5 @@
 import Foundation
 
-/// `plan.whereabouts` (docs/design/BOOKING.md §13): where the owner will be, one record
-/// (`whereabouts`) merged whole, the value in `v`, written by the phone only (`writers: hub`).
-/// The latest `updatedAt` stands. No legacy channel ever carried it
-/// (`LegacyInventory.withoutLegacy`): `SpaceSyncLaunch` seeds it when the adapter joins.
 enum WhereaboutsAdapter {
     static let type = "plan.whereabouts"
     static let id = "whereabouts"
@@ -26,7 +22,6 @@ enum WhereaboutsAdapter {
     }
 }
 
-/// What the adapter reads and hands back (`WhereaboutsStore`; a fake in the tests).
 @MainActor
 protocol WhereaboutsSyncSource: AnyObject {
     var syncWhereabouts: Whereabouts? { get }

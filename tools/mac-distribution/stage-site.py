@@ -27,7 +27,6 @@ feed = ET.parse(a.release / 'appcast.xml')
 enclosure = feed.find('./channel/item/enclosure')
 if enclosure is None or enclosure.get('url') != release['url']:
     p.error('Appcast and download metadata do not agree')
-# Never expose a button until the actual public asset is available and matches.
 digest = hashlib.sha256()
 length = 0
 with urllib.request.urlopen(release['url'], timeout=60) as response:

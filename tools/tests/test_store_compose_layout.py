@@ -59,7 +59,6 @@ class HeadlineOnlyLayoutTests(unittest.TestCase):
                   scene(4, crop=[0, 0.06, 1, 0.5], stack={"top": 0.5, "from": "raw", "from_top": 0.6})]
         boxes = []
         for image in run("iphone", scenes, (1320, 2868)):
-            # The border runs down the picture's left edge, 100 px in from the frame's.
             rows = picture_rows(image, 104)
             boxes.append((rows[0], rows[-1], min(x for x in range(image.width) if sum(image.getpixel((x, 1500))) < 200)))
         self.assertEqual(len(set(boxes)), 1, boxes)

@@ -10,9 +10,6 @@ import UserNotifications
 final class WellnessStore: ObservableObject {
     static let shared = WellnessStore()
 
-    // `nonisolated` — `Logger` is inherently thread-safe, and this needs to be usable from both
-    // MainActor call sites (e.g. `save()`) and `decodeAndSort`, which runs off the main actor by
-    // design (see its doc comment).
     private nonisolated static let log = Logger(subsystem: "com.boris.banana", category: "wellness")
 
     @Published private(set) var meals: [MealEntry] = [] {
@@ -52,13 +49,10 @@ final class WellnessStore: ObservableObject {
     @Published private(set) var supplementLogs: [SupplementLog] = []
     @Published private(set) var workoutPlans: [WorkoutPlan] = []
     @Published private(set) var workoutCompletions: [WorkoutCompletion] = []
-    /// Corrections learned from repeated edits to natural-language food entry rows — see
-    /// `FoodCorrectionBook`. Keyed by normalized food name.
     @Published private(set) var foodCorrections: [String: FoodCorrection] = [:]
 
     var onWorkoutPlansChanged: (() -> Void)?
 
-    /// Decoded, sorted and capped contents of the on-disk snapshot.
     private struct DecodedSnapshot: Sendable {
         var meals: [MealEntry] = []
         var supplements: [SupplementSchedule] = []
@@ -73,28 +67,18 @@ final class WellnessStore: ObservableObject {
         return AppSupport.directory.appendingPathComponent("wellness.json")
     }()
 
-    /// Callers that need the loaded history await `whenLoaded()`.
     private var isLoaded = false
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
-    /// A save requested before the background decode is flushed after the merge.
     private var needsFlushAfterLoad = false
-    /// Set when `wellness.json` failed to decode AND could not even be quarantined (copied aside
-    /// for safekeeping) — see `decodeAndSort`. In that situation there is no backup anywhere, so
-    /// `save()` refuses to run rather than risk being the thing that actually destroys the
-    /// owner's only copy. Stays true for the rest of this launch; a relaunch (after the
-    /// underlying problem — e.g. a full disk — is resolved by hand) gets a fresh attempt.
     private var saveIsUnsafe = false
     private var saveRevision: UInt64 = 0
 
-    /// Cloud/Watch sync must not read `meals`/`supplements`/etc. while the on-disk snapshot is
-    /// still decoding — an empty initial state looks valid but silently omits real history.
     func whenLoaded() async {
         if isLoaded { return }
         await withCheckedContinuation { loadWaiters.append($0) }
     }
 
     private init() {
-        // A mutation arriving during the background decode is merged with the disk state.
         let url = fileURL
         let openedAt = Date()
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -120,10 +104,6 @@ final class WellnessStore: ObservableObject {
         loadWaiters.removeAll()
     }
 
-    /// Installs a background decode's result. If nothing mutated the store first (the common
-    /// case), the decode is simply assigned. Otherwise only rows not already present (by id) are
-    /// appended, then the same sort/cap rule the decode itself uses is reapplied — an early
-    /// mutation is preserved exactly rather than being overwritten.
     private func merge(_ decoded: DecodedSnapshot) {
         meals = Self.merged(meals, decoded.meals, sortedBy: { $0.date > $1.date })
         supplements = Self.merged(supplements, decoded.supplements, sortedBy: {
@@ -132,9 +112,6 @@ final class WellnessStore: ObservableObject {
         supplementLogs = Self.merged(supplementLogs, decoded.supplementLogs, sortedBy: { $0.date > $1.date }, cap: 2_000)
         workoutPlans = Self.merged(workoutPlans, decoded.workoutPlans, sortedBy: { $0.createdAt > $1.createdAt })
         workoutCompletions = Self.merged(workoutCompletions, decoded.workoutCompletions, sortedBy: { $0.startedAt > $1.startedAt })
-        // Not Identifiable/array-shaped, so this doesn't go through Self.merged: start from the
-        // decoded (disk) dictionary, then let any in-memory entry (a correction recorded before
-        // this initial load finished) win — same "early mutation survives" intent as above.
         foodCorrections = decoded.foodCorrections.merging(foodCorrections) { _, inMemory in inMemory }
     }
 
@@ -152,27 +129,11 @@ final class WellnessStore: ObservableObject {
         return cap.map { Array(merged.prefix($0)) } ?? merged
     }
 
-    /// Result of one `decodeAndSort` attempt: the sorted/capped content ready to `merge()` (nil
-    /// when there's nothing to merge — a fresh install, or a corrupt file that was safely
-    /// quarantined), plus whether `save()` must refuse to run because even the quarantine copy
-    /// could not be made. Kept internal to `WellnessStore` — `WellnessSnapshotLoadResult` (in
-    /// `Shared/WellnessModels.swift`) is the reusable/testable part; this just adds the
-    /// store-specific sort/cap step and the save-safety verdict on top of it.
     private struct LoadOutcome: Sendable {
         var decoded: DecodedSnapshot?
         var mustRefuseSaves = false
     }
 
-    /// Decode, sort and cap the stored entries off the main actor.
-    ///
-    /// Delegates the actual decode to `WellnessSnapshotLoader`, which tolerates one corrupt
-    /// record inside an otherwise-valid file (dropped and counted, not fatal — see
-    /// `WellnessSnapshot`) and, on a whole-file decode failure, copies the original bytes aside
-    /// before returning. That quarantine copy is what makes it safe for this store to start empty
-    /// and let normal saves resume: the *original* `wellness.json` will get overwritten by the
-    /// next mutation same as always, but the owner's actual history survives under the quarantine
-    /// name, which `save()` never touches. Only if the quarantine copy itself couldn't be made —
-    /// no independent backup exists anywhere — does this ask the caller to stop saving instead.
     private nonisolated static func decodeAndSort(from url: URL) -> LoadOutcome {
         switch WellnessSnapshotLoader.load(from: url) {
         case .empty:
@@ -222,8 +183,6 @@ final class WellnessStore: ObservableObject {
         Telemetry.shared.record(.feature(.mealLogged, Self.telemetryDetail(sanitized.source)))
     }
 
-    /// Encode and stage off the UI thread, then atomically publish only a current snapshot.
-    /// A concurrent edit invalidates staging; retry uses the same id and the newer full state.
     func addMealDurably(_ meal: MealEntry) async throws {
         var sanitized = meal
         sanitized.name = String(meal.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
@@ -273,8 +232,6 @@ final class WellnessStore: ObservableObject {
         }
     }
 
-    /// Pi's persisted draft ID is the meal ID. An interrupted review/save can retry safely.
-    /// Persist before publishing success; normal manual entry retains its existing path.
     @discardableResult
     func addAssistantMeal(_ meal: MealEntry) throws -> MealEntry {
         guard isLoaded, !saveIsUnsafe else {
@@ -285,8 +242,6 @@ final class WellnessStore: ObservableObject {
         sanitized.items = meal.items.map(MealEntry.sanitizedItem)
         guard !sanitized.items.isEmpty else { throw AssistantFailure(message: "Add at least one food before saving.") }
         if let existing = meals.first(where: { $0.id == meal.id }) {
-            // Review rows may reconstruct item IDs and the time of day on reopening.
-            // Their actual food, portions, nutrition and target day must still agree.
             guard Calendar.current.isDate(existing.date, inSameDayAs: sanitized.date), existing.items.count == sanitized.items.count else {
                 throw AssistantFailure(message: "This draft was already saved with different contents. Prepare a new draft to save another meal.")
             }
@@ -336,7 +291,6 @@ final class WellnessStore: ObservableObject {
         }
     }
 
-    /// Corrects a saved meal in place and publishes the same record ID to sync.
     func updateMeal(id: UUID, items: [MealItem], name: String, date: Date? = nil) {
         let updated = MealEntry.applyingUpdate(id: id, items: items, name: name, date: date, to: meals)
         guard updated != meals else { return }
@@ -380,12 +334,9 @@ final class WellnessStore: ObservableObject {
         supplementLogs.removeAll { $0.supplementID == id }
         removeNotification(id)
         save()
-        // Its doses go with it, and this device sends their deletes (DATA-PLATFORM.md §3).
         deleted([.supplement(id)] + doses)
     }
 
-    /// A dose belongs to the day stored on it when it was logged (see `SupplementLog.day`), so
-    /// the status, the replace-on-relog below and sync all agree on which day it is.
     func supplementStatus(_ id: UUID, on date: Date = Date(), calendar: Calendar = .current) -> SupplementLog.Status? {
         let key = WellnessCloudChanges.DoseKey(supplementID: id, day: WellnessCloudRecord.dayKey(date, calendar: calendar))
         return supplementLogs.first { WellnessCloudRecord.doseKey($0, calendar: calendar) == key }?.status
@@ -401,9 +352,6 @@ final class WellnessStore: ObservableObject {
         saved(.dose(supplementID: id, day: day))
     }
 
-    /// Doses brought in all at once — a reminder's ticks, when it moves to Taken
-    /// (`ReminderToTaken`). One save for the lot; each day's record syncs as a dose logged by hand
-    /// would. A day that already has a dose keeps it: what was logged here wins over an import.
     func importSupplementLogs(_ logs: [SupplementLog], calendar: Calendar = .current) {
         var taken = Set(supplementLogs.map { WellnessCloudRecord.doseKey($0, calendar: calendar) })
         let fresh = logs.filter { taken.insert(WellnessCloudRecord.doseKey($0, calendar: calendar)).inserted }
@@ -413,8 +361,6 @@ final class WellnessStore: ObservableObject {
         for log in fresh { saved(WellnessCloudRecord.dose(log, calendar: calendar)) }
     }
 
-    /// Gives each dose logged before days were stored the day it was taken, in this calendar,
-    /// once — so sync files it under that day from now on, wherever the device is later.
     func backfillDoseDays(calendar: Calendar = .current) {
         guard supplementLogs.contains(where: { $0.day == nil }) else { return }
         supplementLogs = supplementLogs.map { log in
@@ -425,7 +371,6 @@ final class WellnessStore: ObservableObject {
         save()
     }
 
-    /// Apply a batch from Banana sync without cascading a supplement deletion to its doses.
     func applySpaceChanges(_ changes: WellnessCloudChanges) {
         guard !changes.isEmpty else { return }
         WellnessCloudMerge.apply(changes, meals: &meals, supplements: &supplements, logs: &supplementLogs)
@@ -436,9 +381,6 @@ final class WellnessStore: ObservableObject {
         save()
     }
 
-    // MARK: - Reporting sync changes
-
-    /// Report a local edit to Banana sync.
     private func saved(_ record: WellnessCloudRecord) {
         if SpaceSyncFlag.isOn, case .supplement(let id) = record { noteSupplementEdited(id) }
         let (type, id) = record.catalogRecord
@@ -454,24 +396,11 @@ final class WellnessStore: ObservableObject {
             .map { ($0.key, $0.value.map { $0.id }) }.sorted { $0.0 < $1.0 }
     }
 
-    // MARK: - Interaction timing
-
-    /// Today as `SupplementInteractions` sees it: everything scheduled, plus everything already
-    /// eaten, each with the substances its name gives away.
-    ///
-    /// Disabled schedules are left out — a supplement you have switched off is not taken, so
-    /// warning about it is warning about a day that isn't happening. Meals and medications go in
-    /// with an origin that makes them immovable, so the only thing the app ever proposes
-    /// rescheduling is a supplement.
     func todaysIntakes(on date: Date = Date(), calendar: Calendar = .current) -> [SupplementInteractions.TimedIntake] {
         let scheduled = supplements.filter(\.enabled).map { supplement in
             SupplementInteractions.TimedIntake(
                 name: supplement.name,
                 minuteOfDay: supplement.safeHour * 60 + supplement.safeMinute,
-                // Name, dose line and ingredient panel all get a look. The dose carries the
-                // substance as often as the name does — "Thyroid, 100mcg levothyroxine" names it
-                // only in the dose — and the ingredient panel is the only place a multivitamin
-                // ever admits what is in it.
                 substances: SupplementInteractions.substances(
                     in: ([supplement.name, supplement.dose] + supplement.ingredients).joined(separator: " ")),
                 origin: supplement.kind == .medication ? .medication : .supplement)
@@ -497,7 +426,6 @@ final class WellnessStore: ObservableObject {
         ControlChangeReporter.changed(.workoutPlan, plan.id.uuidString)
     }
 
-    /// - Returns: what was taken out and where from, for `restoreWorkoutPlan` (Undo).
     @discardableResult
     func deleteWorkoutPlan(_ id: UUID) -> Removed<WorkoutPlan>? {
         let removed = workoutPlans.take { $0.id == id }
@@ -507,7 +435,6 @@ final class WellnessStore: ObservableObject {
         return removed
     }
 
-    /// Brings back a deleted plan where it was (Undo), on every device and the Watch.
     func restoreWorkoutPlan(_ removed: Removed<WorkoutPlan>) {
         workoutPlans.putBack(removed)
         save()
@@ -522,30 +449,15 @@ final class WellnessStore: ObservableObject {
         ControlChangeReporter.changed(.workoutCompletion, completion.id.uuidString)
     }
 
-    /// Only returns a correction once the same food has been corrected the same way twice —
-    /// see `FoodCorrectionBook`. First-priority source in `FoodTextExtractor.resolve(_:)`,
-    /// ahead of even the bundled catalog.
     func lookupLearned(_ name: String) -> FoodCorrection? {
         FoodCorrectionBook.lookup(name, in: foodCorrections)
     }
 
-    /// The same lookup, frozen, for handing to code that runs off the main actor.
-    ///
-    /// `lookupLearned` is main-actor isolated because the book it reads is `@Published` state on
-    /// this store; `FoodTextExtractor.extract` is not, and suspends repeatedly while the on-device
-    /// model works. Passing the method itself across that boundary is the data race Swift 6 turns
-    /// into an error. Capturing a value copy removes the boundary instead of papering over it —
-    /// and makes the extraction self-consistent as a side effect: every row of one meal now
-    /// resolves against the same book, rather than against whatever it happens to hold when that
-    /// particular row comes back.
     func learnedLookup() -> @Sendable (String) -> FoodCorrection? {
         let corrections = foodCorrections
         return { FoodCorrectionBook.lookup($0, in: corrections) }
     }
 
-    /// Records one edit to a natural-language food entry row — call for any row whose final
-    /// macros differ from what was proposed (catalog match or AI estimate). See
-    /// `FoodCorrectionBook.recordEdit` for the promote-after-two / reset-on-drift rule.
     func recordEdit(name: String, macros: NutritionMacros, serving: String, grams: Double? = nil) {
         FoodCorrectionBook.recordEdit(name: name, macros: macros, serving: serving, grams: grams, into: &foodCorrections)
         save()
@@ -555,13 +467,7 @@ final class WellnessStore: ObservableObject {
 
     private func save() {
         saveRevision &+= 1
-        // A mutation can land while the initial decode is still in flight (isLoaded == false).
-        // Deferring its write instead of saving now keeps the merge in init() from clobbering it
-        // with the on-disk snapshot; init() flushes this once the merge has safely applied it.
         guard isLoaded else { needsFlushAfterLoad = true; return }
-        // See `decodeAndSort`/`saveIsUnsafe`: only set when wellness.json failed to decode AND
-        // couldn't be quarantined, i.e. there is no backup of the original anywhere. Writing here
-        // would risk being the actual data-loss event rather than just reflecting an earlier one.
         guard !saveIsUnsafe else {
             Self.log.fault("save() refused: no backup of a previously-corrupt wellness.json exists yet, so writing now would risk destroying the only copy. Resolve by hand and relaunch.")
             return
@@ -570,7 +476,6 @@ final class WellnessStore: ObservableObject {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         try? HealthFileProtection.write(data, to: fileURL)
     }
-
 
     private func currentSnapshot() -> WellnessSnapshot {
         var snapshot = WellnessSnapshot()
@@ -583,10 +488,6 @@ final class WellnessStore: ObservableObject {
         return snapshot
     }
 
-
-    /// Re-schedule every supplement reminder once per format change. They are otherwise only
-    /// rescheduled when edited, so reminders scheduled before they became Time Sensitive would
-    /// have stayed ordinary for good.
     private func refreshSupplementNotificationsOnce() {
         let key = "supplementNotifications.timeSensitive.v1"
         guard !UserDefaults.standard.bool(forKey: key) else { return }
@@ -595,42 +496,27 @@ final class WellnessStore: ObservableObject {
     }
 
     private func updateNotification(for supplement: SupplementSchedule) {
-        // Every device rings its reminders, like bedtime, leave-by and event reminders — a day
-        // at a time, by `AnchoredTimingHub`, so today's can be left out once the dose is marked.
-        // (A fixed time was one notification repeating daily, which rang whether or not it was.)
         AnchoredTimingHub.shared.refreshSoon()
     }
 
     private func removeNotification(_ id: UUID) {
         #if canImport(UserNotifications)
-        // Every day's: a deleted item's reminders were pending for days after it was gone.
         NotificationWrites.removePending(SupplementSchedule.reminderIDs(id, from: Date()))
         #endif
     }
 
     #if DEBUG
-    /// Stable ids for the preview fixtures.
-    ///
-    /// These used to be fresh `UUID()`s on every launch, which quietly corrupted every
-    /// preview-argument route over repeated runs. `merge()` appends any decoded row whose id is
-    /// not already in memory, so last run's persisted fixtures came back alongside this run's
-    /// freshly-minted ones and the list grew a duplicate set each time — two "Calcium Citrate"
-    /// rows, one at the seeded time and one at wherever a previous run had moved it. With stable
-    /// ids the merge recognises them and the seed wins, so every launch starts from the same
-    /// state whatever the last one did.
     private static func previewID(_ slot: Int) -> UUID {
         UUID(uuidString: String(format: "BA9A9A00-0000-4000-8000-%012d", slot))!
     }
 
     #if DEBUG
-    /// `--meal-backlog`: photos on the first preview meal, so a logged row's photo can be opened.
     func attachPreviewPhotos(_ ids: [UUID]) {
         guard !meals.isEmpty else { return }
         meals[0].photoIDs = ids
     }
     #endif
 
-    /// The preview's one meal ("Chicken grain bowl"), for a route that opens it.
     static var previewMealID: UUID { previewID(1) }
 
     func injectPreviewData() {
@@ -648,13 +534,7 @@ final class WellnessStore: ObservableObject {
             SupplementSchedule(id: Self.previewID(10), name: "Vitamin D", dose: "1 capsule", hour: 8, minute: 0),
             SupplementSchedule(id: Self.previewID(11), name: "Magnesium", dose: "200 mg", hour: 21, minute: 30),
         ]
-        // The timing-clash fixture is deliberately NOT part of the default preview set, which is
-        // also what the App Store screenshot pipeline renders (`--wellness`, see
-        // tools/app-store/manifest.json). A staged prescription in a store screenshot would
-        // advertise a medical feature the app does not claim to be.
         if ProcessInfo.processInfo.arguments.contains("--wellness-taken") {
-            // Levothyroxine at 7 with calcium at 7:30 is the textbook clash the timing section
-            // exists to catch, and the case where the fix must be to move the calcium.
             supplements.insert(
                 SupplementSchedule(id: Self.previewID(12), name: "Levothyroxine", kind: .medication,
                                    dose: "100 mcg", hour: 7, minute: 0),
@@ -670,8 +550,6 @@ final class WellnessStore: ObservableObject {
                                equipment: [.bodyweight], notes: ""))]
     }
 
-    /// A week of meals across the parts of the day, for the Mac Nutrition page's visual checks
-    /// (its week strip and day-part groups need more than one meal to show anything).
     func injectWeekPreview(now: Date = Date(), calendar: Calendar = .current) {
         func item(_ name: String, _ serving: String, _ kcal: Double, _ p: Double, _ c: Double, _ f: Double) -> MealItem {
             MealItem(name: name, serving: serving,
@@ -701,13 +579,9 @@ final class WellnessStore: ObservableObject {
                                                                 item("Rice", "1 cup", 205, 4, 45, 0)]))
             }
         }
-        // The fixture above leaves today's evening open, as a day in progress would.
         meals = (week + meals.filter { !week.map(\.id).contains($0.id) }).sorted { $0.date > $1.date }
     }
 
-    /// `--energy-balance`: four weeks of meals for the logs-against-weight card
-    /// (`EnergyBalance.Preview`), beside the preview's own. Their ids are stable too, so a
-    /// relaunch replaces last run's instead of adding to them.
     func injectPreviewMeals(_ extra: [MealEntry]) {
         let ids = Set(extra.map(\.id))
         meals = (extra + meals.filter { !ids.contains($0.id) }).sorted { $0.date > $1.date }
@@ -715,10 +589,7 @@ final class WellnessStore: ObservableObject {
     #endif
 }
 
-// Guided workouts planned and done, and the foods you've corrected, on every device
-// (CloudControlsSync) — meals, supplements and doses have their own sync (`CloudWellnessSync`).
 extension WellnessStore: CloudControlSource {
-    /// One item, encoded (the data platform asks for the few that changed).
     func cloudItem(_ kind: ControlKind, id: String) -> Data? {
         let encoder = JSONEncoder()
         switch kind {
@@ -776,7 +647,6 @@ extension WellnessStore: CloudControlSource {
     }
 }
 
-// The data platform's first pull can bring a hundred completions: one save for the lot.
 extension WellnessStore: HealthFood.BatchSource {
     func applyCloudBatch(_ kind: ControlKind, _ items: [(id: String, item: Data?)]) -> [String: Bool] {
         let decoder = JSONDecoder()
@@ -809,7 +679,6 @@ extension WellnessStore: HealthFood.BatchSource {
             case .workoutPlan:
                 workoutPlans.sort { $0.createdAt > $1.createdAt }
             case .workoutCompletion:
-                // Kept to 100 here; pruning here deletes nothing anywhere else (DATA-PLATFORM.md §3).
                 workoutCompletions.sort { $0.startedAt > $1.startedAt }
                 workoutCompletions = Array(workoutCompletions.prefix(100))
             default:
@@ -822,9 +691,7 @@ extension WellnessStore: HealthFood.BatchSource {
     }
 }
 
-// What the data platform's meals, supplements and doses adapter needs of the store.
 extension WellnessStore: WellnessSyncPort {
-    /// Supplements keep a separate edit time because their model has no timestamp.
     func editedAt(_ record: WellnessCloudRecord) -> Date? {
         if case .supplement(let id) = record { return Self.supplementEdits[id.uuidString] }
         return nil

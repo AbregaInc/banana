@@ -28,7 +28,6 @@ export async function mailRead(deps,vault,account,request) {
  const link=await mailLink(deps,account,request.email);
  if(!link||!googleCapabilities({...link,has_token:Boolean(link.refresh_token)}).mailModify)return fail(403,'Connect this Google account.');
  try {
-  // An account with a shared cloud mailbox reads content and its profile from there (MAIL-CLOUD-SYNC.md §5).
   const served=await mailboxRead(deps,vault,link,request);
   if(served)return served;
   const reservation=await reserveMailRead(deps,link.sub,request);
@@ -42,7 +41,6 @@ export async function mailRead(deps,vault,account,request) {
   const {accessToken}=await deps.google.refresh(await vault.open(link.sub,link.refresh_token));
   return await deps.google.mailRead(accessToken,request);
  } catch(error) {
-  // The kind of failure only (no address, id or content), so `wrangler tail` says which upstream failed.
   if(!(error instanceof GoogleRefused))console.log(`mail read failed: ${request.resource} ${error?.name??'Error'} ${error?.status??''}`.trim());
   return fail(error instanceof GoogleRefused?403:502,error instanceof GoogleRefused?'Reconnect this Google account.':'Email temporarily unavailable.');
  }

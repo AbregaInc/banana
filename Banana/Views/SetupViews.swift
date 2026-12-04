@@ -2,22 +2,12 @@
 import SwiftUI
 import UIKit
 
-// The setup list on a phone and an iPad: one line above the plan (`SetupLine`), the list it opens
-// (`SetupSheet`), and one page of explanation per item before the system is asked
-// (`SetupPrimerPage`). The rules are `SetupChecklist`'s.
-//
-// It replaced `FinishSetupCard`: three rows at most, finished ones removed, no card at all until
-// a calendar was connected, small "Connect" buttons that went straight to the system's prompt,
-// and a "Not now" that hid it for good (review of 9 Oct 2026).
-
-/// Opens the setup list from anywhere: the line, the calendar card's footer, the plan's menu.
 @MainActor
 final class SetupPresenter: ObservableObject {
     static let shared = SetupPresenter()
     @Published var isShowing = false
 }
 
-/// Where each item stands, read from the stores that know, and the asking.
 @MainActor
 struct SetupAccess: DynamicProperty {
     @EnvironmentObject private var alarms: AlarmStore
@@ -59,7 +49,7 @@ struct SetupAccess: DynamicProperty {
             #if BANANA_MODULE_WORKOUTS
             return health.setupState
             #else
-            return .done   // not listed in a build without it (`SetupItem.carriedBy`)
+            return .done
             #endif
         case .music:
             #if BANANA_MODULE_PODCASTS
@@ -71,8 +61,6 @@ struct SetupAccess: DynamicProperty {
         }
     }
 
-    /// Whether the system has never been asked about `item`, for a card on the plan that asks.
-    /// Stricter than `.todo`: that is also what a status not yet read looks like.
     func neverAsked(_ item: SetupItem) -> Bool {
         switch item {
         case .notifications: onboarding.notificationsNeverAsked
@@ -83,23 +71,17 @@ struct SetupAccess: DynamicProperty {
 
     func refresh() async { await onboarding.refresh() }
 
-    /// Show the system's question for `item`. The calendar is Google's sign-in, and reports
-    /// whether it connected; the others are answered on the system's own prompt.
     @discardableResult
     func ask(for item: SetupItem) async -> Bool {
         switch item {
         case .calendar: _ = await onboarding.requestCalendar()
         case .reminders:
-            // The answer shows on the page at once. Putting the reminders on the plan takes
-            // longer, and a refusal used to wait behind it before the page said "Open Settings".
             _ = await onboarding.requestReminders()
             _ = await occurrences.requestRemindersAccess()
         case .alarms: await alarms.requestAuthorization()
         case .notifications: _ = await onboarding.requestNotifications()
         case .location:
             location.ask()
-            // The answer arrives by itself, usually. While the prompt may be up, look again
-            // every half second (off the main thread) so the page never sits on "Asking…".
             for _ in 0..<120 where location.standing == .notAsked || location.standing == .unknown {
                 try? await Task.sleep(for: .milliseconds(500))
                 location.recheck()
@@ -113,8 +95,6 @@ struct SetupAccess: DynamicProperty {
             await music.requestAuthorization()
             #endif
         }
-        // An answer already in doesn't wait for the rest (the notification daemon, Google's
-        // credentials): the page that asked would sit on "Set up" until they had been read.
         if state(of: item) == .done {
             Task { await onboarding.refresh() }
             return true
@@ -125,8 +105,6 @@ struct SetupAccess: DynamicProperty {
 
     var calendarProblem: String? { onboarding.calendarErrorMessage }
 }
-
-// MARK: - What each item says
 
 extension SetupItem {
     var title: String {
@@ -141,7 +119,6 @@ extension SetupItem {
         }
     }
 
-    /// What the row is for, as VoiceOver's hint. Not shown: the list is names, like Settings.
     var line: String {
         switch self {
         case .calendar: "Meetings and free time on your plan"
@@ -178,12 +155,10 @@ extension SetupItem {
         }
     }
 
-    /// The glyph on a solid tile of the accent: the same as on the page's main button.
     var glyphOnTint: Color? {
         self == .notifications ? DS.Palette.onAccent : nil
     }
 
-    /// The explanation page's title.
     var headline: String {
         switch self {
         case .calendar: "Start with your calendar"
@@ -196,11 +171,9 @@ extension SetupItem {
         }
     }
 
-    /// Two or three reasons, a few words each. They are all the page says besides its title:
-    /// a paragraph above them and small print below were cut ("less is more", 9 Oct 2026).
     var reasons: [(symbol: String, text: String)] {
         switch self {
-        case .calendar: []   // `CalendarPrimer` has its own
+        case .calendar: []
         case .reminders: [
             ("checklist", "Due reminders on your day"),
             ("checkmark.circle.fill", "Tick one here, done in Reminders"),
@@ -234,7 +207,6 @@ extension SetupItem {
         }
     }
 
-    /// The main button: what pressing it does.
     var verb: String {
         switch self {
         case .calendar: "Continue with Google"
@@ -247,15 +219,11 @@ extension SetupItem {
         }
     }
 
-    /// Why the button now reads "Open Settings", and what to do there.
     var settingsDirections: String {
         "Turn on \(title) in Settings."
     }
 }
 
-/// A Banana notification as it arrives, to open the page that asks to send them: the real thing
-/// in place of a bell on a tile. The words are a leave-by nudge's own
-/// (`NotificationService.scheduleLeaveByAlerts`) unless the person's next meeting is handed in.
 struct NotificationPreview: View {
     var title = "Leave soon"
     var message = "~24 min drive to Design review at 2:00 PM. Leave by 1:36 PM."
@@ -283,9 +251,6 @@ struct NotificationPreview: View {
     }
 }
 
-// MARK: - Progress
-
-/// A ring that fills as items are set up: on the plan's line and at the head of the list.
 private struct SetupRing: View {
     let done: Int
     let total: Int
@@ -306,11 +271,6 @@ private struct SetupRing: View {
     }
 }
 
-// MARK: - The line above the plan
-
-/// One line, since it sits over the day: a ring, "Finish setup", how far along, and a way to
-/// put it away. Putting it away hides the line and nothing else: the list stays in the plan's
-/// menu, and the toast says so.
 struct SetupLine: View {
     private var setup = SetupAccess()
     @ObservedObject private var presenter = SetupPresenter.shared
@@ -323,7 +283,6 @@ struct SetupLine: View {
                 Button { presenter.isShowing = true } label: {
                     HStack(spacing: DS.Space.m) {
                         SetupRing(done: checklist.done, total: checklist.total)
-                        // The ring says how far along; VoiceOver gets the count in words.
                         Text("Finish setup").font(.subheadline.weight(.semibold))
                         Spacer(minLength: DS.Space.s)
                         Image(systemName: "chevron.forward")
@@ -357,8 +316,6 @@ struct SetupLine: View {
     }
 }
 
-/// "Finish setup" in the plan's menu, while anything has never been asked for: the way back
-/// after the line was hidden.
 struct SetupMenuItem: View {
     private var setup = SetupAccess()
 
@@ -372,8 +329,6 @@ struct SetupMenuItem: View {
     }
 }
 
-// MARK: - The list
-
 struct SetupSheet: View {
     private var setup = SetupAccess()
     @State private var path: [SetupItem] = []
@@ -384,8 +339,6 @@ struct SetupSheet: View {
         NavigationStack(path: $path) {
             List {
                 Section {
-                    // The ring and the count, once each: the ring had the count inside it as
-                    // well, and a sentence under it.
                     HStack(spacing: DS.Space.m) {
                         SetupRing(done: checklist.done, total: checklist.total)
                         Text(checklist.summary).font(.headline)
@@ -411,7 +364,6 @@ struct SetupSheet: View {
     }
 }
 
-/// A row keeps its place whatever its state: a tile, the name, one line, and what it stands at.
 private struct SetupRow: View {
     let row: SetupChecklist.Row
     let open: () -> Void
@@ -420,8 +372,6 @@ private struct SetupRow: View {
         let item = row.item
         Button(action: open) {
             HStack(spacing: DS.Space.m) {
-                // A Settings row: the solid tile and the name. What it is for is its own page's to
-                // say (and VoiceOver's hint); a grey line under every name was seven more to read.
                 IconTile(systemImage: item.symbol, tint: item.tint, glyph: item.glyphOnTint)
                 Text(item.title)
                     .foregroundStyle(row.state == .done ? .secondary : .primary)
@@ -468,11 +418,6 @@ private struct SetupRow: View {
     }
 }
 
-// MARK: - One item's page
-
-/// The page before the system is asked (DESIGN-SYSTEM.md, "Permissions"): what it is for, two
-/// or three reasons, what happens to the data, one button that says what it does, "Not now"
-/// under it. Once the system has said no, the button opens Settings instead.
 struct SetupPrimerPage: View {
     let item: SetupItem
     private var setup = SetupAccess()
@@ -547,7 +492,6 @@ struct SetupPrimerPage: View {
             .buttonStyle(.primaryCapsule)
             .accessibilityIdentifier("setup.primer.settings")
         case .asked:
-            // Health won't say what was answered, so the row can't be ticked: where to look.
             note("In Health: your picture, Apps, Banana.")
             Button("Open Health") {
                 if let url = URL(string: "x-apple-health://") { openURL(url) }
@@ -560,7 +504,6 @@ struct SetupPrimerPage: View {
                 .foregroundStyle(DS.Palette.success)
                 .frame(minHeight: DS.Page.buttonHeight)
             if item == .calendar {
-                // Where the busy-block question lives once the plan's card has been put off.
                 Button("Busy calendars") { choosingCalendars = true }
                     .buttonStyle(.quiet)
                     .accessibilityIdentifier("setup.primer.busy")
@@ -586,10 +529,10 @@ struct SetupPrimerPage: View {
         Task {
             let done = await setup.ask(for: item)
             working = false
-            guard done else { return }   // refused or closed: the page now says what to do
+            guard done else { return }
             celebrated += 1
             if item == .calendar {
-                choosingCalendars = true   // which calendars keep each other busy
+                choosingCalendars = true
             } else {
                 dismiss()
             }

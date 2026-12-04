@@ -1,9 +1,6 @@
 #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_FOOD
 import Foundation
 
-// The app's health and food stores as the Stage C adapters see them. Kept out of the unit tests,
-// which bind the adapters to fakes and the stores they can compile (`HealthFoodAdapterTests`).
-
 extension FitnessStore: WorkoutSyncPort {
     func samplesFile(_ id: UUID) -> URL? { samplesFileForCloudSync(id) }
     func adoptSpaceWorkout(_ summary: FitnessSessionSummary, samples: URL) async -> Bool {
@@ -29,14 +26,11 @@ extension HealthRemovalInbox: HealthRequestPort {
 
 extension WorkoutRevertInbox: HealthRequestPort {
     var requests: [WorkoutRevertRequest] { all }
-    /// A revert already carried out elsewhere needs nothing: the workout no longer stands as the
-    /// edit it named (`WorkoutEdits.shouldRevert`).
     func adoptRequests(_ requests: [WorkoutRevertRequest], done: Set<UUID>) { adoptFromSpace(requests) }
     func removeRequests(_ ids: [UUID]) { removeFromSpace(ids) }
     func askedAt(_ request: WorkoutRevertRequest) -> Date { request.askedAt }
 }
 
-/// `FoodSearchPicks` (static, the key-value store) as one dictionary.
 @MainActor final class FoodSearchPicksPort: HealthFood.KeyedValues {
     var values: [String: [String: Int]] { FoodSearchPicks.everything }
     func adopt(_ changes: [String: [String: Int]?]) { FoodSearchPicks.adoptFromSpace(changes) }
@@ -57,10 +51,6 @@ extension WorkoutRevertInbox: HealthRequestPort {
 }
 
 extension ControlChangeReporter {
-    /// The health and food kinds' reports go to the data platform too (`MoveOver`), beside the
-    /// iCloud sync they already reach. Wraps what's there, so another tier's wrapping composes.
-    /// Not while iCloud's sync applies that very item: `CloudControlsSync.apply` reports each
-    /// late arrival itself, once.
     static func alsoReportHealthToSpace() {
         let health: (ControlKind, String) -> String? = { kind, id in
             guard let type = LegacyInventory.controlKinds[kind.rawValue], LegacyInventory.isHealth(type),

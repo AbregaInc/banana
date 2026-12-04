@@ -4,20 +4,9 @@ import SwiftUI
 import AppKit
 import Combine
 
-/// The inbox list on the Mac: an `NSTableView` hosting SwiftUI rows at a fixed height — the table
-/// prototype P1 built to the same rules as the iOS host (docs/design/mail-working/prototypes/
-/// p1-list/). Its Mac scenarios have not been run: they need a visible window and the owner's say.
-///
-/// Like the iOS host, the rows are not an input of this view: the coordinator observes the triage
-/// model's feed and applies each publication in the same turn, so a key press re-evaluates
-/// nothing here. Keys do not come through the table at all; the app's key monitor takes them
-/// (`MailKeyDispatch`). A double click opens (the single click's action has already placed the
-/// cursor).
 struct MailListHost: NSViewRepresentable {
     let session: MailSession
     let style: MailRowStyle
-    /// A click opens the conversation full width; false, with a reading pane to show it in, it
-    /// only places the cursor, and a double click opens.
     let opensOnTap: Bool
 
     func makeCoordinator() -> MailListCoordinator {
@@ -34,8 +23,6 @@ struct MailListHost: NSViewRepresentable {
     }
 }
 
-/// One SwiftUI row per cell, reused: the hosting view is made once per cell and only has its
-/// root replaced when the cell is reused.
 final class MailHostingCell: NSTableCellView {
     private var hosting: NSHostingView<EquatableView<MailRowView>>?
 
@@ -66,9 +53,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var rows: [MailConversationID: MailRow] = [:]
     private var displays: [MailConversationID: MailRowDisplay] = [:]
     private var subscriptions: Set<AnyCancellable> = []
-    /// The window the rows were last applied for (`MailListShown.windowBefore`).
     private var shownWindow: MailOrderKey?
-    /// The status row after the last conversation, made once (`MailListStatusRow`).
     private lazy var statusCell: NSView = {
         let session = self.session
         let view = NSHostingView(rootView: MailListStatusRow(feed: session.feed) { session.retryPaging() })
@@ -125,15 +110,11 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
             }
         }.store(in: &subscriptions)
 
-        // A host built for a list that has a cursor (a return to Mail) opens at it.
         if let cursor = session.model.cursor {
             DispatchQueue.main.async { [weak self] in self?.reveal(cursor, beyond: nil) }
         }
     }
 
-    // MARK: Rows
-
-    /// Takes the rows in and says which of the ones already here changed.
     @discardableResult
     private func load(_ shown: [MailRow]) -> Set<MailConversationID> {
         lazy var dates = MailDateText.Rows(now: self.session.now)
@@ -148,7 +129,6 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
                 displays[row.id] = MailRowDisplay(row, dates: dates)
             }
         }
-        // Table updates below are non-animated; removed rows need no retained display cache.
         for id in order where !seen.contains(id) {
             rows.removeValue(forKey: id)
             displays.removeValue(forKey: id)
@@ -176,9 +156,6 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         if !stale.isEmpty { table.reloadData(forRowIndexes: stale, columnIndexes: IndexSet(integer: 0)) }
     }
 
-    /// A publication of the feed. When the window has slid, rows came and went far above or
-    /// below the visible ones: the first row in view is put back exactly where it was, so
-    /// nothing he is looking at moves (`MailPaging`). Rows are one height, so this is exact.
     private func show(_ shown: MailListShown) {
         guard shown.windowBefore != shownWindow else { return apply(shown.rows) }
         shownWindow = shown.windowBefore
@@ -202,9 +179,6 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         table.reloadData()
     }
 
-    // MARK: Data source and delegate
-
-    /// The conversations, and the status row after them.
     func numberOfRows(in tableView: NSTableView) -> Int { order.count + 1 }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -233,8 +207,6 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         session.open(order[row])
     }
 
-    // MARK: Scrolling
-
     @objc private func clipBoundsChanged(_ notification: Notification) {
         let visible = table.visibleRect
         let range = table.rows(in: visible)
@@ -246,8 +218,6 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         guard !viewportDeliveryScheduled else { return }
         viewportDeliveryScheduled = true
         let scope = session.scope
-        // A bounds notification may arrive during table updates. Coalesce and leave that
-        // update before requesting more rows; only visible geometry is inspected above.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.viewportDeliveryScheduled = false
@@ -263,8 +233,6 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
-    /// Shows the row whole, and one more beyond it in the direction of travel when there is one;
-    /// not an inch more. The row beyond is asked for first so the row itself has the last word.
     private func reveal(_ id: MailConversationID, beyond: MailDirection?) {
         guard let row = order.firstIndex(of: id) else { return }
         if let beyond {

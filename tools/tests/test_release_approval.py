@@ -96,7 +96,7 @@ class EveryAppleBoundScriptRefusesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as work:
             env = {**os.environ, "BANANA_APPROVAL_DIR": home, "HOME": work}
             for name in ("ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_KEY_PATH"):
-                env.pop(name, None)   # a refused script must not need them
+                env.pop(name, None)
             return subprocess.run(list(command), cwd=ROOT, capture_output=True, text=True, env=env, timeout=60)
 
     def assert_refused(self, result):

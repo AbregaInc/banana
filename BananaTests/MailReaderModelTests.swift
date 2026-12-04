@@ -144,7 +144,6 @@ import XCTest
 
     func testDownloadedBodyReplacesCachedPlaceholderWithoutReopening() async {
         let source = Source()
-        // Keep one observed source for both notifications.
         let observed = MailReaderModel(id: id, source: source)
         source.onChange?(conversation(body: .notOnDevice))
         await observed.waitForBodies()
@@ -196,7 +195,6 @@ import XCTest
         XCTAssertEqual(reader.messages.map(\.id), [messageID])
         XCTAssertEqual(reader.conversation?.draft, draftID, "Closing the composer still offers Continue")
         XCTAssertNil(reader.bodies[draftMessage]); XCTAssertEqual(source.reads, 1)
-        // Gmail may sync the remote copy before its local editable id is attached.
         draft.draft = nil; draft.isUnsentDraft = true; value.messages[1] = draft
         source.onChange?(value); await reader.waitForBodies()
         XCTAssertEqual(reader.messages.map(\.id), [messageID])
@@ -235,7 +233,6 @@ import XCTest
             date: Date(timeIntervalSince1970: 1), isUnread: false, isMine: true,
             firstLine: "Reply", body: .text, attachments: [], delivery: nil,
             draft: .init(raw: "draft"))
-        // Provider draft status must win even before alias recognition or local linking.
         draft.draft = nil; draft.isUnsentDraft = true; draft.isMine = false
         value.messages.append(draft)
         source.onChange?(value); await reader.waitForBodies()
@@ -416,8 +413,6 @@ import XCTest
         XCTAssertEqual(source.fetched, [messageID])
     }
 
-
-    /// Newest first, by date; two at the same moment keep the later-arrived one above.
     func testAConversationIsReadNewestFirst() {
         let person = MailPerson(name: "Sender", address: "sender@example.com", isMe: false, isKnown: false, fromTheirMail: false)
         func at(_ name: String, _ seconds: TimeInterval) -> MailMessage {

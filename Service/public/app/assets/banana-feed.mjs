@@ -24,7 +24,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// public/app/assets/workout-model.js
 var swiftMillis = (v) => typeof v === "number" ? (v + 978307200) * 1e3 : v;
 var pausedSeconds = (f) => (f.pauses ?? []).reduce((n2, p) => n2 + Math.max(0, p.end - p.start), 0);
 var activeSeconds = (f) => Math.max(0, ((f.end ?? f.start) - f.start) / 1e3 - pausedSeconds(f));
@@ -73,7 +72,6 @@ function mergeWorkouts(records, payload, ownBundleID) {
   } })).sort((a, b) => b.fields.start - a.fields.start);
 }
 
-// public/app/assets/analysis-schema.js
 var col = (type, description, unit = null, references = null) => ({ type, description, ...unit ? { unit } : {}, ...references ? { references } : {} });
 var text = (description) => col("string", description);
 var date = (description) => col("string", description, "ISO 8601 UTC");
@@ -109,7 +107,6 @@ var analysisSchema = {
   metrics: { sleepHours: "hours", restingHR: "bpm", hrv: "ms", steps: "steps", vo2Max: "mL/kg/min", respiratory: "/min", bodyMassKg: "kg", bodyFatPercentage: "%", activeEnergyKcal: "kcal", exerciseMinutes: "min", walkingHeartRate: "bpm", basalEnergyKcal: "kcal", leanBodyMassKg: "kg", bodyMassIndex: "kg/m\xB2", heightMeters: "m", flightsClimbed: "flights", walkingSpeedMetersPerSecond: "m/s" }
 };
 
-// public/app/assets/analysis-model.js
 var iso = (value, swift = false) => {
   if (value == null || !["string", "number"].includes(typeof value)) return null;
   const ms = swift ? swiftMillis(value) : value;
@@ -241,7 +238,6 @@ function tableCSV(name, rows) {
   return "\uFEFF" + [headers.map(cell).join(","), ...rows.map((r) => headers.map((k) => cell(r[k])).join(","))].join("\r\n") + "\r\n";
 }
 
-// public/app/assets/feed-import.js
 var FeedImportError = class extends Error {
   constructor(message, status = 0) {
     super(message);
@@ -421,7 +417,6 @@ async function importFeed(url, options = {}) {
   return (await collectFeed(url, options)).result;
 }
 
-// public/app/assets/vendor/fflate.js
 var u8 = Uint8Array;
 var u16 = Uint16Array;
 var i32 = Int32Array;
@@ -455,10 +450,8 @@ var fleb = new u8([
   5,
   5,
   0,
-  /* unused */
   0,
   0,
-  /* impossible */
   0
 ]);
 var fdeb = new u8([
@@ -492,7 +485,6 @@ var fdeb = new u8([
   12,
   13,
   13,
-  /* unused */
   0,
   0
 ]);
@@ -599,7 +591,6 @@ var ec = [
   "stream finished",
   "no stream handler",
   ,
-  // determined by compression function
   "no callback",
   "invalid UTF-8 data",
   "extra field too long",
@@ -607,7 +598,6 @@ var ec = [
   "filename too long",
   "stream finishing",
   "invalid zip data"
-  // determined by unknown compression method
 ];
 var err = function(ind, msg, nt) {
   var e = new Error(msg || ec[ind]);
@@ -1128,7 +1118,6 @@ function zipSync(data, opts) {
   return out;
 }
 
-// public/app/assets/feed-archive.js
 function buildArchive(result, images = {}) {
   const counts = Object.fromEntries(Object.entries(result.tables).map(([name, rows]) => [name, rows.length]));
   const files = { "analysis.json": strToU8(JSON.stringify(result)), "schema.json": strToU8(JSON.stringify(analysisSchema, null, 2)), "manifest.json": strToU8(JSON.stringify({ schema: result.schema, generatedAt: result.generatedAt, access: result.access, types: result.types, calendarWindow: result.calendarWindow, collection: result.collection, rows: counts, calendarIssues: result.calendarIssues, warnings: result.warnings }, null, 2)), ...images };
@@ -1151,7 +1140,6 @@ ${result.warnings.length ? result.warnings.map((w) => "- " + w).join("\n") : "No
   return zipSync(files, { level: 0 });
 }
 
-// public/app/assets/feed-export.js
 async function exportFeed(url, { images = true, onProgress = () => {
 }, ...options } = {}) {
   const collected = await collectFeed(url, { ...options, onProgress });
@@ -1177,7 +1165,6 @@ async function exportFeed(url, { images = true, onProgress = () => {
   return buildArchive(result, files);
 }
 
-// tools/feed-client-entry.mjs
 var isMain = typeof process !== "undefined" && process.argv?.[1] && import.meta.url === (await import("node:url")).pathToFileURL(process.argv[1]).href;
 if (isMain) {
   const { writeFile, rename, rm } = await import("node:fs/promises");

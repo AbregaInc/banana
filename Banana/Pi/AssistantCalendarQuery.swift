@@ -1,9 +1,6 @@
 import Foundation
 import CryptoKit
 
-/// Pure calendar window resolution, keyword filtering, deduplication, and cursor pagination
-/// shared by `list_calendar_events` and `list_notes`. No UI or provider store imports so the
-/// rules run unchanged in unit tests and CLI checks.
 enum AssistantCalendarQuery {
     enum Source: String, Equatable {
         case localHorizon = "local-horizon"
@@ -42,7 +39,6 @@ enum AssistantCalendarQuery {
         }
     }
 
-    /// Deterministic opaque handle so assistant calls can target an event without exposing raw IDs.
     static func eventKey(for id: String) -> String {
         let digest = SHA256.hash(data: Data(id.utf8))
         return "ev_" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
@@ -472,7 +468,6 @@ enum AssistantCalendarQuery {
         case notFound
     }
 
-    /// Resolve a user-named writable calendar without exposing provider IDs to the model.
     static func resolveCalendar(
         named query: String,
         in calendars: [(id: String, title: String)]
@@ -494,7 +489,6 @@ enum AssistantCalendarQuery {
         return tokenMatches.count == 1 ? tokenMatches[0] : nil
     }
 
-    /// Resolve an existing calendar event unambiguously from an opaque `eventKey` or title + day.
     static func resolveEventTarget(
         eventKey: String?,
         eventTitle: String?,
@@ -689,8 +683,6 @@ enum AssistantCalendarQuery {
         displayTimeFormatter.timeZone = calendar.timeZone
         displayTimeFormatter.dateFormat = "h:mm a"
 
-        // Evaluate overlaps across all busy timed events in the window so filtered views
-        // (query/calendar) still surface conflicts between matched events and other events.
         let windowBusyTimed = windowDeduped.filter { entry in
             let event = entry.event
             guard !event.isAllDay, !event.showsAsFree, !event.skipped,

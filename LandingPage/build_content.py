@@ -1,8 +1,4 @@
 #!/usr/bin/env -S uv run --script
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["markdown-it-py==4.0.0", "markdownify==1.2.0"]
-# ///
 """Build static editorial pages, RSS and sitemap. No runtime or CMS credentials.
 
     uv run LandingPage/build_content.py
@@ -36,9 +32,6 @@ ORIGIN = "https://bananatheapp.com"
 PUBLISHER = {"@type": "Organization", "@id": ORIGIN + "/#organization", "name": "Abrega, Inc.", "url": ORIGIN + "/about", "logo": ORIGIN + "/apple-touch-icon.png"}
 AUTHOR = {"@type": "Organization", "@id": ORIGIN + "/about#team", "name": "Banana team", "url": ORIGIN + "/about#team", "parentOrganization": {"@id": PUBLISHER["@id"]}}
 MD = MarkdownIt("js-default", {"html": False, "typographer": False})
-# A table that cannot fit a phone without breaking words is drawn as one card per row there, each
-# value labelled with its column (editorial.css, .table-stack). Phone = 375 px less the page gutters;
-# IBM Plex Mono at the phone table size is 8.4 px a character, plus 16 px of padding per cell.
 PHONE_TABLE_WIDTH, CHAR_WIDTH, CELL_PADDING = 335, 8.4, 16
 MEASURE = re.compile(r"\d")
 
@@ -48,7 +41,6 @@ def _text(inline) -> str:
 
 
 def _narrowest(cell: str) -> int:
-    # A short measurement ("14.9 · 15.1 ms") never wraps; anything else may wrap between words.
     if MEASURE.search(cell) and len(cell) <= 16:
         return len(cell)
     return max((len(word) for word in cell.split()), default=0)
@@ -79,7 +71,6 @@ def _table_cards(state) -> None:
                 if stack and header:
                     cell.attrSet("data-label", header)
         if stack:
-            # Explicit roles keep the table's semantics when the cards change its display.
             roles = {"thead_open": "rowgroup", "tbody_open": "rowgroup", "tr_open": "row", "th_open": "columnheader", "td_open": "cell"}
             for t in tokens[start:end]:
                 if t.type in roles:
@@ -231,7 +222,6 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
     articles = posts + guides + comparisons
     blog = out / "blog"
     blog.mkdir(parents=True, exist_ok=True)
-    # Remove only outputs owned by this generator, including a formerly published draft.
     manifest = out / ".content-manifest.json"
     if manifest.exists():
         for relative in json.loads(manifest.read_text()):

@@ -70,8 +70,6 @@ def merge(index, body, headers, words, limit, candidate):
 
 
 def query_words(text):
-    # The public task titles are plain free text. Banana quotes each alphanumeric token
-    # and joins their prefixes with AND. Structured filter tasks use the native test suite.
     return " AND ".join(f'"{token}"*' for token in re.findall(r"[^\W_]+", text, re.UNICODE))
 
 

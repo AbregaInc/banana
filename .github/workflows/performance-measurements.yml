@@ -1,7 +1,5 @@
 name: Simulator performance measurements
 on:
-  # Paused at the owner's request: not ready for GitHub execution yet.
-  # The workflow is also disabled in GitHub Actions. Re-enable explicitly when ready.
   workflow_dispatch:
     inputs:
       device:
@@ -16,7 +14,6 @@ concurrency:
 jobs:
   components:
     if: github.event_name == 'workflow_dispatch' || vars.BANANA_PERF_ENABLED == 'true'
-    # Dedicated trusted runner only. Never execute untrusted fork PR code on this host.
     runs-on: [self-hosted, macOS, ARM64, banana-perf]
     timeout-minutes: 60
     steps:

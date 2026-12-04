@@ -1,22 +1,4 @@
 #!/bin/zsh
-# Named locks for Xcode work shared by the agents on this Mac.
-#
-#   xcode-lock.sh <command> [args...]                  # the build lock, held for the whole command
-#   xcode-lock.sh -l sim-phone <command> [args...]     # another named lock
-#   xcode-lock.sh -l build -d .build/sim <command>     # several at once; -d guards a derived-data folder
-#   xcode-lock.sh --status                             # who holds what
-#
-# Locks:
-#   build       one compile at a time: a build already uses every core (BUILD_JOBS)
-#   sim-phone   one test run on the phone simulator; sim-pad likewise for the iPad
-#   -d DIR      one xcodebuild per derived-data folder: two writing the same folder corrupt it
-#
-# Re-entrant: a command already running under a lock (named in BANANA_LOCKS_HELD, or owned by an
-# ancestor process, as when an older wrapper runs a script that locks for itself) passes straight
-# through. All the locks a call names are taken together or not at all, so two callers never hold
-# one each and wait for the other's. A lock whose owner and command have both exited is stale and
-# is removed. Lives in the repo at tools/agents/xcode-lock.sh; tools/agents/install.sh copies it to
-# ~/.config/banana-agents/, where older scripts call it.
 emulate -L zsh
 root="${BANANA_LOCK_DIR:-$HOME/.config/banana-agents}"
 mkdir -p "$root"
@@ -76,8 +58,6 @@ done
 [ $# -gt 0 ] || { print -u2 "usage: ${0:t} [-l NAME]... [-d DERIVED_DATA]... command [args...]"; exit 2; }
 [ ${#names} -gt 0 ] || [ ${#dirs} -gt 0 ] || names=(build)
 
-# Derived-data guards are keyed by the folder's real path, so .build/sim and its absolute spelling
-# are one lock, and a different worktree's .build/sim is another.
 wanted=(); paths=()
 for d in "${dirs[@]}"; do
   mkdir -p "$d" 2>/dev/null
@@ -120,7 +100,6 @@ for n in "${mine[@]}"; do held="$held$n:"; done
 held=${held#:}; held=${held%:}; held=${held#:}
 export BANANA_LOCKS_HELD="$held"
 
-# Run the command as a child so a signal to this script stops it before the locks go.
 child=""
 trap 'release; exit 130' INT
 trap 'release; exit 143' TERM HUP

@@ -2,16 +2,12 @@
 import Combine
 import Foundation
 
-/// The meal backlog (`MealInboxItem`): what's waiting to be said, estimated or reviewed. Kept in
-/// Application Support/meal-inbox.json and synced item by item (`ControlKind.mealInbox`), so a
-/// photo the iPhone found can be answered on the Mac and reviewed on the iPad.
 @MainActor
 final class MealInboxStore: ObservableObject {
     static let shared = MealInboxStore()
 
     @Published private(set) var items: [MealInboxItem] = []
 
-    /// Something changed that may leave a meal to estimate (`MealBacklogProcessor`).
     var onChange: (() -> Void)?
 
     private let fileURL: URL
@@ -24,7 +20,6 @@ final class MealInboxStore: ObservableObject {
         load()
     }
 
-    /// This install, for who estimates what (`MealBacklogRouting`). Made once, kept.
     static let installID: String = {
         let key = "mealBacklog.installID"
         if let id = UserDefaults.standard.string(forKey: key) { return id }
@@ -35,22 +30,14 @@ final class MealInboxStore: ObservableObject {
 
     func item(_ id: UUID) -> MealInboxItem? { items.first { $0.id == id } }
 
-    /// Meals waiting for words, oldest first.
     var awaitingNote: [MealInboxItem] {
         items.filter { $0.state == .awaitingNote }.sorted { $0.eatenAt < $1.eatenAt }
     }
 
-    /// Every photo the scanner has already turned into a backlog meal, by library id.
     var knownAssetIDs: Set<String> { Set(items.flatMap { $0.photos.compactMap(\.assetID) }) }
 
-    /// The same, by cloud key — found on any device.
     var knownCloudKeys: Set<String> { Set(items.flatMap { $0.photos.compactMap(\.cloudKey) }) }
 
-    // MARK: - Changes
-
-    /// `offer`: meals this device found in the library that another may have found first, under
-    /// the same id (`MealPhotoIdentity`). One already here is left as it is, and each goes up as an
-    /// offer, so an answer, a dismissal or a meal logged elsewhere always beats it.
     func add(_ new: [MealInboxItem], offer: Bool = false) {
         guard !new.isEmpty else { return }
         var added = false
@@ -69,7 +56,6 @@ final class MealInboxStore: ObservableObject {
         if added { commit() }
     }
 
-    /// Photos found close to a meal already waiting for words join it rather than asking twice.
     func addPhotos(_ refs: [MealPhotoRef], to id: UUID) {
         mutate(id) { item in
             let known = Set(item.photos.map(\.id))
@@ -78,7 +64,6 @@ final class MealInboxStore: ObservableObject {
         }
     }
 
-    /// Words for a meal: it's estimated with them. Also re-estimates one already estimated.
     func answer(_ id: UUID, note: String) {
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty else { return }
@@ -91,9 +76,6 @@ final class MealInboxStore: ObservableObject {
         }
     }
 
-    /// New words for a meal already described or estimated: it's estimated again with them. Empty
-    /// words on a photo meal estimate it from the photo alone. Returns the meal as it was, for Undo;
-    /// nil when nothing changed.
     @discardableResult
     func changeNote(_ id: UUID, to note: String) -> MealInboxItem? {
         guard let before = item(id), var changed = before.withNote(note) else { return nil }
@@ -102,13 +84,10 @@ final class MealInboxStore: ObservableObject {
         return before
     }
 
-    /// Undo for `changeNote`: the meal back as it was, words and estimate. An estimate still
-    /// running for the new words finds the meal changed and is dropped (`propose`).
     func restore(_ previous: MealInboxItem) {
         mutate(previous.id) { $0 = previous }
     }
 
-    /// Estimate from the photos alone.
     func usePhotoOnly(_ id: UUID) {
         mutate(id) { item in
             guard item.hasPhotos else { return }
@@ -132,8 +111,6 @@ final class MealInboxStore: ObservableObject {
         }
     }
 
-    /// "Not the same": the photo looked like a meal from before and wasn't. Estimated afresh, and
-    /// never matched by its photos again (`RepeatPhotoMeal`).
     func notTheSame(_ id: UUID) {
         mutate(id) { item in
             item = RepeatPhotoMeal.notTheSame(item)
@@ -141,12 +118,10 @@ final class MealInboxStore: ObservableObject {
         }
     }
 
-    /// Moves a meal to another time (and so, perhaps, another day).
     func setEatenAt(_ id: UUID, _ date: Date) {
         mutate(id) { $0.eatenAt = date }
     }
 
-    /// The estimate, for review. Ignored when the meal changed meanwhile (new words, dismissed).
     func propose(_ id: UUID, _ proposal: MealProposal, forNote note: String) {
         mutate(id) { item in
             guard item.state == .ready, item.note == note else { return }
@@ -164,10 +139,8 @@ final class MealInboxStore: ObservableObject {
         }
     }
 
-    /// An edit made in review, kept until the day is logged.
     func editProposal(_ id: UUID, items newItems: [MealItem], name: String) {
         mutate(id) { item in
-            // No proposal yet (entered by hand after estimating failed): this becomes it.
             var proposal = item.proposal ?? MealProposal(name: "", items: [])
             proposal.items = newItems
             proposal.name = name
@@ -177,8 +150,6 @@ final class MealInboxStore: ObservableObject {
         }
     }
 
-    /// How much of a food there was, given when asked (`PortionQuestion`): its weight, and a note
-    /// on the estimate that this amount was confirmed — so it teaches even when it agrees.
     func answerPortion(_ id: UUID, itemID: UUID, grams: Double, serving: String) {
         mutate(id) { item in
             guard var proposal = item.proposal,
@@ -195,14 +166,11 @@ final class MealInboxStore: ObservableObject {
         }
     }
 
-    /// Not a meal: gone, photos and all.
     func dismiss(_ id: UUID) {
         guard let item = takeOut(id) else { return }
         discardPhotos(of: item)
     }
 
-    /// Not a meal, with a way back (`DeleteUndo.notAMeal`): out of the backlog now, its photos
-    /// kept until `discardPhotos`, so `putBack` finds them.
     @discardableResult
     func takeOut(_ id: UUID) -> MealInboxItem? {
         guard let item = item(id) else { return nil }
@@ -212,8 +180,6 @@ final class MealInboxStore: ObservableObject {
         return item
     }
 
-    /// Undo for `takeOut`: the meal back as it was (the backlog is kept in time order, so in its
-    /// place too). A newer edit than the removal, so it comes back on every device.
     func putBack(_ item: MealInboxItem) {
         items.removeAll { $0.id == item.id }
         items.append(item)
@@ -225,8 +191,6 @@ final class MealInboxStore: ObservableObject {
         for photo in item.photos { photos.delete(photo.id) }
     }
 
-    /// Logs reviewed meals: each becomes a meal on its own day and time, keeping its photos, and
-    /// leaves the backlog. Returns the meals logged.
     @discardableResult
     func log(_ ids: [UUID], into wellness: WellnessStore) -> [MealEntry] {
         var logged: [MealEntry] = []
@@ -241,8 +205,6 @@ final class MealInboxStore: ObservableObject {
         if !logged.isEmpty { commit() }
         return logged
     }
-
-    // MARK: - Internals
 
     private func stampReady(_ item: inout MealInboxItem) {
         item.readiedBy = Self.installID
@@ -272,7 +234,6 @@ final class MealInboxStore: ObservableObject {
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
               let raw = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return }
-        // One item that won't decode costs that item, not the backlog.
         items = raw.compactMap { element in
             guard let json = try? JSONSerialization.data(withJSONObject: element) else { return nil }
             return try? JSONDecoder().decode(MealInboxItem.self, from: json)
@@ -305,7 +266,6 @@ extension MealInboxStore: CloudControlSource {
     }
 }
 
-// Another device's backlog in one save and one `onChange`.
 extension MealInboxStore: HealthFood.BatchSource {
     func applyCloudBatch(_ kind: ControlKind, _ batch: [(id: String, item: Data?)]) -> [String: Bool] {
         var changed = false
@@ -329,10 +289,7 @@ extension MealInboxStore: HealthFood.BatchSource {
 import CoreGraphics
 
 extension MealInboxStore {
-    /// `--meal-backlog` (with `--wellness`): one meal in each state, with drawn "photos", for
-    /// looking at the backlog without a library or a model.
     func injectPreview(now: Date = Date(), calendar: Calendar = .current) {
-        // Fixed ids, so launching with it again replaces rather than piles up.
         var slot = 0
         func previewID() -> UUID {
             slot += 1
@@ -370,7 +327,6 @@ extension MealInboxStore {
             MealItem(name: "Mango lassi", serving: "1 glass", macros: .init(calories: 260, proteinGrams: 7, carbohydrateGrams: 45, fatGrams: 6),
                      confidence: 0.35, grams: 300),
         ]
-        // The logged preview meal gets photos too, so a logged row's photo can be opened.
         let logged = [photo((0.75, 0.35, 0.2)), photo((0.95, 0.85, 0.6))].map(\.id)
         WellnessStore.shared.attachPreviewPhotos(logged)
         add([
@@ -384,15 +340,12 @@ extension MealInboxStore {
                           state: .proposed, origin: .scanned,
                           proposal: MealProposal(name: "Chicken curry with rice", items: items,
                                                  warnings: NutritionSanity.warnings(for: items),
-                                                 // The curry's amount learned, the rice's a guess
-                                                 // worth asking about.
                                                  estimate: MealEstimate(estimator: GroundedFoodEstimate.version, from: .photo, foods: [
                                                     EstimatedFood(items[0], amount: .learned, factor: 1.2),
                                                     EstimatedFood(items[1], amount: .guess),
                                                     EstimatedFood(items[2], amount: .guess),
                                                  ]))),
         ])
-        // `--meal-amount-preview`: the cucumber a photo guessed at half a cup, waiting for review.
         if ProcessInfo.processInfo.arguments.contains("--meal-amount-preview") {
             let cucumber = Self.previewCucumber
             let snack = calendar.date(bySettingHour: 15, minute: 30, second: 0, of: yesterday) ?? yesterday
@@ -405,7 +358,6 @@ extension MealInboxStore {
         }
     }
 
-    /// A cucumber as a photo guessed it: "1/2 cup · 60 g" of the USDA food.
     static var previewCucumber: MealItem {
         let reference = FoodReference(id: "fndds:2709784", name: "Cucumber, raw",
                                       per100g: .init(calories: 16, proteinGrams: 0.62, carbohydrateGrams: 2.95, fatGrams: 0.18))

@@ -30,7 +30,7 @@ class Repo:
         self.git("init", "-q", "-b", "main"); self.git("config", "user.email", "t@example.com"); self.git("config", "user.name", "t")
         self.a = self.commit("a")
         self.live = self.commit("live")
-        self.main = self.commit("main work")          # main = A - L - M
+        self.main = self.commit("main work")
         self.git("checkout", "-q", "-b", "feature", self.live); self.feature = self.commit("feature")
         self.git("checkout", "-q", "-b", "hotfix", self.live); self.hotfix = self.commit("hotfix")
         self.git("checkout", "-q", "-b", "unrelated", self.a); self.unrelated = self.commit("unrelated")

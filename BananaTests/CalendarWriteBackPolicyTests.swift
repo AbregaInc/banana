@@ -83,11 +83,8 @@ final class CalendarWriteBackPolicyTests: XCTestCase {
     }
 }
 
-/// Every device reconciles the same busy blocks, so duplicates must resolve the same way on each.
 final class BusyBlockDuplicatesTests: XCTestCase {
     func testEveryDeviceKeepsTheSameCopy() {
-        // The phone and the iPad list the copies in different orders (and each ledger knows a
-        // different one); both must keep the same.
         let phone = BusyBlockDuplicates.copyToKeep(["evt-b", "evt-a", "evt-c"])
         let iPad = BusyBlockDuplicates.copyToKeep(["evt-c", "evt-b", "evt-a"])
         XCTAssertEqual(phone, iPad)

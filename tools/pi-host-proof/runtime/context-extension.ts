@@ -28,7 +28,6 @@ export interface BananaRequestPruneOptions {
 }
 
 export interface BananaContextExtensionOptions {
-  /** 'summary' (default): deterministic zero-LLM checkpoint; 'decline': skip compaction; false: leave default summarizer. */
   mode?: 'summary' | 'decline' | false;
   maxChars?: number;
   extraSections?: ReadonlyArray<BananaContextSection>;
@@ -77,16 +76,10 @@ function summarizeMailToolMetadata(toolName: string, args: Record<string, unknow
     else if (Array.isArray(parsed.items)) countNote = `${parsed.items.length} item(s)`;
     else if (Array.isArray(parsed.files)) countNote = `${parsed.files.length} file(s)`;
   } catch {
-    /* keep generic metadata only — never copy raw email text */
   }
   return `${toolName}${scope}: ${countNote}`;
 }
 
-/**
- * Deterministic, zero-LLM checkpoint builder (inspired by pi-compact) tailored for
- * personal-assistant conversations (Calendar, Email, Tasks, Notes, Health). Never copies
- * raw cached mail excerpts across compaction boundaries.
- */
 export function buildDeterministicCompactionSummary(
   messages: ReadonlyArray<Message>,
   options: BananaContextSummaryOptions = {},
@@ -243,11 +236,6 @@ export function prunePiMessages(
   return changed ? nextMessages : undefined;
 }
 
-/**
- * Pluggable Pi Durable context extension. Intercepts CompactionTask.beforeCompact for
- * deterministic checkpoints and optionally prunes stale prior-turn tool results in
- * GenerationTask.beforeRequest while keeping persisted entries untouched.
- */
 export function createBananaContextExtension(options: BananaContextExtensionOptions = {}) {
   const mode = options.mode ?? 'summary';
   return defineExtension({

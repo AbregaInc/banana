@@ -1,11 +1,5 @@
 import SwiftUI
 
-/// Set a one-off alarm for a specific moment ("wake me at 4pm"). The ad-hoc escape hatch the
-/// automated system doesn't cover; recurring alarms live as cues in Routines.
-///
-/// The list is the same on every device. The phone rings them (a one-shot AlarmKit alarm); on an
-/// iPad or the Mac an alarm is added to the list for the phone to arm, and each row says whether
-/// it has yet.
 struct OneOffAlarmSheet: View {
     @EnvironmentObject var alarms: AlarmStore
     @ObservedObject private var hub = HubStatusStore.shared

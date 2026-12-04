@@ -1,7 +1,5 @@
 import XCTest
 
-/// A store as an adapter sees it: items by type and id, each a JSON object, plus what a test needs
-/// to set (edit times, defaults, items it can't take yet, blob files) and to read back.
 @MainActor
 final class TestStore: RecordAdapter {
     let types: [String]
@@ -9,21 +7,15 @@ final class TestStore: RecordAdapter {
     var editedAt: [String: Date] = [:]
     var ranks: [String: Int] = [:]
     var defaults: [String: [String: JSONValue]] = [:]
-    /// Ids `apply` says false for: their parent isn't here yet.
     var refuse: Set<String> = []
     var files: [String: URL] = [:]
     var storedBlobs: [String: Data] = [:]
     var applied: [String: Int] = [:]
     var applyCalls: [String: Int] = [:]
-    /// What `refused(type:id:reason:)` was told.
     var refusals: [String] = []
-    /// Applying the first id also edits the second (a store that derives one item from another).
     var cascade: [String: (type: String, id: String, fields: [String: JSONValue])] = [:]
-    /// A type whose items wait for an item of another type with the same id (settings for a show).
     var needsParent: [String: String] = [:]
-    /// The engine this store reports its edits to, as stores report to `ControlChangeReporter`.
     var engine: SpaceSync?
-    /// Reports go through `MoveOver`'s hooks, as the app's stores' do.
     var viaMoveOver = false
 
     private func reportChanged(_ type: String, _ ids: [String]) {
@@ -40,7 +32,6 @@ final class TestStore: RecordAdapter {
         [type, id, field].compactMap { $0 }.joined(separator: "/")
     }
 
-    // An edit made here.
     func set(_ type: String, _ id: String, _ fields: [String: JSONValue], at date: Date? = nil) {
         items[type, default: [:]][id] = fields
         if let date { editedAt[key(type, id)] = date }
@@ -60,13 +51,10 @@ final class TestStore: RecordAdapter {
     }
 
     static func sha(_ data: Data) -> String {
-        // Content-addressed enough for tests: 64 hex characters that depend on the bytes.
         var hash: UInt64 = 1469598103934665603
         for byte in data { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
         return String(repeating: String(format: "%016llx", hash), count: 4)
     }
-
-    // RecordAdapter
 
     func snapshot(_ type: String) -> [String: any Encodable & Sendable] {
         (items[type] ?? [:]).mapValues { JSONValue.object($0) }
@@ -88,7 +76,6 @@ final class TestStore: RecordAdapter {
             results[record.id] = true
             taken.append(record.id)
         }
-        // A store's mutators report what they did; the engine must see it as no change.
         if !taken.isEmpty { reportChanged(type, taken) }
         for id in taken {
             if let derived = cascade[id] { set(derived.type, derived.id, derived.fields) }
@@ -111,8 +98,6 @@ final class TestStore: RecordAdapter {
 }
 
 extension SpaceSync {
-    /// What `MoveOver` sends as the device's sync state (it calls the transport itself), for the
-    /// engine's tests: the types seeded here with `seededAt`.
     func reportSyncState(seededAt: Date?, flippedAt: Date?) async throws {
         let seeded = status().seeded
         try await transport.reportSyncState(device: config.device, seededAt: seededAt, flippedAt: flippedAt,
@@ -120,7 +105,6 @@ extension SpaceSync {
     }
 }
 
-/// `SpaceSync` against the in-memory service (docs/design/DATA-PLATFORM.md §3, §4, §6).
 @MainActor
 final class SpaceSyncTests: XCTestCase {
     private var catalog: DataCatalog!
@@ -146,7 +130,7 @@ final class SpaceSyncTests: XCTestCase {
                         skew: TimeInterval = 0) async throws -> SpaceSync {
         var config = SpaceSync.Configuration(device: device, isHub: hub, catalog: catalog)
         if skew != 0 { config.now = { Date().addingTimeInterval(skew) } }
-        config.debounce = .seconds(3_600)   // the tests run passes themselves
+        config.debounce = .seconds(3_600)
         config.blobRetryBase = 0.05
         let logs = self.logs!
         config.log = { logs.add("\(device): \($0)") }
@@ -159,8 +143,6 @@ final class SpaceSyncTests: XCTestCase {
 
     private let extra = "plan.extra"
     private let t0 = Date(timeIntervalSince1970: 1_760_000_000)
-
-    // MARK: - The queue
 
     func testEditsMadeOfflineWaitAndGoOnceTheServiceIsBack() async throws {
         let store = TestStore(types: [extra])
@@ -199,7 +181,7 @@ final class SpaceSyncTests: XCTestCase {
     func testAWipedSpaceIsReadAgainFromTheStart() async throws {
         let store = TestStore(types: [extra])
         let mirror = try RecordMirror()
-        try mirror.write { try $0.setMeta("cursor", Int64(500)) }   // from before the wipe
+        try mirror.write { try $0.setMeta("cursor", Int64(500)) }
         server.inject(extra, "a", set: ["title": .string("A")], clock: "1760000000000.0000.mac")
         let phone = try await engine("phone", hub: true, store: store, mirror: mirror)
         await phone.seed(types: [extra])
@@ -207,8 +189,6 @@ final class SpaceSyncTests: XCTestCase {
         let cursor = await phone.status().cursor
         XCTAssertEqual(cursor, 1)
     }
-
-    // MARK: - Acknowledging
 
     func testAnEditMadeWhileTheRequestWasOutIsNeitherLostNorOverwritten() async throws {
         let store = TestStore(types: [extra])
@@ -219,7 +199,6 @@ final class SpaceSyncTests: XCTestCase {
         server.beforeSync = { request in
             guard request.changes.contains(where: { $0.id == "a" }) else { return }
             server.beforeSync = nil
-            // Mid-flight: another device changes another field, and this device edits the title.
             server.inject("plan.extra", "a", set: ["kcal": .int(250)], clock: "1760000000000.0000.mac")
             await MainActor.run { store.set("plan.extra", "a", ["title": .string("B")]) }
         }
@@ -253,7 +232,6 @@ final class SpaceSyncTests: XCTestCase {
         let store = TestStore(types: [extra])
         let phone = try await engine("phone", hub: true, store: store)
         await phone.seed(types: [extra])
-        // A clock far ahead of this device's, already in the space.
         server.inject(extra, "a", set: ["title": .string("Later")], clock: "1999999999999.0000.mac")
         server.now = { 1_999_999_999_999 }
         store.set(extra, "a", ["title": .string("Mine")])
@@ -262,8 +240,6 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertEqual(left, 0)
         XCTAssertEqual(store.items[extra]?["a"], ["title": .string("Later")], "the later edit came in")
     }
-
-    // MARK: - Refused
 
     func testARefusedRecordLeavesTheQueueAndIsLogged() async throws {
         let store = TestStore(types: [extra])
@@ -311,8 +287,6 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertTrue(server.requests.allSatisfy { $0.changes.isEmpty })
     }
 
-    // MARK: - Blobs
-
     func testBlobsGoUpBeforeTheirRecordAndAStuckOneHoldsBackOnlyItsOwn() async throws {
         let listen = "podcast.listen"
         let store = TestStore(types: [listen])
@@ -331,7 +305,7 @@ final class SpaceSyncTests: XCTestCase {
         server.failingPuts = []
         await phone.syncNow(reason: "test")
         XCTAssertNil(server.record(listen, "l1"), "a failed upload backs off before it's tried again")
-        try await Task.sleep(for: .milliseconds(120))   // past the (test-sized) backoff
+        try await Task.sleep(for: .milliseconds(120))
         await phone.syncNow(reason: "test")
         XCTAssertEqual(server.visible(type: listen)["l1"]?["route"], r1.value)
         XCTAssertFalse(logs.all.contains { $0.contains("blob_missing") }, "no patch ever named a blob the service lacked")
@@ -344,10 +318,10 @@ final class SpaceSyncTests: XCTestCase {
         await phone.seed(types: [listen])
         let data = Data("a route still growing".utf8)
         let ref = BlobReference(sha256: TestStore.sha(data), size: Int64(data.count), ext: "bin")
-        store.set(listen, "l1", ["title": .string("Live"), "route": ref.value])   // no file yet
+        store.set(listen, "l1", ["title": .string("Live"), "route": ref.value])
         await phone.syncNow(reason: "test")
         XCTAssertEqual(server.visible(type: listen)["l1"], ["title": .string("Live")])
-        _ = store.attach(listen, "l1", field: "route", data: data)                // the listen ended
+        _ = store.attach(listen, "l1", field: "route", data: data)
         await phone.syncNow(reason: "test")
         XCTAssertEqual(server.visible(type: listen)["l1"]?["route"], ref.value)
     }
@@ -388,8 +362,6 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertNil(server.blobs[photo.sha256])
     }
 
-    // MARK: - Replay
-
     func testARecordTheStoreCantTakeYetWaitsAndIsReplayed() async throws {
         let phoneStore = TestStore(types: [extra])
         let phone = try await engine("phone", hub: true, store: phoneStore)
@@ -410,8 +382,6 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertEqual(macStore.items[extra]?["a"], ["title": .string("Held")])
         XCTAssertEqual(try mac.mirror.read { try $0.waitingIDs(type: self.extra) }, [])
     }
-
-    // MARK: - Seeding (§3)
 
     func testASpokeTakesThePhonesSetOfAPhoneSetKindAndDropsItsOwn() async throws {
         let routine = "plan.routine"
@@ -459,8 +429,8 @@ final class SpaceSyncTests: XCTestCase {
         let ipad = try await engine("ipad", hub: false, store: ipadStore)
         await ipad.setHubPresence(.seeded([alarm]))
         server.offline = ["ipad"]
-        await ipad.seed(types: [alarm])   // waits for the phone's set; no pull yet
-        ipadStore.set(alarm, "new", ["title": .string("6:30")])   // added here meanwhile
+        await ipad.seed(types: [alarm])
+        ipadStore.set(alarm, "new", ["title": .string("6:30")])
         await ipad.syncNow(reason: "test")
         server.offline = []
         await ipad.syncNow(reason: "test")
@@ -507,7 +477,7 @@ final class SpaceSyncTests: XCTestCase {
         macStore.items[extra] = ["x": ["title": .string("X")], "y": ["title": .string("Y")]]
         let mac = try await engine("mac", hub: false, store: macStore)
         await mac.setHubPresence(.seeded([]))
-        await mac.seed(types: [extra])   // the phone's seed of it isn't acknowledged yet: waits
+        await mac.seed(types: [extra])
         macStore.delete(extra, "x")
         await mac.syncNow(reason: "test")
         XCTAssertNil(server.record(extra, "x")?.deleted, "nothing goes before the type seeds")
@@ -627,8 +597,6 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertFalse(seeded)
     }
 
-    // MARK: - Clock offset
-
     func testTheOffsetIsLearnedFromTheAnswers() async throws {
         let store = TestStore(types: [extra])
         let phone = try await engine("phone", hub: true, store: store)
@@ -642,7 +610,7 @@ final class SpaceSyncTests: XCTestCase {
         let phoneStore = TestStore(types: [extra])
         let phone = try await engine("phone", hub: true, store: phoneStore, skew: 3_600)
         server.offline = ["phone"]
-        await phone.seed(types: [extra])          // no answer yet: nothing has told it its clock is fast
+        await phone.seed(types: [extra])
         phoneStore.set(extra, "a", ["title": .string("From the fast phone")])
         server.offline = []
         await phone.syncNow(reason: "test")
@@ -681,7 +649,7 @@ final class SpaceSyncTests: XCTestCase {
         var clock = HLCClock(device: "phone")
         let real = Date(timeIntervalSince1970: 1_760_000_000)
         clock.observe("1760000000500.0003.mac", fromService: true)
-        let fast = clock.issue(now: real.addingTimeInterval(3_600 + 7))   // an edit 7 s in, an hour fast, offset 0
+        let fast = clock.issue(now: real.addingTimeInterval(3_600 + 7))
         clock.learn(serverNow: HLCClock.ms(real) + 60_000, sent: real.addingTimeInterval(3_660), received: real.addingTimeInterval(3_660))
         let most = HLCClock.ms(real) + 60_000 + HLCClock.mostAhead
         let moved = try XCTUnwrap(clock.restamped(fast.text, offsetAtIssue: 0, mostMs: most, now: real.addingTimeInterval(3_660)).flatMap(HLC.init))
@@ -693,8 +661,6 @@ final class SpaceSyncTests: XCTestCase {
         let next = clock.issue(now: real.addingTimeInterval(3_668))
         XCTAssertEqual(next.ms, HLCClock.ms(real) + 68_000, "and it issues on from there")
     }
-
-    // MARK: - Echoes
 
     func testApplyingARecordIsntSentBack() async throws {
         let phoneStore = TestStore(types: [extra])
@@ -718,8 +684,6 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertNil(macStore.items[extra]?["a"])
         XCTAssertEqual(server.seq, seq, "the removal's echo sent no second tombstone")
     }
-
-    // MARK: - Fable's review of Stage B
 
     func testAnEngineStartedAgainOnItsMirrorCarriesOnWhereItLeftOff() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -759,7 +723,6 @@ final class SpaceSyncTests: XCTestCase {
         let phone = try await engine("phone", hub: true, store: store)
         await phone.seed(types: [listen])
         let route = store.attach(listen, "l1", field: "route", data: Data("route".utf8))
-        // The device uploaded it once; the service's index then lost it.
         try phone.mirror.write { try $0.setUploaded(route.sha256, true) }
         store.set(listen, "l1", ["route": route.value])
         await phone.syncNow(reason: "test")
@@ -773,7 +736,7 @@ final class SpaceSyncTests: XCTestCase {
         store.items[extra] = ["a": ["title": .string("A")]]
         let phone = try await engine("phone", hub: true, store: store, skew: 3_600)
         server.offline = ["phone"]
-        await phone.seed(types: [extra])     // no answer yet: the clock's an hour fast and doesn't know it
+        await phone.seed(types: [extra])
         store.delete(extra, "a")
         server.offline = []
         await phone.syncNow(reason: "test")
@@ -786,9 +749,6 @@ final class SpaceSyncTests: XCTestCase {
     }
 
     func testAFastClockRefusedAfterTheOffsetWasLearnedStillRecovers() async throws {
-        // The held-back blob: the record is edited while the clock is an hour fast and its only
-        // field waits for its file; a pull teaches the offset (shift 0 from then on); then the
-        // file is ready and the record goes, still with the fast clock, and is refused.
         let listen = "podcast.listen"
         let store = TestStore(types: [listen])
         let phone = try await engine("phone", hub: true, store: store, skew: 3_600)
@@ -796,7 +756,7 @@ final class SpaceSyncTests: XCTestCase {
         await phone.seed(types: [listen])
         let data = Data("a route".utf8)
         let ref = BlobReference(sha256: TestStore.sha(data), size: Int64(data.count), ext: "bin")
-        store.set(listen, "l1", ["route": ref.value])   // no file yet
+        store.set(listen, "l1", ["route": ref.value])
         server.offline = []
         await phone.syncNow(reason: "test")
         let learned = await phone.status().offset
@@ -854,13 +814,13 @@ final class SpaceSyncTests: XCTestCase {
         let store = TestStore(types: ["food.meal"])
         let phone = try await engine("phone", hub: true, store: store)
         await phone.setHealthConsent(true)
-        await phone.setHealthConsent(false)                  // withdrawn here; the service not told yet
-        await phone.syncNow(reason: "test")                  // the service still says yes
+        await phone.setHealthConsent(false)
+        await phone.syncNow(reason: "test")
         var consent = await phone.status().healthConsent
         XCTAssertFalse(consent, "a stale yes doesn't bring it back")
         await phone.consentWithdrawalConfirmed()
         try await Task.sleep(for: .milliseconds(5))
-        await phone.syncNow(reason: "test")                  // given again elsewhere, after the withdrawal
+        await phone.syncNow(reason: "test")
         consent = await phone.status().healthConsent
         XCTAssertTrue(consent)
     }
@@ -883,7 +843,7 @@ final class SpaceSyncTests: XCTestCase {
         let wanted = await mac.status().blobsWanted
         XCTAssertEqual(wanted, 1, "still wanted, for later")
         server.failingGets = []
-        try await Task.sleep(for: .milliseconds(200))       // past the (test-sized) backoff
+        try await Task.sleep(for: .milliseconds(200))
         await mac.blobsSettled()
         XCTAssertEqual(macStore.storedBlobs["podcast.listen/l1/route"], Data("route".utf8))
     }
@@ -901,7 +861,7 @@ final class SpaceSyncTests: XCTestCase {
         await phone.syncNow(reason: "test")
         XCTAssertEqual(logs.all.filter { $0.contains("route refused") }.count, 1, "not tried again by itself")
         server.refusingPuts = [:]
-        store.set(listen, "l1", ["title": .string("One"), "route": route.value])   // reported again
+        store.set(listen, "l1", ["title": .string("One"), "route": route.value])
         await phone.syncNow(reason: "test")
         XCTAssertEqual(server.visible(type: listen)["l1"]?["route"], route.value)
     }
@@ -918,7 +878,7 @@ final class SpaceSyncTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(store.refusals, ["plan.extra a too_large"])
         server.refuse = [:]
-        store.set(extra, "a", ["title": .string("A")])     // the same item, reported again
+        store.set(extra, "a", ["title": .string("A")])
         await phone.syncNow(reason: "test")
         XCTAssertEqual(server.visible(type: extra)["a"], ["title": .string("A")], "sent whole once more")
         let left = await phone.status().refused
@@ -964,7 +924,7 @@ final class SpaceSyncTests: XCTestCase {
         await phone.syncNow(reason: "test")
         store.set(extra, "b", ["title": .string("B")])
         await phone.syncNow(reason: "test")
-        server.restore(toSeq: 0)    // back to before both
+        server.restore(toSeq: 0)
         await phone.syncNow(reason: "test")
         XCTAssertEqual(server.visible(type: extra), ["a": ["title": .string("A")], "b": ["title": .string("B")]])
     }
@@ -997,7 +957,7 @@ final class SpaceSyncTests: XCTestCase {
         let macStore = TestStore(types: [routine])
         macStore.items[routine] = ["m1": ["title": .string("Mine")]]
         let mac = try await engine("mac", hub: false, store: macStore)
-        await mac.setHubPresence(.seeded([routine]))     // the iPhone seeded it, with nothing in it
+        await mac.setHubPresence(.seeded([routine]))
         await mac.seed(types: [routine])
         XCTAssertEqual(server.visible(type: routine)["m1"], ["title": .string("Mine")])
         XCTAssertEqual(macStore.items[routine]?["m1"], ["title": .string("Mine")], "nothing dropped")
@@ -1012,8 +972,6 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertEqual(server.record(extra, "a")?.fields["pace"], .null)
         XCTAssertTrue(logs.all.contains { $0.contains("plan.extra a: not a finite number") })
     }
-
-    // MARK: - Convergence
 
     func testTwoDevicesConvergeThroughOneServiceWithRandomEdits() async throws {
         for seed in [19_10_2026, 1, 2, 3, 42] as [UInt64] {
@@ -1045,7 +1003,7 @@ final class SpaceSyncTests: XCTestCase {
                 var fields = store.items[extra]?[id] ?? [:]
                 fields["title"] = .string(titles.randomElement(using: &rng)!)
                 if Bool.random(using: &rng) { fields["kcal"] = .int(Int64.random(in: 100...900, using: &rng)) }
-                if Int.random(in: 0..<4, using: &rng) == 0 { fields["kcal"] = nil }   // cleared
+                if Int.random(in: 0..<4, using: &rng) == 0 { fields["kcal"] = nil }
                 store.set(extra, id, fields)
             case 5:
                 if store.items[extra]?[id] != nil { store.delete(extra, id) }
@@ -1075,7 +1033,6 @@ final class SpaceSyncTests: XCTestCase {
     }
 }
 
-/// A repeatable random sequence (SplitMix64).
 struct SeededGenerator: RandomNumberGenerator {
     private var state: UInt64
     init(seed: UInt64) { state = seed }

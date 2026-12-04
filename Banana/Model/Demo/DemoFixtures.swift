@@ -1,7 +1,5 @@
 import Foundation
 
-/// Stable identities and an injected clock make the public demo and automated scenarios use
-/// exactly the same dataset. No names, tokens, locations or media come from a personal store.
 enum DemoFixtures {
     enum Scenario: String, Codable, CaseIterable, Sendable { case review, empty }
 

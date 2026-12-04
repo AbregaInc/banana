@@ -2,9 +2,6 @@
 import Combine
 import Foundation
 
-/// The road `HealthRemovalRequest`s take: written on an iPad or the Mac, carried out on the
-/// phone, over iCloud's key-value store. The phone never writes the list — it keeps what it has
-/// done to itself — so two devices never overwrite each other's half.
 @MainActor
 final class HealthRemovalInbox {
     static let shared = HealthRemovalInbox()
@@ -21,15 +18,11 @@ final class HealthRemovalInbox {
 
     private init() {}
 
-    /// The phone: start carrying out what the other devices ask — on a sync from one of them,
-    /// when a workout's delete arrives (a request waits for it), and when the app comes forward.
     func attach(fitness: FitnessStore, health: HealthKitStore) {
         guard DeviceRole.current.isHub else { return }
         self.fitness = fitness
         self.health = health
         observer = LegacyKVS.observeExternalChanges(tier: .health) { [weak self] in
-            // What another device asked, carried out here: the requests' own records it reports are
-            // arrivals; the workouts it changes are this device's doing (`LegacyCloud.ApplyScope`).
             Task { @MainActor in
                 await LegacyCloud.applyingFromCloud(LegacyCloud.ApplyScope(["health.removalRequest": nil])) { await self?.settle() }
             }
@@ -42,7 +35,6 @@ final class HealthRemovalInbox {
         Task { await settle() }
     }
 
-    /// From an iPad or the Mac: ask the phone. On the phone there is nobody to ask.
     func ask(_ target: HealthRemovalRequest.Target, now: Date = Date()) {
         guard !DeviceRole.current.isHub else { return }
         let request = HealthRemovalRequest(target: target, askedAt: now)
@@ -50,22 +42,17 @@ final class HealthRemovalInbox {
         guard let data = try? JSONEncoder().encode(next) else { return }
         cloud.set(data, forKey: Self.key)
         cloud.synchronize()
-        // The data platform carries it as its own record (DATA-PLATFORM.md §3: `request` here,
-        // the phone's `outcome`).
         MoveOver.changed(type: Self.spaceType, ids: [request.id.uuidString])
     }
 
-    /// The phone: do what's been asked and not yet done.
     func settle() async {
         guard DeviceRole.current.isHub, let fitness, let health else { return }
-        // One pass at a time: a second ask while this one is deleting runs after it.
         guard !settling else { askedAgain = true; return }
         settling = true
         defer { settling = false }
         repeat {
             askedAgain = false
             let requests = all
-            // Forget what's no longer listed, so this never grows.
             var handled = handledIDs.intersection(requests.map(\.id))
             for request in requests where !handled.contains(request.id) {
                 switch HealthRemovalRequests.step(for: request, health: health.workouts,
@@ -92,32 +79,24 @@ final class HealthRemovalInbox {
         cloud.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([HealthRemovalRequest].self, from: $0) } ?? []
     }
 
-    // MARK: - The data platform (`HealthRequestsAdapter`)
-
     static let spaceType = "health.removalRequest"
     private static let spaceKey = "healthRemovalRequests.space"
 
-    /// Requests that came through the data platform, kept here beside the key-value list (which
-    /// old builds may still write while the move drains).
     private var fromSpace: [HealthRemovalRequest] {
         get { UserDefaults.standard.data(forKey: Self.spaceKey).flatMap { try? JSONDecoder().decode([HealthRemovalRequest].self, from: $0) } ?? [] }
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: Self.spaceKey) }
     }
 
-    /// Every request this device knows, once each.
     var all: [HealthRemovalRequest] {
         var seen = Set<UUID>()
         return (stored + fromSpace).filter { seen.insert($0.id).inserted }
     }
 
-    /// What the phone has carried out.
     var outcomes: [UUID: String] {
         Dictionary(uniqueKeysWithValues: handledIDs.map { ($0, "handled") })
     }
 
-    /// Requests from another device through the data platform: kept, and carried out on the phone.
     func adoptFromSpace(_ requests: [HealthRemovalRequest], done: Set<UUID> = []) {
-        // Carried out already (by this phone before a restore, or another): never twice.
         if DeviceRole.current.isHub, !done.isSubset(of: handledIDs) { handledIDs.formUnion(done) }
         let now = Date()
         var kept = fromSpace
@@ -127,9 +106,6 @@ final class HealthRemovalInbox {
         Task { await settle() }
     }
 
-    /// Another account signed in and the person said to clear this device: the requests and what
-    /// was done about them go, here only (the key-value list is this device's own copy by now:
-    /// its tier no longer writes iCloud).
     func clearForAccountChange() {
         guard !LegacyCloud.mayWrite(.health) else { return }
         fromSpace = []

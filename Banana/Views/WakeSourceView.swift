@@ -1,8 +1,6 @@
 #if BANANA_MODULE_PODCASTS
 import SwiftUI
 
-/// Choose what plays after an alarm rings: nothing, a subscribed podcast, or an
-/// Apple Music playlist / album / song.
 struct WakeSourceView: View {
     var slot: SourceSlot = .wake
     @EnvironmentObject var wake: WakeStore
@@ -47,7 +45,6 @@ struct WakeSourceView: View {
                 }
                 ForEach(library.podcasts) { podcast in
                     Button {
-                        // Tap the selected show again to deselect it.
                         if wake.isPodcast(podcast.id, for: slot) {
                             wake.clear(slot)
                         } else {
@@ -157,8 +154,6 @@ struct WakeSourceView: View {
     }
 }
 
-/// A flat list of Apple Music library items of one kind; tapping selects it as
-/// the wake source.
 struct MusicPickerList: View {
     let kind: MusicWakeItem.Kind
     let items: [MusicWakeItem]

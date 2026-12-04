@@ -1,9 +1,5 @@
 import XCTest
 
-/// The Mac's Report a Problem sheet is a window of its own. A hand-built window sheet shows no
-/// navigation bar and no toolbar, so a sheet that kept its title, Cancel and Send there drew a plain
-/// grey row and no buttons: nothing said it was a text field, and nothing could send it. The Mac
-/// layout carries its own title and buttons; these tests read the source because the window is the Mac's.
 final class ProblemReportSheetTests: XCTestCase {
     private func text(_ path: String) throws -> String {
         let url = SourceTree.root.appendingPathComponent(path)
@@ -11,7 +7,6 @@ final class ProblemReportSheetTests: XCTestCase {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// The Mac layout: from `macSheet` to the `#endif` that closes its block.
     private func macSheet() throws -> String {
         let source = try text("Banana/Views/ProblemReports/ProblemReportSheet.swift")
         let start = try XCTUnwrap(source.range(of: "private var macSheet"), "the Mac layout is gone")

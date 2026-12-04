@@ -1,7 +1,5 @@
 import XCTest
 
-/// Searching foods by name (`FoodSearch`): the words, the brand a search names, amounts and how
-/// they read, Open Food Facts' answers, and what of yours a search finds.
 final class FoodSearchTests: XCTestCase {
     private let carrots = FoodMatch(
         reference: FoodReference(id: "fndds:2709660", name: "Carrots, raw",
@@ -14,8 +12,6 @@ final class FoodSearchTests: XCTestCase {
                                        ("Chobani, LLC", 40), ("Baby Carrot Farms", 5)],
                               brandWords: ["chobani"])
     }
-
-    // MARK: - Words and brands
 
     func testWordsFoldApostrophesPluralsAndFiller() {
         XCTAssertEqual(FoodSearch.words("Trader Joe's Cut & Peeled Carrots"), ["trader", "joe", "cut", "peeled", "carrot"])
@@ -39,16 +35,13 @@ final class FoodSearchTests: XCTestCase {
         XCTAssertEqual(end.food, ["carrot"])
 
         XCTAssertEqual(FoodSearch.brand(in: "tj mini scallops", index: index)?.brand.name, "Trader Joe's")
-        // As much of the brand as was said: what Open Food Facts is asked for.
         XCTAssertEqual(FoodSearch.brand(in: "whole foods hummus", index: index)?.brand.name, "Whole Foods")
         XCTAssertEqual(FoodSearch.brand(in: "chobani greek yogurt", index: index)?.brand.name, "Chobani")
     }
 
     func testABrandIsNeverTheWholeSearchNorAFoodsName() {
         XCTAssertNil(FoodSearch.brand(in: "trader joes", index: index))
-        // "Baby Carrot Farms" exists, but "baby carrots" names a food.
         XCTAssertNil(FoodSearch.brand(in: "baby carrots raw", index: index) { $0 == "baby carrot" })
-        // A one-word brand counts only when the word is only ever a brand.
         XCTAssertNil(FoodSearch.brand(in: "whole carrots", index: index))
     }
 
@@ -67,12 +60,9 @@ final class FoodSearchTests: XCTestCase {
         XCTAssertNil(FoodSearch.brand(in: "baby carrots raw", index: index, isFood: isFood))
         XCTAssertNil(FoodSearch.brand(in: "greek yogurt plain", index: index, isFood: isFood))
 
-        // And the carrots themselves are there without the brand.
         let generic = FoodDatabase.search(found.food.joined(separator: " "), limit: 15, databaseURL: foodsURL, productsURL: nil)
         XCTAssertTrue(generic.contains { $0.reference.name.lowercased().hasPrefix("scallops") })
     }
-
-    // MARK: - Which foods
 
     func testTheHeadWordIsTheLastOfTheFoodBeforeWith() {
         let brand = FoodSearch.Brand(name: "Trader Joe's", words: ["trader", "joe"])
@@ -92,7 +82,6 @@ final class FoodSearchTests: XCTestCase {
                        match("5", "Muffins, blueberry (includes mini-muffins)"), match("6", "scallops, fried")]
         XCTAssertEqual(FoodSearch.focused(matches, head: "scallop", limit: 10).map(\.reference.id), ["1", "4", "3"])
         XCTAssertEqual(FoodSearch.focused(matches, head: "scallop", limit: 1).map(\.reference.id), ["1"])
-        // Nothing has the word: the database's order stands.
         XCTAssertEqual(FoodSearch.focused(matches, head: "lobster", limit: 2).map(\.reference.id), ["1", "2"])
     }
 
@@ -110,8 +99,6 @@ final class FoodSearchTests: XCTestCase {
         XCTAssertTrue(scallops.contains("Scallops, bay, Patagonian, frozen, wild caught"))
         XCTAssertFalse(scallops.contains { $0.lowercased().contains("scalloped") || $0.lowercased().contains("muffin") })
     }
-
-    // MARK: - Amounts
 
     func testAmountsReadAsTheMeasureCounted() {
         let cup = FoodPortion(label: "1 cup", grams: 120)
@@ -172,8 +159,6 @@ final class FoodSearchTests: XCTestCase {
         XCTAssertEqual(FoodSearch.startAmount(portions: [], grams: nil), .init(count: 100, unit: .grams))
     }
 
-    // MARK: - An amount of something already in a meal
-
     private let cucumberPortions = [FoodPortion(label: "1 piece/slice", grams: 10), FoodPortion(label: "1 regular", grams: 200),
                                     FoodPortion(label: "1 miniature", grams: 65), FoodPortion(label: "1 cup", grams: 120),
                                     FoodPortion(label: "typical portion", grams: 60)]
@@ -181,7 +166,6 @@ final class FoodSearchTests: XCTestCase {
                                          per100g: NutritionMacros(calories: 16, proteinGrams: 0.62, carbohydrateGrams: 2.95,
                                                                   fatGrams: 0.18))
 
-    /// The photo's guess at a cucumber, as it reached the review: half a cup.
     private var guessedCucumber: MealItem {
         MealItem(name: "Cucumber", serving: "1/2 cup \u{00B7} 60 g", macros: cucumber.macros(grams: 60),
                  confidence: 0.8, grams: 60, reference: cucumber)
@@ -281,8 +265,6 @@ final class FoodSearchTests: XCTestCase {
         XCTAssertTrue(units.contains(.grams))
     }
 
-    // MARK: - Open Food Facts
-
     private func search(_ hits: [[String: Any]]) throws -> Data {
         try JSONSerialization.data(withJSONObject: ["hits": hits, "count": hits.count])
     }
@@ -350,8 +332,6 @@ final class FoodSearchTests: XCTestCase {
         XCTAssertNil(FoodSearch.onlineURL("  ", brand: nil))
     }
 
-    // MARK: - Yours
-
     private func meal(_ daysAgo: Double, _ items: [MealItem]) -> MealEntry {
         MealEntry(date: Date(timeIntervalSince1970: 1_800_000_000 - daysAgo * 86_400), items: items)
     }
@@ -382,7 +362,6 @@ final class FoodSearchTests: XCTestCase {
         let meals = [meal(2, [other]), meal(3, [other]), meal(1, [loggedCarrots(85)])]
         let found = FoodSearch.yours("carrot", meals: meals, myFoods: [], picked: [carrots.reference.id: 2], brand: nil, now: now)
         XCTAssertEqual(found.map(\.name), ["TJ baby carrots", "Carrot cake"])
-        // Found by the pick alone, though no word of the search is in its name.
         XCTAssertEqual(FoodSearch.yours("orange sticks", meals: meals, myFoods: [], picked: [carrots.reference.id: 1],
                                         brand: nil, now: now).map(\.name), ["TJ baby carrots"])
     }

@@ -9,8 +9,6 @@ final class CalendarRefreshPaceTests: XCTestCase {
     }
 
     func testInFrontItStaysAtTwoMinutesWhateverThePower() {
-        // The screen is on and someone is reading the calendar: a small request is nothing
-        // beside that.
         XCTAssertEqual(CalendarRefreshPace.interval(inFront: true, lowPower: false), 2 * 60)
         XCTAssertEqual(CalendarRefreshPace.interval(inFront: true, lowPower: true), 2 * 60)
     }

@@ -4,9 +4,6 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Where sender images meet the app: Banana Cloud through the signed-in account, and the folder
-/// they are kept in. The sample mailbox asks no one; `--mail-sender-images` (Debug) gives it drawn
-/// stand-ins, for pictures of the list.
 extension MailSenderImages {
     static let shared: MailSenderImages = {
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -21,7 +18,6 @@ extension MailSenderImages {
 }
 
 extension MailSenderImages.Service {
-    /// `POST /v1/mail/senders` and `GET /v1/mail/sender-image/<id>`.
     static let cloud = MailSenderImages.Service(
         lookup: { addresses in
             let body = try JSONSerialization.data(withJSONObject: ["addresses": addresses])
@@ -37,8 +33,6 @@ extension MailSenderImages.Service {
         })
 
     #if DEBUG
-    /// The sample mailbox's senders, every third one with a drawn picture: a disc of colour with a
-    /// mark, made here. Nothing leaves the device.
     static let fixture = MailSenderImages.Service(
         lookup: { addresses in
             Dictionary(uniqueKeysWithValues: addresses.map { address in
@@ -50,7 +44,6 @@ extension MailSenderImages.Service {
 }
 
 extension MailSenderImages {
-    /// The service's `{"senders": [{address, image} | {address, pending: true}]}`, by address.
     static func answers(from data: Data) throws -> [String: Answer] {
         struct Body: Decodable {
             struct Sender: Decodable { var address: String; var image: String?; var pending: Bool? }
@@ -69,7 +62,6 @@ extension MailSenderImages {
         return String(repeating: hex, count: 8)
     }
 
-    /// A 128 px picture: a diagonal of two colours, so it reads as a picture and not a monogram.
     static func fixturePNG(_ id: String) -> Data? {
         let seed = Int(id.prefix(8), radix: 16) ?? 0
         let size = 128

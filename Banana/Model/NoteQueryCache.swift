@@ -1,8 +1,6 @@
 #if BANANA_MODULE_NOTES
 import Foundation
 
-/// At most four result arrays: active/archived browsing and the current search. Owners invalidate
-/// on every content mutation. Locale changes also invalidate, preserving localized search behavior.
 final class NoteQueryCache {
     private struct Key: Hashable { let search: String; let archived: Bool; var filter: LiveFilter?; var day: Date? }
     private var results: [Key: [VoiceNote]] = [:]

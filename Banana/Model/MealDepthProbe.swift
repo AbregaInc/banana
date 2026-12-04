@@ -3,13 +3,7 @@
 import Foundation
 import Photos
 
-/// `--depth-probe`: what the depth in the newest library photos that have some measures, on a real
-/// device — one "🔬 depth" line per photo in playback.log. Changes nothing. Whether a Portrait
-/// photo's depth is in metres or only relative, whether its edited version keeps it, how its lens
-/// is described: only real files can say, and this is how they're checked
-/// (docs/design/MEAL-LEARNING.md §8). Runs in Release builds too.
 enum MealDepthProbe {
-    /// Photos with depth to report on, and how many of the newest to look through for them.
     static let wanted = 20
     static let looked = 200
 
@@ -21,7 +15,7 @@ enum MealDepthProbe {
     private static func log(_ text: String) { PlaybackDiagnostics.shared.log("🔬 depth", text) }
 
     private static func run() async {
-        try? await Task.sleep(for: .seconds(8))   // after launch has settled
+        try? await Task.sleep(for: .seconds(8))
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         #if os(iOS)
         let readable = status == .authorized || status == .limited
@@ -46,7 +40,6 @@ enum MealDepthProbe {
             let asset = assets.object(at: index)
             let portrait = asset.mediaSubtypes.contains(.photoDepthEffect)
             if portrait { portraits += 1 }
-            // Portrait photos come from iCloud when they must; any other is read only when it's here.
             guard let current = await MealPhotoLibraryReader.imageData(for: asset, network: portrait) else {
                 if portrait { log("\(when(asset)) Portrait: couldn't read the photo") }
                 continue
@@ -70,8 +63,6 @@ enum MealDepthProbe {
         log("done: \(found) with depth, \(portraits) Portrait, among the newest \(assets.count)")
     }
 
-    /// The measurement, or why there's none — and for a relative map, what it would say if its
-    /// numbers were metres, to see how far from real sizes it is.
     static func outcome(_ map: MealPhotoDepth.DepthMap) -> String {
         let attempt = MealPhotoDepth.attempt(map)
         guard !map.isAbsolute else { return attempt.note }

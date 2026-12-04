@@ -23,7 +23,6 @@ arms = ("chronological", "previous", "people", "peopleAndFiles", "senderAndFiles
 
 
 def files_snapshot(index, blobs_path, path):
-    # The blob store retains filename metadata even when the attachment bytes were never downloaded.
     keys = {
         (a, key): (pk, date)
         for a, key, pk, date in index.execute("""
@@ -61,7 +60,6 @@ def files_snapshot(index, blobs_path, path):
 
 
 def sender_topic(index, terms):
-    # User-supplied words may span fields in either order. An interpretation can earn a boost only.
     if not 2 <= len(terms) <= 4:
         return None
     choices = []
@@ -91,7 +89,6 @@ def first_query(index, searcher, text, files=None, infer_topic=True):
         )[:2]
     elif terms and files is not None:
         expression = " AND ".join(f'"{w}"' for w in terms)
-        # An explicit file type warrants more space for filename matches.
         slots = (
             3
             if terms[-1]
@@ -123,7 +120,6 @@ def first_query(index, searcher, text, files=None, infer_topic=True):
 
 
 def navigation_tasks(index, seed):
-    # Pick repeat senders before retrieval. For this intent, any of their three latest conversations suffices.
     db = index.execute("""
         SELECT lower(trim(m.from_addr)),m.from_name,m.thread_pk,max(m.internal_date)
         FROM message m JOIN thread t ON t.thread_pk=m.thread_pk
@@ -203,7 +199,6 @@ def evaluate(index, body, engine, tasks, files=None):
     if files is not None:
         methods["peopleAndFiles"] = lambda q: first_query(engine, searcher, q, files)
     out = [{"family": t["family"], **({"band": t["band"]} if "band" in t else {})} for t in tasks]
-    # Same unassisted query and same judgments for each policy. No target data enters retrieval.
     for trial in range(3):
         rng = random.Random(9310 + trial)
         order = list(range(len(tasks)))

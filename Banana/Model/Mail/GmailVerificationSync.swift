@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Read-only provider verification. A list omission, proxy 404, authentication
-/// failure or malformed message can never be promoted to a deletion outcome.
 actor GmailVerificationSync {
     enum Failure: Error { case busy, invalidLimit, wrongAccount }
     enum Result: Equatable, Sendable { case finished, more }
@@ -66,7 +64,6 @@ actor GmailVerificationSync {
                 }
                 return result
             }
-            // Keep index commits bounded independently of provider batch size.
             for offset in stride(from: 0, to: answers.count, by: 20) {
                 try Task.checkCancellation()
                 let batch = Array(answers[offset..<min(offset + 20, answers.count)])

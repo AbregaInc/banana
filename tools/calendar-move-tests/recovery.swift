@@ -31,7 +31,7 @@ import Foundation
             let disk = try await journal.pending()
             check(disk.first?.prepared == value, "exact target durable before mutation")
             applied += 1
-            throw Failure.offline // Provider may have accepted it before connection loss.
+            throw Failure.offline
         })
         check(lost != nil && applied == 1, "uncertain outcome retained")
         let again = CalendarMoveRecoveryStore(directory: root)
@@ -54,7 +54,6 @@ import Foundation
         check(localFailure != nil && unwritable.pending == [intent], "local failure retains draft")
         check(unwritable.unsaved.contains(intent.id), "local failure labelled unsaved")
 
-        // Retry cannot queue a second contradictory intent for the same event.
         _ = await again.perform(intent, prepare: { _ in throw Failure.offline }, apply: { _ in })
         let other = CalendarMoveIntent(eventID: intent.eventID, title: intent.title, originalStart: intent.originalStart,
             originalEnd: intent.originalEnd, destination: intent.destination.addingTimeInterval(60), scope: .series)

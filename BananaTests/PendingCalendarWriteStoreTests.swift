@@ -30,7 +30,6 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        // A regular file cannot contain a pending-write file. This faults the actual disk write.
         let notDirectory = root.appendingPathComponent("not-a-directory")
         try Data("preserve me".utf8).write(to: notDirectory)
         let store = PendingCalendarWriteStore(directory: notDirectory, now: now)
@@ -62,7 +61,6 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
         let original = try XCTUnwrap(first.entry(ticket)?.input.clientOperationID)
         var providerBody: [String: Any] = ["summary": input.title]
         let accepted = try AssistantCalendarIdentity.attach(to: &providerBody, operation: original)
-        // Google accepted it, but the app died before recording the response.
         let relaunched = PendingCalendarWriteStore(directory: root, now: now.addingTimeInterval(1))
         relaunched.markRetrying(ticket)
         let retry = try XCTUnwrap(relaunched.entry(ticket)?.input.clientOperationID)
@@ -159,7 +157,6 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
         store.markWritten(ticket, remoteID: remoteID)
 
         let later = now.addingTimeInterval(PendingCalendarWriteRules.readBackGraceInterval + 60)
-        // Incomplete read that did not cover the destination calendar keeps the placeholder.
         XCTAssertFalse(store.reconcile(
             confirmedRemoteIDs: [],
             confirmedSignatures: [],
@@ -169,7 +166,6 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
             now: later))
         XCTAssertNotNil(store.entry(ticket))
 
-        // Read whose range does not cover the event's start keeps the placeholder.
         XCTAssertFalse(store.reconcile(
             confirmedRemoteIDs: [],
             confirmedSignatures: [],
@@ -179,7 +175,6 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
             now: later))
         XCTAssertNotNil(store.entry(ticket))
 
-        // Covered calendar + range expires it cleanly.
         XCTAssertTrue(store.reconcile(
             confirmedRemoteIDs: [],
             confirmedSignatures: [],

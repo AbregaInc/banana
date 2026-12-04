@@ -1,4 +1,3 @@
-// Replay independently labeled result sets through the web app's parser and predicate.
 import { readFileSync } from 'node:fs';
 import { parseFilters, prepareFilters } from '../../Service/public/app/assets/live-filters.js';
 

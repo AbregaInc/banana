@@ -235,7 +235,7 @@ class PipelineTests(unittest.TestCase):
                 shutil.copy(ROOT / "tools/testflight.sh", root / "tools/testflight.sh")
                 (root / "tools/config.sh").write_text('banana_setting() { echo test; }\nbanana_source_revision() { echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; }\nASC_KEY_ID=test\nASC_ISSUER_ID=test\nASC_KEY_PATH="$PWD/key.p8"\n')
                 (root / "key.p8").touch()
-                (root / "project.yml").write_text('    MARKETING_VERSION: "1.0"\n')   # testflight.sh reads the version from it
+                (root / "project.yml").write_text('    MARKETING_VERSION: "1.0"\n')
                 (root / "TestFlightExportOptions.plist").write_bytes(plistlib.dumps({}))
                 stubs = {
                     "git": '#!/bin/sh\n[ "$1" != rev-parse ] || echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n',

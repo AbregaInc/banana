@@ -2,8 +2,6 @@
 import SwiftUI
 import MapKit
 
-/// Stable color per podcast (same show → same color across launches). Swift's
-/// String.hashValue is per-process-randomized, so use a fixed djb2 hash.
 func listenColor(_ title: String) -> Color {
     let palette: [Color] = [.orange, .blue, .green, .purple, .pink, .teal, .red, .indigo, .mint, .brown, .cyan, .yellow]
     var hash = 5381
@@ -11,13 +9,9 @@ func listenColor(_ title: String) -> Color {
     return palette[abs(hash) % palette.count]
 }
 
-/// A full map of where podcasts get listened to — color-coded by show, filterable by show, for
-/// spotting behavior patterns. The period is Review's (the app's one span switch): with one,
-/// this shows that period; without one, everything.
 struct ListenMapView: View {
     @EnvironmentObject var history: ListenHistoryStore
     @State private var hidden: Set<String> = []
-    /// The period Review is showing.
     var span: TrendSpan? = nil
     @State private var selected: UUID?
 
@@ -27,8 +21,6 @@ struct ListenMapView: View {
     private var selectedEvent: ListenEvent? { selected.flatMap { id in history.events.first { $0.id == id } } }
 
     var body: some View {
-        // One pass over the history per render. As chained computed vars, every marker-selection
-        // re-render filtered the full event list three times and re-grouped the legend.
         let events = inRangeEvents()
         let visible = events.filter { !hidden.contains($0.podcastTitle) }
         let shows: [(name: String, count: Int)] = Dictionary(grouping: events, by: \.podcastTitle)
@@ -71,8 +63,6 @@ struct ListenMapView: View {
     private func legend(_ shows: [(name: String, count: Int)]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: DS.Space.s) {
-                // A filter per show, on or off: the system's toggle button on a solid backing
-                // (content controls sit on solid surfaces; glass is the navigation layer).
                 ForEach(shows, id: \.name) { show in
                     ChoiceChip(isOn: Binding(get: { !hidden.contains(show.name) },
                                              set: { on in
@@ -80,7 +70,6 @@ struct ListenMapView: View {
                                              })) {
                         HStack(spacing: 6) {
                             Circle().fill(listenColor(show.name)).frame(width: 10, height: 10)
-                            // The name alone: a count beside it read as a total, not a filter.
                             Text(show.name).lineLimit(1)
                         }
                     }

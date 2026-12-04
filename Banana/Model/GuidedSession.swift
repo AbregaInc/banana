@@ -2,15 +2,6 @@
 import Combine
 import Foundation
 
-/// Where a guided workout is: which exercise, which set, resting or working, and when the
-/// current timed phase ends.
-///
-/// This used to be `@State` on the coach screen, counting down one `Task.sleep` at a time. Two
-/// things broke that. The iOS tree is thrown away a moment after the app backgrounds
-/// (`AppVisibility`), so locking the phone between sets lost the whole session. And a countdown
-/// that only moves while its view is on screen stops whenever the phone is locked. Here the
-/// timed phases are deadlines on the wall clock, so time spent away still counts, and `tick`
-/// catches up on whatever finished meanwhile.
 struct GuidedSession: Codable, Equatable {
     enum Outcome: Equatable { case running, finished }
 
@@ -19,17 +10,12 @@ struct GuidedSession: Codable, Equatable {
     var index = 0
     var setNumber = 1
     var resting = false
-    /// What comes after the rest that's running.
     var pendingIndex = 0
     var pendingSet = 1
     var completed: [String] = []
-    /// When the running timed phase (a rest, or a timed exercise) ends. nil for rep-based work,
-    /// which waits for "Complete set".
     var phaseEndsAt: Date?
     var paused = false
-    /// Seconds left in a timed phase that was paused.
     var remainingWhenPaused: Int?
-    /// When the last set ended — earlier than "now" if it ran out while the phone was locked.
     var finishedAt: Date?
 
     init(plan: WorkoutPlan, now: Date) {
@@ -42,14 +28,12 @@ struct GuidedSession: Codable, Equatable {
         plan.exercises[min(index, plan.exercises.count - 1)]
     }
 
-    /// Whole seconds left in the timed phase, rounded up so "1" shows until it's really over.
     func remaining(at now: Date) -> Int {
         if let frozen = remainingWhenPaused { return frozen }
         guard let end = phaseEndsAt else { return 0 }
         return max(0, Int(end.timeIntervalSince(now).rounded(.up)))
     }
 
-    /// "Complete set", or a timed exercise running out at `t`.
     @discardableResult
     mutating func completeSet(in plan: WorkoutPlan, at t: Date) -> Outcome {
         let item = item(in: plan)
@@ -72,14 +56,12 @@ struct GuidedSession: Codable, Equatable {
         return .running
     }
 
-    /// A phase started while paused starts paused: its full length waits for Resume.
     private mutating func freezeIfPaused(at t: Date) {
         guard paused else { return }
         remainingWhenPaused = phaseEndsAt.map { max(0, Int($0.timeIntervalSince(t).rounded(.up))) }
         phaseEndsAt = nil
     }
 
-    /// "Skip rest", or the rest running out at `t`. A timed exercise starts at once.
     mutating func endRest(in plan: WorkoutPlan, at t: Date) {
         index = min(pendingIndex, plan.exercises.count - 1)
         setNumber = pendingSet
@@ -102,9 +84,6 @@ struct GuidedSession: Codable, Equatable {
         }
     }
 
-    /// Applies every timed phase that ended by `now`, each starting the next at the moment the
-    /// last one ended — so ten minutes away plays out as the workout would have, not as one
-    /// late step. Stops at a rep-based exercise, a pause, or the end of the workout.
     mutating func tick(in plan: WorkoutPlan, now: Date) -> Outcome {
         var guardSteps = plan.exercises.reduce(0) { $0 + $1.sets } * 2 + 2
         while !paused, let end = phaseEndsAt, end <= now, guardSteps > 0 {
@@ -119,13 +98,10 @@ struct GuidedSession: Codable, Equatable {
     }
 }
 
-/// The one guided workout in progress, kept outside the view tree and on disk so neither the
-/// background blank nor iOS reclaiming the app ends it.
 @MainActor
 final class GuidedSessionStore: ObservableObject {
     static let shared = GuidedSessionStore()
     static let defaultsKey = "guidedSession"
-    /// A session untouched for longer than this was abandoned, not paused.
     static let abandonAfter: TimeInterval = 6 * 60 * 60
 
     @Published private(set) var session: GuidedSession? {
@@ -143,7 +119,6 @@ final class GuidedSessionStore: ObservableObject {
         }
     }
 
-    /// The running session for `plan`, starting one if there's none (or one for another plan).
     @discardableResult
     func begin(_ plan: WorkoutPlan, now: Date = Date()) -> GuidedSession {
         if let session, session.planID == plan.id { return session }

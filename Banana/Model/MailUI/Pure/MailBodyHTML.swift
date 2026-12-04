@@ -1,18 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// What a message he wrote is, in the two forms it is sent in: clean HTML and plain text, made
-/// from the contract's `MailText` (what the composer keeps as the draft's body).
-///
-/// **This is the one serialiser, and it is written by hand on purpose.** No system call makes
-/// mail-safe HTML: `NSAttributedString`'s HTML conversion runs WebKit on the main thread and
-/// writes pages of inline style, so it is forbidden in this codebase. What is written here is only
-/// `p`, `br`, `b`, `i`, `u`, `a href`, `ul`/`ol`/`li` and `blockquote`, with everything escaped and
-/// a link kept only if it is `http`, `https` or `mailto`. Nothing a person could paste — a font, a
-/// colour, a size, a script — has anywhere to go.
-///
-/// The plain-text alternative is the same message for a reader that cannot show HTML: lists are
-/// "- " and "1. " lines, a quote is "> " lines, and a link is "text (address)".
 enum MailBodyHTML {
 
     static let bananaSignature: MailDraftPart = {
@@ -28,11 +16,6 @@ enum MailBodyHTML {
         )
     }()
 
-    /// A message as it goes, in its two forms: what he wrote, then his signature, then the original
-    /// he is answering, **each its own part** and none merged into his words. The signature and the
-    /// quote are the engine's prepared fragments and are appended exactly as they came; his words are
-    /// serialised here. The plain text has the signature after the usual "-- " line and the quote as
-    /// "> " lines.
     static func message(body: MailText, signature: MailDraftPart?,
                         quote: MailDraftPart?) -> (html: String, plain: String) {
         var html = Self.html(body)
@@ -50,15 +33,10 @@ enum MailBodyHTML {
         return (html, parts.joined(separator: "\n\n"))
     }
 
-    /// The only schemes a link in a message he writes may have.
     static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
 
-    /// How deep a quote goes: a quote of a quote of a quote, and no further.
     static let maxQuoteDepth = 5
 
-    /// The link as it may be sent: `http`, `https` or `mailto`, with an address in it, and nothing
-    /// that is not printable. Anything else (`javascript:`, `data:`, `file:`, a bare word, a scheme
-    /// hidden among control characters) is not a link and the words it covered are only words.
     static func safeLink(_ url: URL?) -> URL? {
         guard let url, let scheme = url.scheme?.lowercased(), allowedSchemes.contains(scheme) else { return nil }
         let text = url.absoluteString
@@ -71,17 +49,13 @@ enum MailBodyHTML {
         return url
     }
 
-    // MARK: - HTML
-
-    /// The message as HTML: paragraphs, with a line break for each line break inside one; lists;
-    /// quotes. Nothing at all, or only white space, is the empty string.
     static func html(_ text: MailText) -> String {
         let blocks = trimmed(text.blocks)
         guard !blocks.isEmpty else { return "" }
         var out = ""
-        var lines: [String] = []          // the paragraph being gathered
-        var blanks = 0                     // empty lines since the last content
-        var list: Bool?                    // an open list: true if ordered
+        var lines: [String] = []
+        var blanks = 0
+        var list: Bool?
         var quoteDepth = 0
         var quoteLines: [String] = []
 
@@ -108,7 +82,6 @@ enum MailBodyHTML {
             switch block.kind {
             case .quote(let rawDepth):
                 let depth = min(max(rawDepth, 1), maxQuoteDepth)
-                // A quote that begins with nothing is only an empty line.
                 if empty, quoteDepth == 0 {
                     if !lines.isEmpty { flushParagraph(); blanks = 1 } else { blanks += 1 }
                     continue
@@ -135,7 +108,6 @@ enum MailBodyHTML {
                     out += ordered ? "<ol>" : "<ul>"
                     list = ordered
                 }
-                // An item with nothing in it is not a line of the list.
                 if !empty { out += "<li>" + inline(block.runs) + "</li>" }
             case .paragraph, .heading, .preformatted, .rule, .fineprint, .picture, .table:
                 if quoteDepth > 0 { closeQuote() }
@@ -155,11 +127,9 @@ enum MailBodyHTML {
         return out
     }
 
-    /// The runs of one line as HTML. Adjacent runs that look the same are one; a link is `a`, and
-    /// is not also underlined, because it is already.
     private static func inline(_ runs: [MailTextRun]) -> String {
         var out = ""
-        var afterSpace = true      // a space at the start of a line counts as a second one
+        var afterSpace = true
         for run in coalesced(runs) {
             var piece = escaped(run.text, afterSpace: &afterSpace)
             if run.style.contains(.underline), safeLink(run.link) == nil { piece = "<u>" + piece + "</u>" }
@@ -173,15 +143,11 @@ enum MailBodyHTML {
         return out
     }
 
-    /// `& < > " '` made safe. For an address in an attribute, and for anything else that is not
-    /// a line of text.
     static func escaped(_ text: String) -> String {
         var afterSpace = false
         return escaped(text, afterSpace: &afterSpace)
     }
 
-    /// `escaped`, and a line break inside a run made `<br>`, and spaces that a reader would fold
-    /// away (the second of two in a row, or one at the start of a line) kept as `&nbsp;`.
     private static func escaped(_ text: String, afterSpace: inout Bool) -> String {
         var out = ""
         out.reserveCapacity(text.utf8.count)
@@ -203,10 +169,6 @@ enum MailBodyHTML {
         return out
     }
 
-    // MARK: - Plain text
-
-    /// The message as plain text: one line for each line he wrote; lists as "- " and "1. "; a quote
-    /// as "> "; a link as "text (address)", or the address alone where that is what it said.
     static func plain(_ text: MailText) -> String {
         let blocks = trimmed(text.blocks)
         guard !blocks.isEmpty else { return "" }
@@ -258,9 +220,6 @@ enum MailBodyHTML {
         return out
     }
 
-    // MARK: - Shared
-
-    /// Without the empty lines before the first thing said and after the last.
     private static func trimmed(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
         var first = 0
         var last = blocks.count
@@ -269,13 +228,11 @@ enum MailBodyHTML {
         return Array(blocks[first..<last])
     }
 
-    /// Nothing in it but white space.
     private static func isEmpty(_ block: MailTextBlock) -> Bool {
         if case .rule = block.kind { return false }
         return block.runs.allSatisfy { $0.text.allSatisfy(\.isWhitespace) }
     }
 
-    /// Neighbours with the same look are one run, so `<b>a</b><b>b</b>` is never written.
     private static func coalesced(_ runs: [MailTextRun]) -> [MailTextRun] {
         var out: [MailTextRun] = []
         for run in runs where !run.text.isEmpty {

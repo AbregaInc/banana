@@ -1,10 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The signature (MAIL-UX 6.3.4): a block of its own under the text and above the quoted original,
-/// set apart by a dashed line and its name, so it is seen to be a signature and not something he
-/// typed. Editing the text cannot reach it. It has one control: off this message; and when he has
-/// taken it off, the way to put it back.
 struct MailSignatureBlock: View {
     @ObservedObject var model: MailComposerModel
 
@@ -51,7 +47,6 @@ struct MailSignatureBlock: View {
     }
 }
 
-/// A hairline of dashes, for the line a signature sits under.
 private struct MailDashedLine: View {
     var body: some View {
         Rectangle()

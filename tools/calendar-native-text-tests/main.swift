@@ -33,7 +33,6 @@ for text in texts {
             require(zip(layout.lines, layout.lines.dropFirst()).allSatisfy { $0.baseline < $1.baseline }, "Overlapping baselines")
             let first = bitmap(layout, width: width)
             require(first == bitmap(CalendarNativeText(value, width: width, maximumLines: limit), width: width), "Nonrepeatable layout")
-            // Each scanline is bounded by the content width, including emoji/ellipsis overhang.
             let boundary = Int(ceil(width * 2))
             require(first.withUnsafeBytes { raw in
                 let p = raw.bindMemory(to: UInt8.self)
@@ -56,7 +55,6 @@ for width in [CGFloat.zero, -.infinity, .infinity, .nan] {
     cases += 1
 }
 require(CalendarNativeText(attributed(""), width: 90, maximumLines: 2).height == 0, "Empty title has height")
-// Controlled ablation: identical text, width, bitmap and draw; only layout reuse differs.
 let value = attributed(String(repeating: "Meet 👩‍💻 – 東京 tomorrow ", count: 4))
 let cached = CalendarNativeText(value, width: 90, maximumLines: 3)
 var samples: [String: [Double]] = ["rebuild": [], "reuse": []]

@@ -113,7 +113,6 @@ function setPendingSecondaryReads(userText: string, ops: string[]): void {
 
 type MailWorkflowGoal = 'draft_event_from_mail' | 'check_time_from_mail' | 'draft_if_free_from_mail' | 'note_date_from_mail';
 
-// One policy for production and evaluation. Selection cannot execute app capabilities.
 const sections = ['plan', 'mail', 'workouts', 'nutrition', 'notes', 'routines', 'library', 'review', 'assistant', 'settings'];
 const mailWorkflows = ['draft_event_from_mail', 'check_time_from_mail', 'draft_if_free_from_mail', 'note_date_from_mail'];
 const newDomainOps = new Set([
@@ -456,8 +455,6 @@ function normalizeFreeTimeBounds(args: Record<string, any>): void {
 function hasBlockedMailIntent(value: string, availableOps?: ReadonlySet<string>): boolean {
   const normalized = value.toLowerCase().replace(/’/g, "'");
   if (/\b(?:spam|junk)\b/.test(normalized)) return true;
-  // Block explicit mail read prohibitions ("do not read/search my emails"), without blocking
-  // defensive constraints on side effects ("do not create reminders", "without sending").
   if (/\b(?:never|don't|do not)\s+(?:read|search|open|access|check|look)\b[^.!?\n]{0,40}\b(?:mail|mailbox|email|inbox|thread|folder|attachment)\b/.test(normalized)) {
     return true;
   }
@@ -500,10 +497,7 @@ const operationsWithoutEmailEvidence = operations.filter(
 );
 
 function selectionRequest(request: NativeModelRequest, availableOperations: string[]): NativeModelRequest {
-  // State and prior messages are evidence, not instructions competing with the capability table.
   const state = appContext(request);
-  // Cross-module workflows have a source capability and a source reference.
-  // Do not offer a read of personal mail to interpret a request about a different domain.
   const selectable: NativeToolDefinition =
     availableOperations === operations
       ? selection
@@ -532,7 +526,6 @@ function selectionRequest(request: NativeModelRequest, availableOperations: stri
   };
 }
 
-// Decode the tool envelope, including string-wrapped results from earlier adapters.
 function toolData(result: NativeToolResultMessage): any {
   const value = JSON.parse(result.text);
   return typeof value === 'string' ? JSON.parse(value) : value;
@@ -571,7 +564,6 @@ function asksForInboxTriage(value: string): boolean {
   );
 }
 
-// A thread identifier is separate from the fact requested inside that thread.
 function threadReference(value: string): string {
   const masked = value.replace(/"(?:\\.|[^"\\])*"|“[^”]*”/g, (match) => ' '.repeat(match.length));
   const marker = masked.match(/\b(e-?mail|thread|message|conversation)\s+(?:say|says|said|mentions?|tell|include|contain|report|suggest)\b/i);
@@ -586,8 +578,6 @@ function groundedMailTerms(terms: string[], reference: string): boolean {
     terms.length > 0 &&
     terms.every((term) => {
       if (all.has(term)) return true;
-      // Mail's index matches word prefixes. A regular singular can therefore
-      // retrieve the supplied plural. Keep quoted text literal and reject arbitrary stems.
       if (!/^[a-z]{3,}$/.test(term)) return false;
       const suffix = /(?:s|x|z|ch|sh)$/.test(term) ? 'es' : 's';
       return unquoted.has(term + suffix);
@@ -698,8 +688,6 @@ function asksForEmailEventDraft(value: string): boolean {
   );
 }
 
-// Validate conditions independently of the capability classifier. Its choice is a
-// proposal and cannot replace an unsupported predicate with "when free".
 function calendarDraftCondition(value: string): 'none' | 'free' | 'unsupported' {
   const words = hideQuotedData(value).toLowerCase().replace(/’/g, "'");
   const checksFree = /\bcheck (?:if|whether|that) i(?:'m| am) (?:free|available)\b/.test(words);
@@ -710,8 +698,6 @@ function calendarDraftCondition(value: string): 'none' | 'free' | 'unsupported' 
   if (conditions.length !== 1) return 'unsupported';
   const condition = conditions[0];
   if (['unless', 'depending on', 'subject to', 'only after'].includes(condition[0])) return 'unsupported';
-  // A leading condition ends where the user's action starts. A trailing condition
-  // must match in full so additional qualifications cannot silently disappear.
   const index = condition.index ?? 0;
   let predicate = clauses.slice(index + condition[0].length).trim().replace(/[.!?]+$/, '');
   if (!clauses.slice(0, index).trim().replace(/^only$/, '')) {
@@ -724,7 +710,6 @@ function calendarDraftCondition(value: string): 'none' | 'free' | 'unsupported' 
 
 const conditionLimit = 'I can check whether you’re free before opening a Calendar draft. I couldn’t verify the condition you specified.';
 
-// For explicit commands and transcripts written before the workflow was recorded.
 function explicitMailGoal(value: string): MailWorkflowGoal | null {
   const words = hideQuotedData(value);
   if (!/\b(?:thread|e-?mail|message)\b/i.test(words)) return null;
@@ -761,7 +746,6 @@ function mailGoal(messages: NativeMessage[], result: NativeToolResultMessage | u
   const read = readCallFor(messages, result, ['read_mail_thread']);
   const afterRead = read?.arguments?.afterRead;
   if (typeof afterRead === 'string' && mailWorkflows.includes(afterRead)) return afterRead;
-  // Older transcripts did not carry a goal; infer only explicit, bounded commands.
   return explicitMailGoal(messages.findLast(isUser)?.text ?? '');
 }
 
@@ -806,8 +790,6 @@ interface ManualTimeResolution {
   answer?: string;
 }
 
-// Verify the reply, re-read evidence and scope before using the person's replacement
-// times. A changed source might include a cancellation or a different booking.
 function validatedManualTime(messages: NativeMessage[], result: NativeToolResultMessage): ManualTimeResolution | null {
   const stamped = readCallFor(messages, result, ['read_mail_thread'])?.arguments?.userInterval as { start: string; end: string } | undefined;
   if (!stamped) return null;
@@ -878,7 +860,6 @@ function threadChoice(request: NativeModelRequest): NativeModelResult | null {
   let previous = messages.slice(previousUser + 1, -1);
   const retryQuestion = 'Which numbered thread did you mean?';
   if (question === retryQuestion) {
-    // Keep the last actual list while the person corrects an invalid selection.
     const list = messages.findLastIndex((m) => isToolResult(m) && ['read_mail_thread', 'read_mail_attachments'].includes(m.toolName));
     if (list >= 0) previous = [messages[list]];
   }
@@ -1047,7 +1028,6 @@ async function answerInbox(request: NativeModelRequest, generate: NativeGenerate
   try {
     inbox = !result.isError ? (JSON.parse(result.text) as { mailbox?: string; threads?: InboxThreadItem[]; hasMore?: boolean; nextCursor?: string }) : null;
   } catch {
-    /* unavailable */
   }
   if (!Array.isArray(inbox?.threads)) return text('I couldn’t check the mailbox. Open Email and try again.');
   if (!inbox.threads.length) {
@@ -1483,7 +1463,6 @@ export async function routeGeneration(
     if (calls.length > 1 && !allowMultiSelect) {
       return text(questions.intent);
     }
-    // Native tool results establish effects; do not publish a model's premature success claim.
     return calls.length ? { content: calls } : result;
   };
   const turn = request.messages.at(-1);
@@ -1514,7 +1493,6 @@ export async function routeGeneration(
           return text(result.answer);
         }
       } catch {
-        /* fall through to the coverage explanation */
       }
     }
     return text('I couldn’t verify that time on the included Google calendars.');
@@ -1541,7 +1519,6 @@ export async function routeGeneration(
   if (last && isToolResult(last) && last.toolName === 'read_mail_inbox') return answerInbox(request, generate, signal);
   if (last && isToolResult(last) && last.toolName === 'read_mail_attachments') return answerAttachments(request, generate, signal);
   if (last && isToolResult(last) && last.toolName === 'search_mail') return answerSearchMail(request, generate, signal);
-  // Tool-result continuations need grounded synthesis, not a new routing decision.
   if (!request.tools.length) return generate(request, signal);
   if (last && isToolResult(last) && !last.isError && last.toolName === 'list_calendar_events' && request.tools.some((t) => t.name === 'list_calendar_events')) {
     const lastUser = request.messages.findLastIndex(isUser);
@@ -1855,8 +1832,6 @@ export async function routeGeneration(
   if (operation === 'clarify') {
     const missing = choice.missing ?? choice.requirements.find((value) => Object.hasOwn(questions, value));
     if (missing && Object.hasOwn(questions, missing)) return text(questions[missing]);
-    // A valid classification can omit its optional field. Repair just that
-    // field with a required finite schema; never expose executable app tools.
     const resolved = await generate(
       {
         ...request,
@@ -2086,7 +2061,6 @@ export async function routeGeneration(
   for (const action of actions) {
     if (action.name === 'read_nutrients') {
       if (action.arguments.period) {
-        // Relative ranges are resolved by the native clock, never by generated dates.
         delete action.arguments.start;
         delete action.arguments.end;
       } else if (action.arguments.start || action.arguments.end) {
@@ -2109,14 +2083,11 @@ export async function routeGeneration(
       if (!(foodSearch && word === '') && (!word || !nutrientMetrics.has(word) || !new RegExp('\\b' + word + '\\b', 'i').test(hideQuotedData(latest)) || nutrientMetrics.get(word) !== action.arguments.metric)) {
         return text(nutritionDataLimit);
       }
-      // Reading facts to answer a question must not open a chart or stop synthesis.
       action.arguments.responseMode = choice.nutritionPresentation === true ? 'view' : 'answer';
     }
   }
   if (operation === 'prepare_event') {
     for (const action of actions) {
-      // Resolve only the native API's finite date vocabulary. A model's guessed
-      // date is not evidence. Earlier input is eligible only in an active time clarification.
       const users = request.messages.filter(isUser);
       const previous = request.messages.slice(0, -1).filter(isAssistant).at(-1);
       const clarifying = previous?.content?.some?.((p) => p.type === 'text' && p.text === questions.time);

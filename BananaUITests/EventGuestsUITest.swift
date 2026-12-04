@@ -1,13 +1,9 @@
 import XCTest
 
-/// Guests on an event that already exists: add one, take one off, in the editor every device
-/// shares. On a sample event (`--event-editor`); nothing is saved, so no calendar is touched.
 final class EventGuestsUITest: XCTestCase {
 
     private func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        // `--guest-fixtures`: people to match without calendars or contacts, so typing in the
-        // guest field never raises the Contacts permission sheet over the test.
         app.launchArguments = arguments + ["--guest-fixtures", "--disable-icloud", "--no-space-sync", "--ui-audit", "-onboardingCompleted", "YES"]
         app.withoutSpaceSync()
         app.launch()
@@ -25,7 +21,6 @@ final class EventGuestsUITest: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    /// Scroll until it's on screen: a Form is lazy, and Guests is below the fold.
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeUp() }
     }
@@ -78,7 +73,6 @@ final class EventGuestsUITest: XCTestCase {
 
         let field = element(app, "eventEditor.guestField")
         reveal(field, in: app)
-        // Two guests can go; the organizer (you) has no remove button.
         let removes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove '"))
         XCTAssertEqual(removes.count, 2)
         XCTAssertTrue(app.staticTexts["Organizer"].exists)

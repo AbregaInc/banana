@@ -1,7 +1,6 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// Estimates from the logged food reference and portion, never invented nutrient values.
 enum FoodNutrientIntake {
     struct Reference: Codable, Equatable, Sendable {
         var source: String
@@ -21,7 +20,6 @@ enum FoodNutrientIntake {
     struct Catalog: Sendable { var definition: Definition; var values: [String: Double] }
     struct Day: Codable, Equatable, Sendable {
         var date: String
-        /// Nil means no quantified food, not zero intake.
         var amount: Double?
         var quantifiedItems = 0
         var unknownItems = 0
@@ -60,7 +58,6 @@ enum FoodNutrientIntake {
         value.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
-    /// Called off the main actor. The supplied lookup batches IDs on one read-only connection.
     static func report(nutrient: String, start: Date, end: Date, meals: [MealEntry], calendar: Calendar = .current,
                        lookup: (String, Set<String>) -> Catalog? = { FoodDatabase.nutrientCatalog($0, foodIDs: $1) }) throws -> Report {
         let start = calendar.startOfDay(for: start), end = calendar.startOfDay(for: end)
@@ -82,7 +79,6 @@ enum FoodNutrientIntake {
             for item in meal.items {
                 let id = item.reference?.id
                 var grams = item.grams
-                // An explicit mass can be recovered from older records without assuming a serving.
                 if grams == nil, let quantity = FoodPhrase.quantity(item.serving), case .mass(let mass) = quantity.unit {
                     grams = quantity.amount * mass
                 }

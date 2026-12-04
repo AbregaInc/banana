@@ -1,4 +1,3 @@
-// The real Google and APNs ports against a fake fetch, the crypto, and the SQLite adapter.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -11,7 +10,6 @@ import { base64url, constantTimeEqual, createVault, fromBase64 } from "../src/cr
 import { sqlite } from "../src/adapters/sqlite.js";
 
 const random = (n) => crypto.getRandomValues(new Uint8Array(n));
-// Every migration file, in name order: each is applied once.
 const MIGRATION_FILES = readdirSync(new URL("../migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort();
 const tokenVault = createVault(base64url(new Uint8Array(32).fill(9)), random);
 
@@ -38,7 +36,6 @@ test("google: the code is traded with the web client and an empty redirect", asy
   const sent = new URLSearchParams(fetch.calls[0].body);
   assert.equal(fetch.calls[0].url, "https://oauth2.googleapis.com/token");
   assert.deepEqual(Object.fromEntries(sent), { client_id: config.googleClientId, client_secret: "secret", code: "4/code", grant_type: "authorization_code", redirect_uri: "" });
-  // The access token from the trade is reused.
   assert.deepEqual(await google.refresh("rt"), { accessToken: "at", expiresAt: NOW + 3599_000 });
   assert.equal(fetch.calls.length, 1);
 });
@@ -113,10 +110,9 @@ test("apns: the provider JWT is ES256 and verifies with the matching public key"
   const [header, claims, signature] = jwt.split(".");
   assert.deepEqual(JSON.parse(new TextDecoder().decode(fromBase64(header))), { alg: "ES256", kid: "KEY123ABCD" });
   assert.deepEqual(JSON.parse(new TextDecoder().decode(fromBase64(claims))), { iss: "TEAM123456", iat: NOW / 1000 });
-  assert.equal(fromBase64(signature).length, 64); // r||s, not DER
+  assert.equal(fromBase64(signature).length, 64);
   assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, publicKey, fromBase64(signature), new TextEncoder().encode(`${header}.${claims}`)));
 
-  // Reused for 50 minutes, then a new one; production goes to the production host.
   clock += 49 * 60 * 1000;
   await apns.send({ token: "cd".repeat(32), env: "production", topic: "t.t", payload: {} });
   assert.equal(fetch.calls[1].headers.authorization, call.headers.authorization);
@@ -135,13 +131,11 @@ test("apns: every isolate shares one provider token, replaced at most once per 2
   const fetch = fakeFetch({ status: 200, body: {} });
   const push = (apns) => apns.send({ token: "ab".repeat(32), env: "production", topic: "t", payload: {} });
   const bearerOf = (i) => fetch.calls[i].headers.authorization;
-  // Two isolates (a Worker and a mailbox's Durable Object) push: the second adopts the first's token.
   const worker = createApns(config, fetch, () => clock, tokens), mailbox = createApns(config, fetch, () => clock, tokens);
   await push(worker);
   clock += 1000;
   await push(mailbox);
   assert.equal(bearerOf(1), bearerOf(0));
-  // A third isolate started 49 minutes later still adopts it; at 50 minutes one new token is made and shared.
   clock = NOW + 49 * 60 * 1000;
   await push(createApns(config, fetch, () => clock, tokens));
   assert.equal(bearerOf(2), bearerOf(0));
@@ -150,7 +144,6 @@ test("apns: every isolate shares one provider token, replaced at most once per 2
   assert.notEqual(bearerOf(3), bearerOf(0));
   await push(worker);
   assert.equal(bearerOf(4), bearerOf(3), "the other isolate takes the new one, it does not make its own");
-  // Apple refuses a token (403): it is replaced at once, whatever its age, and the others follow.
   const refusing = fakeFetch({ status: 403, body: { reason: "InvalidProviderToken" } });
   const refused = createApns(config, refusing, () => clock, tokens);
   await push(refused);
@@ -168,7 +161,6 @@ test("apns: Apple's TooManyProviderTokenUpdates makes an isolate read the shared
   const tokens = sharedProviderTokens(db, tokenVault);
   const config = { apnsKey: pem, apnsKeyId: "K", apnsTeamId: "T" };
   let clock = NOW;
-  // An isolate that made its own token while the store was briefly unreadable.
   const broken = { read: async () => { throw new Error("db"); }, offer: async () => { throw new Error("db"); } };
   const limited = fakeFetch({ status: 429, body: { reason: "TooManyProviderTokenUpdates" } });
   const lone = createApns(config, limited, () => clock, broken);
@@ -178,7 +170,7 @@ test("apns: Apple's TooManyProviderTokenUpdates makes an isolate read the shared
   await other.send({ token: "ab", env: "production", topic: "t", payload: {} });
   const shared = (await tokens.read("K")).token;
   assert.notEqual(own, `bearer ${shared}`);
-  Object.assign(broken, tokens);   // the store answers again
+  Object.assign(broken, tokens);
   clock += 1000;
   await lone.send({ token: "ab", env: "production", topic: "t", payload: {} });
   assert.equal(limited.calls[1].headers.authorization, `bearer ${shared}`);
@@ -215,7 +207,6 @@ test("sqlite: migrations apply once, and a database exported from D1 isn't migra
     assert.deepEqual(again.raw.prepare("SELECT name FROM migrations_applied").all().map((r) => r.name), MIGRATION_FILES);
     again.close();
 
-    // As `wrangler d1 export` leaves it: the tables and wrangler's own record of the migration.
     const exported = join(dir, "d1.db");
     const raw = new DatabaseSync(exported);
     raw.exec("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)");
@@ -227,7 +218,6 @@ test("sqlite: migrations apply once, and a database exported from D1 isn't migra
     raw.exec("CREATE TABLE watches (channel_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, google_sub TEXT NOT NULL, calendar_id TEXT NOT NULL, resource_id TEXT, secret TEXT NOT NULL, expires_at BIGINT, status TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0, retry_at BIGINT, created_at BIGINT NOT NULL)");
     raw.close();
     const moved = sqlite(exported);
-    // 0001 came with the export; 0002 to 0004 are applied here.
     assert.deepEqual(moved.raw.prepare("SELECT name FROM migrations_applied").all().map((r) => r.name), MIGRATION_FILES);
     moved.close();
   } finally {
@@ -302,7 +292,7 @@ test("google (booking): calendar list, events made, read, moved and deleted, fre
   assert.match(insert.url, /calendars\/cal%40x\/events\?conferenceDataVersion=1&sendUpdates=all/);
   assert.deepEqual(await google.patchEvent("at", "cal@x", "e1", { attendees: [] }, { sendUpdates: "all" }), { id: "e1" });
   assert.equal(seen.at(-1).method, "PATCH");
-  await google.deleteEvent("at", "cal@x", "e1", { sendUpdates: "none" });   // 410 counts as deleted
+  await google.deleteEvent("at", "cal@x", "e1", { sendUpdates: "none" });
   assert.deepEqual(await google.freeBusy("at", { timeMin: "a", timeMax: "b" }), [{ start: "2026-10-20T10:00:00Z", end: "2026-10-20T11:00:00Z" }]);
   assert.deepEqual(JSON.parse(seen.at(-1).body), { timeMin: "a", timeMax: "b", items: [{ id: "primary" }] });
   const who = await google.exchangeCode("c", { redirectUri: "https://book.example/b/connect/callback" });
@@ -345,10 +335,8 @@ test("apns: the shared provider token is stored sealed; a plain row from before 
   assert.match(row.token, /^v1\./);
   assert.ok(!row.token.includes(jwt) && !row.token.includes(jwt.split(".")[2]), "the JWT is not in the row");
   assert.equal((await tokens.read("KEYSEALED1")).token, jwt);
-  // Sealed for this key id: another id's row can't stand in for it.
   await db.run("INSERT INTO apns_provider_tokens (key_id, token, token_sha256, issued_at) SELECT 'OTHERKEY01', token, token_sha256, issued_at FROM apns_provider_tokens WHERE key_id = ?", "KEYSEALED1");
   assert.equal(await tokens.read("OTHERKEY01"), null);
-  // A plain row (stored before 0041): treated as absent and removed; a fresh token is made and kept.
   await db.run("INSERT INTO apns_provider_tokens (key_id, token, issued_at) VALUES (?, ?, ?)", "KEYPLAIN01", "plain.jwt.value", NOW);
   assert.equal(await tokens.read("KEYPLAIN01"), null);
   assert.ok(!(await db.first("SELECT 1 AS x FROM apns_provider_tokens WHERE key_id = ?", "KEYPLAIN01")));

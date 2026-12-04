@@ -121,7 +121,6 @@ def results(bundle):
 
 
 def execute_tests(args, log):
-    # Kill the entire test command's process group on timeout/interruption, not just its lock shell.
     process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         return process.wait(timeout=300)
@@ -136,7 +135,6 @@ def execute_tests(args, log):
 
 
 def validate_receipt(receipt, identity, harness, summary, tree):
-    # JSON turns UUID tuples into lists. Compare their canonical representation.
     if json.dumps(receipt.get("candidate"), sort_keys=True) != json.dumps(identity, sort_keys=True):
         raise ValueError("Evidence belongs to different candidate contents, source, SDK or symbols")
     if receipt.get("harnessSHA256") != harness:
@@ -147,7 +145,6 @@ def validate_receipt(receipt, identity, harness, summary, tree):
     if not environment.get("osBuild"):
         raise ValueError("Evidence has no macOS build number")
     tested = runtime_version(environment.get("osVersion", ""))
-    # Check XCTest's own runtime metadata too, rather than trusting only the receipt.
     devices = tree.get("devices", [])
     if len(devices) != 1 or runtime_version(devices[0].get("osVersion", "")) != tested:
         raise ValueError("XCTest runtime does not match the recorded macOS version")
@@ -173,7 +170,6 @@ def verify(archive, evidence, expected_build=None):
                                          and receipt["environment"]["osBuild"] == REGRESSION_OS_BUILD)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             failures.append(f"{file.parent}: {error}")
-    # Keep failed attempts, even when a later, complete run supplies passing evidence.
     for failure in failures:
         print("Retained non-passing evidence:", failure, file=sys.stderr)
     missing = required - covered
@@ -223,8 +219,6 @@ def run(archive, out, interactive):
     if '"IOConsoleLocked" = Yes' in command(["ioreg", "-n", "Root", "-d1", "-l"]):
         raise ValueError("Unlock the dedicated test desktop first")
     automation = subprocess.run(["automationmodetool"], capture_output=True, text=True, timeout=15)
-    # XCTest activates Automation Mode for its session. It is normally disabled beforehand;
-    # the prerequisite for unattended CI is that activation will not ask for authentication.
     if automation.returncode or "DOES NOT REQUIRE user authentication" not in (automation.stdout + automation.stderr):
         raise ValueError("Configure Automation Mode without authentication in the dedicated test account first")
     app, identity = candidate(archive)

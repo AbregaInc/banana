@@ -1,4 +1,3 @@
-// Evaluate the exact production routing function against an owned local worker.
 import { routeGeneration } from '../pi-host-proof/runtime/capability-routing.ts';
 const canonical=value=>Array.isArray(value)?value.map(canonical):value && typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
 let input='';for await(const chunk of process.stdin)input+=chunk;

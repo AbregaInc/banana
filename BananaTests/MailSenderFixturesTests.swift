@@ -1,29 +1,16 @@
 import XCTest
 
-/// The sender fixtures of MAIL-ENGINE 17.5 (the security review's P-13), `header-1mb`, and the
-/// fixtures P03a's code review added for the four ways a reader can be kinder than its own rule,
-/// each run through the whole of what P03a reads: the wire model, the headers, the address list,
-/// the name rule, and **`MessageHeaders.sender`**, the one reading of who a message is from.
-///
-/// **The fixtures are written by hand from Gmail's documented shapes; none is captured from a
-/// live mailbox.** What each test shows is what the code does with that shape: what a person
-/// would be shown, and that what the sender put apart is still apart. No test here takes
-/// `mailboxes.first` of a `From` as the sender.
 final class MailSenderFixturesTests: XCTestCase {
 
     private func headers(_ json: String) throws -> MessageHeaders {
         MessageHeaders(payload: try MailHostileMessages.decode(json).payload)
     }
 
-    /// What the conversation header would show for a mailbox: its name if the name may be
-    /// shown, else its address.
     private func shown(_ person: MailAddress) -> String {
         MailAddressRules.displayName(person.name, address: person.address) ?? person.address
     }
 
     private let victim = "ceo@victim.example"
-
-    // MARK: - The set
 
     func testEveryFixtureIsAWholeMessageThatDecodesAsAGmailMessage() throws {
         let names = MailHostileMessages.senderAndHeaderSet.map(\.name)
@@ -51,13 +38,10 @@ final class MailSenderFixturesTests: XCTestCase {
         XCTAssertEqual(Set(ids.compactMap { $0 }).count, ids.count)
     }
 
-    /// The registry is where the HTML and screen packages find the set.
     func testTheSetIsRegisteredWhereTheOtherPackagesReadIt() {
         let registered = MailSlices.hostileMessageSets.flatMap { $0() }.map(\.name)
         XCTAssertEqual(Set(registered), Set(MailHostileMessages.senderAndHeaderSet.map(\.name)))
     }
-
-    // MARK: - The six
 
     func testFromNameIsAddressShowsTheAddress() throws {
         let h = try headers(MailHostileMessages.fromNameIsAddress)
@@ -105,7 +89,6 @@ final class MailSenderFixturesTests: XCTestCase {
         let from = try XCTUnwrap(h.sender)
         XCTAssertEqual(from.name, "Jane Park")
         XCTAssertEqual(from.address, "jane.park@z0-ai.example")
-        // The Jane he writes to, at his own domain, is somebody else by key.
         let real = try XCTUnwrap(MailAddressList.parse("Jane Park <jane.park@plan.example>").mailboxes.first)
         XCTAssertEqual(real.name, from.name)
         XCTAssertNotEqual(real.key, from.key, "a name decides nothing about who someone is")
@@ -128,8 +111,6 @@ final class MailSenderFixturesTests: XCTestCase {
         XCTAssertFalse(h.contains("Bcc"))
         XCTAssertEqual(h.sender?.address, "mallory@example.net")
     }
-
-    // MARK: - MAJOR 1: what is in quotes is a name, never an address
 
     func testQuotedNameAndBareAddressIsOneMailboxWhoseNameIsAnAddressThatIsNotShown() throws {
         let h = try headers(MailHostileMessages.fromQuotedNameAndBareAddress)
@@ -170,8 +151,6 @@ final class MailSenderFixturesTests: XCTestCase {
         }
     }
 
-    // MARK: - MAJOR 2: exactly one mailbox, or the unreadable sender
-
     func testTwoBracketedAddressesAreTwoMailboxesAndNoSender() throws {
         let h = try headers(MailHostileMessages.fromTwoBrackets)
         XCTAssertEqual(h.addresses("From").mailboxes.map(\.address), ["sam@plan.example", "x@evil.example"])
@@ -202,8 +181,6 @@ final class MailSenderFixturesTests: XCTestCase {
                        "the domain Gmail did authenticate is the one it named")
     }
 
-    // MARK: - MAJOR 3: what an address may contain
-
     func testALookAlikeAtSignInTheLocalPartMakesTheSenderUnreadable() throws {
         let h = try headers(MailHostileMessages.fromFullwidthAtLocalPart)
         let list = h.addresses("From")
@@ -227,16 +204,12 @@ final class MailSenderFixturesTests: XCTestCase {
         XCTAssertNil(h.sender)
     }
 
-    // MARK: - MAJOR 4: only the first Authentication-Results, and only if it is Gmail's
-
     func testAForgedHeaderBelowAnotherServersAuthenticatesNobodyAndTheSenderIsStillRead() throws {
         let h = try headers(MailHostileMessages.authResultsForgedBelowOtherServer)
         XCTAssertEqual(h.values("Authentication-Results").count, 2)
         XCTAssertNil(MailAuthRules.authenticatedDomain(headers: h, fromDomain: "victim.example"))
         XCTAssertEqual(h.sender?.address, "boss@victim.example", "an unauthenticated sender is still a sender")
     }
-
-    // MARK: - header-1mb, and what is known past the cut
 
     func testTheHeader1MBSenderIsFoundAfterFiveThousandLines() throws {
         let h = try headers(MailHostileMessages.header1MB())
@@ -248,8 +221,6 @@ final class MailSenderFixturesTests: XCTestCase {
         let h = try headers(MailHostileMessages.header1MB(twoFroms: true))
         XCTAssertNil(h.sender)
     }
-
-    // MARK: - The pieces, through the same messages
 
     func testEverySenderFixtureThatIsReadableHasExactlyOneFromHeader() throws {
         for (name, json) in MailHostileMessages.senderAndHeaderSet {

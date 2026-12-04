@@ -1,7 +1,5 @@
 import XCTest
 
-/// One item of a meal scanned from its package: the scan replaces the item it was asked for,
-/// whatever the names say — here the side salad, though the food is gnocchi.
 final class ScanOneItemUITest: XCTestCase {
     func testScanningForOneItemReplacesThatItem() {
         let app = XCUIApplication()
@@ -10,17 +8,14 @@ final class ScanOneItemUITest: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.staticTexts["Gnocchi"].waitForExistence(timeout: 10), app.debugDescription)
-        // A Form is lazy: a row scrolled past is absent, not just off screen.
         func reveal(_ element: XCUIElement) {
             var swipes = 0
             while !(element.exists && element.isHittable), swipes < 6 { app.swipeUp(); swipes += 1 }
         }
-        // The item's own menu (its "…"), then Replace by scanning in it.
         let itemMenu = app.buttons.matching(NSPredicate(format: "identifier == %@ AND value == %@",
                                                         "foodText.itemMenu", "Side salad")).firstMatch
         reveal(itemMenu)
         if !itemMenu.exists {
-            // Closed: open the salad's row first.
             let salad = app.staticTexts["Side salad"]
             reveal(salad)
             salad.tap()
@@ -49,8 +44,6 @@ final class ScanOneItemUITest: XCTestCase {
         app.launch()
 
         let rice = app.buttons.matching(identifier: "mealReview.food").matching(NSPredicate(format: "label CONTAINS %@", "White rice")).firstMatch
-        // `--meal-review` opens the day's review at launch; now and then a sheet asked for that
-        // early isn't shown, and the page's own row opens it as a finger would.
         if !rice.waitForExistence(timeout: 6) {
             let day = app.buttons["mealInbox.reviewDay"].firstMatch
             if day.waitForExistence(timeout: 5) { day.tap() }

@@ -1,4 +1,3 @@
-// Fresh synthetic requests from the actual public Banana extension registrations/sections.
 import { build } from '../pi-host-proof/runtime/node_modules/esbuild/lib/main.js';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';

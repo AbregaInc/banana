@@ -3,19 +3,10 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// Attachments in memory for the sample mailbox, as the contract's members say them: a file added
-/// to a draft is **copied** into a folder of this launch's own (`MailSampleFiles`), never read
-/// whole and never under the app's data directory; a message's attachment has its bytes made
-/// when it is asked for (`fetchAttachment`), as a small stand-in of the right type.
-///
-/// Nothing here is sent anywhere. The folders are swept by the next launch.
 extension MailFixtureSource {
-
-    // MARK: - On a draft
 
     func addAttachment(_ file: URL, to draft: MailDraftID) async -> MailDraftAttachment? {
         guard drafts[draft] != nil else { return nil }
-        // Taken off a moment ago and brought back (Undo): the same one, as it was.
         if let index = removedFiles[draft]?.firstIndex(where: { $0.file == file }) {
             let back = removedFiles[draft]!.remove(at: index)
             attach(back, to: draft)
@@ -32,7 +23,6 @@ extension MailFixtureSource {
 
     func removeAttachment(_ id: String, from draft: MailDraftID) {
         guard var stored = drafts[draft], let index = stored.attachments.firstIndex(where: { $0.id == id }) else { return }
-        // The file stays where it is, so that Undo can bring it back; the next launch sweeps it.
         removedFiles[draft, default: []].append(stored.attachments.remove(at: index))
         stored.encodedBytes = Self.encodedBytes(of: stored)
         drafts[draft] = stored
@@ -45,15 +35,10 @@ extension MailFixtureSource {
         drafts[draft] = stored
     }
 
-    /// What it would weigh as sent: its files encoded, and its words.
     nonisolated static func encodedBytes(of draft: MailDraft) -> Int {
         MailAttachmentSize.encoded(draft.attachments.map(\.bytes)) + MailPlainText.string(draft.body).utf8.count
     }
 
-    // MARK: - A forward carries what the message had
-
-    /// The original's attachments, as a forward's own: each as the size it was sent at, with a
-    /// stand-in file to look at. A reply carries none.
     func forwardedAttachments(of message: MailMessage, in draft: MailDraftID) async -> [MailDraftAttachment] {
         var carried: [MailDraftAttachment] = []
         for original in message.attachments {
@@ -69,7 +54,6 @@ extension MailFixtureSource {
         return carried
     }
 
-    /// The files a sent message carries: what was on the draft, which is where its bytes are.
     nonisolated static func sentAttachments(of draft: MailDraft, message: MailMessageID) -> [MailAttachment] {
         draft.attachments.enumerated().map { part, attached in
             let type = MailAttachmentKind.type(ofName: attached.name)
@@ -80,11 +64,6 @@ extension MailFixtureSource {
         }
     }
 
-    // MARK: - On a message
-
-    /// The bytes of a received attachment, here: a small stand-in of its type, written with its
-    /// quarantine, and then the conversation says where it is. The chip that asked for it is
-    /// waiting and shows nothing until it arrives.
     func attachmentProgress(_ id: MailAttachmentID) -> MailProgress {
         if let existing = attachmentProgresses[id] { return existing }
         let created = MailProgress()
@@ -120,7 +99,6 @@ extension MailFixtureSource {
         }
     }
 
-    /// Writes the stand-in for an attachment and returns where it is.
     private func standInFile(for attachment: MailAttachment, folder: URL, sender: String? = nil) async -> URL? {
         let type = UTType(mimeType: attachment.mimeType)
         let made = MailSampleFiles.standIn(named: attachment.name, actually: attachment.typeMismatch ? type?.preferredFilenameExtension : nil)

@@ -1,12 +1,5 @@
 import Foundation
 
-/// The checkout these tests were built from, for the tests that read the repository's own files.
-///
-/// Not `#filePath`: builds that share the compilation cache between worktrees (tools/config.sh)
-/// compile with the checkout mapped to `/^src`, so `#filePath` names no real folder there, and a
-/// test that skips when a file is missing would skip without saying why. The build writes the
-/// real folder into this bundle's Info.plist as `BananaSourceRoot` (`$(SRCROOT)`, see
-/// BananaTests/Info.plist), which is right however the sources were compiled.
 enum SourceTree {
     static let root: URL = {
         let written = Bundle(for: Marker.self).object(forInfoDictionaryKey: "BananaSourceRoot") as? String

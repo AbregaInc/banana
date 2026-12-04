@@ -3,22 +3,14 @@
 import PhotosUI
 import SwiftUI
 
-/// What a scan corrects a meal with: one of your foods, how much of it, and the item it replaces
-/// (nil: added as a new item).
 struct ScanCorrectionResult {
     var food: MyFood
     var grams: Double
     var replacing: UUID?
 
-    /// The item it becomes — in the replaced item's place, under its id.
     var item: MealItem { ScanCorrection.item(food: food, grams: grams, id: replacing ?? UUID()) }
 }
 
-/// Correcting a meal with the package it came from, without typing: scan its barcode, or
-/// photograph its Nutrition Facts when no database has it (Trader Joe's, mostly), or pick one of
-/// your foods. It becomes one of your foods (`MyFoodsStore`), finds the item it is
-/// (`ScanCorrection.target` — asking with one tap only when the names don't say), and works out
-/// how much from the meal's photo, your usual, or the estimate (`ScanCorrection.startingGrams`).
 struct ScanCorrectionSheet: View {
     struct Item: Identifiable {
         var id: UUID
@@ -27,15 +19,9 @@ struct ScanCorrectionSheet: View {
     }
 
     let items: [Item]
-    /// The meal's photos, for how much was on the plate.
     let photos: [CGImage]
-    /// The item being scanned for, when it was chosen first ("Scan its package" on one item of a
-    /// meal): what's scanned replaces it, whatever the names say.
     var target: UUID? = nil
-    /// A barcode already read (the groceries scanner's, for one no database has): looked up at
-    /// once, so what's left is its label.
     var startingBarcode: String? = nil
-    /// A photo already picked (the groceries list's, one with no barcode in it): read at once.
     var startingPhoto: Data? = nil
     let onApply: (ScanCorrectionResult) -> Void
 
@@ -47,13 +33,9 @@ struct ScanCorrectionSheet: View {
     private enum Stage {
         case start
         case working(String)
-        /// No database has its nutrition: the label, photographed. `name` when the barcode knew it.
         case needLabel(name: String?, barcode: String?, note: String)
-        /// The label is read (`reading`): its numbers to check, and its name (`name`).
         case review(barcode: String?)
-        /// Which item it is, when the names don't say.
         case choosing(MyFood)
-        /// Looking at the meal's photo for how much.
         case sizing(MyFood)
     }
 
@@ -66,7 +48,6 @@ struct ScanCorrectionSheet: View {
     @State private var picked: PhotosPickerItem?
     @State private var finished = false
     @State private var problem: String?
-    /// The label as read, as you correct it.
     @State private var reading: ParsedNutritionLabel?
     @State private var name = ""
     #if os(iOS)
@@ -117,8 +98,6 @@ struct ScanCorrectionSheet: View {
         .task {
             guard case .start = stage else { return }
             #if DEBUG
-            // `--my-foods --label-read`: a label just read, to check; `--label-read-missed`: one
-            // whose fat, carbs and protein weren't.
             let args = ProcessInfo.processInfo.arguments
             if args.contains("--label-read") || args.contains("--label-read-missed") {
                 let missed = args.contains("--label-read-missed")
@@ -144,8 +123,6 @@ struct ScanCorrectionSheet: View {
             }
         }
     }
-
-    // MARK: - Stages
 
     @ViewBuilder private var content: some View {
         switch stage {
@@ -213,7 +190,6 @@ struct ScanCorrectionSheet: View {
             photoButtons(camera: nil, library: "Choose a photo of the package", for: .label)
         }
         #endif
-        // Correcting a meal: one you've had before is a tap. (Adding to the list: it's already there.)
         if !store.foods.isEmpty, !items.isEmpty {
             Section("Your foods") {
                 ForEach(store.foods.prefix(12)) { food in
@@ -251,7 +227,6 @@ struct ScanCorrectionSheet: View {
         return false
     }
 
-    /// The label as read, laid out as it's printed, every number yours to correct; then its name.
     @ViewBuilder private func review(_ label: Binding<ParsedNutritionLabel>) -> some View {
         Section {
             LabeledContent("Servings per container") {
@@ -291,7 +266,6 @@ struct ScanCorrectionSheet: View {
         }
     }
 
-    /// A number off the label, to correct: "11", "2.5".
     private func number(_ value: Binding<Double>, unit: String?) -> some View {
         number(Binding<Double?>(get: { value.wrappedValue }, set: { value.wrappedValue = $0 ?? 0 }), unit: unit)
     }
@@ -307,7 +281,6 @@ struct ScanCorrectionSheet: View {
                 .labelsHidden()
                 #endif
                 .frame(width: 64)
-            // Always the unit's room, so every number on the panel ends in one column.
             Text(unit ?? "").foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
         }
     }
@@ -319,14 +292,10 @@ struct ScanCorrectionSheet: View {
         Task { await found(MyFoods.food(label: reading, name: typed.isEmpty ? fallbackName : typed, barcode: barcode)) }
     }
 
-    // MARK: - Steps
-
     private var fallbackName: String { items.count == 1 ? items[0].name : "Packaged food" }
 
     @State private var sizingTarget: UUID?
 
-    /// A barcode, read live or off a photo. With the photo, a package no database has nutrition
-    /// for is first read from it: the label is often beside the barcode.
     private func scanned(_ raw: String, photo: CGImage? = nil) async {
         problem = nil
         if let barcode = try? BarcodeProductLookup.normalizedBarcode(raw), let mine = store.food(barcode: barcode) {
@@ -356,8 +325,6 @@ struct ScanCorrectionSheet: View {
         }
     }
 
-    /// The Nutrition Facts in a photo of the package, when they're in it. False when they aren't,
-    /// to ask for them.
     private func labelled(_ photo: CGImage?, name: String?, barcode: String?) async -> Bool {
         guard let photo else { return false }
         stage = .working("Reading the label\u{2026}")
@@ -368,11 +335,9 @@ struct ScanCorrectionSheet: View {
         return true
     }
 
-    /// A photo: the package (its barcode, when one shows), the label, or the front for its name.
     private func read(_ data: Data) async {
         problem = nil
         guard let image = PackagePhoto.image(data) else { return }
-        // A first photo with a barcode in it is that product, as if scanned.
         if case .start = stage, let code = await PackagePhoto.barcodes(in: image).first {
             return await scanned(code, photo: image)
         }
@@ -396,12 +361,10 @@ struct ScanCorrectionSheet: View {
         }
     }
 
-    /// A newly scanned food: kept, then applied.
     private func found(_ food: MyFood) async {
         await proceed(store.save(food))
     }
 
-    /// Which item it is: the clear one, or ask.
     private func proceed(_ food: MyFood) async {
         guard !items.isEmpty else { return await size(food, replacing: nil) }
         if let target, items.contains(where: { $0.id == target }) { return await size(food, replacing: target) }
@@ -411,10 +374,8 @@ struct ScanCorrectionSheet: View {
         }
     }
 
-    /// How much: what the photo shows, when a model can see it; else the usual.
     private func size(_ food: MyFood, replacing: UUID?) async {
         var photoServings: Double?
-        // Counting servings in the photo needs a serving to count.
         if !photos.isEmpty, food.servingStated, ServingsFromPhoto.canLook {
             sizingTarget = replacing
             stage = .sizing(food)
@@ -433,30 +394,23 @@ struct ScanCorrectionSheet: View {
     }
 }
 
-/// How a food of yours reads in a list.
 enum MyFoodsText {
-    /// "2/3 cup · 80 g · had 6 times · bought 14 Oct"; "per 100 g" when its package states no
-    /// serving. The calories go on the right of the row (`MyFoodRow`).
     static func detail(_ food: MyFood) -> String {
         var parts = [food.servingStated ? NutritionText.serving(food.servingLabel, grams: food.servingGrams) : "per 100 g"]
         if !food.uses.isEmpty {
             parts.append("had \(food.uses.count == 1 ? "once" : "\(food.uses.count) times")")
         }
-        // Bought since you last had it: when.
         if !food.bought.isEmpty, (food.lastUsed ?? .distantPast) < food.lastBought {
             parts.append("bought \(food.lastBought.formatted(.dateTime.day().month(.abbreviated)))")
         }
         return parts.joined(separator: " \u{00B7} ")
     }
 
-    /// A serving's calories, or 100 g's when no serving is stated.
     static func calories(_ food: MyFood) -> Double {
         food.reference.macros(grams: food.servingStated ? food.servingGrams : 100).calories
     }
 }
 
-/// One of your foods as a row: its name, its serving and when you had it, its calories on the
-/// right. The same in My foods and in a scan's list.
 struct MyFoodRow: View {
     let food: MyFood
 

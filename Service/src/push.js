@@ -1,13 +1,5 @@
-// Silent (and booking alert) pushes to every device of an account, through the APNs port. Used by
-// the routes (src/app.js), the booking jobs and the shared cloud mailboxes (src/mailbox.js).
-
 import { DEVICE_FEATURES, deviceHas } from "./device-features.js";
 
-/** A push to every device of the account (but `except`), recording what APNs said of each
- * (`devices.pushed_at`, `push_status`): the evidence that a push went out, and where. Silent unless
- * `pushType` is "alert" (a booking's news to its host). A push about a `feature` (one of
- * DEVICE_FEATURES, src/device-features.js) goes only to the devices that have it: built in and
- * switched on. Without one it is about the app itself (calendars, sync, booking) and goes to all. */
 export async function pushTo(deps, account, { payload, collapseId, except = null, label = "push", pushType, priority, feature = null }) {
   const { db, now } = deps;
   if (feature !== null && !DEVICE_FEATURES.includes(feature)) throw new Error(`push about an unknown feature: ${feature}`);

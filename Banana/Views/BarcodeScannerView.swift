@@ -8,8 +8,6 @@ import VisionKit
 struct BarcodeScannerView: UIViewControllerRepresentable {
     var onScan: (String) -> Void
     var onError: (String) -> Void
-    /// Keeps scanning after a read, for a bag of shopping: each code is reported once, until a
-    /// different one has been read in between.
     var continuous = false
     var symbologies: [VNBarcodeSymbology] = [.ean8, .ean13, .upce, .code128, .itf14]
     var accepts: (String) -> Bool = { _ in true }
@@ -63,7 +61,6 @@ struct BarcodeScannerView: UIViewControllerRepresentable {
                   case .barcode(let barcode) = addedItems.first,
                   let value = barcode.payloadStringValue, parent.accepts(value) else { return }
             if parent.continuous {
-                // The same package still in view, or picked up again: once.
                 guard value != last else { return }
                 last = value
             } else {

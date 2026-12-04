@@ -2,26 +2,15 @@
 import AppKit
 import SwiftUI
 
-/// The right-hand event drawer: click a meeting anywhere in the planner and the desktop's
-/// spare width shows the whole event — time, place, join link, notes, and every participant
-/// with their RSVP state — read from Google, with Banana's Google editor one click away.
 struct MacEventInspectorView: View {
     let meeting: MeetingInfo
-    /// The narrow, non-observing environment reference (same key `WeekView.swift` installs at
-    /// the app root) — `smart` is only read in the Google sheet's completion callback, never in
-    /// `body`, so an `@EnvironmentObject` here would only buy coarse re-renders.
     @Environment(\.weekSmartStore) private var smartRef
     @ObservedObject private var nav = MacNavigator.shared
 
-    /// The full event, fetched once per meeting. The agenda's `MeetingInfo` has times, place and
-    /// join link but not notes or guests; those come from this read.
     @State private var details: GoogleCalendarEvent?
-    /// Linkified once when `details` arrives rather than on every render — building an
-    /// `NSDataDetector` pass per hover made the drawer feel sticky.
     @State private var notesText: AttributedString?
     @State private var editingGoogle = false
 
-    /// Your reply as last chosen here — shown immediately, before Google and the grid catch up.
     @State private var reply: MeetingResponse?
 
     var body: some View {
@@ -41,7 +30,6 @@ struct MacEventInspectorView: View {
                     .help("Close (Esc)")
                 }
 
-                // Facts as icon rows, one column of glyphs lining everything up.
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     infoRow("clock") {
                         VStack(alignment: .leading, spacing: 1) {
@@ -52,9 +40,6 @@ struct MacEventInspectorView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    // The place, whenever there is one: a meeting with a room and a link has both,
-                    // as the phone's detail shows. Only a "location" that is just the call's own
-                    // link is left out (no physical place, and the Join button says it).
                     if let address = meeting.address, !address.isEmpty,
                        meeting.hasPhysicalLocation || meeting.joinURL == nil {
                         infoRow("mappin.and.ellipse") {
@@ -125,7 +110,6 @@ struct MacEventInspectorView: View {
                 }
                 if let notesText {
                     section("Notes") {
-                        // Invites are mostly links (join URL, dial-ins); keep them clickable.
                         Text(notesText)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
@@ -133,7 +117,6 @@ struct MacEventInspectorView: View {
                     }
                 }
                 HStack(spacing: DS.Space.m) {
-                    // Your own events in full; someone else's invitation for your alerts and show-as.
                     if details?.canEditPersonal != false {
                         Button("Edit event") { editingGoogle = true }
                             .buttonStyle(.secondary)
@@ -150,8 +133,6 @@ struct MacEventInspectorView: View {
             .padding(DS.Space.l)
             .frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
         }
-        // Deliberately NOT a toolbar close button: inspector toolbar items land in the window
-        // toolbar next to the view toggles, crowding them and breaking the header alignment.
         .background(Color(nsColor: .windowBackgroundColor))
         .task(id: meeting.id) { reply = nil; await reload() }
         .sheet(isPresented: $editingGoogle) {
@@ -165,9 +146,6 @@ struct MacEventInspectorView: View {
         }
     }
 
-    /// Yes / No / Maybe, right in the panel: replying used to be reachable only as E then Y/N/M.
-    /// Buttons, not a segmented `Picker`: tapping the answer already shown sends it again, and
-    /// No is never shown as chosen (the event leaves the day), neither of which a picker does.
     private var rsvpRow: some View {
         let current = reply ?? meeting.myResponse
         return HStack(spacing: DS.Space.m) {

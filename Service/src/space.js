@@ -1,12 +1,3 @@
-// One space's data (docs/design/DATA-PLATFORM.md §3, §4, §7): records with a clock per field, their
-// full history, the blob index and the consent row, in the space's own SQLite database.
-//
-// Synchronous over a two-call port, {exec(sql, ...args) → rows, transaction(fn)}: a Durable Object
-// (ctx.storage.sql, transactionSync; src/space-do.js) and node:sqlite (src/adapters/spaces-sqlite.js)
-// both run this file. Nothing here awaits, so one sync is one transaction and nothing interleaves.
-//
-// A clock is an HLC, "<13-digit ms>.<4-hex counter>.<device>", compared as plain text.
-
 import { WEB_STATUS_TYPES } from "./web-types.js";
 import { calendarInfoID } from "./calendar-preferences.js";
 import { CATALOG, T2_TYPES } from "./catalog.js";
@@ -14,8 +5,6 @@ import { CATALOG, T2_TYPES } from "./catalog.js";
 export const PAGE_RECORDS = 1000;
 export const PAGE_BYTES = 4 * 1024 * 1024;
 export const MOST_FIELD_BYTES = 256 * 1024;
-/** A clock further ahead of the service's time than this is refused ("clock"): the device learns
- * the offset from the answer's `now` and stamps the change again. */
 export const MOST_AHEAD = 5 * 60 * 1000;
 const HLC = /^\d{13}\.[0-9a-f]{4}\.[A-Za-z0-9_-]{1,64}$/;
 const SHA = /^[0-9a-f]{64}$/;
@@ -29,30 +18,20 @@ const SCHEMA = [
      deleted TEXT, seq INTEGER NOT NULL, PRIMARY KEY (type, id))`,
   "CREATE INDEX IF NOT EXISTS records_seq ON records (seq)",
   `CREATE INDEX IF NOT EXISTS records_web_date ON records (type, (${WEB_DATE}) DESC, id) WHERE type IN ${WEB_DATED_TYPES}`,
-  // before/after: the changed fields only, {fields, clocks, deleted?}; before is null for a new record.
   `CREATE TABLE IF NOT EXISTS history (seq INTEGER NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, device TEXT NOT NULL,
      at INTEGER NOT NULL, before TEXT, after TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS history_seq ON history (seq)",
   "CREATE INDEX IF NOT EXISTS history_type ON history (type)",
-  // head, hlc, space, wiping (since when), epoch: a random id for this life of the space, new at
-  // every wipe, so a device tells "emptied" (a new epoch) from "restored to earlier" (head < cursor).
   "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-  // type: what it was uploaded for; tier T2 when that type is under the Health consent (any T1
-  // upload of the same bytes makes it T1, so a withdrawal never takes a blob T1 data still needs).
   "CREATE TABLE IF NOT EXISTS blobs (sha TEXT PRIMARY KEY, size INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL, tier TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS consent (kind TEXT PRIMARY KEY, version TEXT NOT NULL, at INTEGER NOT NULL, device TEXT)",
-  // Which record named which blob, at which change: kept as long as the history that names it, so a
-  // withdrawal finds what T1 data still names with one indexed lookup per blob.
   "CREATE TABLE IF NOT EXISTS blob_refs (sha TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS blob_refs_sha ON blob_refs (sha)",
   "CREATE INDEX IF NOT EXISTS blob_refs_type ON blob_refs (type)",
-  // Blobs no record names any more, waiting to be moved to the R2 trash (src/trash.js), a batch at a
-  // time; and the ones moved, so an upload of the same bytes afterwards brings its file back.
   "CREATE TABLE IF NOT EXISTS trash (sha TEXT PRIMARY KEY)",
   "CREATE TABLE IF NOT EXISTS trashed (sha TEXT PRIMARY KEY)",
 ];
 
-/** A write to a space that was wiped, or is being wiped: its account is gone. */
 export class SpaceClosed extends Error { constructor() { super("space closed"); this.name = "SpaceClosed"; } }
 
 const prepared = new WeakSet();
@@ -61,13 +40,9 @@ function ready(port) {
   for (const sql of SCHEMA) port.exec(sql);
   prepared.add(port);
 }
-/** After the storage underneath was dropped (a Durable Object's deleteAll). */
 export const reset = (port) => { prepared.delete(port); };
 
-// ---- canonical JSON and the merge (shared with the app: Shared/SyncMergeFixtures.json) ----
-
 const hasSurrogates = /[\uD800-\uDFFF]/;
-/** UTF-8 byte order, which is code point order (JS's < compares UTF-16 units, which differ above U+FFFF). */
 export function compareText(a, b) {
   if (!hasSurrogates.test(a) && !hasSurrogates.test(b)) return a < b ? -1 : a > b ? 1 : 0;
   const x = [...a], y = [...b];
@@ -81,16 +56,14 @@ export function compareText(a, b) {
 function sorted(value) {
   if (Array.isArray(value)) return value.map(sorted);
   if (value && typeof value === "object") {
-    const out = Object.create(null);   // a "__proto__" key in a value is a key like any other
+    const out = Object.create(null);
     for (const k of Object.keys(value).sort(compareText)) out[k] = sorted(value[k]);
     return out;
   }
   return value;
 }
-/** Keys sorted at every depth, no spaces. */
 export const canonical = (value) => JSON.stringify(sorted(value));
 
-/** Equal clocks (only duplicates): the greater canonical JSON wins, null lowest. */
 export function compareValues(a, b) {
   if (a === null || b === null || a === undefined || b === undefined) return (a ?? null) === (b ?? null) ? 0 : (a ?? null) === null ? -1 : 1;
   return compareText(canonical(a), canonical(b));
@@ -98,11 +71,6 @@ export function compareValues(a, b) {
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-/**
- * The one merge rule, pure. state: {fields, clocks, deleted} or null; change: {set, clocks, delete}.
- * field (and whole, whose only field is `v`): per field the higher clock wins. deleted is a register.
- * append: a record with any field ignores further sets.
- */
 export function merge(state, change, mode = "field") {
   const out = { fields: { ...(state?.fields ?? {}) }, clocks: { ...(state?.clocks ?? {}) }, deleted: state?.deleted ?? null };
   const locked = mode === "append" && Object.keys(out.fields).length > 0;
@@ -121,10 +89,7 @@ export function merge(state, change, mode = "field") {
   return out;
 }
 
-/** Gone while the delete clock is higher than every field clock; a later edit brings it back. */
 export const visible = (state) => state.deleted === null || Object.values(state.clocks).some((c) => c >= state.deleted);
-
-// ---- small helpers over the port ----
 
 const meta = (port, key) => port.exec("SELECT value FROM meta WHERE key = ?", key)[0]?.value ?? null;
 const setMeta = (port, key, value) =>
@@ -133,7 +98,6 @@ const parseRecord = (row) => row && { fields: JSON.parse(row.fields), clocks: JS
 const isBlobRef = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && own(v, "$blob");
 const bytes = (text) => encoder.encode(text).length;
 
-/** The shas a record's fields name (a field whose value is {"$blob": sha, …}). */
 function refsIn(fields, into) {
   for (const v of Object.values(fields ?? {})) if (isBlobRef(v) && typeof v.$blob === "string") into.add(v.$blob);
   return into;
@@ -143,7 +107,6 @@ function consentsOf(port) {
   return { health: port.exec("SELECT 1 AS x FROM consent WHERE kind = 'health'").length > 0 };
 }
 
-/** A change as sent, checked; {reason} when it can't be taken. */
 function check(raw, platform, consents) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { reason: "bad" };
   const entry = CATALOG.get(raw.type);
@@ -165,7 +128,6 @@ function check(raw, platform, consents) {
   return { entry, change: { set, clocks: Object.fromEntries(keys.map((k) => [k, clocks[k]])), delete: del } };
 }
 
-/** What changed between two states: the changed fields only, or null for a no-op. */
 function delta(before, after) {
   const b = { fields: {}, clocks: {} };
   const a = { fields: {}, clocks: {} };
@@ -182,7 +144,6 @@ function delta(before, after) {
   return any ? { before: before === null ? null : b, after: a } : null;
 }
 
-/** A record's day for analytics: the catalog's `day` field, as an ISO date. */
 function dayOf(entry, fields) {
   const v = entry.day ? fields[entry.day] : undefined;
   if (typeof v === "number" && Number.isFinite(v)) return new Date(v).toISOString().slice(0, 10);
@@ -191,7 +152,6 @@ function dayOf(entry, fields) {
 }
 
 const newEpoch = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-/** The space's epoch, made with the space. */
 function epochOf(port) {
   let epoch = meta(port, "epoch");
   if (epoch === null) { epoch = newEpoch(); setMeta(port, "epoch", epoch); }
@@ -200,17 +160,9 @@ function epochOf(port) {
 
 const tooFar = (clock, most) => clock !== null && Number(clock.slice(0, 13)) > most;
 
-// ---- the calls ----
-
-/**
- * One sync (§4), one transaction: takes the changes sent, then answers with what changed after
- * `since`. Returns {answer, accepted}: the answer for the device; `accepted` for the change stream
- * (T1 {type, op, day, fields: the catalog's analytics fields}; T2 {type, op}).
- */
 export function sync(port, { device, platform, since = 0, changes = [], now, space, pageRecords = PAGE_RECORDS, pageBytes = PAGE_BYTES }) {
   ready(port);
   return port.transaction(() => {
-    // A space being wiped (its account deleted) takes nothing more.
     if (meta(port, "wiping") !== null) throw new SpaceClosed();
     const consents = consentsOf(port);
     const epoch = epochOf(port);
@@ -227,8 +179,6 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
       const key = { type: typeof raw?.type === "string" ? raw.type : null, id: typeof raw?.id === "string" ? raw.id : null };
       if (checked.reason) { rejected.push({ ...key, reason: checked.reason }); continue; }
       const { entry, change } = checked;
-      // Never brought down to a limit: a clamped clock would move with every retry and beat the
-      // edits made elsewhere in between. The whole record waits for the device to stamp it again.
       if (Object.values(change.clocks).some((c) => tooFar(c, most)) || tooFar(change.delete, most)) { rejected.push({ ...key, reason: "clock" }); continue; }
       const named = [...refsIn(change.set, new Set())];
       if (named.some((sha) => !port.exec("SELECT 1 AS x FROM blobs WHERE sha = ?", sha).length)) { rejected.push({ ...key, reason: "blob_missing" }); continue; }
@@ -240,7 +190,6 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
       const d = delta(before, after);
       if (d) {
         head++;
-        // A sync heartbeat or newer clock on identical values is not new web content.
         if(WEB_STATUS_TYPES.has(key.type)){
           const beforeContent=before&&visible(before)?canonical(before.fields):null;
           const afterContent=visible(after)?fieldsText:null;
@@ -256,9 +205,6 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
         port.exec("INSERT INTO history (seq, type, id, device, at, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)",
           head, key.type, key.id, String(device), now, d.before === null ? null : canonical(d.before), canonical(d.after));
         for (const sha of refsIn(d.after.fields, new Set())) port.exec("INSERT INTO blob_refs (sha, type, id, seq) VALUES (?, ?, ?, ?)", sha, key.type, key.id, head);
-        // keep: "latest" (a derived copy, such as the Health snapshot): the blob a field named
-        // before goes to the trash, unless something else still names it. Its history rows stay,
-        // naming a blob that's gone.
         if (entry.keep === "latest" && before) {
           const still = refsIn(after.fields, new Set());
           for (const sha of refsIn(before.fields, new Set())) {
@@ -278,16 +224,12 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
       }
       applied.push({ ...key, clocks: after.clocks, deleted: after.deleted });
     }
-    // A pull writes nothing.
     if (head !== startHead) setMeta(port, "head", head);
     if (webRevisions) setMeta(port, "web-revisions", JSON.stringify(webRevisions));
     if (hlc !== startHlc) setMeta(port, "hlc", hlc);
-    // The space's own id: the trash needs it, for removed blobs and for unnamed ones (written once).
     if (space && (trashed || meta(port, "space") === null)) setMeta(port, "space", space);
 
-    // A cursor past the head means the space was started over (a wipe): read it from the start.
     const from = Number.isInteger(since) && since >= 0 && since <= head ? since : 0;
-    // Sizes first, so a page of large records is never read only to be cut.
     const sizes = port.exec(
       `SELECT seq, length(CAST(fields AS BLOB)) + length(CAST(clocks AS BLOB)) + length(CAST(id AS BLOB)) + length(type) + 64 AS n
        FROM records WHERE seq > ? ORDER BY seq LIMIT ?`, from, pageRecords + 1);
@@ -312,19 +254,11 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
   });
 }
 
-/** The space's consents, {health: bool}. */
 export function consents(port) {
   ready(port);
   return consentsOf(port);
 }
 
-/**
- * A blob now in storage, uploaded for `type` (idempotent; a blob is never overwritten). Takes it
- * off the trash list; {restore: true} when it was on it or already moved, so the route brings its
- * file back from the trash if it's gone. A T2 blob needs the Health consent, checked here too: one
- * withdrawn after the route's check is refused ({ok: false, reason: "consent"}), and the route
- * removes what it put.
- */
 export function recordBlob(port, sha, size, at, type, space = null) {
   ready(port);
   const entry = CATALOG.get(type);
@@ -332,8 +266,6 @@ export function recordBlob(port, sha, size, at, type, space = null) {
   return port.transaction(() => {
     if (meta(port, "wiping") !== null) return { ok: false, reason: "closed" };
     if (entry.tier === "T2" && !consentsOf(port).health) return { ok: false, reason: "consent" };
-    // An upload of bytes already here keeps their size and (once a record names them) their date.
-    // Bytes no record names yet are dated again: the wait for their record starts over.
     port.exec(`INSERT INTO blobs (sha, size, at, type, tier) VALUES (?, ?, ?, ?, ?)
                ON CONFLICT (sha) DO UPDATE SET tier = CASE WHEN excluded.tier = 'T1' THEN 'T1' ELSE blobs.tier END,
                  at = CASE WHEN EXISTS (SELECT 1 FROM blob_refs r WHERE r.sha = blobs.sha) THEN blobs.at ELSE excluded.at END`,
@@ -341,13 +273,11 @@ export function recordBlob(port, sha, size, at, type, space = null) {
     const restore = port.exec("SELECT sha FROM trash WHERE sha = ? UNION SELECT sha FROM trashed WHERE sha = ?", sha, sha).length > 0;
     port.exec("DELETE FROM trash WHERE sha = ?", sha);
     port.exec("DELETE FROM trashed WHERE sha = ?", sha);
-    // The space's own id, for the day these bytes are collected unnamed (the trash needs it).
     if (space && meta(port, "space") !== space) setMeta(port, "space", space);
     return { ok: true, restore };
   });
 }
 
-/** The space's yes to a kind of consent. A retry of the same words keeps the first time. */
 export function setConsent(port, kind, { version, at, device = null }) {
   ready(port);
   port.exec(`INSERT INTO consent (kind, version, at, device) VALUES (?, ?, ?, ?)
@@ -356,11 +286,6 @@ export function setConsent(port, kind, { version, at, device = null }) {
     kind, String(version), Number(at), device);
 }
 
-/**
- * Withdraws a consent. For health, in the same transaction: every T2 record and its history are
- * hard-deleted, and every T2 blob (uploaded for a T2 type, or named by T2 data) that nothing left
- * names leaves the index for the trash list. Returns {records, blobs: [sha]}. Safe to repeat.
- */
 export function withdrawConsent(port, kind, { space } = {}) {
   ready(port);
   return port.transaction(() => {
@@ -373,10 +298,9 @@ export function withdrawConsent(port, kind, { space } = {}) {
     const records = port.exec(`SELECT COUNT(*) AS n FROM records WHERE type IN (${marks})`, ...T2_TYPES)[0].n;
     port.exec(`DELETE FROM records WHERE type IN (${marks})`, ...T2_TYPES);
     if(records){const revisions=JSON.parse(meta(port,"web-revisions")??"{}"),revision=newEpoch();for(const type of T2_TYPES)revisions[type]=revision;setMeta(port,"web-revisions",JSON.stringify(revisions));}
-    port.exec("DELETE FROM meta WHERE key = 'counts'");   // the kept counts named these records
+    port.exec("DELETE FROM meta WHERE key = 'counts'");
     port.exec(`DELETE FROM history WHERE type IN (${marks})`, ...T2_TYPES);
     port.exec(`DELETE FROM blob_refs WHERE type IN (${marks})`, ...T2_TYPES);
-    // What's left in blob_refs is T1 data (records and their history) naming a blob: those stay.
     const blobs = candidates.filter((sha) => !port.exec("SELECT 1 AS x FROM blob_refs WHERE sha = ? LIMIT 1", sha).length
       && port.exec("SELECT 1 AS x FROM blobs WHERE sha = ?", sha).length);
     for (const sha of blobs) {
@@ -387,8 +311,6 @@ export function withdrawConsent(port, kind, { space } = {}) {
   });
 }
 
-/** One record's fields, or null when there is none or it is deleted (the service's own reads:
- * booking types, the calendars a person leaves out). Never a T2 type. */
 export function read(port, type, id) {
   ready(port);
   if (CATALOG.get(type)?.tier !== "T1") throw new Error("not a T1 type");
@@ -396,7 +318,6 @@ export function read(port, type, id) {
   return row && visible(row) ? row.fields : null;
 }
 
-/** Every live record of a T1 type, as {id, fields}, in id order. */
 export function list(port, type) {
   ready(port);
   if (CATALOG.get(type)?.tier !== "T1") throw new Error("not a T1 type");
@@ -404,17 +325,12 @@ export function list(port, type) {
     .map((r) => ({ id: r.id, ...parseRecord(r) })).filter(visible).map((r) => ({ id: r.id, fields: r.fields }));
 }
 
-/**
- * Live records per type. Computed by one pass over the table and kept in meta against the head seq:
- * a web reader (a share's guest, the owner's page) asking again and again costs one meta read until
- * the space changes. (Audit run-1: the scan grows with the owner's history, the reader's cost does not.)
- */
 export function counts(port) {
   ready(port);
   const head = meta(port, "head") ?? "0";
   const cached = meta(port, "counts");
   if (cached) {
-    try { const c = JSON.parse(cached); if (c.head === head) return c.counts; } catch { /* recomputed */ }
+    try { const c = JSON.parse(cached); if (c.head === head) return c.counts; } catch { }
   }
   const out = {};
   for (const r of port.exec("SELECT type, clocks, deleted FROM records")) {
@@ -425,13 +341,11 @@ export function counts(port) {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
-/** How long uploaded bytes wait for a record to name them (the upload goes first, the record after). */
 export const UNNAMED_GRACE = 7 * DAY;
 const UNNAMED = "NOT EXISTS (SELECT 1 FROM blob_refs r WHERE r.sha = b.sha)";
 
-/** The shas the current records of blob-carrying types name. */
 function namedByRecords(port) {
-  const named = new Map();   // sha → {type, id, seq}
+  const named = new Map();
   const types = [...CATALOG.values()].filter((e) => e.blobs).map((e) => e.type);
   if (!types.length) return named;
   for (const r of port.exec(`SELECT type, id, fields, seq FROM records WHERE type IN (${types.map(() => "?").join(", ")})`, ...types)) {
@@ -440,14 +354,6 @@ function namedByRecords(port) {
   return named;
 }
 
-/**
- * Uploaded bytes no record ever named, once they have waited UNNAMED_GRACE: off the index and onto
- * the trash list (30 days there; an upload of the same bytes brings them back). A record that
- * names them later is refused with `blob_missing` and its device uploads again.
- * A blob the index holds no reference for but a current record names is not unnamed: its
- * reference is written instead, so it is never looked at again.
- * @returns {{trashed: number, next: number|null}} next: when the oldest still waiting is due.
- */
 export function collectUnnamed(port, now, limit = 200) {
   ready(port);
   return port.transaction(() => {
@@ -469,10 +375,6 @@ export function collectUnnamed(port, now, limit = 200) {
   });
 }
 
-/**
- * When the oldest bytes no record names come due, or null; looked at most once a day (the alarm
- * arms itself on a sync without waiting for an upload, so a space that only syncs still clears).
- */
 export function unnamedDue(port, now) {
   ready(port);
   const looked = Number(meta(port, "unnamed-looked") ?? 0);
@@ -482,11 +384,6 @@ export function unnamedDue(port, now) {
   return oldest == null ? null : Math.max(Number(oldest) + UNNAMED_GRACE, now);
 }
 
-/**
- * What the space holds, for sizing a storage limit from real use: blobs by type (count, bytes,
- * median and largest, and by month uploaded), the bytes no record names, record and history
- * sizes, and what waits for the trash. Sizes of text are in characters. Reads only.
- */
 export function usage(port) {
   ready(port);
   const n = (v) => Number(v ?? 0);
@@ -509,7 +406,6 @@ export function usage(port) {
     trash: { waiting: n(port.exec("SELECT COUNT(*) AS c FROM trash")[0]?.c), moved: n(port.exec("SELECT COUNT(*) AS c FROM trashed")[0]?.c) } };
 }
 
-/** Bounded metadata only: no record scan, blob download, or write on established spaces. */
 export function webStatus(port, types) {
   ready(port);
   const revisions=JSON.parse(meta(port,"web-revisions")??"{}");
@@ -517,7 +413,6 @@ export function webStatus(port, types) {
     revisions:Object.fromEntries([...new Set(types)].sort().map(type=>[type,revisions[type]??0]))};
 }
 
-/** The signed-in web reader: one page, including T2 only while consent stands. No history. */
 export function browse(port, type, after = "", limit = 100, ordered = false) {
   ready(port);
   const entry = CATALOG.get(type);
@@ -555,7 +450,6 @@ export function browse(port, type, after = "", limit = 100, ordered = false) {
   };
 }
 
-/** A browser may fetch only a blob still named by a live, consented record in its own space. */
 export function webBlob(port, type, id, field) {
   ready(port);
   const entry = CATALOG.get(type);
@@ -565,10 +459,6 @@ export function webBlob(port, type, id, field) {
   return record && visible(record) && isBlobRef(ref) && SHA.test(ref.$blob) ? ref : null;
 }
 
-/**
- * Empties the space at once and marks it as being wiped: its blobs move to the trash afterwards
- * (src/trash.js lists them under `s/<space>/`), and then the storage itself goes.
- */
 export function wipe(port, { space, now }) {
   ready(port);
   port.transaction(() => {
@@ -579,7 +469,6 @@ export function wipe(port, { space, now }) {
   });
 }
 
-/** What src/trash.js works through: {space, wiping (since when, or null), shas}. */
 export function trashList(port, limit) {
   ready(port);
   const wiping = meta(port, "wiping");
@@ -589,13 +478,10 @@ export function trashList(port, limit) {
     shas: port.exec("SELECT sha FROM trash ORDER BY sha LIMIT ?", limit).map((r) => r.sha),
   };
 }
-/** Whether there's trash work to do (the alarm is armed while there is). */
 export function trashPending(port) {
   ready(port);
   return meta(port, "wiping") !== null || port.exec("SELECT 1 AS x FROM trash LIMIT 1").length > 0;
 }
-/** Takes one sha off the trash list before its move; false when it's no longer there (an upload of
- * the same bytes took it back). */
 export function takeTrash(port, sha) {
   return port.transaction(() => {
     if (!port.exec("SELECT 1 AS x FROM trash WHERE sha = ?", sha).length) return false;
@@ -604,7 +490,6 @@ export function takeTrash(port, sha) {
     return true;
   });
 }
-/** A move that failed: the sha goes back on the list, unless an upload took it back meanwhile. */
 export function untakeTrash(port, sha) {
   port.transaction(() => {
     if (!port.exec("SELECT 1 AS x FROM trashed WHERE sha = ?", sha).length) return;
@@ -612,13 +497,8 @@ export function untakeTrash(port, sha) {
     port.exec("INSERT INTO trash (sha) VALUES (?) ON CONFLICT (sha) DO NOTHING", sha);
   });
 }
-/** After a move: false when an upload took the sha back while its file was moving. */
 export const stillTrashed = (port, sha) => port.exec("SELECT 1 AS x FROM trashed WHERE sha = ?", sha).length > 0;
 
-/**
- * Every record, its history, the blob list and the consents, as rows for an NDJSON export
- * (GDPR Art. 20), read a chunk at a time.
- */
 export function* exportRows(port, chunk = 200) {
   ready(port);
   for (let after = 0; ;) {
@@ -647,7 +527,6 @@ export function* exportRows(port, chunk = 200) {
   }
 }
 
-/** The export as a streamed NDJSON Response (Workers and Node both have web streams). */
 export function exportResponse(port) {
   const rows = exportRows(port);
   const stream = new ReadableStream({
@@ -664,7 +543,6 @@ export function exportResponse(port) {
   return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
 }
 
-/** Atomic web edit of one calendar toggle. Preserve every other native setting and unknown key. */
 export function setCalendarPreference(port, { calendarID, preference, enabled, now }) {
   ready(port);
   if (typeof calendarID !== "string" || !calendarID || calendarID.length > 1024

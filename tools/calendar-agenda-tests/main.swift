@@ -47,8 +47,6 @@ let halfDay = lh.date(from: DateComponents(year: 2026, month: 10, day: 4))!
 let half = CalendarAgendaGeometry(day: halfDay, calendar: lh, hourHeight: 30)
 check(half.height == 23.5 * 30 && half.ticks.last == half.end, "Half-hour DST boundary")
 
-// Invariants and measured preparation cost at adversarial densities. These are geometry API
-// costs, not renderer or input-to-visible evidence. Do not compare corrected pixels to the bug.
 var metrics: [[String: Any]] = []
 for count in [100, 300, 1000, 5000] {
     let values = (0..<count).map { i in interval(Double(i % 1440), Double(i % 1440 + (i % 8 + 1) * 15)) }

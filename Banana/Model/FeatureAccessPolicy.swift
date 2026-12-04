@@ -1,12 +1,10 @@
 import Foundation
 
-/// Service-issued eligibility; independent of module preferences and Google consent.
 struct FeatureAccessPolicy: Codable, Equatable, Sendable {
     var version: Int
     var issuedAt: Double
     var expiresAt: Double
     var enabled: [String]
-    /// No scheduled end on the server. Older services omit this field.
     var persistent: [String]? = nil
 
     var hasPersistentMail: Bool {
@@ -19,24 +17,17 @@ struct FeatureAccessPolicy: Codable, Equatable, Sendable {
     }
 }
 
-/// Bound to both service and authenticated session. A different login cannot inherit
-/// cached eligibility. The receive time avoids assuming the device clock matches the server.
 struct FeatureAccessCache: Codable, Equatable {
     var context: String
     var account: String
     var policy: FeatureAccessPolicy
     var receivedAt: Date
-    /// Linked mailbox identities from the same authenticated response as this policy.
-    /// Optional for devices upgrading from before Mail could open offline.
     var mailAccounts: [String]? = nil
 
     func accepts(account nextAccount: String, policy nextPolicy: FeatureAccessPolicy) -> Bool {
-        // Concurrent foreground/background refreshes may finish in reverse order.
         account != nextAccount || !policy.issuedAt.isFinite || nextPolicy.issuedAt >= policy.issuedAt
     }
 
-    /// Local expiry of each last positive offer. Optional for caches written before grace.
-    /// This never participates in live authorization.
     var lastOffers: [String: Date]? = nil
     static let visibilityGrace: TimeInterval = 24 * 60 * 60
 
@@ -51,7 +42,6 @@ struct FeatureAccessCache: Codable, Equatable {
             } else if feature == "email", previous?.policy.hasPersistentMail == true {
                 offers[feature] = receivedAt
             } else if let end = previous?.lastOfferEnd(feature) {
-                // A denial starts grace at once; repeated denials cannot slide its deadline.
                 offers[feature] = min(end, receivedAt)
             }
         }
@@ -64,7 +54,6 @@ struct FeatureAccessCache: Codable, Equatable {
 
     private func lastOfferEnd(_ feature: String) -> Date? {
         if let end = lastOffers?[feature], end.timeIntervalSince1970.isFinite { return end }
-        // Migrate an older positive cache without inventing offers for an older denial.
         guard policy.lifetime > 0, policy.enabled.contains(feature) else { return nil }
         return receivedAt.addingTimeInterval(policy.lifetime)
     }
@@ -85,8 +74,6 @@ struct FeatureAccessCache: Codable, Equatable {
         guard matches(feature, context: expected), policy.enabled.contains(feature) else { return false }
         let age = now.timeIntervalSince(receivedAt)
         guard age >= 0 else { return false }
-        // Mail routes go through Banana Cloud, which checks the current grant on each call.
-        // Keep the last confirmed persistent grant while a periodic check is delayed.
         return (feature == "email" && policy.hasPersistentMail) || age < policy.lifetime
     }
 
@@ -101,8 +88,6 @@ struct GoogleAccountCapabilities: Codable, Equatable, Hashable {
     var mailSend: Bool
 }
 
-/// Synchronous transport boundary: URLSession callers need no actor hop to reject
-/// a revoked/expired grant. No UI, network or persistence runs while holding this lock.
 final class FeatureAccessGate: @unchecked Sendable {
     private let lock = NSLock()
     private var cached: FeatureAccessCache?

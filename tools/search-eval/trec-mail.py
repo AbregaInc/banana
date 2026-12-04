@@ -66,7 +66,6 @@ def target_coverage(index, body, task):
 
 
 def discussion_scores(readers):
-    # Topic DS4 has no qrels. Report unjudged retrieved rows separately.
     titles = dict(
         re.findall(
             r"<num>\s*DS(\d+)\s*</num>\s*<query>\s*([^<]+)",

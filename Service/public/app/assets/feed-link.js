@@ -1,4 +1,3 @@
-// One endpoint; query parameters select a subset of the server-enforced grant.
 export function feedLink(base, { types = 'all', format = 'json', calendarDays } = {}) {
   const url = new URL(base);
   if (!['json', 'csv'].includes(format)) throw new Error('Choose JSON or CSV.');

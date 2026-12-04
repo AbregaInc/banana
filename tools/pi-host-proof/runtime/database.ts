@@ -42,7 +42,6 @@ function decode(value: EncodedValue): SqliteValue {
   return value.value;
 }
 
-/** Pi's existing SqliteStorage sits above this platform facade. No Pi storage or task semantics live here. */
 export class NativeDatabase implements SqliteDatabase {
   id: number;
   tail: Promise<unknown> = Promise.resolve();

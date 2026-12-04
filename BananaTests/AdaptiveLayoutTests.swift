@@ -1,17 +1,15 @@
 import XCTest
 
-/// Layout by room (`LayoutClass`): where one column becomes two, and how wide a list reads well.
 final class AdaptiveLayoutTests: XCTestCase {
     func testAPhoneIsCompactAndAnIPadIsRegular() {
-        XCTAssertEqual(LayoutClass(width: 402), .compact)     // an iPhone
+        XCTAssertEqual(LayoutClass(width: 402), .compact)
         XCTAssertEqual(LayoutClass(width: 599), .compact)
         XCTAssertEqual(LayoutClass(width: 600), .regular)
-        XCTAssertEqual(LayoutClass(width: 1032), .regular)    // an iPad, full screen
+        XCTAssertEqual(LayoutClass(width: 1032), .regular)
         XCTAssertEqual(LayoutClass(width: 375), .compact, "an iPad in a narrow split is a phone's width")
     }
 
     func testAListIsAReadableColumnInTheMiddleOfAWideScreen() {
-        // 1032 pt of iPad: a 720 pt column with 156 pt each side, not rows stretched across it.
         XCTAssertEqual(LayoutClass.readableMargin(width: 1032), 156)
         XCTAssertEqual(LayoutClass.readableMargin(width: 1400), 340)
         XCTAssertEqual(LayoutClass.readableMargin(width: 721), 0, "half a point isn't a margin")

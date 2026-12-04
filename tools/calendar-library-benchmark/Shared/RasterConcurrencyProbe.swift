@@ -1,7 +1,6 @@
 import Foundation
 import CoreText
 
-/// Offscreen pixel equivalence on the actual device, separate from touch/display timing.
 @MainActor
 enum RasterConcurrencyProbe {
     static func run(store: FixtureStore, width: CGFloat, scale: CGFloat) async -> [String: Any] {

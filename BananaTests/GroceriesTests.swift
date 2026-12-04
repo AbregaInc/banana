@@ -1,7 +1,5 @@
 import XCTest
 
-/// Scanning in what you bought (`GroceryScanView`): each scan is a purchase, and what you've
-/// bought lately and not had since is offered before you've ever logged it (`MyFoods.justBought`).
 final class GroceriesTests: XCTestCase {
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; return c }
     private var now: Date { calendar.date(from: DateComponents(year: 2026, month: 10, day: 15, hour: 8))! }

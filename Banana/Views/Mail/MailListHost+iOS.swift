@@ -4,22 +4,9 @@ import SwiftUI
 import UIKit
 import Combine
 
-/// The inbox list on iPhone and iPad: a `UICollectionView` list layout hosting SwiftUI rows at a
-/// fixed height — the host prototype P1 measured and chose (docs/design/mail-working/prototypes/
-/// p1-list/RESULTS.md). SwiftUI's own `List` failed every positional test.
-///
-/// What the host requires, and keeps to: a position is a row and points, never an offset (rows are
-/// self-sized from an estimate until drawn); the system's swipe actions, never a drag gesture on a
-/// row; and nothing in a hosted row reads its own geometry to decide anything about scrolling.
-///
-/// The rows are not an input of this view. The coordinator observes the triage model's feed
-/// itself and applies each publication in the same turn, so a key or a tap re-evaluates nothing
-/// here (the container's body and `updateUIView` run when the *style* changes, and no other time).
 struct MailListHost: UIViewRepresentable {
     let session: MailSession
     let style: MailRowStyle
-    /// A tap opens the conversation full width; false, with a reading pane to show it in, it only
-    /// places the cursor.
     let opensOnTap: Bool
     @Environment(\.toastBottomInset) private var bottomOverlayHeight
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -44,8 +31,6 @@ struct MailListHost: UIViewRepresentable {
     }
 }
 
-/// Runs a piece of work in the first layout pass that has a size and content, so the first frame
-/// is already at the restored position and never a frame at the top first.
 final class MailRestoringCollectionView: UICollectionView {
     #if STRESS_DEVICE_AUDIT
     override func didMoveToWindow() {
@@ -61,10 +46,7 @@ final class MailRestoringCollectionView: UICollectionView {
     override func layoutSubviews() {
         super.layoutSubviews()
         if let window {
-            // A tab-hosted native view does not receive safeAreaBar's region in its safe-area
-            // insets. Use the measured shell height and actual window overlap instead.
             let keyboard = window.keyboardLayoutGuide.layoutFrame
-            // The measured shell height excludes the window's home-indicator safe area.
             let overlayBottom = min(window.safeAreaLayoutGuide.layoutFrame.maxY,
                 keyboard.height > window.safeAreaInsets.bottom + 1 ? keyboard.minY : window.bounds.maxY)
             let extra = CGFloat(MailPaging.bottomOverlayInset(viewBottom: Double(convert(bounds, to: window).maxY),
@@ -78,9 +60,6 @@ final class MailRestoringCollectionView: UICollectionView {
         }
         if let restore = pendingRestore, bounds.height > 0, contentSize.height > 0 {
             pendingRestore = nil
-            // Twice: the first pass scrolls by the layout's estimates for rows not yet drawn, and
-            // lands short of a row deep in the list (found on an iPad after the tree was rebuilt
-            // in the background); the second uses the frames the first pass drew.
             restore()
             super.layoutSubviews()
             restore()
@@ -90,7 +69,6 @@ final class MailRestoringCollectionView: UICollectionView {
 
 }
 
-/// The cell answers the self-sizing pass without measuring its SwiftUI content.
 final class MailFixedHeightCell: UICollectionViewListCell {
     var fixedHeight: CGFloat = DS.Mail.oneLineRow
 
@@ -102,7 +80,6 @@ final class MailFixedHeightCell: UICollectionViewListCell {
     }
 }
 
-/// A way to reach the coordinator from closures made before it exists.
 @MainActor
 private final class MailSwipeSource {
     weak var coordinator: MailListCoordinator?
@@ -114,9 +91,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
     private let session: MailSession
     private var style: MailRowStyle
-    /// `style.height` at the text size in force: worked out when the style or the text size
-    /// changes (`setStyle`, `textSizeChanged`) and only read when a cell is configured, which is
-    /// on the scroll path of a list that is meant to measure nothing.
     private var rowHeight: CGFloat
     var opensOnTap: Bool
     private var dataSource: UICollectionViewDiffableDataSource<Int, MailConversationID>!
@@ -126,7 +100,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     private var snapshotGeneration: UInt64 = 0
     private var retiredRows: [MailConversationID: UInt64] = [:]
     private var subscriptions: Set<AnyCancellable> = []
-    /// The window the rows were last applied for (`MailListShown.windowBefore`).
     private var shownWindow: MailOrderKey?
     private var pendingViewport: MailViewport?
     private var viewportDeliveryScheduled = false
@@ -137,18 +110,13 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         rowHeight = style.height
         self.opensOnTap = opensOnTap
 
-        // The swipe providers are needed to make the layout, and the layout to make the view,
-        // before there is a `self` to ask: they ask the coordinator through this.
         let swipes = MailSwipeSource()
         var config = UICollectionLayoutListConfiguration(appearance: .plain)
         config.showsSeparators = false
         config.backgroundColor = .clear
-        // The status row after the last conversation (`MailListStatusRow`).
         config.footerMode = .supplementary
         config.leadingSwipeActionsConfigurationProvider = { path in swipes.coordinator?.leadingSwipes(at: path) }
         config.trailingSwipeActionsConfigurationProvider = { path in swipes.coordinator?.trailingSwipes(at: path) }
-        // A plain list pins its footer to the bottom of the screen; the status row belongs after
-        // the last conversation, so it scrolls with them.
         let listConfig = config
         let layout = UICollectionViewCompositionalLayout { _, environment in
             let section = NSCollectionLayoutSection.list(using: listConfig, layoutEnvironment: environment)
@@ -158,8 +126,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         collectionView = MailRestoringCollectionView(frame: .zero, collectionViewLayout: layout)
         collectionView.backgroundColor = .clear
         collectionView.alwaysBounceVertical = true
-        // SwiftUI supplies the bar/keyboard safe area. UIKit's automatic controller adjustment
-        // otherwise applies part of that inset again after the first native layout pass.
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.automaticallyAdjustsScrollIndicatorInsets = false
         collectionView.selfSizingInvalidation = .disabled
@@ -180,7 +146,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             collectionView: collectionView) { view, path, id in
             view.dequeueConfiguredReusableCell(using: registration, for: path, item: id)
         }
-        // Made once and kept: it observes the feed itself, at a fixed height.
         let status = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionFooter) { [unowned self] cell, _, _ in
             let session = self.session
@@ -195,9 +160,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
         shownWindow = session.feed.shown.windowBefore
         apply(session.feed.shown.rows, animated: false)
-        // `@Published` hands over the new value before it is stored: applying here is synchronous
-        // with the model's publish, which is what keeps a row's removal and the cursor's move in
-        // one turn (prototype P1).
         session.feed.$shown.dropFirst().sink { [weak self] shown in
             self?.show(shown)
         }.store(in: &subscriptions)
@@ -208,12 +170,9 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             }
         }.store(in: &subscriptions)
 
-        // A host built for a list that has a cursor (a return to Mail, a rebuilt tree) opens at it.
         if let cursor = session.model.cursor {
             collectionView.pendingRestore = { [weak self] in self?.reveal(cursor, beyond: nil) }
         }
-        // The rows' height follows the text size (`MailRowStyle.height`): when it changes under a
-        // running app, every cell is made again at the new height.
         NotificationCenter.default.addObserver(self, selector: #selector(textSizeChanged),
                                                name: UIContentSizeCategory.didChangeNotification, object: nil)
     }
@@ -223,11 +182,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         redrawRows()
     }
 
-    // MARK: Rows
-
-    /// A publication of the feed. When the window has slid, rows came and went far above or
-    /// below the screen: they are applied without animation and the first row on screen is put
-    /// back exactly where it was, so nothing he is looking at moves (`MailPaging`).
     private func show(_ shown: MailListShown) {
         guard shown.windowBefore != shownWindow else { return apply(shown.rows, animated: true) }
         shownWindow = shown.windowBefore
@@ -238,13 +192,11 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         guard let path = dataSource.indexPath(for: anchor.id),
               let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return }
         let target = frame.minY - anchor.fromTop
-        // Assigned, not animated: a fling in progress goes on from the same place on screen.
         if abs(target - collectionView.contentOffset.y) > 0.5 {
             collectionView.contentOffset = CGPoint(x: collectionView.contentOffset.x, y: target)
         }
     }
 
-    /// The first row at least partly on screen, and how far its top is from the scroll offset.
     private func firstRowOnScreen() -> (id: MailConversationID, fromTop: CGFloat)? {
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let visible = collectionView.indexPathsForVisibleItems.filter {
@@ -281,9 +233,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         snapshot.reconfigureItems(changed)
         dataSource.apply(snapshot, animatingDifferences: animated && removed) { [weak self] in
             guard let self else { return }
-            // Outgoing cells can still request their display during the transition. A row
-            // reinserted (and perhaps removed again) belongs to a later snapshot, so an older
-            // completion must not evict it. Release each transition independently of new input.
             for id in retiring where self.retiredRows[id] == generation {
                 self.rows.removeValue(forKey: id)
                 self.displays.removeValue(forKey: id)
@@ -299,15 +248,12 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         redrawRows()
     }
 
-    /// Every row made again, at the style's height as it is now.
     private func redrawRows() {
         var snapshot = dataSource.snapshot()
         snapshot.reconfigureItems(snapshot.itemIdentifiers)
         dataSource.apply(snapshot, animatingDifferences: false)
         collectionView.collectionViewLayout.invalidateLayout()
     }
-
-    // MARK: Scrolling
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
@@ -321,8 +267,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         guard !viewportDeliveryScheduled else { return }
         viewportDeliveryScheduled = true
         let scope = session.scope
-        // Layout can report scrolling while applying a snapshot. Deliver the latest position
-        // after that pass, so requesting another page cannot reenter collection layout.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.viewportDeliveryScheduled = false
@@ -337,8 +281,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
     }
 
-    /// Scrolls as far as needed to show the row whole, and one more row beyond it in the
-    /// direction of travel when there is one (MAIL-UX T4); not an inch more.
     private func reveal(_ id: MailConversationID, beyond: MailDirection?) {
         guard let path = dataSource.indexPath(for: id) else { return }
         var paths = [path]
@@ -368,8 +310,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         }
     }
 
-    // MARK: Touch
-
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)
         guard let id = dataSource.itemIdentifier(for: indexPath) else { return }
@@ -379,13 +319,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         if opensOnTap { session.open(id) } else { session.select(id) }
     }
 
-    /// Done from the trailing edge; a full swipe is Done. It is declared destructive and tinted
-    /// `success`, so the row does not snap back before it leaves (MAIL-UX 5.3).
-    ///
-    /// The swiped row is made the cursor first: on touch the cursor is the row last touched (T2),
-    /// and a disposing action settles the cursor on the target's neighbour and shows it (T16).
-    /// Acting on a row far from an unseen cursor settled the cursor on itself, at the top, and the
-    /// list jumped there from under the thumb.
     fileprivate func trailingSwipes(at path: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = dataSource.itemIdentifier(for: path) else { return nil }
         let done = UIContextualAction(style: .destructive, title: "Done") { [weak self] _, _, finished in
@@ -422,7 +355,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         }
     }
 
-    /// Snooze, read or unread, and star, from the leading edge. Read and star mark and nothing moves.
     fileprivate func leadingSwipes(at path: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = dataSource.itemIdentifier(for: path), let row = rows[id] else { return nil }
         let reading = UIContextualAction(style: .normal, title: row.isUnread ? "Read" : "Unread") {
@@ -439,8 +371,6 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         }
         star.image = UIImage(systemName: row.isStarred ? "star.slash" : "star")
         star.backgroundColor = UIColor(DS.Palette.accent)
-        // Snooze first, nearest the thumb (MAIL-UX 5.3): it opens the picker for this row. The row
-        // is made the cursor first, as Done does, so the toast's Undo and the cursor agree.
         let snooze = UIContextualAction(style: .normal, title: "Snooze") { [weak self] _, _, finished in
             self?.session.send(.place(id))
             self?.session.askToSnooze(id)

@@ -1,14 +1,7 @@
 import XCTest
 
-/// Picking the join link out of a meeting invite.
-///
-/// There were no tests here at all, which is how "the Join button opens an image" shipped. A real
-/// invite is full of URLs on the meeting platform's own domain — a banner image, "Download Zoom",
-/// "Test your audio" — and the old rule was "first branded host with any path wins", scanning in
-/// document order. The banner sits at the top of most templates, so the banner won.
 final class MeetingLinkTests: XCTestCase {
 
-    /// The shape of a Zoom invite: branding image first, join link in the middle, help links after.
     private let zoomInvite = """
     <img src="https://us02web.zoom.us/static/94973/image/new/ZoomLogo.png" alt="Zoom">
     Sam is inviting you to a scheduled Zoom meeting.
@@ -34,7 +27,6 @@ final class MeetingLinkTests: XCTestCase {
         let logo = URL(string: "https://us02web.zoom.us/static/94973/image/new/ZoomLogo.png")!
         XCTAssertEqual(MeetingLink.joinRank(logo), 0)
         XCTAssertTrue(MeetingLink.isAsset(logo))
-        // Even alone in the notes, it must not produce a button.
         XCTAssertNil(MeetingLink.detect(location: nil, notes: logo.absoluteString, url: nil))
     }
 
@@ -49,8 +41,6 @@ final class MeetingLinkTests: XCTestCase {
         XCTAssertFalse(MeetingLink.isAsset(URL(string: "https://us02web.zoom.us/j/81234567890")!))
     }
 
-    /// "Download Zoom" is a real page, so it is not excluded outright — but it must never beat an
-    /// actual meeting, and it should only ever surface if the invite has nothing better.
     func testUtilityPagesRankBelowARealJoinLink() {
         let join = URL(string: "https://us02web.zoom.us/j/81234567890")!
         let download = URL(string: "https://zoom.us/download")!
@@ -60,8 +50,6 @@ final class MeetingLinkTests: XCTestCase {
         XCTAssertEqual(MeetingLink.detect(location: nil, notes: onlyHelp, url: nil)?.url, download,
                        "with nothing joinable, a real page still beats no button at all")
     }
-
-    // MARK: - Join shapes per platform
 
     func testZoomJoinShapesAreRecognised() {
         for path in ["/j/81234567890", "/w/81234567890", "/s/81234567890", "/my/sam", "/wc/join/8123"] {
@@ -81,18 +69,12 @@ final class MeetingLinkTests: XCTestCase {
         XCTAssertEqual(MeetingLink.joinRank(teams), 4)
     }
 
-    // MARK: - Host matching
-
-    /// `classify` used to accept any host merely CONTAINING the brand, which made its exact and
-    /// subdomain tests dead code and matched hosts that only embed the string.
     func testHostMatchingIsExactOrSubdomainNotSubstring() {
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://zoom.us/j/1")!), .zoom)
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://us02web.zoom.us/j/1")!), .zoom)
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://notzoom.usurper.example/j/1")!), .generic)
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://myzoom.uscompany.com/j/1")!), .generic)
     }
-
-    // MARK: - Behaviour that must not regress
 
     func testABareDomainInTheLocationLosesToTheRealLinkInTheNotes() {
         let found = MeetingLink.detect(location: "zoom.us",
@@ -116,11 +98,7 @@ final class MeetingLinkTests: XCTestCase {
         XCTAssertEqual(found?.platform, .zoom)
     }
 
-    // MARK: Reading less text (a calendar window looks at every meeting on every read)
-
     func testAJoinLinkAlreadyFoundIsNotBeatenByTheNotes() {
-        // Google's own Meet link, and a Zoom invite pasted into the description: the earlier,
-        // equally good link wins, exactly as when the notes were always read.
         let found = MeetingLink.detect(location: nil, notes: zoomInvite,
                                        url: URL(string: "https://meet.google.com/abc-defg-hij"))
         XCTAssertEqual(found?.platform, .meet)
@@ -161,12 +139,10 @@ final class MeetingLinkTests: XCTestCase {
     }
 
     func testOnlyWebLinksAreJoinLinks() {
-        // An invitation can carry any URL scheme; Join opens web links only.
         XCTAssertNil(MeetingLink.detect(location: "zoommtg://zoom.us/join?confno=1", notes: nil, url: nil))
         XCTAssertNil(MeetingLink.detect(location: nil, notes: "Join: x-apple.systempreferences://zoom.us/j/1",
                                         url: URL(string: "file:///zoom.us/j/1")))
         XCTAssertEqual(MeetingLink.detect(location: nil, notes: nil, url: URL(string: "https://zoom.us/j/81234567890"))?.platform, .zoom)
-        // Jitsi by a word of its host, never a substring.
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://our-jitsi.example.org/room")!), .jitsi)
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://notjitsi.example/room")!), .generic)
     }
@@ -185,7 +161,6 @@ final class MeetingLinkTests: XCTestCase {
     }
 
     func testTheHostTableKeepsItsOrder() {
-        // Jitsi's anywhere-match came before Slack's domain; it still does.
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://jitsi.slack.com/x")!), .jitsi)
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://hangouts.google.com/call/1")!), .hangouts)
         XCTAssertEqual(MeetingPlatform.classify(URL(string: "https://example.com/zoom.us")!), .generic)

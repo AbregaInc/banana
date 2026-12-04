@@ -1,4 +1,3 @@
-// Headless browser regression: synthetic data only. Set PLAYWRIGHT_MODULE to an installed package.
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {performance} from 'node:perf_hooks';
@@ -63,7 +62,6 @@ try{
   await page.getByRole('dialog').getByRole('button',{name:/Steps.*1,000/}).click();
   await page.getByRole('dialog').getByRole('button',{name:/Steps.*1,000/}).click();
   await page.getByText('Daily value',{exact:true}).waitFor();
-  // Timer polling must leave the dialog and exact content DOM untouched.
   await page.evaluate(()=>{window.originalContent=document.querySelector('#content').firstChild;window.originalDetail=document.querySelector('#detail-content').firstChild;window.mutations=0;new MutationObserver(a=>window.mutations+=a.length).observe(document.querySelector('#content'),{childList:true,subtree:true});});
   account={...account,lastSync:2,contentVersion:'changed'};
   const initialCalls=calls;
@@ -74,7 +72,6 @@ try{
   assert.ok(calls>before);assert.equal(await page.locator('#detail').evaluate(d=>d.open),true);
   assert.equal(await page.evaluate(()=>window.originalContent===document.querySelector('#content').firstChild&&window.originalDetail===document.querySelector('#detail-content').firstChild),true);
   assert.equal(await page.evaluate(()=>window.mutations),0);
-  // Access/consent invalidation must still remove an open private detail.
   account={...account,consents:{health:false}};await page.clock.fastForward(300_000);
   await page.getByRole('heading',{name:'Health sync is off'}).waitFor();assert.equal(await page.locator('#detail').evaluate(d=>d.open),false);
   account={...account,consents:{health:true}};await page.getByRole('button',{name:'Refresh',exact:true}).click();
@@ -94,11 +91,9 @@ try{
   await page.getByRole('button',{name:'Close details'}).click();await page.locator('a[href="#health"]').click();
   await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:/Steps.*1,500/}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  // Repeated idle polls preserve the already-rendered content.
   const unchanged=await page.evaluate(()=>window.mutations);const times=[];
   for(let i=0;i<5;i++){const started=performance.now();account={...account,lastSync:account.lastSync+1,contentVersion:'version-'+(account.lastSync+1)};await page.clock.fastForward(300_000);await page.waitForFunction(()=>document.querySelector('#refresh').textContent.includes('Updates available'));times.push(performance.now()-started);}
   assert.equal(await page.evaluate(()=>window.mutations),unchanged);
-  // A separate shared view has its own preferences and cannot request unshared logs.
   await page.getByText('Choose metrics',{exact:true}).click();await page.locator('[data-health-metric="steps"]').uncheck();
   await page.locator('[data-health-metric="steps"]:not(:checked)').waitFor();
   account={...account,shared:true,ownerName:'Noor Haddad',views:['overview','health'],allowedTypes:['health.snapshot'],shareVersion:1};

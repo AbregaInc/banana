@@ -8,8 +8,6 @@ type PeerGrantState = {
   lockedLocal?: boolean;
 };
 
-// Durable Pi session IDs identify the actual conversation for both ordinary generation and
-// compaction. A missing grant starts local-only until eligible upgrade or explicit opt-out.
 const PeerGrant = defineDocFamily<PeerGrantState, string | null>({
   kind: 'banana.peer-grant',
   version: 1,
@@ -29,7 +27,6 @@ export async function grantFreshConversation(
   await owner.commit(async (tx) => {
     const providerState = await tx.doc(ProviderDoc, conversationId);
     if (!providerState) return;
-    // Only creates when absent so a persisted revocation / local lock cannot be undone by retry.
     await tx.doc(PeerGrant, providerState.sessionId, peer);
   }, ctx);
 }

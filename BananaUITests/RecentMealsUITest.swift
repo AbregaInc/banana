@@ -15,8 +15,6 @@ final class RecentMealsUITest: XCTestCase {
     }
 
     private func showBothMeals(_ app: XCUIApplication) -> Bool {
-        // Today's later entries can fall below the lazy list's viewport. Scroll to the two
-        // adjacent meal rows before counting; absent offscreen cells do not mean missing saves.
         for _ in 0..<4 {
             if countMeals(app) == 2 { return true }
             app.swipeUp(velocity: .slow)
@@ -34,7 +32,6 @@ final class RecentMealsUITest: XCTestCase {
         let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'recentMeals.meal.'"))
         let original = choices.matching(identifier: "recentMeals.meal.BA9A9A00-0000-4000-8000-000000000001").firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 5), app.debugDescription)
-        // The week fixture also has a smaller lunch with the same food; keep both portions.
         original.tap()
         XCTAssertTrue(app.buttons["toast.undo"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(showBothMeals(app), app.debugDescription)

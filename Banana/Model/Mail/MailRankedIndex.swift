@@ -5,7 +5,6 @@ import GRDB
 import MailTantivy
 import UniformTypeIdentifiers
 
-/// Exclusively owned, rebuildable cache. SQLite is authoritative for grants, identity and content.
 actor MailRankedIndex {
     private let stores: MailStores
     private let writer: MailWriter
@@ -24,7 +23,6 @@ actor MailRankedIndex {
         let id, account, date: Int64
         let subject, sender, recipients, snippet, body: String
         let files: [String]
-        /// What the message's attached files say (MailCloudText), when the cloud has read them.
         var attachments = ""
 
         var native: TantivyDocumentFields {
@@ -66,7 +64,6 @@ actor MailRankedIndex {
         return try TantivyIndex.newWithSchema(path: path.path, schemaBuilder: schema)
     }
 
-    /// A separate OS lease guards cache replacement as well as the library writer. Process exit releases it.
     private func lock(_ directory: URL) throws {
         guard lease == nil else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -77,7 +74,6 @@ actor MailRankedIndex {
         lease = handle
     }
 
-    /// Batched reads never hold a mailbox transaction across suspension. Concurrent edits go into the queues.
     private static func documents(_ db: Database, where condition: String, _ arguments: StatementArguments) throws
         -> [Document]
     {
@@ -105,7 +101,6 @@ actor MailRankedIndex {
                 }
                 let attachments: [File]
             }
-            // Original MIME metadata can outlive individual attachment-cache entries.
             let structure: Data? = row[9]
             let original = structure.flatMap {
                 try? JSONDecoder().decode(FileList.self, from: MailBlobCodec.decode($0))
@@ -139,7 +134,6 @@ actor MailRankedIndex {
     private func openOrBuild() async throws {
         let directory = stores.directories.cache.appendingPathComponent("RankedMail.noindex", isDirectory: true)
         try lock(directory)
-        // v3: the attachments field, unnormalised and ranked on its own. Other versions are rebuilt.
         let path = directory.appendingPathComponent("v3", isDirectory: true)
         let retired = ["v1", "v2"].map { directory.appendingPathComponent($0, isDirectory: true) }
         let marker = directory.appendingPathComponent("complete")
@@ -278,8 +272,6 @@ actor MailRankedIndex {
         try await page(text, allowed: allowed, before: nil, limit: 50)?.rows
     }
 
-    /// Keep group membership for pagination, but decode only rows this surface will display.
-    /// nil requests the authoritative chronological fallback and background catch-up.
     func page(_ text: String, allowed grants: Set<String>, before: MailOrderKey?, limit: Int) async throws -> Page? {
         let allowed = Set(grants.map { $0.lowercased() })
         let tokens = Self.words(text)
@@ -308,7 +300,6 @@ actor MailRankedIndex {
         let expression = (scoped.all ? "" : "(\(access))^0 AND ") + "(" + clauses.joined(separator: " OR ") + ")"
         let query = TantivySearchQuery(
             queryStr: expression, defaultFields: Self.fields.filter { $0 != "attachments" }, fuzzyFields: [], topDocLimit: 200, topDocOffset: 0)
-        // Native segment order can change after a merge. Use the persistent message ID to break equal scores.
         func matches(_ query: TantivySearchQuery) throws -> [Int64] {
             try engine.searchDocIds(query: query, idField: "id")
                 .sorted { $0.score == $1.score ? $0.docId < $1.docId : $0.score > $1.score }
@@ -325,15 +316,10 @@ actor MailRankedIndex {
             fileMatches = try matches(fileQuery)
         }
         let fileIDs = fileMatches
-        // Attachment text is ranked on its own (docs/performance/mail-attachment-search.md): in the
-        // main ranking, BM25 length normalisation against an average dominated by messages without
-        // files buries every document, and without it long files win unrelated searches. Its best
-        // match with every word takes one place in the first five.
         let attachQuery = TantivySearchQuery(
             queryStr: (scoped.all ? "" : "(\(access))^0 AND ") + "(" + tokens.map { "attachments:" + $0 }.joined(separator: " AND ") + ")",
             defaultFields: ["attachments"], fuzzyFields: [], topDocLimit: 50, topDocOffset: 0)
         let attachIDs = try matches(attachQuery)
-        // Keep the canonical rows, grants, hint lookup and dirty check in the same read transaction.
         let page: Page? = try await stores.searchReader.read { db in
             guard try Self.clean(db) else { return nil }
             let sender = tokens.count == 1
@@ -402,8 +388,6 @@ actor MailRankedIndex {
                     WHERE t.thread_pk IN (\(visible.map { _ in "?" }.joined(separator:",")))
                     """, arguments: StatementArguments(visible))
             var hydrated = try rows.map(MailIndexReader.decode)
-            // A row whose subject and snippet lack a searched word shows where the words are, when
-            // that is a file's text (MailRow.snippet: "in a search, the excerpt around the match").
             for index in hydrated.indices {
                 let shown = Set(Self.words(hydrated[index].subject + " " + hydrated[index].snippet))
                 guard !tokens.allSatisfy(shown.contains),

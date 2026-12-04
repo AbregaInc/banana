@@ -1,12 +1,6 @@
 #if BANANA_MODULE_PODCASTS
 import SwiftUI
 
-/// Compact playback bar shown in the tab view's bottom accessory slot. Tapping
-/// the title area opens the full player; transport buttons use full 44pt targets.
-///
-/// Deliberately does NOT observe `PlaybackClock`: the clock ticks once a second for the whole
-/// session, and the bar only ever shows a time in one rare fallback. The two labels that need
-/// the tick are their own child views, so the tick re-renders a Text — not the whole accessory.
 struct NowPlayingBar: View {
     @EnvironmentObject var player: PlayerController
     @EnvironmentObject var library: PodcastLibrary
@@ -68,11 +62,8 @@ struct NowPlayingBar: View {
                 .padding(.trailing, 4)
             }
         }
-        // The recording screen is shown by RootView's VoiceCaptureHost, not here: this bar and
-        // Notes both presenting it made them fight over the one sheet.
     }
 
-    /// One-tap sleep timer, reachable from wherever playback was started.
     private var sleepTimerMenu: some View {
         Menu {
             if player.sleepTimerEnd != nil {
@@ -112,7 +103,6 @@ struct NowPlayingBar: View {
     }
 }
 
-/// The elapsed/total fallback label — the only part of the bar that needs the 1 Hz tick.
 private struct ClockTimeLabel: View {
     @EnvironmentObject var clock: PlaybackClock
 
@@ -128,8 +118,6 @@ private struct ClockTimeLabel: View {
     }
 }
 
-/// Accessory bar for an Apple Music wake. The music plays in the system Music app (not our
-/// AVPlayer), so the podcast bar can't represent it — this is the in-app stop surface.
 struct MusicWakeBar: View {
     @EnvironmentObject var music: MusicController
 
@@ -160,8 +148,6 @@ struct MusicWakeBar: View {
     }
 }
 
-/// The sleep-timer countdown. Observes the clock so the minutes tick down while playing —
-/// isolated here so the tick re-renders this Text alone, not the bar.
 private struct SleepCountdownLabel: View {
     @EnvironmentObject var clock: PlaybackClock
     @EnvironmentObject var player: PlayerController

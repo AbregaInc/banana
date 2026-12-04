@@ -2,14 +2,6 @@
 import SwiftUI
 import Charts
 
-/// The detail view's chart stack (spec §4.4): heart rate, pace/speed, elevation, cadence
-/// (cycling only), power, running dynamics, and stroke rate — each `WorkoutChartFrame`-wrapped,
-/// each gated on its own data, all sharing one explicit x-domain (`0...duration/60` minutes) so a
-/// scrub position means the same instant on every chart.
-///
-/// Standalone — takes the workout summary and the shared scrub clock (spec §4.3). `settings`
-/// arrives via the ambient environment the composing view (`WideWorkoutDetailView`, Package 7)
-/// already provides.
 struct WorkoutChartsSection: View {
     let workout: FitnessSessionSummary
     @Binding var cursorT: TimeInterval?
@@ -18,8 +10,6 @@ struct WorkoutChartsSection: View {
 
     private var activityKind: WorkoutActivityKind { WorkoutActivityKind(activity: workout.activity) }
 
-    /// One shared domain for every chart on the page — making the cursor mean the same instant
-    /// everywhere, instead of each chart inferring its own extent from its own series.
     private var xDomain: ClosedRange<Double> {
         let minutes = workout.duration / 60
         return 0...(minutes > 0 ? minutes : 1)
@@ -31,20 +21,13 @@ struct WorkoutChartsSection: View {
             if workout.heartRateSeries.count > 10 { HeartRateZonesCard(workout: workout) }
             if workout.speedSeries.count > 1, !workout.stayedInOnePlace { speedChart }
             if workout.elevationSeries.count > 1, !workout.stayedInOnePlace { elevationChart }
-            // Recorded cadence is cycling-only — a stray non-cycling sample must never render a
-            // chart that implies a run recorded cadence.
             if activityKind == .cycling, workout.cadenceSeries.count > 1 { cadenceChart }
-            // Running cadence isn't a HealthKit quantity (see `derivedCadenceSeries`'s doc
-            // comment) — it's derived from speed × stride length at ingest, so it has its own
-            // series and its own activity gate, never overlapping with the cycling chart above.
             if [.running, .walking].contains(activityKind), workout.derivedCadenceSeries.count > 1 { derivedCadenceChart }
             if workout.powerSeries.count > 1 { powerChart }
             if hasRunningDynamics { runningDynamicsSection }
             if strokeRatePoints.count > 1 { strokeRateChart }
         }
     }
-
-    // MARK: - Heart rate
 
     private var heartRateChart: some View {
         let points = workout.heartRateSeries.map { WorkoutMetricPoint(t: $0.t, value: $0.bpm) }
@@ -56,11 +39,6 @@ struct WorkoutChartsSection: View {
         }
     }
 
-    // MARK: - Pace / speed
-
-    /// Unchanged content from the pre-redesign `speedChart`: always plotted as speed (mph/km-h),
-    /// not converted to pace, matching today's chart exactly. Avg/max come from `insights`,
-    /// converted the same way the chart's own y-values are.
     private var speedChart: some View {
         let points = workout.speedSeries.map { WorkoutMetricPoint(t: $0.t, value: speedValue($0.metersPerSecond)) }
         let unit = settings.distanceUnit == .miles ? "mph" : "km/h"
@@ -77,10 +55,6 @@ struct WorkoutChartsSection: View {
         metersPerSecond * (settings.distanceUnit == .miles ? 2.236936 : 3.6)
     }
 
-    // MARK: - Elevation
-
-    /// Average is omitted (not a meaningful fact for elevation); gain/loss are derived totals, not
-    /// a y-value, so they render as a caption under the title instead of a `RuleMark`.
     private var elevationChart: some View {
         WorkoutChartFrame(title: "Elevation", unit: "m",
                            maximum: workout.elevationSeries.map(\.value).max(),
@@ -102,8 +76,6 @@ struct WorkoutChartsSection: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    // MARK: - Cadence (cycling only)
-
     private var cadenceChart: some View {
         WorkoutChartFrame(title: "Cadence", unit: "rpm",
                            average: workout.insights?.averageCadence,
@@ -112,8 +84,6 @@ struct WorkoutChartsSection: View {
             lineChart(workout.cadenceSeries, seriesName: "Cadence", unit: "rpm", color: WorkoutPalette.cadence, cursor: cursor)
         }
     }
-
-    // MARK: - Cadence (running/walking, derived — see `FitnessSessionSummary.derivedCadenceSeries`)
 
     private var derivedCadenceChart: some View {
         WorkoutChartFrame(title: "Cadence", unit: "spm",
@@ -124,8 +94,6 @@ struct WorkoutChartsSection: View {
         }
     }
 
-    // MARK: - Power
-
     private var powerChart: some View {
         WorkoutChartFrame(title: "Power", unit: "watts",
                            average: workout.insights?.averagePower,
@@ -135,15 +103,10 @@ struct WorkoutChartsSection: View {
         }
     }
 
-    // MARK: - Running dynamics (stride length, vertical oscillation, ground contact time)
-
     private var hasRunningDynamics: Bool {
         workout.strideLengthSeries.count > 1 || workout.verticalOscillationSeries.count > 1 || workout.groundContactSeries.count > 1
     }
 
-    /// Three same-height cards sharing one label and one row, rather than three consecutive
-    /// full-width cards — groups "these are all form metrics" visually, the way the pre-redesign
-    /// stacked treatment did not. Whichever of the three exist share the row evenly.
     private var runningDynamicsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             WorkoutSectionLabel(title: "Running dynamics")
@@ -188,15 +151,7 @@ struct WorkoutChartsSection: View {
         }
     }
 
-    // MARK: - Stroke rate (replaces the old raw-cumulative "Strokes" chart)
-
-    /// `strokeSeries` is a CUMULATIVE counter (`FitnessSample.Kind.strokeCount`); charted raw it's
-    /// a near-straight diagonal that answers nothing. Differencing consecutive points and dividing
-    /// by the time delta turns it into strokes/minute — did the swimmer slow down.
     private func strokeRateSeries(_ cumulative: [WorkoutMetricPoint]) -> [WorkoutMetricPoint] {
-        // Sort and guard non-decreasing values first — mirrors WorkoutSplits.swolfRows, which
-        // reads this same cumulative strokeSeries and applies the identical defense (sensor
-        // jitter or a resampled/duplicate timestamp could otherwise plot a negative strokes/min).
         let sorted = cumulative.sorted { $0.t < $1.t }
         return zip(sorted, sorted.dropFirst()).compactMap { a, b in
             let dt = b.t - a.t
@@ -215,8 +170,6 @@ struct WorkoutChartsSection: View {
         }
     }
 
-    // MARK: - Shared chart body: line + shared-clock cursor + drag-to-scrub
-
     private func lineChart(_ points: [WorkoutMetricPoint], seriesName: String, unit: String, color: Color,
                             cursor: Binding<TimeInterval?>) -> some View {
         Chart {
@@ -232,10 +185,7 @@ struct WorkoutChartsSection: View {
             }
         }
         .chartXScale(domain: xDomain)
-        // Series can run past the workout's length (a trimmed recording keeps its raw samples);
-        // keep them inside the plot rather than drawn over the axis.
         .chartPlotStyle { plot in plot.clipped() }
-        // Ticks say their unit ("20m"); axis titles only reserved an empty band under the plot.
         .chartXAxis {
             AxisMarks { value in
                 AxisGridLine()
@@ -247,48 +197,11 @@ struct WorkoutChartsSection: View {
         .chartOverlay { proxy in scrubOverlay(proxy, cursor: cursor) }
     }
 
-    /// Any chart's tap writes the one shared clock (spec §4.3) — this is "one clock", not a
-    /// per-chart illusion of sync: the map marker and every other chart's `RuleMark` read the same
-    /// value this writes. `ChartScrubOverlay` (below) is what actually attaches the gesture — see
-    /// its doc comment for why this is a tap, not the drag it used to be.
     private func scrubOverlay(_ proxy: ChartProxy, cursor: Binding<TimeInterval?>) -> some View {
         ChartScrubOverlay(proxy: proxy, cursor: cursor)
     }
 }
 
-/// A chart's tap-to-inspect hit area — reads the x position of a single tap and writes the shared
-/// scrub clock, rather than following a continuous drag.
-///
-/// This used to be a plain `.gesture(DragGesture(minimumDistance: 0))` wired straight to
-/// `cursor.wrappedValue` on every `onChanged`, dragging along the chart to scrub it. Regression:
-/// `.gesture` (not `.simultaneousGesture`) wins first-touch priority over an ancestor `ScrollView`
-/// per SwiftUI's own gesture disambiguation, and `minimumDistance: 0` claims the touch before any
-/// direction is even known. Since every chart here sits inside `WorkoutDetailScreen`/
-/// `WideWorkoutDetailView`'s vertical `ScrollView`, and the Heart Rate chart is the first large,
-/// full-width element below the hero header — the single most natural place for a first scroll
-/// attempt to land — this silently ate the page's scroll the moment a drag touched down on any
-/// chart, in any direction.
-///
-/// The obvious-looking fix — `.simultaneousGesture(DragGesture(...))` plus a direction gate so a
-/// vertical drag never updates `cursor`, exactly how `HandPathView.orbitDrag` reads on paper — was
-/// tried and measured NOT to work here: a real `XCUIApplication` drag beginning on a
-/// `.simultaneousGesture`-attached `DragGesture` still measured 0pt of page movement, direction
-/// gate or not, `minimumDistance: 4` or a `LongPressGesture.sequenced(before:)` that fails outright
-/// on a quick swipe. `.simultaneousGesture`'s "the ancestor `ScrollView` is never pre-empted"
-/// guarantee did not hold for ANY `DragGesture`-shaped recognizer attached to a descendant of this
-/// `ScrollView` on this SDK. A plain `.onTapGesture`, by contrast, measured clean: the identical
-/// swipe that a `DragGesture` swallowed moved the page 320+pt once the gesture here was changed to
-/// a tap (see `WorkoutDetailScrollUITest` in `BananaUITests`) — a `UITapGestureRecognizer` fails
-/// out of a moving touch's way in a manner a `UIPanGestureRecognizer`-backed `DragGesture` here did
-/// not, simultaneous or not. `HandPathView`'s hand-path canvas hit the identical wall and is fixed
-/// the same way this file was: no `DragGesture` left on the scrolling page at all — see its
-/// `expandedCanvas` doc comment for the on-canvas-orbit case, where a tap can't substitute and the
-/// fix is a full-screen sheet instead.
-///
-/// Trade-off: dragging along a chart no longer scrubs it continuously — a drag anywhere on the
-/// page, chart included, only ever scrolls now. A tap still sets the cursor to that exact instant,
-/// which is what every chart's `RuleMark` and the route map's marker actually key off; the reading
-/// simply updates per tap instead of following a moving finger.
 private struct ChartScrubOverlay: View {
     let proxy: ChartProxy
     @Binding var cursor: TimeInterval?
@@ -308,8 +221,6 @@ private struct ChartScrubOverlay: View {
     }
 }
 
-/// Time in each heart-rate zone, under the heart-rate chart: one bar per zone on the shared
-/// zone ramp, a zone with no time faded back, and the headline in words — "Most time in Tempo".
 private struct HeartRateZonesCard: View {
     let workout: FitnessSessionSummary
     @State private var recentMax: Double?
@@ -359,7 +270,6 @@ private struct HeartRateZonesCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .dsCard()
         .task(id: workout.id) {
-            // Your own peak over the last six months: the recent summaries' top readings.
             let cutoff = Date().addingTimeInterval(-182 * 86_400)
             let peaks = FitnessStore.shared.summaries
                 .filter { $0.start > cutoff }

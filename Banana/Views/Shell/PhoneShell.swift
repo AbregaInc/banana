@@ -3,23 +3,13 @@ import Combine
 import SwiftUI
 import UIKit
 
-// The compact-width shell (docs/design/BOTTOM-BAR-SHELL.md): one bar at the bottom of the screen
-// in place of the tab bar and every top button row. The page switcher at the left, "Search or
-// ask" across the middle, the assistant at the right; the podcast player sits just above it.
-// Glass is on this navigation layer only, from the system (`.glassEffect`, `.buttonStyle(.glass)`).
-
-/// What the bar shows besides the field. Its own object: opening the switcher or hiding the player
-/// redraws the bar and the overlay, never the page.
 @MainActor
 final class ShellChrome: ObservableObject {
     static let shared = ShellChrome()
 
     @Published var switcherOpen = false
-    /// The player is folded into the small artwork at the left of the field.
     @Published var playerHidden = false
-    /// A keyboard is up for something other than the field (a note, a form): the bar steps away.
     @Published private(set) var keyboardUp = false
-    /// The height of the bar and the player above it, for what is laid out over the page.
     @Published private(set) var barHeight: CGFloat = 76
     @Published private(set) var skipNoticeHeight: CGFloat = 0
     @Published private(set) var footerHeight: CGFloat = 0
@@ -35,12 +25,8 @@ final class ShellChrome: ObservableObject {
         let height = max(0, height)
         if abs(skipNoticeHeight - height) >= 0.5 { skipNoticeHeight = height }
     }
-    /// How much of the window the keyboard covers (0 with none, or a hardware keyboard).
     @Published private(set) var keyboardHeight: CGFloat = 0
-    /// Mail's composer is open in the bar (`ShellMailComposer`): the sparkle and the player step away.
     @Published private(set) var mailComposing = false
-    /// …and it is the box, docked or at full height, not the folded field: on a phone the switcher
-    /// steps away too.
     @Published private(set) var mailBoxOpen = false
 
     func setMailComposer(composing: Bool, boxOpen: Bool) {
@@ -68,15 +54,12 @@ final class ShellChrome: ObservableObject {
         })
     }
 
-    /// The key window, for what the bar must size against the screen (the box at full height).
     static var keyWindow: UIWindow? {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows).first { $0.isKeyWindow }
     }
     static var windowHeight: CGFloat? { keyWindow?.bounds.height }
 
-    /// The composer's box at full height: from under the top row to the keyboard (or the home
-    /// indicator), over the thread.
     var fullComposerHeight: CGFloat {
         guard let window = Self.keyWindow else { return 520 }
         let top = window.safeAreaInsets.top + 52
@@ -84,8 +67,6 @@ final class ShellChrome: ObservableObject {
         return max(240, window.bounds.height - top - bottom - DS.Space.s)
     }
 
-    /// Whether the bar is on screen (it steps away for a keyboard that isn't the field's): what
-    /// sits over the page clears it only while it is there (`ShellToastInset`).
     @Published private(set) var barShown = true
 
     func setBarShown(_ shown: Bool) {
@@ -97,7 +78,6 @@ final class ShellChrome: ObservableObject {
         if abs(rounded - barHeight) >= 1 { barHeight = rounded }
     }
 
-    /// A new episode shows its capsule again; the same one keeps what was chosen.
     func episodeChanged(_ id: String?) {
         let hidden = ShellPlayerPlacement.hiddenAfterLoad(previous: loadedEpisode, current: id, hidden: playerHidden)
         loadedEpisode = id
@@ -105,15 +85,12 @@ final class ShellChrome: ObservableObject {
     }
 }
 
-/// The height of the bar's round buttons and field.
 private enum ShellMetrics {
     static let control: CGFloat = 52
     static let gutter: CGFloat = DS.Space.l
     static let spacing: CGFloat = DS.Space.m
 }
 
-/// The notice is anchored to the actual chrome, so changing player/keyboard/text sizes
-/// never leaves it sitting on a control. Its height also keeps ordinary Undo toasts clear.
 struct ShellSkipNoticeHeight: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
@@ -137,8 +114,6 @@ struct ShellSkipNoticeHost: ViewModifier {
     }
 }
 
-/// Keep hit testing in the root's full viewport; the notice can sit above the bar's
-/// bounds without becoming an untappable child outside a native bar hosting view.
 struct ShellPlaybackNoticeOverlay: View {
     let anchor: Anchor<CGRect>?
 
@@ -167,10 +142,6 @@ struct ShellPlaybackNoticeOverlay: View {
     }
 }
 
-// MARK: - The bar
-
-/// The bar, except while a keyboard is up for something else (a note, a form): the bar would
-/// ride up on it and cover what is being written.
 struct ShellBarHost: View {
     let section: AppSection
     let pages: [ShellPage]
@@ -180,7 +151,6 @@ struct ShellBarHost: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
-        // Mail's composer is the bar's own: the keyboard is up for it, and the bar holds the box.
         if !chrome.keyboardUp || field.mode != .idle || (section == .mail && chrome.mailComposing) {
             ShellBottomBar(section: section, pages: pages, open: open, expandPlayer: expandPlayer)
                 .modifier(ShellSkipNoticeHost())
@@ -191,22 +161,18 @@ struct ShellBarHost: View {
 }
 
 struct ShellBottomBar: View {
-    /// The page showing.
     let section: AppSection
     let pages: [ShellPage]
     let open: (ShellPage) -> Void
-    /// The full player.
     let expandPlayer: () -> Void
 
     @ObservedObject private var chrome = ShellChrome.shared
     @ObservedObject private var field = ShellSearch.shared.fieldMode
-    /// The switcher's badge. Publishes only when a count moves (`ActionBadges`).
     @ObservedObject private var badges = ActionBadges.shared
     #if BANANA_MODULE_PODCASTS
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var music: MusicController
     #endif
-    /// A phone (compact) gives the box the whole width; an upright iPad keeps the switcher beside it.
     @Environment(\.horizontalSizeClass) private var widthClass
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -218,7 +184,7 @@ struct ShellBottomBar: View {
         #if BANANA_MODULE_PODCASTS
         let loaded = player.currentEpisode != nil
         #else
-        let loaded = false   // nothing plays in a build without Podcasts
+        let loaded = false
         #endif
         let placement = ShellPlayerPlacement.of(loaded: loaded,
                                                 hidden: chrome.playerHidden,
@@ -236,7 +202,6 @@ struct ShellBottomBar: View {
             }
             #endif
             GlassEffectContainer(spacing: ShellMetrics.spacing) {
-                // Bottom-aligned: the box grows upward from the switcher's line.
                 HStack(alignment: .bottom, spacing: ShellMetrics.spacing) {
                     if switcherShown {
                         switcherButton
@@ -250,9 +215,6 @@ struct ShellBottomBar: View {
                     }
                 }
             }
-            // The switcher's badge over the circle's top-right edge, like an app icon's. Drawn here,
-            // outside the glass container: inside it, glass is composited over everything else
-            // and the badge sat behind the circle (Beta 106).
             .overlayPreferenceValue(ShellSwitcherAnchor.self) { anchor in
                 GeometryReader { proxy in
                     if let anchor, !chrome.switcherOpen {
@@ -279,7 +241,6 @@ struct ShellBottomBar: View {
         .accessibilityIdentifier("shell.bar")
     }
 
-    /// The circle's badge: what the pages' own badges add up to (`ShellBadge`), while closed.
     private var switcherButton: some View {
         let waiting = chrome.switcherOpen ? 0 : ShellBadge.total(pages, badges.counts, mail: badges.mailInbox)
         let closedIcon = UIDevice.current.userInterfaceIdiom == .pad ? "sidebar.leading" : "circle.grid.3x3.fill"
@@ -289,7 +250,6 @@ struct ShellBottomBar: View {
                            identifier: "shell.switcher") {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chrome.switcherOpen.toggle() }
         }
-        // Where the badge goes: drawn outside the glass container, over it (`switcherBadge`).
         .anchorPreference(key: ShellSwitcherAnchor.self, value: .bounds) { $0 }
         .accessibilityValue(chrome.switcherOpen ? "Open" : "Closed")
     }
@@ -310,7 +270,6 @@ struct ShellBottomBar: View {
     }
 }
 
-/// Where the switcher circle is, for its badge (drawn outside the glass container).
 private struct ShellSwitcherAnchor: PreferenceKey {
     static var defaultValue: Anchor<CGRect>? { nil }
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
@@ -318,8 +277,6 @@ private struct ShellSwitcherAnchor: PreferenceKey {
     }
 }
 
-/// The field, and in an open conversation the round Archive beside it. Mail's reader is watched
-/// here and not by the bar, so a conversation opening redraws this row only.
 private struct ShellFieldRow: View {
     let section: AppSection
     @ObservedObject var search: ShellSearch
@@ -350,9 +307,7 @@ private struct ShellFieldRow: View {
     }
 
     #if BANANA_UNRELEASED
-    /// In an open conversation the field starts a reply, and Archive sits beside it.
     @ViewBuilder private func replyField(_ session: MailSession) -> some View {
-        // Reply all by default (the owner, 7 Nov 2026); the box's switch makes it a Reply.
         Button { session.reply(.replyAll) } label: {
             HStack(spacing: DS.Space.s) {
                 #if BANANA_MODULE_PODCASTS
@@ -388,8 +343,6 @@ private struct ShellFieldRow: View {
 }
 
 #if BANANA_UNRELEASED
-/// Hands its content Mail's open composer, else nil.
-/// Mail's open composer, and the session it belongs to.
 struct MailComposing { let session: MailSession; let model: MailComposerModel }
 
 struct MailComposerAware<Content: View>: View {
@@ -412,9 +365,6 @@ struct MailComposerAware<Content: View>: View {
     }
 }
 
-/// Mail's composer in the bar (direction A): the box over the keyboard, docked or at full height,
-/// or the draft folded into the field while he reads. It tells the bar which, so the switcher and
-/// the sparkle step aside, and folds the box when the keyboard is put away.
 private struct ShellMailComposer: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
@@ -433,20 +383,16 @@ private struct ShellMailComposer: View {
         }
         .onChange(of: folded, initial: true) { _, folded in chrome.setMailComposer(composing: true, boxOpen: !folded) }
         .onDisappear { chrome.setMailComposer(composing: false, boxOpen: false) }
-        // The keyboard put away by him folds the box. A moment's wait: the caret moving from the text
-        // to Cc can hide the keyboard for an instant, and that is not him putting it away.
         .onChange(of: chrome.keyboardUp) { wasUp, isUp in
             guard wasUp, !isUp else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
-                // A caret on its way to another row (Cc asked for) is not him putting the keyboard away.
                 if !chrome.keyboardUp, !model.awaitingFocus, !model.format.isPresentingSheet { session.dock(.keyboardHidden) }
             }
         }
     }
 }
 
-/// Hands its content the Mail session while a conversation is open over the list, else nil.
 struct MailReaderAware<Content: View>: View {
     @ObservedObject private var application = MailApplication.shared
     @ViewBuilder let content: (MailSession?) -> Content
@@ -468,8 +414,6 @@ struct MailReaderAware<Content: View>: View {
 }
 #endif
 
-/// "Search or ask": the field itself. Focusing it raises the keyboard; what it finds is shown
-/// over the page (`ShellResultsOverlay`).
 struct ShellField: View {
     @ObservedObject var search: ShellSearch
     var showsChip = false
@@ -520,9 +464,6 @@ struct ShellField: View {
     }
 }
 
-// MARK: - The switcher
-
-/// The same sidebar on a narrow iPad, over the page so the calendar keeps its full width.
 struct ShellSidebarDrawer: View {
     let pages: [ShellPage]
     let current: ShellPage?
@@ -556,7 +497,6 @@ struct ShellSidebarDrawer: View {
     }
 }
 
-/// The pages, in a column of round buttons rising from the switcher; the rest of the screen dims.
 struct ShellSwitcherOverlay: View {
     let pages: [ShellPage]
     let current: ShellPage?
@@ -621,9 +561,6 @@ struct ShellSwitcherOverlay: View {
     }
 }
 
-// MARK: - The results
-
-/// Custom page headers report their actual boundary instead of borrowing a native bar's height.
 struct ShellPageHeaderBounds: PreferenceKey {
     static let defaultValue: [AppSection: Anchor<CGRect>] = [:]
     static func reduce(value: inout [AppSection: Anchor<CGRect>],
@@ -632,11 +569,9 @@ struct ShellPageHeaderBounds: PreferenceKey {
     }
 }
 
-/// What the field found, over the page and above the bar. Solid: it is content, not navigation.
 struct ShellResultsOverlay: View {
     let section: AppSection
     var headerBottom: CGFloat? = nil
-    /// Native navigation bars reserve this row; custom headers supply their measured boundary.
     private static let topRow: CGFloat = 54
     @ObservedObject private var field = ShellSearch.shared.fieldMode
     @ObservedObject private var chrome = ShellChrome.shared
@@ -645,20 +580,14 @@ struct ShellResultsOverlay: View {
         if field.mode != .idle {
             ShellSearchResults(search: ShellSearch.shared, section: section)
                 .background(Color(.systemBackground))
-                // The page's top row stays in view above it, as in the approved design.
                 .padding(.top, max(0, headerBottom ?? Self.topRow))
-                // Down to the field: the bar's top padding is open page otherwise.
                 .padding(.bottom, chrome.barHeight - DS.Space.s)
                 .transition(.opacity)
         }
     }
 }
 
-// MARK: - The player
-
 #if BANANA_MODULE_PODCASTS
-/// The episode loaded: a slim capsule above the bar. Tap opens the player; the chevron folds it
-/// into the field. The 1 Hz playhead redraws only the progress line, never the bar.
 struct ShellPlayerCapsule: View {
     let expand: () -> Void
     @EnvironmentObject private var player: PlayerController
@@ -725,7 +654,6 @@ struct ShellPlayerCapsule: View {
 #endif
 
 #if BANANA_MODULE_PODCASTS
-/// The capsule's progress: the only part of it that follows the playhead.
 private struct ShellPlaybackLine: View {
     @EnvironmentObject private var clock: PlaybackClock
 
@@ -746,8 +674,6 @@ private struct ShellPlaybackLine: View {
 #endif
 
 #if BANANA_MODULE_PODCASTS
-/// The hidden player: its artwork in a ring of progress at the left end of the field. Tap brings
-/// the capsule back; a swipe away stops playback.
 struct ShellPlayerChip: View {
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var library: PodcastLibrary
@@ -803,11 +729,7 @@ private struct ShellPlaybackRing: View {
 }
 #endif
 
-// MARK: - Page content under the bar
-
 extension View {
-    /// A page in the shell's tab view: the bar at the bottom (`bottomBar`) or the rail and one
-    /// toolbar (wide). Either way the tab bar is gone; the pages are the switcher's or the rail's.
     func shellPage(bottomBar: Bool) -> some View {
         modifier(ShellPageModifier(bottomBar: bottomBar))
     }
@@ -822,14 +744,10 @@ private struct ShellPageModifier: ViewModifier {
             .scrollEdgeEffectHidden(bottomBar, for: .bottom)
             .modifier(ShellToastInsetProvider())
             .toolbarVisibility(.hidden, for: .tabBar)
-            // An iPad's floating tab strip and sidebar ignore the SwiftUI setting: the tab bar
-            // controller hides them itself.
             .background(TabBarHider())
     }
 }
 
-/// Hides the enclosing `UITabBarController`'s bar (an iPad's floating strip included) and its
-/// sidebar. Zero-size; does nothing outside a tab bar controller.
 private struct TabBarHider: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) { controller.hide() }
@@ -847,7 +765,6 @@ private struct TabBarHider: UIViewControllerRepresentable {
             super.viewWillAppear(animated)
             hide()
         }
-        // Turning an iPad brings the sidebar back: hidden again as the turn ends.
         override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
             super.viewWillTransition(to: size, with: coordinator)
             coordinator.animate(alongsideTransition: { _ in self.hide() }, completion: { _ in self.hide() })
@@ -863,8 +780,6 @@ private struct TabBarHider: UIViewControllerRepresentable {
         }
     }
 }
-/// Hands a page's toasts the bar's measured height to stand above (`ShellToastInset`). Its own
-/// small view, so the bar's height and presence redraw the toast and not the page.
 private struct ShellToastInsetProvider: ViewModifier {
     @ObservedObject private var chrome = ShellChrome.shared
 

@@ -2,12 +2,9 @@
 import Foundation
 import GRDB
 
-/// Serializes intent commit and its index projection across suspension points.
-/// A failed index projection leaves durable intent available for recovery.
 actor MailActionCoordinator {
     enum Failure: Error {
         case missingConversation
-        // The caller must retain optimistic intent: only its disposable projection failed.
         case projectionAfterCommit(sequence: Int64, underlying: any Error)
     }
     let stores: MailStores
@@ -21,7 +18,6 @@ actor MailActionCoordinator {
     struct Target: Sendable {
         let id: MailConversationID
         let asOf: Int64
-        // Snapshot boundary excludes later imports even when their dates are identical.
         var messageArrivalCeiling: Int64 = .max
     }
     struct Applied: Sendable {
@@ -39,7 +35,6 @@ actor MailActionCoordinator {
         return result.sequence
     }
 
-    /// One user action, one durable receipt, including unified multi-account selection.
     func apply(_ change: MailChange, to targets: [Target], sequence: Int64? = nil, at: Int64) async throws -> Applied {
         let prior = tail
         let stores = stores, intent = intent, writer = writer
@@ -74,11 +69,9 @@ actor MailActionCoordinator {
                 for (account, assertions) in Dictionary(grouping: prepared.0, by: \.account) {
                     try await Self.project(account: account, messages: Array(Set(assertions.map(\.messageID))).sorted(), through: 0, intent: intent, writer: writer)
                 }
-                // Only acknowledge after every account's projection is complete.
                 _ = try await writer.transact { _ in MailStoreChange(through: UInt64(committed)) }
                 return Applied(sequence: committed, count: prepared.2, before: prepared.1, projectionError: nil)
             } catch {
-                // The inverse remains available even if the cache fails after fsync.
                 return Applied(sequence: committed, count: prepared.2, before: prepared.1, projectionError: error)
             }
         }
@@ -90,15 +83,12 @@ actor MailActionCoordinator {
         case search(MailLocalSearchQuery)
     }
 
-    /// Retained-history selection is read from one SQLite snapshot and staged in bounded pieces.
-    /// Nothing is sent or acknowledged until the final intent transaction commits.
     func apply(_ change: MailChange, selection: Selection, sequence: Int64, at: Int64) async throws -> Applied {
         let prior = tail, stores = stores, intent = intent, writer = writer
         let work = Task<Applied, Error> {
             await prior?.value
             let stage = UUID().uuidString
             do {
-                // Preparation reads one snapshot; it is released before the commit and projection.
                 try await stores.withIndexSnapshot { snapshot in
                     var cursor: MailOrderKey?, first = true
                     var buffered: [MailIntentStore.StagedAssertion] = []
@@ -150,7 +140,6 @@ actor MailActionCoordinator {
                     return Applied(sequence: sequence, count: count, before: [], projectionError: error, inverseGroup: sequence)
                 }
             } catch {
-                // Cancellation must not strand temporary preparation; startup also cleans it.
                 try? await Task.detached { try await intent.discardStage(stage) }.value
                 throw error
             }
@@ -171,7 +160,6 @@ actor MailActionCoordinator {
         }
     }
 
-    /// Undo asserts the saved effective labels as new durable intent; it is not redoable.
     func undo(_ applied: Applied, change: MailChange, sequence: Int64, at: Int64) async throws -> Applied {
         let prior = tail, intent = intent, writer = writer
         let work = Task<Applied, Error> {
@@ -232,8 +220,6 @@ actor MailActionCoordinator {
         tail = Task { _ = try? await work.value }
         try await work.value
     }
-    /// Run before exposing the source or starting delivery. Both directions matter:
-    /// absent overlays need replay; overlays of already-confirmed intent need removal.
     func recover(resetDelivery: Bool = true) async throws {
         let prior = tail, stores = stores, intent = intent, writer = writer
         let work = Task {
@@ -242,10 +228,6 @@ actor MailActionCoordinator {
             var after: Int64 = 0
             while true {
                 let cursor = after
-                // Walk the overlay, which holds only messages with a local change, and look each
-                // one up. Testing every message for an overlay cost time in proportion to the
-                // mailbox on every start. The cursor is the overlay's, so overlay rows without a
-                // message cannot end the walk early.
                 let (rows, last) = try await stores.index.read { db -> ([(Int64, String, String)], Int64?) in
                     let batch = try Int64.fetchAll(db, sql: """
                         SELECT DISTINCT msg_pk FROM overlay WHERE msg_pk>? ORDER BY msg_pk LIMIT 100
@@ -280,12 +262,6 @@ actor MailActionCoordinator {
         tail = Task { _ = try? await work.value }
         try await work.value
     }
-    /// 8.3: the rules run again on the state the last sync pass left. Undelivered assertions a rule
-    /// made earlier go first (invariant 24); then every conversation with something of a snooze on it
-    /// is read, and what `BananaLabelRules.due` produces is committed as one change with
-    /// `origin: .rule`. A conversation with a change of his still undelivered is left alone: his
-    /// change is the newer word. `now` is the moment a wake may be due by. Returns the number of
-    /// conversations changed (nil sequence consumed when 0).
     func deriveRules(account: String, now: Int64, sequence: Int64, at: Int64) async throws -> Int {
         let prior = tail, stores = stores, intent = intent, writer = writer
         let work = Task<Int, Error> {
@@ -298,9 +274,6 @@ actor MailActionCoordinator {
             }
             let (assertions, count) = try await stores.index.read { db -> ([Assertion], Int) in
                 let ids = try Self.bananaLabelIDs(account: account, in: db)
-                // Only where a rule can be due: a snooze whose time has come, or one that is neither
-                // away nor back (came back early, left after coming back, in the bin). Away until
-                // later and back in the inbox are the summary's wake_at, and are not read every pass.
                 let threads = try Int64.fetchAll(db, sql: """
                     SELECT DISTINCT m.thread_pk FROM message m JOIN account a ON a.account_pk=m.account_pk
                     JOIN message_label ml ON ml.msg_pk=m.msg_pk JOIN label l ON l.label_pk=ml.label_pk
@@ -331,8 +304,6 @@ actor MailActionCoordinator {
         return try await work.value
     }
 
-    /// Delivery has Gmail's id for a label the outbox named: the label's row, then the overlay of
-    /// every message whose intent now names it by id, then the stand-in row goes.
     func adopt(account: String, name: String, id: String, messages: [String]) async throws {
         let prior = tail, intent = intent, writer = writer
         let work = Task {
@@ -353,7 +324,6 @@ actor MailActionCoordinator {
         try await work.value
     }
 
-    /// The account's own labels Gmail has made, name → id: what a snooze names by id (section 8).
     static func bananaLabelIDs(account: String, in db: Database) throws -> [String: String] {
         var result: [String: String] = [:]
         for row in try Row.fetchAll(db, sql: """

@@ -1,4 +1,3 @@
-// The usage allow-list (moved from Telemetry/test.mjs) and POST /v1/usage.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rows } from "../src/usage.js";
@@ -67,7 +66,6 @@ test("signed-in batch: counts and the account's usage", async () => {
   assert.deepEqual(rows.map((r) => [r.account_id, r.day, r.event, r.name, r.detail, r.platform, r.version, r.count]),
     [[json.account.id, "2026-10-15", "active", "", "", "iphone", "1.0 (56)", 2],
      [json.account.id, "2026-10-15", "feature", "mealLogged", "scan", "iphone", "1.0 (56)", 4]]);
-  // A session that's gone just makes it anonymous.
   assert.equal((await s.call("POST", "/v1/usage", { body: batch, session: "x".repeat(43) })).status, 204);
   assert.equal(await s.count("account_usage"), 2);
 });

@@ -16,7 +16,6 @@ MACHO = {bytes.fromhex(value) for value in (
 def command(args):
     result = subprocess.run(args, capture_output=True)
     if result.returncode:
-        # Tool diagnostics can include private certificate names or profile IDs.
         raise ValueError(f'{args[0]} failed for {Path(args[-1]).name}')
     return result.stdout
 

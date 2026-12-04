@@ -1,16 +1,7 @@
 import XCTest
 
-/// Where the caret is, and whether a keyboard is up, on touch: the composer asks for the caret
-/// and looks again, a frame at a time, until the field has it (`MailCaretChase`). The ask must end
-/// when the caret has landed or when he has put it somewhere himself — a tap elsewhere must stay
-/// where it was tapped — and must not raise a keyboard where none was asked for. The send-later
-/// picker takes the caret on a wide screen only, and the link field takes it wherever it opens.
-///
-/// The caret is read from the accessibility tree (`hasKeyboardFocus`), which is the field that
-/// has the first responder, with a software keyboard or without one.
 final class MailCaretTouchUITest: MailUITestCase {
 
-    /// The identifier of the text field or text view that has the caret, if one has.
     private var focusedIdentifier: String? {
         let focused = NSPredicate(format: "hasKeyboardFocus == 1")
         for query in [app.textViews, app.textFields] {
@@ -20,7 +11,6 @@ final class MailCaretTouchUITest: MailUITestCase {
         return nil
     }
 
-    /// True when the caret comes to the field within the time.
     private func waitForCaret(in identifier: String, timeout: TimeInterval = 6) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
@@ -30,8 +20,6 @@ final class MailCaretTouchUITest: MailUITestCase {
         return false
     }
 
-    /// Longer than the chase can run (sixty frames), so a caret that is going to be taken back
-    /// has been taken back by the time this is over.
     private func outlastTheChase() { Thread.sleep(forTimeInterval: 2.5) }
 
     private func beginReply(to key: String) {
@@ -44,8 +32,6 @@ final class MailCaretTouchUITest: MailUITestCase {
         reply("Reply")
     }
 
-    /// A phone's software keyboard is down. (An iPad with a hardware keyboard has none to show,
-    /// so only the first responder says anything there.)
     private var keyboardIsDown: Bool { isPad || app.keyboards.count == 0 }
 
     func testAReplyTakesTheCaretAndATapElsewhereAfterItKeepsTheCaretThere() {
@@ -70,7 +56,6 @@ final class MailCaretTouchUITest: MailUITestCase {
         } else {
             openConversation("q3")
         }
-        // The reply menu, and the very next thing is a tap on Subject: no wait for the caret.
         let menu = element(MailID.replyMenu)
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
@@ -118,9 +103,6 @@ final class MailCaretTouchUITest: MailUITestCase {
             snap("00-body-after-picker")
             XCTAssertEqual(focusedIdentifier, MailID.composerBody, "the picker did not take the caret back")
         } else {
-            // A phone's keyboard has no key that hides it (`hideKeyboard` finds nothing there), so
-            // the caret is still in the body when the picker opens: it stays there, and the
-            // picker's field does not take it.
             outlastTheChase()
             snap("00-picker-on-phone")
             XCTAssertEqual(focusedIdentifier, MailID.composerBody,

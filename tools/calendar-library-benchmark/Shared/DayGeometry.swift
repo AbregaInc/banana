@@ -30,8 +30,6 @@ private struct MinHeap<Element> {
     }
 }
 
-// Immutable, width-independent geometry. No view, formatter or UI-thread dependency.
-// Half-open intervals: an event ending at midnight does not appear the following day.
 struct EventPlacement: Sendable {
     let id: String
     let start: Double
@@ -69,7 +67,6 @@ struct DayGeometry: Sendable {
             guard end > start else { return nil }
             return EventPlacement(id: event.id, start: start / dayDuration, end: end / dayDuration, lane: 0, lanes: 1, title: event.title, calendarIndex: event.calendarIndex)
         }.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
-        // Retained microbenchmarks: linear wins through 2k; heap wins at 4k and 10k.
         let heapEnabled = useHeap ?? (entries.count >= 4000)
         var laneEnds: [Double] = []
         var busy = MinHeap<(end: Double, lane: Int)>(less: { $0.end == $1.end ? $0.lane < $1.lane : $0.end < $1.end })
@@ -86,7 +83,6 @@ struct DayGeometry: Sendable {
                 busy.clear(); free.clear()
                 groupStart = index
             }
-            // Interval partitioning: reuse a lane once its half-open interval ends.
             let lane: Int
             if heapEnabled {
                 while let first = busy.first, first.end <= entries[index].start { free.push(busy.pop()!.lane) }
@@ -129,8 +125,6 @@ struct DayGeometry: Sendable {
     }
 }
 
-// Instance ownership fixes calendar/timezone; invalidation removes only changed days.
-// Entries contain normalized geometry, so width changes do not invalidate overlap layout.
 final class GeometryCache {
     let capacity: Int
     private var values: [Date: DayGeometry] = [:]

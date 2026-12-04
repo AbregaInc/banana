@@ -3,7 +3,6 @@ import CoreText
 import ImageIO
 import UniformTypeIdentifiers
 
-// Isolated design/cost experiment. Does not change the app's artwork or inference rules.
 let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 precondition(!FileManager.default.fileExists(atPath: output.path), "Preserve previous results")
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -24,7 +23,6 @@ func tile(_ name: String) -> CGImage {
         .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))!
     let glyph = image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
     let c = context(CGSize(width: 22, height: 26))
-    // One fixed-size tile; never shrink the symbol to fit a dense event.
     let ratio = CGFloat(glyph.height) / CGFloat(glyph.width)
     let width = min(13, 12 / ratio), height = width * ratio
     c.translateBy(x: (22 - width) / 2, y: (26 + height) / 2); c.scaleBy(x: 1, y: -1)
@@ -57,7 +55,6 @@ func request(width: CGFloat, kind: Int, dark: Bool) -> CalendarNativeEventRaster
         strikeThrough: false)
 }
 func render(_ original: CalendarNativeEventRaster.Request, mode: Int, tile: CGImage) -> CGImage {
-    // 0: current text, 1: plain no-text control, 2: pattern only, 3: pattern with text.
     var r = original
     r = .init(size: r.size, scale: r.scale, tint: r.tint, ribbons: r.ribbons,
         fillOpacity: r.fillOpacity, opacity: r.opacity, title: r.title, subtitle: r.subtitle,
@@ -68,12 +65,10 @@ func render(_ original: CalendarNativeEventRaster.Request, mode: Int, tile: CGIm
     CalendarNativeEventRaster.draw(r, in: c)
     if mode >= 2 {
         c.saveGState()
-        // Preserve calendar spine. Leave a quiet title zone when text is present.
         let top: CGFloat = mode == 3 ? 48 : 0
         c.clip(to: CGRect(x: 5, y: top, width: max(0, r.size.width - 5), height: r.size.height - top))
         c.addPath(CGPath(roundedRect: CGRect(origin: .zero, size: r.size), cornerWidth: 5,
                          cornerHeight: 5, transform: nil)); c.clip()
-        // Reuse the pre-tinted tile; measure the extra fill separately from removing text.
         c.setAlpha(0.48)
         c.translateBy(x: 5 + (r.size.width < 27 ? (r.size.width - 27) / 2 : 0), y: top)
         c.translateBy(x: 0, y: 26); c.scaleBy(x: 1, y: -1)
@@ -119,7 +114,6 @@ for dark in [false, true] {
                              "Eviction must preserve pixels")
                 rows.append(["dark": dark, "kind": symbols[kind], "width": width, "mode": mode,
                              "samplesMS": samples, "evictionMS": evictionMS, "imageBytes": image.bytesPerRow * image.height])
-                // Preview columns: current, pattern only, pattern + title. Plain control is timing-only.
                 if mode != 1 {
                     let column = mode == 0 ? 0 : mode - 1
                     let x = CGFloat(column) * 400 + 12 + widths.prefix(index).reduce(0,+) + CGFloat(index) * 9

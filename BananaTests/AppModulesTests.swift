@@ -1,11 +1,7 @@
 import XCTest
 
-/// Modules a person switches on and off (17 Oct 2026): Plan is always there, a module that is off
-/// has no tab, no + group and no part of Review, and choosing all of them is "everything".
 final class AppModulesTests: XCTestCase {
     private let foodOnly = ModuleChoice.choosing([.food])
-
-    // MARK: - The choice
 
     func testChoosingEveryModuleIsEverythingSoOneAddedLaterIsOnToo() {
         XCTAssertEqual(ModuleChoice.choosing(Set(AppModule.allCases)), .everything)
@@ -24,7 +20,6 @@ final class AppModulesTests: XCTestCase {
             let data = try JSONEncoder().encode(choice)
             XCTAssertEqual(try JSONDecoder().decode(ModuleChoice.self, from: data), choice)
         }
-        // Chosen on a newer copy: kept and passed on, not the reason the whole choice is dropped.
         let newer = try JSONDecoder().decode(ModuleChoice.self, from: Data(#"{"only":["food","mail"]}"#.utf8))
         XCTAssertTrue(newer.includes(.food))
         XCTAssertFalse(newer.includes(.notes))
@@ -55,9 +50,6 @@ final class AppModulesTests: XCTestCase {
         }
     }
 
-    // MARK: - What a build carries
-
-    /// Each module is there exactly when its compile condition is (BANANA_MODULES).
     func testAModuleIsAvailableExactlyWhenItsCompileConditionIsSet() {
         var conditions = Set<String>()
         #if BANANA_MODULE_WORKOUTS
@@ -81,8 +73,6 @@ final class AppModulesTests: XCTestCase {
         XCTAssertEqual(AppModule.selectable, AppModule.allCases.filter { conditions.contains($0.compileCondition) })
     }
 
-    /// Email's code is fenced by its older switch (`BANANA_UNRELEASED`, from BANANA_LOCAL_EMAIL);
-    /// the module and that switch must agree, or Settings would offer an Email with no code.
     func testTheEmailModuleAndTheEmailCodeAgree() {
         #if BANANA_UNRELEASED
         let emailCode = true
@@ -100,7 +90,6 @@ final class AppModulesTests: XCTestCase {
                        AppModule.allCases)
     }
 
-    /// The build configuration names every module, and the App Store's list only known ones.
     func testTheBuildSettingsNameEveryModule() throws {
         let settings = try ModuleSettings.read()
         let all = try XCTUnwrap(settings["BANANA_ALL_MODULES"])
@@ -115,8 +104,6 @@ final class AppModulesTests: XCTestCase {
         }
         XCTAssertFalse(AppModule.named(inSetting: appStore).contains(.email), "the App Store app has no Email")
     }
-
-    // MARK: - What shows
 
     func testPlanAndItsOwnPlacesAreAlwaysThere() {
         for section in [AppSection.plan, .routines, .settings] {
@@ -133,9 +120,6 @@ final class AppModulesTests: XCTestCase {
     }
 
     func testWhatOnlyAModuleFeedsGoesWithIt() {
-        // Settings › Apple Watch was still listed in the App Store app, which has no Podcasts,
-        // and opened an empty page; its Routines listed one that waits for a workout to start,
-        // which nothing in that build can see. Each now follows its module.
         XCTAssertEqual(AppModule.owner(of: .watchSettings), .podcasts)
         XCTAssertEqual(AppModule.owner(of: .workoutStartTrigger), .workouts)
         for dependent in AppModule.Dependent.allCases {
@@ -149,7 +133,6 @@ final class AppModulesTests: XCTestCase {
         XCTAssertEqual(AppSection.notes.shown(with: foodOnly), .plan)
         XCTAssertEqual(AppSection.sleep.shown(with: foodOnly), .plan)
         XCTAssertEqual(AppSection.nutrition.shown(with: foodOnly), .nutrition)
-        // Review stays while something it looks back on is on.
         XCTAssertEqual(AppSection.review.shown(with: foodOnly), .review)
         XCTAssertEqual(AppSection.review.shown(with: .planOnly), .plan)
         XCTAssertEqual(AppSection.review.shown(with: .choosing([.notes])), .plan)
@@ -174,7 +157,6 @@ final class AppModulesTests: XCTestCase {
     func testTheBodyTabFollowsWorkoutsAndFood() {
         XCTAssertEqual(BodyPage.choices(wide: false, with: .everything), BodyPage.allCases)
         XCTAssertEqual(BodyPage.choices(wide: false, with: foodOnly), [.food, .taken])
-        // One left: no switch.
         XCTAssertEqual(BodyPage.choices(wide: false, with: .choosing([.workouts])), [.workouts])
         XCTAssertFalse(BodyPage.isShown(with: .choosing([.notes, .podcasts])))
         XCTAssertTrue(BodyPage.isShown(with: foodOnly))
@@ -187,8 +169,6 @@ final class AppModulesTests: XCTestCase {
     }
 }
 
-/// The plain `NAME = value` lines of Config/Base.xcconfig (conditional `NAME[config=…]` lines are
-/// left out), for tests that hold the code to the build settings.
 enum ModuleSettings {
     static func read() throws -> [String: String] {
         let file = SourceTree.root.appendingPathComponent("Config/Base.xcconfig")
@@ -204,7 +184,6 @@ enum ModuleSettings {
         return settings
     }
 
-    /// The modules the App Store listing that describes `setting` names.
     static func modules(_ setting: String) throws -> [AppModule] {
         AppModule.named(inSetting: try read()[setting] ?? "")
     }

@@ -19,7 +19,7 @@ def score(row):
  if len(calls)!=1 or calls[0].get('name')!=expect['tool']:return False,'wrong_tool'
  call=calls[0];args=call.get('arguments',{}).copy();name=call['name']
  if name in ['nutrition_view','filter_nutrition','prepare_meal_copy']:
-  args['revision']=2 # Pi's task-bound hook replaces model-supplied metadata.
+  args['revision']=2
  schema=next(t['parameters'] for t in c['request']['tools'] if t['name']==name)
  if list(Draft7Validator(schema).iter_errors(args)):return False,'schema_invalid'
  expected=expect['arguments']

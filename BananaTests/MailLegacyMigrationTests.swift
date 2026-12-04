@@ -23,7 +23,6 @@ final class MailLegacyMigrationTests: XCTestCase {
             _ = try MailIntentStore(directories: directories)
             let db = try MailStores.openIntentQueue(at: directories.intentDatabase)
             try db.write { db in
-                // Reproduce the earlier Beta's actual migration ledger, not a fresh install.
                 try db.execute(sql: "DROP TABLE draft_outbox; DROP TABLE legacy_draft_import; DELETE FROM grdb_migrations WHERE identifier IN ('v6-draft-outbox','v7-legacy-beta-import')")
                 for (id,state,data) in [("editing","editing",editing),("sending","sending",sending)] {
                     try db.execute(sql: "INSERT INTO draft VALUES(?,?,1,0,?,?,?,0,0,1,?,NULL,0)",

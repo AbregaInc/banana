@@ -1,7 +1,5 @@
 import XCTest
 
-/// What a row says (MAIL-UX 6.1.1), a row's date, and a message's text with its styles: the pure
-/// half of the inbox screen, which is all a test can reach of it.
 @MainActor
 final class MailRowDisplayTests: XCTestCase {
 
@@ -17,7 +15,6 @@ final class MailRowDisplayTests: XCTestCase {
         utc.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
     }
 
-    /// Monday 5 October 2026, 9:41 AM: the sample mail's clock.
     private var now: Date { moment(2026, 10, 5, 9, 41) }
 
     private func person(_ name: String?, _ address: String = "x@example.com", me: Bool = false) -> MailPerson {
@@ -38,12 +35,9 @@ final class MailRowDisplayTests: XCTestCase {
         MailRowDisplay(row, now: now, calendar: utc, locale: us)
     }
 
-    /// 9:12 AM, where newer macOS puts a narrow no-break space before the AM.
     private func plain(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{202F}", with: " ")
     }
-
-    // MARK: Who
 
     func testOneOtherPersonIsTheirNameOrTheirAddress() {
         XCTAssertEqual(display(row(people: [person("Sam Lee")])).who, "Sam Lee")
@@ -84,8 +78,6 @@ final class MailRowDisplayTests: XCTestCase {
         XCTAssertEqual(display(row()).who, "Unknown sender")
         XCTAssertEqual(display(row(people: [person(nil, "")])).who, "Unknown sender")
     }
-
-    // MARK: The rest of the row
 
     func testTheCountShowsFromTwoMessages() {
         XCTAssertNil(display(row(messages: 1)).count)
@@ -141,12 +133,9 @@ final class MailRowDisplayTests: XCTestCase {
     }
 
     func testEqualRowsMakeEqualDisplays() {
-        // What lets a row view be left alone when nothing it draws has changed.
         XCTAssertEqual(display(row(people: [person("Sam Lee")])), display(row(people: [person("Sam Lee")])))
         XCTAssertNotEqual(display(row(subject: "A")), display(row(subject: "B")))
     }
-
-    // MARK: Date
 
     func testTodayIsTheTime() {
         XCTAssertEqual(plain(MailDateText.row(moment(2026, 10, 5), now: now, calendar: utc, locale: us)), "9:12 AM")
@@ -172,8 +161,6 @@ final class MailRowDisplayTests: XCTestCase {
         let full = plain(MailDateText.full(moment(2026, 10, 5), calendar: utc, locale: us))
         XCTAssertTrue(full.contains("Mon") && full.contains("Oct") && full.contains("9:12 AM"), full)
     }
-
-    // MARK: Styled text
 
     func testStylesBecomeAttributesAndSafeLinksRemainInteractive() {
         let runs = [

@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Native gesture state confines per-pointer-update transforms to the dragged event.
-/// Persistence and recurrence decisions still run through the existing week-view commit path.
 struct CalendarEventDragFeedback: ViewModifier {
     let enabled: Bool
     let columnWidth: CGFloat

@@ -2,14 +2,11 @@ import XCTest
 import AppKit
 import Darwin
 
-/// Normal startup of the exact signed archive, in a dedicated signed-out macOS test account.
-/// This suite takes desktop input. It is never part of the everyday Simulator run.
 final class ReleaseLaunchTests: XCTestCase {
     private var app: XCUIApplication!
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        // XCTest's runner is sandboxed; FileManager's home points to its container.
         guard let accountHome = getpwuid(getuid())?.pointee.pw_dir else {
             throw NSError(domain: "ReleaseLaunch", code: 1, userInfo: [NSLocalizedDescriptionKey:
                 "Cannot resolve the test account home directory"])
@@ -27,7 +24,6 @@ final class ReleaseLaunchTests: XCTestCase {
                 "Candidate identity is already running; refusing to terminate or attach to it"])
         }
         app = XCUIApplication(url: URL(fileURLWithPath: path))
-        // No launch arguments or environment overrides in the app under test.
     }
 
     override func tearDownWithError() throws {
@@ -57,11 +53,8 @@ final class ReleaseLaunchTests: XCTestCase {
 
     private func choose(_ name: String) {
         ready(period, "Plan period menu")
-        // AppKit exposes a menu button's displayed name as its title, not its AX label.
         if period.title == name { return }
         period.click()
-        // The menu bar can expose another item with this name. Wait for the opened menu's
-        // usable item, including the menu-opening animation, rather than choosing firstMatch.
         var item: XCUIElement?
         let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             item = self.app.menuItems.matching(identifier: name).allElementsBoundByIndex.first { $0.isHittable && $0.isEnabled }
@@ -77,7 +70,6 @@ final class ReleaseLaunchTests: XCTestCase {
     }
 
     private func survivesStartup() {
-        // Time is the subject: fail if a deferred startup task kills the app in this interval.
         let exited = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             self.app.state == .notRunning
         }, object: nil)
@@ -114,8 +106,6 @@ final class ReleaseLaunchTests: XCTestCase {
             ready(today, "Return to today")
             today.click()
         } else {
-            // This is a live-clock release build: crossing the week boundary can make the
-            // page we just advanced to today's week, so Today is already disabled.
             XCTAssertFalse(Calendar.current.isDate(initialWeek, equalTo: Date(), toGranularity: .weekOfYear))
         }
         let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -133,13 +123,10 @@ final class ReleaseLaunchTests: XCTestCase {
     }
 
     func testFoundationDateOperatorsOnRuntime() {
-        // A sentinel for SDK/runtime compatibility, including the 27.2 back-deployed operators.
-        // Numeric timestamps are the SDK's fallback implementation, and preserve NaN behavior.
         guard let imports = ProcessInfo.processInfo.environment["BANANA_RELEASE_DATE_OPERATORS"] else {
             XCTFail("Runner must inventory the exact candidate's imported Date operators")
             return
         }
-        // A candidate that removes these imports must not be blocked by the probe's own imports.
         let operators = imports.split(separator: ",").map(String.init)
         XCTAssertTrue(operators.allSatisfy { [">=", "<="].contains($0) })
         let inventory = XCTAttachment(string: "Candidate Date operator imports: \(imports)")

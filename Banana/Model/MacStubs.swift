@@ -3,24 +3,9 @@ import Foundation
 import SwiftUI
 import AppKit
 
-/// Mac-side stand-ins for the two stores that are pure phone hardware.
-///
-/// The alternative was to fork the views — `#if os(iOS)` scattered through `TodayView` wherever it
-/// touches an alarm or the Watch — and that is how one codebase quietly becomes two: the scheduler
-/// changes on the phone and doesn't on the Mac, and nobody notices for a month. Instead the *shape*
-/// of the app is the same on both platforms and the platform difference is confined to here.
-///
-/// These are honest no-ops, not fake features. A Mac cannot ring you awake through silent mode, and
-/// it has no Watch to hand playback to. Both of those are the phone's job, and the Mac's job is
-/// showing you your day — which is the part that was worth porting.
-
-// MARK: - Alarms (AlarmKit is iPhone-only)
-
-/// A Mac can't ring you awake, but the one-off alarm list is the same on every device
-/// (CloudControlsSync): an alarm added here is armed by the phone, and the phone's show here.
 @MainActor
 final class AlarmStore: ObservableObject {
-    @Published var isAuthorized = false        // a Mac can't be granted alarm authority; it has none
+    @Published var isAuthorized = false
     @Published var isAlerting = false
     @Published private(set) var oneOffAlarms: [OneOffAlarm] = []
     @Published var errorMessage: String?
@@ -39,7 +24,6 @@ final class AlarmStore: ObservableObject {
     func requestAuthorization() async {}
     func consumeRecentAlarm() -> Bool { false }
 
-    /// Drop the ones whose time has passed. Every device does this for itself; it isn't synced.
     func pruneExpiredOneOffs() {
         let now = Date()
         guard oneOffAlarms.contains(where: { $0.fire <= now }) else { return }
@@ -70,7 +54,6 @@ final class AlarmStore: ObservableObject {
         return alarm
     }
 
-    /// Brings back a cancelled alarm (Undo); the phone arms it again when it syncs.
     func restoreOneOff(_ alarm: OneOffAlarm) async -> String? {
         guard alarm.fire > Date() else { return "its time has passed" }
         oneOffAlarms = OneOffAlarmList.adding(alarm, to: oneOffAlarms)
@@ -109,8 +92,6 @@ extension AlarmStore: CloudControlSource {
         return true
     }
 }
-
-// MARK: - The Watch link (WatchConnectivity is iPhone-only)
 
 #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
 @MainActor

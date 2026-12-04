@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import XCTest
 
-/// The picker only offers what the email itself asks and names.
 final class MailReplyPickerTests: XCTestCase {
     private func raw(_ object: [String: Any]) -> String {
         let text = String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
@@ -18,7 +17,7 @@ final class MailReplyPickerTests: XCTestCase {
         ]]), selectedText: email)
         XCTAssertEqual(picker.reply, .needed)
         XCTAssertEqual(picker.questions.map(\.control), [.yesNo, .pickOne])
-        XCTAssertEqual(picker.questions[1].options, ["Tuesday", "Thursday"])  // Friday is not in the email
+        XCTAssertEqual(picker.questions[1].options, ["Tuesday", "Thursday"])
     }
 
     func testInventedQuoteIsDroppedAndThinPickBecomesText() throws {

@@ -95,8 +95,6 @@ final class MailReconcileIndexTests: XCTestCase {
 
     func testAdvancedCheckpointDoesNotMakeOldListingNewEvidence() throws {
         let queue = try setup(), state = try queue.write { try begin($0) }
-        // History has already archived m3 at 20 while this scan started at 10.
-        // A continuation from that scan still names it in INBOX.
         _ = try queue.write { db in
             try db.execute(sql: "UPDATE account SET checkpoint='20' WHERE account_pk=1")
             return try MailReconcileIndex.apply(
@@ -136,7 +134,6 @@ final class MailReconcileIndexTests: XCTestCase {
         XCTAssertEqual(try queue.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message_label WHERE msg_pk=1") }, 1)
         XCTAssertEqual(try queue.read { try Int64.fetchAll($0, sql: "SELECT msg_pk FROM verify_queue") }, [1])
         XCTAssertThrowsError(try queue.write { try MailVerificationIndex.resolveBatch(account: account, nowMS: 3, in: $0) })
-        // Older persisted JSON has neither Inbox bookmark, and must resume safely.
         var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(listed)) as! [String: Any]
         object.removeValue(forKey: "inboxCloseAfterPK"); object.removeValue(forKey: "inboxClosed")
         let restored = try JSONDecoder().decode(MailReconcileIndex.State.self, from: JSONSerialization.data(withJSONObject: object))
@@ -190,7 +187,6 @@ final class MailReconcileIndexTests: XCTestCase {
         for store in stores {
             states.append(try await store.index.write { db in
                 let state = try self.begin(db)
-                // The bootstrap wall clock is not part of this statement policy.
                 try db.execute(sql: "UPDATE account SET labels_at=1")
                 return state
             })
@@ -228,14 +224,12 @@ final class MailReconcileIndexTests: XCTestCase {
             }
             XCTAssertEqual(states[0], states[1])
             XCTAssertEqual(states[0], states[2])
-            // Compare durable state, derived memberships and cursors, not just row counts.
             for table in ["account", "thread", "message", "message_label", "view", "view_thread", "enum_mark", "verify_queue"] {
                 var snapshots: [[String]] = []
                 for store in stores {
                     snapshots.append(try await store.index.read { db in
                         try Row.fetchAll(db, sql: "SELECT * FROM \(table)").map { row in
                             try row.columnNames.sorted().map { column in
-                                // JSON object member order is not a database-state difference.
                                 if column == "enum_state", let text: String = row[column] {
                                     let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
                                     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
@@ -277,7 +271,6 @@ final class MailReconcileIndexTests: XCTestCase {
                 SELECT a.account_pk,'fixture-'||n,1,'1' FROM ids JOIN account a ON a.email=?
                 """, arguments: [self.account])
             try db.execute(sql: "INSERT INTO message_label SELECT m.msg_pk,l.label_pk FROM message m JOIN label l ON l.account_pk=m.account_pk WHERE l.gmail_id='INBOX'")
-            // Start a fresh scan after seeding the retained cache.
             try db.execute(sql: "UPDATE account SET enum_state=NULL WHERE email=?", arguments: [self.account])
             let state = try self.begin(db)
             return try MailReconcileIndex.apply(GmailIDPage(), account: self.account, expected: state, floor: 10, nowMS: 1, in: db).0

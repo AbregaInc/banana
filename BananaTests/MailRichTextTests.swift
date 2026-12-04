@@ -1,12 +1,7 @@
 import XCTest
 import SwiftUI
 
-/// The body between the editor and the draft: what a line's mark makes of it, what the draft keeps
-/// of the editor's text (bold, italic, underline and a safe link, and none of what could be pasted
-/// with them), the way back, and the changes the format bar and the keys make to the selection.
 final class MailRichTextTests: XCTestCase {
-
-    // MARK: Making text
 
     private func bold(_ text: String) -> AttributedString {
         var piece = AttributedString(text)
@@ -39,8 +34,6 @@ final class MailRichTextTests: XCTestCase {
         return text.characters.distance(from: text.startIndex, to: index)
     }
 
-    // MARK: Marks
-
     func testALineBeginningWithAMarkIsAListItemOrAQuote() {
         func kind(_ line: String) -> MailRichText.Mark.Kind? { MailRichText.mark(of: line)?.kind }
         XCTAssertEqual(kind("\u{2022} item"), .bullet)
@@ -62,8 +55,6 @@ final class MailRichTextTests: XCTestCase {
             XCTAssertNil(MailRichText.mark(of: line), line.debugDescription)
         }
     }
-
-    // MARK: From the editor to the draft
 
     func testNothingIsNoBlocksAndALineIsABlock() {
         XCTAssertEqual(blocks(AttributedString("")), [])
@@ -97,7 +88,6 @@ final class MailRichTextTests: XCTestCase {
     }
 
     func testWhatCouldBePastedWithTheFormatsIsNotKept() {
-        // A web page's text arrives with its colours, sizes, families and spacing.
         var pasted = AttributedString("Red big struck spaced")
         pasted.foregroundColor = .red
         pasted.backgroundColor = .yellow
@@ -146,8 +136,6 @@ final class MailRichTextTests: XCTestCase {
         XCTAssertEqual(blocks(text)[4].runs.map(\.text), ["quote ", "em"])
     }
 
-    // MARK: And back
-
     func testTheDraftComesBackToTheEditorAsItWas() {
         var text = AttributedString("Hi ")
         text += bold("there")
@@ -182,8 +170,6 @@ final class MailRichTextTests: XCTestCase {
         let kept = MailRichText.text(AttributedString("a\n\u{2022} b\n7. c\n> d"))
         XCTAssertEqual(MailPlainText.string(kept), "a\n- b\n7. c\n> d")
     }
-
-    // MARK: Bold, italic, underline
 
     func testBoldOnTheSelectionAndOffAgain() {
         var text = AttributedString("hello world")
@@ -230,8 +216,6 @@ final class MailRichTextTests: XCTestCase {
     }
 
     func testTheMacsChordsAreTheBarsTogglesUnderTheirOwnLetters() {
-        // ⌘B, ⌘I and ⌘U on the Mac run `MailFormatting.toggle` for the trait, which is what the
-        // format bar's button runs, so the bar shows what the key did.
         XCTAssertEqual(MailFormatting.Trait.allCases.map(\.chordKey), ["b", "i", "u"])
         XCTAssertEqual(Set(MailFormatting.Trait.allCases.map(\.chordKey)).count, 3, "no two share a letter")
         var text = AttributedString("the report")
@@ -248,8 +232,6 @@ final class MailRichTextTests: XCTestCase {
         state = MailFormatting.state(of: text, in: selection)
         XCTAssertFalse(state.bold || state.italic || state.underline, "and the second press takes each off")
     }
-
-    // MARK: Links
 
     func testInsertedSchedulingAddressPreservesSurroundingUnicodeAndEndsTheLink() throws {
         let url = try XCTUnwrap(URL(string: "https://schedule.example/noor"))
@@ -350,8 +332,6 @@ final class MailRichTextTests: XCTestCase {
         XCTAssertFalse(MailFormatting.looksLikeAnAddress(""))
     }
 
-    // MARK: Lists and quotes
-
     func testBulletsOnTheLineTheCaretIsInAndOffAgain() {
         var text = AttributedString("one\ntwo\nthree")
         var selection = caret(text, 5)
@@ -375,7 +355,7 @@ final class MailRichTextTests: XCTestCase {
 
     func testSeveralSelectedLinesBecomeANumberedListFromOneAndAreChangedToAnotherKind() {
         var text = AttributedString("a\nb\nc\nd")
-        var selection = range(text, 2, 7)       // b, c, d
+        var selection = range(text, 2, 7)
         MailFormatting.toggle(MailParagraphKind.number, in: &text, selection: &selection)
         XCTAssertEqual(String(text.characters), "a\n1. b\n2. c\n3. d")
         selection = range(text, 2, text.characters.count)
@@ -388,7 +368,7 @@ final class MailRichTextTests: XCTestCase {
 
     func testASelectionThatEndsAtTheStartOfALineDoesNotTouchIt() {
         var text = AttributedString("a\nb\nc")
-        var selection = range(text, 0, 4)       // "a\nb\n": ends at the start of c
+        var selection = range(text, 0, 4)
         MailFormatting.toggle(MailParagraphKind.quote, in: &text, selection: &selection)
         XCTAssertEqual(String(text.characters), "> a\n> b\nc")
     }
@@ -410,9 +390,6 @@ final class MailRichTextTests: XCTestCase {
         XCTAssertEqual(blocks(text)[0].runs.map(\.style), [.bold, []])
     }
 
-    // MARK: Return in a list
-
-    /// What the editor does for Return: the text has a line break at the caret.
     private func pressReturn(_ text: inout AttributedString, selection: inout AttributedTextSelection) -> Bool {
         let before = text
         text.replaceSelection(&selection, withCharacters: "\n")
@@ -427,8 +404,6 @@ final class MailRichTextTests: XCTestCase {
         XCTAssertEqual(offset(of: selection, in: text), 8, "the caret is after the new mark")
     }
 
-    /// Found on the phone: Return and the next letter arrived in one update of the editor, and the
-    /// item that followed had no bullet. The letters typed with the Return begin the next item.
     func testReturnAndALetterInOneUpdateStillBeginTheNextItem() {
         var text = AttributedString("\u{2022} one")
         var selection = caret(text, 5)

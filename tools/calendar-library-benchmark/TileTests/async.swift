@@ -124,8 +124,6 @@ struct AsyncTileChecks {
                 }
             }
         }
-        // Existing pixels survive until the entire new band is ready, including when
-        // the spare LRU is deliberately too small to retain even one tile.
         let tiny = TileRenderer(cache: RasterCache(byteLimit: 1024, countLimit: 1))
         let viewport = CGRect(x: 0, y: 0, width: 1200, height: 800)
         check(tiny.install(days: model.layouts, width: 1200, height: 1920, gutter: 48, scale: 3,
@@ -154,7 +152,6 @@ struct AsyncTileChecks {
         let retired = await cancelled.value
         check(retired == nil && tiny.cache.bytes == 0 && !tiny.contentsPresent,
               "Cancelled generation republished pixels")
-        // Resolving a destination must not change the currently published model page.
         let beforeDate = model.date, beforeLayouts = model.layouts.map(\.date)
         let destination = store.calendar.date(byAdding: .day, value: 10, to: beforeDate)!
         let resolved = model.resolve(to: destination)
@@ -163,7 +160,6 @@ struct AsyncTileChecks {
         model.move(to: destination, prepared: resolved)
         check(model.date == destination && model.layouts.map(\.date) == resolved.map(\.date),
               "Prepared geometry did not commit coherently")
-        // A new request retires prior work; completing it later cannot fill the new cache.
         let superseded = Task { await tiny.prepareInstall(days: future, width: 1200, height: 1920,
             gutter: 48, scale: 3, viewport: viewport, style: style, workers: 2) }
         let supersedeDeadline = stamp() + 5

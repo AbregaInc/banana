@@ -1,11 +1,5 @@
 import SwiftUI
 
-/// The mark on an event that has not reached a calendar yet.
-///
-/// Deliberately small and unobtrusive while a write is in flight — that is the common case and it
-/// usually resolves in under a second, so anything louder would make the ordinary path feel
-/// broken. A failure is the opposite: it stays until the user deals with it, and it has to be
-/// obvious, because the event is not saved anywhere a calendar app would show it.
 struct EventSyncBadge: View {
     let state: OccurrenceSyncState
 

@@ -1,6 +1,3 @@
-// node --test tools/pi-host-proof/runtime/mail-reply.test.ts
-// Bundles mail-entry.ts against the reviewed upstream Pi checkout (PI_UPSTREAM, default ../pi-upstream next to
-// the repository) and drives the banana-mail extension with a scripted model at the native boundary.
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -74,7 +71,6 @@ const call = (name: string, args: Record<string, any>, id: string): NativeModelR
 
 type ScriptedStep = NativeModelResult | ((request: NativeModelRequest, index: number) => NativeModelResult | Promise<NativeModelResult>);
 
-// A scripted model: each step returns the next answer; requests are recorded.
 function scripted(steps: ScriptedStep[]) {
   const requests: NativeModelRequest[] = [];
   let index = 0;
@@ -517,5 +513,4 @@ test('bare picker tasks use decision-first prompt while non-picker and custom ta
   assert.match((nonPicker.requests[0].messages[0] as { text: string }).text, /^Write my reply\./);
 });
 
-// Unused type helper import keepalive check
 void (null as unknown as NativeToolCallPart);

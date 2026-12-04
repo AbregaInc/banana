@@ -2,15 +2,7 @@
 import SwiftUI
 import QuickLook
 
-/// The attachments under a message in a conversation (MAIL-UX 6.2.9): a chip for each with a
-/// symbol for what it is, its name, its size and what it is called by the system. Tapping one
-/// opens it for a look with the system's Quick Look, and nothing else: Banana never opens an
-/// attachment in another app, and never previews a program. Press and hold (right-click) offers the
-/// system's share, which is where saving is.
-///
-/// More than six: the first five and "+7 more".
 struct MailReceivedAttachments: View {
-    /// How many are shown before "+N more", when there are more than `limit`.
     private static let limit = 6
     private static let shownBeforeMore = 5
 
@@ -49,7 +41,6 @@ struct MailReceivedAttachments: View {
     private var hidden: Int { files.count - shown.count }
 }
 
-/// One attachment of a message.
 private struct MailReceivedAttachmentChip: View {
     let file: MailAttachmentDisplay
     let isWaiting: Bool
@@ -101,7 +92,6 @@ private struct MailReceivedAttachmentChip: View {
     }
 }
 
-/// Quick Look for the attachments of the open conversation: one place for all of its messages.
 struct MailAttachmentPreviewHost: ViewModifier {
     @ObservedObject var opener: MailAttachmentOpener
 

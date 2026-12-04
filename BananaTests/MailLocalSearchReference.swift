@@ -1,7 +1,6 @@
 import Foundation
 import GRDB
 
-// Frozen initial query for controlled same-process comparison. Not production code.
 extension MailIndexReader {
     func searchReference(_ query: MailLocalSearchQuery) async throws -> [IndexRow] {
         guard (1...MailTuning.listCap).contains(query.limit), (query.before?.group ?? 0) == 0 else { throw Failure.invalidLimit }

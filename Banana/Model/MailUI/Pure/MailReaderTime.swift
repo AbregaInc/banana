@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// A reader annotation derived from a dated time with an explicit zone in the message itself.
 enum MailReaderTime {
     struct Note: Equatable, Sendable {
         var end: Int

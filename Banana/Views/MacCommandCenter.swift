@@ -2,7 +2,6 @@
 import AppKit
 import SwiftUI
 
-/// Everything the keyboard, the ⌘K menu and the menu bar can ask the planner to do.
 enum MacCalendarAction: Equatable {
     case today, nextPeriod, previousPeriod
     case goTo(Date)
@@ -14,18 +13,15 @@ enum MacCalendarAction: Equatable {
 }
 
 extension Notification.Name {
-    /// Paging and creation that only the visible planner can do; `object` is a `MacCalendarAction`.
     static let macCalendarAction = Notification.Name("macCalendarAction")
 }
 
-/// One place that carries out a `MacCalendarAction`, whoever asked for it.
 @MainActor
 final class MacCommandCenter: ObservableObject {
     static let shared = MacCommandCenter()
 
     @Published var showsCommandMenu = false
     @Published var showsShortcuts = false
-    /// A reply that could not be sent, shown by the inspector.
     @Published var lastError: String?
 
     func perform(_ action: MacCalendarAction) {
@@ -62,7 +58,6 @@ final class MacCommandCenter: ObservableObject {
         }
     }
 
-    /// N / B: the next or previous meeting after the one being inspected (or after now).
     private func stepInspectedEvent(forward: Bool) {
         let nav = MacNavigator.shared
         let meetings = OccurrenceStore.shared.occurrences
@@ -77,11 +72,8 @@ final class MacCommandCenter: ObservableObject {
         nav.inspectedMeeting = pick
     }
 
-    /// Reply to an invitation — from the inspector, the keyboard (E then Y/N/M) or an event's
-    /// right-click menu.
     func reply(to meeting: MeetingInfo, with response: GoogleCalendarRSVP) async {
         if response == .declined {
-            // Off the week at once, with Undo; the drawer closes with it.
             if MacNavigator.shared.inspectedMeeting?.eventID == meeting.eventID {
                 MacNavigator.shared.inspectedMeeting = nil
             }
@@ -100,12 +92,6 @@ final class MacCommandCenter: ObservableObject {
     }
 }
 
-/// Single-key shortcuts, Cron-style: T today, J/K next/previous, 1–7 days shown, D/W day/week,
-/// N/B next/previous event, C new event, S share availability, ? shortcuts, E then Y/N/M to reply.
-///
-/// A local key monitor rather than SwiftUI key handlers: it sees keys whichever view has focus,
-/// and it steps aside whenever a text field is being edited or a sheet is up — a single letter
-/// must never be stolen from typing.
 @MainActor
 final class MacKeyMonitor {
     static let shared = MacKeyMonitor()
@@ -122,18 +108,12 @@ final class MacKeyMonitor {
 
     private func handle(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option])
-        // ⌘Z undoes the change the toast is offering — but never while typing: as a button
-        // shortcut it took ⌘Z away from every text field for as long as a toast was up.
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "z",
            ToastCenter.shared.toast?.canUndo == true,
            !(event.window?.firstResponder is NSText) {
             ToastCenter.shared.undo()
             return true
         }
-        // A chord the composer owns (⌘↩, ⇧⌘↩, ⌘B, ⇧⌘L and the rest, MAIL-UX 4.2.6), read from the
-        // exact modifiers here and not from buttons' shortcuts, which SwiftUI matches without Shift.
-        // Not while the command menu is up, and not for a key typed in the file panel: there the
-        // same chords are somebody else's (`MailComposerChord.isOffered`).
         #if BANANA_UNRELEASED
         if event.type == .keyDown, MacNavigator.shared.section == .mail,
            MailComposerChord.isOffered(commandMenuShown: MacCommandCenter.shared.showsCommandMenu,
@@ -143,9 +123,6 @@ final class MacKeyMonitor {
         }
         #endif
         guard modifiers.isEmpty else { return false }
-        // A composer that has asked for the caret and has not got it owns every key until it has,
-        // whoever has focus meanwhile, and a sheet's composer too: a reply that begins "Each" must
-        // not mark the conversation Done (MAIL-UX K12). Mail is in front when one is open.
         #if BANANA_UNRELEASED
         if MacNavigator.shared.section == .mail, MailKeyDispatch.composerWaitsForTheCaret {
             return MailKeyDispatch.handle(event)
@@ -153,18 +130,13 @@ final class MacKeyMonitor {
         #endif
         guard let window = event.window, window.attachedSheet == nil,
               window.sheetParent == nil, !(window is NSPanel) else { return false }
-        if window.firstResponder is NSText { return false }   // typing into a field
+        if window.firstResponder is NSText { return false }
         let center = MacCommandCenter.shared
         guard !center.showsCommandMenu else { return false }
-        // Mail in front: its keys, and only its keys. Every guard above has already stepped aside
-        // for a text field, a sheet and the command menu, and a calendar key (T, D, W, C, a digit)
-        // must not act on a calendar nobody is looking at — most of them would switch to Plan.
-        // A key Mail does not know is passed on untouched. In every other section this line is
-        // never reached, and the table below is exactly what it was.
         #if BANANA_UNRELEASED
         if MacNavigator.shared.section == .mail { return MailKeyDispatch.handle(event) }
         #endif
-        if event.keyCode == 53 {   // Escape
+        if event.keyCode == 53 {
             if MacNavigator.shared.rightPanelVisible, MacNavigator.shared.inspectedMeeting != nil {
                 center.perform(.closeInspector)
                 return true
@@ -173,7 +145,6 @@ final class MacKeyMonitor {
         }
         guard let key = event.charactersIgnoringModifiers?.lowercased(), key.count == 1 else { return false }
 
-        // Two-key sequences: E then Y/N/M replies to the inspected invitation.
         if let prefix = pendingPrefix, Date().timeIntervalSince(prefix.at) < 1.5, prefix.key == "e" {
             pendingPrefix = nil
             switch key {
@@ -206,7 +177,6 @@ final class MacKeyMonitor {
     }
 }
 
-/// A command the ⌘K menu can run.
 struct MacCommand: Identifiable {
     let id: String
     let title: String
@@ -214,7 +184,6 @@ struct MacCommand: Identifiable {
     let shortcut: String?
     let run: @MainActor () -> Void
 
-    /// The group it is listed under when nothing is typed.
     var section: String {
         switch id {
         case "new-event", "new-task", "share", "booking-link": return "Create"
@@ -230,7 +199,6 @@ struct MacCommand: Identifiable {
 
     static let sectionOrder = ["Go to", "Create", "Events", "View", "Open", "Banana"]
 
-    /// Everything reachable from ⌘K. Order is the order shown for an empty query.
     @MainActor static var all: [MacCommand] {
         let center = MacCommandCenter.shared
         let nav = MacNavigator.shared
@@ -250,7 +218,6 @@ struct MacCommand: Identifiable {
             .init(id: "briefing", title: "Morning briefing", symbol: "sun.max", shortcut: "⇧⌘M") { nav.showMorningBriefing = true },
             .init(id: "shortcuts", title: "Keyboard shortcuts", symbol: "keyboard", shortcut: "?") { center.showsShortcuts = true },
         ]
-        // Only with a link to copy.
         if BookingCenter.shared.canShare {
             commands.insert(.init(id: "booking-link", title: "Copy booking link", symbol: "link", shortcut: "⇧⌘L") {
                 BookingCenter.shared.copyLink()
@@ -275,8 +242,6 @@ struct MacCommand: Identifiable {
     }
 }
 
-/// The ⌘K menu: type to filter, ↑/↓ to choose, Return to run. A date typed in plain words
-/// ("next friday", "oct 12") offers to jump there.
 struct MacCommandMenu: View {
     @ObservedObject private var center = MacCommandCenter.shared
     @State private var query = ""
@@ -298,7 +263,6 @@ struct MacCommandMenu: View {
         return result
     }
 
-    /// With nothing typed, commands are grouped; while typing, results are one ranked list.
     private func grouped(_ items: [MacCommand]) -> [(title: String?, rows: [(index: Int, command: MacCommand)])] {
         let indexed = Array(items.enumerated()).map { (index: $0.offset, command: $0.element) }
         guard query.isEmpty else { return [(nil, indexed)] }
@@ -308,7 +272,6 @@ struct MacCommandMenu: View {
         }
     }
 
-    /// Items in the order they are drawn, so ↑/↓ moves through what you see.
     private func ordered(_ items: [MacCommand]) -> [MacCommand] {
         grouped(items).flatMap { $0.rows.map(\.command) }
     }
@@ -388,8 +351,6 @@ struct MacCommandMenu: View {
         .onChange(of: query) { selection = 0 }
     }
 
-    /// One command: icon, title, and its shortcut as key caps. Selection is a quiet fill, not
-    /// a slab of accent colour — the accent marks the icon instead.
     private func commandRow(_ command: MacCommand, selected: Bool) -> some View {
         HStack(spacing: DS.Space.m) {
             Image(systemName: command.symbol)
@@ -425,7 +386,6 @@ struct MacCommandMenu: View {
     }
 }
 
-/// `?`: every shortcut, on one sheet.
 struct MacShortcutsSheet: View {
     @ObservedObject private var center = MacCommandCenter.shared
 
@@ -457,8 +417,6 @@ struct MacShortcutsSheet: View {
                             .foregroundStyle(DS.Palette.quietText)
                             .padding(.bottom, DS.Space.xs)
                         ForEach(group.1, id: \.0) { row in
-                            // What it does on the left, the keys on the right — read the action,
-                            // glance at the keys.
                             HStack {
                                 Text(row.1).font(.system(size: 13))
                                 Spacer(minLength: DS.Space.m)
@@ -473,7 +431,6 @@ struct MacShortcutsSheet: View {
             .padding(DS.Space.xl)
         }
         .frame(width: 440)
-        // Only looked at: the system's Close (`SheetClose`); Esc closes.
         .toolbar { SheetClose { center.showsShortcuts = false } }
     }
 }

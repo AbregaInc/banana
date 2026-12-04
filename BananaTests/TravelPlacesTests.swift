@@ -1,11 +1,5 @@
 import XCTest
 
-/// Where a trip goes and how you get there.
-///
-/// A swim at "Chelsea" was timed to the neighbourhood's centre a few hundred metres from home — 10 minutes each
-/// way for what is really a 25-minute walk — and nothing on screen said where it had gone. These
-/// pin the pieces that fix it: a name is a guess until you confirm it, a confirmed place is
-/// remembered, short hops are walks, and the block says all of that.
 final class TravelPlacesTests: XCTestCase {
 
     private func settings(_ change: (inout SmartScheduleSettings) -> Void = { _ in }) -> SmartScheduleSettings {
@@ -70,7 +64,6 @@ final class TravelPlacesTests: XCTestCase {
         let back = try JSONDecoder().decode(SmartScheduleSettings.self, from: JSONEncoder().encode(s))
         XCTAssertEqual(back.savedPlaces, s.savedPlaces)
 
-        // A newer build's mode ("cycle") reads as "not set", and nothing else is lost.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as? [String: Any])
         var places = try XCTUnwrap(json["savedPlaces"] as? [[String: Any]])
         places[0]["mode"] = "cycle"
@@ -97,14 +90,11 @@ final class TravelPlacesTests: XCTestCase {
         XCTAssertEqual(PlaceQuery.activityHints(forTitle: "Quarterly review"), [])
     }
 
-    /// The kind of answer MapKit gives for "Chelsea" and "Chelsea pool" (distances made up): the
-    /// neighbourhood is what the old lookup routed to; the two gyms are what was meant.
     func testBusinessesNamedForThePlaceComeFirstAndTheBareAreaLast() {
         let area = PlaceCandidate(name: "Chelsea", subtitle: "Chelsea, Manhattan", latitude: 40.746, longitude: -74.001,
                                   distanceMeters: 300, isPointOfInterest: false)
         let bar = PlaceCandidate(name: "Somewhere Nowhere", subtitle: "112 W 25th St", latitude: 40.744, longitude: -73.992,
                                  distanceMeters: 450)
-        // No category from MapKit: the name still puts it first.
         let rec = PlaceCandidate(name: "Chelsea Recreation Center", subtitle: "430 W 25th St", latitude: 40.748, longitude: -74.003,
                                  distanceMeters: 700, isPointOfInterest: false)
         let piers = PlaceCandidate(name: "Chelsea Piers Fitness", subtitle: "60 Chelsea Piers", latitude: 40.746, longitude: -74.009,
@@ -124,8 +114,6 @@ final class TravelPlacesTests: XCTestCase {
         XCTAssertEqual(PlaceQuery.shortName("Bluestone Lane\n62 Chelsea Piers"), "Bluestone Lane")
     }
 
-    /// What reaches the map search from the model: short kinds of place, never the location
-    /// itself, never a sentence.
     func testOnlyShortKindsOfPlaceReachTheSearch() {
         XCTAssertEqual(PlaceSearchHints.sanitize(["Swimming pool", "recreation center", "Chelsea",
                                                   "a place where people swim laps every day", "pool!"],

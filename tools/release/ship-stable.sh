@@ -65,7 +65,6 @@ say "Ship Stable $version ($build) from $(git rev-parse --short HEAD) (origin/ma
 say "  feed notes: $feed_notes"
 say "  output: $OUT"
 
-# The build number first: a taken number should not cost a preflight.
 if require_clean_tree; then
   say "  checking build $build is the next free one"
   probe=$(mktemp -d "${TMPDIR:-/tmp}/plan-probe.XXXXXX")
@@ -108,7 +107,6 @@ if [ "$public" = 1 ]; then
   if [ "$DRY_RUN" = 1 ]; then
     say "  would wait until App Store Connect has processed $build on both platforms"
   else
-    # Apple processes an upload for several minutes; asc-public-beta.py refuses until it is VALID.
     deadline=$(( $(date +%s) + ${BANANA_ASC_WAIT:-3600} ))
     until attempt=$(python3 tools/asc-public-beta.py "$build" --what-to-test "$what" --review-notes "$review" 2>&1); do
       printf '%s\n' "$attempt" >> "$STEP_LOG"
@@ -126,8 +124,6 @@ mac_release stable "$plan" "$notes" "$feed_notes" "$OUT"
 
 if [ "$devices" = 1 ]; then
   step "Stable on the phone and iPad"
-  # ios-install.sh builds the Stable app with this build number and installs over it (never an
-  # uninstall); it asks before touching the production app, and this rollout is that yes.
   if run python3 tools/release/devices.py run phone ipad --log "$OUT/ios-install-devices.log" -- \
       sh -c 'printf "yes\n" | BUILD_NUMBER="$1" tools/ios-install.sh prod "$2"' _ "$build" '{id}'; then
     step_done

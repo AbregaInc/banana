@@ -1,8 +1,5 @@
 import XCTest
 
-/// Report a problem (docs/design/PROBLEM-REPORTS.md): "…" opens the sheet over the page, it
-/// names what goes with the report, and Send and Cancel close it. Phone only: the iPad's "…"
-/// sits elsewhere and the sheet is the same.
 final class ProblemReportUITest: XCTestCase {
 
     override func setUp() {
@@ -19,7 +16,6 @@ final class ProblemReportUITest: XCTestCase {
         return app
     }
 
-    /// `TEST_RUNNER_REPORT_SHOTS=<folder>` keeps a picture of the sheet.
     private func shot(_ name: String) {
         guard let path = ProcessInfo.processInfo.environment["REPORT_SHOTS"] else { return }
         let folder = URL(fileURLWithPath: path)
@@ -50,7 +46,6 @@ final class ProblemReportUITest: XCTestCase {
         XCTAssertTrue(app.staticTexts["Report sent"].waitForExistence(timeout: 4), "no confirmation")
     }
 
-    /// The mail reader's "…": the sheet offers the email, on in the Beta, off in Stable.
     func testTheMailReaderOffersTheEmail() throws {
         let app = try launch(["--ui-preview", "--dummy-health", "--modules", "everything", "--tab", "mail", "--mail-fresh"])
         let row = app.collectionViews.cells.firstMatch

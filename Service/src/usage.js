@@ -1,6 +1,3 @@
-// What a batch may hold. Anything not on these lists is dropped, so the app can never send more
-// than this, whatever a future build tries.
-
 export const NAMES = {
   active: [""],
   onboarding: ["welcome", "wake", "winddown", "calendar", "otherCalendar", "done"],
@@ -12,7 +9,6 @@ export const NAMES = {
           "allModules", "workoutsModule", "foodModule", "notesModule", "podcastsModule",
           "os", "region", "language", "textSize", "appearance"],
 };
-// A setup fact's answer: a range, a state, or for these three a number or a code.
 export const ANSWERS = ["0", "1", "2", "3-5", "6-10", "11-20", "21+", "on", "off", "granted", "denied", "notAsked",
                         "paired", "none", "standard", "smaller", "larger", "accessibility", "light", "dark"];
 const CODES = { os: /^[0-9]{1,3}$/, region: /^[A-Z]{2}$/, language: /^[a-z]{2,3}$/ };
@@ -23,8 +19,6 @@ export const CHANNELS = ["appstore", "testflight", "direct", "dev"];
 
 const word = (value, list) => (typeof value === "string" && list.includes(value) ? value : null);
 
-// One batch: { platform, channel, version, cohort, since, calendar, events: [{event, name, detail, count}] }.
-// Returns the rows to add, or null when the batch itself isn't one of ours.
 export function rows(batch) {
   if (!batch || typeof batch !== "object") return null;
   const platform = word(batch.platform, PLATFORMS);

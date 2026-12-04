@@ -2,15 +2,6 @@
 #if DEBUG
 import Foundation
 
-/// `--verify-download <url>` — start a real download through the real DownloadManager, and narrate
-/// it. `--verify-download-check <url>` re-launches and reports whether the file arrived.
-///
-/// The claim being tested is the whole reason for a background session: a download must survive the
-/// app being suspended or killed outright. The old `.default` session died with the process, so an
-/// episode you queued and then pocketed the phone on simply never arrived — and an episode you don't
-/// have is an episode you stream, which is what stalled and stopped the audio this morning.
-///
-/// So the test is not "does a download work". It's "does a download survive being killed".
 enum DownloadVerification {
 
     static func runIfRequested() {
@@ -33,14 +24,13 @@ enum DownloadVerification {
         }
     }
 
-    /// A stable synthetic episode so both launches agree on the identity.
     private static func episode(_ url: URL) -> Episode {
         Episode(id: "verify-download-episode", title: "Background Download Test",
                 audioURL: url, pubDate: Date(), duration: 1049)
     }
     private static var podcast: Podcast {
         var p = Podcast(feedURL: URL(string: "https://example.com/feed")!, title: "Verification Feed")
-        p.id = UUID(uuidString: "00000000-0000-0000-0000-0000000000FF")!   // stable across launches
+        p.id = UUID(uuidString: "00000000-0000-0000-0000-0000000000FF")!
         return p
     }
 
@@ -54,9 +44,6 @@ enum DownloadVerification {
         )
     }
 
-    /// Run on one device with a local audio fixture. Pair it with `--verify-peer-client` on the
-    /// other device, passing any identical URL (an intentionally invalid URL proves no web fetch
-    /// could have produced the received file).
     @MainActor
     private static func runPeerProvider(file: URL) async {
         let downloads = WakeCoordinator.shared.downloads
@@ -107,8 +94,6 @@ enum DownloadVerification {
         print("[dl] still running — kill the app now and re-launch with --verify-download-check")
     }
 
-    /// The real question: after the process was killed mid-transfer, did the system finish the job
-    /// and hand us the file on relaunch?
     @MainActor
     private static func check(_ url: URL) async {
         let downloads = WakeCoordinator.shared.downloads

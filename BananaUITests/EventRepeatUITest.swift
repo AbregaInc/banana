@@ -1,7 +1,5 @@
 import XCTest
 
-/// Repeat on several days of the week, driven for real: the toggles sit inside a Form row, where
-/// a tap can land on the row instead of the day, and only a real tap shows which.
 final class EventRepeatUITest: XCTestCase {
 
     private func launch(_ arguments: [String]) -> XCUIApplication {
@@ -12,7 +10,6 @@ final class EventRepeatUITest: XCTestCase {
         return app
     }
 
-    /// Kept in the test results, for looking at the screen afterwards.
     private func keep(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
@@ -25,12 +22,10 @@ final class EventRepeatUITest: XCTestCase {
         return app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
-    /// Scroll until it's on screen: a Form is lazy, and Repeat is below the fold.
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<6 where !(element.exists && element.isHittable) { app.swipeUp() }
     }
 
-    /// Exactly these days on, tapping on before off — the last day on can't be turned off.
     private func choose(_ wanted: Set<String>, prefix: String, in app: XCUIApplication) {
         let all = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
         for code in all where wanted.contains(code) {
@@ -43,7 +38,6 @@ final class EventRepeatUITest: XCTestCase {
         }
     }
 
-    /// Its label and value together: the Repeat row says the rule as its value.
     private func waitForLabel(_ element: XCUIElement, containing parts: [String], excluding: [String] = []) {
         let predicate = NSPredicate { object, _ in
             guard let element = object as? XCUIElement else { return false }
@@ -58,7 +52,6 @@ final class EventRepeatUITest: XCTestCase {
         let app = launch(["--new-calendar-event"])
         XCTAssertTrue(app.navigationBars["New event"].waitForExistence(timeout: 8))
 
-        // A freshly erased simulator can present the keyboard’s first-use tutorial.
         let keyboardTutorial = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Speed up your typing")).firstMatch
         if keyboardTutorial.exists { app.buttons["Continue"].tap() }
 
@@ -74,7 +67,6 @@ final class EventRepeatUITest: XCTestCase {
         XCTAssertTrue(monday.waitForExistence(timeout: 3), "a weekly repeat shows a toggle per day")
         choose(["MO", "WE", "FR"], prefix: "event", in: app)
 
-        // The Repeat row says Weekly; the day chips say which days. No second line repeating it.
         reveal(repeatPicker, in: app)
         waitForLabel(repeatPicker, containing: ["Weekly"])
         XCTAssertFalse(element(app, "event.repeatSummary").exists)
@@ -99,7 +91,6 @@ final class EventRepeatUITest: XCTestCase {
         XCTAssertFalse(element(app, "eventEditor.repeatDay.FR").isSelected)
         XCTAssertTrue(app.buttons["eventEditor.save"].isEnabled)
 
-        // Mon–Fri is Weekdays.
         choose(["MO", "TU", "WE", "TH", "FR"], prefix: "eventEditor", in: app)
         waitForLabel(summary, containing: ["Weekdays"])
     }

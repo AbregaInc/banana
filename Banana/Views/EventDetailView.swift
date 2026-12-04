@@ -1,18 +1,9 @@
 #if os(iOS)
 import SwiftUI
 
-/// Tapping an event on the phone opens this: what it is, when, where, and how to get in — Join
-/// or Directions one tap away — with Edit in the corner.
-///
-/// Tapping used to open the edit form straight away, so joining a call from the calendar meant
-/// finding the link inside an editable notes field, and an address was a text field rather
-/// than a way to get there. This is the phone's version of the Mac's event drawer
-/// (`MacEventInspectorView`), laid out for a thumb.
 struct EventDetailView: View {
     let meeting: MeetingInfo
-    /// After an edit or a reply, so the caller can refresh.
     var onChange: (() -> Void)? = nil
-    /// Closes it where it isn't a sheet: the iPad's panel beside the calendar.
     var close: (() -> Void)? = nil
 
     @EnvironmentObject private var settings: AppSettings
@@ -24,9 +15,7 @@ struct EventDetailView: View {
     @State private var notesText: AttributedString?
     @State private var editing = false
     @State private var askDirections = false
-    /// Your reply as last chosen here — shown at once, before Google and the grid catch up.
     @State private var reply: MeetingResponse?
-    /// No was chosen here: shown at once, as the sheet closes and the event leaves the day.
     @State private var declined = false
     @State private var replyError: String?
 
@@ -42,8 +31,6 @@ struct EventDetailView: View {
     var body: some View {
         Group {
             if close != nil {
-                // Beside the calendar its buttons are its own: a sheet's toolbar here joins the
-                // Plan's bar, which then drops the Day/Week switch for Edit and Done.
                 VStack(spacing: 0) {
                     panelBar
                     Divider()
@@ -54,8 +41,6 @@ struct EventDetailView: View {
                 NavigationStack {
                     page
                         .navigationBarTitleDisplayMode(.inline)
-                        // It only shows the event, so it closes with the system's Close (`SheetClose`,
-                        // HIG Sheets); Edit, which opens the editor, at the trailing edge.
                         .toolbar {
                             SheetClose { finish() }
                             if canEdit {
@@ -84,11 +69,8 @@ struct EventDetailView: View {
         }
     }
 
-    /// Your own events in full; someone else's invitation for your alerts and show-as.
     private var canEdit: Bool { details?.canEditPersonal != false }
 
-    /// The system's grouped list (DESIGN-SYSTEM.md, the standard): the event's name and time
-    /// on the page itself, the one thing to do under it, then where and how as rows.
     private var page: some View {
         List {
             Section { header }
@@ -116,12 +98,8 @@ struct EventDetailView: View {
         .listSectionSpacing(.compact)
     }
 
-    /// The panel's own row, as the sheet's toolbar has it: the system's Close at the leading edge,
-    /// Edit at the trailing edge.
     private var panelBar: some View {
         HStack {
-            // The system's close button as a toolbar draws it: an × in a glass circle (outside a
-            // toolbar the close role alone draws the word).
             Button(role: .close) { finish() } label: {
                 Label("Close", systemImage: "xmark").labelStyle(.iconOnly)
             }
@@ -139,8 +117,6 @@ struct EventDetailView: View {
         .padding(.vertical, DS.Space.m)
     }
 
-    // MARK: - Parts
-
     private var header: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             if let calendar = details?.calendarTitle {
@@ -157,7 +133,6 @@ struct EventDetailView: View {
                 .textSelection(.enabled)
             VStack(alignment: .leading, spacing: 2) {
                 Text(meeting.start.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                // An all-day event says so, as the Mac's inspector does: this read "12 AM–12 AM".
                 Text(meeting.isAllDay
                      ? AllDayEvents.timeText(from: meeting.start, to: meeting.end)
                      : Self.timeText(meeting.start, meeting.end ?? meeting.start))
@@ -168,8 +143,6 @@ struct EventDetailView: View {
         }
     }
 
-    /// "9:30–10:00 AM". Across a clock change each end says its zone: on the night clocks go
-    /// back, 1:29 EDT to 1:14 EST read "1:29–1:14 AM", an end before its start.
     static func timeText(_ start: Date, _ end: Date, zone: TimeZone = .current) -> String {
         guard zone.secondsFromGMT(for: start) != zone.secondsFromGMT(for: end),
               let startZone = zone.abbreviation(for: start),
@@ -180,14 +153,12 @@ struct EventDetailView: View {
         return "\(start.formatted(clock)) \(startZone) \u{2013} \(end.formatted(clock)) \(endZone)"
     }
 
-    /// The one thing you most likely came to do: join the call, or get directions.
     @ViewBuilder private var primaryAction: some View {
         if let url = meeting.joinURL {
             Button { openURL(url) } label: {
                 Label(meeting.platform.map { "Join \($0.label)" } ?? "Join meeting", systemImage: "video.fill")
             }
             .buttonStyle(.primaryPage)
-            // The link's own row repeated this button; its copy lives here now.
             .contextMenu {
                 Button { UIPasteboard.general.url = url } label: {
                     Label("Copy link", systemImage: "doc.on.doc")
@@ -203,15 +174,12 @@ struct EventDetailView: View {
         }
     }
 
-    /// Where and how, one row each: the place (its name over its address) opens directions, the
-    /// rest just says. The call's link is the Join button above, not a second row.
     @ViewBuilder private var facts: some View {
         let place = Self.place(meeting.address)
         let busyOn = GoogleCalendarService.shared.busyOnLine(meeting)
         if place != nil || details?.recurrence.detailLine(start: meeting.start) != nil || meeting.showsAsFree || busyOn != nil {
             Section {
                 if let place {
-                    // Tappable even beside a Join button: a hybrid meeting has both.
                     Button { directions() } label: {
                         row("mappin", title: place.name, detail: place.rest, opens: true)
                     }
@@ -237,8 +205,6 @@ struct EventDetailView: View {
         }
     }
 
-    /// "Chelsea Piers Fitness, 62 Chelsea Piers, New York, NY 10011" → the name over the rest; an
-    /// address that starts with its number stays one line.
     static func place(_ address: String?) -> (name: String, rest: String?)? {
         guard let address = address?.trimmingCharacters(in: .whitespacesAndNewlines), !address.isEmpty else { return nil }
         guard let comma = address.range(of: ", "), address.first?.isNumber == false else { return (address, nil) }
@@ -246,8 +212,6 @@ struct EventDetailView: View {
         return (String(address[..<comma.lowerBound]), rest.isEmpty ? nil : rest)
     }
 
-    /// Yes / No / Maybe, reflected at once. Buttons, not a segmented `Picker`: tapping the answer
-    /// already shown sends it again (the way to retry a reply that failed), which a picker won't.
     private var rsvp: some View {
         let current = reply ?? meeting.myResponse
         return Section {
@@ -259,7 +223,6 @@ struct EventDetailView: View {
                     declineButton
                     rsvpButton("Maybe", .tentative, response: .tentative, current: current)
                 }
-                // Each button its own target in a list row, not the whole row.
                 .buttonStyle(.borderless)
             }
         } footer: {
@@ -269,8 +232,6 @@ struct EventDetailView: View {
         }
     }
 
-    /// No: the event leaves your day at once, with Undo for a few seconds, and the sheet closes —
-    /// you aren't going (`InvitationReply.decline`).
     private var declineButton: some View {
         Button {
             declined = true
@@ -278,7 +239,7 @@ struct EventDetailView: View {
             Task {
                 await InvitationReply.decline(meeting)
                 onChange?()
-                try? await Task.sleep(for: .milliseconds(250))   // long enough to see it chosen
+                try? await Task.sleep(for: .milliseconds(250))
                 finish()
             }
         } label: {
@@ -335,8 +296,6 @@ struct EventDetailView: View {
         }
     }
 
-    /// A row of the sheet: its symbol in a small tile, what it is, and a chevron when it opens
-    /// something.
     private func row(_ symbol: String, title: String, detail: String? = nil, opens: Bool = false) -> some View {
         HStack(spacing: DS.Space.m) {
             IconTile(systemImage: symbol, tint: DS.Palette.accent, style: .soft)
@@ -365,8 +324,6 @@ struct EventDetailView: View {
         }
     }
 
-    // MARK: - Actions
-
     private func directions() {
         if let provider = settings.mapsProvider { openDirections(provider) } else { askDirections = true }
     }
@@ -388,7 +345,6 @@ struct EventDetailView: View {
 
     private func reload() async {
         #if DEBUG
-        // `--event-detail --event-detail-links`: notes holding web, mail and other-scheme links.
         if ProcessInfo.processInfo.arguments.contains("--event-detail-links") {
             notesText = Self.linkified("""
             Agenda: https://docs.example.com/review
@@ -405,8 +361,6 @@ struct EventDetailView: View {
         notesText = ShowNotes.attributed(loaded.notes)
     }
 
-    /// Bare URLs and HTML markup in invite notes (dial-ins, docs) rendered as readable text with
-    /// safe clickable links.
     static func linkified(_ text: String) -> AttributedString {
         ShowNotes.attributed(text) ?? AttributedString()
     }

@@ -56,7 +56,6 @@ def ds_tasks(collection, index):
     for row in (collection / "discussion.qrels").read_text().splitlines():
         topic, _, key, grade = row.split()
         pk = index.execute("SELECT thread_pk FROM thread WHERE gmail_id=?", [key]).fetchone()
-        # Absent judged documents must still count toward the ideal.
         by_topic.setdefault(topic, {})[pk[0] if pk else key] = int(grade)
     return [
         {"id": "DS" + topic, "query": titles[topic], "grades": grades} for topic, grades in by_topic.items()
@@ -161,7 +160,6 @@ def page_trials(index, body, engine, searcher, tasks):
 
 def cue_competition(index, body, text):
     words = query_words(text)
-    # Count distinct visible competitors using the current literal eligibility rule.
     header_ids = index.execute(
         """
         SELECT DISTINCT m.thread_pk FROM mail_header_search
@@ -182,8 +180,6 @@ def cue_competition(index, body, text):
 
 
 def score_refinements(index, search, tasks, rows, seed):
-    # Target-derived counterfactual: one random unseen subject word on the same target.
-    # Never select a word by the rank or posting count it produces.
     rng = random.Random(seed)
     for task, row in zip(tasks, rows):
         subject = index.execute(
@@ -214,7 +210,6 @@ def fresh_reader(args):
 
 def fresh_reader_trials(root, tasks):
     chosen = random.Random(73123).sample(tasks, min(len(tasks), 12))
-    # Each child opens its first index. The host file cache stays warm.
     with multiprocessing.get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
         return pool.map(fresh_reader, [(root / "fielded", t["query"]) for t in chosen], chunksize=1)
 

@@ -1,7 +1,5 @@
 import Foundation
 
-/// Pure contact request validation, deduplication, and ranking for `search_contacts`.
-/// Kept Foundation-only so standalone unit runners and CLI drivers can execute it cleanly.
 enum AssistantContactQuery {
     struct Request: Equatable {
         let query: String

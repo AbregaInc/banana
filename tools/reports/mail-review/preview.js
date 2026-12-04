@@ -73,8 +73,6 @@ function removeAdjacentIconLinks(row) {
   }
 }
 
-// Project only what the sender's narrow template actually displays. Keep the same source
-// anchor IDs so pins remain attached to the text or link the reviewer saw.
 export function buildPreview(document, images) {
   const source = [...document.body.querySelectorAll("*")];
   const ids = new Map(source.map((node, index) => [node, index]));
@@ -164,8 +162,6 @@ export function buildPreview(document, images) {
     }
 
     const textTag = displayedTags.has(tagName) || (semantic && tableTags.has(tagName));
-    // Layout tables often make the entire story one anchor. Keep the destination on a
-    // short piece of text; paragraphs and metadata should read as prose.
     const compactLink = link && Boolean(node.querySelector("table"));
     const tag = partHeadings.has(node) || tagName === "SPAN" ? "span"
       : compactLink ? "div" : textTag ? tagName.toLowerCase() : "div";

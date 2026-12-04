@@ -1,7 +1,6 @@
 import Foundation
 import XCTest
 
-/// Opt-in standalone replay. Private inputs and rendered outputs stay in the caller's local folder.
 final class ArchiveReplayTests: XCTestCase {
     private struct Observation: Encodable {
         let name: String

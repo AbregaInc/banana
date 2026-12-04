@@ -1,6 +1,5 @@
 import XCTest
 
-/// How Today talks about time.
 final class TodayTextTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
     private func later(_ minutes: Double) -> Date { now.addingTimeInterval(minutes * 60) }
@@ -36,15 +35,12 @@ final class TodayTextTests: XCTestCase {
         XCTAssertEqual(DayPart.of(at(17), calendar: calendar), .evening)
     }
 
-    // MARK: - The briefing's greeting
-
     func testTheGreetingFollowsTheHour() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
         func at(_ hour: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: 10, day: 8, hour: hour))! }
         XCTAssertEqual(TodayText.greeting(at: at(7), calendar: calendar), "Good morning")
         XCTAssertEqual(TodayText.greeting(at: at(11), calendar: calendar), "Good morning")
-        // It said "Good morning" whenever it was opened.
         XCTAssertEqual(TodayText.greeting(at: at(12), calendar: calendar), "Good afternoon")
         XCTAssertEqual(TodayText.greeting(at: at(16), calendar: calendar), "Good afternoon")
         XCTAssertEqual(TodayText.greeting(at: at(17), calendar: calendar), "Good evening")

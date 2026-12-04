@@ -1,6 +1,4 @@
 #!/bin/bash
-# Plays every script in tools/mac-key-scripts offscreen (see mac-mail-keydriver.sh) and says which passed.
-#   tools/mac-mail-keydriver-all.sh <output-dir> [--no-build]
 set -u
 out="${1:?usage: mac-mail-keydriver-all.sh <output-dir> [--no-build]}"
 build="${2:-}"

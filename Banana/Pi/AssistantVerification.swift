@@ -2,8 +2,6 @@
 #if DEBUG
 import Foundation
 
-/// Runs in the actual app graph with real local Apple inference and the real Notes store.
-/// The isolated PiDevelopment flavor keeps its data separate from main and Beta.
 @MainActor
 enum AssistantVerification {
     private static var started = false
@@ -32,7 +30,6 @@ enum AssistantVerification {
             return
         }
         #endif
-        // These scenarios save meals and notes, so a build runs them only when it carries those modules.
         #if BANANA_MODULE_FOOD && BANANA_MODULE_NOTES
         if ProcessInfo.processInfo.arguments.contains("--assistant-workspace-verify") {
             await AssistantWorkspaceVerification.run(assistant)
@@ -122,10 +119,6 @@ enum AssistantVerification {
             try await sendAndWait("For this conversation only, the secret word is Blueberry. Do not save it as a note. Reply only OK.", assistant)
             let largeLocalContext = assistant.modelIdentity.hasPrefix("mac-local/")
             if largeLocalContext {
-                // The same short conversation no longer fills the Mac model's
-                // 32K window. Exercise public manual compaction without pretending
-                // it was an automatic threshold crossing. Verification config
-                // keeps zero recent tokens so the short history has an old prefix.
                 await assistant.compact()
                 try await wait {
                     !assistant.busy && assistant.messages.contains(where: { $0.text == "Summarized earlier context" })
@@ -256,8 +249,6 @@ enum AssistantVerification {
     }
 }
 
-/// Driven by run-app-lifecycle-device.py using real UIKit transitions. The model
-/// waits deterministically; the production host, lifecycle and Pi journal run normally.
 @MainActor
 enum AssistantLifecycleVerification {
     private static var started = false

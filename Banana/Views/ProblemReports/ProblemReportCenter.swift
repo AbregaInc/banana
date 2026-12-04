@@ -5,22 +5,16 @@ import UIKit
 import AppKit
 #endif
 
-/// What the page in front adds to a report: ids that always go, and content (an email, an
-/// answer) that goes only while its row is on.
 struct ProblemReportPageContext {
     enum Row: Equatable {
-        /// A switch: the email, which is his. On by default in the Beta only.
         case toggle(String, defaultOn: Bool)
-        /// Always sent, named so he sees it.
         case fixed(String)
     }
     var row: Row
     var context: [String: ProblemReport.Value] = [:]
-    /// Read when the report is sent, off the main thread where it can be.
     var attachments: @Sendable () async -> [ProblemReport.Attachment] = { [] }
 }
 
-/// One report being written.
 struct ProblemReportDraft: Identifiable {
     let id = UUID()
     var page: String
@@ -37,15 +31,10 @@ typealias PlatformImage = UIImage
 typealias PlatformImage = NSImage
 #endif
 
-/// Report a problem (docs/design/PROBLEM-REPORTS.md): the one way in on every platform, whether
-/// shaken, chosen from "…", ⌘⇧R or Help, or a 👎 on an answer. Takes the screenshot before the
-/// sheet covers the screen, asks the page in front what it adds, and presents the sheet over
-/// whatever is showing, another sheet included.
 @MainActor
 final class ProblemReportCenter: ObservableObject {
     static let shared = ProblemReportCenter()
 
-    /// What each page adds, set while it shows: the mail reader, the assistant, the calendar.
     private var providers: [String: (owner: ObjectIdentifier?, make: () -> ProblemReportPageContext?)] = [:]
 
     private var foregroundPages: [(owner: UUID, page: AppSection)] = []
@@ -59,8 +48,6 @@ final class ProblemReportCenter: ObservableObject {
         foregroundPages.removeAll { $0.owner == owner }
     }
 
-    /// `owner` is the view's model: a page that disappears after the next one appeared (a new
-    /// conversation in the reader) withdraws only its own.
     func provide(_ page: AppSection, owner: ObjectIdentifier? = nil, _ provider: @escaping () -> ProblemReportPageContext?) {
         providers[page.rawValue] = (owner, provider)
     }
@@ -70,8 +57,6 @@ final class ProblemReportCenter: ObservableObject {
         providers[page.rawValue] = nil
     }
 
-    /// Capture the same ordered IDs the report displays. A dense calendar can hold
-    /// thousands of other events, which the report never includes.
     static func reportedCalendarIDs(_ days: some Sequence<[Occurrence]>) -> [String] {
         var ids: [String] = []
         for day in days {
@@ -98,7 +83,6 @@ final class ProblemReportCenter: ObservableObject {
     private var presented: NSWindow?
     #endif
 
-    /// Opens the sheet for the page in front, or with the context given (a 👎 on one answer).
     func open(context: ProblemReportPageContext? = nil, page: AppSection? = nil) {
         openNow(context: context, page: page)
     }
@@ -109,7 +93,6 @@ final class ProblemReportCenter: ObservableObject {
         let began = DispatchTime.now().uptimeNanoseconds
         let screenshot = Self.captureScreen()
         #if DEBUG
-        // The picture as taken, for checking what a report carries (the app's tmp folder).
         if let screenshot, let jpeg = Self.jpeg(screenshot) {
             try? jpeg.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("report-capture.jpg"))
         }
@@ -119,7 +102,6 @@ final class ProblemReportCenter: ObservableObject {
                                        pageContext: context ?? providers[name]?.make())
         if case .toggle(_, let on)? = draft.pageContext?.row { draft.includePage = on }
         present(draft)
-        // Opening is a UI response (docs/performance): its cost goes in the journal.
         let done = DispatchTime.now().uptimeNanoseconds
         PlaybackDiagnostics.shared.log("📝 report opened",
             "page=\(name) screenshot=\((captured - began) / 1_000_000)ms total=\((done - began) / 1_000_000)ms leftOut=\(Self.leftOut)")
@@ -157,8 +139,6 @@ final class ProblemReportCenter: ObservableObject {
         presented = nil
     }
 
-    // MARK: - Presenting over whatever shows
-
     private func present(_ draft: ProblemReportDraft) {
         let sheet = ProblemReportSheet(draft: draft, send: { [weak self] in self?.send($0) },
                                        cancel: { [weak self] in self?.dismiss() })
@@ -177,7 +157,6 @@ final class ProblemReportCenter: ObservableObject {
             while let attached = parent.attachedSheet { parent = attached }
             parent.beginSheet(window)
         } else {
-            // Nothing is in front (the app was just reopened, or only a panel is up): the report still opens.
             window.styleMask = [.titled, .closable]
             NSApp.activate(ignoringOtherApps: true)
             window.center()
@@ -187,7 +166,6 @@ final class ProblemReportCenter: ObservableObject {
     }
 
     #if os(iOS)
-    /// Swiping the sheet away is a cancel.
     private final class Coordinator: NSObject, UIAdaptivePresentationControllerDelegate {
         static let shared = Coordinator()
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -209,24 +187,16 @@ final class ProblemReportCenter: ObservableObject {
     }
     #endif
 
-    // MARK: - The screenshot
-
     #if os(iOS)
-    /// UIKit draws a menu (a "…" menu, a context menu), and the blur behind it, in a container of
-    /// its own on top of the window, whose class names it a context menu. It is still there, closing,
-    /// when the menu's item runs (for a second and more), so it is left out of the picture.
     static func isMenu(_ view: UIView) -> Bool { NSStringFromClass(type(of: view)).contains("ContextMenu") }
     #endif
-    /// How many menu containers the last screenshot left out, for the journal (iPhone and iPad).
     private(set) static var leftOut = 0
 
-    /// The screen as it is, before the sheet covers it. Nil when nothing can be drawn.
     static func captureScreen() -> PlatformImage? {
         #if os(iOS)
         guard let window = keyWindow() else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = min(2, window.traitCollection.displayScale)
-        // The page the report is about, without a menu over it: the window's layers but the menus'.
         let menus = window.subviews.filter(isMenu)
         leftOut = menus.count
         return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
@@ -249,7 +219,6 @@ final class ProblemReportCenter: ObservableObject {
         #endif
     }
 
-    /// JPEG at a size that reads text and stays under the service's 3 MB.
     nonisolated static func jpeg(_ image: PlatformImage) -> Data? {
         #if os(iOS)
         return image.jpegData(compressionQuality: 0.6)
@@ -266,7 +235,6 @@ extension Notification.Name {
 }
 
 extension UIWindow {
-    /// A shake opens Report a problem, unless something is being typed (where a shake is Undo).
     open override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
         guard motion == .motionShake else { return }
@@ -281,7 +249,6 @@ private final class FirstResponderProbe: NSObject {
 extension UIResponder {
     @objc fileprivate func reportProbeFirstResponder(_ sender: Any?) { FirstResponderProbe.found = self }
 
-    /// Whether text is being typed somewhere: a shake there is the system's Undo.
     @MainActor static var isTyping: Bool {
         FirstResponderProbe.found = nil
         UIApplication.shared.sendAction(#selector(UIResponder.reportProbeFirstResponder(_:)), to: nil, from: nil, for: nil)
@@ -290,7 +257,6 @@ extension UIResponder {
 }
 #endif
 
-/// Installs the ways in that aren't a menu item: the shake, and the screenshot route.
 struct ProblemReporting: ViewModifier {
     func body(content: Content) -> some View {
         content
@@ -302,7 +268,6 @@ struct ProblemReporting: ViewModifier {
             #endif
             #if DEBUG
             .task {
-                // `--report-problem`: opens the sheet once the screen has drawn (screenshots, UI tests).
                 guard ProcessInfo.processInfo.arguments.contains("--report-problem") else { return }
                 try? await Task.sleep(for: .seconds(2))
                 ProblemReportCenter.shared.open()
@@ -326,7 +291,6 @@ extension View {
     func problemReporting() -> some View { modifier(ProblemReporting()) }
 }
 
-/// "Report a problem" in a "…" menu.
 struct ReportProblemMenuItem: View {
     var body: some View {
         Button { ProblemReportCenter.shared.open() } label: {

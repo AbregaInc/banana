@@ -3,16 +3,6 @@ import AppKit
 import Darwin
 import SwiftUI
 
-/// Headless visual verification for the real Mac cue editor.
-///
-/// Run the Debug app with:
-///   --snapshot-routine-editor /tmp/banana-routine-editor.png
-///
-/// The app presents the same `RoutineEditorView` used by the sheet at the sheet's exact
-/// 500×620 pt size, captures the real AppKit window backing store, writes a PNG, then
-/// terminates. This catches intrinsic-width and clipping regressions that a successful
-/// Swift compile cannot. It intentionally does not use `ImageRenderer`: AppKit-backed
-/// controls inside a navigation hierarchy can render blank through that parallel path.
 @MainActor
 struct MacRoutineEditorSnapshotHarness: View {
     @EnvironmentObject private var routines: RoutineStore
@@ -68,16 +58,11 @@ struct MacRoutineEditorSnapshotHarness: View {
             .task {
                 guard !didCapture else { return }
                 didCapture = true
-                // Capture the actual presented hierarchy after SwiftUI and AppKit have both
-                // completed layout. Select the attached sheet, not its parent app window.
                 try? await Task.sleep(for: .milliseconds(1_000))
                 guard let window = NSApp.windows.first(where: {
                           $0.isVisible && $0.sheetParent != nil
                       }) ?? NSApp.keyWindow,
                       let contentView = window.contentView,
-                      // Navigation titles and toolbar buttons live in AppKit's frame view,
-                      // outside `contentView`. Capturing only the latter made a correct sheet
-                      // look as though its title and button labels were clipped.
                       let view = contentView.superview ?? window.contentView,
                       let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
                     fputs("routine editor snapshot failed\n", stderr)
@@ -96,9 +81,6 @@ struct MacRoutineEditorSnapshotHarness: View {
                 } catch {
                     fputs("routine editor snapshot write failed: \(error)\n", stderr)
                 }
-                // This process exists solely to produce the requested artifact. A sheet can
-                // defer normal application termination while its presentation transaction is
-                // active, so exit only after the atomic PNG write has completed.
                 exit(EXIT_SUCCESS)
             }
     }

@@ -4,7 +4,6 @@ import {exportFeed} from '../public/app/assets/feed-export.js';
 import {normalizeAnalysis} from '../public/app/assets/analysis-model.js';
 import {analysisSchema} from '../public/app/assets/analysis-schema.js';
 export {importFeed,exportFeed,normalizeAnalysis,analysisSchema};
-// Import as a library, or execute with credentials in environment variables, never argv/logs.
 const isMain=typeof process!=='undefined'&&process.argv?.[1]&&import.meta.url===(await import('node:url')).pathToFileURL(process.argv[1]).href;
 if(isMain){
  const {writeFile,rename,rm}=await import('node:fs/promises');

@@ -1,6 +1,5 @@
 import XCTest
 
-/// What a background pass may do to the wake alarm (`WakeFollow`): add one, or make one earlier.
 final class WakeFollowTests: XCTestCase {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -12,14 +11,13 @@ final class WakeFollowTests: XCTestCase {
         calendar.date(from: DateComponents(year: 2026, month: 10, day: day, hour: hour, minute: minute))!
     }
 
-    private var now: Date { at(8, 22) }   // the evening of the 8th
+    private var now: Date { at(8, 22) }
 
     private func changes(armed: [Date], computed: [Date], healthy: Bool = true) -> [WakeFollow.Change] {
         WakeFollow.changes(armed: armed, computed: computed, sourcesHealthy: healthy, now: now, calendar: calendar)
     }
 
     func testAMeetingAddedForTheMorningMovesTheAlarmEarlier() {
-        // Armed for 7:30; an 8:00 meeting landed after the app was last open, so the wake is 6:30.
         XCTAssertEqual(changes(armed: [at(9, 7, 30)], computed: [at(9, 6, 30)]),
                        [.init(new: at(9, 6, 30), replacing: at(9, 7, 30))])
     }
@@ -30,8 +28,6 @@ final class WakeFollowTests: XCTestCase {
     }
 
     func testAWakeThatWouldBeLaterIsLeftForTheNextTimeTheAppIsOpen() {
-        // The early meeting was cancelled. Ringing early is put right on the next open; it is
-        // never the background's to push an alarm back.
         XCTAssertEqual(changes(armed: [at(9, 6, 30)], computed: [at(9, 7, 30)]), [])
     }
 

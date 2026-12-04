@@ -2,7 +2,6 @@ import CoreFoundation
 import Foundation
 import os
 
-/// Arm one deadline for a burst of run-loop work. A waiting loop never arms another.
 final class MainRunLoopHangMonitor: @unchecked Sendable {
     private struct State {
         var timer: DispatchSourceTimer?
@@ -19,7 +18,6 @@ final class MainRunLoopHangMonitor: @unchecked Sendable {
     private let sample: @Sendable () -> String?
     private let report: @Sendable (Double, String?) -> Void
     private var observers: [CFRunLoopObserver] = []
-    // Only accessed on the detector queue.
     private var captured: (UInt64, String?)?
 
     init(threshold: Double, sample: @escaping @Sendable () -> String?, report: @escaping @Sendable (Double, String?) -> Void) {
@@ -38,8 +36,6 @@ final class MainRunLoopHangMonitor: @unchecked Sendable {
         }
         timer.setEventHandler { [weak self] in self?.check(generation: generation) }
         timer.activate()
-        // Arm before other observers can handle work. Disarm after their final
-        // before-waiting callbacks, which can perform drawing and layout themselves.
         let waiting = CFRunLoopActivity.beforeWaiting.rawValue
         for (mask, order) in [(CFRunLoopActivity.allActivities.rawValue & ~waiting, Int.min), (waiting, Int.max)] {
             let observer = CFRunLoopObserverCreateWithHandler(nil, mask, true, order) { [weak self] _, activity in
@@ -70,9 +66,6 @@ final class MainRunLoopHangMonitor: @unchecked Sendable {
             guard s.active else { return }
             if let caught = s.caught {
                 s.caught = nil
-                // Report even if `stop()` follows at once: a hang that ends because the person
-                // left the app is one worth reporting. The serial queue runs this before the
-                // cleanup `stop()` queues, so the captured stack is still there.
                 queue.async { [weak self] in
                     guard let self else { return }
                     let stack = self.captured?.0 == caught ? self.captured?.1 : nil
@@ -108,8 +101,6 @@ final class MainRunLoopHangMonitor: @unchecked Sendable {
         let main = CFRunLoopGetMain()
         if let mode = CFRunLoopCopyCurrentMode(main), let first = observers.first,
            !CFRunLoopContainsObserver(main, first, mode) {
-            // A nested private mode can stay responsive without delivering common-mode
-            // notifications. Observe it and let it acknowledge a wake before sampling.
             for observer in observers { CFRunLoopAddObserver(main, observer, mode) }
             state.withLock { s in
                 guard s.active, s.generation == generation, s.since == since, !s.deadlinePending else { return }

@@ -3,7 +3,6 @@ options:
   deploymentTarget:
     iOS: '26.1'
     macOS: '26.0'
-# The team comes from Config/Local.xcconfig through Base.xcconfig, as in the main project.
 configFiles:
   Debug: ../../../Config/Base.xcconfig
   Release: ../../../Config/Base.xcconfig
@@ -67,7 +66,6 @@ targets:
     sources: [UITests]
     settings:
       base:
-        # Keep a distinct container and stable signer; do not reuse the ad-hoc probe identity.
         PRODUCT_BUNDLE_IDENTIFIER: com.boris.banana.calendar-metal-review.macuitests.development
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_IDENTITY: Apple Development

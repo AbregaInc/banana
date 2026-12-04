@@ -24,7 +24,6 @@ for source, destination in [('bootstrap.js', 'pi-bootstrap.js'), ('app.js', 'pi-
 manifest = {'upstream': 'https://github.com/earendil-works/pi', 'commit': expected_commit,
             'files': {name: hashlib.sha256((resources / name).read_bytes()).hexdigest() for name in ['pi-bootstrap.js', 'pi-agent.js', 'pi-mail.js']}}
 (resources / 'pi-runtime-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-# Notices follow the packages actually included by esbuild, including transitive dependencies.
 packages = {}
 inputs = {}
 for metadata in ['app-metafile.json', 'bootstrap-metafile.json', 'mail-entry-metafile.json']:

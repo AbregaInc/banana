@@ -6,8 +6,6 @@ let anchor = Date(timeIntervalSince1970: 0)
 func interval(_ id: String, _ start: Double, _ end: Double) -> Interval {
     Interval(id: id, start: anchor.addingTimeInterval(start), end: anchor.addingTimeInterval(end))
 }
-// Frozen production algorithm from WeekView.swift, before prepared-layout integration.
-// Deliberately keep its separate cluster/assignment arrays as the independent oracle.
 func reference(_ items: [Interval]) -> [Placement] {
     let sorted = items.indices.sorted {
         let a = items[$0], b = items[$1]
@@ -57,7 +55,6 @@ for count in [0, 1, 2, 10, 100, 300, 1000, 4000] {
     for trial in 0..<30 {
         let items = (0..<count).map { i -> Interval in
             let start = Double(next() % 180000) - 86000
-            // Includes zero-length, negative, nested, overnight and sub-minute intervals.
             return interval("\(trial)-\(i)", start, start + Double(next() % 10000) - 100)
         }
         let actual = CalendarLanePlan.make(items)
@@ -84,8 +81,6 @@ if let path = CommandLine.arguments.dropFirst().first {
             ("prepared-warm", { prepared })
         ]
         var samples = Array(repeating: [Double](), count: variants.count)
-        // Interleave all policies, retain first/cold call and every tail. Eviction is a rebuild:
-        // there is no global cache; releasing the day releases its prepared value.
         for trial in 0..<201 {
             for offset in variants.indices {
                 let index = (trial + offset) % variants.count

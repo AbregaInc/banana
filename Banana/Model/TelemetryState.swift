@@ -6,10 +6,6 @@ import UIKit
 import WatchConnectivity
 #endif
 
-/// How this copy is set up, for the day's usage counts (`Telemetry.Signal.Setup`): how many
-/// calendars and accounts, which permissions, how much of each thing is in use. Each fact is its
-/// own count, in ranges. Signed-in batches are also retained against the account; health/food
-/// inventory is excluded.
 @MainActor
 enum TelemetryState {
     static func signals(now: Date = Date()) async -> [Telemetry.Signal] {
@@ -30,7 +26,6 @@ enum TelemetryState {
         #if BANANA_MODULE_NOTES
         out.append(.setup(.notes, count: VoiceNoteStore.shared.notes.count))
         #endif
-        // Which modules are on: what people choose to have Banana look after.
         let modules = ModuleStore.shared.choice
         out += [
             .setup(.allModules, modules.isEverything ? .on : .off),
@@ -39,8 +34,6 @@ enum TelemetryState {
             .setup(.notesModule, modules.includes(.notes) ? .on : .off),
             .setup(.podcastsModule, modules.includes(.podcasts) ? .on : .off),
         ]
-        // Asked of the notification service, which can take its time (a minute, once, in the
-        // Simulator): two seconds, or the fact is left out today.
         if let answer = await notifications() { out.append(.setup(.notifications, answer)) }
         out += [S.setup(.os, code: String(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)),
                 S.setup(.region, code: Locale.current.region?.identifier ?? ""),

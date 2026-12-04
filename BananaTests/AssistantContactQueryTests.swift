@@ -38,7 +38,6 @@ final class AssistantContactQueryTests: XCTestCase {
 
         let ranked = AssistantContactQuery.rankAndDedupe(query: "Sam", candidates: candidates, limit: 10)
         XCTAssertEqual(ranked.count, 2)
-        // Samira isPreferredPick boosts first; Sam is deduped across mail + calendar
         XCTAssertEqual(ranked[0].email, "samira@plan.example")
         XCTAssertEqual(ranked[1].email, "sam@plan.example")
         XCTAssertEqual(ranked[1].name, "Sam Rivera")

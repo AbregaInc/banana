@@ -1,7 +1,5 @@
 import XCTest
 
-/// Typing an event the way you'd say it (`EventPhrase`): the dates are read by the system, so
-/// these run against today's real date.
 final class EventPhraseTests: XCTestCase {
     private let calendar = Calendar.current
 
@@ -52,7 +50,6 @@ final class EventPhraseTests: XCTestCase {
 
         XCTAssertEqual(EventPhrase.parse("Piano on Mondays at 5pm").recurrence?.repeatValue?.weekdays, [.monday])
 
-        // The place loses the time's "at", and the series starts on one of its days.
         let equinox = EventPhrase.parse("Gym every Tuesday and Thursday at 7am for 45 min at Equinox")
         XCTAssertEqual(equinox.location, "Equinox")
         XCTAssertEqual(equinox.title, "Gym")
@@ -74,7 +71,6 @@ final class EventPhraseTests: XCTestCase {
         XCTAssertEqual(draft.title, "Drinks")
     }
 
-    /// The model says which words are which; what isn't in the words is ignored.
     func testTheModelsReadingOnlyCountsWhereItHoldsUp() {
         let text = "dinner carbone friday 8pm with jess"
         let plain = EventPhrase.parse(text)

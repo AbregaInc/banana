@@ -36,8 +36,6 @@ final class NativeController: UIViewController, UIScrollViewDelegate {
         if model.store.config.args.contains("--presentation-policy") {
             let policy = model.store.config.value("--presentation-policy", "system")
             precondition(["system", "immediate", "prefer120"].contains(policy))
-            // Native update preferences only. No continuous ticks or custom event
-            // dispatch; immediate presentation is a request, never proof of delivery.
             let link = UIUpdateLink(view: scroll) { _, _ in }
             link.requiresContinuousUpdates = false
             link.wantsImmediatePresentation = policy == "immediate"
@@ -92,8 +90,6 @@ final class NativeController: UIViewController, UIScrollViewDelegate {
         model.preloadAdjacent()
         surface.preloadText(store: model.store, date: model.date, dayCount: model.dayCount)
     }
-    /// Old heading/pixels/accessibility remain coherent while a new page is prepared.
-    /// These timings end at API publication, not at physical display delivery.
     func movePrepared(to date: Date, workers: Int) async -> Bool {
         guard !Task.isCancelled else { return false }
         precondition((1...2).contains(workers))
@@ -108,7 +104,6 @@ final class NativeController: UIViewController, UIScrollViewDelegate {
             let scale = view.window?.screen.scale ?? 1
             guard let prepared = await surface.prepareTiles(layouts, viewport: viewport, workers: workers) else { return false }
             guard !Task.isCancelled, navigationGeneration == token else { return false }
-            // Resizing or scrolling during preparation must not publish a band for old bounds.
             if scroll.bounds != viewport || scroll.bounds.width != width || (view.window?.screen.scale ?? 1) != scale { continue }
             let installStart = ProcessInfo.processInfo.systemUptime
             model.move(to: date, prepared: layouts)
@@ -133,7 +128,6 @@ final class NativeController: UIViewController, UIScrollViewDelegate {
                 "tileMainSectionsMS": surface.tiles.foregroundDispatchMS + surface.tiles.foregroundCompletionMS,
                 "date": model.date.timeIntervalSinceReferenceDate, "tileBuilds": surface.tiles.builds,
                 "foregroundBuilds": surface.tiles.foregroundBuilds])
-            // Interactive diagnostic retention is bounded independently of calendar history.
             if asyncNavigationSamples.count > 128 { asyncNavigationSamples.removeFirst(asyncNavigationSamples.count - 128) }
             return true
         }

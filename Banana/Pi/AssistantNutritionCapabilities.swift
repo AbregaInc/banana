@@ -3,7 +3,6 @@
 import Foundation
 
 extension AssistantNutrition {
-    /// Snapshot native records on the main actor; catalog I/O and aggregation run off it.
     @MainActor static func readNutrients(_ args: [String: Any]) async throws -> String {
         guard let nutrient = args["nutrient"] as? String, !nutrient.isEmpty, nutrient.count <= 80 else {
             throw AssistantFailure(message: "Name a nutrient to read from your logged foods.")
@@ -45,7 +44,7 @@ extension AssistantNutrition {
             switch relative {
             case "today": surface.draftDate = key(Date())
             case "tomorrow": surface.draftDate = key(calendar().date(byAdding: .day, value: 1, to: Date())!)
-            case "date": break // The explicit date is checked below.
+            case "date": break
             default: throw AssistantFailure(message: "Choose today, tomorrow, or an explicit date for the meal draft.")
             }
         }

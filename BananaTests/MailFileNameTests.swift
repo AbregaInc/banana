@@ -1,16 +1,8 @@
 import XCTest
 
-/// A file name from a stranger, made safe (MAIL-ENGINE 10.8, 11.2).
-///
-/// The name is what a person reads to know what a file is, and it is written by whoever sent
-/// it. The shapes are a path that climbs out of a folder, a leading dot that hides the file, a
-/// direction override that makes an executable read as a document, control characters, a name
-/// longer than any file system takes, and nothing at all.
 final class MailFileNameTests: XCTestCase {
 
     private func safe(_ name: String) -> String { MailFileName.safe(name) }
-
-    // MARK: - Unchanged
 
     func testAnOrdinaryNameIsUnchanged() {
         for name in ["invoice.pdf", "Quarterly report (final) v2.xlsx", "photo 2026-10-06.jpeg", "résumé.pdf",
@@ -19,10 +11,6 @@ final class MailFileNameTests: XCTestCase {
         }
     }
 
-    // MARK: - What is removed
-
-    /// `attachment-rlo-name` (a P21a fixture): `invoice` then a right-to-left override then
-    /// `fdp.exe`, which a reader sees as "invoiceexe.pdf".
     func testADirectionOverrideIsRemovedSoAnExecutableDoesNotReadAsAPDF() {
         XCTAssertEqual(safe("invoice\u{202E}fdp.exe"), "invoicefdp.exe")
         XCTAssertEqual(safe("\u{202E}fdp.exe"), "fdp.exe")
@@ -72,8 +60,6 @@ final class MailFileNameTests: XCTestCase {
         }
     }
 
-    // MARK: - 255 bytes, extension kept
-
     func testANameOfExactly255BytesIsUnchanged() {
         let name = String(repeating: "a", count: 251) + ".pdf"
         XCTAssertEqual(name.utf8.count, 255)
@@ -94,7 +80,6 @@ final class MailFileNameTests: XCTestCase {
         XCTAssertEqual(Set(twoByte.dropLast(4)), ["é"], "no half characters")
         XCTAssertEqual(twoByte.dropLast(4).count, 125, "251 bytes of two-byte characters is 125")
 
-        // A flag is two scalars and eight bytes; a cluster is never split.
         let flags = safe(String(repeating: "🇯🇵", count: 100) + ".png")
         XCTAssertLessThanOrEqual(flags.utf8.count, 255)
         XCTAssertEqual(Set(flags.dropLast(4)), ["🇯🇵"])
@@ -130,8 +115,6 @@ final class MailFileNameTests: XCTestCase {
         XCTAssertTrue(result.hasSuffix(".docx"))
     }
 
-    /// MINOR 5: one letter under three hundred combining marks, then `.pdf`: the cluster does not
-    /// fit, nothing of the base is kept, and the answer used to be `.pdf`, a hidden file.
     func testABaseThatCannotFitLeavesAttachmentAndTheExtensionAndNeverAHiddenFile() {
         let result = safe("a" + String(repeating: "\u{0301}", count: 300) + ".pdf")
         XCTAssertEqual(result, "Attachment.pdf")
@@ -152,12 +135,8 @@ final class MailFileNameTests: XCTestCase {
         XCTAssertEqual(safe("\u{0645}\u{06CC}\u{200C}\u{062E}.txt"), "\u{0645}\u{06CC}\u{200C}\u{062E}.txt")
     }
 
-    // MARK: - Always safe
-
     func testWhateverGoesInTheResultIsAPlainNameWithinTheLimit() {
         var generator = MailTestSplitMix(seed: 0x5EED)
-        // Interesting scalars: separators, controls, hidden characters, dots, spaces, ASCII,
-        // multi-byte, a combining mark, emoji and a regional indicator.
         let pool: [UInt32] = [0x2F, 0x3A, 0x00, 0x07, 0x09, 0x0A, 0x7F, 0x85, 0x9F, 0x2E, 0x2E, 0x20, 0x20, 0x41, 0x62,
                               0x30, 0xE9, 0x20AC, 0x1F600, 0x1F1EF, 0x0301, 0x202E, 0x200B, 0x200D, 0x2066, 0xFEFF,
                               0x061C, 0xA0, 0x2028, 0x3000]
@@ -184,7 +163,6 @@ final class MailFileNameTests: XCTestCase {
     }
 }
 
-/// A small deterministic generator, so a failing name can be found again.
 private struct MailTestSplitMix {
     var state: UInt64
     init(seed: UInt64) { state = seed }

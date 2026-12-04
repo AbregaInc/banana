@@ -1,9 +1,5 @@
 import XCTest
 
-/// `FoodCorrectionBook` is the pure promotion/tolerance logic behind "the app remembers, but only
-/// after the second matching correction" (see `WellnessStore.lookupLearned`/`recordEdit`, which
-/// are thin wrappers around this). The model tests exercise it without the store's persistence
-/// and sync dependencies.
 final class FoodCorrectionBookTests: XCTestCase {
     private func macros(_ calories: Double) -> NutritionMacros {
         .init(calories: calories, proteinGrams: 10, carbohydrateGrams: 5, fatGrams: 2)
@@ -27,8 +23,6 @@ final class FoodCorrectionBookTests: XCTestCase {
         XCTAssertEqual(learned?.serving, "2 large")
     }
 
-    /// A second edit that's a real change (not just noise around the same number) starts a fresh
-    /// series instead of promoting a correction that no longer reflects what he actually eats.
     func testEditOutsideToleranceResetsInsteadOfPromoting() {
         var corrections: [String: FoodCorrection] = [:]
         FoodCorrectionBook.recordEdit(name: "egg", macros: macros(150), serving: "2 large", into: &corrections)
@@ -53,12 +47,6 @@ final class FoodCorrectionBookTests: XCTestCase {
         XCTAssertTrue(corrections.isEmpty)
     }
 
-    // MARK: - Backward-compatible decoding
-
-    /// Mirrors `WellnessStore.Snapshot`'s field set and its `decodeIfPresent(...) ?? [:]` pattern
-    /// for `foodCorrections` — that private type itself isn't reachable from BananaTests (see this
-    /// file's header comment), so this stands in for it. Keep this struct's decode logic in sync
-    /// with `WellnessStore.Snapshot.init(from:)` if that pattern ever changes.
     private struct SnapshotShape: Decodable {
         var meals: [MealEntry]
         var foodCorrections: [String: FoodCorrection]
@@ -73,8 +61,6 @@ final class FoodCorrectionBookTests: XCTestCase {
     }
 
     func testSnapshotDecodesAFileWrittenBeforeCorrectionsExisted() throws {
-        // No "foodCorrections" key at all — exactly what wellness.json looked like before this
-        // feature shipped.
         let oldStyleJSON = """
         {"version":1,"meals":[{"id":"5C9C3B6E-2B1E-4C1A-8B1E-9C1A2B1E2B1E","date":0,
         "items":[{"id":"5C9C3B6E-2B1E-4C1A-8B1E-9C1A2B1E2B12","name":"Oatmeal","serving":"1 cup",

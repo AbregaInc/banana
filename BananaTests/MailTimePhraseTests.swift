@@ -1,9 +1,5 @@
 import XCTest
 
-/// A time typed the way you would say it (MAIL-UX 6.5.2), read by the app's reader of typed event
-/// times and the system's date detector. The detector reads relative words ("tomorrow", "fri")
-/// against the real date, so those tests assert what a time is — a weekday, an hour — and not a
-/// date; the spans, which are ours, are exact.
 final class MailTimePhraseTests: XCTestCase {
 
     private let calendar = Calendar.current
@@ -19,8 +15,6 @@ final class MailTimePhraseTests: XCTestCase {
     private func parts(_ text: String) -> DateComponents? {
         date(text).map { calendar.dateComponents([.weekday, .hour, .minute], from: $0) }
     }
-
-    // MARK: Spans, which the detector does not read
 
     func testASpanOfHoursOrMinutesIsFromNow() {
         XCTAssertEqual(MailTimePhrase.parse("in 2 hours", now: now), .at(now.addingTimeInterval(7_200)))
@@ -45,8 +39,6 @@ final class MailTimePhraseTests: XCTestCase {
         XCTAssertEqual(calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
                                                to: calendar.startOfDay(for: week)).day, 14)
     }
-
-    // MARK: Read by the event reader
 
     func testADayAndATimeAreRead() throws {
         let friday = try XCTUnwrap(parts("fri 9am"))
@@ -73,7 +65,6 @@ final class MailTimePhraseTests: XCTestCase {
         let monday = try XCTUnwrap(parts("monday 9"))
         XCTAssertEqual(monday.weekday, 2)
         XCTAssertEqual(monday.hour, 9)
-        // And the afternoon rule of the event reader holds: an hour from 1 to 6 with no am or pm.
         XCTAssertEqual(try XCTUnwrap(parts("monday 3")).hour, 15)
     }
 
@@ -82,8 +73,6 @@ final class MailTimePhraseTests: XCTestCase {
         XCTAssertEqual(calendar.component(.hour, from: found), 8)
         XCTAssertGreaterThan(found, now, "the next 8 AM, today or tomorrow")
     }
-
-    // MARK: Three fixed words
 
     func testNoonNextWeekAndTheWeekend() throws {
         let noon = try XCTUnwrap(parts("noon"))
@@ -97,8 +86,6 @@ final class MailTimePhraseTests: XCTestCase {
             XCTAssertEqual(weekend.hour, 9)
         }
     }
-
-    // MARK: What is not a time, and what has gone
 
     func testWordsThatAreNotATimeShowNothing() {
         XCTAssertNil(MailTimePhrase.parse("", now: now))
