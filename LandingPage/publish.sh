@@ -21,19 +21,16 @@ if [ -n "$dirty" ]; then
   exit 1
 fi
 
-branch=$(git rev-parse --abbrev-ref HEAD)
-if [ "$branch" != "main" ]; then
-  printf 'FAILED: publish.sh deploys only from main (currently on %s); merge to main first.\n' "$branch" >&2
-  exit 1
-fi
-
+# What is deployed is exactly origin/main. The checkout's branch name does not matter: a worktree
+# whose HEAD is origin/main (detached, or a release branch pushed to main) deploys the same files.
 git fetch -q origin main
 rev=$(git rev-parse HEAD)
 origin_main=$(git rev-parse origin/main)
 if [ "$rev" != "$origin_main" ]; then
-  printf 'FAILED: HEAD (%s) does not match origin/main (%s); pull or push main first.\n' "${rev:0:8}" "${origin_main:0:8}" >&2
+  printf 'FAILED: HEAD (%s) does not match origin/main (%s); merge to main and pull, or push HEAD to main, first.\n' "${rev:0:8}" "${origin_main:0:8}" >&2
   exit 1
 fi
+branch=main
 
 uv run --locked LandingPage/build_content.py
 python3 LandingPage/check_site.py

@@ -204,7 +204,7 @@ mac_release() {
   site_release "$channel" "$dir" "$version" "$build"
 }
 
-# site_release CHANNEL DIR VERSION BUILD: stage the feed and redirect, deploy, commit the files.
+# site_release CHANNEL DIR VERSION BUILD: stage the feed and redirect, commit and push them to main, deploy.
 site_release() {
   local channel=$1 dir=$2 version=$3 build=$4 route=mac name='Mac'
   [ "$channel" = beta ] && { route=mac-beta; name='Mac Beta'; }
@@ -223,6 +223,14 @@ site_release() {
       cp "$dir/site/$f" "LandingPage/site/$f"
     done
   fi
+  local files=()
+  for f in "${allowed[@]}"; do git diff --quiet -- "LandingPage/site/$f" || files+=("LandingPage/site/$f"); done
+  [ "$DRY_RUN" = 1 ] && files=("LandingPage/site/_redirects" "LandingPage/site/updates/$route/appcast.xml" "LandingPage/site/updates/$route/release.json")
+  local message=(-m "Publish $name $version ($build)")
+  [ -z "${BANANA_COMMIT_TRAILER:-}" ] || message+=(-m "$BANANA_COMMIT_TRAILER")
+  run git commit "${message[@]}" -- "${files[@]}" || die "site commit failed"
+  # The site deploys only what is on origin/main, so the feed reaches main before it is published.
+  run git push origin HEAD:main || die "pushing the site commit to main failed (main moved?): rebase it onto origin/main, push it to main, then run LandingPage/publish.sh"
   run bash LandingPage/publish.sh || die "site publish failed"
   run curl -fsS -o /dev/null "$SITE_HOST/updates/$route/appcast.xml" || die "the feed is not reachable"
   if [ "$DRY_RUN" != 1 ]; then
@@ -230,13 +238,6 @@ site_release() {
       die "the live $route feed does not offer build $build yet"
     say "  live: $route feed offers $build; /download/$route -> $(curl -s -o /dev/null -w '%{redirect_url}' "$SITE_HOST/download/$route")"
   fi
-  local files=()
-  for f in "${allowed[@]}"; do git diff --quiet -- "LandingPage/site/$f" || files+=("LandingPage/site/$f"); done
-  [ "$DRY_RUN" = 1 ] && files=("LandingPage/site/_redirects" "LandingPage/site/updates/$route/appcast.xml" "LandingPage/site/updates/$route/release.json")
-  local message=(-m "Publish $name $version ($build)")
-  [ -z "${BANANA_COMMIT_TRAILER:-}" ] || message+=(-m "$BANANA_COMMIT_TRAILER")
-  run git commit "${message[@]}" -- "${files[@]}" || die "site commit failed"
-  run git push origin HEAD || say "  push failed: push the site commit by hand"
   if [ "$DRY_RUN" != 1 ] && [ -n "$(git status --porcelain)" ]; then
     say "  note: publishing left other changes in the tree (not committed):"
     git status --porcelain | head -10 | sed 's/^/    /'
