@@ -224,7 +224,7 @@ if (( ! skip_build )); then
   fi
   log "building Release(+DEBUG routes) for the iOS Simulator from $src → $dd  [$(load_line)]"
   t0=$(date +%s)
-  ( cd "$src" && xcodebuild -project Banana.xcodeproj -scheme Banana -configuration Release \
+  ( cd "$src" && "$ROOT/tools/agents/xcode-lock.sh" -l build xcodebuild -project Banana.xcodeproj -scheme Banana -configuration Release \
       -destination "platform=iOS Simulator,id=$iphone" -derivedDataPath "$dd" \
       SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) DEBUG' ONLY_ACTIVE_ARCH=YES build ) \
     > "$run_dir/build.log" 2>&1
@@ -342,7 +342,7 @@ tests_seconds=null; tests_summary=""
 if (( with_tests )); then
   log "unit tests (BananaTests) on the iPhone simulator  [$(load_line)]"
   t0=$(date +%s)
-  ( cd "$src" && xcodebuild test -project Banana.xcodeproj -scheme Banana -only-testing:BananaTests \
+  ( cd "$src" && "$ROOT/tools/agents/xcode-lock.sh" -l build xcodebuild test -project Banana.xcodeproj -scheme Banana -only-testing:BananaTests \
       -destination "platform=iOS Simulator,id=$iphone" -derivedDataPath "$dd" ) \
     > "$run_dir/tests.log" 2>&1
   t1=$(date +%s); tests_seconds=$((t1 - t0))

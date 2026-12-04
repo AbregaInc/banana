@@ -58,7 +58,7 @@ lockf -t 7200 "$lock" xcodegen generate --quiet || { echo "xcodegen failed"; exi
 xcrun simctl boot "$udid" 2>/dev/null
 # TEST_RUNNER_<NAME> reaches the test process as <NAME>.
 TEST_RUNNER_BANANA_E2E="$dir/seed.json" lockf -t 7200 "$lock" \
-  xcodebuild test -project Banana.xcodeproj -scheme Banana -destination "id=$udid" -derivedDataPath .build/sim \
+  tools/agents/xcode-lock.sh -l build xcodebuild test -project Banana.xcodeproj -scheme Banana -destination "id=$udid" -derivedDataPath .build/sim \
   -parallel-testing-enabled NO "${only[@]}" > "$log" 2>&1
 rc=$?
 

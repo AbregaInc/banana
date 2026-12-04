@@ -15,7 +15,7 @@ fi
 out=".build/native-ui-performance/uitests-$(date +%Y%m%d-%H%M%S)"
 mkdir "$out"
 xcodegen generate > "$out/generate.log"
-xcodebuild build-for-testing -project Banana.xcodeproj -scheme BananaNativePerformanceUITests \
+tools/agents/xcode-lock.sh -l build xcodebuild build-for-testing -project Banana.xcodeproj -scheme BananaNativePerformanceUITests \
   -configuration Release -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath .build/native-ui-test-dd ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
   > "$out/build.log" 2>&1

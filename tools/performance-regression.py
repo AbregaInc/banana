@@ -129,7 +129,7 @@ def collect(args, policy):
     dd = (args.derived_data or args.out / 'derived-data').resolve()
     with (args.out / 'build.log').open('w') as log:
         command(['xcodegen', 'generate'], log)
-        command(['xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'Banana', '-configuration', 'Release',
+        command([str(ROOT / 'tools/agents/xcode-lock.sh'), '-l', 'build', 'xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'Banana', '-configuration', 'Release',
                  '-destination', f'platform=iOS Simulator,id={args.device},arch=arm64', 'ARCHS=arm64',
                  'ONLY_ACTIVE_ARCH=YES', 'BANANA_UNRELEASED=YES', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG',
                  '-derivedDataPath', str(dd), 'CODE_SIGNING_ALLOWED=NO', '-quiet', 'build'], log)

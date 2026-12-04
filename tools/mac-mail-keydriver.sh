@@ -28,7 +28,7 @@ mkdir -p "$(dirname "$out")"
 
 if [ "$build" = 1 ]; then
   xcodegen generate >/dev/null
-  xcodebuild build -project Banana.xcodeproj -scheme BananaMacBeta -configuration Debug \
+  tools/agents/xcode-lock.sh -l build xcodebuild build -project Banana.xcodeproj -scheme BananaMacBeta -configuration Debug \
     -derivedDataPath "$dd" > "$out.build.log" 2>&1 || { echo "build failed: see $out.build.log"; exit 1; }
 fi
 [ -d "$built" ] || { echo "no Debug build at $built (run without --no-build)"; exit 1; }
