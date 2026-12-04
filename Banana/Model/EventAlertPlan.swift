@@ -39,13 +39,35 @@ struct AlertCandidateCache {
 
 enum EventAlertPlan {
 
+    /// Pre-decoded set of muted raw calendar IDs so a timeline scan decodes each muted ID once
+    /// and reuses decoded occurrence calendar IDs instead of running Base64 decoding O(N×M) times.
+    struct CalendarMuteFilter: Sendable {
+        private let quietRawIDs: Set<String>
+
+        init(muted: Set<String>) {
+            quietRawIDs = Set(muted.map { GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0 })
+        }
+
+        func allows(calendarID: String?, alsoOn: [String] = [], cache: inout [String: String]) -> Bool {
+            if quietRawIDs.isEmpty { return true }
+            guard calendarID != nil || !alsoOn.isEmpty else { return true }
+            func raw(_ id: String) -> String {
+                if let cached = cache[id] { return cached }
+                let decoded = GoogleCalendarIDs.rawCalendarID(from: id) ?? id
+                cache[id] = decoded
+                return decoded
+            }
+            if let calendarID, !quietRawIDs.contains(raw(calendarID)) { return true }
+            for other in alsoOn where !quietRawIDs.contains(raw(other)) { return true }
+            return false
+        }
+    }
+
     /// A merged meeting rings if any calendar it belongs to is enabled for alerts.
     /// Calendar info ids are decoded because the setting uses portable raw Google ids.
     static func allows(calendarID: String?, alsoOn: [String] = [], muted: Set<String>) -> Bool {
-        let calendars = ([calendarID].compactMap { $0 } + alsoOn)
-            .map { GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0 }
-        let quiet = Set(muted.map { GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0 })
-        return calendars.isEmpty || calendars.contains { !quiet.contains($0) }
+        var cache: [String: String] = [:]
+        return CalendarMuteFilter(muted: muted).allows(calendarID: calendarID, alsoOn: alsoOn, cache: &cache)
     }
 
     /// One event worth notifying about.

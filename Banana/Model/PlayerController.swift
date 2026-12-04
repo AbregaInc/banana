@@ -589,7 +589,7 @@ final class PlayerController: ObservableObject {
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: CMTime(seconds: toleranceBefore, preferredTimescale: 600),
                     toleranceAfter: CMTime(seconds: toleranceAfter, preferredTimescale: 600)) { [weak self] finished in
-            MainActor.assumeIsolated {
+            Self.runOnMain { [weak self] in
                 guard let self, finished, self.seekTarget == target else { return }
                 self.isSeeking = false
                 if self.pendingSkipRecheck {
@@ -1016,33 +1016,49 @@ final class PlayerController: ObservableObject {
     /// `.waitingToPlayAtSpecifiedRate` several times a second, and logging each one buries the
     /// event we're actually here to find.
     private func observeTimeControl() {
-        timeControlObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let status = player.timeControlStatus
-                defer { self.lastControlStatus = status }
-                let changed = status != self.lastControlStatus
+        timeControlObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, change in
+            let status = change.newValue ?? player.timeControlStatus
+            Self.runOnMain { [weak self] in
+                self?.handleTimeControlStatus(status)
+            }
+        }
+    }
 
-                switch status {
-                case .playing:
-                    self.confirmRecoveryIfSustained()
-                case .waitingToPlayAtSpecifiedRate:
-                    if changed {
-                        let reason = player.reasonForWaitingToPlay?.rawValue ?? "unknown"
-                        PlaybackDiagnostics.shared.log("waiting", "reason=\(reason) buffered=\(self.bufferedSeconds())s")
-                    }
-                    if self.isPlaying { self.scheduleStallRecovery() }
-                case .paused:
-                    // We only get here unexpectedly — our own pauses set isPlaying = false first.
-                    // (Swapping in a new item briefly reports .paused too; that's us, not a mystery.)
-                    if self.isPlaying, changed, !self.isRebuilding {
-                        PlaybackDiagnostics.shared.log("PAUSED BY SOMETHING ELSE",
-                                                       "t=\(Int(self.preciseTime()))s \(PlaybackDiagnostics.sessionSummary())")
-                        self.scheduleStallRecovery()
-                    }
-                @unknown default:
-                    break
-                }
+    private func handleTimeControlStatus(_ status: AVPlayer.TimeControlStatus) {
+        defer { lastControlStatus = status }
+        let changed = status != lastControlStatus
+
+        switch status {
+        case .playing:
+            confirmRecoveryIfSustained()
+        case .waitingToPlayAtSpecifiedRate:
+            if changed {
+                let reason = player.reasonForWaitingToPlay?.rawValue ?? "unknown"
+                PlaybackDiagnostics.shared.log("waiting", "reason=\(reason) buffered=\(bufferedSeconds())s")
+            }
+            if isPlaying { scheduleStallRecovery() }
+        case .paused:
+            // We only get here unexpectedly — our own pauses set isPlaying = false first.
+            // (Swapping in a new item briefly reports .paused too; that's us, not a mystery.)
+            if isPlaying, changed, !isRebuilding {
+                PlaybackDiagnostics.shared.log("PAUSED BY SOMETHING ELSE",
+                                               "t=\(Int(preciseTime()))s \(PlaybackDiagnostics.sessionSummary())")
+                scheduleStallRecovery()
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    /// Runs `work` on the main actor after checking thread affinity, dispatching onto
+    /// `DispatchQueue.main` when called from a background queue so `MainActor.assumeIsolated`
+    /// never traps on `AVFCore` KVO or `AVPlayer.seek` completion queues.
+    nonisolated static func runOnMain(_ work: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { work() }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { work() }
             }
         }
     }

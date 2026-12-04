@@ -1,0 +1,11 @@
+{
+  "source": "synthetic",
+  "note": "Metric card lines merge into labeled bullets and footer social badge strips before boilerplate are dropped.",
+  "contains": [
+    "Completed tasks\u2003\u200318\u2003+12%",
+    "Open items\u2003\u20033\u2003-25%"
+  ],
+  "itemsAtLeast": 2,
+  "picturesAtMost": 0,
+  "blocksAtMost": 5
+}
