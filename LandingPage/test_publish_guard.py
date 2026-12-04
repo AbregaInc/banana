@@ -13,7 +13,7 @@ def git(cwd, *args):
 
 
 class PublishGuardTests(unittest.TestCase):
-    """publish.sh deploys exactly origin/main, whatever the checkout's branch is called."""
+    """publish.sh deploys exactly origin/main, from main or a detached checkout, never a feature branch."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); root = Path(self.tmp.name)
@@ -37,9 +37,14 @@ class PublishGuardTests(unittest.TestCase):
         return subprocess.run(['bash', 'LandingPage/publish.sh', '--dry-run'], cwd=self.repo, env=env,
                               capture_output=True, text=True)
 
-    def test_release_branch_at_origin_main_passes(self):
-        git(self.repo, 'checkout', '-q', '-b', 'ship/beta-1')
+    def test_main_at_origin_main_passes(self):
         self.assertIn('GUARD_PASSED', self.publish().stdout)
+
+    def test_feature_branch_at_origin_main_is_refused(self):
+        git(self.repo, 'checkout', '-q', '-b', 'ship/beta-1')
+        result = self.publish()
+        self.assertNotIn('GUARD_PASSED', result.stdout)
+        self.assertIn('not from branch ship/beta-1', result.stderr)
 
     def test_detached_head_at_origin_main_passes(self):
         git(self.repo, 'checkout', '-q', '--detach')

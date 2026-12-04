@@ -24,6 +24,11 @@ python3 tools/release/status.py        # what is live where, what is approved, w
    how two people deploying from two branches undo each other.
 5. **One deploy at a time per target, and every deploy is recorded.**
 6. **Production is deployed from `main`.** `--hotfix` is the one named exception, for broken production.
+7. **Apps are released by tagging `main`.** `ship-beta.sh` and `ship-stable.sh` fetch, switch the worktree to
+   `origin/main` detached (a clean tree only; local `main` may be checked out in another worktree) and re-run
+   from there, so any pool worktree can release and none releases its own branch. The Mac tag
+   (`mac-beta-v…`, `mac-v…`) names the released commit; the site feed is committed on top and pushed to `main`
+   before the site is published.
 
 ## 2. Where each thing ships from
 
@@ -31,8 +36,8 @@ python3 tools/release/status.py        # what is live where, what is approved, w
 |---|---|---|---|---|
 | **Beta service** (`beta-api`) | any commit that contains the live revision | all capabilities | `tools/release/deploy-service.sh beta` | contains-live, lock, log: **enforced** |
 | **Production service** (`api`) | a commit **on `main`** | all capabilities; features gated per account on the server | `tools/release/deploy-service.sh prod --yes-prod` | on-main, contains-live, owner's approval, lock, log: **enforced** |
-| **Website** (`bananatheapp.com`) | **clean `main`** | static assets (`LandingPage/store.json`) | `LandingPage/publish.sh` | HEAD = `origin/main` (any branch name), clean tree, `check_site.py`, log: **enforced** |
-| **Beta apps** (iPhone, iPad, Mac direct) | `main` | `BANANA_UNRELEASED=YES`: every module, Email included | `tools/release/ship-beta.sh` | the owner's word to install on his devices (convention) |
+| **Website** (`bananatheapp.com`) | **clean `main`** | static assets (`LandingPage/store.json`) | `LandingPage/publish.sh` | HEAD = `origin/main`, on `main` or detached (never a feature branch), clean tree, `check_site.py`, log: **enforced** |
+| **Beta apps** (iPhone, iPad, Mac direct) | `origin/main`, tagged (`mac-beta-v…`) | `BANANA_UNRELEASED=YES`: every module, Email included | `tools/release/ship-beta.sh` | built from `origin/main` checked out detached: **enforced**; the owner's word to install on his devices (convention) |
 | **Stable** (TestFlight, Mac direct) | `main` | every module except Email | `tools/testflight.sh ios\|mac N upload`, `ship-stable.sh` | owner's approval to upload: **enforced** |
 | **App Store** (iOS and Mac) | `main` | **no optional module**, Email off, Assistant (mlx) on | `tools/testflight.sh ios\|mac N upload appstore`, then `tools/asc-submit.py N --apply` | owner's approval to upload and to submit: **enforced**; no module: **enforced** |
 | **App Store listing** | `tools/app-store/metadata` | flavour of the listing | `update-draft.py`, `upload-assets.py` (`--apply`) | owner's approval: **enforced** |
@@ -126,4 +131,4 @@ Production (`api`) converged from the curated `00eff112` baseline onto `main` at
 | An unindexed query overloaded the database for every account | A query plan test per new query |
 | A PR merged with an admin override | Owner's word, by convention, named in section 4 |
 | App Store builds lined up as "1.0.5" in TestFlight and "1.0.1" at Apple, with separate build counters | One build sequence across channels; `status.py` prints the next |
-| `LandingPage/publish.sh` had no branch or clean-tree check, so running it from an old checkout could overwrite the live site | `publish.sh` requires a clean tree whose HEAD is `origin/main` (a release worktree pushes its feed commit to `main` first), runs content/site checks with zero diff, and records every deploy in `deploy_log.py` |
+| `LandingPage/publish.sh` had no branch or clean-tree check, so running it from an old checkout could overwrite the live site | `publish.sh` requires a clean tree whose HEAD is `origin/main`, on `main` or detached (a release worktree pushes its feed commit to `main` first), runs content/site checks with zero diff, and records every deploy in `deploy_log.py` |

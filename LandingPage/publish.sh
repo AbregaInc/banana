@@ -21,8 +21,13 @@ if [ -n "$dirty" ]; then
   exit 1
 fi
 
-# What is deployed is exactly origin/main. The checkout's branch name does not matter: a worktree
-# whose HEAD is origin/main (detached, or a release branch pushed to main) deploys the same files.
+# What is deployed is exactly origin/main, from `main` or from origin/main checked out detached
+# (how a release worktree builds a tag; local `main` may be checked out elsewhere). Never a feature branch.
+branch=$(git symbolic-ref -q --short HEAD || true)
+if [ -n "$branch" ] && [ "$branch" != main ]; then
+  printf 'FAILED: publish.sh deploys from main or a detached origin/main, not from branch %s.\n' "$branch" >&2
+  exit 1
+fi
 git fetch -q origin main
 rev=$(git rev-parse HEAD)
 origin_main=$(git rev-parse origin/main)

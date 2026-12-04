@@ -10,7 +10,7 @@ They replace the per-build scripts that were copied with `sed` from the previous
 | Command | What it does |
 |---|---|
 | `tools/preflight.sh [--channel beta\|stable] [--build N --version V] [Class …]` | Everything a rollout can fail on, with the rollout's own builds; the rollout adopts its archives. Must pass before an app rollout; a Service deploy does not need it. |
-| `tools/release/ship-beta.sh N --notes-file F [--install-mac]` | iOS Beta on the iPhone and iPad; Mac Beta build, tag, draft, notarize, publish; site feed; site commit. |
+| `tools/release/ship-beta.sh N --notes-file F [--install-mac]` | From `origin/main` checked out detached (it switches a clean worktree there itself): iOS Beta on the iPhone and iPad; Mac Beta build, tag, draft, notarize, publish; site feed committed and pushed to `main`, then published. |
 | `tools/release/ship-stable.sh N --notes-file F [--public-beta --what-to-test F --review-notes F]` | TestFlight iOS and Mac (upload; the public beta group, What to Test and Beta App Review only with `--public-beta`); Mac direct; site; Stable on the iPhone and iPad. |
 | `python3 tools/release/status.py` | What is live where (both services against `main`, App Store, TestFlight, Mac feeds), the recent deploys, what is approved, the next build number. Read-only. |
 | `python3 tools/release/approval.py approve\|require\|status …` | The owner's recorded word for an upload, a submission, the listing, the public group or a production deploy. Every Apple-bound script and `deploy-service.sh prod` checks it first. |

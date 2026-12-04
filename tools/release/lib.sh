@@ -77,6 +77,30 @@ require_clean_tree() {
   return 1
 }
 
+# release_from_main SCRIPT ARGS...: a release is built from origin/main itself, checked out detached
+# (local `main` may be checked out in another worktree; a tag needs no branch). Switches a clean tree
+# to origin/main and re-runs SCRIPT from there, so the rest of the run reads that commit's scripts.
+# The checkout already at origin/main must be detached or on `main`: a feature branch never releases.
+release_from_main() {
+  git fetch -q origin main || die "cannot fetch origin/main"
+  local target head branch
+  target=$(git rev-parse origin/main); head=$(git rev-parse HEAD)
+  branch=$(git symbolic-ref -q --short HEAD || true)
+  if [ "$head" = "$target" ] && { [ -z "$branch" ] || [ "$branch" = main ]; }; then
+    say "  releasing origin/main ${target:0:8} ($([ -n "$branch" ] && echo "on main" || echo detached))"
+    return 0
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    say "  would switch this worktree to origin/main ${target:0:8}, detached (now ${head:0:8}${branch:+ on $branch})"
+    return 0
+  fi
+  [ -z "${BANANA_RELEASE_REEXEC:-}" ] || die "still not at origin/main after switching"
+  require_clean_tree || die "commit or remove these first: the worktree switches to origin/main for the release"
+  say "  switching to origin/main ${target:0:8}, detached (was ${head:0:8}${branch:+ on $branch})"
+  git switch -q --detach "$target" || die "could not check out origin/main"
+  BANANA_RELEASE_REEXEC=1 exec "$@"
+}
+
 project_setting() {  # MARKETING_VERSION | CURRENT_PROJECT_VERSION from project.yml
   sed -n "s/^ *$1: *\"\\(.*\\)\"/\\1/p" project.yml | head -1
 }
