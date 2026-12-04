@@ -138,4 +138,68 @@ final class EventAlertPlanTests: XCTestCase {
         let formatter = DateFormatter(); formatter.timeStyle = .short; formatter.dateStyle = .none
         XCTAssertTrue(EventAlertPlan.body(for: item, now: now, formatter: formatter).contains("10 minutes"))
     }
+
+    func testCalendarMuteFilterMatchesSingleCallSemanticsAndFitsBatchBudget() throws {
+        let rawCalendars = (0..<12).map { "calendar-\($0)@plan.example" }
+        let infoCalendars = rawCalendars.map { GoogleCalendarIDs.calendarInfoID($0) }
+        let muted = Set(infoCalendars.prefix(6))
+        let uncached: (String?, [String], Set<String>) -> Bool = { cal, alsoOn, muted in
+            let calendars = ([cal].compactMap { $0 } + alsoOn)
+                .map { GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0 }
+            let quiet = Set(muted.map { GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0 })
+            return calendars.isEmpty || calendars.contains { !quiet.contains($0) }
+        }
+
+        // Exact parity across nil, single muted/unmuted, raw vs info IDs, and merged calendars.
+        let sampleInputs: [(String?, [String], Set<String>)] = [
+            (nil, [], muted),
+            (infoCalendars[0], [], []),
+            (infoCalendars[0], [], muted),
+            (infoCalendars[0], [], [rawCalendars[0]]),
+            (infoCalendars[7], [], muted),
+            (infoCalendars[0], [infoCalendars[8]], muted),
+            (infoCalendars[0], [infoCalendars[1]], muted),
+            (rawCalendars[0], [rawCalendars[1]], Set(rawCalendars.prefix(2))),
+        ]
+        for (cal, alsoOn, muteSet) in sampleInputs {
+            let expected = uncached(cal, alsoOn, muteSet)
+            XCTAssertEqual(EventAlertPlan.allows(calendarID: cal, alsoOn: alsoOn, muted: muteSet), expected)
+            var cache: [String: String] = [:]
+            XCTAssertEqual(
+                EventAlertPlan.CalendarMuteFilter(muted: muteSet).allows(calendarID: cal, alsoOn: alsoOn, cache: &cache),
+                expected
+            )
+        }
+
+        // 10,000 occurrences across 12 Google calendars with 6 muted.
+        let workload: [(cal: String?, alsoOn: [String])] = (0..<10_000).map { i in
+            let primary = infoCalendars[i % infoCalendars.count]
+            let secondary = i.isMultiple(of: 5) ? [infoCalendars[(i + 1) % infoCalendars.count]] : []
+            return (i.isMultiple(of: 97) ? nil : primary, secondary)
+        }
+
+        var baselineResults: [Bool] = []
+        baselineResults.reserveCapacity(workload.count)
+        let baselineStart = DispatchTime.now().uptimeNanoseconds
+        for row in workload {
+            baselineResults.append(uncached(row.cal, row.alsoOn, muted))
+        }
+        let baselineMs = Double(DispatchTime.now().uptimeNanoseconds - baselineStart) / 1_000_000
+
+        var filterResults: [Bool] = []
+        filterResults.reserveCapacity(workload.count)
+        let filterStart = DispatchTime.now().uptimeNanoseconds
+        let filter = EventAlertPlan.CalendarMuteFilter(muted: muted)
+        var decodedIDs: [String: String] = [:]
+        for row in workload {
+            filterResults.append(filter.allows(calendarID: row.cal, alsoOn: row.alsoOn, cache: &decodedIDs))
+        }
+        let filterMs = Double(DispatchTime.now().uptimeNanoseconds - filterStart) / 1_000_000
+
+        XCTAssertEqual(filterResults, baselineResults)
+        print(String(format: "EventAlertPlan 10k scan: uncached=%.2fms cached=%.2fms", baselineMs, filterMs))
+        let budget = CostBudget(self)
+        budget.expect(filterMs, below: 50, orEqual: true, "EventAlertPlan batch mute scan exceeded 50 ms budget")
+        try budget.finish()
+    }
 }

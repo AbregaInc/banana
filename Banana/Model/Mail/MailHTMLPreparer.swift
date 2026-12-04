@@ -82,7 +82,7 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
 
 /// Runs on the preparation worker, before opening. Uses the pinned library's parser.
 enum MailHTMLPreparer {
-    static let version = 15
+    static let version = 16
     static let maximumBytes = 2 * 1024 * 1024
     static let maximumNodes = 50_000
     /// Tags counted before parsing (one pass over the bytes): the parser's work grows with them,
@@ -862,6 +862,9 @@ enum MailHTMLPreparer {
         }
         // A small icon (social buttons, bullets, check marks) is decoration, also when only one side is given.
         if !preserveSmall, let side = width ?? height, let other = height ?? width, side <= 32, other <= 32 { counts.decorative += 1; return nil }
+        // Unlinked small remote chrome icons (headers, section glyphs, logos) add text noise without content or action.
+        if !preserveSmall, link == nil, case .remote = source, let width, let height,
+           max(width, height) <= 64, min(width, height) <= 48 { counts.decorative += 1; return nil }
         if case .cid = source { counts.cid += 1 }
         var alt = collapse((try? element.attr("alt")) ?? "").trimmingCharacters(in: .whitespaces)
         // "Shop, opens a new tab": what a screen reader is told about the link, not about the picture.
@@ -1130,6 +1133,70 @@ enum MailHTMLPreparer {
         return out
     }
 
+    /// Repeated vertically stacked metric cards whose label and numeric lines each carry the same link
+    /// read as one bullet per metric (`Label  Value  Delta`), keeping the link on the label only.
+    static func compactLinkedMetricCards(_ blocks: [MailTextBlock]) -> [MailTextBlock] {
+        func startsNumericValue(_ text: String) -> Bool {
+            guard let first = text.first else { return false }
+            if first.isASCII && first.isNumber { return true }
+            if "+-$€£~<>".contains(first) {
+                return text.dropFirst().contains { $0.isASCII && $0.isNumber }
+            }
+            return false
+        }
+        func singleLineParagraph(_ index: Int) -> (text: String, link: URL, runs: [MailTextRun])? {
+            guard blocks.indices.contains(index), case .paragraph = blocks[index].kind else { return nil }
+            let runs = blocks[index].runs
+            guard !runs.isEmpty, let link = runs.first?.link,
+                  runs.allSatisfy({ $0.link == link && !$0.text.contains("\n") }) else { return nil }
+            let text = plainText(runs).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.utf8.count <= 48 else { return nil }
+            return (text, link, runs)
+        }
+        func metricGroup(at start: Int) -> (block: MailTextBlock, nextIndex: Int)? {
+            guard let label = singleLineParagraph(start),
+                  label.text.contains(where: \.isLetter),
+                  !startsNumericValue(label.text) else { return nil }
+            var values: [[MailTextRun]] = []
+            var cursor = start + 1
+            while values.count < 3, let part = singleLineParagraph(cursor),
+                  part.link == label.link,
+                  part.text.utf8.contains(where: { $0 >= 48 && $0 <= 57 }),
+                  startsNumericValue(part.text) {
+                values.append(part.runs)
+                cursor += 1
+            }
+            guard !values.isEmpty else { return nil }
+            var merged = label.runs
+            for (offset, valueRuns) in values.enumerated() {
+                merged.append(MailTextRun(text: offset == 0 ? "\u{2003}\u{2003}" : "\u{2003}", link: nil))
+                merged.append(contentsOf: valueRuns.map { var run = $0; run.link = nil; return run })
+            }
+            let item = MailTextBlock(kind: .item(ordered: false, depth: 0, number: nil), runs: merged)
+            return (item, cursor)
+        }
+
+        var out: [MailTextBlock] = []
+        out.reserveCapacity(blocks.count)
+        var index = 0
+        while index < blocks.count {
+            var cursor = index
+            var grouped: [MailTextBlock] = []
+            while let group = metricGroup(at: cursor) {
+                grouped.append(group.block)
+                cursor = group.nextIndex
+            }
+            if grouped.count >= 2 {
+                out.append(contentsOf: grouped)
+                index = cursor
+            } else {
+                out.append(blocks[index])
+                index += 1
+            }
+        }
+        return out
+    }
+
     /// Layout cards often make both a short label and their surrounding prose clickable.
     /// Keep the label as the action and let longer copy read as text. Compare full URLs so
     /// links to related actions, such as following an author or expanding a post, stay separate.
@@ -1141,11 +1208,18 @@ enum MailHTMLPreparer {
                 guard let link = run.link else { continue }
                 let length = run.text.utf8.count
                 guard length >= 24 else { continue }
-                func hasLabel(_ block: MailTextBlock, maxLength: Int = 40) -> Bool {
-                    guard block.kind == .paragraph else { return false }
+                let wholeParagraph = blocks[index].runs.count == 1
+                let host = link.host?.lowercased()
+                func hasLabel(_ block: MailTextBlock, maxLength: Int = 50, requireBold: Bool = false) -> Bool {
+                    guard case .paragraph = block.kind else { return false }
                     return block.runs.contains { label in
-                        label.link == link && (3...maxLength).contains(label.text.utf8.count)
-                            && label.text.contains(where: \.isLetter)
+                        guard let labelLink = label.link else { return false }
+                        let sameDestination = labelLink == link
+                        let sameTrackedHost = wholeParagraph && block.runs.count == 1 && host != nil
+                            && !host!.isEmpty && labelLink.host?.lowercased() == host
+                        guard sameDestination || sameTrackedHost else { return false }
+                        if !sameDestination && requireBold && !label.style.contains(.bold) { return false }
+                        return (3...maxLength).contains(label.text.utf8.count) && label.text.contains(where: \.isLetter)
                     }
                 }
                 let hasAlternative: Bool
@@ -1155,8 +1229,11 @@ enum MailHTMLPreparer {
                     hasAlternative = before.contains { hasLabel($0) } || after.contains { hasLabel($0) }
                 } else if index > 0 {
                     let previous = blocks[index - 1]
-                    hasAlternative = blocks[index].runs.count == 1 && previous.runs.count == 1
-                        && hasLabel(previous, maxLength: min(40, length / 2))
+                    let exactLinkMatch = previous.runs.first?.link == link
+                    let trackedSubtitleMatch = run.style.contains(.italic)
+                    hasAlternative = wholeParagraph && previous.runs.count == 1
+                        && (exactLinkMatch || trackedSubtitleMatch)
+                        && hasLabel(previous, maxLength: exactLinkMatch ? min(40, length / 2) : 50, requireBold: !exactLinkMatch)
                 } else { hasAlternative = false }
                 if hasAlternative { out[index].runs[runIndex].link = nil }
             }
@@ -1191,6 +1268,24 @@ enum MailHTMLPreparer {
             if case .paragraph = blocks[index].kind, isFinePrint(blocks[index]) { start = index; break }
         }
         guard var first = start else { return blocks }
+        // A strip of small linked remote icons (social badges) immediately above the boilerplate belongs to the footer.
+        var badgeCursor = first
+        while badgeCursor > earliest, case .picture(let pic) = blocks[badgeCursor - 1].kind,
+              case .remote = pic.source, pic.link != nil,
+              (pic.height ?? .max) <= 48, (pic.width ?? 0) <= 160 {
+            badgeCursor -= 1
+        }
+        if first - badgeCursor >= 3 {
+            first = badgeCursor
+            if first > earliest, case .paragraph = blocks[first - 1].kind,
+               !blocks[first - 1].runs.isEmpty,
+               blocks[first - 1].runs.allSatisfy({ $0.link == nil && !$0.text.contains("\n") }) {
+                let prompt = plainText(blocks[first - 1].runs).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !prompt.isEmpty, prompt.utf8.count <= 32, let last = prompt.last, !".!?:".contains(last) {
+                    first -= 1
+                }
+            }
+        }
         // The line or two above it that only name the sender or give its address belong with it.
         while first > earliest, case .paragraph = blocks[first - 1].kind, blocks[first - 1].runs.reduce(0, { $0 + $1.text.utf8.count }) <= 80,
               blocks[first - 1].runs.allSatisfy({ $0.link == nil }) { first -= 1 }
@@ -1687,7 +1782,8 @@ enum MailHTMLPreparer {
         let joined = attributionsJoinedToTheirQuotes(blocks)
         let listed = listsFromLines(joined)
         let marked = markingFinePrint(picturesWithoutRepeatedLinks(listed), counts: &counts)
-        return (MailText(blocks: proseWithNearbyLinks(marked)), counts, seenQuote && !nonSignatureAfterLastQuote)
+        let compacted = compactLinkedMetricCards(marked)
+        return (MailText(blocks: proseWithNearbyLinks(compacted)), counts, seenQuote && !nonSignatureAfterLastQuote)
     }
 
     /// "On Tue, Nov 3, Ann wrote:" that a client wrote as a plain line above its quote belongs to the quote.

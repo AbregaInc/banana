@@ -992,12 +992,14 @@ final class OccurrenceStore: ObservableObject {
     }
 
     static func alertCandidates(from occurrences: [Occurrence], muted: Set<String>) -> [EventAlertPlan.Candidate] {
-        occurrences.compactMap { occurrence -> EventAlertPlan.Candidate? in
+        let filter = EventAlertPlan.CalendarMuteFilter(muted: muted)
+        var decodedIDs: [String: String] = [:]
+        return occurrences.compactMap { occurrence -> EventAlertPlan.Candidate? in
             guard occurrence.source == .external, occurrence.behavior == .event,
                   occurrence.hasScheduledTime, !occurrence.skipped, occurrence.meeting?.isAvailabilityOnly != true,
-                  EventAlertPlan.allows(calendarID: occurrence.meeting?.calendarID,
-                                        alsoOn: occurrence.meeting?.alsoOnCalendarIDs ?? [],
-                                        muted: muted) else { return nil }
+                  filter.allows(calendarID: occurrence.meeting?.calendarID,
+                                alsoOn: occurrence.meeting?.alsoOnCalendarIDs ?? [],
+                                cache: &decodedIDs) else { return nil }
             return EventAlertPlan.Candidate(
                 id: occurrence.externalEventID ?? occurrence.id,
                 title: occurrence.title,

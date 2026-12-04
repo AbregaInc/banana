@@ -645,4 +645,72 @@ final class MailHTMLPreparerTests: XCTestCase {
         }
         try budget.finish()
     }
+
+    func testWholeBlockTrackedCardProseUnlinksWhenShortTitleOnSameHostIsNearby() throws {
+        let html = """
+        <p><a href="https://track.plan.example/r/111?id=title"><b>Weekend Schedule Overview</b></a></p>
+        <p><a href="https://track.plan.example/r/222?id=sub"><i>Two hours across three sessions starting Friday</i></a></p>
+        <p><a href="https://track.plan.example/r/333?id=body">This long multi-sentence summary paragraph is wrapped completely inside its own per-block tracking link rather than sharing the title href, and should still read as normal plain prose rather than a wall of blue underlined text.</a></p>
+        <p>Inline <a href="https://track.plan.example/r/444?id=inline">phrase links that span twenty-four characters</a> stay underlined inside mixed prose.</p>
+        <p><a href="https://other.plan.example/standalone">This standalone long link has no nearby short title on its host so it remains clickable for the reader.</a></p>
+        <p><a href="https://track.plan.example/r/555?id=btn1"><b>Open Weekly Plan</b></a></p>
+        <p><a href="https://track.plan.example/r/666?id=btn2"><b>Review Pending Tasks</b></a></p>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let blocks = prepared.text.blocks
+        XCTAssertEqual(blocks.count, 7)
+        XCTAssertNotNil(blocks[0].runs.first?.link, "Title stays linked")
+        XCTAssertNil(blocks[1].runs.first?.link, "Tracked italic subtitle after bold title is unlinked")
+        XCTAssertNil(blocks[2].runs.first?.link, "Tracked long description near short title is unlinked")
+        XCTAssertEqual(blocks[3].runs.filter { $0.link != nil }.count, 1, "Inline mixed-prose link stays linked")
+        XCTAssertNotNil(blocks[4].runs.first?.link, "Standalone long link without nearby title stays linked")
+        XCTAssertNotNil(blocks[5].runs.first?.link)
+        XCTAssertNotNil(blocks[6].runs.first?.link, "Consecutive short action titles stay linked")
+    }
+
+    func testLinkedMetricCardSeriesCompactsIntoLabeledBulletItems() throws {
+        let html = """
+        <p>Weekly metrics</p>
+        <div><a href="https://metrics.plan.example/sessions">Total sessions</a></div>
+        <div><a href="https://metrics.plan.example/sessions">14</a></div>
+        <div><a href="https://metrics.plan.example/sessions">-12.5%</a></div>
+        <div><a href="https://metrics.plan.example/errors">Client errors</a></div>
+        <div><a href="https://metrics.plan.example/errors">0%</a><a href="https://metrics.plan.example/errors"> of sessions</a></div>
+        <div><a href="https://metrics.plan.example/errors">+0%</a></div>
+        <p>Notes</p>
+        <p><a href="https://metrics.plan.example/open">View full dashboard</a></p>
+        <p><a href="https://metrics.plan.example/open">2026</a></p>
+        <p>Click to unsubscribe</p>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let items = prepared.text.blocks.filter { if case .item = $0.kind { return true }; return false }
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].runs.map(\.text).joined(), "Total sessions\u{2003}\u{2003}14\u{2003}-12.5%")
+        XCTAssertEqual(items[0].runs.filter { $0.link != nil }.map(\.text), ["Total sessions"])
+        XCTAssertEqual(items[1].runs.map(\.text).joined(), "Client errors\u{2003}\u{2003}0% of sessions\u{2003}+0%")
+        XCTAssertEqual(items[1].runs.filter { $0.link != nil }.map(\.text), ["Client errors"])
+        // Single CTA + year near unrelated context stays non-compacted.
+        XCTAssertTrue(prepared.text.blocks.contains { $0.runs.map(\.text).joined() == "View full dashboard" })
+    }
+
+    func testSmallUnlinkedRemoteIconsAndFooterBadgeStripAreOmittedWhileCidRemains() throws {
+        let html = """
+        <p><img src="https://img.example.com/small-logo.png" width="64" height="36" alt="Small Chrome Logo"></p>
+        <p>Main article summary paragraph for the reader.</p>
+        <p>Additional context paragraph for the reader.</p>
+        <p><img src="cid:content-photo@plan.example" width="50" height="34" alt="Inline CID Photo"></p>
+        <p><img src="https://img.example.com/banner.png" width="320" height="80" alt="Feature Banner"></p>
+        <p>Stay connected</p>
+        <p><a href="https://social.example/1"><img src="https://img.example.com/s1.png" width="120" height="38" alt="social"></a></p>
+        <p><a href="https://social.example/2"><img src="https://img.example.com/s2.png" width="120" height="38" alt="social"></a></p>
+        <p><a href="https://social.example/3"><img src="https://img.example.com/s3.png" width="120" height="38" alt="social"></a></p>
+        <p>You are subscribed to weekly updates. <a href="https://plan.example/unsub">Unsubscribe</a></p>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let keptPictures = pictures(prepared)
+        XCTAssertEqual(keptPictures.map(\.alt), ["Inline CID Photo", "Feature Banner"])
+        XCTAssertFalse(blockTexts(prepared).contains("Small Chrome Logo"))
+        XCTAssertEqual(prepared.text.blocks.last?.kind, .fineprint)
+        XCTAssertEqual(prepared.text.blocks.dropLast().last?.kind, .fineprint, "Social prompt above stripped footer badges joins fineprint")
+    }
 }

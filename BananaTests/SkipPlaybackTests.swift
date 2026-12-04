@@ -457,4 +457,29 @@ final class SkipPlaybackTests: XCTestCase {
         }
         XCTAssertLessThan(hops, 50, "re-checking from each destination must reach a fixed point")
     }
+
+    /// Callbacks from `AVFoundation` APIs that take no queue (`player.observe`, `player.seek`)
+    /// can arrive on background `AVFCore` queues, where bare `MainActor.assumeIsolated` traps
+    /// with `SIGTRAP`.
+    func testAVPlayerCallbacksHopToMainQueueBeforeAssumingMainActor() throws {
+        let source = try String(
+            contentsOf: SourceTree.root.appendingPathComponent("Banana/Model/PlayerController.swift"),
+            encoding: .utf8
+        )
+        let seekStart = try XCTUnwrap(source.range(of: "private func performSeek("))
+        let seekEnd = try XCTUnwrap(source.range(of: "func adoptRemotePosition(", range: seekStart.upperBound..<source.endIndex))
+        let seekSlice = source[seekStart.lowerBound..<seekEnd.lowerBound]
+        XCTAssertTrue(seekSlice.contains("Self.runOnMain"), "performSeek completion must hop via Self.runOnMain")
+        XCTAssertFalse(seekSlice.contains("MainActor.assumeIsolated"), "performSeek must not assume MainActor inside AVPlayer.seek completion")
+
+        let observeStart = try XCTUnwrap(source.range(of: "private func observeTimeControl()"))
+        let observeEnd = try XCTUnwrap(source.range(of: "private func handleTimeControlStatus(", range: observeStart.upperBound..<source.endIndex))
+        let observeSlice = source[observeStart.lowerBound..<observeEnd.lowerBound]
+        XCTAssertTrue(observeSlice.contains("Self.runOnMain"), "timeControlStatus KVO observer must hop via Self.runOnMain")
+        XCTAssertFalse(observeSlice.contains("MainActor.assumeIsolated"), "observeTimeControl must not assume MainActor inside AVPlayer KVO callback")
+
+        let helperStart = try XCTUnwrap(source.range(of: "nonisolated static func runOnMain("))
+        let helperSlice = source[helperStart.lowerBound..<source.index(helperStart.lowerBound, offsetBy: min(400, source.distance(from: helperStart.lowerBound, to: source.endIndex)))]
+        XCTAssertTrue(helperSlice.contains("Thread.isMainThread") && helperSlice.contains("DispatchQueue.main.async"))
+    }
 }
