@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (209)</title>
-      <description>Keep Banana accounts signed in across builds and prevent false Mac memory-pressure pauses on high-RAM Macs.</description>
+      <title>Banana Beta 1.0.8 (210)</title>
+      <description>Podcast playback no longer crashes when the player reports from a background thread.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-209/Banana.dmg" length="387958509" type="application/octet-stream" sparkle:version="209" sparkle:shortVersionString="1.0.8" sparkle:edSignature="M6JtEL84Nnw3YdEDvl/cMq2ht2/HB5QcLzarUvAjj32Flbdq9VghBZmTZpfanIGpdppTPjQx/dU2eEijAnvEDQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-210/Banana.dmg" length="387645503" type="application/octet-stream" sparkle:version="210" sparkle:shortVersionString="1.0.8" sparkle:edSignature="MNm16/jrKvZVNv2eksboPMpDve8nBagHvuUbzV6EQQix2JREAhr65JVw674QkxblOX74o3tB5zD2ri5K59WpBg==" />
     </item>
   </channel>
 </rss>
