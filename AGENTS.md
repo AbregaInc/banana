@@ -62,4 +62,5 @@ Before building a substantial component, check native frameworks and maintained 
 support, rendering, licence, accessibility), benchmark candidates on this project's stress workloads,
 and document the gap if you still build it.
 
+No code comments: names, types and tests carry the meaning. The pre-commit hook (`tools/source_rules.py`) checks it.
 Always write tests for changed behaviour.

@@ -11,7 +11,7 @@
 #   tools/preflight.sh --skip ios-stable,unit   # leave steps out (names as in the summary)
 #   tools/preflight.sh --dry-run                # print the steps and commands only
 #
-# Steps (Beta): clean tree, xcodegen, iOS Beta Release build, the Stable iOS archive (Email off,
+# Steps (Beta): clean tree, xcodegen, the repo-rule and tool tests (tools/tests), iOS Beta Release build, the Stable iOS archive (Email off,
 # then the strict tools/check-release.sh), the Mac Beta direct archive and export (with its check),
 # unit tests in Debug and optimized (`unit`, `unit-optimized`), and the Service tests when
 # Service/ changed since the last release tag. Stable swaps the iOS Beta build for the Mac
@@ -71,6 +71,7 @@ clean_tree() {
 }
 check clean-tree clean_tree
 check xcodegen run xcodegen generate
+check tools-tests run python3 -m unittest discover -s tools/tests
 
 if [ "$channel" = appstore ]; then
   check ios-appstore run tools/testflight.sh ios "$build" check appstore
