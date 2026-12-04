@@ -77,6 +77,30 @@ require_clean_tree() {
   return 1
 }
 
+# release_from_main SCRIPT ARGS...: a release is built from origin/main itself, checked out detached
+# (local `main` may be checked out in another worktree; a tag needs no branch). Switches a clean tree
+# to origin/main and re-runs SCRIPT from there, so the rest of the run reads that commit's scripts.
+# The checkout already at origin/main must be detached or on `main`: a feature branch never releases.
+release_from_main() {
+  git fetch -q origin main || die "cannot fetch origin/main"
+  local target head branch
+  target=$(git rev-parse origin/main); head=$(git rev-parse HEAD)
+  branch=$(git symbolic-ref -q --short HEAD || true)
+  if [ "$head" = "$target" ] && { [ -z "$branch" ] || [ "$branch" = main ]; }; then
+    say "  releasing origin/main ${target:0:8} ($([ -n "$branch" ] && echo "on main" || echo detached))"
+    return 0
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    say "  would switch this worktree to origin/main ${target:0:8}, detached (now ${head:0:8}${branch:+ on $branch})"
+    return 0
+  fi
+  [ -z "${BANANA_RELEASE_REEXEC:-}" ] || die "still not at origin/main after switching"
+  require_clean_tree || die "commit or remove these first: the worktree switches to origin/main for the release"
+  say "  switching to origin/main ${target:0:8}, detached (was ${head:0:8}${branch:+ on $branch})"
+  git switch -q --detach "$target" || die "could not check out origin/main"
+  BANANA_RELEASE_REEXEC=1 exec "$@"
+}
+
 project_setting() {  # MARKETING_VERSION | CURRENT_PROJECT_VERSION from project.yml
   sed -n "s/^ *$1: *\"\\(.*\\)\"/\\1/p" project.yml | head -1
 }
@@ -204,7 +228,7 @@ mac_release() {
   site_release "$channel" "$dir" "$version" "$build"
 }
 
-# site_release CHANNEL DIR VERSION BUILD: stage the feed and redirect, deploy, commit the files.
+# site_release CHANNEL DIR VERSION BUILD: stage the feed and redirect, commit and push them to main, deploy.
 site_release() {
   local channel=$1 dir=$2 version=$3 build=$4 route=mac name='Mac'
   [ "$channel" = beta ] && { route=mac-beta; name='Mac Beta'; }
@@ -223,6 +247,14 @@ site_release() {
       cp "$dir/site/$f" "LandingPage/site/$f"
     done
   fi
+  local files=()
+  for f in "${allowed[@]}"; do git diff --quiet -- "LandingPage/site/$f" || files+=("LandingPage/site/$f"); done
+  [ "$DRY_RUN" = 1 ] && files=("LandingPage/site/_redirects" "LandingPage/site/updates/$route/appcast.xml" "LandingPage/site/updates/$route/release.json")
+  local message=(-m "Publish $name $version ($build)")
+  [ -z "${BANANA_COMMIT_TRAILER:-}" ] || message+=(-m "$BANANA_COMMIT_TRAILER")
+  run git commit "${message[@]}" -- "${files[@]}" || die "site commit failed"
+  # The site deploys only what is on origin/main, so the feed reaches main before it is published.
+  run git push origin HEAD:main || die "pushing the site commit to main failed (main moved?): rebase it onto origin/main, push it to main, then run LandingPage/publish.sh"
   run bash LandingPage/publish.sh || die "site publish failed"
   run curl -fsS -o /dev/null "$SITE_HOST/updates/$route/appcast.xml" || die "the feed is not reachable"
   if [ "$DRY_RUN" != 1 ]; then
@@ -230,13 +262,6 @@ site_release() {
       die "the live $route feed does not offer build $build yet"
     say "  live: $route feed offers $build; /download/$route -> $(curl -s -o /dev/null -w '%{redirect_url}' "$SITE_HOST/download/$route")"
   fi
-  local files=()
-  for f in "${allowed[@]}"; do git diff --quiet -- "LandingPage/site/$f" || files+=("LandingPage/site/$f"); done
-  [ "$DRY_RUN" = 1 ] && files=("LandingPage/site/_redirects" "LandingPage/site/updates/$route/appcast.xml" "LandingPage/site/updates/$route/release.json")
-  local message=(-m "Publish $name $version ($build)")
-  [ -z "${BANANA_COMMIT_TRAILER:-}" ] || message+=(-m "$BANANA_COMMIT_TRAILER")
-  run git commit "${message[@]}" -- "${files[@]}" || die "site commit failed"
-  run git push origin HEAD || say "  push failed: push the site commit by hand"
   if [ "$DRY_RUN" != 1 ] && [ -n "$(git status --porcelain)" ]; then
     say "  note: publishing left other changes in the tree (not committed):"
     git status --porcelain | head -10 | sed 's/^/    /'

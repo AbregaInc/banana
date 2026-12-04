@@ -100,7 +100,7 @@ class PublishGuardTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(work), "checkout", "-q", "-b", "feature"], check=True)
             res = subprocess.run([str(work / "LandingPage/publish.sh"), "--dry-run"], capture_output=True, text=True)
             self.assertNotEqual(res.returncode, 0)
-            self.assertIn("only from main", res.stderr)
+            self.assertIn("not from branch feature", res.stderr)
 
     def test_publish_dry_run_refuses_unpushed_main(self):
         tmp, work, _ = self._make_repo()
@@ -113,6 +113,13 @@ class PublishGuardTests(unittest.TestCase):
             self.assertIn("does not match origin/main", res.stderr)
 
     def test_publish_records_started_and_ok_after_wrangler_subdir_cd(self):
+        self._publish_and_check_log(detached=False)
+
+    def test_publish_from_detached_origin_main_deploys(self):
+        # A release worktree builds origin/main detached while local main is checked out elsewhere.
+        self._publish_and_check_log(detached=True)
+
+    def _publish_and_check_log(self, detached: bool):
         tmp, work, _ = self._make_repo()
         with tmp:
             tools_dir = work / "tools/release"
@@ -131,6 +138,8 @@ class PublishGuardTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(work), "commit", "-q", "-m", "fixtures"], check=True)
             subprocess.run(["git", "-C", str(work), "push", "-q", "origin", "main"], check=True)
             sha = subprocess.run(["git", "-C", str(work), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+            if detached:
+                subprocess.run(["git", "-C", str(work), "checkout", "-q", "--detach"], check=True)
             log_file = Path(tmp.name) / "deploys.jsonl"
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "BANANA_DEPLOY_LOG": str(log_file)}
             res = subprocess.run([str(work / "LandingPage/publish.sh")], capture_output=True, text=True, env=env)

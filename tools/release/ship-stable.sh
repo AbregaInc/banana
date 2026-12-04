@@ -25,6 +25,7 @@
 # Output: private/releases/stable-N/. The production service deploy is separate:
 # tools/release/deploy-service.sh prod --yes-prod.
 set -uo pipefail
+SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; ARGS=("$@")
 cd "$(dirname "$0")/../.."
 . tools/release/lib.sh
 
@@ -48,6 +49,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -f "$notes" ] || die "--notes-file FILE is required"
+release_from_main "$SELF" "${ARGS[@]}"
 [ "$public" = 0 ] || { [ -f "$what" ] && [ -f "$review" ]; } || die "--what-to-test and --review-notes files are required with --public-beta"
 version=${version:-$(last_release_version)}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no user version (pass --version)"
@@ -59,7 +61,7 @@ export DRY_RUN
 if [ "$DRY_RUN" = 1 ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/ship-stable-$build.XXXXXX"); else OUT=private/releases/stable-$build; fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd -P)
 trap 'summary' EXIT
-say "Ship Stable $version ($build) from $(git rev-parse --short HEAD) on $(git branch --show-current)$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
+say "Ship Stable $version ($build) from $(git rev-parse --short HEAD) (origin/main)$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
 say "  feed notes: $feed_notes"
 say "  output: $OUT"
 
