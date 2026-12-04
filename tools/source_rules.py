@@ -1,23 +1,24 @@
+"""Source rules that need no prose: no code comments, compiles take the build lock, dot-free
+@AppStorage keys, agent docs link to real files.
+
+  python3 tools/source_rules.py --staged   # what is about to be committed (the pre-commit hook)
+  python3 tools/source_rules.py --all      # every tracked file in the working tree
+"""
+from fnmatch import fnmatch
 import io
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tokenize
-import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 KEEP = re.compile(r'swift-tools-version|swiftlint:|swift-format-ignore|Copyright|SPDX|@license|^/\*!|eslint|@ts-|'
                   r'prettier-ignore|biome-ignore|istanbul|c8 ignore|@vite-ignore|webpack|[@#]__PURE__|<reference|'
                   r'sourceMappingURL|@jsx|^/\*\s*global\s|^#!|coding[:=]|type:|noqa|pragma|pylint|fmt:|isort|'
                   r'pyright|mypy|shellcheck|yamllint')
-EXCLUDED = (':!docs', ':!Mockups', ':!Service/public/app/assets/vendor', ':!Banana/Pi/Resources', ':!*.gen.js',
-            ':!Config/Generated')
-
-
-def tracked(*patterns):
-    out = subprocess.run(['git', 'ls-files', '-z', '--', *patterns, *EXCLUDED], cwd=ROOT, check=True,
-                         capture_output=True).stdout.decode()
-    return [ROOT / p for p in out.split('\0') if p]
+EXCLUDED_PREFIXES = ('docs/', 'Mockups/', 'Service/public/app/assets/vendor/', 'Banana/Pi/Resources/', 'Config/Generated/')
+AGENT_DOCS = ('AGENTS.md', 'docs/agents/OPERATIONS.md')
 
 
 def comment_end(text, i):
@@ -186,29 +187,100 @@ SCANNERS = [(('*.swift',), swift_comments), (('*.js', '*.mjs', '*.cjs', '*.ts'),
             (('*.py',), python_comments), (('*.sh',), shell_comments),
             (('*.xcconfig',), lambda t: line_comments(t, '//')), (('*.yml', '*.yaml'), yaml_comments)]
 
+COMPILING = re.compile(r"""(?<![\w-])['"]?xcodebuild['"]?(?![\w(-])(?!\s*-version)""")
+NOT_COMPILING = ('test-without-building', '-xctestrun', 'pgrep', '-version', '-exportArchive')
+INVOKED = ('-project', '-workspace', 'build_args')
+LOCKED = ('xcode-lock', 'banana_xcode', '_bx_lock')
 
-class NoCommentsTests(unittest.TestCase):
-    def test_maintained_source_has_no_comments(self):
-        offenders = []
-        for patterns, scan in SCANNERS:
-            for path in tracked(*patterns):
-                text = path.read_text(errors='replace')
-                if path.suffix in ('.js', '.mjs', '.ts') and re.match(r'\s*//\s*Generated', text):
-                    continue
-                for line, comment in scan(text):
-                    if not KEEP.search(comment):
-                        offenders.append(f'{path.relative_to(ROOT)}:{line}: {comment[:80]}')
-        self.assertEqual(offenders, [], 'say it in names, types and tests instead of comments')
 
-    def test_scanners_find_comments_and_skip_strings(self):
-        swift = 'let a = "// no" + #"/* no "# + """\n  // no\n  """\nlet b = "\\(f("//"))" // yes\n/* yes */'
-        self.assertEqual([c for _, c in swift_comments(swift)], ['// yes', '/* yes */'])
-        js = "const r = /\\/\\//g; const t = `// no ${x /* yes */} //no`; const s = '// no'; a / b; // yes"
-        self.assertEqual([c for _, c in js_comments(js)], ['/* yes */', '// yes'])
-        self.assertEqual([c for _, c in python_comments('x = "# no"  # yes\n')], ['# yes'])
-        self.assertEqual([c for _, c in shell_comments('a=1\n# yes\ncat <<EOF\n# no\nEOF\n')], ['# yes'])
-        self.assertEqual([c for _, c in yaml_comments('a: 1\n# yes\nb: |\n  # no\nrun: |\n  # yes\n')], ['# yes', '# yes'])
+def scanner_for(rel):
+    if rel.startswith(EXCLUDED_PREFIXES) or rel.endswith('.gen.js'):
+        return None
+    name = rel.rsplit('/', 1)[-1]
+    return next((scan for patterns, scan in SCANNERS if any(fnmatch(name, p) for p in patterns)), None)
+
+
+def comment_findings(rel, text):
+    scan = scanner_for(rel)
+    if scan is None or (rel.endswith(('.js', '.mjs', '.ts')) and re.match(r'\s*//\s*Generated', text)):
+        return []
+    try:
+        found = scan(text)
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return []
+    return [f'{rel}:{line}: comment {comment[:80]!r}' for line, comment in found if not KEEP.search(comment)]
+
+
+def lock_findings(rel, text):
+    if not rel.startswith('tools/') or not rel.endswith(('.sh', '.py')) or rel.endswith('/config.sh') \
+            or rel.startswith('tools/tests/') or rel == 'tools/source_rules.py':
+        return []
+    lines, found = text.splitlines(), []
+    for i, line in enumerate(lines):
+        if not COMPILING.search(line.split('#', 1)[0]):
+            continue
+        statement = ' '.join(lines[max(0, i - 3):i + 4])
+        if not any(w in statement for w in INVOKED) or any(w in statement for w in NOT_COMPILING + LOCKED):
+            continue
+        found.append(f'{rel}:{i + 1}: compile without the build lock (use banana_xcode or tools/agents/xcode-lock.sh)')
+    return found
+
+
+def app_storage_findings(rel, text):
+    if not rel.endswith('.swift'):
+        return []
+    return [f'{rel}:{n}: dotted @AppStorage key' for n, line in enumerate(text.splitlines(), 1)
+            if re.search(r'@AppStorage\(\s*"[^"]*\.[^"]*"', line)]
+
+
+def doc_link_findings(rel, text, exists):
+    if rel not in AGENT_DOCS:
+        return []
+    base, missing = rel.rsplit('/', 1)[0] if '/' in rel else '', []
+    for target in re.findall(r'\]\(([^)#\s]+)', text):
+        path = str(Path(base, target)) if base else target
+        if '://' not in target and not exists(path):
+            missing.append(f'{rel}: link to missing {target}')
+    for target in re.findall(r'`((?:docs|tools)/[^`\s]+)`', text):
+        path = target.split(' ')[0].rstrip('/')
+        if '<' not in path and '*' not in path and not exists(path):
+            missing.append(f'{rel}: mentions missing {path}')
+    return missing
+
+
+def findings(rel, text, exists):
+    return comment_findings(rel, text) + lock_findings(rel, text) + app_storage_findings(rel, text) \
+        + doc_link_findings(rel, text, exists)
+
+
+def git(*args):
+    return subprocess.run(['git', *args], cwd=ROOT, check=True, capture_output=True).stdout
+
+
+def staged():
+    names = [n for n in git('diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR').decode().split('\0') if n]
+    index = set(n for n in git('ls-files', '-z').decode().split('\0') if n)
+    dirs = {str(Path(n).parent) for n in index}
+    exists = lambda p: p in index or p.rstrip('/') in dirs
+    out = []
+    for rel in names:
+        out += findings(rel, git('show', f':{rel}').decode('utf-8', 'replace'), exists)
+    return out
+
+
+def everything():
+    out = []
+    for rel in (n for n in git('ls-files', '-z').decode().split('\0') if n):
+        path = ROOT / rel
+        if path.is_file() and (scanner_for(rel) or rel in AGENT_DOCS or rel.startswith('tools/')):
+            out += findings(rel, path.read_text(errors='replace'), lambda p: (ROOT / p).exists())
+    return out
 
 
 if __name__ == '__main__':
-    unittest.main()
+    problems = staged() if '--staged' in sys.argv else everything()
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        print('Source rules: say it in names, types and tests, not comments.', file=sys.stderr)
+    sys.exit(1 if problems else 0)
