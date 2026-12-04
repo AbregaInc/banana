@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-PUBLISH = Path(__file__).resolve().parent / 'publish.sh'
+PUBLISH = Path(__file__).resolve().parents[2] / 'LandingPage/publish.sh'
 
 
 def git(cwd, *args):

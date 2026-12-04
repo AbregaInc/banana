@@ -1,6 +1,6 @@
 """release_from_main: a release is built from origin/main itself, detached, never a feature branch.
 
-Run: python3 -m unittest tools/release/test_release_from_main.py
+Run: python3 -m unittest discover -s tools/tests -p test_release_from_main.py
 """
 from pathlib import Path
 import re
@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-LIB = Path(__file__).resolve().parent / 'lib.sh'
+LIB = Path(__file__).resolve().parents[1] / 'release/lib.sh'
 NAMES = ('say', 'die', 'require_clean_tree', 'release_from_main')
 
 
