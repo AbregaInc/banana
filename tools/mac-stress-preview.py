@@ -48,7 +48,7 @@ if args.built_app:
 else:
     dd = ROOT / '.build/macuitest-dd'
     with (out / 'build.log').open('w') as log:
-        subprocess.run(['xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'BananaMacBeta',
+        subprocess.run([str(ROOT / 'tools/agents/xcode-lock.sh'), '-l', 'build', 'xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'BananaMacBeta',
                         '-configuration', 'Release', '-destination', 'platform=macOS,arch=arm64',
                         '-derivedDataPath', str(dd), 'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=YES',
                         'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG',

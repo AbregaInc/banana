@@ -83,7 +83,7 @@ def main():
             (a.out / 'gate.json').write_text(json.dumps({'status': 'unmeasured', 'reason': 'Another Xcode job is active'}))
             return 2
         bundle = a.out / 'tests.xcresult'
-        cmd = ['xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'Banana', '-configuration', 'Release',
+        cmd = ['tools/agents/xcode-lock.sh', '-l', 'build', 'xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'Banana', '-configuration', 'Release',
                '-destination', f'platform=iOS Simulator,id={a.device},arch=arm64', 'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=YES',
                'BANANA_UNRELEASED=YES',  # This audit intentionally exercises the separate Beta module.
                'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG', '-derivedDataPath', str(a.derived_data),

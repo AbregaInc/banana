@@ -108,7 +108,7 @@ trap 'restore_prefs; exit 130' INT TERM
 
 echo "Building for testing (no screen use)..."
 xcodegen generate >/dev/null || { echo "xcodegen failed"; exit 1; }
-if ! xcodebuild build-for-testing -project Banana.xcodeproj -scheme BananaMacBetaUITests \
+if ! tools/agents/xcode-lock.sh -l build xcodebuild build-for-testing -project Banana.xcodeproj -scheme BananaMacBetaUITests \
      -derivedDataPath .build/macuitest-dd > "$out/build.log" 2>&1; then
   echo "Build failed: see $out/build.log"; grep -E "error:" "$out/build.log" | head; exit 1
 fi
