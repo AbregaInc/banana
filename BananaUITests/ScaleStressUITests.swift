@@ -47,12 +47,20 @@ final class ScaleStressUITests: XCTestCase {
         let days = ProcessInfo.processInfo.environment["STRESS_DAYS"] ?? defaultDays
         app.launchArguments = [route, "--stress-days", days, "--disable-icloud", "--mail-fresh",
                                "-onboardingCompleted", "YES"] + extra
+        if extra.contains("--stress-calendar-reschedule") {
+            for key in ["STRESS_CALENDAR_READING_ANCHOR", "STRESS_CALENDAR_EDITED_ID", "STRESS_CALENDAR_NEIGHBOUR_ID"] {
+                app.launchEnvironment[key] = ProcessInfo.processInfo.environment[key]
+            }
+        }
         #if PHYSICAL_STRESS_UI_TESTS
         if route == "--plan", ProcessInfo.processInfo.environment["STRESS_CALENDAR_PRESS"] == "race" {
             app.launchArguments.append("--stress-calendar-press-race")
         }
-        // Mail uses the same isolated fixture and provider-write guards as Calendar.
-        if route == "--mail" { app.launchArguments += ["--stress-actionable-calendar"] }
+        // Every physical route opens the separately signed review app with the same
+        // isolated stores and provider-write guards.
+        if !app.launchArguments.contains("--stress-actionable-calendar") {
+            app.launchArguments.append("--stress-actionable-calendar")
+        }
         // Preserve the email/calendar-focused physical review workload. Individual
         // cases may explicitly choose another fixture; do not overwrite their flags.
         for (flag, value) in [("--stress-mail-days", "90"), ("--stress-event-days", "365"),
@@ -85,7 +93,7 @@ final class ScaleStressUITests: XCTestCase {
             if !app.launchArguments.contains("-mobileWeekLayout") {
                 app.launchArguments += ["-mobileWeekLayout", "calendar"]
             }
-            app.launchArguments += ["-mobileWeekHourHeight", "56", "--stress-actionable-calendar"]
+            app.launchArguments += ["-mobileWeekHourHeight", "56"]
         }
         app.launch()
         #if PHYSICAL_STRESS_UI_TESTS
@@ -200,6 +208,20 @@ final class ScaleStressUITests: XCTestCase {
         XCTAssertTrue(reader.waitForExistence(timeout: 5))
     }
 
+    private func visibleStressMailRows(in list: XCUIElement) -> Set<String> {
+        guard let tree = try? list.snapshot() else { XCTFail("Missing Mail list snapshot"); return [] }
+        var ids = Set<String>()
+        func visit(_ node: XCUIElementSnapshot) {
+            let visible = tree.frame.intersection(node.frame)
+            if node.identifier.hasPrefix("mail.list.row.stress-"), visible.width > 1, visible.height > 1 {
+                ids.insert(node.identifier)
+            }
+            for child in node.children { visit(child) }
+        }
+        visit(tree)
+        return ids
+    }
+
     func testMailScrollAndOpen() {
         let app = launch("--mail")
         let rows = app.descendants(matching: .any).matching(
@@ -208,15 +230,43 @@ final class ScaleStressUITests: XCTestCase {
         let list = app.descendants(matching: .any)[MailID.list].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let options = XCTMeasureOptions()
-        options.iterationCount = 3
+        options.iterationCount = 6
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        var up = true
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
-            list.swipeUp()
-            list.swipeDown()
+            let before = visibleStressMailRows(in: list)
+            startMeasuring()
+            if up { list.swipeUp() } else { list.swipeDown() }
+            stopMeasuring()
+            let after = visibleStressMailRows(in: list)
+            XCTAssertFalse(before.isEmpty || after.isEmpty)
+            XCTAssertNotEqual(after, before, "Each measured swipe must reveal different messages")
+            up.toggle()
         }
-        XCTAssertGreaterThan(rows.count, 0)
-        rows.firstMatch.tap()
+        guard let selected = visibleStressMailRows(in: list).sorted().first(where: {
+            rows.matching(identifier: $0).firstMatch.isHittable
+        }) else { return XCTFail("No visible message was available to open") }
+        rows.matching(identifier: selected).firstMatch.tap()
         openSelectedMailFullWidth(in: app)
+        let index = selected.dropFirst("mail.list.row.stress-".count)
+        XCTAssertTrue(app.staticTexts["Stress email \(index)"].firstMatch.waitForExistence(timeout: 5))
         capture("mail")
+    }
+
+    private func firstVisibleMailSection(in reader: XCUIElement, screen: CGRect) -> Int? {
+        guard let tree = try? reader.snapshot() else { return nil }
+        let visible = tree.frame.intersection(screen)
+        var first: Int?
+        func visit(_ node: XCUIElementSnapshot) {
+            if node.elementType == .staticText, node.label.hasPrefix("Section "),
+               visible.contains(CGPoint(x: node.frame.midX, y: node.frame.midY)),
+               let index = Int(node.label.dropFirst("Section ".count).prefix(while: { $0.isNumber })) {
+                first = min(first ?? index, index)
+            }
+            for child in node.children { visit(child) }
+        }
+        visit(tree)
+        return first
     }
 
     func testLongMailBodyOpensAndScrollsBackToItsBeginning() throws {
@@ -231,8 +281,82 @@ final class ScaleStressUITests: XCTestCase {
         try checkLongMailBody(withPresentationClock: true, diskBody: true)
     }
 
+    func testMailReadingPanePresentationAfterARealRowTap() throws {
+        try checkLongMailBody(withPresentationClock: true, readingPane: true)
+    }
+
     func testMailBodyPresentationAfterRebuildingAnEvictedCopy() throws {
         try checkLongMailBody(withPresentationClock: true, diskBody: true, originalOnly: true)
+    }
+
+    func testCompletingPreparedMailKeepsTheReadableParagraphInPlace() throws {
+        let app = launch("--mail", extra: ["--stress-mail-long-body", "--stress-mail-disk-reader",
+            "--stress-mail-presentation-clock", "--stress-mail-hold-tail", "--mail-pane", "off"])
+        let clock = app.descendants(matching: .any)["stress.mail.presentationClock"].firstMatch
+        func receipt() -> [String: Any]? {
+            guard let raw = clock.value as? String else { return nil }
+            return try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+        }
+        XCTAssertTrue(clock.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil { receipt()?["ready"] as? Bool == true })
+        let row = app.descendants(matching: .any)[MailID.row("long-reader")].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let reader = app.descendants(matching: .any)[MailID.conversation].firstMatch
+        let first = reader.staticTexts["Section 1. The team reviewed the calendar and travel arrangements."].firstMatch
+        XCTAssertTrue(waitUntil { first.isHittable && receipt()?["tailHeld"] as? Bool == true })
+        let before = first.frame
+        let held = try XCTUnwrap(receipt())
+        XCTAssertNotNil(held["bodyPublished"])
+        XCTAssertNil(held["fullBodyPublished"])
+        let reads = try XCTUnwrap(held["diskReads"] as? [[String: Double]])
+        XCTAssertEqual(reads.count, 1)
+        let prefixCount = try XCTUnwrap(reads.first?["openingBlocks"])
+        XCTAssertEqual(held["visibleBlockCount"] as? Int, Int(prefixCount))
+        clock.tap()
+        XCTAssertTrue(waitUntil { receipt()?["visibleBlockCount"] as? Int == 1200 && receipt()?["fullBodyPublished"] != nil && first.isHittable })
+        let after = first.frame
+        XCTAssertEqual(after.minY, before.minY, accuracy: 1)
+        XCTAssertEqual(after.minX, before.minX, accuracy: 1)
+        XCTAssertEqual(after.height, before.height, accuracy: 1)
+        XCTAssertEqual(after.width, before.width, accuracy: 1)
+        try attachGeometry([["before": [before.minX, before.minY, before.width, before.height],
+                             "after": [after.minX, after.minY, after.width, after.height]]],
+                           name: "Paragraph before and after complete body")
+    }
+
+    func testRebuiltLongMailCanBeReadThroughItsLastParagraph() throws {
+        try checkEntireDiskBody(originalOnly: true)
+    }
+
+    func testPreparedLongMailCanBeReadThroughItsLastParagraph() throws {
+        try checkEntireDiskBody(originalOnly: false)
+    }
+
+    private func checkEntireDiskBody(originalOnly: Bool) throws {
+        var flags = ["--stress-mail-long-body", "--stress-mail-disk-reader", "--mail-pane", "off"]
+        if originalOnly { flags.append("--stress-mail-original-only") }
+        let app = launch("--mail", extra: flags)
+        let row = app.descendants(matching: .any)[MailID.row("long-reader")].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let reader = app.descendants(matching: .any)[MailID.conversation].firstMatch
+        let sentence = "The team reviewed the calendar and travel arrangements."
+        let first = reader.staticTexts["Section 1. " + sentence].firstMatch
+        let last = reader.staticTexts["Section 1200. " + sentence].firstMatch
+        XCTAssertTrue(waitUntil { first.isHittable })
+        XCTAssertFalse(last.isHittable)
+        let screen = app.windows.firstMatch.frame
+        var section = try XCTUnwrap(firstVisibleMailSection(in: reader, screen: screen))
+        while !last.isHittable {
+            reader.swipeUp(velocity: .fast)
+            if last.isHittable { break }
+            let next = try XCTUnwrap(firstVisibleMailSection(in: reader, screen: screen))
+            guard next > section else { return XCTFail("The disk-backed reader stopped advancing at section \(section)") }
+            section = next
+        }
+        XCTAssertTrue(last.isHittable, "The full final paragraph of the message must be on screen")
+        XCTAssertFalse(first.isHittable)
     }
 
     func testDiskBackedMailScrollPastOpeningParagraphs() throws {
@@ -245,11 +369,8 @@ final class ScaleStressUITests: XCTestCase {
         let first = reader.staticTexts["Section 1. The team reviewed the calendar and travel arrangements."].firstMatch
         XCTAssertTrue(waitUntil { first.isHittable })
         let openingY = first.frame.minY
-        let paragraphs = reader.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Section "))
-        func firstVisibleSection() -> Int? {
-            guard let paragraph = paragraphs.allElementsBoundByIndex.first(where: { $0.isHittable }) else { return nil }
-            return Int(paragraph.label.dropFirst("Section ".count).prefix(while: { $0.isNumber }))
-        }
+        let screen = app.windows.firstMatch.frame
+        func firstVisibleSection() -> Int? { firstVisibleMailSection(in: reader, screen: screen) }
         for _ in 0..<18 {
             if (firstVisibleSection() ?? 0) > 90 { break }
             reader.swipeUp()
@@ -257,18 +378,19 @@ final class ScaleStressUITests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(firstVisibleSection()), 90)
         let options = XCTMeasureOptions()
         options.iterationCount = 5
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        var forward = true
         var metrics: [XCTMetric] = [XCTCPUMetric(application: app), XCTMemoryMetric(application: app),
                                     XCTOSSignpostMetric.scrollingAndDecelerationMetric]
         if #available(iOS 26, macOS 26, *) { metrics.append(XCTHitchMetric(application: app)) }
         measure(metrics: metrics, options: options) {
-            let start = firstVisibleSection() ?? 0
-            reader.swipeUp()
-            let forward = firstVisibleSection() ?? 0
-            XCTAssertGreaterThan(forward, start)
-            reader.swipeDown()
-            let returned = firstVisibleSection() ?? 0
-            XCTAssertGreaterThan(returned, 0)
-            XCTAssertLessThan(returned, forward)
+            guard let start = firstVisibleSection() else { return XCTFail("No readable section before the swipe") }
+            startMeasuring()
+            if forward { reader.swipeUp() } else { reader.swipeDown() }
+            stopMeasuring()
+            guard let end = firstVisibleSection() else { return XCTFail("No readable section after the swipe") }
+            if forward { XCTAssertGreaterThan(end, start) } else { XCTAssertLessThan(end, start) }
+            forward.toggle()
         }
         for _ in 0..<32 where !first.isHittable { reader.swipeDown() }
         XCTAssertTrue(first.isHittable)
@@ -278,11 +400,20 @@ final class ScaleStressUITests: XCTestCase {
     #endif
 
     private func checkLongMailBody(withPresentationClock clocked: Bool, diskBody: Bool = false,
-                                   originalOnly: Bool = false) throws {
+                                   originalOnly: Bool = false, readingPane: Bool = false) throws {
         var flags = ["--stress-mail-long-body"]
-        if clocked { flags.append("--stress-mail-presentation-clock") }
+        if clocked {
+            flags.append("--stress-mail-presentation-clock")
+            // A wide pane automatically selects the first conversation. Start it on
+            // another real fixture row so the measured selection must replace its body.
+            flags += readingPane ? ["--mail-cursor", "quoted-reader"] : ["--mail-pane", "off"]
+        }
         if diskBody { flags.append("--stress-mail-disk-reader") }
         if originalOnly { flags.append("--stress-mail-original-only") }
+        #if PHYSICAL_STRESS_UI_TESTS
+        let traceRun = ProcessInfo.processInfo.environment["STRESS_MAIL_TRACE_RUN"].flatMap(UUID.init(uuidString:))
+        if traceRun != nil { flags.append("--stress-mail-trace-read") }
+        #endif
         let app = launch("--mail", extra: flags)
         let clock = app.descendants(matching: .any)["stress.mail.presentationClock"].firstMatch
         func clockReading() -> [String: Any]? {
@@ -292,18 +423,49 @@ final class ScaleStressUITests: XCTestCase {
         if clocked { XCTAssertTrue(waitUntil { clockReading()?["ready"] as? Bool == true }) }
         let row = app.descendants(matching: .any)[MailID.row("long-reader")].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        let start = ProcessInfo.processInfo.systemUptime
-        row.tap()
-        openSelectedMailFullWidth(in: app)
-        let reader = app.descendants(matching: .any)[MailID.conversation].firstMatch
-        let paragraphs = reader.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Section "))
+        let reader = app.descendants(matching: .any)[readingPane ? MailID.pane : MailID.conversation].firstMatch
         let firstParagraph = "Section 1. The team reviewed the calendar and travel arrangements."
         let first = reader.staticTexts[firstParagraph].firstMatch
+        if readingPane {
+            try XCTSkipUnless(reader.exists, "The current window has no reading pane.")
+        } else if clocked {
+            XCTAssertFalse(app.descendants(matching: .any)[MailID.pane].firstMatch.exists)
+        }
+        if clocked { XCTAssertFalse(first.isHittable, "The measured row must open content that was not yet visible.") }
+        #if PHYSICAL_STRESS_UI_TESTS
+        if let traceRun {
+            let prefix = FileManager.default.temporaryDirectory.appendingPathComponent("mail-trace-" + traceRun.uuidString)
+            let ready = prefix.appendingPathExtension("ready")
+            let start = prefix.appendingPathExtension("start")
+            let token = Data(traceRun.uuidString.utf8)
+            try token.write(to: ready, options: .atomic)
+            defer {
+                try? FileManager.default.removeItem(at: ready)
+                try? FileManager.default.removeItem(at: start)
+            }
+            XCTAssertTrue(waitUntil(timeout: 90) { (try? Data(contentsOf: start)) == token },
+                          "The host recorder must be active before the tap")
+        }
+        #endif
+        let start = ProcessInfo.processInfo.systemUptime
+        row.tap()
+        if !clocked { openSelectedMailFullWidth(in: app) }
         XCTAssertTrue(waitUntil { first.isHittable }, "The first paragraph must be readable")
         let opened = ProcessInfo.processInfo.systemUptime
         let firstY = first.frame.minY
         if clocked {
-            let reading = try XCTUnwrap(clockReading())
+            if diskBody {
+                // The first verified opening can be readable before the decoder
+                // finishes. Wait only to collect the complete native receipt.
+                XCTAssertTrue(waitUntil { (clockReading()?["diskReads"] as? [[String: Double]])?.count == 1 })
+            }
+            var reading = try XCTUnwrap(clockReading())
+            let frame = reader.frame
+            reading["readerRect"] = [frame.minX, frame.minY, frame.width, frame.height]
+            let paragraph = first.frame.intersection(frame)
+            XCTAssertFalse(paragraph.isEmpty)
+            reading["firstParagraphRect"] = [paragraph.minX, paragraph.minY, paragraph.width, paragraph.height]
+            reading["readingPane"] = readingPane
             XCTAssertNotNil(reading["selected"])
             let lift = try XCTUnwrap(reading["up"] as? Double)
             if diskBody {
@@ -313,13 +475,23 @@ final class ScaleStressUITests: XCTestCase {
                 XCTAssertGreaterThan(try XCTUnwrap(read["began"]), lift)
                 XCTAssertEqual(read["blocks"], 1200)
                 XCTAssertEqual(read["preparedHit"], originalOnly ? 0 : 1)
+                if originalOnly {
+                    XCTAssertNil(read["openingReady"])
+                } else {
+                    let opening = try XCTUnwrap(read["openingReady"])
+                    let count = try XCTUnwrap(read["openingBlocks"])
+                    XCTAssertGreaterThan(count, 1)
+                    XCTAssertLessThan(count, 1200)
+                    XCTAssertGreaterThanOrEqual(opening, try XCTUnwrap(read["began"]))
+                    XCTAssertLessThanOrEqual(opening, try XCTUnwrap(read["ended"]))
+                }
             }
             try attachGeometry([reading], name: "Mail touch and recording clock")
         }
         for _ in 0..<3 { reader.swipeUp() }
         XCTAssertFalse(first.isHittable)
-        let mid = try XCTUnwrap(paragraphs.allElementsBoundByIndex.first(where: { $0.isHittable }))
-        XCTAssertNotEqual(mid.label, firstParagraph)
+        let section = try XCTUnwrap(firstVisibleMailSection(in: reader, screen: app.windows.firstMatch.frame))
+        XCTAssertGreaterThan(section, 1)
         for _ in 0..<10 where !first.isHittable { reader.swipeDown() }
         XCTAssertTrue(first.isHittable)
         reader.swipeDown()
@@ -360,16 +532,14 @@ final class ScaleStressUITests: XCTestCase {
 
     private static let stressRow = "mail.list.row.stress-"
 
-    /// The first stress row on screen whose number is in `numbers`, found by one query.
-    private func stressRow(in numbers: [Int], of app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier IN %@", numbers.map { Self.stressRow + String($0) }))
-            .firstMatch
+    /// The newest fixture day's hours 22 and 23 contain 152 messages. Any
+    /// earlier hour or previous day is past both 100-row window boundaries.
+    private func deepVisibleStressMail(in list: XCUIElement) -> String? {
+        visibleStressMailRows(in: list).sorted().first { id in
+            guard let number = Int(id.dropFirst(Self.stressRow.count)) else { return false }
+            return number >= 2000 || number / 84 <= 21
+        }
     }
-
-    /// Day zero's hour 21 (rows 1764...1847) lies 152 to 236 rows below the newest mail: with a
-    /// 100-row window (`--mail-window-rows 100`) reaching it crosses at least two slides.
-    private static let hour21 = Array(1764...1847)
 
     /// No buttons page the list: flinging alone goes down through several slides of the window,
     /// and flinging back up brings the newest mail back.
@@ -381,18 +551,22 @@ final class ScaleStressUITests: XCTestCase {
         let rows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", Self.stressRow))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10))
-        let newest = rows.allElementsBoundByIndex.prefix(3).map {
-            Int($0.identifier.dropFirst(Self.stressRow.count)) ?? -1
-        }
+        let opening = visibleStressMailRows(in: list)
+        XCTAssertFalse(opening.isEmpty)
         XCTAssertFalse(app.buttons["mail.history.older"].exists, "There is no Older button")
-        let deep = stressRow(in: Self.hour21, of: app)
-        for _ in 0..<60 where !deep.exists { list.swipeUp(velocity: .fast) }
+        var deep = deepVisibleStressMail(in: list)
+        for _ in 0..<60 where deep == nil {
+            list.swipeUp(velocity: .fast)
+            deep = deepVisibleStressMail(in: list)
+        }
         capture("mail-scroll-deep")
-        XCTAssertTrue(deep.exists, "Flinging alone must reach mail 150 rows down, past two slides")
-        let top = stressRow(in: newest, of: app)
-        for _ in 0..<60 where !top.exists { list.swipeDown(velocity: .fast) }
-        XCTAssertTrue(top.exists, "Flinging back up must bring the newest mail back")
-        capture("mail-scroll-back")
+        XCTAssertNotNil(deep, "Flinging alone must reach visible mail at least 152 rows below the opening page")
+        var back = visibleStressMailRows(in: list)
+        for _ in 0..<60 where opening.isDisjoint(with: back) {
+            list.swipeDown(velocity: .fast)
+            back = visibleStressMailRows(in: list)
+        }
+        XCTAssertFalse(opening.isDisjoint(with: back), "The return gestures must show the opening messages again")
     }
 
     /// A search's results keep coming as they are scrolled, past several windows, with no Again
@@ -407,13 +581,18 @@ final class ScaleStressUITests: XCTestCase {
         let anyRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", Self.stressRow)).firstMatch
         XCTAssertTrue(anyRow.waitForExistence(timeout: 20))
-        // Every row of day zero's hours 21 to 23 matches "1"; hour 21 is 152 results down.
-        let deep = stressRow(in: Self.hour21, of: app)
-        for _ in 0..<60 where !deep.exists { list.swipeUp(velocity: .fast) }
+        var deep = deepVisibleStressMail(in: list)
+        for _ in 0..<60 where deep == nil {
+            list.swipeUp(velocity: .fast)
+            deep = deepVisibleStressMail(in: list)
+        }
         capture("mail-search-scroll-deep")
-        XCTAssertTrue(deep.exists, "Scrolling a search must load its later pages")
-        guard deep.exists, let number = Int(deep.identifier.dropFirst(Self.stressRow.count)) else { return }
-        deep.tap()
+        guard let deep, let number = Int(deep.dropFirst(Self.stressRow.count)) else {
+            return XCTFail("A later search page must show a selectable conversation")
+        }
+        let target = list.descendants(matching: .any)[deep].firstMatch
+        XCTAssertTrue(target.isHittable)
+        target.tap()
         openSelectedMailFullWidth(in: app)
         XCTAssertTrue(app.staticTexts["Stress email \(number)"].firstMatch.exists)
     }
@@ -422,68 +601,69 @@ final class ScaleStressUITests: XCTestCase {
     /// from where the last one stopped, so the list appends pages under the fling. Simulator
     /// evidence for comparison only, not 120 Hz acceptance.
     func testMailScrollThroughPagesHitches() {
-        let app = launch("--mail")
-        let list = app.descendants(matching: .any)[MailID.list].firstMatch
-        XCTAssertTrue(list.waitForExistence(timeout: 10))
-        let rows = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "mail.list.row.stress-"))
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10))
-        let first = Set(rows.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier))
-        let options = XCTMeasureOptions()
-        options.iterationCount = 5
-        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
-            for _ in 0..<4 { list.swipeUp(velocity: .fast) }
-        }
-        let last = Set(rows.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier))
-        XCTAssertFalse(last.isEmpty, "Rows must still be on screen after flinging through pages")
-        XCTAssertTrue(first.isDisjoint(with: last), "The flings must have travelled through pages")
+        checkMailScrollHitches(extra: [])
     }
 
     /// The same flings through a 300-row window, so the list also slides under them
     /// (`--mail-window-rows`; the commit before continuous scrolling ignores the argument).
     func testMailScrollThroughSlidingWindowsHitches() {
-        let app = launch("--mail", extra: ["--mail-window-rows", "300"])
+        checkMailScrollHitches(extra: ["--mail-window-rows", "300"])
+    }
+
+    private func checkMailScrollHitches(extra: [String]) {
+        let app = launch("--mail", extra: extra)
         let list = app.descendants(matching: .any)[MailID.list].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let rows = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "mail.list.row.stress-"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10))
-        let first = Set(rows.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier))
+        let first = visibleStressMailRows(in: list)
+        XCTAssertFalse(first.isEmpty)
+        var previous = first
         let options = XCTMeasureOptions()
         options.iterationCount = 5
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
         measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+            startMeasuring()
             for _ in 0..<4 { list.swipeUp(velocity: .fast) }
+            stopMeasuring()
+            let visible = visibleStressMailRows(in: list)
+            XCTAssertFalse(visible.isEmpty)
+            XCTAssertTrue(previous.isDisjoint(with: visible), "Each measured iteration must traverse older mail")
+            previous = visible
         }
-        let last = Set(rows.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier))
-        XCTAssertFalse(last.isEmpty, "Rows must still be on screen after flinging through windows")
-        XCTAssertTrue(first.isDisjoint(with: last), "The flings must have travelled through windows")
+        XCTAssertTrue(first.isDisjoint(with: previous))
     }
 
     func testMailScrollLoadsOlderThanFirstPage() {
         let app = launch("--mail")
         let list = app.descendants(matching: .any)[MailID.list].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10))
-        // Day zero has 152 messages at hours 22/23. This message is at hour 21,
-        // minute zero, so it cannot be one of the initial 100 newest rows.
-        let target = app.descendants(matching: .any)[MailID.row("stress-1800")].firstMatch
-        let rows = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "mail.list.row."))
-        var previous: [String] = []
+        // Cross the initial 100-row browsing page. A fast swipe can go straight past a
+        // particular message, so open a new visible row after observing 100 distinct ones.
+        var seen = Set<String>()
+        var selected: String?
         var unchanged = 0
         for _ in 0..<45 {
-            if target.exists && target.isHittable { break }
-            let visible = rows.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier).sorted()
-            unchanged = visible == previous ? unchanged + 1 : 0
+            let visible = visibleStressMailRows(in: list)
+            let newRows = visible.subtracting(seen)
+            if seen.count >= 100 {
+                selected = newRows.sorted().first {
+                    app.descendants(matching: .any)[$0].firstMatch.isHittable
+                }
+                if selected != nil { break }
+            }
+            unchanged = newRows.isEmpty ? unchanged + 1 : 0
             if unchanged >= 3 { break }
-            previous = visible
-            list.swipeUp(velocity: .slow)
+            seen.formUnion(visible)
+            list.swipeUp(velocity: .fast)
         }
+        guard let selected else { return XCTFail("No new hittable message after observing \(seen.count) distinct rows") }
         capture("mail-older-page")
-        XCTAssertTrue(target.exists && target.isHittable,
-                      "Scrolling must load mail older than the initial 100 rows")
-        target.tap()
+        app.descendants(matching: .any)[selected].firstMatch.tap()
         openSelectedMailFullWidth(in: app)
-        XCTAssertTrue(app.staticTexts["Stress email 1800"].firstMatch.exists)
+        let index = selected.dropFirst("mail.list.row.stress-".count)
+        XCTAssertTrue(app.staticTexts["Stress email \(index)"].firstMatch.waitForExistence(timeout: 5))
     }
 
     func testNotesOpen() {
@@ -495,15 +675,25 @@ final class ScaleStressUITests: XCTestCase {
         capture("notes")
     }
 
-    func testPodcastOpenAndScroll() {
+    private func openFirstPodcast() -> XCUIApplication {
         let app = launch("--library")
         let row = app.descendants(matching: .any)["library.podcast.51515151-0000-0000-0000-000000000000"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
-        let episodes = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Episodes (")).firstMatch
+        let episodes = app.staticTexts["library.episodes.heading"]
         XCTAssertTrue(episodes.waitForExistence(timeout: 5))
-        XCTAssertTrue(episodes.label.contains("1,000") || episodes.label.contains("1000"))
+        XCTAssertTrue(waitUntil { episodes.label.filter(\.isNumber) == "1000" })
+        return app
+    }
+
+    func testPodcastOpenAndScroll() {
+        let app = openFirstPodcast()
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "podcast.episode."))
+        let initial = Set(rows.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier))
         app.swipeUp()
+        let visible = Set(rows.allElementsBoundByIndex.filter(\.isHittable).map(\.identifier))
+        XCTAssertFalse(visible.isEmpty)
+        XCTAssertNotEqual(initial, visible)
         capture("podcasts")
     }
 
@@ -519,7 +709,7 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     func testPodcastScrollsAcrossPagesWithoutNextButtons() {
-        let app = launch("--library-detail")
+        let app = openFirstPodcast()
         let heading = app.staticTexts["library.episodes.heading"]
         XCTAssertTrue(heading.waitForExistence(timeout: 10))
         let first = app.descendants(matching: .any)["podcast.episode.stress-0-0"].firstMatch
@@ -528,14 +718,15 @@ final class ScaleStressUITests: XCTestCase {
         XCTAssertFalse(app.buttons["library.episodes.previous"].exists)
         let ordered = (0..<1000).sorted { ($0 * 7919) % 1000 < ($1 * 7919) % 1000 }
         let laterIDs = ordered.dropFirst(100).prefix(100).map { "podcast.episode.stress-0-\($0)" }
-        let later = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", laterIDs as NSArray)).firstMatch
-        for _ in 0..<30 where !later.exists { app.swipeUp(velocity: .fast) }
-        XCTAssertTrue(later.waitForExistence(timeout: 10), "scrolling reaches episodes after the first hundred without a page action")
+        let later = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", laterIDs as NSArray))
+        func laterVisible() -> Bool { later.allElementsBoundByIndex.contains(where: \.isHittable) }
+        for _ in 0..<30 where !laterVisible() { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(laterVisible(), "Scrolling must bring a later episode into view")
         capture("podcasts-continuous-scroll")
     }
 
     func testMarkPlayedKeepsNeighbourAndUndoRestoresEpisode() {
-        let app = launch("--library-detail")
+        let app = openFirstPodcast()
         let heading = app.staticTexts["library.episodes.heading"]
         let first = app.descendants(matching: .any)["podcast.episode.stress-0-0"].firstMatch
         let ordered = (0..<1000).sorted { ($0 * 7919) % 1000 < ($1 * 7919) % 1000 }
@@ -545,13 +736,13 @@ final class ScaleStressUITests: XCTestCase {
         XCTAssertTrue(first.isHittable)
         XCTAssertTrue(neighbour.exists)
         let initialCount = heading.label
-        let menu = app.buttons["Download"].firstMatch
+        let menu = app.cells.containing(.staticText, identifier: first.identifier).buttons["Download"].firstMatch
         XCTAssertTrue(menu.isHittable)
         menu.press(forDuration: 1.1)
         let mark = app.buttons["Mark as Played"].firstMatch
         XCTAssertTrue(mark.waitForExistence(timeout: 3))
         mark.tap()
-        XCTAssertTrue(waitUntil { !first.exists && neighbour.exists && heading.label != initialCount })
+        XCTAssertTrue(waitUntil { !first.exists && neighbour.exists && heading.label.filter(\.isNumber) == "999" })
         XCTAssertFalse(app.staticTexts["Loading episodes…"].exists)
         let undo = app.buttons["toast.undo"].firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 3))
@@ -574,7 +765,6 @@ final class ScaleStressUITests: XCTestCase {
 
     private func checkVariedArtwork(mode: String, prepared: Bool) {
         let renderer = prepared ? "prepared" : "default"
-        XCUIDevice.shared.orientation = .portrait
         let app = launch("--plan", extra: ["--stress-calendar-fixture", "varied-v1",
                                           "-mobileDayScrollOffset", "560"] + (prepared ? ["--calendar-prepared-artwork"] : []))
         let metadata = app.staticTexts["stress.ready"].value as? String ?? ""
@@ -640,21 +830,21 @@ final class ScaleStressUITests: XCTestCase {
         app.buttons["sheet.close"].tap()
     }
 
+    #endif
+
     func testPreservedHostNativeWeekCalendarScroll() {
         checkDenseCalendarScroll(extra: ["--calendar-preserve-cell-host"])
     }
     func testPreservedHostNativeDayCalendarScroll() {
         checkDenseCalendarScroll(extra: ["--calendar-preserve-cell-host"], mode: "Day")
     }
-    #endif
 
     #if PHYSICAL_STRESS_UI_TESTS
     // A sustained interaction window for an external Instruments capture of the
     // integrated app. XCTest gesture durations are not frame/input measurements.
     func testPhysicalWeekScrollTrace() { checkPhysicalScrollTrace(mode: "Week") }
     func testPhysicalDayScrollTrace() { checkPhysicalScrollTrace(mode: "Day") }
-    // The matched comparison for the renderer article: the pre-virtualization Day/Week host,
-    // same fixture, device and interaction window for both native calendar modes.
+    // Same native viewport, fixture and gestures, with its hosting view retained on reuse.
     func testPhysicalWeekPreservedHostScrollTrace() {
         checkPhysicalScrollTrace(mode: "Week", extra: ["--calendar-preserve-cell-host"])
     }
@@ -681,19 +871,21 @@ final class ScaleStressUITests: XCTestCase {
         // The orientation is an input of the trace (STRESS_ORIENTATION=portrait|landscape, from the
         // xctestrun the profiler writes), never an accident of how the device was lying. The device
         // must comply before any scrolling is measured, so a trace cannot be mislabelled.
-        let requested = ProcessInfo.processInfo.environment["STRESS_ORIENTATION"] ?? "portrait"
+        let environment = ProcessInfo.processInfo.environment
+        let requested = environment["STRESS_ORIENTATION"] ?? environment["STRESS_DEVICE_ORIENTATION"] ?? "portrait"
         XCTAssertTrue(["portrait", "landscape"].contains(requested), "Unknown STRESS_ORIENTATION \(requested)")
         let wantsPortrait = requested == "portrait"
-        XCUIDevice.shared.orientation = wantsPortrait ? .portrait : .landscapeLeft
+        if originalOrientation == nil { originalOrientation = XCUIDevice.shared.orientation }
+        requestedOrientation = wantsPortrait ? .portrait : .landscapeLeft
         let densityArguments = density == 100 ? [] : ["--stress-events-per-day", String(density)]
-        let app = launch("--plan", extra: ["--stress-calendar-fixture", "varied-v1"] + densityArguments + extra)
-        let oriented = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let app = launch("--plan", extra: ["--stress-calendar-fixture", "varied-v1", "--calendar-viewport-audit"] + densityArguments + extra)
+        func oriented() -> Bool {
             wantsPortrait ? app.frame.height > app.frame.width : app.frame.width > app.frame.height
-        }, object: app)
-        if XCTWaiter.wait(for: [oriented], timeout: 10) != .completed {
+        }
+        if !waitUntil(timeout: 10, oriented) {
             // One more request (the other landscape side for landscape) before giving up.
             XCUIDevice.shared.orientation = wantsPortrait ? .portrait : .landscapeRight
-            if XCTWaiter.wait(for: [oriented], timeout: 10) != .completed {
+            if !waitUntil(timeout: 10, oriented) {
                 let state = XCTAttachment(string: "requested=\(requested) device=\(XCUIDevice.shared.orientation.rawValue) app=\(app.frame)")
                 state.name = "physical-scroll-trace-orientation-refused"; state.lifetime = .keepAlways; add(state)
                 XCTFail("Device did not rotate to \(requested); frame \(app.frame). Check rotation lock.")
@@ -731,7 +923,12 @@ final class ScaleStressUITests: XCTestCase {
         let geometry = XCTAttachment(string: "mode=\(mode) flags=\(extra) viewport=native orientation=\(orientation) app=\(app.frame) frame=\(viewport.frame) tenAM=\(tenAMFrame) cells=\(viewport.cells.count)")
         geometry.name = "physical-scroll-trace-initial-geometry"
         geometry.lifetime = .keepAlways; add(geometry)
-        for _ in 0..<16 { viewport.swipeUp(); viewport.swipeDown() }
+        let initialReuse = density == 100 ? hostReuseCounts(in: viewport) : nil
+        for _ in 0..<16 { checkVerticalCalendarRoundTrip(viewport) }
+        if density == 100 {
+            verifyHostReuse(in: viewport, since: initialReuse,
+                            preserving: extra.contains("--calendar-preserve-cell-host"))
+        }
         capture("physical-\(mode.lowercased())-scroll-trace")
     }
     #endif
@@ -753,6 +950,147 @@ final class ScaleStressUITests: XCTestCase {
         XCTAssertTrue(viewport.frame.minX <= frame.midX && frame.midX <= viewport.frame.maxX,
                       "The initially selected day must be visible, not offscreen at \(frame)")
         XCTAssertTrue(today.isHittable)
+    }
+
+    func testStationaryDayPreservesReadingPositionAcrossRefreshCompletionAndUndo() throws {
+        try checkStationaryCalendar(mode: "day")
+    }
+
+    func testStationaryDayWithKeyboardFocusPreservesReadingPositionAcrossCompletionAndUndo() throws {
+        try checkStationaryCalendar(mode: "day", enterKeyboardFocus: true)
+    }
+
+    func testStationaryWeekPreservesReadingPositionAcrossRefreshCompletionAndUndo() throws {
+        try checkStationaryCalendar(mode: "week")
+    }
+
+    #if PHYSICAL_STRESS_UI_TESTS
+    func testStationaryDayCompletionControlWithoutOverlappingReads() throws {
+        try checkStationaryCalendar(mode: "day", overlapControl: true)
+    }
+
+    func testStationaryWeekCompletionControlWithoutOverlappingReads() throws {
+        try checkStationaryCalendar(mode: "week", overlapControl: true)
+    }
+    #endif
+
+    func testStationaryDayDuringInterleavedRefreshAndReminderActions() throws {
+        try checkStationaryCalendar(mode: "day", interleavings: true)
+    }
+
+    func testStationaryWeekDuringInterleavedRefreshAndReminderActions() throws {
+        try checkStationaryCalendar(mode: "week", interleavings: true)
+    }
+
+    private func checkStationaryCalendar(mode: String, overlapControl: Bool = false, enterKeyboardFocus: Bool = false, interleavings: Bool = false) throws {
+        var flags = ["-planMode", mode, "-mobileDayScrollOffset", "560",
+            "--stress-calendar-updates", "--stress-calendar-reschedule", "--stress-calendar-manual-tick", "--stress-calendar-manual-undo",
+            "--stress-calendar-visible-title", "--calendar-viewport-audit"]
+        if interleavings { flags.append("--stress-calendar-interleavings") }
+        if overlapControl { flags.append("--stress-calendar-overlap-control") }
+        #if PHYSICAL_STRESS_UI_TESTS
+        let app = launch("--plan", extra: flags + ["--stress-calendar-presentation-clock"])
+        #else
+        let app = launch("--plan", extra: flags)
+        #endif
+        let grid = app.collectionViews["calendar.nativeDay.viewport"]
+        func snapshot() -> [String: Any]? {
+            guard grid.exists, let value = grid.value as? String else { return nil }
+            return try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any]
+        }
+        if enterKeyboardFocus {
+            XCTAssertTrue(grid.waitForExistence(timeout: 15))
+            app.typeKey(.tab, modifierFlags: [])
+            let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == YES")).firstMatch
+            try XCTSkipUnless(focused.waitForExistence(timeout: 3),
+                              "Tab did not establish keyboard focus on this destination")
+            let gridFocus = grid.descendants(matching: .any)
+                .matching(NSPredicate(format: "hasFocus == YES")).firstMatch
+            // Tab may start in the shell. Check entry into the calendar and a reversible
+            // move between its controls before testing the reminder interaction.
+            for _ in 0..<32 where !gridFocus.exists {
+                app.typeKey(.tab, modifierFlags: [])
+            }
+            let initial = try XCTUnwrap(gridFocus.exists ? gridFocus.frame : nil,
+                                        "Tab did not reach a calendar item")
+            XCTAssertTrue(grid.frame.intersects(initial))
+            app.typeKey(.tab, modifierFlags: [])
+            XCTAssertTrue(waitUntil { gridFocus.exists && gridFocus.frame != initial &&
+                grid.frame.intersects(gridFocus.frame) }, "Tab must move to another visible calendar control")
+            app.typeKey(.tab, modifierFlags: [.shift])
+            XCTAssertTrue(waitUntil { gridFocus.exists && gridFocus.frame == initial },
+                          "Shift-Tab must return to the original calendar control")
+            let evidence = XCTAttachment(string: focused.debugDescription)
+            evidence.name = "Keyboard focus before reminder interaction"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+        }
+        XCTAssertTrue(waitUntil(timeout: 45) { snapshot()?["stationaryUpdate"] as? String == "reminder-completion" })
+        let reminder = app.buttons["mobile.reminder.stationary-calendar"].firstMatch
+        XCTAssertTrue(reminder.isHittable)
+        #if PHYSICAL_STRESS_UI_TESTS
+        let reminderFrame = reminder.frame
+        #endif
+        reminder.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { snapshot()?["stationaryUpdate"] as? String == "reminder-undo" })
+        let undo = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(undo.isHittable)
+        #if PHYSICAL_STRESS_UI_TESTS
+        let undoFrame = undo.frame
+        #endif
+        undo.tap()
+        XCTAssertTrue(waitUntil(timeout: 20) { snapshot()?["stationaryUpdate"] as? String == "finished" })
+        #if PHYSICAL_STRESS_UI_TESTS
+        let clock = app.descendants(matching: .any)["stress.calendar.presentationClock"].firstMatch
+        let clockData = Data(try XCTUnwrap(clock.value as? String).utf8)
+        var tap = try XCTUnwrap(JSONSerialization.jsonObject(with: clockData) as? [String: Any])
+        let taps = try XCTUnwrap(tap["taps"] as? [[[Double]]])
+        XCTAssertEqual(taps.count, 2)
+        for (samples, target) in zip(taps, [reminderFrame, undoFrame]) {
+            let down = try XCTUnwrap(samples.first.flatMap { $0.count == 4 ? $0 : nil })
+            let up = try XCTUnwrap(samples.last.flatMap { $0.count == 4 ? $0 : nil })
+            XCTAssertGreaterThan(up[0], down[0])
+            XCTAssertTrue(target.contains(CGPoint(x: down[1], y: down[2])))
+        }
+        tap["reminderFrame"] = [reminderFrame.minX, reminderFrame.minY, reminderFrame.width, reminderFrame.height]
+        tap["undoFrame"] = [undoFrame.minX, undoFrame.minY, undoFrame.width, undoFrame.height]
+        try attachGeometry([tap], name: "stationary-calendar-reminder-contact")
+        #endif
+        let stats = try XCTUnwrap(snapshot()?["stationaryResult"] as? [String: Double])
+        try attachGeometry([stats], name: "Stationary Calendar provider updates and reminder completion")
+        XCTAssertEqual(stats["rescheduledItemReachableAndRestored"], 1,
+                       "A move must reach the new time on the grid or in its overflow list, then restore the original visible cell")
+        if interleavings {
+            XCTAssertEqual(stats["interleavedStages"], 4)
+            XCTAssertEqual(stats["verifiedInterleavedStates"], 4)
+            XCTAssertGreaterThan(try XCTUnwrap(stats["minimumMeetings"]), 0)
+            XCTAssertEqual(stats["missingMeetings"], 0)
+            XCTAssertEqual(stats["meetingFrameShift"], 0)
+            XCTAssertEqual(stats["uncompensatedScroll"], 0)
+        }
+        XCTAssertEqual(stats["tickAndUndo"], 1)
+        XCTAssertGreaterThan(try XCTUnwrap(stats["minimumSamplesPerStage"]), 0,
+                             "Each update window needs a real display callback to measure movement")
+        XCTAssertEqual(stats["missingAnchorFrames"], 0, "The reading anchor must stay mounted throughout the update")
+        XCTAssertEqual(stats["unchangedRevisions"], 0)
+        XCTAssertEqual(stats["confirmationRevisions"], 0)
+        XCTAssertEqual(stats["unchangedPreparedWindows"], 0)
+        XCTAssertEqual(stats["overlapReadsDelivered"], overlapControl ? 0 : 1)
+        XCTAssertEqual(stats["duplicateLayouts"], 0)
+        XCTAssertEqual(stats["duplicateConfigurations"], 0)
+        if !overlapControl {
+            XCTAssertEqual(stats["unchangedLayouts"], 0)
+            XCTAssertEqual(stats["unchangedConfigurations"], 0)
+        }
+        XCTAssertEqual(stats["membershipReloads"], 0)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(stats["maxAnchorShift"]), 2)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(stats["maxRulerShift"]), 2)
+        XCTAssertTrue(grid.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Updated meeting title"))
+            .firstMatch.waitForExistence(timeout: 5), "The same visible cell must show the provider's edited title.")
+        checkVerticalCalendarRoundTrip(grid) { state in
+            XCTAssertGreaterThan(state["visibleTiles"] as? Int ?? 0, 0)
+            XCTAssertEqual(state["visibleTilesWithoutContent"] as? Int, 0)
+        }
     }
 
     func testNativeWeekNavigation() {
@@ -877,18 +1215,30 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     private func checkNativeWeekRotation(extra: [String]) {
-        XCUIDevice.shared.orientation = .portrait
-        defer { XCUIDevice.shared.orientation = .portrait }
+        let initialOrientation = XCUIDevice.shared.orientation
+        defer {
+            if initialOrientation.isPortrait || initialOrientation.isLandscape {
+                XCUIDevice.shared.orientation = initialOrientation
+            }
+        }
         let app = launch("--plan", extra: ["--calendar-viewport-audit", "--calendar-opening-hour", "9",
                                            "--stress-calendar-fixture", "varied-v1"] + extra)
         let viewport = app.collectionViews.firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 10))
+        // Launch may select landscape for a tablet run. Establish the measured portrait
+        // state on the mounted grid before comparing its width after rotation.
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(waitUntil {
+            let screen = app.windows.firstMatch.frame
+            return screen.height > screen.width && viewport.frame.width > 0 && viewport.frame.width <= screen.width + 1
+        }, "The rotation test must start with a portrait window and grid")
         func number(_ key: String) -> Double {
             guard let value = viewport.value as? String, let data = value.data(using: .utf8),
-                  let snapshot = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                XCTFail("Missing native viewport audit"); return -1
+                  let snapshot = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let number = snapshot[key] as? NSNumber else {
+                XCTFail("Missing native viewport audit value \(key)"); return -1
             }
-            return (snapshot[key] as? NSNumber)?.doubleValue ?? -1
+            return number.doubleValue
         }
         // The fixture starts today. Use the following week so a selected column
         // has real events even late in the current week, before rotating.
@@ -912,8 +1262,10 @@ final class ScaleStressUITests: XCTestCase {
             XCUIDevice.shared.orientation = orientation
             let expectedPortrait = orientation == .portrait
             let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                expectedPortrait ? abs(number("width") - portraitWidth) < 2
-                                 : abs(number("width") - portraitWidth) > 20
+                let screen = app.windows.firstMatch.frame
+                return expectedPortrait
+                    ? screen.height > screen.width && abs(number("width") - portraitWidth) < 2
+                    : screen.width > screen.height && abs(number("width") - portraitWidth) > 20
             }, object: viewport)
             let resizeResult = XCTWaiter.wait(for: [resized], timeout: 10)
             retainRotationState("week-after-rotation-\(orientation.rawValue)")
@@ -1481,14 +1833,25 @@ final class ScaleStressUITests: XCTestCase {
 
 
     private func checkDayEventAccessibility(extra: [String]) {
-        let app = launch("--plan", extra: ["-mobileDayScrollOffset", "560"] + extra)
+        let app = launch("--plan", extra: ["-mobileDayScrollOffset", "56", "--stress-actionable-calendar"] + extra)
         app.segmentedControls.buttons["Day"].tap()
-        for title in ["Stress event 61", "Stress event 60"] {
-            // A short block has one text child; the tall block has title, time and location.
-            // The original bug is exposed only by the latter, so cover both.
-            let event = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+        let viewport = app.calendarTimeGrid()
+        for (title, short) in [("Stress event 7", true), ("Stress event 40", false)] {
+            // A half-hour meeting and the overnight meeting that begins at 06:40
+            // exercise both text layouts. Its first-day portion also fits the
+            // prepared renderer's image budget on a 3× display.
+            let event = viewport.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+            if !short {
+                for _ in 0..<4 where !event.exists || !event.isHittable { viewport.swipeUp() }
+            }
             XCTAssertTrue(event.waitForExistence(timeout: 10))
             XCTAssertTrue(event.isHittable)
+            if short {
+                XCTAssertLessThan(event.frame.height, 56, "The short artwork must fit within one hour")
+            } else {
+                XCTAssertGreaterThan(event.frame.height, viewport.frame.height / 2,
+                                     "The overnight artwork must span the visible timeline")
+            }
             if extra.contains("--calendar-prepared-artwork") {
                 requireMountedArtwork(in: app, title: title)
             }
@@ -1519,7 +1882,8 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     private func checkVariedDay(extra: [String] = []) {
-        let app = launch("--plan", extra: ["--stress-calendar-fixture", "varied-v1", "-mobileDayScrollOffset", "560"]
+        let app = launch("--plan", extra: ["--stress-calendar-fixture", "varied-v1", "--calendar-viewport-audit",
+                                          "--stress-actionable-calendar", "-mobileDayScrollOffset", "560"]
                          + extra)
         let metadata = app.staticTexts["stress.ready"].value as? String ?? ""
         guard let data = metadata.data(using: .utf8),
@@ -1536,11 +1900,11 @@ final class ScaleStressUITests: XCTestCase {
         app.segmentedControls.buttons["Day"].tap()
         let viewport = app.collectionViews.firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 10))
-        let events = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", " · "))
+        let events = viewport.buttons.matching(NSPredicate(format: "label CONTAINS %@", " · "))
         XCTAssertTrue(events.allElementsBoundByIndex.contains(where: { $0.isHittable }), "Initial viewport must contain actual varied events")
         let options = XCTMeasureOptions(); options.iterationCount = 3
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
-            viewport.swipeUp(); viewport.swipeDown()
+            checkVerticalCalendarRoundTrip(viewport)
         }
         guard let event = events.allElementsBoundByIndex.first(where: { $0.isHittable }),
               let suffix = event.label.range(of: #" · [0-9]+-[0-9]+"#, options: .regularExpression) else {
@@ -1599,7 +1963,24 @@ final class ScaleStressUITests: XCTestCase {
         // Read the cell and its descendants in one snapshot. Index-based live queries
         // can resolve to a different reusable cell between successive frame reads.
         let tree = try grid.snapshot()
-        var checked = 0, clipped = 0
+        // The date and its +N button jointly occupy one actual day column.
+        // Checking only the button against its cell misses a spill by both of them.
+        var dayFrames: [String: CGRect] = [:]
+        func collectDayHeaders(_ node: XCUIElementSnapshot) {
+            if node.elementType == .button, node.identifier.hasPrefix("calendar.day."),
+               let key = node.identifier.split(separator: ".").last,
+               key.count == 10, key.contains("-"), node.frame.width > 0 {
+                let date = String(key)
+                dayFrames[date] = dayFrames[date]?.union(node.frame) ?? node.frame
+            }
+            for child in node.children { collectDayHeaders(child) }
+        }
+        collectDayHeaders(try app.snapshot())
+        XCTAssertFalse(dayFrames.isEmpty, "The actual date header must supply the day boundaries")
+        let left = max(tree.frame.minX, dayFrames.values.map(\.minX).min() ?? tree.frame.minX)
+        let right = min(tree.frame.maxX, dayFrames.values.map(\.maxX).max() ?? tree.frame.maxX)
+        var checked = 0
+        var narrowest = CGFloat.infinity
         var widestSpill: CGFloat = 0
         var violations: [String] = []
         func visit(_ node: XCUIElementSnapshot, in cell: CGRect?) {
@@ -1611,24 +1992,282 @@ final class ScaleStressUITests: XCTestCase {
                 if spill > 1 {
                     violations.append("\(node.label) cell=\(bounds) button=\(button)")
                 }
+                let start = max(left, button.minX), end = min(right, button.maxX)
+                if end > start, !dayFrames.values.contains(where: { $0.minX - 1 <= start && end <= $0.maxX + 1 }) {
+                    violations.append("\(node.label) crosses a date boundary at \(start)...\(end)")
+                }
                 widestSpill = max(widestSpill, spill)
-                if bounds.width < 23.5 { clipped += 1 }
+                narrowest = min(narrowest, bounds.width)
                 checked += 1
             }
             for child in node.children { visit(child, in: bounds) }
         }
         visit(tree, in: nil)
         XCTAssertGreaterThan(checked, 0)
-        XCTAssertGreaterThan(clipped, 0, "Exercise an event clipped at the end of its day column")
-        let evidence = XCTAttachment(string: (["checked=\(checked) clipped=\(clipped) widestSpill=\(widestSpill)"] + violations).joined(separator: "\n"))
+        let crowdedDays = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "calendar.day.overflow."))
+        XCTAssertGreaterThan(crowdedDays.count, 0, "The frame check must exercise a day where the grid runs out of lanes")
+        XCTAssertGreaterThanOrEqual(narrowest, 47.5, "Visible tiles must preserve the 48-point reading width, including display rounding")
+        let evidence = XCTAttachment(string: (["checked=\(checked) narrowest=\(narrowest) widestSpill=\(widestSpill)"] + violations).joined(separator: "\n"))
         evidence.name = "Week visible event accessibility bounds"
         evidence.lifetime = .keepAlways
         add(evidence)
         XCTAssertLessThanOrEqual(widestSpill, 1, "The exposed event must end at its visible cell boundary")
+        XCTAssertTrue(violations.isEmpty, violations.joined(separator: "\n"))
+    }
+
+    func testCrowdedWeekKeepsReadableTilesAndOverflowAtAccessibilityTextSize() throws {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let key = formatter.string(from: Date())
+        let options = ["--calendar-viewport-audit", "--stress-actionable-calendar", "--calendar-opening-hour", "1",
+                       "-planMode", "week", "-UIPreferredContentSizeCategoryName"]
+        func columnFrame(in app: XCUIApplication, overflow: XCUIElement) -> CGRect {
+            let date = app.buttons["calendar.day.items." + key]
+            return date.exists ? date.frame.union(overflow.frame) : overflow.frame
+        }
+        let standard = launch("--plan", extra: options + ["UICTContentSizeCategoryL"])
+        let standardMore = standard.buttons["calendar.day.overflow." + key]
+        XCTAssertTrue(standardMore.waitForExistence(timeout: 10))
+        let standardWidth = columnFrame(in: standard, overflow: standardMore).width
+        standard.terminate()
+
+        let app = launch("--plan", extra: options + ["UICTContentSizeCategoryAccessibilityXXXL"])
+        let more = app.buttons["calendar.day.overflow." + key]
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        XCTAssertTrue(more.isHittable)
+        XCTAssertGreaterThanOrEqual(more.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(more.frame.height, 44)
+
+        let column = columnFrame(in: app, overflow: more)
+        XCTAssertLessThan(column.width, standardWidth - 1, "The enlarged hour gutter must change the mounted layout")
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event 0,")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        XCTAssertTrue(tile.isHittable)
+        // Grid text grows through XXXL. A single tile may use the whole column between its insets.
+        let traits = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let readingWidth = UIFontMetrics(forTextStyle: .caption2).scaledValue(for: 48, compatibleWith: traits)
+        let minimum = min(readingWidth, column.width - 6)
+        XCTAssertGreaterThanOrEqual(tile.frame.width + 0.5, minimum)
+        XCTAssertGreaterThanOrEqual(tile.frame.minX, column.minX - 0.5)
+        XCTAssertLessThanOrEqual(tile.frame.maxX, column.maxX + 0.5)
+        let measurement = XCTAttachment(string: "standardColumn=\(standardWidth) enlargedColumn=\(column.width) tile=\(tile.frame.width) readingWidth=\(readingWidth)")
+        measurement.name = "Crowded Week accessibility text geometry"
+        measurement.lifetime = .keepAlways
+        add(measurement)
+        capture("crowded-week-accessibility-text")
+
+        more.tap()
+        let list = app.descendants(matching: .any)["calendar.day.overflow.list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let row = list.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event ")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let title = row.label
+        XCTAssertNotEqual(title, "Stress event 0")
+        row.tap()
+        XCTAssertTrue(waitUntil { !list.exists })
+        XCTAssertTrue(app.buttons["sheet.close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[title].firstMatch.exists)
+    }
+
+    func testCrowdedWeekKeepsOverflowedMeetingsReachable() throws {
+        let app = launch("--plan", extra: ["--calendar-viewport-audit", "--stress-actionable-calendar",
+            "--calendar-opening-hour", "1", "-planMode", "week"])
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let key = formatter.string(from: Date())
+        let date = app.buttons["calendar.day.items." + key]
+        let overflow = app.buttons["calendar.day.overflow." + key]
+        XCTAssertTrue(overflow.waitForExistence(timeout: 10))
+        XCTAssertTrue(overflow.isHittable)
+        let count = try XCTUnwrap(Int(overflow.label.split(separator: " ").first.map(String.init) ?? ""))
+        XCTAssertGreaterThan(count, 0)
+        XCTAssertGreaterThanOrEqual(overflow.frame.width + 1e-6, 44)
+        XCTAssertGreaterThanOrEqual(overflow.frame.height + 1e-6, 44)
+        capture("crowded-week-dates")
+        let all = app.descendants(matching: .any)["calendar.day.items.list"].firstMatch
+        let list = app.descendants(matching: .any)["calendar.day.overflow.list"].firstMatch
+        let visibleTitle = "Stress event 0" // first lane, starting at midnight
+        date.tap()
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(all.staticTexts[visibleTitle].firstMatch.exists)
+        app.buttons["calendar.day.items.done"].tap()
+        XCTAssertTrue(waitUntil { !all.exists })
+        overflow.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        capture("crowded-week-overflow-list")
+        app.buttons["calendar.day.items.showAll"].tap()
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(all.staticTexts[visibleTitle].firstMatch.exists)
+        app.buttons["calendar.day.items.done"].tap()
+        XCTAssertTrue(waitUntil { !all.exists })
+
+        overflow.tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let firstRow = list.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event ")).firstMatch
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 5))
+        let firstTitle = firstRow.label
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText(visibleTitle)
+        XCTAssertTrue(waitUntil {
+            search.value as? String == visibleTitle && !list.staticTexts[firstTitle].firstMatch.exists
+        }, "Wait for the filter to replace the original rows")
+        XCTAssertFalse(list.staticTexts[visibleTitle].firstMatch.exists, "The overflow list must exclude a meeting kept on the grid")
+
+        // Ten long meetings overlap the final half-hour meeting in this fixture.
+        // It falls outside the complete lanes available in both phone and tablet Week.
+        let title = "Stress event 99"
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: visibleTitle.count))
+        search.typeText(title)
+        let row = list.staticTexts[title].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(waitUntil { !list.exists })
+        XCTAssertTrue(app.buttons["sheet.close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[title].firstMatch.exists)
+        capture("overflowed-week-meeting")
+    }
+
+    func testCrowdedDayOpensAnOverflowedMeetingFromTheDateBar() throws {
+        // Even the full landscape iPad Day must exceed its lane capacity.
+        let app = launch("--plan", extra: ["--calendar-viewport-audit", "--stress-actionable-calendar",
+            "--stress-calendar-fixture", "varied-v1", "--stress-events-per-day", "1000",
+            "--stress-event-days", "2", "-planMode", "day"])
+        XCTAssertTrue(app.descendants(matching: .any)["plan.surface.day"].firstMatch.waitForExistence(timeout: 10))
+        let button = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day.overflow.")).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        XCTAssertTrue(button.isHittable)
+        XCTAssertGreaterThan(try XCTUnwrap(Int(button.label.split(separator: " ").first.map(String.init) ?? "")), 0)
+        capture("crowded-day-date-bar")
+        button.tap()
+        let list = app.descendants(matching: .any)["calendar.day.overflow.list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let row = list.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day.item.")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let title = row.staticTexts.firstMatch.label
+        XCTAssertFalse(title.isEmpty)
+        row.tap()
+        XCTAssertTrue(waitUntil { !list.exists })
+        XCTAssertTrue(app.buttons["sheet.close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[title].firstMatch.exists)
+        capture("overflowed-day-meeting")
+    }
+
+    func testOpenOverflowListTracksAProviderEditAfterReturningToCalendar() {
+        let title = "Stress event 99", revised = "Stress event 99 revised"
+        let app = launch("--plan", extra: ["--stress-actionable-calendar", "-planMode", "week",
+            "--stress-calendar-foreground-rename", title, revised])
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let overflow = app.buttons["calendar.day.overflow." + formatter.string(from: Date())]
+        XCTAssertTrue(overflow.waitForExistence(timeout: 10))
+        overflow.tap()
+        let list = app.descendants(matching: .any)["calendar.day.overflow.list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText(title)
+        XCTAssertTrue(list.staticTexts[title].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(list.staticTexts[revised].firstMatch.exists)
+        returnFromHome(to: app)
+        let updated = list.staticTexts[revised].firstMatch
+        XCTAssertTrue(updated.waitForExistence(timeout: 10), "An open list must follow the new provider snapshot")
+        XCTAssertFalse(list.staticTexts[title].firstMatch.exists)
+        updated.tap()
+        XCTAssertTrue(waitUntil { !list.exists })
+        XCTAssertTrue(app.buttons["sheet.close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[revised].firstMatch.exists)
+    }
+
+    func testUnchangedCalendarTileOpensTheUpdatedMeetingDetails() throws {
+        let title = "Stress event 0"
+        let app = launch("--plan", extra: ["--calendar-viewport-audit", "--stress-actionable-calendar",
+            "--calendar-opening-hour", "1", "-planMode", "day", "-mobileDayScrollOffset", "0",
+            "--stress-calendar-foreground-join", title])
+        let grid = app.collectionViews["calendar.nativeDay.viewport"]
+        let tile = grid.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+        XCTAssertTrue(waitUntil { tile.isHittable })
+        let label = tile.label
+        tile.tap()
+        let close = app.buttons["sheet.close"].firstMatch
+        let join = app.buttons["eventDetail.join"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[title].firstMatch.exists)
+        XCTAssertFalse(join.exists)
+        close.tap()
+        XCTAssertTrue(waitUntil { tile.isHittable })
+        returnFromHome(to: app)
+        XCTAssertTrue(waitUntil {
+            guard let value = grid.value as? String,
+                  let state = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any]
+            else { return false }
+            return state["stationaryUpdate"] as? String == "meeting-join-added"
+        })
+        XCTAssertEqual(tile.label, label)
+        tile.tap()
+        XCTAssertTrue(join.waitForExistence(timeout: 5), "Opening the unchanged tile must use the new meeting link")
+        XCTAssertTrue(app.staticTexts[title].firstMatch.exists)
+    }
+
+    func testOpenOverflowListTracksAMeetingMovingIntoAndOutOfOverlap() throws {
+        let title = "Stress event 1"
+        let app = launch("--plan", extra: ["--stress-actionable-calendar", "-planMode", "week",
+            "--stress-calendar-foreground-move", title, "990"])
+        let today = Date()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let key = formatter.string(from: today)
+        let all = app.descendants(matching: .any)["calendar.day.items.list"].firstMatch
+        let list = app.descendants(matching: .any)["calendar.day.overflow.list"].firstMatch
+        func time(_ hour: Int, _ minute: Int) throws -> String {
+            try XCTUnwrap(Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: today))
+                .formatted(.dateTime.hour().minute())
+        }
+        func checkTime(in container: XCUIElement, _ expected: String, nearEnd: Bool = false) {
+            XCTAssertTrue(container.waitForExistence(timeout: 5))
+            let row = container.buttons.containing(.staticText, identifier: title).firstMatch
+            // The moved meeting is in the last half-hour of this 100-meeting day.
+            // SwiftUI lists create their rows as the reader scrolls.
+            for _ in 0..<20 {
+                if row.exists && row.isHittable { break }
+                if nearEnd { container.swipeUp() } else { container.swipeDown() }
+            }
+            XCTAssertTrue(row.exists && row.isHittable, "The timed meeting must be on screen")
+            XCTAssertTrue(row.staticTexts[expected].firstMatch.exists, "The row must show the provider’s actual time")
+        }
+        let date = app.buttons["calendar.day.items." + key]
+        XCTAssertTrue(date.waitForExistence(timeout: 10))
+        date.tap()
+        checkTime(in: all, try time(0, 10))
+        app.buttons["calendar.day.items.done"].tap()
+        XCTAssertTrue(waitUntil { !all.exists })
+        app.buttons["calendar.day.overflow." + key].tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        XCTAssertFalse(list.staticTexts[title].firstMatch.exists)
+        returnFromHome(to: app)
+        checkTime(in: list, try time(16, 30), nearEnd: true)
+        capture("rescheduled-meeting-in-overflow")
+        returnFromHome(to: app)
+        XCTAssertTrue(waitUntil { list.exists && !list.staticTexts[title].firstMatch.exists })
+        let showAll = app.buttons["calendar.day.items.showAll"]
+        XCTAssertTrue(showAll.waitForExistence(timeout: 5))
+        showAll.tap()
+        checkTime(in: all, try time(0, 10))
+    }
+
+    private func returnFromHome(to app: XCUIApplication) {
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(waitUntil { app.state == .runningBackground || app.state == .runningBackgroundSuspended })
+        app.activate()
     }
 
     func testNativeWeekMoveRecovery() {
-        let app = launch("--plan", extra: ["--calendar-native-move-audit",
+        let app = launch("--plan", extra: ["--calendar-native-move-audit", "--stress-actionable-calendar",
             "--calendar-recovery-fixture", UUID().uuidString])
         let week = app.segmentedControls.buttons["Week"]
         XCTAssertTrue(week.waitForExistence(timeout: 10))
@@ -1706,9 +2345,9 @@ final class ScaleStressUITests: XCTestCase {
 
     private func checkDayMoveFailure(swiftUIControl: Bool = false, beyondViewport: Bool = false,
                                      exclusive: Bool = false, parentFeedback: Bool = false, recovery: Bool = false) {
-        // Start at noon. The synthetic 12:10 meeting and its drag destination must both
-        // fit on screen, including when the landscape grid shows only part of an hour.
-        let app = launch("--plan", extra: ["-mobileDayScrollOffset", "672", "--calendar-native-move-audit",
+        // The 01:10 meeting has a readable tile even on a compact phone. Keep its
+        // one-hour drag and destination inside the viewport on the unchanged dense day.
+        let app = launch("--plan", extra: ["-mobileDayScrollOffset", "56", "--calendar-native-move-audit", "--stress-actionable-calendar",
                                          "--calendar-move-render-probe"]
                          + (swiftUIControl ? ["--calendar-swiftui-day-move"] : [])
                          + (exclusive ? ["--calendar-move-exclusive"] : [])
@@ -1717,11 +2356,11 @@ final class ScaleStressUITests: XCTestCase {
         app.segmentedControls.buttons["Day"].tap()
         let viewport = app.collectionViews.firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 10))
-        let event = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event 73,")).firstMatch
+        let event = viewport.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event 7,")).firstMatch
         XCTAssertTrue(event.waitForExistence(timeout: 10))
         XCTAssertTrue(event.isHittable)
         let originalFrame = event.frame
-        let hour = app.staticTexts["12 PM"].firstMatch
+        let hour = app.staticTexts["1 AM"].firstMatch
         let control = swiftUIControl || exclusive
         if control { XCTAssertTrue(hour.exists) }
         let originalHourY = control ? hour.frame.minY - viewport.frame.minY : 0
@@ -1829,7 +2468,8 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     private func checkRetiredAgendaSetting(_ settings: [String]) {
-        let app = launch("--plan", extra: ["--calendar-viewport-audit", "-mobileDayScrollOffset", "560"] + settings)
+        let app = launch("--plan", extra: ["--calendar-viewport-audit", "--stress-actionable-calendar",
+                                           "-mobileDayScrollOffset", "56"] + settings)
         XCTAssertTrue(app.segmentedControls.buttons["Day"].isSelected)
         XCTAssertTrue(app.segmentedControls.buttons["Week"].exists)
         XCTAssertFalse(app.segmentedControls.buttons["List"].exists)
@@ -1838,38 +2478,96 @@ final class ScaleStressUITests: XCTestCase {
         let value = viewport.value as? String ?? ""
         let data = value.data(using: .utf8).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         XCTAssertGreaterThan(data?["descriptors"] as? Int ?? 0, 0, "Migration must show the populated native day")
-        let event = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event 61,")).firstMatch
-        XCTAssertTrue(event.waitForExistence(timeout: 10))
-        XCTAssertTrue(event.isHittable)
+        let events = viewport.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event "))
+        guard let event = events.allElementsBoundByIndex.first(where: {
+            $0.isHittable && viewport.frame.intersects($0.frame)
+        }) else {
+            XCTFail("The migrated Day must expose a meeting at its actual opening hour")
+            return
+        }
+        let title = String(event.label.prefix { $0 != "," })
         event.tap()
-        XCTAssertTrue(app.buttons["eventDetail.edit"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Stress event 61"].exists)
+        XCTAssertTrue(app.buttons["sheet.close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[title].exists, "The selected meeting must open from the migrated Day")
         app.buttons["sheet.close"].tap()
     }
 
     /// The actionable element deliberately ignores decorative children for VoiceOver. Read
     /// actual renderer-branch mount evidence, rather than asking AX for hidden image identifiers.
-    private func requireMountedArtwork(in app: XCUIApplication, title: String? = nil) {
+    @discardableResult
+    private func requireMountedArtwork(in app: XCUIApplication, title: String? = nil) -> Set<String> {
         let probe = app.descendants(matching: .any)["calendar.artwork.mounted"].firstMatch
         XCTAssertTrue(probe.waitForExistence(timeout: 5))
+        var titles = Set<String>()
         XCTAssertTrue(waitUntil(timeout: 10) {
             guard let raw = probe.value as? String, let data = raw.data(using: .utf8),
                   let counts = try? JSONDecoder().decode([String: Int].self, from: data) else { return false }
-            if let title {
-                return counts["Calendar.artwork.raster:" + title, default: 0]
-                    + counts["Calendar.artwork.direct:" + title, default: 0] > 0
-            }
-            return counts.values.contains { $0 > 0 }
+            titles = Set(counts.compactMap { key, count -> String? in
+                guard count > 0 else { return nil }
+                for prefix in ["Calendar.artwork.raster:", "Calendar.artwork.direct:"] where key.hasPrefix(prefix) {
+                    return String(key.dropFirst(prefix.count))
+                }
+                return nil
+            })
+            return title.map(titles.contains) ?? !titles.isEmpty
         }, "The selected event must mount real prepared artwork; fallback is not coverage")
         let evidence = XCTAttachment(string: probe.value as? String ?? "missing")
         evidence.name = "mounted-calendar-artwork"; evidence.lifetime = .keepAlways; add(evidence)
+        return titles
+    }
+
+    private func checkVerticalCalendarRoundTrip(_ viewport: XCUIElement, check: ([String: Any]) -> Void = { _ in }) {
+        func geometry() -> [String: Any]? {
+            guard let raw = viewport.value as? String else { return nil }
+            return try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+        }
+        guard let first = geometry(), let start = first["y"] as? Double,
+              let content = first["contentHeight"] as? Double, let height = first["height"] as? Double
+        else { XCTFail("Missing native Calendar scroll geometry"); return }
+        check(first)
+        let forward = content - height - start >= start
+        if forward { viewport.swipeUp() } else { viewport.swipeDown() }
+        guard let middle = geometry(), let moved = middle["y"] as? Double else { XCTFail("Missing scroll offset"); return }
+        check(middle)
+        XCTAssertGreaterThan(forward ? moved - start : start - moved, 1)
+        if forward { viewport.swipeDown() } else { viewport.swipeUp() }
+        guard let end = geometry(), let returned = end["y"] as? Double else { XCTFail("Missing return offset"); return }
+        check(end)
+        XCTAssertGreaterThan(forward ? moved - returned : returned - moved, 1)
+    }
+
+    private typealias HostReuseCounts = (dequeued: Int, retained: Int, inPlace: Int)
+
+    private func hostReuseCounts(in viewport: XCUIElement) -> HostReuseCounts? {
+        guard let raw = viewport.value as? String,
+              let state = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              let dequeued = state["dequeuedReusedCells"] as? Int,
+              let retained = state["dequeuedWithHostingContent"] as? Int,
+              let inPlace = state["reusedHostingViews"] as? Int else { return nil }
+        return (dequeued, retained, inPlace)
+    }
+
+    private func verifyHostReuse(in viewport: XCUIElement, since initial: HostReuseCounts?, preserving: Bool) {
+        guard let initial, let final = hostReuseCounts(in: viewport) else {
+            XCTFail("The native scroll comparison needs cell reuse counters"); return
+        }
+        let reused = final.dequeued - initial.dequeued, retained = final.retained - initial.retained
+        let sameView = final.inPlace - initial.inPlace
+        let evidence = XCTAttachment(string: "reused=\(reused) retained=\(retained) sameView=\(sameView)")
+        evidence.name = "Calendar hosting view reuse during scrolling"; evidence.lifetime = .keepAlways; add(evidence)
+        XCTAssertGreaterThan(reused, 0, "Scrolling must actually recycle a native cell")
+        if preserving {
+            XCTAssertGreaterThan(sameView, 0, "UIKit must update an existing hosting view in place")
+        } else {
+            XCTAssertEqual(retained, 0, "The standard policy must retire hosting content before reuse")
+        }
     }
 
     private func checkDenseCalendarScroll(extra: [String], mode: String = "Week") {
         // Exercise the actual mode-switching container. The old standalone --week audit
         // route bypasses PlannerTab and can show a picker inherited from another launch.
-        print("CALENDAR_SCROLL_PROTOCOL=4 explicit-week-event-61-reachability/clock-anchor/actionable-offline-fixture")
-        let app = launch("--plan", extra: extra)
+        print("CALENDAR_SCROLL_PROTOCOL=5 explicit-week-event-61-reachability/clock-anchor")
+        let app = launch("--plan", extra: extra + ["--calendar-viewport-audit", "--stress-actionable-calendar"])
         XCTAssertTrue(app.segmentedControls.buttons["Week"].isSelected)
         if mode != "Week" {
             app.segmentedControls.buttons[mode].tap()
@@ -1903,19 +2601,20 @@ final class ScaleStressUITests: XCTestCase {
             let row = app.staticTexts["Stress event 61"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5))
             row.tap()
-            XCTAssertTrue(app.buttons["eventDetail.edit"].waitForExistence(timeout: 5))
+            XCTAssertTrue(waitUntil { !app.descendants(matching: .any)["calendar.day.items.list"].firstMatch.exists })
+            XCTAssertTrue(app.buttons["sheet.close"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["Stress event 61"].exists)
             app.buttons["sheet.close"].tap()
         }
         let viewport = app.calendarTimeGrid()
-        // Match the actual timeline position across virtualized/reference Week hosts.
-        let target = mode == "Week" ? app.staticTexts["10 AM"].firstMatch
-            : app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event 61,")).firstMatch
+        // Use the same visible hour in both modes. A meeting at that time may
+        // legitimately appear in overflow. The measured round trip still has to
+        // travel in both directions, and the last tap below opens a real grid tile.
+        let target = app.staticTexts["10 AM"].firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 10))
         func targetVisible() -> Bool {
             let frame = target.frame
-            return mode == "Week" ? frame.height > 0 && frame.midY > viewport.frame.minY + 16
-                && frame.midY < viewport.frame.maxY - 30 : target.isHittable
+            return frame.height > 0 && frame.midY > viewport.frame.minY + 16 && frame.midY < viewport.frame.maxY - 30
         }
         for _ in 0..<12 where !targetVisible() {
             // Full flings can alternate past the required starting hour. Use the same
@@ -1933,23 +2632,28 @@ final class ScaleStressUITests: XCTestCase {
         }
         let options = XCTMeasureOptions()
         options.iterationCount = 3
+        let initialReuse = hostReuseCounts(in: viewport)
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
-            viewport.swipeUp()
-            viewport.swipeDown()
+            checkVerticalCalendarRoundTrip(viewport)
         }
+        verifyHostReuse(in: viewport, since: initialReuse, preserving: extra.contains("--calendar-preserve-cell-host"))
         capture("calendar")
-        let sprites = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event"))
-        guard let sprite = sprites.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
-            XCTFail("Event artwork must remain visible after scrolling"); return
+        let sprites = viewport.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event"))
+        let mounted = extra.contains("--calendar-prepared-artwork") ? requireMountedArtwork(in: app) : nil
+        guard let sprite = sprites.allElementsBoundByIndex.first(where: { element in
+            guard element.isHittable else { return false }
+            return mounted?.contains(String(element.label.prefix { $0 != "," })) ?? true
+        }) else {
+            XCTFail("A visible tile drawn by the selected renderer must remain actionable after scrolling")
+            return
         }
         let expectedTitle = String(sprite.label.split(separator: ",")[0])
-        if extra.contains("--calendar-prepared-artwork") { requireMountedArtwork(in: app, title: expectedTitle) }
         print("CALENDAR_SELECTED_EVENT=\(sprite.label) frame=\(sprite.frame)")
         let beforeTap = XCTAttachment(string: app.debugDescription)
         beforeTap.name = "calendar-before-event-tap"; beforeTap.lifetime = .keepAlways
         add(beforeTap)
         sprite.tap()
-        XCTAssertTrue(app.buttons["eventDetail.edit"].waitForExistence(timeout: 5),
+        XCTAssertTrue(app.buttons["sheet.close"].waitForExistence(timeout: 5),
                       "Both renderers must preserve event activation")
         let afterTap = XCTAttachment(string: app.debugDescription)
         afterTap.name = "calendar-after-event-tap"; afterTap.lifetime = .keepAlways

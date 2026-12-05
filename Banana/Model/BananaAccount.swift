@@ -28,6 +28,9 @@ final class BananaAccount: ObservableObject {
     @Published private(set) var account: BananaService.Account? {
         didSet {
             if let account {
+                #if BANANA_AI
+                if account.id != oldValue?.id { AssistantStore.shared.bindHistory(to: account.id) }
+                #endif
                 FeatureAccessStore.shared.receive(account: account.id, policy: account.featureAccess,
                                                   mailAccounts: account.google.map { $0.email.lowercased() })
             }

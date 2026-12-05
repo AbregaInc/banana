@@ -78,7 +78,7 @@ final class OnboardingStore: NSObject, ObservableObject {
     private var locationWatch: AnyCancellable?
     /// Keep one store alive for the lifetime of onboarding. Besides avoiding repeated daemon
     /// setup, this guarantees the async permission request isn't tied to a temporary store.
-    private let eventStore = EKEventStore()
+    private lazy var eventStore = EKEventStore()
 
     override init() {
         completed = UserDefaults.standard.bool(forKey: key)

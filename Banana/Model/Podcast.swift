@@ -289,9 +289,7 @@ struct Podcast: Codable, Identifiable, Hashable {
            !completed.contains(current), !skipped(episode) {
             return episode
         }
-        return selectedEpisodes(1, newest: direction == .newestFirst, reverseTies: direction == .newestFirst) {
-            !completed.contains($0.id) && !skipped($0)
-        }.first ?? selectedEpisodes(1, newest: direction == .newestFirst, reverseTies: direction == .newestFirst) {
+        return unplayed(1, roster: roster, voiceOf: voiceOf).first ?? selectedEpisodes(1, newest: direction == .newestFirst, reverseTies: direction == .newestFirst) {
             !skipped($0)
         }.first ?? selectedEpisodes(1, newest: direction == .newestFirst, reverseTies: direction == .newestFirst) { _ in true }.first
     }
@@ -401,7 +399,29 @@ struct Podcast: Codable, Identifiable, Hashable {
         // Needed for a GENDER mute too, not just a name mute: a credited episode has to be
         // canonicalised before its narrator's verdict can be looked up.
         let roster = hasVoiceFilter ? narratorRoster : []
-        return selectedEpisodes(n, newest: direction == .newestFirst, reverseTies: direction == .newestFirst) {
+        return unplayed(n, roster: roster, voiceOf: voiceOf)
+    }
+
+    private func unplayed(_ limit: Int, roster: Set<String>,
+                          voiceOf: (_ episodeID: String, _ narrator: String?) -> VoiceGender?) -> [Episode] {
+        let newest = direction == .newestFirst
+        guard limit > 0 else { return [] }
+        if let snapshot = episodeSnapshot, !completed.isEmpty, !hasVoiceFilter {
+            do {
+                // Often the first few episodes are all new, even for a listener with a long history.
+                let first = try snapshot.page(newest: newest, reverseTies: newest, limit: min(limit, 64))
+                if (first.count == limit || first.count == snapshot.count), first.allSatisfy({ !completed.contains($0.id) }) {
+                    return first
+                }
+                // Filter on the indexed catalog before reading episode bodies, as the browser does.
+                let excluded = String(decoding: try JSONEncoder().encode(completed), as: UTF8.self)
+                return try snapshot.browsePage(newest: newest, excludingJSON: excluded, offset: 0, limit: limit)
+            } catch {
+                Self.catalogLog.error("Episode selection failed: \(error.localizedDescription, privacy: .public)")
+                return []
+            }
+        }
+        return selectedEpisodes(limit, newest: newest, reverseTies: newest) {
             !completed.contains($0.id) && !isSkipped($0, roster: roster, voiceOf: voiceOf)
         }
     }

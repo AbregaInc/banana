@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, DAY, HOUR } from "./helpers.js";
-import { TTL, contactPhotos } from "../src/sender-images.js";
+import { TTL, contactPhotos, senderImages, sweepSenderImages } from "../src/sender-images.js";
 import { addressParts, isAutomated, isProvider, svgProblem, fetchable, bestIconLink, sniff, sha256Hex, tags } from "../src/sender-sources.js";
 import { nodeSvgRasterizer } from "../src/svg-raster.js";
 
@@ -369,4 +369,134 @@ test("a tall SVG is not drawn: a logo is square, at most twice as tall as wide",
   await assert.rejects(raster(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="100000"><rect width="1" height="100000"/></svg>`, 128));
   const png = await raster(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>`, 128);
   assert.ok(png.length > 0);
+});
+
+
+test("a refresh keeps the first photo per normalized address and source across provider pages", async () => {
+  const { s } = world();
+  const who = await owner(s, "proof", "fixture-sub", "owner@plan.example", CONTACTS);
+  const { createVault } = await import("../src/crypto.js");
+  const images = senderImages(s.deps, createVault(s.deps.config.tokenKey, s.deps.random));
+  const email = value => ({ value, metadata: { source: { type: "PROFILE", id: "profile" } } });
+  const photo = (type, name) => ({ url: "https://lh3.googleusercontent.com/" + name,
+    metadata: { source: { type, id: "profile" } } });
+  const earlier = { emailAddresses: [email("Guest@plan.example"), email("guest@plan.example")],
+    photos: [photo("CONTACT", "private"), photo("PROFILE", "public")] };
+  const later = { emailAddresses: [email("guest@plan.example")], photos: [photo("CONTACT", "other")] };
+  const empty = { emailAddresses: [email("empty@plan.example")], photos: [{ ...photo("CONTACT", "default"), default: true }] };
+  s.google.contacts = async (_token, kind, page) => kind === "connections" && !page
+    ? { people: [earlier, empty], next: "next" } : { people: [later] };
+  await images.syncContacts(who.account.id);
+  const hash = await sha256Hex("guest@plan.example");
+  const rows = await s.db.all("SELECT address_hash,source,photo_url FROM sender_contacts ORDER BY source");
+  assert.deepEqual(rows.map(row => [row.address_hash, row.source, row.photo_url]), [
+    [hash, "contact", earlier.photos[0].url],
+    [hash, "profile", earlier.photos[1].url],
+  ]);
+});
+
+test("a Contacts refresh finishing after disconnection cannot commit its source mappings", async () => {
+  const {s}=world();
+  const who=await owner(s,"granted","grant-sub","user@plan.example",CONTACTS);
+  const {createVault}=await import("../src/crypto.js");
+  const images=senderImages(s.deps,createVault(s.deps.config.tokenKey,s.deps.random));
+  let started, resume;
+  const waiting=new Promise(resolve=>{started=resolve;});
+  const allowed=new Promise(resolve=>{resume=resolve;});
+  s.google.contacts=async()=>{started();await allowed;return {people:[{emailAddresses:[{value:"fixture@plan.example"}],
+    photos:[{url:"https://lh3.googleusercontent.com/fixture",metadata:{source:{type:"CONTACT"}}}]}]};};
+  const reading=images.syncContacts(who.account.id);
+  await waiting;
+  try {assert.equal((await s.call("DELETE","/v1/google",{session:who.session,body:{email:"user@plan.example"}})).status,204);}
+  finally {resume();}
+  await reading;
+  assert.equal(await s.count("sender_contacts"),0);
+  assert.equal(await s.count("sender_contact_syncs"),0);
+});
+
+test("a provider refusal retires another Contacts import already reading the same grant", async () => {
+  const {s}=world();
+  const who=await owner(s,"grant","grant-sub","noor@plan.example",MAIL+" https://www.googleapis.com/auth/contacts.readonly");
+  const {createVault}=await import("../src/crypto.js");
+  const {GoogleRefused}=await import("../src/google.js");
+  const images=senderImages(s.deps,createVault(s.deps.config.tokenKey,s.deps.random));
+  const started=Promise.withResolvers(), finish=Promise.withResolvers();
+  let reads=0;
+  s.google.contacts=async()=>{
+    if (++reads>1) throw new GoogleRefused("contacts");
+    started.resolve(); await finish.promise;
+    return {people:[{emailAddresses:[{value:"contact@plan.example"}],photos:[
+      {url:"https://lh3.googleusercontent.com/fixture",metadata:{source:{type:"CONTACT"}}}]}]};
+  };
+  const prior=images.syncContacts(who.account.id);
+  await started.promise;
+  try { await images.syncContacts(who.account.id); } finally { finish.resolve(); }
+  await prior;
+  await images.syncContacts(who.account.id);
+  assert.equal(reads,2);
+  assert.equal(await s.count("sender_contacts"),0);
+});
+
+test("sender expiry collects shared bytes after the last reference and retries failed deletions",async()=>{
+  const {s,w}=world(), who=await owner(s,"a","sender-sub","user@plan.example");
+  const address="fixture@gmail.com", hash=await sha256Hex(address);
+  w.routes.set(`https://gravatar.com/avatar/${hash}?d=404&s=128`,w.image(png()));
+  const image=(await ask(s,who,[address])).json.senders[0].image;
+  const {object_key}=await s.db.first("SELECT object_key FROM sender_objects WHERE image=?",image);
+  s.advance(TTL.found+1);
+  const remove=s.deps.blobs.delete;
+  s.deps.blobs.delete=async()=>{throw new Error("temporarily unavailable");};
+  await assert.rejects(sweepSenderImages(s.deps),/temporarily unavailable/);
+  assert.equal(await s.count("sender_object_trash"),1);
+  s.deps.blobs.delete=remove;
+  const refreshed=(await ask(s,who,[address])).json.senders[0].image;
+  await sweepSenderImages(s.deps);
+  assert.equal(refreshed,image);
+  assert.equal(await s.deps.blobs.head(object_key),null);
+  assert.equal((await imageOf(s,who,image)).status,200);
+});
+
+test("retiring a Contacts grant can finish after reconnect without deleting the new private copy",async()=>{
+  const {s,w}=world(), ownerSession=await owner(s,"a","photo-sub","noor@plan.example",CONTACTS);
+  const photo="https://lh3.googleusercontent.com/contact", address="contact@plan.example";
+  w.routes.set(photo+"?sz=128",w.image(png(128,128,"private")));
+  s.google.contactBook.connections=[{emailAddresses:[{value:address}],photos:[{url:photo,metadata:{source:{type:"CONTACT"}}}]}];
+  const digest=(await ask(s,ownerSession,[address])).json.senders[0].image;
+  const account=ownerSession.account.id;
+  const physical=()=>s.db.first("SELECT object_key FROM sender_private_objects WHERE account_id=? AND image=?",account,digest);
+  const old=(await physical()).object_key;
+  await s.db.run("UPDATE google_links SET scopes=? WHERE sub='photo-sub'",MAIL);
+  assert.equal((await imageOf(s,ownerSession,digest)).status,404);
+  const remove=s.deps.blobs.delete;
+  s.deps.blobs.delete=async()=>{throw new Error("storage offline");};
+  try {await assert.rejects(sweepSenderImages(s.deps),/storage offline/);}
+  finally {s.deps.blobs.delete=remove;}
+  await s.db.run("UPDATE google_links SET scopes=? WHERE sub='photo-sub'",CONTACTS);
+  assert.equal((await ask(s,ownerSession,[address])).json.senders[0].image,digest);
+  assert.notEqual((await physical()).object_key,old);
+  await sweepSenderImages(s.deps);
+  assert.equal(await s.deps.blobs.head(old),null);
+  assert.equal((await imageOf(s,ownerSession,digest)).status,200);
+  assert.equal(await s.count("sender_retired_grants"),0);
+});
+
+test("sender maintenance pages and reference checks use their SQLite indexes",async()=>{
+  const {s}=world();
+  const seen=[];
+  const explain=async(sql,params)=>{
+    if (/SELECT object_key FROM sender_(?:private_)?objects WHERE object_key>|DELETE FROM sender_(?:images|objects|private_objects) WHERE/.test(sql)) {
+      const rows=await s.db.all("EXPLAIN QUERY PLAN "+sql,...params);
+      seen.push(...rows.map(r=>r.detail));
+    }
+  };
+  const db={...s.db,
+    async all(sql,...args){await explain(sql,args);return s.db.all(sql,...args);},
+    async run(sql,...args){await explain(sql,args);return s.db.run(sql,...args);},
+    async batch(list){for(const op of list) await explain(op.sql,op.params??[]);return s.db.batch(list);},
+  };
+  await sweepSenderImages({...s.deps,db});
+  for(const index of ["sender_images_expiry","sender_images_image","sender_contacts_image"]) {
+    assert.ok(seen.some(row=>row.includes(index)),index);
+  }
+  assert.ok(seen.some(row=>row.includes("sender_private_objects") && row.includes("object_key>?")));
 });

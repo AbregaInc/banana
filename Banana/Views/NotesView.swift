@@ -8,8 +8,6 @@ struct NotesView: View {
     /// The room this screen has (docs/design/ADAPTIVE-LAYOUT.md).
     @Environment(\.layoutClass) private var layoutClass
     @ObservedObject private var store = VoiceNoteStore.shared
-    @EnvironmentObject private var player: PlayerController
-    @EnvironmentObject private var library: PodcastLibrary
     @EnvironmentObject private var smart: SmartScheduleStore
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var shell = ShellNavigation.shared

@@ -47,6 +47,7 @@ struct MailStores: Sendable {
     /// a list read, and a search can join what it finds to the index.
     let searchReader: DatabaseQueue
 
+    let displayCacheWriter = MailDisplayCacheWriter()
     let directories: MailDirectories
 
     /// What the search reader calls the files it attaches. `idx` is the name 9.2's query uses.

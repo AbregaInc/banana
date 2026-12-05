@@ -135,6 +135,9 @@ struct MailScope: Hashable, Codable, Sendable {
     /// Exclusive keyset boundary for an older browsing window. Retained history
     /// remains on disk; this is not an additional Gmail search term.
     var before: MailOrderKey? = nil
+    /// A suggestion for an unsubmitted shell draft searches only content already on this device.
+    /// Optional so existing saved scopes decode with their original provider behavior.
+    var localSearchOnly: Bool? = nil
 }
 
 /// A count that says when it cannot be vouched for: `isAtLeast` while a scan stopped early or a
@@ -165,7 +168,7 @@ struct MailTextBlock: Equatable, Codable, Sendable {
         /// Boilerplate a sender puts under its message: unsubscribe lines, postal address, legal text.
         case fineprint
         /// A picture of the message's own content, in reading order. Its `runs` are empty.
-        case picture(MailPicture)
+        indirect case picture(MailPicture)
         /// A table of data (rows and columns of figures or labels), drawn as a grid. Its `runs` are
         /// the same cells as text, a row to a line, for search, quoting and plain text.
         case table(MailTable)
@@ -386,7 +389,7 @@ enum MailBody: Equatable, Sendable {
     case text(MailText, quoteStartsAt: Int?, notices: [MailBodyNotice])
     /// `document` is a whole HTML document for one web view (10.5). It holds no script and no
     /// reachable remote reference; its pictures come only from `MailSource.resource`.
-    case designed(document: String, pictures: MailPictures, hasQuote: Bool,
+    indirect case designed(document: String, pictures: MailPictures, hasQuote: Bool,
                   plain: MailText, notices: [MailBodyNotice])
 }
 
@@ -1075,6 +1078,8 @@ enum MailLinkRules {}
 
 /// Everything a screen may ask of mail. Every requirement has a default in
 /// MailSource+NotYet.swift, so a source builds a member by declaring it and holds no stubs.
+typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
+
 @MainActor protocol MailSource: AnyObject {
     /// Optional for sources without background downloads.
     var syncProgress: MailSyncProgress? { get }
@@ -1125,6 +1130,9 @@ enum MailLinkRules {}
     func conversation(_ id: MailConversationID) async -> MailConversation?
     /// A message's body, ready-made. Never fetches; `.notOnDevice` when it is not here.
     func body(_ id: MailMessageID) async -> MailBody
+    /// A verified opening may be displayed while the remainder of the same local body decodes.
+    /// The returned body is always the complete result. Ordinary sources can use the default.
+    func body(_ id: MailMessageID, onOpening: @escaping MailBodyOpening) async -> MailBody
     /// Sanitized original layout, prepared on demand off the UI thread.
     func originalHTML(_ id: MailMessageID) async throws -> String?
     /// Source HTML for an explicitly submitted diagnostic report, never displayed directly.
@@ -1237,6 +1245,8 @@ enum MailLinkRules {}
 
 /// Every number a screen and the engine share.
 enum MailTuning {
+    /// Opening a large native body must cover every block used to decide its verification card.
+    static let readerOpeningBlocks = 256
     static let firstPageRows = 50
     static let listStep = 100
     /// Maximum rows in one browsing window, not a retained-history limit.

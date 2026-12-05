@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as space from "../space.js";
+import { spaceLimits } from "../space-budget.js";
 import { TRASH_BATCH, trashStep } from "../trash.js";
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -38,10 +39,18 @@ export function sqlitePort(db) {
  * @param {string} dir where the space files live
  * @param {{blobs: ReturnType<typeof import("./blobs-fs.js").fsBlobs>}} options
  */
-export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, log = console.log }) {
+export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, log = console.log, limits = spaceLimits(process.env) }) {
   mkdirSync(dir, { recursive: true });
   const open = new Map();     // id → {db, port}
   const running = new Map();  // id → the trash loop's promise
+
+  const timers = new Map();
+  function schedule(id, at) {
+    if (timers.has(id) && timers.get(id).at <= at) return;
+    clearTimeout(timers.get(id)?.handle);
+    const handle = setTimeout(() => { timers.delete(id); drain(id); }, Math.min(2 ** 31 - 1, Math.max(1, at - now()))).unref();
+    timers.set(id, { handle, at });
+  }
 
   function get(id) {
     if (!ID.test(id)) throw new Error("bad space id");
@@ -63,17 +72,22 @@ export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, 
         again.delete(id);
         const s = open.get(id);
         if (!s) return;
+        const unnamed = space.collectUnnamed(s.port, now(), batch);
         const step = await trashStep(s.port, blobs, { now: now(), limit: batch, log });
         if (step.wiped) {
+          clearTimeout(timers.get(id)?.handle);
+          timers.delete(id);
           s.db.close();
           open.delete(id);
           for (const suffix of ["", "-wal", "-shm"]) rmSync(join(dir, `${id}.sqlite${suffix}`), { force: true });
           writeFileSync(join(dir, `${id}.closed`), String(now()));   // as the Durable Object's mark
           return;
         }
+        const expires = space.expireRecycled(s.port,now(),batch);
+        if (expires != null) schedule(id,expires);
+        if (unnamed.next !== null) schedule(id, unnamed.next);
+        if (step.next !== null && step.next - now() > 5000) { schedule(id, step.next); return; }
         if (step.next === null && !again.has(id)) return;
-        // A failure waits as the alarm would, out of the loop (a timer that doesn't hold the process).
-        if (step.next !== null && step.next - now() > 5000) { setTimeout(() => drain(id), step.next - now()).unref(); return; }
       }
     })().catch((error) => log(`trash: failed (${error.name})`)).finally(() => running.delete(id));
     running.set(id, work);
@@ -86,14 +100,31 @@ export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, 
       return {
         async sync(request) {
           if (existsSync(join(dir, `${id}.closed`))) throw new space.SpaceClosed();
-          const result = space.sync(port(), { ...request, space: id });
+          const result = space.sync(port(), { ...request, space: id, limits });
           if (result.trashed) drain(id);
+          if (result.answer.rejected.some(r => r.reason === "budget_initializing")) schedule(id, now());
           return result;
         },
-        async recordBlob(sha, size, at, type) {
+        async reserveBlob(sha,size,at,type) {
           if (existsSync(join(dir, `${id}.closed`))) return { ok: false, reason: "closed" };
-          return space.recordBlob(port(), sha, size, at, type, id);
+          const result = space.reserveBlob(port(),sha,size,at,type,id,limits);
+          if (result.lease) schedule(id, at + space.UPLOAD_LEASE);
+          if (result.reason === "budget_initializing") schedule(id, now());
+          return result;
         },
+        async abandonBlob(sha,lease,mayHaveBytes) {
+          if (existsSync(join(dir, `${id}.closed`))) return "closed";
+          const outcome = space.abandonBlob(port(),sha,lease,mayHaveBytes);
+          if (outcome === true) drain(id);
+          return outcome;
+        },
+        async recordBlob(sha, size, at, type, lease) {
+          if (existsSync(join(dir, `${id}.closed`))) return { ok: false, reason: "closed" };
+          const result = space.recordBlob(port(), sha, size, at, type, id, limits, lease);
+          if (result.ok) schedule(id, at + space.UNNAMED_GRACE);
+          return result;
+        },
+        async hasBlob(sha) { return !existsSync(join(dir, `${id}.closed`)) && space.hasBlob(port(), sha); },
         async consents() { return space.consents(port()); },
         async setConsent(kind, consent) { space.setConsent(port(), kind, consent); },
         async withdrawConsent(kind) {
@@ -121,6 +152,6 @@ export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, 
     },
     /** Waits for every trash loop (tests, shutdown). */
     async idle() { while (running.size) await Promise.all(running.values()); },
-    close() { for (const s of open.values()) s.db.close(); open.clear(); },
+    close() { for (const { handle } of timers.values()) clearTimeout(handle); timers.clear(); for (const s of open.values()) s.db.close(); open.clear(); },
   };
 }

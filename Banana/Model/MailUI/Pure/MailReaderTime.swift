@@ -18,8 +18,25 @@ enum MailReaderTime {
     private static let zones = ["ET":"America/New_York","CT":"America/Chicago","MT":"America/Denver","PT":"America/Los_Angeles"]
     private static let recurrence = try? NSRegularExpression(pattern: #"\b(?:every|weekly|daily|recurring|each)\b"#, options: .caseInsensitive)
 
+    // Both a day and an hour must occur in separate digit runs. Preserve
+    // Foundation's Unicode matching for paragraphs outside the ASCII fast path.
+    private static func mayContainDatedTime(_ text: String) -> Bool {
+        var sawDigits = false
+        var inDigits = false
+        for byte in text.utf8 {
+            if byte >= 128 { return text.contains(where: \.isNumber) }
+            let digit = (48...57).contains(byte)
+            if digit && !inDigits {
+                if sawDigits { return true }
+                sawDigits = true
+            }
+            inDigits = digit
+        }
+        return false
+    }
+
     static func notes(in text: String, sent: Date) -> [Note] {
-        guard text.utf8.count <= 4_096, text.contains(where: \.isNumber) else { return [] }
+        guard text.utf8.count <= 4_096, mayContainDatedTime(text) else { return [] }
         let whole = NSRange(text.startIndex..<text.endIndex, in: text)
         guard recurrence?.firstMatch(in: text, range: whole) == nil else { return [] }
         return Array(patterns.flatMap { $0.matches(in: text, range: whole) }.compactMap { match -> Note? in

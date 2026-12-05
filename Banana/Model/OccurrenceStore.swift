@@ -10,6 +10,9 @@ import UserNotifications
 /// (later) drives write-back and arming. Modeled on `SmartScheduleStore.recompute()`.
 @MainActor
 final class OccurrenceStore: ObservableObject {
+    #if DEBUG
+    private(set) var usesInjectedPlanningWindows = false
+    #endif
     static let shared = OccurrenceStore()
 
     @Published private(set) var occurrences: [Occurrence] = [] {
@@ -29,7 +32,7 @@ final class OccurrenceStore: ObservableObject {
             returnTravelIndex = MinuteMatchIndex(inbound)
         }
     }
-    private var rangeIndex: TimeRangeIndex<Occurrence>?
+    private var rangeIndex: TimeRangeIndex<Int>?
     /// Counts assignments of `occurrences`; the alert-candidate cache keys on it.
     private var occurrencesRevision = 0
     private var cachedPlanAttentionIndex: PlanAttentionIndex?
@@ -47,15 +50,32 @@ final class OccurrenceStore: ObservableObject {
     func outboundTravel(endingAt date: Date) -> Occurrence? { outboundTravelIndex.first(near: date) }
     func returnTravel(startingAt date: Date) -> Occurrence? { returnTravelIndex.first(near: date) }
 
+    private var timelineIndex: TimeRangeIndex<Int> {
+        if let rangeIndex { return rangeIndex }
+        let source = occurrences
+        let index = TimeRangeIndex(Array(source.indices), start: { source[$0].start }, end: {
+            let item = source[$0]
+            return item.hasScheduledTime ? item.resolvedEnd
+                : Date(timeIntervalSinceReferenceDate: item.start.timeIntervalSinceReferenceDate.nextUp)
+        })
+        rangeIndex = index
+        return index
+    }
+
     private func indexedOccurrences(from start: Date, to end: Date) -> [Occurrence] {
-        if rangeIndex == nil {
-            rangeIndex = TimeRangeIndex(occurrences, start: \.start, end: { occurrence in
-                // Untimed reminders are points belonging to the day of their start.
-                occurrence.hasScheduledTime ? occurrence.resolvedEnd
-                    : Date(timeIntervalSinceReferenceDate: occurrence.start.timeIntervalSinceReferenceDate.nextUp)
-            })
-        }
-        return rangeIndex!.overlapping(from: start, to: end)
+        timelineIndex.overlapping(from: start, to: end).map { occurrences[$0] }
+    }
+
+    /// Completion and its Undo keep every occurrence's position and dates. The time index
+    /// stores offsets, so its next read sees the updated values without rebuilding it.
+    private func publishCompletionChanges(_ updated: [Occurrence]) {
+        let index = rangeIndex
+        occurrences = updated
+        rangeIndex = index
+    }
+
+    var overdueTasks: [Occurrence] {
+        planAttentionIndex.overdueReminderOffsets.map { occurrences[$0] }
     }
 
     /// Takes an all-day event off what's shown at once, by title (`AllDayHiding`); the read the
@@ -118,7 +138,7 @@ final class OccurrenceStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("occurrences-snapshot.json")
     }()
-    private var lastSnapshotData: Data?
+    private var lastTimelineSnapshot: [Occurrence]?
 
     // MARK: - Shared planning-window cache
 
@@ -144,6 +164,14 @@ final class OccurrenceStore: ObservableObject {
         private enum CodingKeys: String, CodingKey {
             case start, end, base, localMeetings, googleMeetings, localExtras, googleExtras, googleAllDay
             case localUpdatedAt, googleUpdatedAt
+        }
+
+        /// Refresh timestamps and read sequence describe the fetch. Only these inputs feed the grid.
+        func hasSameContent(as other: Self) -> Bool {
+            start == other.start && end == other.end && base == other.base
+                && localMeetings == other.localMeetings && googleMeetings == other.googleMeetings
+                && localExtras == other.localExtras && googleExtras == other.googleExtras
+                && (googleAllDay ?? []) == (other.googleAllDay ?? [])
         }
 
         var mostRecentUpdate: Date {
@@ -180,6 +208,7 @@ final class OccurrenceStore: ObservableObject {
     private var planningWindows: [String: PlanningWindowEntry] = [:]
     private var planningWindowTasks: [String: Task<Void, Never>] = [:]
     private var planningWindowCacheWriteTask: Task<Void, Never>?
+    private var planningWindowCacheNeedsWrite = false
 
     #if DEBUG
     /// `--redraw-churn`: the store republishes several times a second, as a live phone's
@@ -218,9 +247,8 @@ final class OccurrenceStore: ObservableObject {
         // that popped ~100 ms later — cheaper on paper, worse to look at.
         if let data = try? Data(contentsOf: Self.snapshotURL),
            let decoded = try? JSONDecoder().decode([Occurrence].self, from: data) {
-            lastSnapshotData = data
+            lastTimelineSnapshot = decoded
             occurrences = decoded
-            byDay = Dictionary(grouping: decoded) { Calendar.current.startOfDay(for: $0.start) }
             LaunchClock.mark("occurrences.snapshot")
         }
         if let data = try? Data(contentsOf: Self.planningWindowCacheURL),
@@ -235,27 +263,34 @@ final class OccurrenceStore: ObservableObject {
         }
     }
 
-    private func saveSnapshot(_ data: Data) {
+    private func saveSnapshot(_ source: [Occurrence]) async {
         let url = Self.snapshotURL
-        Task.detached(priority: .utility) {
+        await Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(source) else { return }
             try? data.write(to: url, options: .atomic)
-        }
+        }.value
     }
 
     private func savePlanningWindowCache() {
-        let entries = planningWindows.values
-            .sorted { $0.mostRecentUpdate > $1.mostRecentUpdate }
-            .prefix(Self.maxPersistedPlanningWindows)
-        guard let data = try? JSONEncoder().encode(PlanningWindowCacheFile(
-            version: Self.planningWindowCacheVersion,
-            entries: Array(entries)
-        )) else { return }
-        let url = Self.planningWindowCacheURL
-        let previousWrite = planningWindowCacheWriteTask
-        planningWindowCacheWriteTask = Task.detached(priority: .utility) {
-            await previousWrite?.value
-            try? data.write(to: url, options: .atomic)
+        planningWindowCacheNeedsWrite = true
+        guard planningWindowCacheWriteTask == nil else { return }
+        planningWindowCacheWriteTask = Task { @MainActor in
+            while planningWindowCacheNeedsWrite {
+                planningWindowCacheNeedsWrite = false
+                let file = planningWindowCacheFile()
+                let url = Self.planningWindowCacheURL
+                await Task.detached(priority: .utility) {
+                    if let data = try? JSONEncoder().encode(file) { try? data.write(to: url, options: .atomic) }
+                }.value
+            }
+            planningWindowCacheWriteTask = nil
         }
+    }
+
+    private func planningWindowCacheFile() -> PlanningWindowCacheFile {
+        let entries = planningWindows.values.sorted { $0.mostRecentUpdate > $1.mostRecentUpdate }
+        return PlanningWindowCacheFile(version: Self.planningWindowCacheVersion,
+                                       entries: Array(entries.prefix(Self.maxPersistedPlanningWindows)))
     }
 
     weak var routines: RoutineStore?
@@ -530,13 +565,11 @@ final class OccurrenceStore: ObservableObject {
             return marked
         }
         occurrences = updated
-        byDay = Dictionary(grouping: updated) { Calendar.current.startOfDay(for: $0.start) }
     }
 
     func refreshCueOverrides() {
         let updated = withCurrentSkips(occurrences)
         occurrences = updated
-        byDay = Dictionary(grouping: updated) { Calendar.current.startOfDay(for: $0.start) }
     }
 
     /// Skips as they stand now, not as of the last recompute: a skip or a restore shows the moment
@@ -615,7 +648,6 @@ final class OccurrenceStore: ObservableObject {
             tickDisagreements = tickDisagreements.filter { back[$0.key] == nil }
             let restored = occurrences.map { back[$0.id] ?? $0 }
             occurrences = restored
-            byDay = Dictionary(grouping: restored) { Calendar.current.startOfDay(for: $0.start) }
             PlaybackDiagnostics.shared.log("☑️ tick", "\(back.count) not kept by Reminders: back to what it says")
         }
         // The windows the grids draw from stop being overlaid: have them read again.
@@ -832,7 +864,7 @@ final class OccurrenceStore: ObservableObject {
 
         // Publish the no-network result first. Existing synced travel remains in this base list,
         // so refreshing its route never opens a transient hole in either the UI or Re-plan.
-        var sorted = await publish(result, mainFetch: mainFetch, mainHorizon: mainHorizon, calendar: cal)
+        var sorted = await publish(result, mainFetch: mainFetch, mainHorizon: mainHorizon)
         phases.mark("shown")
         refreshRecentPlanningWindows()
 
@@ -866,7 +898,7 @@ final class OccurrenceStore: ObservableObject {
                 let localTravelIDs = Set(localTravel.map(\.id))
                 result.removeAll { localTravelIDs.contains($0.id) }
                 result += localTravel
-                sorted = await publish(result, calendar: cal)
+                sorted = await publish(result)
             }
             phases.mark("travel")
         }
@@ -992,12 +1024,12 @@ final class OccurrenceStore: ObservableObject {
     }
 
     static func alertCandidates(from occurrences: [Occurrence], muted: Set<String>) -> [EventAlertPlan.Candidate] {
-        occurrences.compactMap { occurrence -> EventAlertPlan.Candidate? in
+        let calendars = EventAlertPlan.CalendarFilter(muted: muted)
+        return occurrences.compactMap { occurrence -> EventAlertPlan.Candidate? in
             guard occurrence.source == .external, occurrence.behavior == .event,
                   occurrence.hasScheduledTime, !occurrence.skipped, occurrence.meeting?.isAvailabilityOnly != true,
-                  EventAlertPlan.allows(calendarID: occurrence.meeting?.calendarID,
-                                        alsoOn: occurrence.meeting?.alsoOnCalendarIDs ?? [],
-                                        muted: muted) else { return nil }
+                  calendars.allows(calendarID: occurrence.meeting?.calendarID,
+                                   alsoOn: occurrence.meeting?.alsoOnCalendarIDs ?? []) else { return nil }
             return EventAlertPlan.Candidate(
                 id: occurrence.externalEventID ?? occurrence.id,
                 title: occurrence.title,
@@ -1029,13 +1061,11 @@ final class OccurrenceStore: ObservableObject {
     /// copy. An earlier version kept its own `lastRealOccurrences`, which was still empty the
     /// first time this ran and republished nothing — blanking the entire grid.
     func pendingWritesDidChange() {
-        let calendar = Calendar.current
         let real = occurrences.filter { $0.pendingWriteID == nil }
         let merged = pendingEdits.applied(to: (real + pendingWrites.optimisticOccurrences))
-            .sorted { $0.start < $1.start }
+            .sorted(by: Occurrence.planningOrder)
         lastPendingSignature = currentPendingSignature
         occurrences = merged
-        byDay = Dictionary(grouping: merged) { calendar.startOfDay(for: $0.start) }
         planningWindowRevision &+= 1
     }
 
@@ -1057,18 +1087,17 @@ final class OccurrenceStore: ObservableObject {
     }
 
     private func eventEditsDidChange() {
-        let calendar = Calendar.current
         let restored = occurrences.map { editOriginals[$0.id] ?? $0 }
         rememberEditOriginals(in: restored)
-        let overlaid = pendingEdits.applied(to: restored).sorted { $0.start < $1.start }
+        let overlaid = pendingEdits.applied(to: restored).sorted(by: Occurrence.planningOrder)
         lastPendingSignature = currentPendingSignature
         occurrences = overlaid
-        byDay = Dictionary(grouping: overlaid) { calendar.startOfDay(for: $0.start) }
         planningWindowRevision &+= 1
     }
 
     private func rememberEditOriginals(in list: [Occurrence]) {
         editOriginals = [:]
+        guard !pendingEdits.edits.isEmpty else { return }
         for occurrence in list {
             if let id = occurrence.externalEventID, pendingEdits.edits[id] != nil {
                 editOriginals[occurrence.id] = occurrence
@@ -1077,9 +1106,8 @@ final class OccurrenceStore: ObservableObject {
     }
 
     private func publish(_ result: [Occurrence], mainFetch: GoogleWindowFetch? = nil,
-                         mainHorizon: (start: Date, end: Date)? = nil,
-                         calendar: Calendar) async -> [Occurrence] {
-        let sorted = result.sorted { $0.start < $1.start }
+                         mainHorizon: (start: Date, end: Date)? = nil) async -> [Occurrence] {
+        let sorted = result.sorted(by: Occurrence.planningOrder)
         if let mainFetch, let mainHorizon {
             refreshPlanningWindows(withMainRead: mainFetch, from: mainHorizon.start, to: mainHorizon.end)
         }
@@ -1097,36 +1125,28 @@ final class OccurrenceStore: ObservableObject {
         // below: where the ticks go back to if they retire with the read still saying otherwise.
         tickDisagreements = TaskTicks.disagreements(in: sorted, ticks: settlingTicks, reminderID: \.reminderID,
                                                     id: \.id, completed: \.completed)
-        let encoded = await Task.detached(priority: .utility) {
-            try? JSONEncoder().encode(sorted)
-        }.value
-        // Republish when the timeline changed OR when the set of unconfirmed events did. The
-        // second half is not an optimisation detail: on a launch where the timeline is unchanged,
-        // the first branch never runs, and events restored from the pending store would be held in
-        // memory and drawn nowhere — which is precisely the case they exist to survive.
+        let sourceChanged = lastTimelineSnapshot != sorted
         let pendingSignature = currentPendingSignature
-        if retiredAny || encoded != lastSnapshotData || pendingSignature != lastPendingSignature {
-            let pendingChanged = retiredAny || pendingSignature != lastPendingSignature
-            lastPendingSignature = pendingSignature
-            // `sorted` (real only) is what gets snapshotted; placeholders are overlaid on top for
-            // display. Baking one into the first-paint cache would bring it back on the next
-            // launch looking like a real event, beside the pending store's own copy.
+        let pendingChanged = retiredAny || pendingSignature != lastPendingSignature
+        lastPendingSignature = pendingSignature
+        if sourceChanged || pendingChanged {
             rememberEditOriginals(in: sorted)
-            // A read begun before a tick still has Reminders' older answer: the tick stays on top
-            // until a read made after it retires it (`retireTaskTicks`).
-            let merged = withTaskTicks(pendingEdits.applied(to: sorted + pendingWrites.optimisticOccurrences))
-                .sorted { $0.start < $1.start }
-            occurrences = merged
-            byDay = Dictionary(grouping: merged) { calendar.startOfDay(for: $0.start) }
-            if pendingChanged { planningWindowRevision &+= 1 }
-            if let encoded, encoded != lastSnapshotData {
-                lastSnapshotData = encoded
-                #if DEBUG
-                // The self-check publishes a made-up read: not one to open on next launch.
-                if selfCheckRunning { return sorted }
-                #endif
-                saveSnapshot(encoded)
-            }
+        }
+        // Compare the read with the actual screen too: it can contain restored placeholders,
+        // a held tick, or a Busy/Free edit awaiting confirmation even when the source is unchanged.
+        let optimistic = pendingWrites.optimisticOccurrences
+        let merged = optimistic.isEmpty && pendingEdits.edits.isEmpty && settlingTicks.isEmpty
+            ? sorted
+            : withTaskTicks(pendingEdits.applied(to: sorted + optimistic)).sorted(by: Occurrence.planningOrder)
+        if occurrences != merged { occurrences = merged }
+        if pendingChanged { planningWindowRevision &+= 1 }
+        if sourceChanged {
+            lastTimelineSnapshot = sorted
+            #if DEBUG
+            if selfCheckRunning { return sorted }
+            #endif
+            // Only confirmed source data belongs in the first-paint cache.
+            await saveSnapshot(sorted)
         }
         return sorted
     }
@@ -1182,6 +1202,10 @@ final class OccurrenceStore: ObservableObject {
     /// - Returns: what it was ticked to, or nil when there was nothing to tick.
     @discardableResult
     func toggleTask(_ occurrence: Occurrence, holdingWrite: Bool = false) -> Bool? {
+        #if DEBUG && os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+        StationaryCalendarProbe.mark("modelToggleBegin")
+        defer { StationaryCalendarProbe.mark("modelToggleEnd") }
+        #endif
         guard let id = occurrence.reminderID else { return nil }
         guard occurrence.id.hasPrefix("task:\(id):"), !occurrence.completed,
               let due = occurrence.schedule.constraints?.deadline else {
@@ -1196,8 +1220,9 @@ final class OccurrenceStore: ObservableObject {
     /// repeated taps on the same reminder correct even when they land before SwiftUI's next frame.
     @discardableResult
     func toggleTask(reminderID: String, holdingWrite: Bool = false) -> Bool? {
-        guard let current = occurrences.first(where: { $0.reminderID == reminderID })?.completed
+        guard let offset = planAttentionIndex.reminderOffsets[reminderID]?.first
         else { return nil }
+        let current = occurrences[offset].completed
         completeTask(reminderID: reminderID, completed: !current, holdingWrite: holdingWrite)
         return !current
     }
@@ -1219,6 +1244,10 @@ final class OccurrenceStore: ObservableObject {
 
     /// Undo: the held tick comes off the screen, and Reminders never heard of it.
     func undoHeldTick(_ reminderID: String) {
+        #if DEBUG && os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+        StationaryCalendarProbe.mark("modelUndoBegin")
+        defer { StationaryCalendarProbe.mark("modelUndoEnd") }
+        #endif
         guard heldTaskCompletions.removeValue(forKey: reminderID) != nil else { return }
         heldTaskDueMoves[reminderID] = nil
         let before = heldTickBefore.removeValue(forKey: reminderID) ?? [:]
@@ -1226,13 +1255,12 @@ final class OccurrenceStore: ObservableObject {
         settlingTicks[reminderID] = nil
         settlingTaskCompletionIDs.remove(reminderID)
         var updated = occurrences
-        for index in updated.indices {
+        for index in planAttentionIndex.reminderOffsets[reminderID] ?? [] {
             guard let was = before[updated[index].id] else { continue }
             updated[index].completed = was.completed
             updated[index].completedAt = was.at
         }
-        occurrences = updated
-        byDay = Dictionary(grouping: updated) { Calendar.current.startOfDay(for: $0.start) }
+        publishCompletionChanges(updated)
         planningWindowRevision &+= 1
         PlaybackDiagnostics.shared.log("☑️ tick", "undone: \(reminderID) is as it was, nothing written")
     }
@@ -1247,12 +1275,13 @@ final class OccurrenceStore: ObservableObject {
         let at = completed ? Date() : nil
         // Before the timeline is published below: its subscribers read the windows at once.
         settlingTicks[reminderID] = TaskTicks.Tick(completed: completed, onlyOccurrence: onlyOccurrence, at: at)
-        let overdueBefore = occurrences.filter(\.isOverdueReminder).count
+        let attention = planAttentionIndex
+        let overdueBefore = attention.overdueReminders
+        let offsets = attention.reminderOffsets[reminderID] ?? []
         var updated = occurrences
         var changed = false
         var before: [String: (completed: Bool, at: Date?)] = [:]
-        for index in updated.indices where updated[index].reminderID == reminderID
-            && (onlyOccurrence == nil || updated[index].id == onlyOccurrence) {
+        for index in offsets where onlyOccurrence == nil || updated[index].id == onlyOccurrence {
             guard updated[index].completed != completed else { continue }
             before[updated[index].id] = (updated[index].completed, updated[index].completedAt)
             updated[index].completed = completed
@@ -1261,16 +1290,13 @@ final class OccurrenceStore: ObservableObject {
             changed = true
         }
         if changed {
-            occurrences = updated
-            byDay = Dictionary(grouping: updated) {
-                Calendar.current.startOfDay(for: $0.start)
-            }
+            publishCompletionChanges(updated)
         }
         // The calendar grids draw from their windows, which the tick is laid over
         // (`planningWindow`): tell them, whether or not the timeline itself held this item.
         planningWindowRevision &+= 1
-        let title = updated.first(where: { $0.reminderID == reminderID })?.title ?? reminderID
-        PlaybackDiagnostics.shared.log("☑️ tick", "\(PlaybackDiagnostics.personal(title)) → \(completed ? "done" : "not done")\(changed ? "" : " (not in the timeline)") · overdue \(overdueBefore) → \(updated.filter(\.isOverdueReminder).count)")
+        let title = offsets.first.map { updated[$0].title } ?? reminderID
+        PlaybackDiagnostics.shared.log("☑️ tick", "\(PlaybackDiagnostics.personal(title)) → \(completed ? "done" : "not done")\(changed ? "" : " (not in the timeline)") · overdue \(overdueBefore) → \(planAttentionIndex.overdueReminders)")
 
         if holdingWrite {
             // Shown, not written: `commitHeldTick` writes it, `undoHeldTick` takes it back.
@@ -1548,15 +1574,11 @@ final class OccurrenceStore: ObservableObject {
 
     // MARK: - Queries
 
-    /// Day-bucketed index, rebuilt whenever `occurrences` is (recompute is the only writer).
-    /// TodayView's body asks for "today" several times per pass; this makes each ask a
-    /// dictionary hit instead of a full-array `Calendar.isDate` scan.
-    private var byDay: [Date: [Occurrence]] = [:]
-
     /// Occurrences that fall on a given calendar day.
     /// The day's occurrences, without any waiting on an Undo to be removed (a delete, a decline).
     func occurrences(on day: Date, calendar cal: Calendar = .current) -> [Occurrence] {
-        let day = withCurrentSkips(byDay[cal.startOfDay(for: day)] ?? [])
+        guard let interval = cal.dateInterval(of: .day, for: day) else { return [] }
+        let day = withCurrentSkips(timelineIndex.starting(from: interval.start, to: interval.end).map { occurrences[$0] })
         return PendingRemovals.visible(day, id: { $0.meeting?.eventID }, start: \.start,
                                        hiding: ToastCenter.shared.hiddenIDs)
     }
@@ -1573,14 +1595,18 @@ final class OccurrenceStore: ObservableObject {
         // grids read this and not that. Without it an event the user just created is held in the
         // pending store, drawn nowhere, and looks exactly like the delay this was meant to remove.
         // And a reminder ticked a moment ago is ticked here: these windows were read before it.
-        withPendingWrites(in: start, to: end, withTaskTicks(withCurrentSkips(planningWindowBody(from: start, to: end))))
+        visiblePlanningItems(planningWindowBody(from: start, to: end), from: start, to: end)
+    }
+
+    private func visiblePlanningItems(_ items: [Occurrence], from start: Date, to end: Date) -> [Occurrence] {
+        withPendingWrites(in: start, to: end, withTaskTicks(withCurrentSkips(items)))
     }
 
     private func withPendingWrites(in start: Date, to end: Date, _ base: [Occurrence]) -> [Occurrence] {
         let edited = pendingEdits.applied(to: base)
         let pending = pendingWrites.optimisticOccurrences.filter { $0.start < end && $0.resolvedEnd > start }
-        guard !pending.isEmpty else { return pendingEdits.edits.isEmpty ? base : edited.sorted { $0.start < $1.start } }
-        return (edited + pending).sorted { $0.start < $1.start }
+        guard !pending.isEmpty else { return pendingEdits.edits.isEmpty ? base : edited.sorted(by: Occurrence.planningOrder) }
+        return (edited + pending).sorted(by: Occurrence.planningOrder)
     }
 
     private func planningWindowBody(from start: Date, to end: Date) -> [Occurrence] {
@@ -1618,7 +1644,7 @@ final class OccurrenceStore: ObservableObject {
                 merged[occurrence.id] = occurrence
             }
         }
-        return merged.values.sorted { $0.start < $1.start }
+        return merged.values.sorted(by: Occurrence.planningOrder)
     }
 
     /// Refresh a selected range once for every caller, shared by Mac and iPhone. Internal state is
@@ -1832,7 +1858,7 @@ final class OccurrenceStore: ObservableObject {
                 $0.start < entry.end
                     && ($0.hasScheduledTime ? $0.resolvedEnd > entry.start : $0.start >= entry.start)
             }
-            .sorted { $0.start < $1.start }
+            .sorted(by: Occurrence.planningOrder)
     }
 
     /// The windows the grids asked for most recently — the ones on screen, or a page away.
@@ -1904,12 +1930,16 @@ final class OccurrenceStore: ObservableObject {
     private func publishPlanningWindow(_ entry: PlanningWindowEntry, key: String) {
         // Refresh timestamps are bookkeeping, not visible state. Publishing them rebuilt the
         // large Day tree three times even when local and Google data were byte-for-byte unchanged.
-        let previous = planningWindows[key].flatMap {
-            try? JSONEncoder().encode(renderedPlanningWindow($0))
+        let previous = planningWindows.updateValue(entry, forKey: key)
+        if let previous {
+            guard !previous.hasSameContent(as: entry) else { return }
+            // A provider confirming an optimistic edit should only invalidate the grid when
+            // it changes what the person can see. Keep the actual provider value for reconciliation.
+            let before = visiblePlanningItems(renderedPlanningWindow(previous), from: previous.start, to: previous.end)
+            let after = visiblePlanningItems(renderedPlanningWindow(entry), from: entry.start, to: entry.end)
+            guard before != after else { return }
         }
-        planningWindows[key] = entry
-        let current = try? JSONEncoder().encode(renderedPlanningWindow(entry))
-        if previous != current { planningWindowRevision &+= 1 }
+        planningWindowRevision &+= 1
     }
 
     private func bestOverlappingPlanningWindow(
@@ -1947,7 +1977,6 @@ final class OccurrenceStore: ObservableObject {
             start: far.addingTimeInterval(-minutes * 60), end: far, hasScheduledTime: true)
         let next = (occurrences.filter { $0.id != id } + [block]).sorted { $0.start < $1.start }
         occurrences = next
-        byDay = Dictionary(grouping: next) { cal.startOfDay(for: $0.start) }
         planningWindowRevision &+= 1
     }
 
@@ -2000,7 +2029,7 @@ final class OccurrenceStore: ObservableObject {
         // A read begun before the tick, published after it, with Reminders' older answer.
         var older = reminder
         older.start = now.addingTimeInterval(60)
-        _ = await publish([older], calendar: cal)
+        _ = await publish([older])
         check("an older read arrives: still done in the timeline", inTimeline()?.completed == true)
         check("an older read arrives: still done in the window", inWindow()?.completed == true)
 
@@ -2016,7 +2045,7 @@ final class OccurrenceStore: ObservableObject {
         check("held: nothing queued for Reminders", pendingTaskCompletions.isEmpty && taskCompletionFlush == nil)
         check("held: known as held", hasHeldTick("self-check"))
         // A read while the toast is up: Reminders hasn't heard, and says "not done".
-        _ = await publish([older], calendar: cal)
+        _ = await publish([older])
         retireTaskTicks()
         check("held, a read says not done: still done in the timeline", inTimeline()?.completed == true)
         check("held, a read says not done: still done in the window", inWindow()?.completed == true)
@@ -2337,7 +2366,6 @@ final class OccurrenceStore: ObservableObject {
         }
         let sorted = ExceptionStore.shared.apply(to: seeded).sorted { $0.start < $1.start }
         occurrences = sorted
-        byDay = Dictionary(grouping: sorted) { cal.startOfDay(for: $0.start) }
         lastComputed = now
         previewPinned = true
         // Publish after the snapshot is assigned: $occurrences sends before assignment,
@@ -2375,12 +2403,141 @@ final class OccurrenceStore: ObservableObject {
 
     #if targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT
     func injectStress(_ meetings: [MeetingInfo], allDay: [MeetingInfo] = []) {
+        usesInjectedPlanningWindows = false
         var installed = OccurrenceProducers.external(meetings: meetings)
         if !allDay.isEmpty { installed.append(contentsOf: OccurrenceProducers.allDay(allDay)) }
         occurrences = installed.sorted { $0.start < $1.start }
-        byDay = Dictionary(grouping: occurrences) { Calendar.current.startOfDay(for: $0.start) }
         planningWindows.removeAll()
         previewPinned = true
+    }
+    #endif
+
+    #if os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+    /// Drives the same planning-window publisher as asynchronous provider reads, in the isolated stress store.
+    func stationaryCalendarFixture(week: Bool) -> (reminder: Occurrence,
+            publish: ([MeetingInfo], Bool, Occurrence?) -> Void, rename: (String, String) -> Bool) {
+        precondition(previewPinned && ScaleStress.days != nil)
+        usesInjectedPlanningWindows = true
+        let calendar = Calendar.app
+        let today = calendar.startOfDay(for: Date())
+        let first = week ? calendar.dateInterval(of: .weekOfYear, for: today)!.start : today
+        let start = week ? first : calendar.date(byAdding: .day, value: -1, to: first)!
+        let end = calendar.date(byAdding: .day, value: week ? 7 : 3, to: first)!
+        let due = calendar.date(byAdding: .day, value: -1, to: today)!
+        let reminder = Occurrence(id: "task:stationary-calendar", source: .authored, behavior: .task,
+            schedule: .init(mode: .flexible), writePolicy: .none, title: "Review the itinerary",
+            icon: "checklist", tint: .green, start: due, hasScheduledTime: true, overdue: true,
+            reminderID: "stationary-calendar")
+        let index = occurrences.firstIndex { $0.start >= due } ?? occurrences.endIndex
+        occurrences.insert(reminder, at: index)
+        let base = indexedOccurrences(from: start, to: end)
+        let key = Self.planningWindowKey(from: start, to: end)
+        return (reminder, { extras, completed, replacement in
+            var input = base
+            if let replacement, let index = input.firstIndex(where: { $0.id == replacement.id }) {
+                input[index] = replacement
+            }
+            if completed, let index = input.firstIndex(where: { $0.id == reminder.id }) {
+                input[index].completed = true
+                input[index].completedAt = self.settlingTicks["stationary-calendar"]?.at
+            }
+            let entry = PlanningWindowEntry(start: start, end: end, base: input, localMeetings: [],
+                                           googleMeetings: extras, localExtras: [], googleUpdatedAt: Date())
+            self.publishPlanningWindow(entry, key: key)
+        }, { id, title in
+            guard var entry = self.planningWindows[key], let index = entry.base.firstIndex(where: { $0.id == id }) else {
+                return false
+            }
+            entry.base[index].title = title
+            entry.base[index].meeting?.title = title
+            self.publishPlanningWindow(entry, key: key)
+            return self.planningWindow(from: start, to: end).first { $0.id == id }?.title == title
+        })
+    }
+
+    /// Controlled comparison with encoding the same cache synchronously on the publication thread.
+    func stationaryCacheTimings() async throws -> [[String: Double]] {
+        precondition(previewPinned && ScaleStress.days != nil)
+        var samples: [[String: Double]] = []
+        let source = planningWindowCacheFile().entries.flatMap(\.base).sorted(by: Occurrence.planningOrder)
+        let initialBytes = try JSONEncoder().encode(source)
+        // A fresh read owns a different array even when each value is identical.
+        let reread = try JSONDecoder().decode([Occurrence].self, from: initialBytes)
+        for _ in 0..<7 {
+            let start = ProcessInfo.processInfo.systemUptime
+            let expected = planningWindowCacheFile()
+            let baseline = try JSONEncoder().encode(expected)
+            let encoded = ProcessInfo.processInfo.systemUptime
+            savePlanningWindowCache()
+            let queued = ProcessInfo.processInfo.systemUptime
+            await planningWindowCacheWriteTask?.value
+            let saved = ProcessInfo.processInfo.systemUptime
+            let data = try Data(contentsOf: Self.planningWindowCacheURL)
+            let restored = try JSONDecoder().decode(PlanningWindowCacheFile.self, from: data)
+            let same = restored.version == expected.version && restored.entries.count == expected.entries.count
+                && zip(restored.entries, expected.entries).allSatisfy { lhs, rhs in
+                    lhs.hasSameContent(as: rhs) && lhs.googleUpdatedAt == rhs.googleUpdatedAt
+                        && lhs.localUpdatedAt == rhs.localUpdatedAt
+                }
+            guard same else { throw CocoaError(.fileReadCorruptFile) }
+            let rawStart = ProcessInfo.processInfo.systemUptime
+            let duplicateBytes = try JSONEncoder().encode(reread)
+            let byteMatch = duplicateBytes == initialBytes
+            let rawEncoded = ProcessInfo.processInfo.systemUptime
+            guard reread == source else { throw CocoaError(.fileReadCorruptFile) }
+            let compared = ProcessInfo.processInfo.systemUptime
+            samples.append(["synchronousEncodingMS": (encoded - start) * 1000,
+                            "queuedMS": (queued - encoded) * 1000, "durableMS": (saved - encoded) * 1000,
+                            "bytes": Double(baseline.count), "timelineRows": Double(source.count),
+                            "priorTimelineEncodingMS": (rawEncoded - rawStart) * 1000,
+                            "timelineEqualityMS": (compared - rawEncoded) * 1000, "priorBytesMatched": byteMatch ? 1 : 0])
+        }
+        return samples
+    }
+
+    /// Compare the previous eager day buckets with the actual first and subsequent indexed reads.
+    func stationaryDayIndexTimings() -> [[String: Double]] {
+        precondition(previewPinned && ScaleStress.days != nil)
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: Date())
+        let source = occurrences
+        let originalIndex = rangeIndex
+        defer { rangeIndex = originalIndex }
+        var samples: [[String: Double]] = []
+        for trial in 0..<5 {
+            var sample: [String: Double] = ["sourceRows": Double(source.count)]
+            var expected: [Occurrence] = []
+            var actual: [Occurrence] = []
+            func prior() {
+                let start = ProcessInfo.processInfo.systemUptime
+                let byDay = Dictionary(grouping: source) { calendar.startOfDay(for: $0.start) }
+                let built = ProcessInfo.processInfo.systemUptime
+                expected = byDay[day] ?? []
+                sample["bucketBuildMS"] = (built - start) * 1000
+                sample["bucketLookupMS"] = (ProcessInfo.processInfo.systemUptime - built) * 1000
+            }
+            func indexed() {
+                rangeIndex = nil
+                let start = ProcessInfo.processInfo.systemUptime
+                actual = occurrences(on: day, calendar: calendar)
+                let first = ProcessInfo.processInfo.systemUptime
+                let warm = occurrences(on: day, calendar: calendar)
+                sample["firstIndexedReadMS"] = (first - start) * 1000
+                sample["warmIndexedReadMS"] = (ProcessInfo.processInfo.systemUptime - first) * 1000
+                precondition(actual == warm)
+            }
+            if trial.isMultiple(of: 2) {
+                prior()
+                indexed()
+            } else {
+                indexed()
+                prior()
+            }
+            precondition(expected == actual)
+            sample["dayRows"] = Double(actual.count)
+            samples.append(sample)
+        }
+        return samples
     }
     #endif
 

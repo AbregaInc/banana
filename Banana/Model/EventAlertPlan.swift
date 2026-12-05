@@ -41,11 +41,22 @@ enum EventAlertPlan {
 
     /// A merged meeting rings if any calendar it belongs to is enabled for alerts.
     /// Calendar info ids are decoded because the setting uses portable raw Google ids.
-    static func allows(calendarID: String?, alsoOn: [String] = [], muted: Set<String>) -> Bool {
-        let calendars = ([calendarID].compactMap { $0 } + alsoOn)
-            .map { GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0 }
-        let quiet = Set(muted.map { GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0 })
-        return calendars.isEmpty || calendars.contains { !quiet.contains($0) }
+    struct CalendarFilter {
+        private let muted: Set<String>
+
+        init(muted: Set<String>) {
+            self.muted = Set(muted.map(Self.rawID))
+        }
+
+        private static func rawID(_ id: String) -> String {
+            GoogleCalendarIDs.rawCalendarID(from: id) ?? id
+        }
+
+        func allows(calendarID: String?, alsoOn: [String] = []) -> Bool {
+            if muted.isEmpty { return true }
+            if let calendarID, !muted.contains(Self.rawID(calendarID)) { return true }
+            return (calendarID == nil && alsoOn.isEmpty) || alsoOn.contains { !muted.contains(Self.rawID($0)) }
+        }
     }
 
     /// One event worth notifying about.
@@ -95,31 +106,37 @@ enum EventAlertPlan {
 
         var seenEvents = Set<String>()
         var items: [Item] = []
+        var first: Item?
+        func consider(_ candidate: Candidate, lead: String, fireAt: Date) {
+            // The preview needs only the earliest alert. On equal dates the full
+            // schedule's stable sort preserves the first encountered event.
+            if limit == 1, let first, first.fireAt <= fireAt { return }
+            let item = Item(id: "\(candidate.id)#\(lead)", title: candidate.title,
+                            start: candidate.start, fireAt: fireAt)
+            if limit == 1 { first = item } else { items.append(item) }
+        }
         for candidate in candidates {
             guard candidate.start > now, candidate.start <= cutoff else { continue }
             guard seenEvents.insert(candidate.id).inserted else { continue }
 
-            var forEvent: [Item] = []
+            var hasFutureLead = false
             for lead in ordered {
                 let fireAt = candidate.start.addingTimeInterval(-Double(lead) * 60)
                 guard fireAt > now else { continue }
-                forEvent.append(Item(id: "\(candidate.id)#\(lead)",
-                                     title: candidate.title,
-                                     start: candidate.start,
-                                     fireAt: fireAt))
+                hasFutureLead = true
+                consider(candidate, lead: String(lead), fireAt: fireAt)
+                // Leads are ordered from earliest firing to latest for this event.
+                if limit == 1 { break }
             }
             // Every lead has already passed but the event has not started — an event five minutes
             // away with only a fifteen-minute lead, say. Announce it now rather than silently
             // dropping it. Only when nothing else would fire, so the common case does not get an
             // extra notification on top of the one already coming.
-            if forEvent.isEmpty {
-                forEvent.append(Item(id: "\(candidate.id)#now",
-                                     title: candidate.title,
-                                     start: candidate.start,
-                                     fireAt: now.addingTimeInterval(1)))
+            if !hasFutureLead {
+                consider(candidate, lead: "now", fireAt: now.addingTimeInterval(1))
             }
-            items.append(contentsOf: forEvent)
         }
+        if limit == 1 { return first.map { [$0] } ?? [] }
         return items.sorted { $0.fireAt < $1.fireAt }.prefix(limit).map { $0 }
     }
 

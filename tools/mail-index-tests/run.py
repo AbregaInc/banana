@@ -21,10 +21,13 @@ parser.add_argument('--grdb-checkout', type=Path)
 parser.add_argument('--swiftsoup-checkout', type=Path)
 parser.add_argument('--archive-input', type=Path, action='append', help='Replay input.html fixtures and export native output and sanitized HTML locally')
 parser.add_argument('--scratch-path', type=Path, help='Reuse disposable compiler products; do not share with a concurrent run')
+parser.add_argument('--body-replay', action='store_true', help='Run the fixed original-only and prepared disk-body replay')
 parser.add_argument('--trec-fixture', type=Path, help='Include the native known-item search replay on a prepared public W3C fixture')
 parser.add_argument('--ranked-fixture', type=Path, help='Disposable migrated Beta mailbox and first-query tasks')
 args = parser.parse_args()
 out = args.out.resolve()
+if args.body_replay:
+    args.filter = args.filter or 'MailBodyReplayTests'
 if args.archive_input:
     if not out.is_relative_to(root / 'private'):
         parser.error('Keep archive replay outputs under private/')
@@ -34,8 +37,12 @@ if args.archive_input:
 out.mkdir(parents=True, exist_ok=False)
 target = out / 'Tests'
 target.mkdir()
-sources = sorted((root / 'Banana/Model/Mail').glob('*.swift')) + [root / "Banana/Model/LiveFilter.swift"]
+sources = sorted((root / 'Banana/Model/Mail').glob('*.swift'))
+sources += [root / 'Banana/Model/LiveFilter.swift', root / 'Banana/Model/RetryPause.swift',
+            root / 'Banana/Pi/AssistantMailQuery.swift', root / 'Banana/Pi/AssistantFailure.swift']
 sources += [root / 'Banana/Model/Mail/Testing/Hostile/MailHostileMessages.swift']
+sources += [root / 'Banana/Model/Mail/Testing/MailLongReaderFixture.swift',
+            root / 'tools/mail-index-tests/MailBodyReplayTests.swift']
 sources += [root / 'BananaTests' / (name + '.swift') for name in ['MailSenderTests', 'MailAuthRulesTests', 'MailSyncProgressTests', 'MailSyncProgressReaderTests', 'MailLegacyMigrationTests', 'MailDraftDriverTests', 'MailReadBackoffTests', 'GmailMailboxSyncTests', 'MailSyncFillTests', 'MailSyncCheckpointTests', 'MailRemovalCoordinatorTests', 'GmailVerificationSyncTests', 'MailVerificationIndexTests', 'GmailReconcileSyncTests', 'MailReconcileIndexTests', 'GmailHistorySyncTests', 'MailHistoryIndexTests', 'MailRemovalRulesTests', 'MailHistoryRulesTests', 'GmailWireTests', 'MailIndexSchemaTests', 'MailIndexReaderTests', 'MailIndexWriterTests', 'MailMessageImporterTests', 'MailMIMETests', 'MailBlobStoreTests', 'MailHTMLPreparerTests', 'GmailPageLoaderTests', 'MailLiveSourceTests', 'MailLocalSearchTests', 'MailLocalSearchReference', 'MailGmailSearchTests', 'MailConversationReaderTests', 'GmailConversationLoaderTests', 'MailIntentStoreTests', 'OutboxRulesTests', 'GmailIntentDeliveryTests', 'MailActionCoordinatorTests', 'MailLabelCatalogTests']]
 # Keep the standalone target's presentation and cost-budget dependencies aligned with
 # the native target. These helpers remain pure Foundation/system type projections.
@@ -95,6 +102,11 @@ if build.returncode:
         'exitCode': build.returncode, 'tests': 0, 'status': 'unmeasured',
         'reason': 'Test build failed'}, indent=2) + '\n')
     raise SystemExit(2)
+if args.body_replay:
+    from profile_body import retain_bundle
+    product_dir = Path(subprocess.check_output(['swift', 'build', '--show-bin-path', *command[2:]], text=True).strip())
+    bundle, = product_dir.glob('*.xctest')
+    (out / 'body-replay-build.json').write_text(json.dumps(retain_bundle(bundle, out), indent=2) + '\n')
 command += ['--skip-build']
 if args.filter:
     command += ['--filter', args.filter]
@@ -105,6 +117,7 @@ with (out / 'test.log').open('w') as log:
                            TREC_MAIL_RESULTS=str(out / 'trec-native.json'))
     if args.ranked_fixture:
         environment.update(RANKED_MAIL_FIXTURE=str(args.ranked_fixture.resolve()), RANKED_MAIL_RESULTS=str(out / 'ranked-results.json'), TREC_MAIL_RULES=str(root / 'Shared/LiveFilterRules.json'))
+    environment['MAIL_BODY_REPLAY_OUTPUT'] = str(out / 'body-replay.json')
     if args.archive_input:
         environment['MAIL_ARCHIVE_INPUTS'] = json.dumps([str(directory.resolve()) for directory in args.archive_input])
         environment['MAIL_ARCHIVE_OUTPUT'] = str(out / 'snapshots')
@@ -117,6 +130,8 @@ counts = [(int(a), int(b)) for a, b in re.findall(r'Executed (\d+) tests?, with 
 tests = max((a for a, _ in counts), default=0)
 passed = exit_code == 0 and tests >= (1 if args.filter else 237) and not any(b for _, b in counts)
 passed = passed and not re.search(r'Test Case .* skipped', log)
+if args.body_replay or args.filter is None:
+    passed = passed and (out / 'body-replay.json').is_file()
 (out / 'status.json').write_text(json.dumps({'buildCommand': build_command, 'command': command, 'exitCode': exit_code,
     'tests': tests, 'status': 'pass' if passed else 'fail', 'grdbRevision': pin, 'swiftSoupRevision': soup_pin,
     'filter': args.filter, 'scope': 'Focused correctness only' if args.filter else 'Real disk index correctness; not integrated UI or performance acceptance'}, indent=2) + '\n')

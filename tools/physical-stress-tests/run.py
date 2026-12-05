@@ -30,8 +30,8 @@ for name, flags, accepted in [
         check = subprocess.run([str(binary)], text=True, capture_output=True, timeout=30)
         result.update(testExit=check.returncode, output=check.stdout + check.stderr)
         (args.out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
-        assert check.returncode == 0 and '43 checks passed' in check.stdout, result
+        assert check.returncode == 0 and '96 checks passed' in check.stdout, result
     else:
         assert run.returncode != 0 and 'STRESS_DEVICE_AUDIT requires DEBUG' in run.stdout, result
     (args.out / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
-print('43 launch-policy checks passed in both configurations; missing DEBUG rejected')
+print('96 launch-policy checks passed in both configurations; missing DEBUG rejected')

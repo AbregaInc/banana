@@ -63,7 +63,7 @@ final class NoteRepository: @unchecked Sendable {
         encoder.outputFormatting = [.sortedKeys]
         let ascii = [note.transcript, note.context?.episodeTitle, note.context?.podcastTitle,
                      note.context?.transcriptExcerpt].compactMap { $0 }.allSatisfy(Self.isPrintableASCII)
-        try db.execute(sql: """
+        let statement = try db.cachedStatement(sql: """
             INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET created=excluded.created, archived=excluded.archived,
             updated=excluded.updated, episode=excluded.episode, pending=excluded.pending,
@@ -72,7 +72,8 @@ final class NoteRepository: @unchecked Sendable {
             excerpt=excluded.excerpt, searchASCII=excluded.searchASCII, payload=excluded.payload
             WHERE ROUND((excluded.updated + 978307200) * 1000) >= ROUND((notes.updated + 978307200) * 1000)
               AND excluded.payload != notes.payload
-            """, arguments: [note.id.uuidString, note.createdAt.timeIntervalSinceReferenceDate,
+            """)
+        try statement.execute(arguments: [note.id.uuidString, note.createdAt.timeIntervalSinceReferenceDate,
                                note.archivedAt != nil, note.syncDate.timeIntervalSinceReferenceDate,
                                note.context?.episodeID, note.status == .pendingTranscription,
                                note.context?.transcriptExcerpt?.isEmpty != false,

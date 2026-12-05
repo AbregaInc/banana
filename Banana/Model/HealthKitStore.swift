@@ -56,7 +56,7 @@ final class HealthKitStore: ObservableObject {
     /// otherwise it would import its own (possibly partial) history, publish it over the phone's,
     /// and write, trim and delete workouts a second time.
     let isAvailable = HKHealthStore.isHealthDataAvailable() && DeviceRole.current.isHub
-    private let store = HKHealthStore()
+    private lazy var store = HKHealthStore()
     private let fileURL: URL
     private var workoutAnchorData: Data?
     private var lastRefreshAt: Date?

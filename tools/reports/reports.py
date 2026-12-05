@@ -103,7 +103,9 @@ def cmd_pull(a):
         for attachment in row["attachments"]:
             name = attachment["name"]
             target = folder / FILES.get(name, name)
-            wrangler(a.env, "r2", "object", "get", f"{bucket}/reports/{report}/{name}", "--remote", "--file", str(target))
+            generation = row.get("object_generation")
+            key = f"{report}/{generation}/{name}" if generation else f"{report}/{name}"
+            wrangler(a.env, "r2", "object", "get", f"{bucket}/reports/{key}", "--remote", "--file", str(target))
         query(a.env, f"UPDATE problem_reports SET pulled_at = {int(time.time() * 1000)} WHERE id = {quote(report)}")
         print(f"{report}: {row['kind']} {row.get('detector') or ''} -> {folder.relative_to(ROOT)}")
 

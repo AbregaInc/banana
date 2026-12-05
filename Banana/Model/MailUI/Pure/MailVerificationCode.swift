@@ -7,7 +7,7 @@ struct MailVerificationCode: Equatable, Sendable {
     var message: MailMessageID
     var value: String
     static let maximumCharacters = 16_384
-    static let maximumBlocks = 256
+    static let maximumBlocks = MailTuning.readerOpeningBlocks
     static let maximumRuns = 2_048
 
     private struct Line { var text: String; var plain: Bool }

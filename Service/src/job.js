@@ -11,6 +11,7 @@ import { KEEP as KEEP_DIAGNOSTICS } from "./diagnostics.js";
 import { forgetOldReports } from "./reports.js";
 import { forgetShares } from "./anonymous-shares.js";
 import { forgetOldOperations } from "./provider-operation.js";
+import { sweepSenderImages } from "./sender-images.js";
 import { SESSION_PROOF } from "./sessions.js";
 
 const RENEW_BEFORE = 24 * 60 * 60 * 1000;
@@ -65,6 +66,8 @@ export async function runJob(deps) {
     `DELETE FROM sessions WHERE kind = 'person' AND (ended_at < ? OR (COALESCE(proven_at, created_at) < ?
        AND NOT EXISTS (SELECT 1 FROM google_links g WHERE g.sub = sessions.google_sub AND g.account_id = sessions.account_id AND g.refresh_token IS NOT NULL)))`,
     t - KEEP_ENDED_SESSIONS, t - SESSION_PROOF - KEEP_ENDED_SESSIONS);
+  await deps.db.run("DELETE FROM sessions WHERE (kind='web' AND created_at<?) OR (kind='web-handoff' AND created_at<=?)", t-SESSION_PROOF,t-60_000);
+  await deps.db.run("DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM retired_legacy_sessions WHERE at<? LIMIT 500)",t-KEEP_ENDED_SESSIONS);
   await deps.db.run("DELETE FROM deleted_sessions WHERE deleted_at < ?", t - KEEP_ENDED_SESSIONS);
   // Once a day per working link: does Google still say yes?
   result.checked = 0;
@@ -98,6 +101,14 @@ export async function runJob(deps) {
   try { await forgetOldReports(deps, t); }
   catch { result.reportCleanupFailed = true; }
   await deps.db.run("DELETE FROM counts WHERE day < ?", new Date(t - KEEP_COUNTS).toISOString().slice(0, 10));
+  if (deps.blobs?.expireTrash) {
+    try {
+      const cursor = await deps.db.first("SELECT account_id FROM job_cursors WHERE name='node-trash'");
+      const after = await deps.blobs.expireTrash(t-30*86_400_000,cursor?.account_id ?? "",1000);
+      await deps.db.run("INSERT INTO job_cursors(name,account_id) VALUES('node-trash',?) ON CONFLICT(name) DO UPDATE SET account_id=excluded.account_id",after);
+    } catch { result.trashCleanupFailed=true; }
+  }
+  try { await sweepSenderImages(deps); } catch { result.senderCleanupFailed = true; }
   // Optional Mail storage cleanup must not interrupt Calendar watch renewal or link checks.
   // Failed object deletion leaves its row for the next sweep.
   try { await sweepMailParts(deps); }

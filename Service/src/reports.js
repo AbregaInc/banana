@@ -4,7 +4,7 @@
 // address kept. The small facts are a row in D1; the screenshot, the log, a message's HTML and an
 // answer's transcript are objects in R2 under `reports/<id>/<name>`.
 
-import { takeShare } from "./anonymous-shares.js";
+import { admission, quotaError, shareStatement } from "./anonymous-shares.js";
 import { CHANNELS, PLATFORMS } from "./usage.js";
 
 /** problem: the Report button; spike: the watchdog or MetricKit; rating: 👍 or 👎 on an answer. */
@@ -127,7 +127,7 @@ export function parseReport(body) {
   };
 }
 
-export const blobKey = (id, name) => `reports/${id}/${name}`;
+export const blobKey = (id,name,generation) => generation ? `reports/${id}/${generation}/${name}` : `reports/${id}/${name}`;
 
 async function sha256(bytes) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -143,37 +143,61 @@ export async function keepReport(deps, parsed, now) {
   const { db, blobs } = deps;
   const { row } = parsed;
   if (await db.first("SELECT 1 AS x FROM problem_reports WHERE id = ?", row.id)) return 204;
-  const today = await db.first(
-    `SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes,
-       COALESCE(SUM(LENGTH(CAST(context AS BLOB)) + LENGTH(CAST(numbers AS BLOB)) + COALESCE(LENGTH(CAST(note AS BLOB)), 0)), 0) AS text
-     FROM problem_reports WHERE received_at >= ?`, now - 24 * 60 * 60 * 1000);
   const encoder = new TextEncoder();
   const text = encoder.encode(row.context).byteLength + encoder.encode(row.numbers).byteLength + (row.note ? encoder.encode(row.note).byteLength : 0);
   const bytes = parsed.blobs.reduce((sum, b) => sum + b.bytes.length, 0) + text;
-  if (Number(today?.n) + 1 > MOST_PER_DAY || Number(today?.bytes) + bytes > MOST_BYTES_PER_DAY
-    || Number(today?.text) + text > MOST_ROW_TEXT_PER_DAY) return 429;
-  // One address gets a share of the day, not all of it.
-  if (parsed.address !== undefined && !(await takeShare(deps, "report", parsed.address, 1, bytes))) return 429;
-  for (const b of parsed.blobs) {
-    // The bytes themselves, not a stream: R2 refuses a stream of unknown length.
-    if (!(await blobs.put(blobKey(row.id, b.name), b.bytes, { sha256: await sha256(b.bytes) }))) return 500;
+  const hashes = await Promise.all(parsed.blobs.map(b => sha256(b.bytes)));
+  const signature = await sha256(encoder.encode(JSON.stringify([row,hashes])));
+  let pending = await db.first("SELECT signature,generation,at FROM pending_reports WHERE id=?",row.id);
+  if (!pending) {
+    const generation = crypto.randomUUID();
+    const share = parsed.address === undefined ? null : await shareStatement(deps,"report",parsed.address,1,bytes);
+    if (parsed.address !== undefined && !share) return 429;
+    try {
+      await db.batch([admission("report",now,1,bytes,text,MOST_PER_DAY,MOST_BYTES_PER_DAY,MOST_ROW_TEXT_PER_DAY),
+        {sql:"INSERT INTO pending_reports(id,signature,generation,at,bytes,text_bytes,attachments) VALUES (?,?,?,?,?,?,?)",
+          params:[row.id,signature,generation,now,bytes,text,row.attachments]},...(share ? [share] : [])]);
+      pending = {signature,generation,at:now};
+    } catch (error) {
+      if (await db.first("SELECT 1 FROM problem_reports WHERE id=?",row.id)) return 204;
+      pending = await db.first("SELECT signature,generation,at FROM pending_reports WHERE id=?",row.id);
+      if (!pending) { if (quotaError(error)) return 429; throw error; }
+    }
   }
-  await db.run(
-    `INSERT OR IGNORE INTO problem_reports (id, received_at, kind, detector, signature, rating, platform, channel, variant,
-       version, os, device, page, note, numbers, context, attachments, bytes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    row.id, now, row.kind, row.detector, row.signature, row.rating, row.platform, row.channel, row.variant,
-    row.version, row.os, row.device, row.page, row.note, row.numbers, row.context, row.attachments, bytes);
+  if (pending.signature !== signature) return 409;
+  const keys = parsed.blobs.map(b => blobKey(row.id,b.name,pending.generation));
+  for (const [i,b] of parsed.blobs.entries()) {
+    if (!(await blobs.put(keys[i], b.bytes, {sha256:hashes[i]}))) return 500;
+  }
+  const result = await db.batch([
+    {sql:`INSERT OR IGNORE INTO problem_reports(id,received_at,kind,detector,signature,rating,platform,channel,variant,
+       version,os,device,page,note,numbers,context,attachments,bytes,object_generation)
+       SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM pending_reports WHERE id=? AND generation=?)`,
+     params:[row.id,pending.at,row.kind,row.detector,row.signature,row.rating,row.platform,row.channel,row.variant,
+       row.version,row.os,row.device,row.page,row.note,row.numbers,row.context,row.attachments,bytes,pending.generation,row.id,pending.generation]},
+    {sql:"DELETE FROM pending_reports WHERE id=? AND generation=?",params:[row.id,pending.generation]}]);
+  if (!result[0].changes) {
+    const complete = await db.first("SELECT object_generation FROM problem_reports WHERE id=?",row.id);
+    if (complete?.object_generation !== pending.generation) {
+      for (const key of keys) await db.run("INSERT OR IGNORE INTO report_object_trash VALUES (?)",key);
+      return complete ? 204 : 503;
+    }
+  }
   return 204;
 }
 
 /** The 15-minute job: reports older than KEEP go, objects first. A few hundred at a time. */
 export async function forgetOldReports(deps, now) {
-  const old = await deps.db.all("SELECT id, attachments FROM problem_reports WHERE received_at < ? LIMIT 200", now - KEEP);
+  await deps.db.run("DELETE FROM pending_reports WHERE id IN (SELECT id FROM pending_reports WHERE at<? ORDER BY at LIMIT 200)",now-86_400_000);
+  for (const {object_key} of await deps.db.all("SELECT object_key FROM report_object_trash ORDER BY object_key LIMIT 200")) {
+    await deps.blobs.delete(object_key);
+    await deps.db.run("DELETE FROM report_object_trash WHERE object_key=?",object_key);
+  }
+  const old = await deps.db.all("SELECT id, attachments,object_generation FROM problem_reports WHERE received_at < ? LIMIT 200", now - KEEP);
   for (const r of old) {
     let names = [];
     try { names = JSON.parse(r.attachments).map((a) => a.name); } catch { names = []; }
-    for (const name of names) await deps.blobs.delete(blobKey(r.id, name));
+    for (const name of names) await deps.blobs.delete(blobKey(r.id,name,r.object_generation));
     await deps.db.run("DELETE FROM problem_reports WHERE id = ?", r.id);
   }
   return old.length;

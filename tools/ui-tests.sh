@@ -166,6 +166,8 @@ while kill -0 $runner 2>/dev/null; do
   fi
   sleep 2
 done
+wait "$runner"
+test_exit=$?
 if [ -z "$physical" ]; then
   [ "$workers" -gt 1 ] && xcrun simctl --set testing shutdown all 2>/dev/null
   # Shut the simulator down after 30 minutes with no further run (a later run moves the mark).
@@ -177,15 +179,9 @@ if [ -z "$physical" ]; then
       _ "$mark" "$stamp_now" "$udid" 2>/dev/null ) > /dev/null 2>&1 &!
 fi
 
-# What failed and why, from the result bundle (a parallel run's log has no reasons in it).
-xcrun xcresulttool get test-results summary --path "$result" 2>/dev/null | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-for f in d.get("testFailures", []):
-    print("FAILED", f.get("targetName", ""), f.get("testIdentifierString") or f.get("testName"), "|", " ".join(f.get("failureText", "").split())[:300])
-print("%s: %s passed, %s failed, %s skipped" % (sys.argv[1], d.get("passedTests"), d.get("failedTests"), d.get("skippedTests")))
-sys.exit(0 if d.get("failedTests") == 0 and d.get("passedTests", 0) > 0 else 1)' "$device"
+# A green bundle can contain only part of a misspelled or renamed selection.
+python3 tools/ui-test-results.py "$device" "$result" "${only[@]}"
 ok=$?
-[ "$watchdog_failed" -eq 1 ] && ok=1
+if [ "$watchdog_failed" -eq 1 ] || [ "$test_exit" -ne 0 ]; then ok=1; fi
 echo "took $(( ($(date +%s) - started) / 60 )) min $(( ($(date +%s) - started) % 60 )) s  (log: $log, results: $result)"
 exit $ok

@@ -17,6 +17,8 @@ final class ImageCache: @unchecked Sendable {
 
     /// Max pixel dimension we ever keep in memory. Covers the largest on-screen
     /// artwork (~280pt @3x ≈ 840px) with headroom.
+    private static let originalLimit = 8 * 1024 * 1024
+    private let disk: ArtworkDisk
     private let maximumPixel: CGFloat = 1000
 
     /// Memory keeps size variants; disk deliberately does not. A 52 pt list thumbnail should not
@@ -44,28 +46,12 @@ final class ImageCache: @unchecked Sendable {
     private init() {
         directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Artwork", isDirectory: true)
+        disk = ArtworkDisk(directory: directory, fileLimit: Self.originalLimit)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         memory.countLimit = 120
         memory.totalCostLimit = 40 * 1024 * 1024   // ~40 MB of decoded pixels
-        sweepStale()
-    }
-
-    /// Age out disk entries untouched for 60 days. Caches/ is system-purgeable under pressure,
-    /// but "the system might clean it someday" is not an eviction policy — artwork for long-gone
-    /// feeds otherwise sits there indefinitely.
-    private func sweepStale() {
-        let dir = directory
-        Task.detached(priority: .utility) {
-            let cutoff = Date().addingTimeInterval(-60 * 24 * 3600)
-            let keys: [URLResourceKey] = [.contentAccessDateKey, .contentModificationDateKey]
-            guard let files = try? FileManager.default.contentsOfDirectory(
-                at: dir, includingPropertiesForKeys: keys) else { return }
-            for file in files {
-                let values = try? file.resourceValues(forKeys: Set(keys))
-                let touched = values?.contentAccessDate ?? values?.contentModificationDate ?? .distantPast
-                if touched < cutoff { try? FileManager.default.removeItem(at: file) }
-            }
-        }
+        let disk = self.disk
+        Task.detached(priority: .utility) { disk.prepare() }
     }
 
     /// Synchronous memory-only lookup — lets a view show a cached image instantly.
@@ -129,7 +115,7 @@ final class ImageCache: @unchecked Sendable {
     /// requests before either one populated the single original disk entry.
     private func originalData(for url: URL) async -> Data? {
         let fileURL = diskURL(for: url)
-        if let data = try? Data(contentsOf: fileURL) { return data }
+        if let data = disk.read(fileURL) { return data }
 
         let shared: DataInFlight = {
             inFlightLock.lock()
@@ -137,13 +123,11 @@ final class ImageCache: @unchecked Sendable {
             if let existing = dataInFlight[url] { return existing }
             let id = UUID()
             let task = Task.detached(priority: .userInitiated) { [weak self] () -> Data? in
-                guard let (data, response) = try? await URLSession.shared.data(from: url),
-                      (response as? HTTPURLResponse)
-                        .map({ (200..<300).contains($0.statusCode) }) ?? true
-                else { return nil }
-                if let self {
-                    try? data.write(to: self.diskURL(for: url), options: .atomic)
-                }
+                guard let self,
+                      let (data, response) = try? await PublisherDownload.read(URLRequest(url: url, timeoutInterval: 30), session: .shared, limit: Self.originalLimit),
+                      (200..<300).contains(response.statusCode),
+                      Self.source(data) != nil else { return nil }
+                self.disk.write(data, to: fileURL)
                 return data
             }
             let created = DataInFlight(id: id, task: task)
@@ -176,10 +160,7 @@ final class ImageCache: @unchecked Sendable {
     /// Efficient downsample via ImageIO — creates a thumbnail without ever
     /// decoding the full-resolution image into memory.
     private func downsample(_ data: Data, maxPixel: CGFloat) -> UIImage? {
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else {
-            return UIImage(data: data)
-        }
+        guard let source = Self.source(data) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -187,13 +168,22 @@ final class ImageCache: @unchecked Sendable {
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
         guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return UIImage(data: data)
+            return nil
         }
         #if os(iOS)
         return UIImage(cgImage: cgImage)
         #else
         return NSImage(cgImage: cgImage, size: .zero)   // .zero = use the image's own pixel size
         #endif
+    }
+
+    private static func source(_ data: Data) -> CGImageSource? {
+        guard !data.isEmpty, data.count <= originalLimit,
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache:false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
+              let w = properties[kCGImagePropertyPixelWidth] as? Int, let h = properties[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0, w <= 16_384, h <= 16_384, w * h <= 64_000_000 else { return nil }
+        return source
     }
 
     private func diskURL(for url: URL) -> URL {
@@ -221,7 +211,7 @@ final class ImageCache: @unchecked Sendable {
     /// artwork without touching the network. The URL never resolves; on a seeding failure views
     /// fall back to the placeholder instead of fetching.
     func injectPreviewOriginal(_ data: Data, for url: URL) {
-        try? data.write(to: diskURL(for: url), options: .atomic)
+        if Self.source(data) != nil { disk.write(data, to: diskURL(for: url)) }
     }
     #endif
 

@@ -738,3 +738,83 @@ test("a space being wiped takes no sync and no blob; once wiped for good it stay
   assert.throws(() => syncAs(p, [listenChange("l2", sha(2), NOW)]), (e) => e.name === "SpaceClosed");
   assert.deepEqual(space.recordBlob(p, sha(3), 3, NOW, "podcast.listen", "sp_acc"), { ok: false, reason: "closed" });
 });
+
+test("space capacity includes outstanding uploads, accepts retries, and keeps history readable", () => {
+  const p = port(), limits={blobCount:2,blobBytes:10,historyCount:1,historyBytes:1024};
+  const reserve = (hash,size) => space.reserveBlob(p,hash,size,NOW,"notes.voiceNote","sp_fixture",limits);
+  const one = reserve(sha(1),7);
+  assert.ok(one.lease);
+  assert.equal(reserve(sha(2),5).reason,"storage_limit");
+  assert.equal(reserve(sha(1),7).reason,"upload_pending");
+  assert.equal(space.hasBlob(p,sha(1)),false);
+  assert.equal(space.recordBlob(p,sha(1),7,NOW,"notes.voiceNote","sp_fixture",limits,one.lease).ok,true);
+  assert.deepEqual(reserve(sha(1),7),{ok:true,lease:null});
+  assert.equal(reserve(sha(2),3).ok,true);
+  const edit = {type:"plan.extra",id:"one",set:{title:"first"},clocks:{title:clock(NOW)}};
+  assert.equal(syncAs(p,[edit],{limits}).answer.head,1);
+  assert.deepEqual(syncAs(p,[edit],{limits}).answer.rejected,[]);
+  assert.equal(syncAs(p,[{...edit,id:"two"}],{limits}).answer.rejected[0].reason,"storage_limit");
+  assert.equal(space.read(p,"plan.extra","one").title,"first");
+  assert.equal(syncAs(p,[{type:"plan.extra",id:"one",delete:clock(NOW,1),set:{},clocks:{}}],{limits}).answer.head,2);
+  assert.equal([...space.exportRows(p)].filter(r=>r.kind==="history").length,2);
+});
+
+test("existing space usage backfills in indexed pages across restarts and concurrent removals", () => {
+  const p = port();
+  p.exec("CREATE TABLE history(seq INTEGER NOT NULL,type TEXT,id TEXT,device TEXT,at INTEGER,before TEXT,after TEXT)");
+  p.exec("CREATE TABLE blobs(sha TEXT PRIMARY KEY,size INTEGER NOT NULL,at INTEGER,type TEXT,tier TEXT)");
+  const digest = n => n.toString(16).padStart(64, "0");
+  for (let n=1; n<=150; n++) {
+    p.exec("INSERT INTO history VALUES(?, 'plan.extra','id','phone',?,NULL,?)", n, NOW, "Crème");
+    p.exec("INSERT INTO blobs VALUES(?,?,?,'notes.voiceNote','T1')", digest(n), n, NOW);
+  }
+  const limits = {blobCount:152,blobBytes:20_000,historyCount:150,historyBytes:50_000};
+  assert.ok(space.hasBlob(p,digest(150)));
+  assert.equal(rows(p,"SELECT edits FROM space_usage")[0].edits,0);
+  assert.equal(space.reserveBlob(p,digest(151),1,NOW,"notes.voiceNote","sp_fixture",limits).reason,"budget_initializing");
+  assert.equal(rows(p,"SELECT edits FROM space_usage")[0].edits,64);
+  // A withdrawal can remove a row already counted and one still ahead of the cursor.
+  p.exec("DELETE FROM history WHERE seq IN (20,130)");
+  p.exec("DELETE FROM blobs WHERE sha IN (?,?)", digest(20), digest(130));
+  space.reset(p);
+  assert.equal(space.collectUnnamed(p,NOW).next,NOW);
+  assert.ok(space.reserveBlob(p,digest(151),1,NOW,"notes.voiceNote","sp_fixture",limits).lease);
+  const usage=rows(p,"SELECT * FROM space_usage")[0];
+  assert.equal(usage.edits,148);
+  assert.equal(usage.edit_bytes,148 * (32 + Buffer.byteLength("plan.extraidphoneCrème")));
+  assert.equal(usage.files,148);
+  assert.equal(usage.file_bytes,150*151/2-150);
+  assert.deepEqual(rows(p,"SELECT files,bytes FROM recycled_usage"),[{files:2,bytes:150}]);
+  assert.ok(rows(p,"EXPLAIN QUERY PLAN SELECT seq FROM history WHERE seq>? AND seq<=? ORDER BY seq LIMIT 64",0,150)
+    .some(row=>row.detail.includes("history_seq")));
+  assert.ok(rows(p,"EXPLAIN QUERY PLAN SELECT sha,size FROM blobs WHERE sha>? AND sha<=? ORDER BY sha LIMIT 64","",digest(150))
+    .some(row=>row.detail.includes("INDEX")));
+});
+
+test("upload capacity transfers between retained files and outstanding leases without scanning other uploads", () => {
+  const p = port(), limits = {blobCount:1,blobBytes:8,historyCount:10,historyBytes:1000};
+  let plan = [];
+  const original = p.exec;
+  p.exec = (sql,...args) => {
+    if (sql.includes("JOIN upload_usage p")) plan = original("EXPLAIN QUERY PLAN "+sql,...args).map(row=>row.detail);
+    return original(sql,...args);
+  };
+  const reserve = (digest,at) => space.reserveBlob(p,digest,8,at,"notes.voiceNote","fixture",limits);
+  const first = reserve(sha(1),NOW);
+  assert.equal(reserve(sha(2),NOW).reason,"storage_limit");
+  const replacement = reserve(sha(1),NOW+space.UPLOAD_LEASE);
+  assert.ok(replacement.lease);
+  assert.notEqual(first.lease,replacement.lease);
+  assert.deepEqual(p.exec("SELECT files,bytes FROM upload_usage"),[{files:1,bytes:8}]);
+  assert.equal(space.abandonBlob(p,sha(1),replacement.lease,true),true);
+  assert.deepEqual(p.exec("SELECT files,bytes FROM upload_usage"),[{files:0,bytes:0}]);
+  const restore=reserve(sha(1),NOW+space.UPLOAD_LEASE+1);
+  assert.ok(restore.lease);
+  assert.deepEqual(p.exec("SELECT files,bytes FROM upload_usage"),[{files:0,bytes:0}]);
+  p.exec("UPDATE recycled_files SET expires=? WHERE sha=?", NOW, sha(1));
+  space.expireRecycled(p,NOW,1);
+  assert.deepEqual(p.exec("SELECT files,bytes FROM upload_usage"),[{files:1,bytes:8}]);
+  assert.equal(reserve(sha(2),NOW+space.UPLOAD_LEASE+1).reason,"storage_limit");
+  assert.ok(plan.some(detail=>detail.includes("SEARCH blob_uploads USING INDEX")));
+  assert.ok(plan.every(detail=>!detail.includes("SCAN")));
+});

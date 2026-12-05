@@ -1,3 +1,4 @@
+import {newSessionToken, sha256Hex} from "../crypto.js";
 // The booking host's routes (book.bananatheapp.com, beta-book.…), exactly as CONTRACT.md lists them.
 // Pages render through ./pages/index.js; the answers to the page's script are JSON. Every POST is
 // checked for its Origin; a guest cookie's POSTs also carry the page's CSRF token. Every failure of
@@ -277,7 +278,7 @@ export function bookingApp(deps, { vault, signer, push }) {
     }
     if (refusal(host, active[0]) === "unknown") return notTakingPage(c, host, null);
     const guest = await guestFor(c);
-    const types = active.map((x) => typeView(x, refusal(host, x) ? null : slotsOf(host, x)[0] ?? null, host.now));
+    const types = active.map((x) => typeView(x, refusal(host, x) ? null : slotsOf(host, x, {firstOnly:true})[0] ?? null, host.now));
     return page(c, pages.profile({ host: hostView(host), types, guest: await guestView(deps, guest, { upcoming: await upcomingOf(guest) }),
       zone: zoneOfRequest(c, guest) ?? zoneOf(active[0], host.now), locale: localeOf(c), canEmail: emailOn() }), [`db;dur=${c.get("dbTime") ?? 0}`]);
   });
@@ -338,8 +339,10 @@ export function bookingApp(deps, { vault, signer, push }) {
 
     const input = { key, start: body.start, email, name, phone: phone ?? null, note: note ?? null, zone, place };
     // A retry of a post that got through: the same booking, whatever has happened since.
-    const seen = await findRetry(ctx, input);
-    if (seen) return json(c, { booking: await bookingView(ctx, seen) });
+    const retry = async row => (guest?.hash && row.booked_session_hash === guest.hash) || (guest?.verifiedAt && guest.guest?.email === row.guest_email)
+      ? json(c, {booking:await bookingView(ctx,row)}) : json(c,{taken:true,nearest:[]},409);
+    const seen = await findRetry(ctx, host.account, type.id, input);
+    if (seen) return retry(seen);
 
     // Turnstile is for a browser we don't know; one that booked with this email before books with a
     // tap. Another email from a remembered browser is a first time again.
@@ -364,10 +367,13 @@ export function bookingApp(deps, { vault, signer, push }) {
       const mine = await ownUpcoming(guest, host, email);
       if (mine) return json(c, { existing: mine }, 409);
     }
-    const result = await reserve(ctx, host, type, { ...input, guestAccount: null, ipHash });
+    const token = guest ? null : newSessionToken(deps.random);
+    const browserHash = guest?.hash ?? await sha256Hex(token);
+    const result = await reserve(ctx, host, type, { ...input, browserHash, guestAccount: null, ipHash });
     if (result.kind === "taken" || result.kind === "full") return json(c, { taken: true, nearest: result.nearest ?? [] }, 409);
     const row = result.row;
-    if (result.fresh) {
+    if (!result.fresh) return retry(row);
+    {
       // The guest's account only once the time is theirs. Its name and phone change only from a
       // browser that typed this email before; a stranger typing someone's email changes nothing.
       const guestId = guest?.verifiedAt && guest.guest?.email === email ? guest.accountId
@@ -379,7 +385,7 @@ export function bookingApp(deps, { vault, signer, push }) {
     // Remember this browser: what it typed fills the next form.
     const profile = { name, email, phone: phone ?? null, zone };
     if (guest) await rememberProfile(deps, guest.hash, profile);
-    else await startSession(deps, c, row.guest_account_id, { profile, verified: false });
+    else await startSession(deps, c, row.guest_account_id, { profile, verified: false, token });
     return json(c, { booking: await bookingView(ctx, row) });
   });
 
@@ -391,8 +397,8 @@ export function bookingApp(deps, { vault, signer, push }) {
   async function ownUpcoming(guest, host, email) {
     if (!guest) return null;
     const proved = Boolean(guest.verifiedAt && guest.guest?.email === email);
-    const times = await upcomingWith(ctx, host.account, email);
-    const shown = times.find(({ row }) => proved || (row.guest_account_id === guest.accountId && guest.profile?.email === email));
+    if (!proved && !guest.hash) return null;
+    const [shown] = await upcomingWith(ctx, host.account, email, { browserHash: proved ? null : guest.hash, limit: 1 });
     if (!shown) return null;
     return { start: new Date(Number(shown.row.start_at)).toISOString(), end: new Date(Number(shown.row.end_at)).toISOString(),
       title: shown.row.type_title, manage: shown.ref };

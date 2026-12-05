@@ -1,3 +1,4 @@
+import { jobAccounts, advanceJobCursor } from "./job-accounts.js";
 // Event alerts, the moving parts (docs/design/EVENT-ALERTS.md): read a calendar that Google says
 // changed, decide its alerts (src/alerts.js), keep them, send the immediate ones, and dispatch the
 // timed ones when they are due. Never logged: titles, emails, calendar or event ids.
@@ -16,7 +17,7 @@ export const KEEP_DONE = DAY;            // sent or cleared alerts stay a day, f
 export const DISPATCH_WINDOW = 60 * 1000;
 /** A minute's dispatch: at most this many alerts, and this many of one account's. */
 export const ALERTS_PER_RUN = 200, ALERTS_PER_ACCOUNT = 20;
-const ALERTS_LOOKED_AT = 2000;
+
 
 /** The account's lead times and time zone, as its devices last reported them. */
 export async function alertSettings(db, account) {
@@ -300,21 +301,34 @@ export async function clearAlert(deps, account, id, fromDevice) {
  * @param {import("./app.js").Deps} deps
  * @param {(ms: number) => Promise<void>} [sleep]
  */
+export const DUE_ALERT_ACCOUNTS = `SELECT DISTINCT account_id FROM alerts INDEXED BY alerts_pending_account
+  WHERE account_id>? AND status='pending' AND due_at<=? ORDER BY account_id LIMIT ?`;
+export const DUE_ACCOUNT_ALERTS = `SELECT account.value AS account_id,
+    (SELECT json_group_array(json_array(id,due_at)) FROM
+      (SELECT id,due_at FROM alerts WHERE account_id=account.value AND status='pending' AND due_at<=? ORDER BY due_at,id LIMIT ?)) AS items
+  FROM json_each(?) account ORDER BY account.key`;
+
 export async function dispatchAlerts(deps, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
   const { db, now } = deps;
   const t = now();
   // A bounded run with a share per account: one account's burst of alerts can't hold everyone
   // else's back. What doesn't fit goes at the next minute's run, first in line.
-  const waiting = await db.all("SELECT id, due_at, account_id FROM alerts WHERE status = 'pending' AND due_at <= ? ORDER BY due_at LIMIT ?",
-    t + DISPATCH_WINDOW, ALERTS_LOOKED_AT);
-  const perAccount = new Map();
+  const until = t + DISPATCH_WINDOW;
+  const accounts = await jobAccounts(db, "alerts", ALERTS_PER_RUN,
+    (after, limit) => db.all(DUE_ALERT_ACCOUNTS, after, until, limit));
   const due = [];
-  for (const row of waiting) {
-    const n = perAccount.get(row.account_id) ?? 0;
-    if (n >= ALERTS_PER_ACCOUNT || due.length >= ALERTS_PER_RUN) continue;
-    perAccount.set(row.account_id, n + 1);
-    due.push(row);
+  const accountsPerPage = Math.ceil(ALERTS_PER_RUN / ALERTS_PER_ACCOUNT);
+  let lastAccount;
+  for (let i = 0; i < accounts.length && due.length < ALERTS_PER_RUN; i += accountsPerPage) {
+    const page = await db.all(DUE_ACCOUNT_ALERTS, until, ALERTS_PER_ACCOUNT, JSON.stringify(accounts.slice(i, i + accountsPerPage)));
+    for (const row of page) {
+      lastAccount = row.account_id;
+      for (const [id, due_at] of JSON.parse(row.items).slice(0, ALERTS_PER_RUN - due.length)) due.push({id, due_at});
+      if (due.length === ALERTS_PER_RUN) break;
+    }
   }
+  await advanceJobCursor(db, "alerts", lastAccount);
+  due.sort((a,b) => a.due_at-b.due_at || a.id.localeCompare(b.id));
   let sent = 0;
   for (const row of due) {
     const wait = Number(row.due_at) - now();

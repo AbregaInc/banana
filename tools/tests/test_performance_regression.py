@@ -15,6 +15,22 @@ class RegressionTests(unittest.TestCase):
         self.policy = json.loads(gate.POLICY.read_text())
         self.bundle = dict(environment=copy.deepcopy(self.policy['environment']), cases={
             c['name']: json.loads((ROOT / c['reference']).read_text()) for c in self.policy['cases']})
+        # The historical comparison values predate raw samples and host monitoring.
+        # Construct a current, fully evidenced input for these evaluator unit tests.
+        for case in self.bundle['cases'].values():
+            case['hostMonitor'] = {'clean': True, 'samples': 2, 'overlappingDeveloperProcesses': [], 'errors': []}
+            for metric in case['metrics']:
+                metric['samplesMS'] = [metric['medianMS']] * 6 + [metric['p95MS']]
+
+    def test_missing_current_evidence_cannot_pass_as_a_historical_reference(self):
+        case = self.bundle['cases']['scale-1d']
+        raw = case['metrics'][0].pop('samplesMS')
+        with self.assertRaisesRegex(ValueError, 'raw samples'):
+            gate.evaluate(self.policy, self.bundle)
+        case['metrics'][0]['samplesMS'] = raw
+        del case['hostMonitor']
+        with self.assertRaisesRegex(ValueError, 'missing host monitoring'):
+            gate.evaluate(self.policy, self.bundle)
 
     def test_new_redraw_counters_must_remain_zero_and_old_roots_cannot_disappear(self):
         rates = self.bundle['cases']['redraw-notes']['idle']['rendersPerSecond']
@@ -67,10 +83,13 @@ class RegressionTests(unittest.TestCase):
         m = self.bundle['cases']['scale-30d']['metrics'][4]
         m['medianMS'] += 5
         m['p95MS'] = max(m['medianMS'], m['p95MS'])
+        m['samplesMS'] = [m['medianMS']] * 6 + [m['p95MS']]
         self.assertEqual(gate.evaluate(self.policy, self.bundle)['status'], 'fail')
 
     def test_p95_regression_with_unchanged_median(self):
-        self.bundle['cases']['scale-30d']['metrics'][0]['p95MS'] += 8
+        metric = self.bundle['cases']['scale-30d']['metrics'][0]
+        metric['p95MS'] += 8
+        metric['samplesMS'][-1] = metric['p95MS']
         self.assertEqual(gate.evaluate(self.policy, self.bundle)['status'], 'fail')
 
     def test_absolute_budget_cannot_be_relaxed_by_candidate(self):
@@ -116,7 +135,8 @@ class RegressionTests(unittest.TestCase):
             gate.evaluate(self.policy, self.bundle)
 
     def test_single_over_100_sample_fails(self):
-        self.bundle['cases']['scale-90d']['metrics'][1]['p95MS'] = 100.01
+        metric = self.bundle['cases']['scale-90d']['metrics'][1]
+        metric['p95MS'] = metric['samplesMS'][-1] = 100.01
         self.assertEqual(gate.evaluate(self.policy, self.bundle)['status'], 'fail')
 
 

@@ -220,7 +220,23 @@ final class GoogleCalendarService: ObservableObject {
     ///
     /// Each copy carries a sync token, so bringing it up to date is an incremental read — see
     /// `GoogleEventSync` — and it is saved to disk, so a launch continues from it too.
-    private var eventCache: [String: GoogleEventSync.Snapshot] = [:]
+    private var eventCache: [String: GoogleEventSync.Snapshot] = [:] {
+        didSet { cachedSourceKeys = nil }
+    }
+    private var cachedSourceKeys: Set<String>?
+    private func containsCachedSource(in keys: Set<String>) -> Bool {
+        guard !keys.isEmpty else { return false }
+        if cachedSourceKeys == nil {
+            var result: Set<String> = []
+            for (calendarID, cached) in eventCache {
+                for event in cached.events {
+                    if let id = event.id { result.insert(GoogleBusyBlocks.sourceKey(calendarID: calendarID, eventID: id)) }
+                }
+            }
+            cachedSourceKeys = result
+        }
+        return cachedSourceKeys?.isDisjoint(with: keys) == false
+    }
     /// Calendars whose disk copy has been looked for this run (found or not).
     private var diskCacheChecked: Set<String> = []
 
@@ -3206,18 +3222,14 @@ extension GoogleCalendarService {
         } else { next = nil }
         // Only the original is listed (as in Day and Week): a Busy copy whose source this device
         // can see, in this page or in the shared read of every calendar, is left out.
-        var visibleSources = Set((page.items ?? []).compactMap { event -> String? in
+        let visibleSources = Set((page.items ?? []).compactMap { event -> String? in
             guard let eventID = event.id, GoogleBusyBlocks.sources(of: event.extendedProperties).isEmpty else { return nil }
             return GoogleBusyBlocks.sourceKey(calendarID: id, eventID: eventID)
         })
-        for (calendarID, cached) in eventCache {
-            for event in cached.events {
-                if let eventID = event.id { visibleSources.insert(GoogleBusyBlocks.sourceKey(calendarID: calendarID, eventID: eventID)) }
-            }
-        }
         return SearchPage(events: (page.items ?? []).filter { event in
             guard event.status != "cancelled" else { return false }
-            guard GoogleBusyBlocks.sources(of: event.extendedProperties).isDisjoint(with: visibleSources) else { return false }
+            let sources = GoogleBusyBlocks.sources(of: event.extendedProperties)
+            guard sources.isDisjoint(with: visibleSources), !containsCachedSource(in: sources) else { return false }
             return query.filter.terms.allSatisfy { term in
                 switch term.field {
                 case "text": return ([event.summary, event.location, event.description].compactMap { $0 }.joined(separator: "\n") as NSString).localizedCaseInsensitiveContains(term.value)

@@ -118,8 +118,17 @@ final class VoiceNoteStore: ObservableObject {
 
     #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
     func injectStress(_ values: [VoiceNote]) {
+        let wasPreview = previewNotes != nil
+        let previousRevision = revision
         previewNotes = nil
         _ = storeBatch(values)
+        if wasPreview && revision == previousRevision {
+            // Even an unchanged database replaces the published preview collection.
+            noteCache.removeAll()
+            queryCache.invalidate()
+            refreshCounts()
+            revision &+= 1
+        }
     }
     #endif
 

@@ -171,6 +171,12 @@ struct Occurrence: Identifiable {
     /// availability offers none of it, and it's covered on your other calendars.
     var blocksWholeDay: Bool { behavior == .allDay && !showsAsFree && meeting?.calendarBlocksTime != false && !skipped }
 
+    /// Provider pages and overlapping caches may enumerate simultaneous items in different orders.
+    static func planningOrder(_ first: Self, _ second: Self) -> Bool {
+        if first.start != second.start { return first.start < second.start }
+        return first.id < second.id
+    }
+
     /// A concrete end for layout/write-back (defaults to a short block for non-events).
     var resolvedEnd: Date { end ?? start.addingTimeInterval(behavior == .event ? 1800 : 600) }
 
@@ -221,7 +227,9 @@ extension Occurrence: Hashable {}
 /// only for the occurrence snapshot they were built from. Due times and routine settings
 /// are checked by the consumers at the time of the recount.
 struct PlanAttentionIndex {
-    private(set) var overdueReminders = 0
+    private(set) var overdueReminderOffsets: [Int] = []
+    private(set) var reminderOffsets: [String: [Int]] = [:]
+    var overdueReminders: Int { overdueReminderOffsets.count }
     private(set) var cueOffsets: [Int] = []
     #if BANANA_MODULE_FOOD
     private(set) var openReminderOffsets: [Int] = []
@@ -229,9 +237,10 @@ struct PlanAttentionIndex {
 
     init(_ occurrences: [Occurrence]) {
         for offset in occurrences.indices {
+            if let id = occurrences[offset].reminderID { reminderOffsets[id, default: []].append(offset) }
             switch occurrences[offset].behavior {
             case .task where !occurrences[offset].completed:
-                if occurrences[offset].isOverdueReminder { overdueReminders += 1 }
+                if occurrences[offset].isOverdueReminder { overdueReminderOffsets.append(offset) }
                 #if BANANA_MODULE_FOOD
                 openReminderOffsets.append(offset)
                 #endif

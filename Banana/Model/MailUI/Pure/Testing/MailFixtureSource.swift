@@ -53,7 +53,42 @@ final class MailFixtureSource: MailSource {
 
     // Not `private`: the draft and send members are in a file of their own, and they change what
     // these hold.
-    var threads: [MailConversationID: Stored] = [:] {
+    struct Threads {
+        private var offsets: [MailConversationID: Int] = [:]
+        private(set) var values: [Stored] = []
+        var keys: Dictionary<MailConversationID, Int>.Keys { offsets.keys }
+        var count: Int { values.count }
+
+        mutating func reserveCapacity(_ count: Int) {
+            offsets.reserveCapacity(count)
+            values.reserveCapacity(count)
+        }
+
+        // Pages and counts scan dense records. Empty hash buckets hold only integer
+        // offsets. Removing a thread moves the last record into its slot.
+        subscript(id: MailConversationID) -> Stored? {
+            get { offsets[id].map { values[$0] } }
+            set {
+                if let stored = newValue {
+                    precondition(stored.row.id == id)
+                    if let index = offsets[id] {
+                        values[index] = stored
+                    } else {
+                        offsets[id] = values.count
+                        values.append(stored)
+                    }
+                } else if let index = offsets.removeValue(forKey: id) {
+                    let last = values.removeLast()
+                    if index < values.count {
+                        values[index] = last
+                        offsets[last.row.id] = index
+                    }
+                }
+            }
+        }
+    }
+
+    var threads = Threads() {
         didSet {
             if !maintainingThreadCaches {
                 memberCache.removeAll(keepingCapacity: true)
@@ -154,6 +189,8 @@ final class MailFixtureSource: MailSource {
         }
         // Files the last launch left are gone with it: the sample's staging is this launch's own.
         Task { await MailSampleFiles.sweepPreviousLaunches() }
+        // Growing the conversation table can temporarily hold two large bucket arrays.
+        threads.reserveCapacity(samples.underestimatedCount)
         for sample in samples {
             let built = Self.build(sample)
             threads[built.stored.row.id] = built.stored
@@ -317,14 +354,21 @@ final class MailFixtureSource: MailSource {
     }
 
     #if STRESS_DEVICE_AUDIT && os(iOS)
-    var diskFixtureBody: ((MailMessageID) async -> MailBody?)?
+    var diskFixtureBody: ((MailMessageID, MailBodyOpening?) async -> MailBody?)?
     #endif
     func body(_ id: MailMessageID) async -> MailBody {
         #if STRESS_DEVICE_AUDIT && os(iOS)
-        if let diskFixtureBody, let body = await diskFixtureBody(id) { return body }
+        if let diskFixtureBody, let body = await diskFixtureBody(id, nil) { return body }
         #endif
         return bodies[id] ?? draftBody(id) ?? .notOnDevice
     }
+
+    #if STRESS_DEVICE_AUDIT && os(iOS)
+    func body(_ id: MailMessageID, onOpening: @escaping MailBodyOpening) async -> MailBody {
+        if let diskFixtureBody, let body = await diskFixtureBody(id, onOpening) { return body }
+        return bodies[id] ?? draftBody(id) ?? .notOnDevice
+    }
+    #endif
 
     // MARK: - Changes
 
@@ -567,9 +611,12 @@ final class MailFixtureSource: MailSource {
                 var total = 0
                 for stored in threads.values where !Self.isUnsent(stored) && belongs(stored, to: scope) {
                     total += 1
-                    top.insert(Self.searchRow(stored, scope: scope))
+                    top.insert(stored.row.id, key: stored.row.key)
                 }
-                page = (top.sorted, total)
+                // These IDs came from the same dictionary in this synchronous read.
+                // An attachment excerpt changes the snippet, so project it after selection.
+                let rows = top.sortedIDs.map { Self.searchRow(threads[$0]!, scope: scope) }
+                page = (rows, total)
                 if pageCache.count >= 4 { pageCache.removeAll(keepingCapacity: true) }
                 pageCache[key] = page
             }
@@ -752,14 +799,14 @@ final class MailFixtureSource: MailSource {
 /// rows must not sort or allocate sixty thousand. The SQL engine will use its own indexed query.
 private struct MailTopRows {
     let limit: Int
-    private var heap: [MailRow] = []
+    private var heap: [(id: MailConversationID, key: MailOrderKey)] = []
     init(limit: Int) { self.limit = limit }
-    var sorted: [MailRow] { heap.sorted { $0.key > $1.key } }
+    var sortedIDs: [MailConversationID] { heap.sorted { $0.key > $1.key }.map(\.id) }
 
-    mutating func insert(_ row: MailRow) {
+    mutating func insert(_ id: MailConversationID, key: MailOrderKey) {
         guard limit > 0 else { return }
         if heap.count < limit {
-            heap.append(row)
+            heap.append((id, key))
             var child = heap.count - 1
             while child > 0 {
                 let parent = (child - 1) / 2
@@ -767,8 +814,8 @@ private struct MailTopRows {
                 heap.swapAt(child, parent)
                 child = parent
             }
-        } else if row.key > heap[0].key {
-            heap[0] = row
+        } else if key > heap[0].key {
+            heap[0] = (id, key)
             var parent = 0
             while parent * 2 + 1 < heap.count {
                 var child = parent * 2 + 1

@@ -85,6 +85,7 @@ struct BananaApp: App {
         PhysicalStressReview.requireValidLaunch()
         #endif
         #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
+        ScaleStress.recordMemoryStage("appInit")
         // Seed the persisted preference, not NSArgumentDomain: a -planMode launch argument
         // overrides subsequent picker writes and makes mode-switching tests misleading.
         if ScaleStress.days != nil,

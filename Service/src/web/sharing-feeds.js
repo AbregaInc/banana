@@ -90,7 +90,7 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
   // A person can export their own explicitly selected data without a guest identity.
   app.get('/app/api/feeds', owner, async c => {
     const who = c.get('web');
-    const feeds = await db.all('SELECT * FROM web_personal_feeds WHERE owner_id = ? ORDER BY created_at, id', who.account);
+    const feeds = await db.all('SELECT * FROM web_personal_feed_state WHERE owner_id = ? ORDER BY created_at, id', who.account);
     return c.json({ feeds: feeds.map(f => ({ ...summary(f, who), policy: parse(f.policy) })) });
   });
   app.post('/app/api/feeds', owner, async c => {
@@ -103,8 +103,9 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     catch (error) { return fail(c, 400, error.message); }
     const id = `p_${newId(deps.random)}`, token = newSessionToken(deps.random), hash = await sha256Hex(token);
     const result = await db.run(`INSERT INTO web_personal_feeds (id, owner_id, creator_sub, name, token_hash, policy, created_at)
-      SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM web_personal_feeds WHERE owner_id = ? AND revoked_at IS NULL) < 10`,
-      id, who.account, who.sub, name, hash, JSON.stringify(policy), now(), who.account);
+      SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM web_personal_feed_state WHERE owner_id = ? AND revoked_at IS NULL) < 10
+      AND EXISTS (SELECT 1 FROM google_links WHERE account_id = ? AND sub = ? AND status <> 'unlinked')`,
+      id, who.account, who.sub, name, hash, JSON.stringify(policy), now(), who.account, who.account, who.sub);
     if (!result.changes) return fail(c, 409, 'Revoke an old connection before creating another.');
     const feed = await db.first('SELECT * FROM web_personal_feeds WHERE id = ?', id);
     const url = new URL(baseURL(id)); url.searchParams.set('signature', await urlSignature(feed));
@@ -113,9 +114,9 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
   app.delete('/app/api/feeds/:feed', owner, async c => {
     if (!await body(c)) return fail(c, 403);
     const args = [c.req.param('feed'), c.get('web').account];
-    const result = await db.run('DELETE FROM web_personal_feeds WHERE id = ? AND owner_id = ? AND revoked_at IS NOT NULL', ...args);
+    const result = await db.run('DELETE FROM web_personal_feeds WHERE id IN (SELECT id FROM web_personal_feed_state WHERE id=? AND owner_id=? AND revoked_at IS NOT NULL)', ...args);
     if (result.changes) return c.json({deleted: true});
-    const active = await db.first('SELECT id FROM web_personal_feeds WHERE id = ? AND owner_id = ? AND revoked_at IS NULL', ...args);
+    const active = await db.first('SELECT id FROM web_personal_feed_state WHERE id = ? AND owner_id = ? AND revoked_at IS NULL', ...args);
     return active ? fail(c, 409, 'Revoke this connection before deleting it.') : fail(c);
   });
   app.post('/app/api/feeds/:feed/revoke', owner, async c => {
@@ -129,9 +130,10 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     if (!/^(?:p_)?[A-Za-z0-9_-]{22}$/.test(id ?? '')) return null;
     const personal = id.length === 24;
     const table = personal ? 'web_personal_feeds' : 'web_share_feeds';
-    const feed = await db.first(`SELECT * FROM ${table} WHERE id = ? AND revoked_at IS NULL`, id);
+    const feed = await db.first(`SELECT * FROM ${personal ? 'web_personal_feed_state' : table} WHERE id = ? AND revoked_at IS NULL`, id);
     if (!feed) return null;
     if (personal) {
+      if (!await db.first("SELECT 1 FROM google_links WHERE account_id = ? AND sub = ? AND status <> 'unlinked'", feed.owner_id, feed.creator_sub)) return null;
       let policy;
       try { policy = normalizePolicy(parse(feed.policy)); } catch { return null; }
       if (!policy.allowFeeds || policyExpired(policy, now())) return null;

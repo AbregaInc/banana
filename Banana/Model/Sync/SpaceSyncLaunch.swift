@@ -106,8 +106,8 @@ enum SpaceSyncLaunch {
         pendingClear = nil
         for tier in LegacyTier.allCases where LegacyCloud.mayWrite(tier) { LegacyCloud.set(.readOnly, for: tier) }
         Task { @MainActor in
-            guard let cleared = await SyncAdapters.clearLocalData(stores) else {
-                PlaybackDiagnostics.shared.log("☁️ space", "another account: iCloud still written here, so nothing was cleared and nothing syncs")
+            guard let cleared = await SyncAdapters.clearLocalData(stores, previousAccount: old) else {
+                PlaybackDiagnostics.shared.log("☁️ space", "another account: local clear did not finish; sync is held")
                 return
             }
             PlaybackDiagnostics.shared.log("☁️ space", "cleared \(cleared) item(s) of the other account from this device")

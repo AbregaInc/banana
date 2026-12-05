@@ -241,15 +241,18 @@ final class WeatherStore: NSObject, ObservableObject {
                            condition: peak.condition)
     }
 
-    private let service = WeatherService.shared
-    private let locationManager = CLLocationManager()
+    private var service: WeatherService { .shared }
+    private lazy var locationManager: CLLocationManager = {
+        let manager = CLLocationManager()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyReduced
+        return manager
+    }()
     private var locationCont: CheckedContinuation<CLLocation?, Never>?
     private var coordinate: CLLocationCoordinate2D?
 
     override init() {
         super.init()
-        locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyReduced
         loadSnapshot()
         locationWatch = LocationAccess.shared.$standing.sink { [weak self] standing in
             Task { @MainActor in self?.locationStanding(became: standing) }

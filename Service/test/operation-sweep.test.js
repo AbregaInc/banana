@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { setup, device, DAY, TOKEN_KEY as TOKEN } from "./helpers.js";
 import { createVault } from "../src/crypto.js";
 import { providerOperation, operationFailure } from "../src/provider-operation.js";
-import { sweepStaleOperations, settleOperation, SWEEP_AFTER, SWEEP_BATCH, SWEEP_PER_ACCOUNT, NEVER_REPLAY_UNSENT, interleave, CANDIDATES_SQL, EARLIER_SQL, SUPERSEDED_SQL } from "../src/operation-sweep.js";
+import { sweepStaleOperations, settleOperation, SWEEP_AFTER, SWEEP_BATCH, SWEEP_PER_ACCOUNT, NEVER_REPLAY_UNSENT, interleave, ACCOUNTS_SQL, CANDIDATES_SQL, EARLIER_SQL, SUPERSEDED_SQL } from "../src/operation-sweep.js";
 
 async function world() {
   const s = setup();
@@ -172,11 +172,35 @@ test("settleOperation does not touch an operation that is already done", async (
 test("every sweep query reads an index range, never the table (the first version scanned it per operation and overloaded D1)", async () => {
   const { s } = await world();
   const plan = async (sql, ...args) => (await s.deps.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map((r) => r.detail).join("\n");
-  const candidates = await plan(CANDIDATES_SQL, 1, 1, 1, 100);
+  const candidates = await plan(CANDIDATES_SQL, "a", 1, 1, 1, 1, 100);
+  assert.match(await plan(ACCOUNTS_SQL, "", 1, 1, 1, 1, 25), /SEARCH.*provider_operations_sweep_order/);
   const earlier = await plan(EARLIER_SQL, "a", "k", 1, 1, "o");
   const superseded = await plan(SUPERSEDED_SQL, "a", "k", 1);
-  assert.match(candidates, /provider_operations_pending/);
+  assert.match(candidates, /provider_operations_sweep_order/);
   assert.match(earlier, /provider_operations_item \(account_id=\? AND resource_key=\?/);
   assert.match(superseded, /provider_operations_item \(account_id=\? AND resource_key=\?/);
   for (const text of [candidates, earlier, superseded]) assert.doesNotMatch(text, /SCAN/);
+});
+
+
+test("a settlement requires the lease the worker read and an operation still awaiting dispatch", async () => {
+  const {s,vault,account,stuck}=await world(), request=op(901,"calendar-event","event");
+  await stuck(request);
+  const observed=await s.db.first("SELECT * FROM provider_operations WHERE account_id=? AND operation_id=?",account,request.operationID);
+  await s.db.run("UPDATE provider_operations SET state='running',lease=?,lease_until=? WHERE account_id=? AND operation_id=?",
+    "new-worker",s.now()+30_000,account,request.operationID);
+  assert.equal(await settleOperation(s.deps,vault,account,request.operationID,412,"fixture",observed),false);
+  const current=await s.db.first("SELECT * FROM provider_operations WHERE account_id=? AND operation_id=?",account,request.operationID);
+  assert.equal(current.state,"running");
+  assert.equal(await settleOperation(s.deps,vault,account,request.operationID,412,"fixture",current),true);
+});
+
+test("account selection reaches a second account beyond the former candidate window", async () => {
+  const {s,vault,account,other,stuck,handlers,sent}=await world();
+  for (let i=0;i<130;i++) await stuck(op(2000+i,`item-${i}`),account);
+  const later=op(3000,"other");
+  await stuck(later,other);
+  s.advance(SWEEP_AFTER+1);
+  await sweepStaleOperations(s.deps,vault,handlers);
+  assert.ok(sent.includes(later.operationID));
 });

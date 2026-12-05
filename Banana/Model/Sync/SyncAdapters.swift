@@ -92,8 +92,12 @@ enum SyncAdapters {
     ///   Smart Schedule and the wake plan, the hub status, where the owner will be) go back to a new install's, through
     ///   their stores' account-change functions.
     /// - An iPad's or Mac's copy of the phone's Health goes; the removal and revert requests go.
-    static func clearLocalData(_ stores: SyncStores) async -> Int? {
+    static func clearLocalData(_ stores: SyncStores, previousAccount: String? = nil) async -> Int? {
         guard LegacyTier.allCases.allSatisfy({ !LegacyCloud.mayWrite($0) }) else { return nil }
+        #if BANANA_AI
+        do { try AssistantStore.shared.eraseHistory(for: previousAccount ?? AssistantStore.shared.historyOwner) }
+        catch { return nil }
+        #endif
         await prepareEverythingElse()
         // What resets below rather than item by item (the health snapshot's type, `health.snapshot`).
         let reset: Set<String> = ["health.snapshot", "podcast.progress", "podcast.transcript"]

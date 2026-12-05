@@ -1336,3 +1336,14 @@ test("hours follow travel: off for a type, or a record older than 14 days, is th
   await publishWhereabouts(s, { ...LONDON_WEEK(s.now()), updatedAt: s.now() - 15 * DAY }, 2);
   assert.equal(monday(await s.slots("/noor/moves")), "2026-10-19T13:00:00.000Z");
 });
+
+test("each remembered browser sees its own appointment for a shared contact address", async () => {
+  const s = await hostReady(), slots = await s.slots(), secondBrowser = new Map();
+  const first = await s.book(slots[0].start);
+  const second = await s.book(slots[6].start, {cookies:secondBrowser});
+  assert.equal(first.status,200);
+  assert.equal(second.status,200);
+  const choices = await Promise.all([s.book(slots[12].start), s.book(slots[12].start,{cookies:secondBrowser})]);
+  assert.deepEqual(choices.map(r => r.json.existing.start),[slots[0].start,slots[6].start]);
+  assert.notEqual(choices[0].json.existing.manage,choices[1].json.existing.manage);
+});

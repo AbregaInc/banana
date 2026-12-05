@@ -60,17 +60,25 @@ enum MailAttributedText {
 
     /// Prepare the beginning and expensive paragraphs off the main thread. A lazy row
     /// can style a short later paragraph when the reader actually scrolls to it.
-    static func openingBlocks(_ body: MailBody) -> [AttributedString?]? {
+    static func openingBlocks(_ body: MailBody, reusing prefix: [AttributedString?] = []) -> [AttributedString?]? {
         guard let text = displayText(in: body) else { return nil }
-        return text.blocks.enumerated().map { index, block in
-            if index < 64 || block.runs.count > 8 { return make(block.runs, detectAddresses: true) }
-            var bytes = 0
-            for run in block.runs {
-                bytes += run.text.utf8.count + (run.link?.absoluteString.utf8.count ?? 0)
-                if bytes > 1024 { return make(block.runs, detectAddresses: true) }
-            }
-            return nil
+        var result = prefix
+        result.reserveCapacity(text.blocks.count)
+        for index in text.blocks.indices.dropFirst(prefix.count) {
+            let block = text.blocks[index]
+            result.append(prepareBlock(block, at: index))
         }
+        return result
+    }
+
+    private static func prepareBlock(_ block: MailTextBlock, at index: Int) -> AttributedString? {
+        if index < 64 || block.runs.count > 8 { return make(block.runs, detectAddresses: true) }
+        var bytes = 0
+        for run in block.runs {
+            bytes += run.text.utf8.count + (run.link?.absoluteString.utf8.count ?? 0)
+            if bytes > 1024 { return make(block.runs, detectAddresses: true) }
+        }
+        return nil
     }
 
     private static func displayText(in body: MailBody) -> MailText? {

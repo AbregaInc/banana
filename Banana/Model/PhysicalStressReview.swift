@@ -10,9 +10,10 @@ enum PhysicalStressReview {
     static let bundleIdentifier = "com.boris.banana.stressreview"
 
     static func permits(arguments: [String], bundleID: String?) -> Bool {
+        let surfaces = ["--plan", "--mail", "--notes", "--library"].filter(arguments.contains)
         guard bundleID == bundleIdentifier,
               arguments.contains("--disable-icloud"),
-              arguments.contains("--plan") != arguments.contains("--mail"),
+              surfaces.count == 1,
               arguments.contains("--stress-actionable-calendar"),
               let index = arguments.firstIndex(of: "--stress-days"),
               arguments.indices.contains(index + 1),

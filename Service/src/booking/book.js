@@ -110,7 +110,7 @@ export function writerOf(host, type) {
 }
 
 /** The free slots of a type: the snapshot, the bookings, the engine. `except` leaves one booking's row out (a move). */
-export function slotsOf(host, type, { now = host.now, except = null, days = null, live = null } = {}) {
+export function slotsOf(host, type, { now = host.now, except = null, days = null, live = null, firstOnly = false } = {}) {
   const busy = [];
   // An event a booking of this account made counts by its row in D1, the truth for it: a move or a
   // cancel shows at once, before Google and the snapshot catch up (cancelled rows are among
@@ -125,7 +125,7 @@ export function slotsOf(host, type, { now = host.now, except = null, days = null
   if (!live && host.horizon) busy.push([host.horizon.to, host.horizon.to + BEYOND]);   // past the snapshot: unknown
   for (const r of host.bookings) if (r.id !== except) busy.push([r.block_start, r.block_end]);
   const booked = host.bookings.filter((r) => r.type_id === type.id && r.id !== except).map((r) => r.start_at);
-  return generateSlots({ type, now, busy, booked, days });
+  return generateSlots({ type, now, busy, booked, days, firstOnly });
 }
 
 // ---- views ----
@@ -177,10 +177,11 @@ async function mailFields(ctx, row, host) {
 }
 
 /** A guest's upcoming times with a host (soonest first), each with its manage link and title. */
-export async function upcomingWith(ctx, account, email, { except = null, limit = 5 } = {}) {
+export async function upcomingWith(ctx, account, email, { except = null, limit = 5, browserHash = null } = {}) {
   const rows = await ctx.deps.db.all(
     `SELECT * FROM bookings WHERE account_id = ? AND guest_email = ? AND status IN ('pending', 'confirmed') AND end_at > ? AND id IS NOT ?
-     ORDER BY start_at LIMIT ?`, account, email, ctx.deps.now(), except, limit);
+     ${browserHash ? "AND booked_session_hash = ?" : ""}
+     ORDER BY start_at LIMIT ?`, account, email, ctx.deps.now(), except, ...(browserHash ? [browserHash] : []), limit);
   return Promise.all(rows.map(async (r) => ({ row: r, manageUrl: `${ctx.config.bookUrl}/m/${await manageRef(ctx, r.manage_id)}`,
     ref: await manageRef(ctx, r.manage_id) })));
 }
@@ -307,11 +308,11 @@ export async function reserve(ctx, host, type, input) {
     id: hex(deps.random(16)), manage_id: newId(deps.random), account_id: host.account, type_id: type.id, type_title: type.title,
     start_at: start, end_at: end, block_start: blockStart, block_end: blockEnd, status: "pending", invite: "held", undo_until: t + UNDO,
     place_id: place.id, place_kind: place.kind, place_detail: detail, meet_state: place.kind === "meet" ? "pending" : null,
-    guest_account_id: input.guestAccount, guest_name: input.name, guest_email: input.email, guest_phone: input.phone ?? null,
+    booked_session_hash: input.browserHash, guest_account_id: input.guestAccount, guest_name: input.name, guest_email: input.email, guest_phone: input.phone ?? null,
     guest_zone: input.zone, note: input.note ?? null, idem_key: input.key, ip_hash: input.ipHash, calendar_sub: writer.sub, calendar_id: writer.id,
     attempts: 0, next_at: t + LEASE, created_at: t, timed_at: t, updated_at: t,
   };
-  const columns = BOOKING_COLUMNS.split(",").map((s) => s.trim());
+  const columns = (BOOKING_COLUMNS + ", booked_session_hash").split(",").map((s) => s.trim());
   const inserted = await deps.db.run(
     `INSERT INTO bookings (${columns.join(", ")}) SELECT ${columns.map(() => "?").join(", ")}
      WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE account_id = ? AND status IN ('pending', 'confirmed') AND block_start < ? AND block_end > ?)
@@ -321,7 +322,7 @@ export async function reserve(ctx, host, type, input) {
     type.perDay ? 1 : 0, host.account, type.id, day?.from ?? 0, day?.to ?? 0, type.perDay ?? 0);
   if (inserted.changes) return { kind: "booked", row, fresh: true };
   // Why not: the same request again (a retry racing its first try), or the slot.
-  const again = await findRetry(ctx, input);
+  const again = await findRetry(ctx, host.account, type.id, input);
   if (again) return { kind: "booked", row: again };
   const live = await deps.db.all("SELECT id, type_id, start_at, end_at, block_start, block_end FROM bookings WHERE account_id = ? AND status IN ('pending', 'confirmed') AND end_at > ?", host.account, t);
   const fresh = { ...host, bookings: live.map((b) => ({ ...b, start_at: Number(b.start_at), end_at: Number(b.end_at), block_start: Number(b.block_start), block_end: Number(b.block_end) })) };
@@ -329,8 +330,8 @@ export async function reserve(ctx, host, type, input) {
 }
 
 /** A post seen before: the same key, email and start. */
-export const findRetry = (ctx, input) => ctx.deps.db.first(
-  "SELECT * FROM bookings WHERE idem_key = ? AND guest_email = ? AND start_at = ?", input.key, input.email, Date.parse(input.start));
+export const findRetry = (ctx, account, typeID, input) => ctx.deps.db.first(
+  "SELECT * FROM bookings WHERE account_id=? AND type_id=? AND idem_key = ? AND guest_email = ? AND start_at = ?", account, typeID, input.key, input.email, Date.parse(input.start));
 
 // ---- complete (after the answer, and the minute job's retries) ----
 

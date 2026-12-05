@@ -165,7 +165,8 @@ struct HTTPSyncTransport: SyncTransport {
     }
 
     func sync(_ body: SyncRequest) async throws -> SyncAnswer {
-        let request = try await request(.sync(try body.body()))
+        var request = try await request(.sync(try body.body()))
+        request.setValue("1", forHTTPHeaderField: "X-Banana-Storage-Retry")
         let (data, response) = try await urlSession.data(for: request)
         try check(response, data, ok: [200])
         do { return try JSONDecoder().decode(SyncAnswer.self, from: data) }

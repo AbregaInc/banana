@@ -81,10 +81,9 @@ export async function guestAccount(deps, email, { name = null, phone = null, zon
 }
 
 /** A new guest session for the browser, replacing the one it had. */
-export async function startSession(deps, c, accountId, { profile, verified, sub = null }) {
+export async function startSession(deps, c, accountId, { profile, verified, sub = null, token = newSessionToken(deps.random) }) {
   const t = deps.now();
   const old = getCookie(c, COOKIE);
-  const token = newSessionToken(deps.random);
   const statements = [{
     sql: "INSERT INTO sessions (token_hash, account_id, created_at, last_used_at, kind, profile, verified_at, google_sub) VALUES (?, ?, ?, ?, 'guest', ?, ?, ?)",
     params: [await sha256Hex(token), accountId, t, t, JSON.stringify(profile ?? {}), verified ? t : null, verified ? sub : null],

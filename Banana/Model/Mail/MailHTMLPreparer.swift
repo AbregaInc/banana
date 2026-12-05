@@ -1,6 +1,9 @@
 #if !BANANA_PUBLIC
 import Foundation
 import SwiftSoup
+#if canImport(libxml2)
+import libxml2
+#endif
 
 struct MailPreparedBody: Codable, Equatable, Sendable {
     var version: Int
@@ -42,12 +45,15 @@ enum MailHTMLPreparer {
 
     /// The HTML up to its `maximumTags`th tag, or nil when it has fewer.
     static func cutAtTagLimit(_ html: String) -> String? {
-        var tags = 0
-        for (offset, byte) in html.utf8.enumerated() where byte == UInt8(ascii: "<") {
-            tags += 1
-            if tags > maximumTags { return String(decoding: html.utf8.prefix(offset), as: UTF8.self) }
+        var input = html
+        return input.withUTF8 { bytes in
+            var tags = 0
+            for index in bytes.indices where bytes[index] == UInt8(ascii: "<") {
+                tags += 1
+                if tags > maximumTags { return String(decoding: bytes[..<index], as: UTF8.self) }
+            }
+            return nil
         }
-        return nil
     }
     /// How deep the walk recurses; deeper content is read flat, in document order.
     static let maximumDepth = 48
@@ -145,14 +151,24 @@ enum MailHTMLPreparer {
             // walking up its ancestors, which was half the parse. What moves to the head is title,
             // style, meta, link and base, never shown as text, and a noscript before any body
             // content, now not shown; a frameset document has no body and shows its plain part.
-            let source = try SwiftSoup.parse(MailCharset.recoverUTF8HTML(html))
+            let repaired = MailCharset.recoverUTF8HTML(html)
+            #if canImport(libxml2)
+            if let blocks = ParagraphReader.read(repaired) {
+                let (native, _) = finishNative(blocks, counts: PictureCounts())
+                mark("paragraphParser")
+                return MailPreparedBody(version: version, text: native, shownAsText: true,
+                                        quoteStartsAt: MailPreparedBody.quoteStart(of: native.blocks), prefersOriginal: false)
+            }
+            #endif
+            let source = try SwiftSoup.parse(repaired)
             mark("parse")
             // Bound subsequent walks independently of the parser's input-size bound.
             // Depth is not a limit: below `maximumDepth` the walk reads a subtree's words flat
             // (`flatText`), so a newsletter of tables in tables, or a long chain of quoted replies,
             // still shows every word without recursing deeper. More pieces than are walked in time:
             // the plain part, else the document's words.
-            if !withinBounds(source) { return try usablePlain(plain) ?? wordsOnly(source) }
+            let shape = boundedShape(source, inspectTables: true)
+            if !shape.allowed { return try usablePlain(plain) ?? wordsOnly(source) }
             mark("bounds")
             // Native text reads only text nodes, the listed formatting tags and checked http/https/mailto
             // links, so it walks the parsed tree directly. Script and style content are data nodes and are
@@ -164,7 +180,7 @@ enum MailHTMLPreparer {
             if let measure {
                 for (name, count) in pictures.named { measure("pictures." + name, Double(count)) }
             }
-            let formatted = needsFormattedLayout(body, needs: needs, native: native)
+            let formatted = shape.hasTableElements && needsFormattedLayout(body, needs: needs, native: native)
             mark("layoutDecision")
             return MailPreparedBody(version: version, text: native, shownAsText: true,
                                     quoteStartsAt: MailPreparedBody.quoteStart(of: native.blocks),
@@ -424,13 +440,25 @@ enum MailHTMLPreparer {
     /// Whether native text can be made from the tree in time: at most `maximumNodes` pieces. Depth is
     /// not counted; the walk reads what lies below `maximumDepth` flat.
     static func withinBounds(_ root: Node) -> Bool {
-        var stack: [Node] = [root], nodes = 0
+        boundedShape(root, inspectTables: false).allowed
+    }
+
+    /// Every condition in the formatted-layout decision concerns a table, row or cell. Record
+    /// their presence in the bounded traversal so a prose message does not walk its DOM twice.
+    private static func boundedShape(_ root: Node, inspectTables: Bool) -> (allowed: Bool, hasTableElements: Bool) {
+        var stack: [Node] = [root], nodes = 0, hasTableElements = false
         while let node = stack.popLast() {
             nodes += 1
-            guard nodes <= maximumNodes else { return false }
+            guard nodes <= maximumNodes else { return (false, hasTableElements) }
+            if inspectTables, !hasTableElements, let element = node as? Element {
+                switch element.tagNameNormal() {
+                case "table", "tr", "td": hasTableElements = true
+                default: break
+                }
+            }
             stack.append(contentsOf: node.getChildNodes())
         }
-        return true
+        return (true, hasTableElements)
     }
 
     /// A plain part worth showing instead of HTML that cannot be made native.
@@ -479,9 +507,28 @@ enum MailHTMLPreparer {
 
     /// Text as a browser lays it out: invisible characters gone, every run of white space one space.
     static func collapse(_ value: String) -> String {
-        var out = String.UnicodeScalarView()
+        // Ordinary printable ASCII already has the required representation.
+        let ordinary = value.utf8.withContiguousStorageIfAvailable { bytes in
+            var previous: UInt8 = 0
+            for byte in bytes {
+                if byte < 32 || byte >= 127 || (byte == 32 && previous == 32) { return false }
+                previous = byte
+            }
+            return true
+        }
+        if ordinary == true { return value }
+        let scalars = value.unicodeScalars
         var lastSpace = false
-        for scalar in value.unicodeScalars {
+        let firstChange = scalars.firstIndex { scalar in
+            let v = scalar.value
+            let space = isSpace(v)
+            if v == 0 || isInvisible(v) || (space && (v != 0x20 || lastSpace)) { return true }
+            lastSpace = space
+            return false
+        }
+        guard let firstChange else { return value }
+        var out = String(scalars[..<firstChange]).unicodeScalars
+        for scalar in scalars[firstChange...] {
             let v = scalar.value
             if v == 0 || isInvisible(v) { continue }
             if isSpace(v) {
@@ -922,6 +969,12 @@ enum MailHTMLPreparer {
 
     /// "1." "2)" "(3)" number a list; "a." "b)", "•", "-" and the like mark one.
     static func listMarker(_ text: String) -> (number: Int?, length: Int)? {
+        if let first = text.utf8.first, first < 128 {
+            switch first {
+            case 40, 42, 45, 48...57, 97...122: break
+            default: return nil
+            }
+        }
         let scalars = Array(text.unicodeScalars.prefix(6))
         guard let first = scalars.first else { return nil }
         if ["\u{2022}", "\u{00B7}", "\u{25AA}", "\u{25E6}", "\u{2023}", "\u{2013}", "-", "*", "\u{25CF}", "\u{25A0}"].contains(first) {
@@ -991,23 +1044,26 @@ enum MailHTMLPreparer {
             guard case .paragraph = block.kind else { out.append(block); i += 1; continue }
             let text = plainText(block.runs).trimmingCharacters(in: .whitespaces)
             // A marker alone, its words in the next paragraph.
-            if let marker = listMarker(text), marker.length == text.unicodeScalars.count, i + 1 < blocks.count,
+            let marker = listMarker(text)
+            if let marker, marker.length == text.unicodeScalars.count, i + 1 < blocks.count,
                case .paragraph = blocks[i + 1].kind, !plainText(blocks[i + 1].runs).isEmpty {
                 out.append(MailTextBlock(kind: .item(ordered: marker.number != nil, depth: 0, number: marker.number), runs: blocks[i + 1].runs))
                 i += 2
                 continue
             }
             // Lines that each start with a marker, in one paragraph or in several.
-            let split = lines(block.runs)
-            if split.count >= 2, case let items = split.compactMap(item), items.count == split.count {
-                out.append(contentsOf: items); i += 1; continue
-            }
-            if split.count == 1, let first = item(block.runs), i + 1 < blocks.count, case .paragraph = blocks[i + 1].kind,
-               let second = item(blocks[i + 1].runs) {
-                out.append(first); out.append(second)
-                i += 2
-                while i < blocks.count, case .paragraph = blocks[i].kind, let next = item(blocks[i].runs) { out.append(next); i += 1 }
-                continue
+            if marker != nil || block.runs.contains(where: { $0.text == "\n" }) {
+                let split = lines(block.runs)
+                if split.count >= 2, case let items = split.compactMap(item), items.count == split.count {
+                    out.append(contentsOf: items); i += 1; continue
+                }
+                if split.count == 1, let first = item(block.runs), i + 1 < blocks.count, case .paragraph = blocks[i + 1].kind,
+                   let second = item(blocks[i + 1].runs) {
+                    out.append(first); out.append(second)
+                    i += 2
+                    while i < blocks.count, case .paragraph = blocks[i].kind, let next = item(blocks[i].runs) { out.append(next); i += 1 }
+                    continue
+                }
             }
             out.append(block)
             i += 1
@@ -1093,6 +1149,16 @@ enum MailHTMLPreparer {
         "update preferences", "privacy policy", "all rights reserved", "\u{00A9}", "you are receiving", "you're receiving", "you received this", "you are subscribed",
         "you're subscribed", "opt out", "opt-out", "this email was sent", "this message was sent", "view in browser", "view this email", "terms of service"]
 
+    // Scan each paragraph once. Most letters cannot start a footer phrase.
+    private static let finePrintByInitial: [[[UInt8]]] = {
+        var table = Array(repeating: [[UInt8]](), count: 256)
+        for phrase in finePrintNeedles {
+            let bytes = phrase.withUTF8Buffer { Array($0) }
+            table[Int(bytes[0])].append(bytes)
+        }
+        return table
+    }()
+
     private static func isFinePrint(_ block: MailTextBlock) -> Bool {
         var length = 0
         for run in block.runs { length += run.text.utf8.count }
@@ -1100,7 +1166,11 @@ enum MailHTMLPreparer {
         var bytes: [UInt8] = []
         bytes.reserveCapacity(length)
         for run in block.runs { bytes.append(contentsOf: run.text.utf8) }
-        for needle in finePrintNeedles where contains(bytes, needle) { return true }
+        for index in bytes.indices where (65...90).contains(bytes[index]) { bytes[index] += 32 }
+        for index in bytes.indices {
+            let candidates = finePrintByInitial[Int(bytes[index])]
+            if candidates.contains(where: { bytes[index...].starts(with: $0) }) { return true }
+        }
         return false
     }
 
@@ -1132,6 +1202,184 @@ enum MailHTMLPreparer {
         return out
     }
 
+    private static func trimmedRuns(_ runs: [MailTextRun]) -> [MailTextRun] {
+        // Trim the block, and keep one space between runs, never two.
+        var cleaned: [MailTextRun] = []
+        cleaned.reserveCapacity(runs.count)
+        var atStart = true
+        for var run in runs {
+            if run.text == "\n" {
+                while let last = cleaned.last, last.text == " " { cleaned.removeLast() }
+                if !atStart { cleaned.append(run) }
+                atStart = true
+                continue
+            }
+            if atStart {
+                if run.text.hasPrefix(" ") { run.text = String(run.text.drop(while: { $0 == " " })) }
+            }
+            else if run.text.hasPrefix(" "), let last = cleaned.last, last.text.hasSuffix(" ") || last.text.hasSuffix("\n") { run.text = String(run.text.dropFirst()) }
+            if run.text.isEmpty { continue }
+            atStart = false
+            cleaned.append(run)
+        }
+        while let last = cleaned.last, last.text.allSatisfy(\.isWhitespace) { cleaned.removeLast() }
+        if var last = cleaned.last, last.text.last?.isWhitespace == true { while last.text.last?.isWhitespace == true { last.text.removeLast() }; cleaned[cleaned.count - 1] = last }
+        return cleaned.contains(where: { !$0.text.isEmpty }) ? cleaned : []
+    }
+
+    #if canImport(libxml2)
+    /// For well-formed paragraph markup, the system XML parser can produce the same
+    /// native blocks without constructing a second object for every HTML token.
+    /// Documents requiring HTML recovery or layout continue through SwiftSoup.
+    private struct ParagraphReader {
+        var blocks: [MailTextBlock] = []
+        var runs: [MailTextRun] = []
+        var nodes = 0
+        var lastLink: (text: String, url: URL)?
+
+        static func read(_ html: String) -> [MailTextBlock]? {
+            guard html.utf8.count > 64 * 1024 else { return nil }
+            var input = html
+            let document = input.withUTF8 { bytes -> xmlDocPtr? in
+                guard let start = bytes.baseAddress, memchr(start, 38, bytes.count) == nil else { return nil }
+                // XML and HTML differ on declarations, processing instructions and
+                // self-closing non-void elements. Keep these with the HTML parser.
+                for i in 1..<bytes.count {
+                    switch bytes[i] {
+                    case 33, 63:
+                        if bytes[i - 1] == 60 { return nil }
+                    case 62 where bytes[i - 1] == 47: return nil
+                    default: break
+                    }
+                }
+                let options = XML_PARSE_NONET.rawValue | XML_PARSE_NOERROR.rawValue | XML_PARSE_NOWARNING.rawValue
+                return xmlReadMemory(UnsafeRawPointer(start).assumingMemoryBound(to: CChar.self),
+                                     Int32(bytes.count), nil, "UTF-8", Int32(options))
+            }
+            guard let document else { return nil }
+            defer { xmlFreeDoc(document) }
+            guard let root = xmlDocGetRootElement(document) else { return nil }
+            // Separate top-level paragraphs have no shared inline state. Traverse
+            // contiguous groups of them independently, then normalize in document order.
+            if String(cString: root.pointee.name) == "html", root.pointee.properties == nil,
+               root.pointee.ns == nil, root.pointee.nsDef == nil, let body = root.pointee.children,
+               body.pointee.type == XML_ELEMENT_NODE, body.pointee.next == nil,
+               body.pointee.properties == nil, body.pointee.ns == nil, body.pointee.nsDef == nil,
+               String(cString: body.pointee.name) == "body" {
+                var count = 0
+                var starts: [xmlNodePtr] = []
+                var node = body.pointee.children
+                let chunk = 128
+                while let current = node {
+                    if count.isMultiple(of: chunk) { starts.append(current) }
+                    count += 1
+                    guard count < maximumNodes - 5 else { return nil }
+                    node = current.pointee.next
+                }
+                if starts.count >= 4 {
+                    let groups = min(4, starts.count)
+                    final class Result {
+                        var reader: ParagraphReader?
+                    }
+                    let results = (0..<groups).map { _ in Result() }
+                    DispatchQueue.concurrentPerform(iterations: groups) { group in
+                        let start = starts.count * group / groups
+                        let end = starts.count * (group + 1) / groups
+                        let stop = end == starts.count ? nil : starts[end]
+                        var reader = Self()
+                        var cursor: xmlNodePtr? = starts[start]
+                        while let current = cursor, current != stop {
+                            guard reader.visit(current, parent: "body", style: [], link: nil, depth: 2) else { return }
+                            cursor = current.pointee.next
+                        }
+                        results[group].reader = reader
+                    }
+                    var total = 2
+                    var merged: [MailTextBlock] = []
+                    merged.reserveCapacity(count)
+                    for result in results {
+                        guard let part = result.reader else { return nil }
+                        total += part.nodes
+                        guard total < maximumNodes - 3 else { return nil }
+                        merged.append(contentsOf: part.blocks)
+                    }
+                    return merged.isEmpty ? nil : merged
+                }
+            }
+            var reader = Self()
+            guard reader.visit(root, parent: nil, style: [], link: nil, depth: 0), !reader.blocks.isEmpty else { return nil }
+            return reader.blocks
+        }
+
+        mutating func visit(_ node: xmlNodePtr, parent: String?, style: MailTextStyle, link: URL?, depth: Int) -> Bool {
+            nodes += 1
+            guard nodes < maximumNodes - 3, depth < maximumDepth - 2 else { return false }
+            let element = node.pointee
+            if element.type == XML_TEXT_NODE {
+                guard let content = element.content else { return true }
+                var value = MailHTMLPreparer.collapse(String(cString: content))
+                if parent == "body" || parent == "html" {
+                    return value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+                if link != nil, value.hasPrefix("http") || value.hasPrefix(" http") {
+                    value = MailHTMLPreparer.displayAddress(value.trimmingCharacters(in: .whitespaces))
+                }
+                guard !value.isEmpty else { return true }
+                let effectiveLink = value == " " ? nil : link
+                if let last = runs.last, last.style == style, last.link == effectiveLink {
+                    runs[runs.count - 1].text += value
+                } else {
+                    runs.append(.init(text: value, style: style, link: effectiveLink))
+                }
+                return true
+            }
+            guard element.type == XML_ELEMENT_NODE, element.ns == nil, element.nsDef == nil else { return false }
+            let tag = String(cString: element.name)
+            var nextStyle = style
+            var nextLink = link
+            if tag != "a", element.properties != nil { return false }
+            switch tag {
+            case "html": guard parent == nil else { return false }
+            case "body": guard parent == nil || parent == "html" else { return false }
+            case "p": guard parent == nil || parent == "body" else { return false }
+            case "strong", "b", "i", "em", "span", "a":
+                guard parent != nil, parent != "html", parent != "body" else { return false }
+                if tag == "strong" || tag == "b" { nextStyle.insert(.bold) }
+                if tag == "i" || tag == "em" { nextStyle.insert(.italic) }
+                if tag == "a" {
+                    guard link == nil, let attribute = element.properties?.pointee,
+                          attribute.next == nil, attribute.ns == nil, String(cString: attribute.name) == "href",
+                          let text = attribute.children?.pointee, text.type == XML_TEXT_NODE,
+                          text.next == nil, let content = text.content else { return false }
+                    let raw = String(cString: content)
+                    if let lastLink, raw.utf8.elementsEqual(lastLink.text.utf8) {
+                        nextLink = lastLink.url
+                    } else {
+                        guard !raw.unicodeScalars.contains(where: { $0.value <= 32 || $0.value == 127 }),
+                              let url = URL(string: raw), ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
+                        else { return false }
+                        lastLink = (raw, url)
+                        nextLink = url
+                    }
+                }
+            default: return false
+            }
+            var child = element.children
+            while let current = child {
+                guard visit(current, parent: tag, style: nextStyle, link: nextLink, depth: depth + 1) else { return false }
+                child = current.pointee.next
+            }
+            if tag == "p" {
+                let clean = MailHTMLPreparer.trimmedRuns(runs)
+                if !clean.isEmpty { blocks.append(.init(kind: .paragraph, runs: clean)) }
+                runs.removeAll(keepingCapacity: true)
+            }
+            return true
+        }
+    }
+
+    #endif
+
     private static func nativeText(_ root: Element, needs: DocNeeds) throws -> (MailText, PictureCounts) {
         var blocks: [MailTextBlock] = [], runs: [MailTextRun] = []
         var kind = MailTextBlock.Kind.paragraph
@@ -1149,26 +1397,8 @@ enum MailHTMLPreparer {
         func flush() {
             defer { runs.removeAll(keepingCapacity: true); hasVisible = false }
             guard hasVisible else { return }
-            // Trim the block, and keep one space between runs, never two.
-            var cleaned: [MailTextRun] = []
-            cleaned.reserveCapacity(runs.count)
-            var atStart = true
-            for var run in runs {
-                if run.text == "\n" {
-                    while let last = cleaned.last, last.text == " " { cleaned.removeLast() }
-                    if !atStart { cleaned.append(run) }
-                    atStart = true
-                    continue
-                }
-                if atStart { run.text = String(run.text.drop(while: { $0 == " " })) }
-                else if run.text.hasPrefix(" "), let last = cleaned.last, last.text.hasSuffix(" ") || last.text.hasSuffix("\n") { run.text = String(run.text.dropFirst()) }
-                if run.text.isEmpty { continue }
-                atStart = false
-                cleaned.append(run)
-            }
-            while let last = cleaned.last, last.text.allSatisfy(\.isWhitespace) { cleaned.removeLast() }
-            if var last = cleaned.last, last.text.last?.isWhitespace == true { while last.text.last?.isWhitespace == true { last.text.removeLast() }; cleaned[cleaned.count - 1] = last }
-            guard cleaned.contains(where: { !$0.text.isEmpty }) else { return }
+            var cleaned = trimmedRuns(runs)
+            guard !cleaned.isEmpty else { return }
             var k = kind
             if let item = pendingItem, case .paragraph = k { k = item }
             if case .item = k {
@@ -1515,6 +1745,11 @@ enum MailHTMLPreparer {
 
         try walk(root, style: [], link: nil, quote: 0, pre: false, depth: 0)
         flush()
+        return finishNative(blocks, counts: counts)
+    }
+
+    private static func finishNative(_ blocks: [MailTextBlock], counts initial: PictureCounts) -> (MailText, PictureCounts) {
+        var counts = initial
         let joined = attributionsJoinedToTheirQuotes(blocks)
         let listed = listsFromLines(joined)
         let marked = markingFinePrint(picturesWithoutRepeatedLinks(listed), counts: &counts)

@@ -63,10 +63,6 @@ final class ShellSearch: ObservableObject {
     let focusRequests = PassthroughSubject<Bool, Never>()
 
     private var pending: Task<Void, Never>?
-    /// Events beyond the days on this device: Google's search across every calendar.
-    private var widerPlan: Task<Void, Never>?
-    /// The plan hits found so far with what orders and de-duplicates them.
-    private var planFound: [PlanFound] = []
     private typealias PlanFound = ShellSearchRules.PlanFound<ShellSearchHit>
     #if !BANANA_PUBLIC
     private var mailObservation: MailObservation?
@@ -79,7 +75,6 @@ final class ShellSearch: ObservableObject {
         pending?.cancel()
         guard let query = ShellSearchRules.query(text) else {
             stopMail()
-            widerPlan?.cancel()
             if !groups.isEmpty { groups = ShellSearchGroups() }
             answered = nil
             searchingNotes = false
@@ -129,7 +124,7 @@ final class ShellSearch: ObservableObject {
         }
         let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard !Task.isCancelled, ShellSearchRules.query(text) == query else { return }
-        planFound = Self.plan(matches)
+        let planFound = Self.plan(matches)
         next.plan = Array(planFound.prefix(shown).map(\.hit))
         if planFound.count > shown { next.more.insert(.plan) }
         if answered == query {
@@ -139,7 +134,6 @@ final class ShellSearch: ObservableObject {
         groups = next
         answered = query
         searchMail(query)
-        searchWiderPlan(query)
         let notes = await Self.notes(query, limit: shown + 1)
         guard !Task.isCancelled, answered == query, ShellSearchRules.query(text) == query else { return }
         let listed = Array(notes.prefix(shown))
@@ -217,30 +211,6 @@ final class ShellSearch: ObservableObject {
             excludedCalendarIDs: excluded, filter: filter)
     }
 
-    private func searchWiderPlan(_ query: String) {
-        widerPlan?.cancel()
-        widerPlan = Task { [weak self] in
-            let request = Self.widerPlanRequest(query, now: Date(),
-                                                excluded: SmartScheduleStore.shared.settings.excludedCalendarIDs)
-            var cursor: CalendarSearchCursor?
-            for _ in 0..<Self.widerPages {
-                guard let page = try? await GoogleCalendarService.shared.search(request, after: cursor),
-                      !Task.isCancelled, let self, self.answered == query else { return }
-                self.addWiderPlan(page.events, more: page.next != nil)
-                cursor = page.next
-                if cursor == nil || self.planFound.count > ShellSearchGroups<ShellSearchHit>.shownPerGroup { return }
-            }
-        }
-    }
-
-    private func addWiderPlan(_ events: [GoogleCalendarEvent], more: Bool) {
-        planFound = ShellSearchRules.joinPlan(planFound, adding: events.map(Self.found), now: Date())
-        let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
-        let listed = Array(planFound.prefix(shown).map(\.hit))
-        if groups.plan != listed { groups.plan = listed }
-        if planFound.count > shown || more { groups.more.insert(.plan) }
-    }
-
     /// One of Google's events as a plan hit, keyed as Plan's own are.
     static func found(_ event: GoogleCalendarEvent) -> ShellSearchRules.PlanFound<ShellSearchHit> {
         let route = GoogleCalendarIDs.rawEventRoute(from: event.id)
@@ -290,7 +260,7 @@ final class ShellSearch: ObservableObject {
         guard ModuleStore.shared.includes(.email) else { return }
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }
-        let scope = MailScope(place: .search(LiveFilterParser.parse(query, scope: "mail").searchExpression))
+        let scope = MailScope(place: .search(LiveFilterParser.parse(query, scope: "mail").searchExpression), localSearchOnly: true)
         let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
         let searched = LiveFilterParser.parse(query, scope: "mail").text
         let observation = session.source.observeList(scope, limit: shown + 1) {
@@ -436,7 +406,7 @@ enum ShellMailOpener {
     private static var waiting: AnyCancellable?
 
     static func open(_ id: MailConversationID, searchedFor words: String) {
-        open(id, scope: MailScope(place: .search(LiveFilterParser.parse(words, scope: "mail").searchExpression)))
+        open(id, scope: MailScope(place: .search(LiveFilterParser.parse(words, scope: "mail").searchExpression), localSearchOnly: true))
     }
 
     static func open(_ id: MailConversationID, scope: MailScope) {
@@ -518,17 +488,19 @@ struct ShellSearchResults: View {
         }
         let currentAnswer = search.answered != nil && search.answered == ShellSearchRules.query(search.text)
         let groups = currentAnswer ? search.groups : ShellSearchGroups<ShellSearchHit>()
-        ForEach(groups.ordered(from: section), id: \.self) { group in
+        let providers: Set<ShellSearchGroups<ShellSearchHit>.Group> = currentAnswer
+            ? (ModuleStore.shared.includes(.email) ? [.plan, .mail] : [.plan]) : []
+        ForEach(groups.ordered(from: section, including: providers), id: \.self) { group in
             Section {
                 ForEach(groups.items(group)) { hit in
                     Button { search.open(hit) } label: { row(hit, group: group) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("shell.hit.\(group.rawValue)")
                 }
-                if groups.more.contains(group) {
+                if groups.more.contains(group) || providers.contains(group) {
                     Button { showAll(group) } label: {
                         HStack {
-                            Text("Show all in \(title(group))").foregroundStyle(DS.Palette.accent)
+                            Text(group == .plan ? "Search Google Calendar" : group == .mail ? "Search all Mail" : "Show all in \(title(group))").foregroundStyle(DS.Palette.accent)
                             Spacer(minLength: 0)
                             RowChevron()
                         }

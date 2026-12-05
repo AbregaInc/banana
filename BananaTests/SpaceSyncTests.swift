@@ -162,6 +162,34 @@ final class SpaceSyncTests: XCTestCase {
 
     // MARK: - The queue
 
+    func testStorageCapacityKeepsAnEditAcrossRelaunchAndStillSendsDeletionsDuringBackoff() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("mirror.sqlite")
+        let store = TestStore(types: [extra])
+        let phone = try await engine("phone", hub: true, store: store, mirror: RecordMirror(url: url))
+        await phone.seed(types: [extra])
+        store.set(extra, "remove", ["title": .string("Old")])
+        await phone.syncNow(reason: "test")
+        server.refuse = [extra: "storage_limit"]
+        store.set(extra, "keep", ["title": .string("Draft")])
+        await phone.syncNow(reason: "test")
+        let blocked = await phone.status()
+        XCTAssertEqual(blocked.pendingRecords, 1)
+        XCTAssertEqual(blocked.refused, 0)
+        server.refuse = [:]
+        store.delete(extra, "remove")
+        await phone.syncNow(reason: "test")
+        XCTAssertNil(server.visible(type: extra)["remove"])
+        XCTAssertNil(server.visible(type: extra)["keep"])
+        await phone.stop()
+        let reopened = try await engine("phone", hub: true, store: store, mirror: RecordMirror(url: url))
+        await reopened.syncNow(reason: "test")
+        XCTAssertEqual(server.visible(type: extra)["keep"], ["title": .string("Draft")])
+        await reopened.stop()
+    }
+
     func testEditsMadeOfflineWaitAndGoOnceTheServiceIsBack() async throws {
         let store = TestStore(types: [extra])
         let phone = try await engine("phone", hub: true, store: store)

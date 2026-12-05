@@ -1022,6 +1022,13 @@ enum MailCharset {
     /// Recover only repeated misdecoded spaces in an HTML document declaring UTF-8, and only
     /// when the entire conversion round-trips through Latin-1 without loss.
     static func recoverUTF8HTML(_ html: String) -> String {
+        // The repair marker starts with UTF-8 C3 82. Most bodies have no such lead byte.
+        var input = html
+        let mayNeedRepair = input.withUTF8 { bytes in
+            guard let start = bytes.baseAddress else { return false }
+            return memchr(start, 0xc3, bytes.count) != nil
+        }
+        guard mayNeedRepair else { return html }
         let misplacedSpace = "Â\u{00A0}"
         guard let first = html.range(of: misplacedSpace, options: .literal),
               html.range(of: misplacedSpace, options: .literal, range: first.upperBound..<html.endIndex) != nil,

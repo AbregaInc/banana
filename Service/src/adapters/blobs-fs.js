@@ -22,7 +22,7 @@ export function fsBlobs(dir) {
 
   return {
     /** @param {ReadableStream|AsyncIterable<Uint8Array>} body */
-    async put(key, body, { sha256 }) {
+    async put(key, body, { sha256, length }) {
       // Bytes in hand (a problem report's files) as one chunk, as R2 takes them.
       if (body instanceof Uint8Array) body = [body];
       const file = path(key);
@@ -30,12 +30,21 @@ export function fsBlobs(dir) {
       const part = `${file}.part-${process.pid}-${++temp}`;
       const hash = createHash("sha256");
       try {
-        await pipeline(body, async function* (source) { for await (const chunk of source) { hash.update(chunk); yield chunk; } }, createWriteStream(part));
-        if (hash.digest("hex") !== sha256) { rmSync(part, { force: true }); return false; }
+        let written = 0;
+        await pipeline(body, async function* (source) {
+          for await (const chunk of source) {
+            written += chunk.byteLength;
+            if (length !== undefined && written > length) throw new RangeError("blob length");
+            hash.update(chunk);
+            yield chunk;
+          }
+        }, createWriteStream(part));
+        if ((length !== undefined && written !== length) || hash.digest("hex") !== sha256) { rmSync(part, { force: true }); return false; }
         renameSync(part, file);
         return true;
       } catch (error) {
         rmSync(part, { force: true });
+        if (error instanceof RangeError && error.message === "blob length") return false;
         throw error;
       }
     },
@@ -59,22 +68,36 @@ export function fsBlobs(dir) {
       utimesSync(target, now, now);
     },
     async delete(key) { rmSync(path(key), { force: true }); },
-    async list(prefix, limit = 200) {
+    async expireTrash(through, after, limit) {
+      const keys = await this.list("trash/",limit,after);
+      for (const key of keys) {
+        const file = path(key);
+        try { if (statSync(file).mtimeMs <= through) rmSync(file); }
+        catch (error) { if (error.code !== "ENOENT") throw error; }
+      }
+      return keys.length === limit ? keys.at(-1) : "";
+    },
+    async list(prefix, limit = 200, after = "") {
+      if (prefix && !KEY.test(prefix.endsWith("/") ? prefix.slice(0, -1) : prefix)) throw new Error("bad blob prefix");
       const out = [];
-      const walk = (folder) => {
-        let names;
-        try { names = readdirSync(folder, { withFileTypes: true }); } catch { return; }
-        for (const entry of names.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const parent = prefix.slice(0, prefix.lastIndexOf("/") + 1);
+      const walk = folder => {
+        let entries;
+        try { entries = readdirSync(folder, {withFileTypes:true}); }
+        catch (error) { if (error.code === "ENOENT") return; throw error; }
+        const name = entry => entry.name + (entry.isDirectory() ? "/" : "");
+        for (const entry of entries.sort((a,b) => name(a) < name(b) ? -1 : 1)) {
+          if (out.length >= limit) break;
           const full = join(folder, entry.name);
-          if (entry.isDirectory()) walk(full);
-          else if (!entry.name.includes(".part-")) {
-            const key = relative(dir, full).split(sep).join("/");
-            if (key.startsWith(prefix)) out.push(key);
-          }
+          const key = relative(dir, full).split(sep).join("/");
+          if (!key.startsWith(prefix) || entry.name.includes(".part-")) continue;
+          if (entry.isDirectory()) {
+            if (!after || key + "/" > after || after.startsWith(key + "/")) walk(full);
+          } else if (entry.isFile() && key > after) out.push(key);
         }
       };
-      walk(dir);
-      return out.slice(0, limit);
+      walk(join(dir, parent));
+      return out;
     },
   };
 }

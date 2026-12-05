@@ -178,6 +178,16 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
       if (deps.changes) defer(stream(space, accepted, t).catch((error) => console.log(`changes: failed (${error.name})`)));
       if (onAccepted && space === personalSpace(account)) onAccepted(account, new Set(accepted.map((a) => a.type)));
     }
+    // Older clients treat unknown per-record rejections as permanent. A transport-level retry
+    // preserves pending edits on those builds. Accepted writes remain idempotent.
+    if (answer.rejected.some(r => r.reason === "budget_initializing")) {
+      c.header("Retry-After", "5");
+      return c.json({ error: "budget_initializing" }, 503);
+    }
+    if (c.req.header("x-banana-storage-retry") !== "1" && answer.rejected.some(r=>r.reason==="storage_limit")) {
+      c.header("Retry-After","900");
+      return c.json({error:"storage_limit"},507);
+    }
     return c.json(answer);
   });
 
@@ -196,29 +206,32 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     const space = await spaceFor(c.get("account"), c.req.query("space"));
     if (!space) return notMember(c);
     const stub = deps.spaces.get(space);
-    if (entry.tier === "T2" && !(await stub.consents()).health) {
-      await c.req.raw.body?.cancel();
-      return c.json({ error: "consent" }, 403);
-    }
+    const size = Number(length);
+    const reserved = await stub.reserveBlob(sha, size, now(), type);
+    const refused = reason => {
+      if (reason === "upload_pending" || reason === "budget_initializing") c.header("Retry-After", "5");
+      return c.json({ error: reason === "closed" ? "signed_out" : reason },
+        ({closed:401,consent:403,storage_limit:507,upload_pending:503,budget_initializing:503})[reason]);
+    };
+    if (!reserved.ok) { await c.req.raw.body?.cancel(); return refused(reserved.reason); }
     const key = blobKey(space, sha);
-    let size = (await deps.blobs.head(key))?.size;
-    const fresh = size == null;
-    if (fresh) {
-      const ok = await deps.blobs.put(key, c.req.raw.body ?? new Blob([]).stream(), { sha256: sha });
-      if (!ok) return c.json({ error: "sha_mismatch" }, 400);
-      size = Number(length);
-    } else {
-      await c.req.raw.body?.cancel();
+    let committed = false, mayHaveBytes = true;
+    try {
+      const existing = await deps.blobs.head(key);
+      if (!existing) {
+        const ok = await deps.blobs.put(key, c.req.raw.body ?? new Blob([]).stream(), { sha256: sha, length: size });
+        if (!ok) { mayHaveBytes = false; return c.json({ error: "sha_mismatch" }, 400); }
+      } else await c.req.raw.body?.cancel();
+      const indexed = await stub.recordBlob(sha, existing?.size ?? size, now(), type, reserved.lease);
+      if (!indexed.ok) return refused(indexed.reason);
+      committed = true;
+      if (indexed.restore && !(await deps.blobs.head(key))) await deps.blobs.move(`trash/${space}/${sha}`, key);
+    } finally {
+      if (!committed) {
+        const outcome = await stub.abandonBlob(sha, reserved.lease, mayHaveBytes);
+        if (outcome === "closed" && mayHaveBytes) await deps.blobs.delete(key);
+      }
     }
-    // Always, even when it was already there: a put whose index write was lost heals on the retry.
-    // The space checks the consent again, in case it was withdrawn meanwhile.
-    const indexed = await stub.recordBlob(sha, size, now(), type);
-    if (!indexed.ok) {
-      if (fresh) await deps.blobs.delete(key);
-      return indexed.reason === "closed" ? c.json({ error: "signed_out" }, 401) : c.json({ error: "consent" }, 403);
-    }
-    // These bytes were on their way to the trash: if the file left meanwhile, it comes back.
-    if (indexed.restore && !(await deps.blobs.head(key))) await deps.blobs.move(`trash/${space}/${sha}`, key);
     return c.body(null, 204);
   });
 
@@ -228,11 +241,12 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     if (!SHA.test(sha)) return c.json({ error: "bad_request" }, 400);
     const space = await spaceFor(c.get("account"), c.req.query("space"));
     if (!space) return notMember(c);
+    if (!await deps.spaces.get(space).hasBlob(sha)) return c.json({ error: "not_found" }, 404);
     const head = c.req.method === "HEAD";
     const found = head ? await deps.blobs.head(blobKey(space, sha)) : await deps.blobs.get(blobKey(space, sha));
     if (!found) return c.json({ error: "not_found" }, 404);
     return new Response(head ? null : found.body, { headers: {
-      "content-type": "application/octet-stream", "content-length": String(found.size), "cache-control": "private, max-age=31536000, immutable" } });
+      "content-type": "application/octet-stream", "content-length": String(found.size), "cache-control": "private, no-store" } });
   });
 
   // ---- the Health consent (§7): the space first, then the D1 log; both safe to retry ----

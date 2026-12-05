@@ -511,3 +511,16 @@ test("first signup queues one welcome; linking, signing in again and overlapping
   assert.equal(Object.hasOwn(messages[0], "html"), false);
   assert.equal(await s.count("signup_welcomes"), 0);
 });
+
+test("signing in rotates the proven installation and preserves another device's session",async()=>{
+  const s=setup();
+  s.google.person("same","same-sub","person@plan.example","refresh");
+  const a=device("phone-owned",{secret:"a".repeat(40)}), b=device("ipad-owned",{secret:"b".repeat(40)});
+  const first=(await s.signIn("same",a)).json, tablet=(await s.signIn("same",b)).json;
+  const fresh=(await s.signIn("same",a)).json;
+  assert.notEqual(first.session,fresh.session);
+  assert.equal((await s.signIn("same",{...a,secret:"c".repeat(40)})).status,409);
+  for (const current of [fresh,tablet]) assert.equal((await s.call("GET","/v1/account",{session:current.session})).status,200);
+  assert.equal((await s.call("GET","/v1/account",{session:first.session})).status,401);
+  assert.equal(await s.count("sessions","install_id=? AND ended_at IS NULL",a.id),1);
+});

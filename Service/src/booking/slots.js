@@ -174,7 +174,7 @@ export function overlaps(merged, s, e) {
  *   flights are busy. Without it, every day is read in `type.timeZone`.
  * @returns {{start: string, end: string}[]} UTC ISO strings, in order.
  */
-export function generateSlots({ type, now, busy = [], booked = [], days = null }) {
+export function generateSlots({ type, now, busy = [], booked = [], days = null, firstOnly = false }) {
   const where = type.where ?? null;
   const zoneAtT = where ? (t) => zoneAt(where, t) : () => type.timeZone;
   const zones = where ? where.zones : [type.timeZone];
@@ -224,8 +224,11 @@ export function generateSlots({ type, now, busy = [], booked = [], days = null }
         }
       }
     }
+    // In one time zone tomorrow's slots follow today's, even when a span is out of order.
+    if (firstOnly && zones.length === 1 && out.length) break;
   }
-  return out.sort((x, y) => x - y).map((s) => ({ start: new Date(s).toISOString(), end: new Date(s + length).toISOString() }));
+  out.sort((x, y) => x - y);
+  return (firstOnly ? out.slice(0, 1) : out).map((s) => ({ start: new Date(s).toISOString(), end: new Date(s + length).toISOString() }));
 }
 
 /** The n slots nearest to a wanted start, in order of time (the "taken" answer). */

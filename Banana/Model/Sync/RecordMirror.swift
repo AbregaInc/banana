@@ -280,8 +280,14 @@ struct MirrorTransaction {
     }
 
     /// Every record with something waiting to go up.
-    func pendingKeys() throws -> [RecordKey] {
-        try Row.fetchAll(db, sql: """
+    func pendingKeys(deletionsOnly: Bool = false) throws -> [RecordKey] {
+        if deletionsOnly {
+            return try Row.fetchAll(db, sql: """
+                SELECT type,id FROM outgoingDelete d WHERE NOT EXISTS
+                  (SELECT 1 FROM outgoing o WHERE o.type=d.type AND o.id=d.id) ORDER BY type,id
+                """).map { RecordKey(type: $0["type"], id: $0["id"]) }
+        }
+        return try Row.fetchAll(db, sql: """
             SELECT type, id FROM outgoing UNION SELECT type, id FROM outgoingDelete ORDER BY type, id
             """).map { RecordKey(type: $0["type"], id: $0["id"]) }
     }

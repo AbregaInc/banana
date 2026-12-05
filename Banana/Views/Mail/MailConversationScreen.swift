@@ -166,7 +166,7 @@ struct MailConversationContent: View {
                         .id(Self.replySlot)
                         LazyVStack(alignment: .leading, spacing: DS.Space.m) {
                             ForEach(reader.messages) { message in
-                                MailMessageCard(message: message, text: reader.bodies[message.id], styled: reader.styled[message.id],
+                                MailMessageCard(message: message, text: reader.displayedBody(message.id), styled: reader.styled[message.id],
                                                 timeNotes: reader.timeNotes[message.id] ?? [:], opener: reader.opener,
                                                 load: { reader.fetchBody(message.id) },
                                                 reply: { session.reply($0, to: message.id, in: reader.id) })

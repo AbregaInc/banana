@@ -41,6 +41,28 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertEqual(ReportScrubber.scrub(lines: (1...300).map { "line \($0)" }).last, "line 300")
     }
 
+    func testPrivateValueOccupiesOneJournalLine() {
+        let value = ReportScrubber.mark("first\r\nsecond\u{2028}third")
+        XCTAssertEqual(value.components(separatedBy: .newlines).count, 1)
+        XCTAssertEqual(ReportScrubber.scrub("event " + value + " ended"), "event ‹› ended")
+    }
+
+    func testReportContainsTheSelectedPromptAndAnswer() {
+        struct Message: ReportConversationMessage { var id, role, text: String }
+        let messages = [
+            Message(id: "u1", role: "user", text: "First question"),
+            Message(id: "t1", role: "tool", text: "private fixture"),
+            Message(id: "a1", role: "assistant", text: "First answer"),
+            Message(id: "u2", role: "user", text: "Later question"),
+            Message(id: "a2", role: "assistant", text: "Later answer")
+        ]
+        XCTAssertEqual(ReportedAssistantTurn.select(messages, answerID: "a1")?.prompt, "First question")
+        XCTAssertEqual(ReportedAssistantTurn.select(messages, answerID: "a1")?.answer, "First answer")
+        XCTAssertEqual(ReportedAssistantTurn.select(messages, answerID: nil)?.id, "a2")
+        XCTAssertNil(ReportedAssistantTurn.select(messages, answerID: "missing"))
+        XCTAssertNil(ReportedAssistantTurn.select(messages, answerID: "t1"))
+    }
+
     // MARK: - Allowance
 
     func testAKindGoesThreeTimesADay() {

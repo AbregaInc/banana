@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 
@@ -62,7 +63,12 @@ class HostMonitor:
         try:
             self.load_samples.append(dict(elapsedSeconds=time.monotonic()-self.started,
                                           loadAverage=list(os.getloadavg())))
-            columns = 'pid=,comm=' if self.workload_pid is None else 'pid=,ppid=,comm='
+            # Darwin's ucomm reads the kernel's short executable name. All
+            # monitored names fit. Resolving every process's path can time out
+            # while the simulator is booting services.
+            short_names = sys.platform == 'darwin' and all(len(name.encode()) < 16 for name in DEVELOPER_PROCESSES)
+            name_column = 'ucomm=' if short_names else 'comm='
+            columns = ('pid=,' if self.workload_pid is None else 'pid=,ppid=,') + name_column
             output = subprocess.check_output(['ps', '-axo', columns], text=True, timeout=2)
             self.samples += 1
             if self.workload_pid is None:

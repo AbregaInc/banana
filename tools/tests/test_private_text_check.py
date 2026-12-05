@@ -173,5 +173,29 @@ class PrePushTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
 
+class PrivateMatcherErrors(unittest.TestCase):
+    def test_scan_distinguishes_a_match_an_empty_result_and_a_failed_matcher(self):
+        tool = Path(__file__).resolve().parents[1] / "private-text-check.sh"
+        with tempfile.TemporaryDirectory() as path:
+            base = Path(path)
+            tree = base / "tree"
+            tree.mkdir()
+            deny, allow = base / "rules", base / "allowed"
+            deny.write_text("fixture-private\n")
+            allow.write_text("fixture-private-public\n")
+            for engine in ("rg", "grep"):
+                env = dict(os.environ, BANANA_EXPORT_DENY=str(deny), BANANA_EXPORT_ALLOW=str(allow),
+                           BANANA_CHECK_ENGINE=engine)
+                def scan():
+                    return subprocess.run([tool, tree], env=env, capture_output=True).returncode
+                (tree / "sample").write_text("fixture-private-public\n")
+                self.assertEqual(scan(), 0)
+                (tree / "sample").write_text("fixture-private-public fixture-private\n")
+                self.assertEqual(scan(), 1)
+                deny.write_text("[\n")
+                self.assertEqual(scan(), 2)
+                deny.write_text("fixture-private\n")
+
+
 if __name__ == '__main__':
     unittest.main()

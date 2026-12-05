@@ -20,7 +20,7 @@ enum ReportScrubber {
     static func mark(_ value: String) -> String {
         // A value that itself holds a mark can't end the span early.
         let clean = value.replacingOccurrences(of: String(open), with: "").replacingOccurrences(of: String(close), with: "")
-        return "\(open)\(clean)\(close)"
+        return "\(open)\(clean.components(separatedBy: .newlines).joined(separator: "↵"))\(close)"
     }
 
     private static let patterns: [NSRegularExpression] = [
@@ -97,5 +97,26 @@ enum ReportScrubber {
             if !inside { out.append(character) }
         }
         return out
+    }
+}
+
+protocol ReportConversationMessage {
+    var id: String { get }
+    var role: String { get }
+    var text: String { get }
+}
+
+struct ReportedAssistantTurn {
+    var id: String
+    var prompt: String
+    var answer: String
+
+    static func select<Message: ReportConversationMessage>(_ messages: [Message], answerID: String?) -> Self? {
+        let index: Int?
+        if let answerID { index = messages.firstIndex { $0.id == answerID && $0.role == "assistant" } }
+        else { index = messages.lastIndex { $0.role == "assistant" } }
+        guard let index, let prompt = messages[..<index].last(where: { $0.role == "user" }) else { return nil }
+        let reply = messages[index]
+        return Self(id: reply.id, prompt: ReportScrubber.scrub(prompt.text), answer: ReportScrubber.scrub(reply.text))
     }
 }

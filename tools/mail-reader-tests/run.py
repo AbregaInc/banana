@@ -19,7 +19,7 @@ opener=root/'Banana/Model/MailUI/Pure/MailComposerFiles.swift';s=opener.read_tex
 (a.out/'source-sha256.json').write_text(json.dumps({str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths+[toast,opener]},indent=2))
 (a.out/'Package.swift').write_text('''// swift-tools-version: 6.0
 import PackageDescription
-let package=Package(name:"MailReaderChecks",platforms:[.macOS(.v14)],targets:[.testTarget(name:"MailReaderChecks",path:"Tests",swiftSettings:[.swiftLanguageMode(.v5)],linkerSettings:[.linkedFramework("SwiftUI")])])
+let package=Package(name:"MailReaderChecks",platforms:[.macOS("26.0")],targets:[.testTarget(name:"MailReaderChecks",path:"Tests",swiftSettings:[.swiftLanguageMode(.v5)],linkerSettings:[.linkedFramework("SwiftUI")])])
 ''')
 cmd=['swift','test','--package-path',str(a.out.resolve()),'-c','release','--jobs',os.environ.get('BUILD_JOBS') or str(os.cpu_count() or 4),'--scratch-path',str(root/'.build/mail-reader')]
 with (a.out/'test.log').open('w') as f: r=subprocess.run(cmd,stdout=f,stderr=subprocess.STDOUT)

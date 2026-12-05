@@ -6,32 +6,11 @@ from datetime import date
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 
 import numpy as np
-from scipy.fft import irfft, next_fast_len, rfft
-
-from presentation_clock import align, capture
-
-
-def translation(reference, frame):
-    """Horizontal displacement of the same visible text, using overlapping vertical edges."""
-    left = np.diff(reference.astype(float), axis=1)[::2]
-    right = np.diff(frame.astype(float), axis=1)[::2]
-    width = left.shape[1]
-    length = next_fast_len(2 * width)
-    correlation = irfft((rfft(right, n=length, axis=1) * rfft(left, n=length, axis=1).conj()).sum(axis=0), length)
-    offsets = np.arange(-round(0.6 * width), round(0.6 * width) + 1)
-    begin = np.maximum(0, -offsets)
-    end = np.minimum(width, width - offsets)
-    energy_a = np.r_[0, np.cumsum((left * left).sum(axis=0))]
-    energy_b = np.r_[0, np.cumsum((right * right).sum(axis=0))]
-    denominator = np.sqrt(np.maximum(0, (energy_a[end] - energy_a[begin]) *
-                                      (energy_b[end + offsets] - energy_b[begin + offsets])))
-    scores = correlation[offsets % length] / np.maximum(denominator, 1e-8)
-    best = int(np.argmax(scores))
-    lag = int(offsets[best])
-    alternate = max(scores[np.abs(offsets - lag) > 3])
-    return lag, float(scores[best]), float(scores[best] - alternate)
+from presentation_clock import align, capture, timeline
+from presentation_motion import translation
 
 
 def motion(movie, times, rotation, before, audit, offset, offsets):
@@ -92,14 +71,13 @@ def measure(folder):
     movie = folder / video["exportedFileName"]
     records = sorted((a for a in attachments if a["suggestedHumanReadableName"].startswith("Calendar input and recording clock")),
                      key=lambda a: a["timestamp"])
-    if not records:
-        raise ValueError("No calendar touch and geometry records")
+    if len(records) != 4:
+        raise ValueError("The Day round trip requires four touch and geometry records")
     gestures = [json.loads((folder / a["exportedFileName"]).read_text()) for a in records]
     audit = gestures[0][2]
-    pulses, rotation, offset, offsets, _ = align(movie, audit)
-    info = json.loads(capture(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
-                               "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", movie]))
-    times = [float(f["best_effort_timestamp_time"]) for f in info["frames"]]
+    recording = timeline(movie)
+    pulses, rotation, offset, offsets, _ = align(movie, audit, recording)
+    times = recording[0]
     results = []
     for before, after, input_state in gestures:
         if input_state["pulses"] != audit["pulses"]:
@@ -126,7 +104,13 @@ def measure(folder):
                     1000 * (row["firstVisibleShift"]["movieSeconds"] - changed - offset), 2)
         row.update(dateDelta=date_delta, beforeDate=before["page"], afterDate=after["page"], rulerY=[before["y"], after["y"]])
         results.append(row)
-    return {"movieSHA256": hashlib.file_digest(movie.open("rb"), "sha256").hexdigest(),
+    if [row["dateDelta"] for row in results] != [1, -1, 1, -1] or any(
+            first["afterDate"] != second["beforeDate"] for first, second in zip(results, results[1:])):
+        raise ValueError("The four measured gestures did not complete the expected date round trips")
+    with movie.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    return {"status": "measured" if all("firstVisibleShift" in row for row in results) else "unmeasured",
+            "movieSHA256": digest,
             "recordingRotation": rotation or "none", "clockStates": audit["pulses"], "firstRecordingTimeByCode": pulses,
             "offsetSeconds": offset, "calibrationSpreadMS": round(1000 * (max(offsets) - min(offsets)), 2),
             "gestures": results}
@@ -137,4 +121,9 @@ if __name__ == "__main__":
     parser.add_argument("attachments", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    args.out.write_text(json.dumps(measure(args.attachments), indent=2) + "\n")
+    try:
+        result = measure(args.attachments)
+    except (ValueError, OSError, KeyError, IndexError, StopIteration, subprocess.SubprocessError) as error:
+        result = {"status": "unmeasured", "error": str(error) or "Missing recording, motion or contact data"}
+    args.out.write_text(json.dumps(result, indent=2) + "\n")
+    raise SystemExit(0 if result["status"] == "measured" else 2)

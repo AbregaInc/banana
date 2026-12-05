@@ -304,6 +304,23 @@ import GRDB
         XCTAssertTrue(asked.isEmpty)
     }
 
+    func testDraftSearchOnAConnectedAccountReturnsLocalMatchesUntilProviderSearchIsChosen() async throws {
+        let gmail = Gmail()
+        let (source, _) = try await source(gmail, held: [("t-local", "Budget review", 5000)])
+        var scope = MailScope(place: .search("budget"))
+        scope.localSearchOnly = true
+        let (local, snapshots) = await watch(source, scope) { $0.rows.contains { $0.id.thread == "t-local" } }
+        local.cancel()
+        XCTAssertNil(snapshots.last?.remote)
+        let before = await gmail.asked
+        XCTAssertTrue(before.isEmpty)
+        scope.localSearchOnly = nil
+        let (explicit, _) = await watch(source, scope) { $0.remote == .done(added: 0, more: false) }
+        explicit.cancel()
+        let after = await gmail.asked
+        XCTAssertEqual(after.map(\.query), ["budget"])
+    }
+
     // MARK: - Bodies
 
     func testPreparedBodiesAreIndexedOffTheMainThreadAndFoundByLocalSearch() async throws {

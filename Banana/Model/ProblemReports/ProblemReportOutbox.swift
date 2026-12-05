@@ -42,6 +42,7 @@ actor ProblemReportOutbox {
     private struct Waiting: Codable {
         var report: ProblemReport
         var device: ProblemReport.Device
+        var privacyVersion: Int?
     }
 
     private func file(_ id: String) -> URL { folder.appendingPathComponent("report-\(id).json") }
@@ -58,7 +59,11 @@ actor ProblemReportOutbox {
     }
 
     private func load(_ url: URL) -> Waiting? {
-        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Waiting.self, from: $0) }
+        guard var waiting = (try? Data(contentsOf: url)).flatMap({ try? JSONDecoder().decode(Waiting.self, from: $0) }) else { return nil }
+        if waiting.privacyVersion == nil {
+            waiting.report.attachments.removeAll { $0.name == .log || $0.name == .ai }
+        }
+        return waiting
     }
 
     /// The ids waiting, oldest first.
@@ -68,7 +73,7 @@ actor ProblemReportOutbox {
 
     /// Keeps a report until the service has it, making room if the outbox is full.
     func add(_ report: ProblemReport, device: ProblemReport.Device) {
-        guard let data = try? JSONEncoder().encode(Waiting(report: report, device: device)) else { return }
+        guard let data = try? JSONEncoder().encode(Waiting(report: report, device: device, privacyVersion: 2)) else { return }
         try? data.write(to: file(report.id), options: .atomic)
         trim()
         retryAfter = .distantPast

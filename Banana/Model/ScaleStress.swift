@@ -88,8 +88,26 @@ final class ScaleStress: ObservableObject {
         let involuntaryContextSwitches: Int64
         let thermalState: Int
     }
+    struct MemoryStage: Codable {
+        let name: String
+        let peakRSSMiB: Double
+        let physicalFootprintMiB: Double
+    }
+
+    private static let measuresMemoryStages = ProcessInfo.processInfo.arguments.contains("--stress-memory-stages")
+    private static var memoryStages: [MemoryStage] = []
+
+    static func recordMemoryStage(_ name: String) {
+        guard measuresMemoryStages else { return }
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        memoryStages.append(MemoryStage(name: name, peakRSSMiB: Double(usage.ru_maxrss) / 1_048_576,
+                                        physicalFootprintMiB: MemoryLog.footprintMB()))
+    }
+
     struct Report: Codable {
         let schemaVersion: Int
+        let runID: UUID?
         let days: Int
         let emails: Int
         let events: Int
@@ -98,6 +116,7 @@ final class ScaleStress: ObservableObject {
         let episodes: Int
         let residentMB: Double
         let physicalFootprintMB: Double
+        var memoryStages: [MemoryStage]? = nil
         let metrics: [Metric]
         let passed: Bool
         let platform: String
@@ -108,6 +127,7 @@ final class ScaleStress: ObservableObject {
     func prepare(library: PodcastLibrary, clock: PlaybackClock, smart: SmartScheduleStore) async {
         guard !prepared, let days = Self.days else { return }
         prepared = true
+        Self.recordMemoryStage("beforeWorkload")
         #if targetEnvironment(simulator) && !BANANA_PUBLIC
         if MailRemovalReviewFixture.enabled {
             // This supplementary screen test supplies its own disk-backed mail.
@@ -120,8 +140,9 @@ final class ScaleStress: ObservableObject {
         }
         #endif
         let now = Calendar.current.startOfDay(for: Date())
+        let runID = ProcessInfo.processInfo.environment["SCALE_STRESS_RUN"].flatMap(UUID.init(uuidString:))
         var metrics: [Metric] = []
-        func measure(_ name: String, budget: Double, _ action: () -> Int) {
+        func measure(_ name: String, budget: Double, verify: () -> Void = {}, _ action: () -> Int) {
             var times: [Double] = []
             let diagnose = ProcessInfo.processInfo.arguments.contains("--stress-diagnostics")
             var diagnostics: [SampleDiagnostic] = []
@@ -146,6 +167,7 @@ final class ScaleStress: ObservableObject {
                         involuntaryContextSwitches: Int64(after.ru_nivcsw - before.ru_nivcsw),
                         thermalState: ProcessInfo.processInfo.thermalState.rawValue))
                 }
+                verify()
             }
             let ordered = times
             times.sort()
@@ -163,6 +185,7 @@ final class ScaleStress: ObservableObject {
                       status: .transcribed)
         }
         VoiceNoteStore.shared.injectStress(notes)
+        Self.recordMemoryStage("notesInstalled")
         await library.whenLoaded()
         let catalogURL = AppSupport.directory.appendingPathComponent("podcast-catalog.sqlite")
         let shows: [Podcast]
@@ -185,6 +208,7 @@ final class ScaleStress: ObservableObject {
             }.value
         } catch { fatalError("Stress disk catalog: \(error)") }
         library.injectStress(shows)
+        Self.recordMemoryStage("podcastsInstalled")
         precondition(VoiceNoteStore.shared.noteCount == noteCount)
         precondition(shows.reduce(0) { $0 + $1.episodeCount } == showCount * episodesPerShow)
         let meetings: [MeetingInfo]
@@ -245,6 +269,7 @@ final class ScaleStress: ObservableObject {
             }
         }
         OccurrenceStore.shared.injectStress(meetings, allDay: allDay)
+        Self.recordMemoryStage("calendarInstalled")
         #if STRESS_DEVICE_AUDIT && os(iOS)
         if ProcessInfo.processInfo.arguments.contains("--stress-calendar-snapshot-work") {
             try! await Self.measureCalendarSnapshotWork(OccurrenceStore.shared.occurrences, from: now,
@@ -269,16 +294,23 @@ final class ScaleStress: ObservableObject {
         #endif
         // Every section is loaded together, even when only one tab is visible.
         if ProcessInfo.processInfo.arguments.contains("--stress-measure") {
+            Self.recordMemoryStage("beforeOperations")
             #if !BANANA_PUBLIC
+            precondition(mail.threads.count == Self.mailDays * 2_000, "The requested mailbox must be installed")
             measure("mail.firstPage", budget: 50) {
                 mail.cachedFirstPage(MailScope(place: .mailbox(.inbox)))!.rows.count
             }
-            let target = MailConversationID(account: MailFixtureConversations.account, thread: "stress-0")
-            var read = false
-            measure("mail.readMutation", budget: 100) {
+            let standardTarget = MailConversationID(account: MailFixtureConversations.account, thread: "stress-0")
+            let scope = MailScope(place: .mailbox(.inbox))
+            let target = mail.threads[standardTarget] == nil
+                ? mail.cachedFirstPage(scope)!.rows[0].id : standardTarget
+            var read = !mail.threads[target]!.row.isUnread
+            measure("mail.readMutation", budget: 100, verify: {
+                precondition(mail.threads[target]?.row.isUnread == !read, "The measured Mail action must change the row")
+            }) {
                 read.toggle()
                 _ = mail.apply(.read(read), to: .conversations([target]))
-                return mail.cachedFirstPage(MailScope(place: .mailbox(.inbox)))!.rows.count
+                return mail.cachedFirstPage(scope)!.rows.count
             }
             #endif
             measure("calendar.visibleWeek", budget: 16) {
@@ -299,12 +331,14 @@ final class ScaleStress: ObservableObject {
             measure("podcasts.downloadCandidates", budget: 100) {
                 library.podcasts.reduce(0) { $0 + $1.nextUnplayed(3).count }
             }
+            Self.recordMemoryStage("afterOperations")
             var usage = rusage()
             getrusage(RUSAGE_SELF, &usage)
-            let report = Report(schemaVersion: 1, days: days, emails: Self.mailDays * 2_000,
+            let report = Report(schemaVersion: 1, runID: runID, days: days, emails: Self.mailDays * 2_000,
                                 events: meetings.count, notes: notes.count, podcasts: shows.count,
                                 episodes: shows.count * episodesPerShow, residentMB: Double(usage.ru_maxrss) / 1_048_576,
                                 physicalFootprintMB: MemoryLog.footprintMB(),
+                                memoryStages: Self.measuresMemoryStages ? Self.memoryStages : nil,
                                 metrics: metrics, passed: metrics.allSatisfy(\.passed),
                                 platform: Self.platform)
             do {
@@ -318,14 +352,40 @@ final class ScaleStress: ObservableObject {
         print("SCALE_STRESS_READY \(AppSupport.directory.path)")
         ready = true
         let arguments = ProcessInfo.processInfo.arguments
+        #if STRESS_DEVICE_AUDIT && os(iOS) && !BANANA_PUBLIC
+        if arguments.contains("--stress-mail-command-open"), arguments.contains("--stress-mail-disk-reader"),
+           let session = MailSession.shared {
+            Task { await MailDiskReaderFixture.measureOpen(in: session, directory: Self.reportDirectory) }
+        }
+        #endif
+        #if os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+        if arguments.contains("--stress-calendar-updates") {
+            Task { await StationaryCalendarProbe.run(reportDirectory: Self.reportDirectory) }
+        }
+        if let index = arguments.firstIndex(of: "--stress-calendar-foreground-rename"), arguments.indices.contains(index + 2) {
+            Task { await StationaryCalendarProbe.publishOnForeground(title: arguments[index + 1], edit: .rename(arguments[index + 2]),
+                                                                     reportDirectory: Self.reportDirectory) }
+        }
+        if let index = arguments.firstIndex(of: "--stress-calendar-foreground-move"), arguments.indices.contains(index + 2),
+           let minute = Int(arguments[index + 2]) {
+            Task { await StationaryCalendarProbe.publishOnForeground(title: arguments[index + 1], edit: .move(minuteOfDay: minute),
+                                                                     reportDirectory: Self.reportDirectory) }
+        }
+        if let index = arguments.firstIndex(of: "--stress-calendar-foreground-join"), arguments.indices.contains(index + 1) {
+            Task { await StationaryCalendarProbe.publishOnForeground(title: arguments[index + 1], edit: .addJoinLink,
+                                                                     reportDirectory: Self.reportDirectory) }
+        }
+        #endif
         if let flag = arguments.firstIndex(of: "--stress-idle-seconds"), arguments.indices.contains(flag + 1),
            let seconds = Int(arguments[flag + 1]), (1...60).contains(seconds) {
             // Exclude initial layout/paging, then inject a 10 Hz playhead without playing audio.
             // The large list roots should not observe this high-frequency publisher at all.
             try? await Task.sleep(for: .seconds(5))
             let before = RenderStats.lifetimeSnapshot()
+            let publishLibrary = arguments.contains("--stress-library-publications")
             let started = ProcessInfo.processInfo.systemUptime
             for _ in 0..<(seconds * 10) {
+                if publishLibrary { library.objectWillChange.send() }
                 clock.time += 0.1
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -342,6 +402,12 @@ final class ScaleStress: ObservableObject {
             var report: [String: Any] = ["seconds": elapsed, "clockTicks": seconds * 10,
                 "rendersPerSecond": Dictionary(uniqueKeysWithValues: rates),
                 "budgetRendersPerSecond": 2, "observedRoot": observedRoot, "passed": storms.isEmpty && observedRoot]
+            if publishLibrary {
+                let observed = counts["library↻", default: 0] - before["library↻", default: 0]
+                report["observedLibraryPublications"] = observed
+                report["passed"] = storms.isEmpty && observedRoot && observed >= seconds * 10
+            }
+            if let runID { report["runID"] = runID.uuidString }
             if arguments.contains("--calendar-artwork-profile") {
                 let preparation = CalendarArtworkPreparation.shared
                 var artwork = preparation.cache.preparationReport()

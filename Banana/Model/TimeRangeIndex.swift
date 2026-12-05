@@ -56,6 +56,21 @@ struct TimeRangeIndex<Element> {
         visit(0, rows.count)
         return result
     }
+
+    /// Calendar day lists group by start, including instantaneous or untimed records.
+    func starting(from start: Date, to end: Date) -> ArraySlice<Element> {
+        guard start < end else { return [] }
+        func lowerBound(_ date: Date) -> Int {
+            var low = 0
+            var high = starts.count
+            while low < high {
+                let middle = low + (high - low) / 2
+                if starts[middle] < date { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+        return rows[lowerBound(start)..<lowerBound(end)]
+    }
 }
 
 /// Calendar boundaries are computed once per visible day, never once per retained event.

@@ -139,13 +139,21 @@ python3 tools/ui-performance-gate.py measured-ui-timings.json --out ui-verdict.j
 ```
 
 The script's help documents the input JSON. Each scenario identifies its kind (`frame`, `direct`,
-`ui`), cache state, and all timing samples in milliseconds. Results retain p50/p95/p99, maximum,
+`ui`), cache state, and all timing samples in milliseconds. Each device report uses workflow names from the measurement plan. The default plan is
+`tools/ui-performance-workflows.json`. Use `--workflows` for a separately specified scope.
+The shared plan covers Calendar, Mail, Notes, Podcasts and shell search. A stationary
+Calendar provider update starts when the app receives the snapshot. Completion and
+Undo start at the user's input. Record the first correct visible change for each.
+Each workflow and kind needs its own cold, warm and post-eviction (`evicted`) bucket with a
+`trace` reference to a retained, nonempty evidence file, Instruments trace or XCTest result bundle.
+Relative paths resolve against the report directory or the supplied `--evidence-root`. Supply at least 20 observations of each interaction for p95 and at least
+120 measured frames in each frame bucket. Results retain p50/p95/p99, maximum,
 and every over-limit sample. UI responses between 50 and 100 ms are explicitly marked as missing
 the goal even when they stay below the hard ceiling. Direct-response p95 of 10 ms or more fails.
 
 Exit codes: **0** = supplied scenarios meet hard limits and required coverage; **1** = observed
 budget failure; **2** = invalid input or unmeasured acceptance (including Simulator-only evidence,
-a display below 120 Hz, or missing cold/warm interaction or frame samples). A passing submitted
+a display below 120 Hz, or missing workflow, cache state, trace or sample coverage). A passing submitted
 report does not certify other devices, screens, workloads, or scenarios that were not measured.
 The evaluator's synthetic unit-test fixtures validate boundary handling only; they are not app
 performance evidence.

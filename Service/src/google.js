@@ -85,18 +85,32 @@ export function createGoogle(config, fetchImpl, now = Date.now) {
 
   /** Google's signing keys, by key id, kept for as long as Google says they may be. */
   let certs = { keys: new Map(), until: 0 };
+  let refreshKeys = null, nextKeyRefresh = 0;
   async function signingKey(kid) {
-    if (now() >= certs.until || !certs.keys.has(kid)) {
-      const response = await fetch(CERTS_URL);
-      if (!response.ok) throw new GoogleError(`certs ${response.status}`, response.status);
-      const body = await readJson(response);
-      const maxAge = Number(/max-age=(\d+)/.exec(response.headers.get("cache-control") ?? "")?.[1] ?? 3600);
-      const keys = new Map();
-      for (const jwk of body.keys ?? []) {
-        keys.set(jwk.kid, await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]));
-      }
-      certs = { keys, until: now() + maxAge * 1000 };
+    if (now() < certs.until && certs.keys.has(kid)) return certs.keys.get(kid);
+    if (!refreshKeys && now() >= nextKeyRefresh) {
+      nextKeyRefresh = now() + 60_000;
+      refreshKeys = (async () => {
+        const response = await fetch(CERTS_URL);
+        if (!response.ok) throw new GoogleError(`certs ${response.status}`, response.status);
+        const body = await readJson(response);
+        const maxAge = Number(/max-age=(\d+)/.exec(response.headers.get("cache-control") ?? "")?.[1] ?? 3600);
+        const keys = new Map();
+        for (const jwk of body.keys ?? []) {
+          keys.set(jwk.kid, await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]));
+        }
+        certs = { keys, until: now() + maxAge * 1000 };
+        return keys;
+      })().finally(() => { refreshKeys = null; });
     }
+    const fresh = refreshKeys ? await refreshKeys : null;
+    // A zero-age response may authenticate the requests that fetched it. Never reuse an expired
+    // key for a subsequent request, and never let a missing id shorten the refresh cooldown.
+    if (fresh) {
+      if (fresh.has(kid)) return fresh.get(kid);
+      throw new GoogleRefused("id_token key");
+    }
+    if (now() >= certs.until) throw new GoogleError("certificates unavailable", 503);
     const key = certs.keys.get(kid);
     if (!key) throw new GoogleRefused("id_token key");
     return key;

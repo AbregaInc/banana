@@ -178,8 +178,8 @@ struct ShellSearchGroups<Item: Identifiable> {
 
     /// The groups with anything in them, the page's own kind first: searching from Mail lists
     /// mail first, from Plan the calendar. The others keep the field's order.
-    func ordered(from section: AppSection) -> [Group] {
-        let groups = nonEmpty
+    func ordered(from section: AppSection, including offered: Set<Group> = []) -> [Group] {
+        let groups = Group.allCases.filter { offered.contains($0) || !items($0).isEmpty }
         guard let first = Group.of(section), groups.contains(first) else { return groups }
         return [first] + groups.filter { $0 != first }
     }

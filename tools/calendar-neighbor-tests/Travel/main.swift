@@ -100,9 +100,8 @@ private struct TravelBenchmark {
                 guard row.lane < 3 else { return nil }
                 let span = CGFloat(row.lane)..<CGFloat(row.lane + 1)
                 #else
-                let width = max(24, (353 - 6 - CGFloat(row.laneCount - 1) * 2) / CGFloat(row.laneCount))
-                let x = 3 + CGFloat(row.lane) * (width + 2)
-                let span = x..<(x + width * CGFloat(row.laneSpan) + 2 * CGFloat(row.laneSpan - 1))
+                let span = CalendarLanePlan.horizontalSpan(width: 353, inset: 3, lane: row.lane,
+                                                           lanes: row.laneCount, span: row.laneSpan)
                 #endif
                 return Event(id: event.id, start: start, end: end, lane: row.lane, span: span, top: clock.y(start))
             }

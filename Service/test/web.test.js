@@ -330,3 +330,11 @@ test('web: the owner reads what the space holds (sizes only) with ?usage=1; it i
   assert.equal(last.status,429);
   assert.equal((await f.get('/app/api/account')).status,200);
 });
+
+test("disconnect retires the owner's web cookie even when native account recovery is available",async()=>{
+  const {s,who,get} = await fixture();
+  assert.equal((await get('/app/api/account')).status,200);
+  assert.equal((await s.call('DELETE','/v1/google',{session:who.session,body:{email:'ann@example.com'}})).status,204);
+  assert.equal((await get('/app/api/account')).status,401);
+  assert.equal((await s.call('GET','/v1/account',{session:who.session})).status,200);
+});

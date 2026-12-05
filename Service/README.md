@@ -345,3 +345,7 @@ settings and private local configuration, never in tracked source.
 ### Signup welcome email
 
 With the Worker email binding configured, set the private Worker secret `WELCOME_REPLY_TO` to the mailbox that should receive replies. Set `WELCOME_FOUNDER_NAME` privately to personalize the opening line. The existing `EMAIL_FROM` remains the sender. A new full account queues a welcome in the signup transaction. The minute job sends it. Guest bookings, linked identities and returning accounts do not queue welcomes. Apply migration 0037 before enabling the secret. The service retries explicit rate limits. A row remaining in `sending` or `unknown` requires checking the provider’s delivery record before replaying it.
+
+### Personal-space storage
+
+Each space defaults to 20 GiB and 100,000 distinct cloud files, and 1 GiB and 1,000,000 edit-history entries. Operators can set positive integer overrides through `SPACE_BLOB_BYTES`, `SPACE_BLOB_COUNT`, `SPACE_HISTORY_BYTES`, and `SPACE_HISTORY_COUNT` in the Worker environment or Node process. History accounting includes UTF-8 metadata and a 32-byte allowance per edit. Files waiting for an upload or retained in the 30-day trash count toward capacity. Pulls, exports, consent withdrawal, account deletion, replaying an acknowledged edit, and deleting an existing live record remain available at capacity. Existing content is preserved when an operator lowers a limit. Devices keep deferred edits locally and retry.
