@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import tempfile
 import unittest
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -50,7 +51,7 @@ class BrandGazeTests(unittest.TestCase):
         ):
             self.assert_gaze(ROOT / path, "Center")
 
-    def test_alternate_icons_previews_dock_images_and_ai_glyphs_agree(self):
+    def test_alternate_icons_previews_and_dock_images_agree(self):
         for gaze in DIRECTIONS:
             for channel in ("AppIcons", "BetaAppIcons"):
                 catalog = ROOT / "Brand" / f"{channel}.xcassets"
@@ -67,8 +68,43 @@ class BrandGazeTests(unittest.TestCase):
                     with Image.open(icon) as tile:
                         self.assertEqual((tile.mode, tile.size), ("RGB", (1024, 1024)))
                     self.assert_gaze(icon, gaze)
-            if gaze != "Center":
-                self.assert_gaze(ROOT / "Banana/Gaze.xcassets" / f"BananaGaze{gaze}.imageset/mark.png", gaze)
+
+    def test_eye_layers_match_the_svg_at_every_endpoint_and_between_poses(self):
+        catalog = ROOT / "Banana/Gaze.xcassets"
+        with Image.open(catalog / "BananaGazeFace.imageset/layer.png") as face, \
+             Image.open(catalog / "BananaGazePupils.imageset/layer.png") as pupils, \
+             Image.open(catalog / "BananaGazeEyeMask.imageset/layer.png") as eye_mask:
+            mask = eye_mask.getchannel("A")
+            self.assertEqual(face.size, (256, 256))
+            self.assertEqual(face.getchannel("A").getextrema(), (255, 255))
+            self.assertEqual(mask.getextrema(), (0, 255))
+            svg = ET.fromstring(brand.gaze_svg("Center", rounded=False))
+            for dx in (-16, -8, 0, 8, 16):
+                for dy in (-16, -8, 0, 8, 16):
+                    with self.subTest(dx=dx, dy=dy):
+                        moved = Image.new("RGBA", face.size)
+                        moved.paste(pupils, (dx, dy))
+                        moved.putalpha(ImageChops.multiply(moved.getchannel("A"), mask))
+                        frame = Image.alpha_composite(face, moved).convert("RGB")
+                        svg.find(".//*[@id='pupils']").set("transform", f"translate({dx} {dy})")
+                        expected = brand.raster(ET.tostring(svg, encoding="unicode"), 1024)
+                        expected = expected.convert("RGB").resize(face.size, Image.Resampling.LANCZOS)
+                        self.assertLess(max(ImageStat.Stat(ImageChops.difference(frame, expected)).mean), .2)
+                        changes = ImageChops.difference(frame, face.convert("RGB"))
+                        changes.paste((0, 0, 0), mask=mask.point(lambda value: 255 if value else 0))
+                        self.assertIsNone(changes.getbbox())
+
+    def test_eye_layers_rebuild_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as temp:
+            generated = Path(temp)
+            brand.export_eye_layers(generated)
+            expected = {Path(f"BananaGaze{layer}.imageset") / name
+                        for layer in ("Face", "Pupils", "EyeMask") for name in ("layer.png", "Contents.json")}
+            self.assertEqual({file.relative_to(generated) for file in generated.glob("*/*")}, expected)
+            for relative in expected:
+                with self.subTest(layer=relative.parent.name, file=relative.name):
+                    published = ROOT / "Banana/Gaze.xcassets" / relative
+                    self.assertEqual((generated / relative).read_bytes(), published.read_bytes())
 
     def test_all_vector_gazes_differ_by_one_translation(self):
         centered = ET.canonicalize(from_file=brand.SOURCE, strip_text=True)

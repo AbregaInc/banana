@@ -15,11 +15,18 @@ badge as the installed app. Mac uses the masked rendition from the same catalog
 for its Dock icon and restores the selection on launch. Watch uses the centered
 primary icon.
 
-AI controls use the small, full-color marks in `Banana/Gaze.xcassets`. The app
-clips the face to the brand mark’s continuous rounded rectangle at every size. Choose
-the control’s position relative to its content. A mark beside a label looks
-along the row. A corner control looks diagonally inward. The Mail footer faces
-straight up in the middle third of the draft and diagonally inward at the sides.
+AI controls use three layers in `Banana/Gaze.xcassets`. The exporter takes the
+stationary face, the pupils with their catchlights, and the eye mask from the same
+SVG. SwiftUI moves the pupil layer for 200 ms and clips it to the eye whites.
+A new target takes over from the current position. Reduce Motion applies the
+new position immediately. The face keeps the brand mark’s continuous rounded
+rectangle at every size.
+
+Pass the control’s placement relative to its active content to `BananaAIIcon`. A mark
+beside a label looks along the row. A corner control looks diagonally inward.
+When the chat composer or wide search field gains focus, its button turns toward
+the field. Calendar fill-in looks up while reading the event title. The Mail footer
+faces straight up in the middle third of the draft and diagonally inward at the sides.
 Leading and trailing placements follow the reading direction. The icon picker
 keeps each gaze in its physical compass position in either reading direction.
 

@@ -327,7 +327,7 @@ struct AssistantView: View {
                     .accessibilityIdentifier("assistant.stop")
                 } else {
                     Button(action: send) {
-                        AgentActionGlyph(action: .send(.bottomTrailing))
+                        AgentActionGlyph(action: .send(composerFocused ? .trailing : .bottomTrailing))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Send message")

@@ -585,6 +585,8 @@ targets:
     platform: iOS
     sources:
       - path: BananaTests
+      - path: Banana/Gaze.xcassets
+        buildPhase: resources
       - path: Banana/Model/AudioSegmentWriter.swift
       - path: Banana/Model/TranscriptionSlot.swift
       - path: Shared/DateComparisonCompatibility.swift

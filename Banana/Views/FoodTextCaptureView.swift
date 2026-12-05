@@ -331,7 +331,7 @@ struct FoodTextCaptureView: View {
                     Label {
                         Text(hasParsed ? "Estimate again" : "Estimate").foregroundStyle(.primary)
                     } icon: {
-                        BananaAIIcon(placement: .leading, size: DS.Row.iconTile)
+                        BananaAIIcon(placement: estimateIconPlacement, size: DS.Row.iconTile)
                     }
                 }
                 .disabled(!canParse)
@@ -342,6 +342,11 @@ struct FoodTextCaptureView: View {
             }
             usualRow
         }
+    }
+
+    private var estimateIconPlacement: BananaControlPlacement {
+        if thinking { return .top }
+        return focus == .phrase ? .bottom : .leading
     }
 
     @ViewBuilder private var usualRow: some View {

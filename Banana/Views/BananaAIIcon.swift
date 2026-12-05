@@ -28,6 +28,21 @@ enum BananaGaze: String, CaseIterable {
     var choiceImageName: String { "IconChoice\(rawValue)" }
     var alternateIconName: String? { self == .center ? nil : "AppIcon\(rawValue)" }
 
+    func pupilOffset(for size: CGFloat) -> CGSize {
+        let step = size / 16
+        switch self {
+        case .center: return .zero
+        case .up: return CGSize(width: 0, height: -step)
+        case .upRight: return CGSize(width: step, height: -step)
+        case .right: return CGSize(width: step, height: 0)
+        case .downRight: return CGSize(width: step, height: step)
+        case .down: return CGSize(width: 0, height: step)
+        case .downLeft: return CGSize(width: -step, height: step)
+        case .left: return CGSize(width: -step, height: 0)
+        case .upLeft: return CGSize(width: -step, height: -step)
+        }
+    }
+
     static func installed(named name: String?) -> Self? {
         allCases.first { $0.alternateIconName == name }
     }
@@ -73,10 +88,41 @@ struct BananaAIIcon: View {
     var size: CGFloat = 22
     @Environment(\.layoutDirection) private var direction
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        BananaIconTile(image: Image("BananaGaze\(placement.inwardGaze(in: direction).rawValue)"), size: size)
+        BananaGazeArtwork(gaze: placement.inwardGaze(in: direction), size: size, reduceMotion: reduceMotion)
             .opacity(enabled ? 1 : 0.45)
+    }
+}
+
+struct BananaGazeArtwork: View {
+    let gaze: BananaGaze
+    let size: CGFloat
+    let reduceMotion: Bool
+    var bundle: Bundle = .main
+
+    var body: some View {
+        layer("BananaGazeFace")
+            .overlay {
+                layer("BananaGazePupils")
+                    .offset(gaze.pupilOffset(for: size))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: gaze)
+                    .id(reduceMotion)
+                    .transition(.identity)
+                    .mask { layer("BananaGazeEyeMask") }
+            }
+            .frame(width: size, height: size)
+            .clipShape(BananaIconTile.shape(for: size))
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityHidden(true)
+    }
+
+    private func layer(_ name: String) -> some View {
+        Image(name, bundle: bundle)
+            .renderingMode(.original)
+            .resizable()
+            .interpolation(.high)
     }
 }
 

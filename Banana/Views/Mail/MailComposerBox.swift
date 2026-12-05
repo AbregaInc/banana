@@ -256,7 +256,7 @@ struct MailComposerBox: View {
 
     private var assistantLine: some View {
         HStack(spacing: DS.Space.s) {
-            BananaAIIcon(placement: .leading)
+            BananaAIIcon(placement: thinking ? .bottomLeading : .leading)
             TextField(canDraftReplyWithoutInstructions ? "Optional reply instructions" : "Say yes, Friday instead", text: $instruction)
                 .textFieldStyle(.plain)
                 .foregroundStyle(.primary)

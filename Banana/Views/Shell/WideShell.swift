@@ -381,10 +381,12 @@ private struct ShellDetailToolbar: ViewModifier {
 }
 
 struct ShellAIButton: View {
+    @ObservedObject private var field = ShellSearch.shared.fieldMode
+
     var body: some View {
         if ShellAssistant.isAvailable {
             Button { ShellAssistant.open() } label: {
-                BananaAIIcon(placement: .topTrailing, size: 26)
+                BananaAIIcon(placement: field.mode == .idle ? .topTrailing : .trailing, size: 26)
             }
             .help("Ask Banana")
             .accessibilityLabel("Ask Banana")

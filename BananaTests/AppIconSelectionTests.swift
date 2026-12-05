@@ -1,7 +1,43 @@
 import SwiftUI
+import UIKit
 import XCTest
 
 final class AppIconSelectionTests: XCTestCase {
+    func testPupilOffsetsUseTheSVGDisplacementAtEveryDisplaySize() {
+        let gazes: [BananaGaze] = [.upLeft, .up, .upRight, .left, .center, .right, .downLeft, .down, .downRight]
+        for size: CGFloat in [18, 22, 28, 256] {
+            let step = 16 * size / 256
+            let offsets = [-step, 0, step].flatMap { y in
+                [-step, 0, step].map { x in CGSize(width: x, height: y) }
+            }
+            XCTAssertEqual(gazes.map { $0.pupilOffset(for: size) }, offsets)
+        }
+    }
+
+    @MainActor
+    func testNativeArtworkRendersNineDistinctPhysicalPosesWithAndWithoutMotion() throws {
+        let bundle = Bundle(for: AppIconSelectionTests.self)
+        for name in ["BananaGazeFace", "BananaGazePupils", "BananaGazeEyeMask"] {
+            XCTAssertNotNil(UIImage(named: name, in: bundle, compatibleWith: nil))
+        }
+        func pixels(_ gaze: BananaGaze, direction: LayoutDirection, reduced: Bool) throws -> Data {
+            let view = BananaGazeArtwork(gaze: gaze, size: 32, reduceMotion: reduced, bundle: bundle)
+                .environment(\.layoutDirection, direction)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 3
+            let image = try XCTUnwrap(renderer.cgImage)
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+        var poses = Set<Data>()
+        for gaze in BananaGaze.allCases {
+            let expected = try pixels(gaze, direction: .leftToRight, reduced: false)
+            poses.insert(expected)
+            XCTAssertEqual(try pixels(gaze, direction: .rightToLeft, reduced: false), expected)
+            XCTAssertEqual(try pixels(gaze, direction: .leftToRight, reduced: true), expected)
+        }
+        XCTAssertEqual(poses.count, 9)
+    }
+
     func testEveryButtonLooksInwardInBothLayoutDirections() {
         let placements: [BananaControlPlacement] = [.topLeading, .top, .topTrailing, .leading, .trailing,
                                                     .bottomLeading, .bottom, .bottomTrailing]

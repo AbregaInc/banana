@@ -72,18 +72,40 @@ def catalog_contents(folder: Path, **contents) -> None:
     (folder / "Contents.json").write_text(json.dumps({**contents, "info": CATALOG_INFO}, indent=2) + "\n")
 
 
+def export_eye_layers(catalog: Path) -> None:
+    root = ET.fromstring(gaze_svg("Center", rounded=False))
+    artwork = root.find("./{*}g")
+    eyes = artwork.find("./{*}g[@clip-path='url(#eyes-clip)']")
+    pupils = eyes.find("./{*}g[@id='pupils']")
+    eyes.remove(pupils)
+
+    def save_layer(name: str) -> None:
+        folder = catalog / f"BananaGaze{name}.imageset"
+        catalog_contents(folder, images=[{"filename": "layer.png", "idiom": "universal"}])
+        image = raster(ET.tostring(root, encoding="unicode"), 1024)
+        image.resize((256, 256), Image.Resampling.LANCZOS).save(folder / "layer.png", optimize=True)
+
+    save_layer("Face")
+    root.remove(artwork)
+    root.append(pupils)
+    save_layer("Pupils")
+    root.remove(pupils)
+    ET.SubElement(root, "{http://www.w3.org/2000/svg}rect", {
+        "width": "100%", "height": "100%", "fill": "white", "clip-path": eyes.attrib["clip-path"],
+    })
+    save_layer("EyeMask")
+
+
 def export_gazes() -> None:
     variants = SOURCE.parent / "Gazes"
     variants.mkdir(exist_ok=True)
     marks = ROOT / "Banana/Gaze.xcassets"
     catalog_contents(marks)
+    export_eye_layers(marks)
     for gaze in PUPIL_OFFSETS:
         if gaze == "Center":
             continue
         (variants / f"{gaze}.svg").write_text(gaze_svg(gaze))
-        mark = marks / f"BananaGaze{gaze}.imageset"
-        catalog_contents(mark, images=[{"filename": "mark.png", "idiom": "universal"}])
-        icon(96, gaze=gaze).save(mark / "mark.png", optimize=True)
 
     for channel, beta in (("AppIcons", False), ("BetaAppIcons", True)):
         catalog = ROOT / "Brand" / f"{channel}.xcassets"
