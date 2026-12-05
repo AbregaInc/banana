@@ -16,7 +16,7 @@ struct MailAIOutcomePanel: View {
                 if let form { picker(form) }
             case .line(let text):
                 HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
-                    BananaAIIcon(corner: .topLeading, size: 18)
+                    BananaAIIcon(placement: .leading, size: 18)
                     Text(text).font(.subheadline).foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)

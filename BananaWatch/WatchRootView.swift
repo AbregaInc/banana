@@ -194,7 +194,7 @@ struct WatchWorkoutView: View {
                                     Label {
                                         Text(plan.title)
                                     } icon: {
-                                        BananaAIIcon(corner: .topLeading, size: 20)
+                                        BananaAIIcon(placement: .leading, size: 20)
                                     }
                                     Text("\(plan.targetMinutes) min · \(plan.exercises.count) moves")
                                         .font(.caption2).foregroundStyle(.secondary)

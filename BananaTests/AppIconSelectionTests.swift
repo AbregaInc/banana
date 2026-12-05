@@ -3,24 +3,70 @@ import XCTest
 
 final class AppIconSelectionTests: XCTestCase {
     func testEveryButtonLooksInwardInBothLayoutDirections() {
-        let corners: [BananaControlCorner] = [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing]
-        XCTAssertEqual(corners.map { $0.inwardGaze(in: .leftToRight) }, [.downRight, .downLeft, .upRight, .upLeft])
-        XCTAssertEqual(corners.map { $0.inwardGaze(in: .rightToLeft) }, [.downLeft, .downRight, .upLeft, .upRight])
+        let placements: [BananaControlPlacement] = [.topLeading, .top, .topTrailing, .leading, .trailing,
+                                                    .bottomLeading, .bottom, .bottomTrailing]
+        XCTAssertEqual(placements.map { $0.inwardGaze(in: .leftToRight) },
+                       [.downRight, .down, .downLeft, .right, .left, .upRight, .up, .upLeft])
+        XCTAssertEqual(placements.map { $0.inwardGaze(in: .rightToLeft) },
+                       [.downLeft, .down, .downRight, .left, .right, .upLeft, .up, .upRight])
     }
 
     func testFooterGazeFollowsTheContentWhenTheToolsWrapOrMirror() {
         for direction in [LayoutDirection.leftToRight, .rightToLeft] {
-            let onLeft = BananaControlCorner.bottomEdge(controlX: 20, contentX: 90, in: direction)
-            let onRight = BananaControlCorner.bottomEdge(controlX: 20, contentX: -50, in: direction)
-            XCTAssertEqual(onLeft.inwardGaze(in: direction), .upRight)
-            XCTAssertEqual(onRight.inwardGaze(in: direction), .upLeft)
+            for width: CGFloat in [180, 360, 960] {
+                let bounds = CGRect(x: -72, y: 0, width: width, height: 44)
+                let positions = [bounds.minX, bounds.minX + width / 3, bounds.midX, bounds.maxX - width / 3, bounds.maxX]
+                XCTAssertEqual(positions.map {
+                    BananaControlPlacement.bottomEdge(controlX: $0, contentBounds: bounds, in: direction).inwardGaze(in: direction)
+                }, [.upRight, .up, .up, .up, .upLeft])
+            }
+            XCTAssertEqual(BananaControlPlacement.bottomEdge(controlX: 22, contentBounds: nil, in: direction), .bottom)
+        }
+    }
+
+    func testPickerPlacesEachGazeInItsPhysicalDirectionInBothLayouts() {
+        let physicalRows: [[BananaGaze]] = [
+            [.upLeft, .up, .upRight], [.left, .center, .right], [.downLeft, .down, .downRight],
+        ]
+        XCTAssertEqual(BananaGaze.pickerRows(in: .leftToRight), physicalRows)
+        XCTAssertEqual(BananaGaze.pickerRows(in: .rightToLeft).map { Array($0.reversed()) }, physicalRows)
+        XCTAssertEqual(Set(physicalRows.flatMap { $0 }), Set(BananaGaze.allCases))
+    }
+
+    @MainActor
+    func testTilePreservesFaceAreaAndRoundsAllFourCornersAtEveryControlSize() throws {
+        let pixel = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let image = Image(size: pixel.size, opaque: true) { $0.fill(Path(pixel), with: .color(.black)) }
+        for size: CGFloat in [18, 22, 26, 28, 48] {
+            let renderer = ImageRenderer(content: BananaIconTile(image: image, size: size))
+            renderer.scale = 4
+            let tile = try XCTUnwrap(renderer.cgImage)
+            let width = tile.width
+            XCTAssertEqual(width, Int(size * renderer.scale))
+            XCTAssertEqual(tile.height, width)
+            let bitmap = try XCTUnwrap(CGContext(data: nil, width: width, height: width, bitsPerComponent: 8,
+                                                 bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                                 bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            let bounds = CGRect(x: 0, y: 0, width: width, height: width)
+            bitmap.setFillColor(gray: 1, alpha: 1)
+            bitmap.fill(bounds)
+            bitmap.draw(tile, in: bounds)
+            let pixels = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
+            let inset = Int(CGFloat(width) * 0.11)
+            for x in [0, width - 1] {
+                for y in [0, width - 1] { XCTAssertGreaterThan(pixels[y * width + x], 245) }
+            }
+            for x in [inset, width - 1 - inset] {
+                for y in [inset, width - 1 - inset] { XCTAssertLessThan(pixels[y * width + x], 10) }
+            }
         }
     }
 
     func testCenterIsThePrimaryAndEveryAlternateHasADistinctSystemName() {
         XCTAssertNil(BananaGaze.center.alternateIconName)
         XCTAssertEqual(Set(BananaGaze.allCases.compactMap(\.alternateIconName)), [
-            "AppIconUpLeft", "AppIconUpRight", "AppIconDownLeft", "AppIconDownRight",
+            "AppIconUpLeft", "AppIconUp", "AppIconUpRight", "AppIconLeft", "AppIconRight",
+            "AppIconDownLeft", "AppIconDown", "AppIconDownRight",
         ])
         for gaze in BananaGaze.allCases {
             XCTAssertEqual(BananaGaze.installed(named: gaze.alternateIconName), gaze)

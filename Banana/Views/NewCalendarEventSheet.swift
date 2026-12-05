@@ -292,7 +292,7 @@ struct NewCalendarEventSheet: View {
         if let draft = phraseDraft {
             Button { Task { await fillIn() } } label: {
                 HStack(spacing: DS.Space.m) {
-                    BananaAIIcon(corner: .topLeading, size: DS.Row.iconTile)
+                    BananaAIIcon(placement: .leading, size: DS.Row.iconTile)
                     VStack(alignment: .leading, spacing: DS.Space.hair) {
                         Text(EventPhrase.preview(draft)).font(.subheadline).foregroundStyle(.primary)
                         if !draft.title.isEmpty {
@@ -319,7 +319,7 @@ struct NewCalendarEventSheet: View {
                 Label {
                     Text("Filled in from your words")
                 } icon: {
-                    BananaAIIcon(corner: .topLeading, size: 18)
+                    BananaAIIcon(placement: .leading, size: 18)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)

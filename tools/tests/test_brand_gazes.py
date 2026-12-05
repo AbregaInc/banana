@@ -11,8 +11,11 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("brand", ROOT / "tools/app-store/brand.py")
 brand = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(brand)
-DIRECTIONS = {"Center": (0, 0), "UpLeft": (-1, -1), "UpRight": (1, -1),
-              "DownLeft": (-1, 1), "DownRight": (1, 1)}
+DIRECTIONS = {
+    "UpLeft": (-1, -1), "Up": (0, -1), "UpRight": (1, -1),
+    "Left": (-1, 0), "Center": (0, 0), "Right": (1, 0),
+    "DownLeft": (-1, 1), "Down": (0, 1), "DownRight": (1, 1),
+}
 
 
 def pupil_offsets(image):

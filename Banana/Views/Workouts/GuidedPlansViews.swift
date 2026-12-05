@@ -14,7 +14,7 @@ struct WorkoutPlansView: View {
                     Label {
                         Text("Build a workout")
                     } icon: {
-                        BananaAIIcon(corner: .topLeading)
+                        BananaAIIcon(placement: .leading)
                     }
                     .font(.headline).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 }

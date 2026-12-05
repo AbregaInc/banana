@@ -208,12 +208,19 @@ struct ShellBottomBar: View {
                     }
                     ShellFieldRow(section: section, search: ShellSearch.shared, showsChip: placement == .chip)
                     if !mode.hidesSideButtons, !composing, ShellAssistant.isAvailable {
-                        roundButton(label: "Ask Banana", identifier: "shell.ai") {
+                        let shape = BananaIconTile.shape(for: ShellMetrics.control)
+                        Button {
                             chrome.switcherOpen = false
                             ShellAssistant.open()
-                        } glyph: {
-                            BananaAIIcon(corner: .bottomTrailing, size: 28)
+                        } label: {
+                            BananaAIIcon(placement: .bottomTrailing, size: 28)
+                                .frame(width: ShellMetrics.control, height: ShellMetrics.control)
+                                .contentShape(shape)
                         }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: shape)
+                        .accessibilityLabel("Ask Banana")
+                        .accessibilityIdentifier("shell.ai")
                     }
                 }
             }

@@ -32,7 +32,7 @@ struct AgentInputField: View {
                 .accessibilityIdentifier("agent.stop")
             } else {
                 Button(action: send) {
-                    AgentActionGlyph(action: .send(.topTrailing))
+                    AgentActionGlyph(action: .send(.trailing))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Ask")
@@ -91,7 +91,7 @@ struct AgentRecentQuestions: View {
 
 struct AgentActionGlyph: View {
     enum Action {
-        case send(BananaControlCorner)
+        case send(BananaControlPlacement)
         case stop
     }
 
@@ -100,7 +100,7 @@ struct AgentActionGlyph: View {
     var body: some View {
         Group {
             switch action {
-            case .send(let corner): BananaAIIcon(corner: corner, size: 28)
+            case .send(let placement): BananaAIIcon(placement: placement, size: 28)
             case .stop: Image(systemName: "stop.circle.fill").font(.title2)
             }
         }

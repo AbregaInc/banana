@@ -198,6 +198,8 @@ struct SettingsView: View {
         get { isShown(storedMacPage) ? storedMacPage : .accounts }
         nonmutating set { if let newValue { storedMacPage = newValue } }
     }
+    #elseif DEBUG
+    @State private var selectedPage: SettingsPage? = Self.previewPage ?? .accounts
     #else
     @State private var selectedPage: SettingsPage? = .accounts
     #endif
@@ -373,15 +375,25 @@ struct SettingsView: View {
                 HomeLocationPicker()
             }
             #if DEBUG
-            .navigationDestination(isPresented: $previewAccounts) { page(.accounts) }
-            .navigationDestination(isPresented: $previewDesktopLink) { page(.desktopLink) }
+            .navigationDestination(item: $previewDestination) { page($0) }
             #endif
         }
         .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
     #if DEBUG
-    @State private var previewAccounts = ProcessInfo.processInfo.arguments.contains("--settings-accounts")
-    @State private var previewDesktopLink = ProcessInfo.processInfo.arguments.contains("--settings-desktop-link")
+    @State private var previewDestination = Self.previewPage
+
+    private static var previewPage: SettingsPage? {
+        let arguments = ProcessInfo.processInfo.arguments
+        if let flag = arguments.firstIndex(of: "--settings-page"), arguments.indices.contains(flag + 1) {
+            return SettingsPage(rawValue: arguments[flag + 1])
+        }
+        if arguments.contains("--settings-accounts") { return .accounts }
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        if arguments.contains("--settings-desktop-link") { return .desktopLink }
+        #endif
+        return nil
+    }
     #endif
     #endif
 

@@ -331,7 +331,7 @@ struct FoodTextCaptureView: View {
                     Label {
                         Text(hasParsed ? "Estimate again" : "Estimate").foregroundStyle(.primary)
                     } icon: {
-                        BananaAIIcon(corner: .bottomLeading, size: DS.Row.iconTile)
+                        BananaAIIcon(placement: .leading, size: DS.Row.iconTile)
                     }
                 }
                 .disabled(!canParse)

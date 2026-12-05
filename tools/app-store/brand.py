@@ -19,8 +19,12 @@ INK = "#11171B"
 PUPIL_OFFSETS = {
     "Center": (0, 0),
     "UpLeft": (-16, -16),
+    "Up": (0, -16),
     "UpRight": (16, -16),
+    "Left": (-16, 0),
+    "Right": (16, 0),
     "DownLeft": (-16, 16),
+    "Down": (0, 16),
     "DownRight": (16, 16),
 }
 CATALOG_INFO = {"author": "xcode", "version": 1}

@@ -2,21 +2,26 @@
 
 Edit `BananaMascot.svg` to change the face. Its paths and gradients trace the
 dimensional logo in `Explorations/`. The default looks straight ahead. Both pupils
-and their catchlights share one SVG group, clipped to the eye whites. Each
-diagonal translates that group by 16 units on each axis in the 256-unit viewBox.
+and their catchlights share one SVG group, clipped to the eye whites. A straight
+gaze moves that group 16 units along one axis of the 256-unit viewBox. A diagonal
+gaze moves it 16 units on both axes.
 
-Run `python3 tools/app-store/brand.py` to rebuild the four SVGs in `Gazes/`, the
+Run `python3 tools/app-store/brand.py` to rebuild the eight SVGs in `Gazes/`, the
 native PNGs, website marks, and both App Store brand packages. The exporter uses
 librsvg and Pillow. `BananaMascot.png` is the opaque 1024px export of the default.
 The app targets include their own `AppIcons.xcassets` or `BetaAppIcons.xcassets`.
-The four alternate Home Screen icons and their Settings previews carry the same
+The eight alternate Home Screen icons and their Settings previews carry the same
 badge as the installed app. Mac uses the masked rendition from the same catalog
 for its Dock icon and restores the selection on launch. Watch uses the centered
 primary icon.
 
-AI controls use the small, full-color marks in `Banana/Gaze.xcassets`. Choose
-the control’s corner relative to its content. The mark looks inward and follows
-leading and trailing placements in right-to-left layouts.
+AI controls use the small, full-color marks in `Banana/Gaze.xcassets`. The app
+clips the face to the brand mark’s continuous rounded rectangle at every size. Choose
+the control’s position relative to its content. A mark beside a label looks
+along the row. A corner control looks diagonally inward. The Mail footer faces
+straight up in the middle third of the draft and diagonally inward at the sides.
+Leading and trailing placements follow the reading direction. The icon picker
+keeps each gaze in its physical compass position in either reading direction.
 
 The website and cloud app share the centered SVG. A 192px WebP is also available
 for the website header. Public booking pages embed the SVG for their 16px footer

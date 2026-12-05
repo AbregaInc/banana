@@ -236,8 +236,8 @@ struct MailComposerBox: View {
             } label: {
                 GeometryReader { proxy in
                     let x = proxy.size.width / 2
-                    let contentX = proxy.bounds(of: .named(Self.footerSpace))?.midX ?? x
-                    BananaAIIcon(corner: .bottomEdge(controlX: x, contentX: contentX, in: direction))
+                    let bounds = proxy.bounds(of: .named(Self.footerSpace))
+                    BananaAIIcon(placement: .bottomEdge(controlX: x, contentBounds: bounds, in: direction))
                         .position(x: x, y: proxy.size.height / 2)
                 }
                 .frame(width: DS.Row.minHeight, height: DS.Mail.header)
@@ -256,7 +256,7 @@ struct MailComposerBox: View {
 
     private var assistantLine: some View {
         HStack(spacing: DS.Space.s) {
-            BananaAIIcon(corner: .bottomLeading)
+            BananaAIIcon(placement: .leading)
             TextField(canDraftReplyWithoutInstructions ? "Optional reply instructions" : "Say yes, Friday instead", text: $instruction)
                 .textFieldStyle(.plain)
                 .foregroundStyle(.primary)
