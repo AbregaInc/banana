@@ -1,3 +1,4 @@
+#if DEBUG || MAIL_FIXTURES
 #if !BANANA_PUBLIC && (STRESS_DEVICE_AUDIT || MAIL_ENGINE_HARNESS)
 import Foundation
 
@@ -24,4 +25,5 @@ enum MailLongReaderFixture {
         return (message, MIMEStructure.extract(part))
     }
 }
+#endif
 #endif

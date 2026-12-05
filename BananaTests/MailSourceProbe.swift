@@ -28,7 +28,7 @@ enum MailSourceProbe {
     ]
 
     nonisolated static let fallbackMembers: Set<String> = [
-        "syncProgress", "reportHTML(_:)", "addAttachment(_:to:basedOn:)", "removeAttachment(_:from:basedOn:)"
+        "syncProgress", "reportHTML(_:)", "body(_:onOpening:)", "addAttachment(_:to:basedOn:)", "removeAttachment(_:from:basedOn:)"
     ]
 
     static func defaultsReached(by source: MailSource) async -> Set<String> {
@@ -70,6 +70,7 @@ enum MailSourceProbe {
         _ = source.cachedFirstPage(inbox)
         _ = await source.conversation(conversation)
         _ = await source.body(message)
+        _ = await source.body(message, onOpening: { _ in })
         _ = try? await source.originalHTML(message)
         _ = try? await source.reportHTML(message)
         _ = await source.resource(picture, for: message, presentation: .warming)
