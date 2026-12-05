@@ -9,6 +9,44 @@ final class VerifyTimelineUITest: XCTestCase {
         app.calendarTimeGrid()
     }
 
+    private func measuredDayScroll(_ grid: XCUIElement, up: Bool) {
+        func scrollOffset() -> Double? {
+            guard let raw = grid.value as? String,
+                  let geometry = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+            else { return nil }
+            return geometry["y"] as? Double
+        }
+        func visibleHours() -> [String: CGFloat] {
+            let viewport = grid.frame
+            let labels = grid.staticTexts.matching(NSPredicate(format: "label MATCHES %@",
+                                                               "\\p{Nd}{1,2}(?::00)?(?:\\s*[\\p{L}.]+)?"))
+            var hours: [String: CGFloat] = [:]
+            for hour in labels.allElementsBoundByIndex {
+                let frame = hour.frame
+                if frame.height > 0 && frame.midY > viewport.minY && frame.midY < viewport.maxY {
+                    hours[hour.label] = frame.midY
+                }
+            }
+            return hours
+        }
+        let start = scrollOffset()
+        let before = start == nil ? visibleHours() : [:]
+        XCTAssertTrue(start != nil || !before.isEmpty, "The measured scroll needs a visible time grid")
+        if up { grid.swipeUp(velocity: .fast) } else { grid.swipeDown(velocity: .fast) }
+        if let start {
+            guard let end = scrollOffset() else { XCTFail("The measured native viewport disappeared"); return }
+            XCTAssertGreaterThan(up ? end - start : start - end, 1)
+            return
+        }
+        let after = visibleHours()
+        XCTAssertFalse(after.isEmpty)
+        let moved = before.contains { label, y in
+            guard let next = after[label] else { return true }
+            return up ? y - next > 1 : next - y > 1
+        }
+        XCTAssertTrue(moved, "Each measured gesture must move the visible hours")
+    }
+
     func testPhysicalBarcodeScannerPresents() throws {
         #if targetEnvironment(simulator)
         throw XCTSkip("Barcode scanning needs camera hardware; not available on the Simulator.")
@@ -380,7 +418,7 @@ final class VerifyTimelineUITest: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "--day", "--ui-audit", "--dense-day-regression", "--perf-trace",
-            "--reset-day-scroll-offset", "-onboardingCompleted", "YES"
+            "--reset-day-scroll-offset", "--calendar-viewport-audit", "-onboardingCompleted", "YES"
         ]
         app.withoutSpaceSync()
         app.launch()
@@ -389,20 +427,30 @@ final class VerifyTimelineUITest: XCTestCase {
             timeGrid(app)
         }
         XCTAssertTrue(grid().waitForExistence(timeout: 10))
-        let surface = app.descendants(matching: .any)
-            .matching(identifier: "mobile.day.surface.1")
-            .firstMatch
-        XCTAssertTrue(surface.waitForExistence(timeout: 3))
-        let eventIDs = (surface.value as? String ?? "")
-            .split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
-            .last?
-            .split(separator: ",") ?? []
-        XCTAssertGreaterThan(eventIDs.count, 50, "Dense-day route did not load its stress calendar")
+        func snapshot() -> [Substring] {
+            (app.calendarDaySnapshot(referenceID: "mobile.day.surface.1") ?? "")
+                .split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        }
+        let viewport = grid()
+        func displayedDayItemCount() -> Int {
+            if viewport.elementType == .collectionView {
+                guard let value = viewport.value as? String,
+                      let state = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any]
+                else { return 0 }
+                return state["displayedColumnDescriptors"] as? Int ?? 0
+            }
+            let parts = snapshot()
+            return parts.count == 2 ? parts[1].split(separator: ",").count : 0
+        }
+        guard waitUntil(timeout: 10, { displayedDayItemCount() > 50 }) else {
+            return XCTFail("The displayed day did not load its dense calendar")
+        }
+        var sawDenseItem = snapshot().last?.contains("dense-0-") == true
 
         let probe = app.descendants(matching: .any)["day.performance.renderCount"]
-        XCTAssertTrue(probe.waitForExistence(timeout: 2))
-        let renderBaseline = Int(probe.value as? String ?? "") ?? .max
-        XCTAssertNotEqual(renderBaseline, .max)
+        guard probe.waitForExistence(timeout: 2), let renderBaseline = Int(probe.value as? String ?? "") else {
+            return XCTFail("Missing the initial Day render count")
+        }
 
         let options = XCTMeasureOptions()
         options.iterationCount = 6
@@ -411,34 +459,35 @@ final class VerifyTimelineUITest: XCTestCase {
             metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric],
             options: options
         ) {
-            if iteration.isMultiple(of: 2) {
-                grid().swipeUp(velocity: .fast)
-            } else {
-                grid().swipeDown(velocity: .fast)
-            }
+            measuredDayScroll(grid(), up: iteration.isMultiple(of: 2))
+            if !sawDenseItem { sawDenseItem = snapshot().last?.contains("dense-0-") == true }
             iteration += 1
         }
+        XCTAssertTrue(sawDenseItem, "At least one seeded dense-day item must enter the measured viewport")
 
         sleep(2)
-        let renderDelta = (Int(probe.value as? String ?? "") ?? .max) - renderBaseline
+        guard let finalCount = Int(probe.value as? String ?? "") else { return XCTFail("Lost the Day render count") }
+        let renderDelta = finalCount - renderBaseline
+        XCTAssertGreaterThanOrEqual(renderDelta, 0, "The render counter reset during scrolling")
         XCTAssertLessThan(renderDelta, 20, "Dense vertical scrolling rebuilt Day \(renderDelta) times")
 
-        let before = surface.value as? String ?? ""
+        guard let before = snapshot().first, !before.isEmpty else { return XCTFail("Missing the selected date") }
         grid().coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.80))
             .press(
                 forDuration: 0,
                 thenDragTo: grid().coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.80))
             )
-        let deadline = Date().addingTimeInterval(1.5)
-        while Date() < deadline, surface.value as? String == before { usleep(20_000) }
-        XCTAssertNotEqual(surface.value as? String, before, "Dense adjacent day did not appear promptly")
+        XCTAssertTrue(waitUntil(timeout: 1.5) {
+            guard let after = snapshot().first else { return false }
+            return !after.isEmpty && after != before
+        }, "Dense adjacent day did not appear promptly")
         keepScreenshot(of: app, named: "Day - dense calendar after measured scroll and page")
     }
 
     func testMobileDaySparseCalendarScrollPerformanceBaseline() {
         let app = XCUIApplication()
         app.launchArguments = [
-            "--day", "--ui-audit", "--reset-day-scroll-offset",
+            "--day", "--ui-audit", "--reset-day-scroll-offset", "--calendar-viewport-audit",
             "-onboardingCompleted", "YES"
         ]
         app.withoutSpaceSync()
@@ -454,11 +503,7 @@ final class VerifyTimelineUITest: XCTestCase {
             metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric],
             options: options
         ) {
-            if iteration.isMultiple(of: 2) {
-                grid.swipeUp(velocity: .fast)
-            } else {
-                grid.swipeDown(velocity: .fast)
-            }
+            measuredDayScroll(grid, up: iteration.isMultiple(of: 2))
             iteration += 1
         }
     }

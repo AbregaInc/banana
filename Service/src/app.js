@@ -16,7 +16,7 @@ import { reportRoutes } from "./reports.js";
 import { GoogleRefused } from "./google.js";
 import { SESSION_PROOF } from "./sessions.js";
 import { readText, TOO_LARGE } from "./body.js";
-import { takeShare } from "./anonymous-shares.js";
+import { admission, quotaError, shareStatement, takeShare } from "./anonymous-shares.js";
 import { constantTimeEqual, createVault, newId, newSecret, newSessionToken, sha256Hex, uuid } from "./crypto.js";
 import { audit, forget, forgetUnwatched, reconcile, WATCH_TTL_SECONDS } from "./calendar.js";
 import { clearAlert, syncCalendar } from "./events.js";
@@ -112,9 +112,9 @@ export function createApp(deps) {
     if (!match) return null;
     const hash = await sha256Hex(match[1]);
     const row = await db.first(
-      `SELECT s.account_id, s.created_at, s.last_used_at, s.proven_at, s.ended_at,
+      `SELECT s.account_id, s.created_at, s.last_used_at, s.proven_at, coalesce(s.ended_at,r.at) ended_at,
          EXISTS (SELECT 1 FROM google_links g WHERE g.sub = s.google_sub AND g.account_id = s.account_id AND g.refresh_token IS NOT NULL) AS checked
-       FROM sessions s WHERE s.token_hash = ? AND s.kind = 'person'`, hash);
+       FROM sessions s LEFT JOIN retired_legacy_sessions r USING(token_hash) WHERE s.token_hash = ? AND s.kind = 'person'`, hash);
     if (!row) return (await db.first("SELECT 1 AS x FROM deleted_sessions WHERE token_hash = ?", hash)) ? { deleted: true } : null;
     const t = now();
     if (row.ended_at != null || (!Number(row.checked) && t - Number(row.proven_at ?? row.created_at) > SESSION_PROOF)) return { reprove: true };
@@ -155,7 +155,7 @@ export function createApp(deps) {
     const out = [{
       sql: `INSERT INTO devices (id, account_id, platform, push_token, push_env, bundle, updated_at, provider_protocol, capabilities, secret_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, platform = excluded.platform,
-              secret_hash = COALESCE(excluded.secret_hash, devices.secret_hash),
+              secret_hash = excluded.secret_hash,
               push_token = excluded.push_token, push_env = excluded.push_env, bundle = excluded.bundle, updated_at = excluded.updated_at, provider_protocol = excluded.provider_protocol,
               capabilities = excluded.capabilities,
               seeded_types = CASE WHEN devices.account_id = excluded.account_id THEN devices.seeded_types END,
@@ -270,17 +270,29 @@ export function createApp(deps) {
     const row = await db.first("SELECT account_id, secret_hash FROM devices WHERE id = ?", device.id);
     const owner = row?.account_id ?? null;
     const secretHash = await deviceSecretHash(device);
-    if (owner && owner !== account && row.secret_hash && !(secretHash && constantTimeEqual(row.secret_hash, secretHash))) {
+    if (row?.secret_hash && !(secretHash && constantTimeEqual(row.secret_hash, secretHash))) {
       return c.json({ error: "device_taken" }, 409);
     }
-    if (owner && owner !== account) statements.push(audit(deps, account, "device_moved"));
+    if (owner && owner !== account) {
+      statements.push(audit(deps,account,"device_moved"),
+        {sql:"UPDATE sessions SET ended_at=? WHERE account_id=? AND install_id=? AND ended_at IS NULL",params:[t,owner,device.id]});
+    }
     if (!owner && !(await roomForDevice(account))) return c.json({ error: "too_many_devices" }, 409);
     statements.push(...deviceStatements(device, account, secretHash));
     let session;
     if (!current) {
       session = newSessionToken(random);
-      statements.push({ sql: "INSERT INTO sessions (token_hash, account_id, created_at, last_used_at, google_sub, proven_at) VALUES (?, ?, ?, ?, ?, ?)",
-        params: [await sha256Hex(session), account, t, t, google.sub, t] });
+      const install = secretHash ? device.id : null;
+      if (install) {
+        statements.push({sql:"DELETE FROM sessions WHERE install_id=? AND ended_at IS NOT NULL",params:[install]},
+          {sql:"UPDATE sessions SET ended_at=? WHERE install_id=? AND kind='person' AND ended_at IS NULL",params:[t,install]});
+      } else {
+        statements.push({sql:`DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE account_id=?
+          AND kind='person' AND install_id IS NULL ORDER BY last_used_at DESC,created_at DESC,token_hash LIMIT -1 OFFSET ?)`,
+          params:[account,MOST_DEVICES-1]});
+      }
+      statements.push({ sql: "INSERT INTO sessions (token_hash, account_id, created_at, last_used_at, google_sub, proven_at,install_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params: [await sha256Hex(session), account, t, t, google.sub, t,install] });
     } else if (c.get("sessionHash")) {
       statements.push({ sql: `UPDATE sessions SET proven_at = CASE WHEN google_sub IS NULL OR google_sub = ? THEN ? ELSE proven_at END,
                                 google_sub = COALESCE(google_sub, ?) WHERE token_hash = ? AND kind = 'person'`,
@@ -294,7 +306,11 @@ export function createApp(deps) {
       });
     }
     statements.push(audit(deps, account, "link"));
-    await db.batch(statements);
+    try { await db.batch(statements); }
+    catch (error) {
+      if (String(error.message).includes("device_taken")) return c.json({ error:"device_taken" },409);
+      throw error;
+    }
     return c.json({ ...(session ? { session } : {}), account: await summary(account) });
   }
 
@@ -488,7 +504,6 @@ export function createApp(deps) {
     for(const sub of new Set([...links.map(l=>l.sub),...mailboxes.map(m=>m.google_sub)])){await stopMailWatch(deps,sub);await wipeMailbox(deps,sub);}
     const uploads=await db.all('SELECT DISTINCT operation_id FROM mail_uploads WHERE account_id=?',account);
     for(const upload of uploads)await removeMailParts(deps,account,upload.operation_id);
-    await forgetContacts(deps,account);
     await db.batch([
       ...spaces,
       { sql: "DELETE FROM watches WHERE account_id = ?", params: [account] },
@@ -504,6 +519,7 @@ export function createApp(deps) {
       { sql: "DELETE FROM accounts WHERE id = ?", params: [account] },
       audit(deps, account, "delete"),
     ]);
+    await forgetContacts(deps,account);
     return c.body(null, 204);
   });
 
@@ -514,12 +530,19 @@ export function createApp(deps) {
     const owner = await deviceOwner(device.id);
     if (owner && owner !== c.get("account")) return c.json({ error: "other_account" }, 409);
     if (!owner && !(await roomForDevice(c.get("account")))) return c.json({ error: "too_many_devices" }, 409);
-    await db.batch(deviceStatements(device, c.get("account"), await deviceSecretHash(device)));
+    try { await db.batch(deviceStatements(device, c.get("account"), await deviceSecretHash(device))); }
+    catch (error) {
+      if (String(error.message).includes("device_taken")) return c.json({ error:"device_taken" },409);
+      throw error;
+    }
     return c.body(null, 204);
   });
 
   app.delete("/v1/devices/:id", signedIn, async (c) => {
-    await db.run("DELETE FROM devices WHERE id = ? AND account_id = ?", c.req.param("id"), c.get("account"));
+    const id=c.req.param("id"), account=c.get("account");
+    await db.batch([
+      {sql:"UPDATE sessions SET ended_at=? WHERE install_id=? AND account_id=? AND ended_at IS NULL",params:[now(),id,account]},
+      {sql:"DELETE FROM devices WHERE id=? AND account_id=?",params:[id,account]}]);
     return c.body(null, 204);
   });
 
@@ -547,7 +570,6 @@ export function createApp(deps) {
     await stopMailWatch(deps, link.sub);
     await forget(deps, vault, link);
     await wipeMailbox(deps, link.sub);
-    await forgetContacts(deps, account, link.sub);
     const others = await otherIdentity(link);
     await db.batch([
       ...(others ? [{ sql: "UPDATE sessions SET ended_at = ? WHERE account_id = ? AND kind = 'person' AND ended_at IS NULL AND (google_sub = ? OR google_sub IS NULL)", params: [now(), account, link.sub] }] : []),
@@ -555,8 +577,11 @@ export function createApp(deps) {
       ...forgetUnwatched(link.sub),
       { sql: "UPDATE google_links SET status = 'unlinked', refresh_token = NULL, updated_at = ? WHERE sub = ?", params: [now(), link.sub] },
       { sql: "UPDATE guests SET person_account_id = NULL WHERE person_account_id = ? AND email = ?", params: [account, link.email] },
+      { sql: "DELETE FROM sessions WHERE account_id = ? AND kind IN ('web','web-handoff') AND (google_sub=? OR token_hash IN (SELECT token_hash FROM legacy_web_subjects WHERE sub=?))", params: [account, link.sub, link.sub] },
+      { sql: "UPDATE web_personal_feeds SET revoked_at = ? WHERE owner_id = ? AND creator_sub = ? AND revoked_at IS NULL", params: [now(), account, link.sub] },
       audit(deps, account, "unlink"),
     ]);
+    await forgetContacts(deps, account, link.sub, link.contact_epoch);
     return c.body(null, 204);
   });
 
@@ -716,17 +741,17 @@ export function createApp(deps) {
     const add = body === BAD ? null : reportRows(body);
     if (add === null) return c.body(null, 400);
     const t = now();
-    const today = await db.first("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(payload AS BLOB))), 0) AS bytes FROM diagnostics WHERE received_at >= ?", t - DAY);
-    const adding = add.reduce((sum, r) => sum + utf8Bytes(r.payload), 0);
-    if (Number(today?.n) + add.length > MOST_PER_DAY || Number(today?.bytes) + adding > MOST_DIAGNOSTIC_BYTES) return c.body(null, 429);
-    if (add.length && !(await takeShare(deps, "diagnostics", clientIp(c), add.length, adding))) return c.body(null, 429);
-    if (add.length) {
-      await db.batch(add.map((r) => ({
+    if (!add.length) return c.body(null,204);
+    const adding = add.reduce((sum,r) => sum + utf8Bytes(r.payload),0);
+    const share = await shareStatement(deps,"diagnostics",clientIp(c),add.length,adding);
+    if (!share) return c.body(null,429);
+    try {
+      await db.batch([admission("diagnostics",t,add.length,adding,0,MOST_PER_DAY,MOST_DIAGNOSTIC_BYTES),share,...add.map(r => ({
         sql: `INSERT INTO diagnostics (id, received_at, kind, signature, platform, channel, version, os, payload)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         params: [newId(random), t, r.kind, r.signature, r.platform, r.channel, r.version, r.os, r.payload],
-      })));
-    }
+      }))]);
+    } catch (error) { if (quotaError(error)) return c.body(null,429); throw error; }
     return c.body(null, 204);
   });
 

@@ -6,7 +6,7 @@ const NEXT_BATCH = 1000;
 const RETRY_FIRST = 60 * 1000;
 const RETRY_MOST = 60 * 60 * 1000;
 
-export async function trashBatch(port, blobs, limit = TRASH_BATCH) {
+export async function trashBatch(port, blobs, limit = TRASH_BATCH, at = Date.now()) {
   const { space, wiping, shas } = trashList(port, limit);
   if (!space) return { moved: 0, more: false, wiped: false, wipingSince: null };
   if (wiping !== null) {
@@ -16,7 +16,7 @@ export async function trashBatch(port, blobs, limit = TRASH_BATCH) {
   }
   let moved = 0;
   for (const sha of shas) {
-    if (!takeTrash(port, sha)) continue;
+    if (!takeTrash(port, sha, at)) continue;
     try { await blobs.move(`s/${space}/${sha}`, `trash/${space}/${sha}`); }
     catch (error) { untakeTrash(port, sha); throw error; }
     moved++;
@@ -29,7 +29,7 @@ const failures = new WeakMap();
 
 export async function trashStep(port, blobs, { now, limit = TRASH_BATCH, log = console.log }) {
   try {
-    const r = await trashBatch(port, blobs, limit);
+    const r = await trashBatch(port, blobs, limit, now);
     failures.delete(port);
     if (r.wipingSince !== null && now - r.wipingSince > DAY) {
       log(`trash: ALERT a space wipe started ${Math.round((now - r.wipingSince) / DAY)} day(s) ago is still moving blobs`);

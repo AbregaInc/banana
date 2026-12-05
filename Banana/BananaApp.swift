@@ -66,6 +66,7 @@ struct BananaApp: App {
         PhysicalStressReview.requireValidLaunch()
         #endif
         #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
+        ScaleStress.recordMemoryStage("appInit")
         if ScaleStress.days != nil,
            let initialMode = ProcessInfo.processInfo.environment["STRESS_INITIAL_PLAN_MODE"],
            PlanMode(rawValue: initialMode) != nil {

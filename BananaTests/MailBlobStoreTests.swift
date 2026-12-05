@@ -116,6 +116,93 @@ final class MailBlobStoreTests: XCTestCase {
         excessive[4] = 255
         XCTAssertThrowsError(try MailBlobCodec.decode(excessive))
     }
+    func testDisplaySurvivesDerivedWriteFailureAndRetriesFromOriginal() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
+        let store = MailBlobStore(stores: stores), account = "a@example.com"
+        let json = #"{"id":"m1","threadId":"t1","internalDate":"100","payload":{"mimeType":"text/plain","headers":[],"body":{"data":"SGVsbG8"}}}"#
+        let message = try JSONDecoder().decode(GmailMessage.self, from: Data(json.utf8))
+        try await store.put(message, account: account, extraction: MIMEStructure.extract(message.payload!), ftsRowID: 1, at: 1)
+        try await stores.blobs.write { db in
+            let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN SELECT content_rev FROM content WHERE account=? AND gmail_id=? AND level=2", arguments: [account, "m1"])
+            XCTAssertTrue(plan.contains { ($0["detail"] as String).contains("PRIMARY KEY") })
+            try db.execute(sql: "CREATE TRIGGER reject_cache BEFORE INSERT ON prepared BEGIN SELECT RAISE(FAIL,'test'); END")
+        }
+        let first = try await store.forDisplay(account: account, messageID: "m1", at: 2)
+        XCTAssertEqual(first?.value.text.blocks.first?.runs.first?.text, "Hello")
+        let failed = try XCTUnwrap(first?.write)
+        do { _ = try await failed.value; XCTFail("Expected cache write failure") } catch is DatabaseError {}
+        try await stores.blobs.write { try $0.execute(sql: "DROP TRIGGER reject_cache") }
+        let retry = try await store.forDisplay(account: account, messageID: "m1", at: 3)
+        let write = try XCTUnwrap(retry?.write)
+        let accepted = try await write.value
+        XCTAssertTrue(accepted)
+        let hit = try await store.forDisplay(account: account, messageID: "m1", at: 4)
+        XCTAssertEqual(hit?.hit, true)
+        XCTAssertEqual(hit?.value, first?.value)
+
+        try await stores.blobs.write { try $0.execute(sql: "DELETE FROM prepared") }
+        let occupied = expectation(description: "Replacement owns the blob writer")
+        let finish = DispatchSemaphore(value: 0)
+        let replacement = Task {
+            try await stores.blobs.write { db in
+                occupied.fulfill()
+                guard finish.wait(timeout: .now() + 5) == .success else {
+                    XCTFail("Display read waited for the cache writer")
+                    return
+                }
+                let plain = try MailBlobCodec.encode(Data("Replacement".utf8))
+                try db.execute(sql: "UPDATE content SET plain=?, content_rev=content_rev+1", arguments: [plain])
+            }
+        }
+        await fulfillment(of: [occupied], timeout: 2)
+        let previous = try await store.forDisplay(account: account, messageID: "m1", at: 5)
+        finish.signal()
+        try await replacement.value
+        let superseded = try XCTUnwrap(previous?.write)
+        let applied = try await superseded.value
+        XCTAssertFalse(applied)
+        let latest = try await store.forDisplay(account: account, messageID: "m1", at: 6)
+        XCTAssertEqual(latest?.value.text.blocks.first?.runs.first?.text, "Replacement")
+        let finalWrite = try XCTUnwrap(latest?.write)
+        _ = try await finalWrite.value
+    }
+
+    @MainActor func testPreparedOpeningAndTailUseTheSameRevisionDuringReplacement() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
+        let store = MailBlobStore(stores: stores)
+        let json = #"{"id":"m","threadId":"t","internalDate":"100","payload":{"partId":"0","mimeType":"text/plain","headers":[],"body":{"data":"SGVsbG8"}}}"#
+        let message = try JSONDecoder().decode(GmailMessage.self, from: Data(json.utf8))
+        let extraction = MIMEStructure.extract(try XCTUnwrap(message.payload))
+        let account = "noor@plan.example"
+        try await store.put(message, account: account, extraction: extraction, ftsRowID: 1, at: 1)
+        let stored = try await store.content(account: account, messageID: "m")
+        let blocks = (0..<1200).map { index in
+            MailTextBlock(kind: .paragraph, runs: [.init(text: String(repeating: "mail ", count: 32) + String(index), style: .bold)])
+        }
+        let full = MailPreparedBody(version: MailHTMLPreparer.version, text: .init(blocks: blocks),
+                                    shownAsText: true, quoteStartsAt: 1024)
+        let saved = try await store.savePrepared(full, sourceRevision: try XCTUnwrap(stored?.revision),
+                                                 account: account, messageID: "m", at: 2)
+        XCTAssertTrue(saved)
+        var previews = 0
+        let read = try await store.prepared(account: account, messageID: "m") { opening in
+            previews += 1
+            var expected = full
+            expected.text.blocks = Array(blocks.prefix(MailTuning.readerOpeningBlocks))
+            XCTAssertEqual(opening, expected.body)
+            do { try await store.put(message, account: account, extraction: extraction, ftsRowID: 1, at: 3) }
+            catch { XCTFail("Replacement failed: \(error)") }
+        }
+        XCTAssertEqual(previews, 1)
+        XCTAssertEqual(read, full)
+        let stale = try await store.prepared(account: account, messageID: "m") { _ in XCTFail("Stale opening") }
+        XCTAssertNil(stale)
+    }
+
     func testBodyCommitReadsBackAndSeparatesAccounts() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-bodies-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

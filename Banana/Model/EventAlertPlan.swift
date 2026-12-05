@@ -27,6 +27,11 @@ enum EventAlertPlan {
             quietRawIDs = Set(muted.map { GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0 })
         }
 
+        func allows(calendarID: String?, alsoOn: [String] = []) -> Bool {
+            var cache: [String: String] = [:]
+            return allows(calendarID: calendarID, alsoOn: alsoOn, cache: &cache)
+        }
+
         func allows(calendarID: String?, alsoOn: [String] = [], cache: inout [String: String]) -> Bool {
             if quietRawIDs.isEmpty { return true }
             guard calendarID != nil || !alsoOn.isEmpty else { return true }
@@ -79,27 +84,30 @@ enum EventAlertPlan {
 
         var seenEvents = Set<String>()
         var items: [Item] = []
+        var first: Item?
+        func consider(_ candidate: Candidate, lead: String, fireAt: Date) {
+            if limit == 1, let first, first.fireAt <= fireAt { return }
+            let item = Item(id: "\(candidate.id)#\(lead)", title: candidate.title,
+                            start: candidate.start, fireAt: fireAt)
+            if limit == 1 { first = item } else { items.append(item) }
+        }
         for candidate in candidates {
             guard candidate.start > now, candidate.start <= cutoff else { continue }
             guard seenEvents.insert(candidate.id).inserted else { continue }
 
-            var forEvent: [Item] = []
+            var hasFutureLead = false
             for lead in ordered {
                 let fireAt = candidate.start.addingTimeInterval(-Double(lead) * 60)
                 guard fireAt > now else { continue }
-                forEvent.append(Item(id: "\(candidate.id)#\(lead)",
-                                     title: candidate.title,
-                                     start: candidate.start,
-                                     fireAt: fireAt))
+                hasFutureLead = true
+                consider(candidate, lead: String(lead), fireAt: fireAt)
+                if limit == 1 { break }
             }
-            if forEvent.isEmpty {
-                forEvent.append(Item(id: "\(candidate.id)#now",
-                                     title: candidate.title,
-                                     start: candidate.start,
-                                     fireAt: now.addingTimeInterval(1)))
+            if !hasFutureLead {
+                consider(candidate, lead: "now", fireAt: now.addingTimeInterval(1))
             }
-            items.append(contentsOf: forEvent)
         }
+        if limit == 1 { return first.map { [$0] } ?? [] }
         return items.sorted { $0.fireAt < $1.fireAt }.prefix(limit).map { $0 }
     }
 

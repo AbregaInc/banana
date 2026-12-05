@@ -89,7 +89,9 @@ enum PlanAttentionBenchmark {
         for size in [0, 100, 9_000, 36_500] where size <= events.count {
             let rows = Array(events.prefix(size)) + mixed
             let index = PlanAttentionIndex(rows)
-            var payloadBytes = index.cueOffsets.capacity * MemoryLayout<Int>.stride
+            let reminderOffsets = index.reminderOffsets.values.reduce(0) { $0 + $1.capacity }
+            var payloadBytes = (index.cueOffsets.capacity + index.overdueReminderOffsets.capacity + reminderOffsets)
+                * MemoryLayout<Int>.stride + index.reminderOffsets.capacity * MemoryLayout<(String, [Int])>.stride
             #if BANANA_MODULE_FOOD
             payloadBytes += index.openReminderOffsets.capacity * MemoryLayout<Int>.stride
             #endif

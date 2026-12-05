@@ -21,6 +21,11 @@ final class MailReaderModel: ObservableObject {
     let id: MailConversationID
     @Published private(set) var conversation: MailConversation?
     @Published private(set) var bodies: [MailMessageID: MailBody] = [:]
+    @Published private(set) var opening: (id: MailMessageID, body: MailBody, generation: UInt64)?
+    func displayedBody(_ id: MailMessageID) -> MailBody? {
+        opening?.id == id ? opening?.body : bodies[id]
+    }
+
     private(set) var styled: [MailMessageID: [AttributedString?]] = [:]
     private(set) var timeNotes: [MailMessageID: [Int: [MailReaderTime.Note]]] = [:]
     @Published private(set) var facts: MailConversationFacts?
@@ -115,9 +120,12 @@ final class MailReaderModel: ObservableObject {
         let ordered = MailReadingOrder.newestFirst(conversation?.messages ?? [])
         let visible = ordered.filter { ($0.draft == nil && !$0.isUnsentDraft) || $0.delivery != nil }
         for message in visible { bodyStates[message.id] = message.body }
+        if let current = opening, current.id != visible.first?.id || bodyStates[current.id] != oldStates[current.id] {
+            opening = nil
+        }
         let retained = bodies.filter { id, _ in bodyStates[id] != nil && bodyStates[id] == oldStates[id] }
-        styled = styled.filter { retained[$0.key] != nil }
-        timeNotes = timeNotes.filter { retained[$0.key] != nil }
+        styled = styled.filter { retained[$0.key] != nil || $0.key == opening?.id }
+        timeNotes = timeNotes.filter { retained[$0.key] != nil || $0.key == opening?.id }
         if bodies != retained { bodies = retained }
         self.conversation = conversation
         if let conversation {
@@ -165,31 +173,21 @@ final class MailReaderModel: ObservableObject {
         let source = self.source
         let dates = Dictionary(visible.map { ($0.id, $0.date) }, uniquingKeysWith: { first, _ in first })
         let read: @MainActor @Sendable () async -> Void = { [weak self] in
-            var arrived: [MailMessageID: MailBody] = [:]
-            if needsCode {
-                if let basis {
-                    let body: MailBody
-                    if missing.contains(basis.message) {
-                        body = await source.body(basis.message)
-                        arrived[basis.message] = body
-                    } else { body = cachedCodeBody }
-                    let code = await Task.detached(priority: .userInitiated) {
-                        MailVerificationCode.extract(subject: basis.subject, body: body, allowSubjectCode: basis.allowSubjectCode)
-                            .map { MailVerificationCode(message: basis.message, value: $0) }
-                    }.value
-                    guard !Task.isCancelled, let self, self.bodyGeneration == generation else { return }
-                    self.verificationBasis = basis
-                    if self.verificationCode != code { self.verificationCode = code }
-                } else { self?.verificationBasis = nil }
-            }
             var remaining = missing[...]
-            if missing.count > 1, missing.first == firstCard, let first = remaining.popFirst() {
-                guard !Task.isCancelled else { return }
-                if arrived[first] == nil { arrived[first] = await source.body(first) }
-                await self?.publishBodies(arrived, dates: dates, generation: generation)
-                arrived.removeAll()
+            if let first = remaining.first, first == firstCard {
+                remaining = remaining.dropFirst()
+                let body = await source.body(first) { [weak self] opening in
+                    await self?.publishBodies([first: opening], dates: dates, generation: generation,
+                                              basis: basis, codeBody: needsCode ? opening : nil, openingID: first)
+                }
+                await self?.publishBodies([first: body], dates: dates, generation: generation,
+                                          basis: basis, codeBody: needsCode ? body : nil)
+            } else if needsCode {
+                await self?.publishBodies([:], dates: dates, generation: generation,
+                                          basis: basis, codeBody: cachedCodeBody)
             }
-            for message in remaining where arrived[message] == nil {
+            var arrived: [MailMessageID: MailBody] = [:]
+            for message in remaining {
                 guard !Task.isCancelled else { return }
                 arrived[message] = await source.body(message)
             }
@@ -200,13 +198,30 @@ final class MailReaderModel: ObservableObject {
     }
 
     private func publishBodies(_ arrived: [MailMessageID: MailBody], dates: [MailMessageID: Date],
-                               generation: UInt64) async {
-        guard !arrived.isEmpty, !Task.isCancelled, bodyGeneration == generation else { return }
+                               generation: UInt64, basis: VerificationBasis? = nil, codeBody: MailBody? = nil,
+                               openingID: MailMessageID? = nil) async {
+        guard !arrived.isEmpty || codeBody != nil, !Task.isCancelled, bodyGeneration == generation else { return }
+        let completingOpening = openingID == nil && opening.map {
+            $0.generation == generation && arrived[$0.id] != nil && arrived[$0.id] != .notOnDevice
+        } == true
+        let updateCode = codeBody != nil && !completingOpening
+        var codeTask: Task<MailVerificationCode?, Never>?
+        if updateCode, let codeBody, let basis {
+            codeTask = Task.detached(priority: .userInitiated) {
+                MailVerificationCode.extract(subject: basis.subject, body: codeBody, allowSubjectCode: basis.allowSubjectCode)
+                    .map { MailVerificationCode(message: basis.message, value: $0) }
+            }
+        }
+        defer { codeTask?.cancel() }
+        let previousStyles = completingOpening ? styled : [:]
         let (styledNow, notesNow) = await Task.detached(priority: .userInitiated) {
-            let styled = arrived.compactMapValues { MailAttributedText.openingBlocks($0) }
+            var styled: [MailMessageID: [AttributedString?]] = [:]
+            for (id, body) in arrived {
+                styled[id] = MailAttributedText.openingBlocks(body, reusing: previousStyles[id] ?? [])
+            }
             var notes: [MailMessageID: [Int: [MailReaderTime.Note]]] = [:]
             for (id, body) in arrived {
-                guard let sent = dates[id] else { continue }
+                guard !completingOpening, let sent = dates[id] else { continue }
                 let text: MailText
                 let quoteStart: Int?
                 switch body {
@@ -215,7 +230,7 @@ final class MailReaderModel: ObservableObject {
                     quoteStart = start
                 case .designed(_, _, _, let plain, _):
                     text = plain
-                    quoteStart = plain.blocks.firstIndex {
+                    quoteStart = plain.blocks.prefix(100).firstIndex {
                         if case .quote = $0.kind { return true }
                         return false
                     }
@@ -230,10 +245,30 @@ final class MailReaderModel: ObservableObject {
             return (styled, notes)
         }.value
         guard !Task.isCancelled, bodyGeneration == generation else { return }
+        let code = await codeTask?.value
+        guard !Task.isCancelled, bodyGeneration == generation else { return }
+        if updateCode {
+            verificationBasis = basis
+            if verificationCode != code { verificationCode = code }
+        }
+        if let previous = opening, !completingOpening, arrived[previous.id] != nil {
+            styled.removeValue(forKey: previous.id)
+            timeNotes.removeValue(forKey: previous.id)
+        }
         styled.merge(styledNow) { _, new in new }
         timeNotes.merge(notesNow) { _, new in new }
-        let updated = bodies.merging(arrived) { _, new in new }
-        if bodies != updated { bodies = updated }
+        #if STRESS_DEVICE_AUDIT && os(iOS)
+        StressPresentationClock.recordMailPublication(arrived.keys, complete: openingID == nil)
+        #endif
+        if let openingID, let body = arrived[openingID] {
+            opening = (openingID, body, generation)
+            return
+        }
+        if !arrived.isEmpty {
+            let updated = bodies.merging(arrived) { _, new in new }
+            if bodies != updated { bodies = updated }
+            if let current = opening, arrived[current.id] != nil { opening = nil }
+        }
         for message in arrived.keys { requestMissingBody(message) }
     }
 }

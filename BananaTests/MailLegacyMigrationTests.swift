@@ -47,6 +47,9 @@ final class MailLegacyMigrationTests: XCTestCase {
         XCTAssertEqual(uncertain.state, .uncertain)
         XCTAssertFalse(uncertain.needsDelivery)
         let reopened = try await Task.detached { try MailIntentStore(directories: directories) }.value
+        try await reopened.importLegacyDrafts(scope: "second-scope", accounts: ["noor@plan.example"])
+        let duplicates = try await reopened.draftRecords(scope: "second-scope")
+        XCTAssertTrue(duplicates.isEmpty)
         let after = try await reopened.draftRecords(scope: "owner")
         XCTAssertEqual(after, records)
         let originals = try await Task.detached {
@@ -71,6 +74,17 @@ final class MailLegacyMigrationTests: XCTestCase {
             }
         }.value
     }
+    private struct LegacyDraft: FetchableRecord, Decodable, Equatable, Sendable {
+        let id: String
+        let account: String
+        let record: Data
+    }
+    private struct OutboxDraft: FetchableRecord, Decodable, Equatable, Sendable {
+        let scope: String
+        let localID: String
+        let payload: Data
+    }
+
     func testRetainedInstalledBetaCopyOpensWithoutLosingRecords() async throws {
         guard let path = ProcessInfo.processInfo.environment["BANANA_MAIL_UPGRADE_FIXTURE"] else {
             throw XCTSkip("Optional private installed-data copy was not supplied")
@@ -79,6 +93,18 @@ final class MailLegacyMigrationTests: XCTestCase {
         try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: location)
         try await Task.detached {
             let directories = try MailDirectories(root: location)
+            let original = try DatabaseQueue(path: directories.intentDatabase.path)
+            let originalDrafts = try await original.read { db in
+                try LegacyDraft.fetchAll(db, sql: "SELECT id,account,record FROM draft ORDER BY id")
+            }
+            let originalOutbox = try await original.read { db in
+                try db.tableExists("draft_outbox")
+                    ? OutboxDraft.fetchAll(db, sql: "SELECT scope,local_id AS localID,payload FROM draft_outbox ORDER BY scope,local_id") : []
+            }
+            let importedIDs = try await original.read { db in
+                try db.tableExists("legacy_draft_import")
+                    ? Set(String.fetchAll(db, sql: "SELECT id FROM legacy_draft_import")) : Set<String>()
+            }
             var previous = MailMigrations()
             MailIndexSchema.register(in: &previous.index)
             MailLocalSearchSchema.register(in: &previous.index)
@@ -93,11 +119,22 @@ final class MailLegacyMigrationTests: XCTestCase {
             let stores = try MailStores.open(directories, migrations: MailSlices.migrations())
             let intent = try MailIntentStore(directories: directories)
             let accounts = try await stores.index.read { try String.fetchAll($0, sql: "SELECT email FROM account") }
-            try await intent.importLegacyDrafts(scope: "installed-copy", accounts: Set(accounts))
-            let records = try await intent.draftRecords(scope: "installed-copy")
-            let legacyQueue = try DatabaseQueue(path: directories.intentDatabase.path)
-            let legacyAccounts = try await legacyQueue.read { try String.fetchAll($0, sql: "SELECT account FROM draft") }
-            XCTAssertEqual(records.count, legacyAccounts.filter { accounts.contains($0) }.count)
+            let connected = Set(accounts.map { $0.lowercased() })
+            let scope = UUID().uuidString
+            let pending = Set(originalDrafts.compactMap { row -> String? in
+                return connected.contains(row.account.lowercased()) && !importedIDs.contains(row.id) ? row.id : nil
+            })
+            for _ in 0..<2 {
+                try await intent.importLegacyDrafts(scope: scope, accounts: connected)
+                try await original.read { db in
+                    let added = try String.fetchAll(db, sql: "SELECT local_id FROM draft_outbox WHERE scope=?", arguments: [scope])
+                    XCTAssertTrue(Set(added) == pending, "Each eligible draft must appear once in the new scope")
+                    let retained = try OutboxDraft.fetchAll(db, sql: "SELECT scope,local_id AS localID,payload FROM draft_outbox WHERE scope<>? ORDER BY scope,local_id", arguments: [scope])
+                    XCTAssertTrue(retained == originalOutbox, "Existing drafts must retain their scope and payload")
+                    let legacy = try LegacyDraft.fetchAll(db, sql: "SELECT id,account,record FROM draft ORDER BY id")
+                    XCTAssertTrue(legacy == originalDrafts, "The original draft records must survive import")
+                }
+            }
             let integrity = try await stores.index.read { try String.fetchOne($0, sql: "PRAGMA quick_check") }
             XCTAssertEqual(integrity, "ok")
         }.value

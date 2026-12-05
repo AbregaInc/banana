@@ -84,6 +84,19 @@ final class MailFixtureSourceTests: XCTestCase {
         XCTAssertTrue(shown.allSatisfy { $0.inInbox })
     }
 
+    func testRemovingAMiddleThreadPreservesOtherIDsAndReinsertion() throws {
+        let source = MailFixtureSource()
+        let initial = source.threads.values
+        XCTAssertGreaterThan(initial.count, 2)
+        let middle = initial[initial.count / 2], last = try XCTUnwrap(initial.last)
+        source.threads[middle.row.id] = nil
+        XCTAssertNil(source.threads[middle.row.id])
+        XCTAssertEqual(source.threads[last.row.id], last)
+        source.threads[middle.row.id] = middle
+        for stored in initial { XCTAssertEqual(source.threads[stored.row.id], stored) }
+        XCTAssertEqual(source.threads.count, initial.count)
+    }
+
     func testStressPagesMatchFullSortAndInvalidateAfterMutation() {
         let source = MailFixtureSource(samples: MailFixtureConversations.stress(days: 1))
         for scope in [inbox, MailScope(place: .mailbox(.starred)),

@@ -8,11 +8,10 @@ struct Source {
     let shift: Double
     let lane: Int
     let lanes: Int
+    var laneSpan = 1
     var shown: Date { start.addingTimeInterval(shift) }
     func span(_ width: CGFloat) -> Range<CGFloat> {
-        let w = max(24, (width - 6 - CGFloat(lanes - 1) * 2) / CGFloat(lanes))
-        let x = 3 + CGFloat(lane) * (w + 2)
-        return x..<(x + w)
+        CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: lane, lanes: lanes, span: laneSpan)
     }
 }
 @inline(never) func reference(_ rows: [Source], width: CGFloat, clock: CalendarDayClockGeometry) -> [CalendarMobileNeighbors.Result] {
@@ -54,7 +53,7 @@ struct Source {
             let events = store.day(date)
             let plan = CalendarLanePlan.make(events.map { .init(id: $0.id, start: $0.start, end: $0.end) })
             let rows = plan.map { p in Source(id: events[p.index].id, start: events[p.index].start,
-                end: events[p.index].end, shift: 0, lane: p.lane, lanes: p.laneCount) }
+                end: events[p.index].end, shift: 0, lane: p.lane, lanes: p.laneCount, laneSpan: p.laneSpan) }
             let clock = CalendarDayClockGeometry(day: date, calendar: store.calendar, startHour: 0, hourHeight: 56)
             var samples: [Double] = [], sink = 0.0
             for _ in 0..<13 {
@@ -140,7 +139,7 @@ struct Source {
                 let events = store.day(date)
                 let plan = CalendarLanePlan.make(events.map { .init(id: $0.id, start: $0.start, end: $0.end) })
                 let rows = plan.map { p in Source(id: events[p.index].id, start: events[p.index].start,
-                    end: events[p.index].end, shift: 0, lane: p.lane, lanes: p.laneCount) }
+                    end: events[p.index].end, shift: 0, lane: p.lane, lanes: p.laneCount, laneSpan: p.laneSpan) }
                 let clock = CalendarDayClockGeometry(day: date, calendar: store.calendar, startHour: 0, hourHeight: 56)
                 check(rows,390,clock)
                 var old: [Double] = [], new: [Double] = []

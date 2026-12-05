@@ -220,10 +220,18 @@ class PipelineTests(unittest.TestCase):
                 (path / "evidence").write_text("retained artifact")
             env = dict(os.environ, BANANA_XCODE_CAS=str(root / "no-cache"), TMPDIR=str(root),
                        PATH=str(root / "bin") + os.pathsep + os.environ["PATH"])
+            recording = root / "instruments-test.ktrace"
+            recording.write_text("temporary recording")
+            preview = subprocess.run(["sh", str(root / "tools/clean-builds.sh"), "-n"],
+                                     env=env, check=True, capture_output=True, text=True)
+            self.assertIn("would delete " + str(recording), preview.stdout)
+            self.assertTrue(recording.is_file())
+            self.assertTrue((root / ".build/mac-check/evidence").is_file())
             subprocess.run(["sh", str(root / "tools/clean-builds.sh")], env=env, check=True, capture_output=True)
             for name in keep:
                 self.assertTrue((root / ".build" / name / "evidence").exists(), name)
             self.assertFalse((root / ".build/mac-check").exists())
+            self.assertFalse(recording.exists())
 
     def test_upload_cannot_export_without_launch_evidence_even_without_preflight(self):
         for gate_passes, package_passes in ((False, True), (True, False), (True, True)):

@@ -10,6 +10,15 @@ profiler = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(profiler)
 
 
+class ProcessAttachmentTests(unittest.TestCase):
+    def test_name_must_identify_exactly_the_requested_device_process(self):
+        app = {'executable': 'file:///Test%20App.app/Test%20App', 'processIdentifier': 31}
+        other = {'executable': '/usr/bin/other', 'processIdentifier': 32}
+        self.assertTrue(profiler.resolves_to_pid([other, app], 'Test App', 31))
+        self.assertFalse(profiler.resolves_to_pid([app, other], 'Test App', 32))
+        self.assertFalse(profiler.resolves_to_pid([app, dict(app, processIdentifier=41)], 'Test App', 31))
+
+
 class RecordingTempCleanupTests(unittest.TestCase):
     def make(self, folder, name, size, age_seconds):
         path = folder / name
@@ -42,6 +51,15 @@ class RecordingTempCleanupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = profiler.remove_recording_temps(Path(tmp), time.time() - 60, busy=lambda: False)
             self.assertEqual(result, {'removed': [], 'bytes': 0})
+
+    def test_preserves_a_preexisting_recording_touched_during_the_capture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            existing = self.make(folder, 'instrumentsPEER.ktrace', 10, age_seconds=0)
+            self.make(folder, 'instrumentsOWN.ktrace', 20, age_seconds=0)
+            result = profiler.remove_recording_temps(folder, time.time() - 1, busy=lambda: False, existing={existing})
+            self.assertTrue(existing.exists())
+            self.assertEqual(result['removed'], [{'name': 'instrumentsOWN.ktrace', 'bytes': 20}])
 
 
 if __name__ == '__main__':

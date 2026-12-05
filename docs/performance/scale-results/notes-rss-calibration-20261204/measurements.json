@@ -1,0 +1,403 @@
+{
+  "builds": {
+    "reference": {
+      "sha256": "c61f311dd4f1244c2eb2a731f2129daaa4eda94091be74c24aa75cea6f8a45c3",
+      "commit": "d19a1753829dece4f36f77b7c7f19daacd8744c3"
+    },
+    "current": {
+      "sha256": "da615cbd24e5c9f42adf0fe1442796e069e4c47fa7d3d8b0242b88f04415df8d",
+      "commit": "007a09eca0d5229811ff1bbeb6e36047de7de995",
+      "dirtyAtBuild": true
+    }
+  },
+  "environment": {
+    "hostModel": "MacBookPro18,2",
+    "architecture": "arm64",
+    "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-0",
+    "deviceType": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+    "xcode": "Xcode 27.2\nBuild version 27B52",
+    "configuration": "Release + DEBUG audit fixtures; arm64"
+  },
+  "tiers": {
+    "1": {
+      "runs": {
+        "reference": [
+          {
+            "round": 1,
+            "peakRSSMiB": 359.921875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 2,
+            "peakRSSMiB": 359.71875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 3,
+            "peakRSSMiB": 359.59375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 4,
+            "peakRSSMiB": 359.6875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 5,
+            "peakRSSMiB": 359.59375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 6,
+            "peakRSSMiB": 359.609375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 7,
+            "peakRSSMiB": 359.734375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 8,
+            "peakRSSMiB": 359.5625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 9,
+            "peakRSSMiB": 358.40625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 10,
+            "peakRSSMiB": 359.640625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 11,
+            "peakRSSMiB": 359.5625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 12,
+            "peakRSSMiB": 359.6875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          }
+        ],
+        "current": [
+          {
+            "round": 1,
+            "peakRSSMiB": 351.1875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 2,
+            "peakRSSMiB": 351.421875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 3,
+            "peakRSSMiB": 350.171875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 4,
+            "peakRSSMiB": 351.328125,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 5,
+            "peakRSSMiB": 351.421875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 6,
+            "peakRSSMiB": 351.3125,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 7,
+            "peakRSSMiB": 351.421875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 8,
+            "peakRSSMiB": 351.390625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 9,
+            "peakRSSMiB": 351.484375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 10,
+            "peakRSSMiB": 351.328125,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 11,
+            "peakRSSMiB": 351.1875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 12,
+            "peakRSSMiB": 351.390625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          }
+        ]
+      },
+      "currentTrainingMedianMiB": 351.359375,
+      "trainingRangeAllowanceMiB": 1.25,
+      "proposedAlertMiB": 353,
+      "referenceTrainingMedianMiB": 359.6484375,
+      "currentHoldoutMiB": [
+        351.484375,
+        351.328125,
+        351.1875,
+        351.390625
+      ],
+      "priorSameBinaryMiB": 351.53125,
+      "validates": true,
+      "uncleanHostSamples": 0,
+      "failedComponentRuns": 0
+    },
+    "7": {
+      "runs": {
+        "reference": [
+          {
+            "round": 1,
+            "peakRSSMiB": 396.109375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 2,
+            "peakRSSMiB": 394.96875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 3,
+            "peakRSSMiB": 396.09375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 4,
+            "peakRSSMiB": 396.15625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 5,
+            "peakRSSMiB": 396.078125,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 6,
+            "peakRSSMiB": 396.1875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 7,
+            "peakRSSMiB": 396.203125,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 8,
+            "peakRSSMiB": 395.03125,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 9,
+            "peakRSSMiB": 396.234375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 10,
+            "peakRSSMiB": 396.1875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 11,
+            "peakRSSMiB": 396.0625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 12,
+            "peakRSSMiB": 396.109375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          }
+        ],
+        "current": [
+          {
+            "round": 1,
+            "peakRSSMiB": 353.421875,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 2,
+            "peakRSSMiB": 374.40625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 3,
+            "peakRSSMiB": 353.84375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 4,
+            "peakRSSMiB": 354.90625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 5,
+            "peakRSSMiB": 354.0625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 6,
+            "peakRSSMiB": 357.453125,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 7,
+            "peakRSSMiB": 353.015625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 8,
+            "peakRSSMiB": 354.0625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 9,
+            "peakRSSMiB": 355.390625,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 10,
+            "peakRSSMiB": 354.09375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 11,
+            "peakRSSMiB": 353.484375,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          },
+          {
+            "round": 12,
+            "peakRSSMiB": 354.8125,
+            "cleanHost": true,
+            "passedComponents": true,
+            "hostErrors": []
+          }
+        ]
+      },
+      "currentTrainingMedianMiB": 354.0625,
+      "trainingRangeAllowanceMiB": 21.390625,
+      "proposedAlertMiB": 376,
+      "referenceTrainingMedianMiB": 396.1015625,
+      "currentHoldoutMiB": [
+        355.390625,
+        354.09375,
+        353.484375,
+        354.8125
+      ],
+      "priorSameBinaryMiB": 354.828125,
+      "validates": true,
+      "uncleanHostSamples": 0,
+      "failedComponentRuns": 0
+    }
+  }
+}

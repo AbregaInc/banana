@@ -1,4 +1,5 @@
 import XCTest
+import GRDB
 
 final class PodcastCatalogTests: XCTestCase {
     private func fixture(_ count: Int = 1_003) -> Podcast {
@@ -38,6 +39,56 @@ final class PodcastCatalogTests: XCTestCase {
         }
         XCTAssertEqual(loaded.episode("e501"), original.episodes[501])
         XCTAssertNil(loaded.episode("missing"))
+    }
+
+    func testOwnershipConsidersOnlyTheOtherShowsActiveSnapshotAndRetainedProgress() throws {
+        let (url, _) = try paths()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = try PodcastCatalog.open(at: url)
+        let previous = try catalog.stage(fixture(5))
+        var current = try catalog.stage(fixture(2))
+        current.completed = ["e3"]
+        let wanted = fixture(5).episodes
+        let incoming = URL(string: "https://new.plan.example/feed")!
+        let first = try EpisodeOwnership.unclaimed(wanted, feedURL: incoming, among: [current])
+        XCTAssertEqual(first.kept.map(\.id), ["e2", "e4"])
+        XCTAssertEqual(try EpisodeOwnership.unclaimed(wanted, feedURL: incoming, among: [previous]).dropped, 5)
+
+        let queue = try DatabaseQueue(path: url.path)
+        try queue.read { db in
+            let sql = """
+                EXPLAIN QUERY PLAN SELECT e.id,e.snapshot FROM json_each(?) w
+                CROSS JOIN episodes e INDEXED BY episodeOwners ON e.id=w.value
+                """
+            let details = try Row.fetchAll(db, sql: sql, arguments: [#"["e2","e4"]"#])
+                .map { $0["detail"] as String }.joined(separator: "\n")
+            XCTAssertTrue(details.contains("SEARCH e USING COVERING INDEX episodeOwners (id=?)"), details)
+        }
+    }
+
+    func testPlaybackAndDownloadsMatchMemoryAcrossListenedPrefixesAndResumes() throws {
+        let (url, _) = try paths()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = try PodcastCatalog.open(at: url)
+        var memory = fixture(160)
+        var disk = try catalog.stage(memory)
+        for direction in PlayDirection.allCases {
+            memory.direction = direction
+            disk.direction = direction
+            let ids = memory.ordered().map(\.id)
+            for listened in [Set(ids.suffix(50)), Set(ids.prefix(130)), Set(ids), Set<String>()] {
+                memory.completed = listened
+                disk.completed = listened
+                for current in [nil, ids.first, ids.last, "missing"] {
+                    memory.currentEpisodeID = current
+                    disk.currentEpisodeID = current
+                    XCTAssertEqual(disk.nextEpisode(), memory.nextEpisode())
+                }
+                for limit in [0, 1, 3, 75, 200] {
+                    XCTAssertEqual(disk.nextUnplayed(limit), memory.nextUnplayed(limit))
+                }
+            }
+        }
     }
 
     func testRefreshKeepsOldSnapshotReadableAndSettingsDoNotRewriteEpisodes() throws {

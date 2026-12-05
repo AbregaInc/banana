@@ -31,7 +31,7 @@ final class HealthKitStore: ObservableObject {
     @Published var errorMessage: String?
 
     let isAvailable = HKHealthStore.isHealthDataAvailable() && DeviceRole.current.isHub
-    private let store = HKHealthStore()
+    private lazy var store = HKHealthStore()
     private let fileURL: URL
     private var workoutAnchorData: Data?
     private var lastRefreshAt: Date?

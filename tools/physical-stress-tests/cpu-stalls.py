@@ -8,35 +8,26 @@ at least --stall-ms, and for those windows the heaviest frames (inclusive weight
 the rest of the recording. Inclusive weights overlap; they are not frame timings.
 """
 import argparse, collections, re, sys
-import xml.etree.ElementTree as ET
+from time_profile import samples as time_samples
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('xml'); p.add_argument('--window-ms', type=float, default=50); p.add_argument('--stall-ms', type=float, default=100)
     p.add_argument('--top', type=int, default=18)
+    p.add_argument('--pid', type=int, help='Required when the export contains multiple processes')
     p.add_argument('--distinct', action='store_true', help='rank stall frames by share inside minus share elsewhere')
     p.add_argument('--app', default=r'(Banana|WeekView|Planner|Occurrence|Calendar|Stress|Reminder|Routine|Weather|Shell|Today|Agenda|Lane|Artwork|Event|Scale)',
                    help='regex naming app frames to list separately')
     a = p.parse_args()
-    root = ET.parse(a.xml).getroot()
-    by_id = {}
-    def resolve(el):
-        if el is None: return None
-        if el.get('ref'): return by_id.get(el.get('ref'))
-        if el.get('id'): by_id[el.get('id')] = el
-        return el
     samples = []
-    for row in root.iter('row'):
-        t = resolve(row.find('sample-time')); th = resolve(row.find('thread')); w = resolve(row.find('weight')); st = resolve(row.find('tagged-backtrace') if row.find('tagged-backtrace') is not None else row.find('backtrace'))
-        if t is None or th is None or w is None: continue
-        main = 'Main Thread' in (th.get('fmt') or '')
-        frames = []
-        if st is not None:
-            for f in st.iter('frame'):
-                f = resolve(f)
-                if f is not None: frames.append(f.get('name') or f.get('fmt') or '?')
-        samples.append((int(t.text) / 1e6, main, int(w.text) / 1e6, frames))
+    owners = set()
+    for sample in time_samples(a.xml, a.pid):
+        owners.add(sample.pid)
+        if len(owners) > 1:
+            p.error('Choose --pid to avoid mixing main threads from different processes')
+        frames = [frame.split('!', 1)[-1] for frame in reversed(sample.stack)]
+        samples.append((sample.time_ns / 1e6, sample.main, sample.weight_ns / 1e6, frames))
     if not samples: sys.exit('no samples')
     t0 = min(s[0] for s in samples); dur = max(s[0] for s in samples) - t0
     nb = int(dur // a.window_ms) + 1
@@ -78,7 +69,7 @@ def main():
     show('OUTSIDE stalls', rest, rest_total, stall, stall_total)
     if a.distinct:
         print('\nframes most specific to the stalls (share inside - share elsewhere):')
-        ranked = sorted(stall.items(), key=lambda kv: -(kv[1] / stall_total - rest.get(kv[0], 0) / rest_total))
+        ranked = sorted(stall.items(), key=lambda kv: -(kv[1] / stall_total - (rest.get(kv[0], 0) / rest_total if rest_total else 0)))
         for name, w in ranked[:a.top]:
             print(f'  {w:7.0f} ms {w/stall_total*100:5.1f}%  (elsewhere {rest.get(name,0)/rest_total*100:5.1f}%)  {name[:120]}')
     app = re.compile(a.app)
@@ -86,7 +77,7 @@ def main():
     for name, w in stall.most_common():
         if app.search(name) and not name.startswith('0x'):
             print(f'  {w:7.0f} ms {w/stall_total*100:5.1f}%  (elsewhere {rest.get(name,0)/rest_total*100:5.1f}%)  {name[:140]}')
-    unsym = sum(1 for _, m, _, fr in samples if m and fr and all(re.fullmatch(r'0x[0-9a-f]+', f) for f in fr[:3]))
+    unsym = sum(1 for _, m, _, fr in samples if m and all(f in ('[unresolved]', '[no backtrace]') for f in fr[:3]))
     print(f'\nmain-thread samples whose top frames are unsymbolicated addresses: {unsym}')
 
 

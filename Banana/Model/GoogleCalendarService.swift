@@ -154,7 +154,23 @@ final class GoogleCalendarService: ObservableObject {
         accountsNeedingServiceSignIn = emails
     }
 
-    private var eventCache: [String: GoogleEventSync.Snapshot] = [:]
+    private var eventCache: [String: GoogleEventSync.Snapshot] = [:] {
+        didSet { cachedSourceKeys = nil }
+    }
+    private var cachedSourceKeys: Set<String>?
+    private func containsCachedSource(in keys: Set<String>) -> Bool {
+        guard !keys.isEmpty else { return false }
+        if cachedSourceKeys == nil {
+            var result: Set<String> = []
+            for (calendarID, cached) in eventCache {
+                for event in cached.events {
+                    if let id = event.id { result.insert(GoogleBusyBlocks.sourceKey(calendarID: calendarID, eventID: id)) }
+                }
+            }
+            cachedSourceKeys = result
+        }
+        return cachedSourceKeys?.isDisjoint(with: keys) == false
+    }
     private var diskCacheChecked: Set<String> = []
 
     private var recentOwnWrites: [String: Date] = [:]
@@ -2772,18 +2788,14 @@ extension GoogleCalendarService {
         } else if index + 1 < ids.count {
             next = CalendarSearchCursor(query: query, calendarIDs: ids, calendarIndex: index + 1, pageToken: nil)
         } else { next = nil }
-        var visibleSources = Set((page.items ?? []).compactMap { event -> String? in
+        let visibleSources = Set((page.items ?? []).compactMap { event -> String? in
             guard let eventID = event.id, GoogleBusyBlocks.sources(of: event.extendedProperties).isEmpty else { return nil }
             return GoogleBusyBlocks.sourceKey(calendarID: id, eventID: eventID)
         })
-        for (calendarID, cached) in eventCache {
-            for event in cached.events {
-                if let eventID = event.id { visibleSources.insert(GoogleBusyBlocks.sourceKey(calendarID: calendarID, eventID: eventID)) }
-            }
-        }
         return SearchPage(events: (page.items ?? []).filter { event in
             guard event.status != "cancelled" else { return false }
-            guard GoogleBusyBlocks.sources(of: event.extendedProperties).isDisjoint(with: visibleSources) else { return false }
+            let sources = GoogleBusyBlocks.sources(of: event.extendedProperties)
+            guard sources.isDisjoint(with: visibleSources), !containsCachedSource(in: sources) else { return false }
             return query.filter.terms.allSatisfy { term in
                 switch term.field {
                 case "text": return ([event.summary, event.location, event.description].compactMap { $0 }.joined(separator: "\n") as NSString).localizedCaseInsensitiveContains(term.value)

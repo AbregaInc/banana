@@ -22,8 +22,13 @@ const CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.readonly";
 const OTHER_CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.other.readonly";
 export const SENDER_SCOPES = [CONTACTS_SCOPE, OTHER_CONTACTS_SCOPE];
 
-const sharedKey = (image) => `senders/shared/${image}`;
-const ownKey = (account, image) => `senders/u/${account}/${image}`;
+const hasContactsScope = "(" + SENDER_SCOPES.map(scope => `instr(' '||g.scopes||' ', ' ${scope} ')>0`).join(" OR ") + ")";
+const currentGrant = `EXISTS (SELECT 1 FROM google_links g JOIN feature_access f ON f.account_id=g.account_id AND f.feature='email'
+  WHERE g.account_id=? AND g.sub=? AND g.contact_epoch=? AND g.refresh_token IS NOT NULL AND g.status='ok'
+    AND ${hasContactsScope} AND f.enabled=1 AND (f.expires_at IS NULL OR f.expires_at>?) AND NOT EXISTS
+    (SELECT 1 FROM devices d WHERE d.account_id=g.account_id AND d.provider_protocol<1))`;
+const liveContact = `EXISTS (SELECT 1 FROM google_links g WHERE g.account_id=sender_contacts.account_id
+  AND g.sub=sender_contacts.google_sub AND g.contact_epoch=sender_contacts.grant_epoch AND g.status='ok' AND g.refresh_token IS NOT NULL AND ${hasContactsScope})`;
 
 export function parseSenders(body) {
   if (!body || typeof body !== "object" || !Array.isArray(body.addresses)) return null;
@@ -43,12 +48,6 @@ export function senderImages(deps, vault) {
   const sources = { fetch: deps.outbound ?? ((...a) => fetch(...a)), rasterSvg: deps.rasterSvg ?? null };
   const answerWithin = deps.senderAnswerWithin ?? ANSWER_WITHIN;
 
-  async function store(key, bytes) {
-    const image = await sha256Hex(bytes);
-    if (!(await blobs.head(key(image)))) await blobs.put(key(image), bytes, { sha256: image });
-    return image;
-  }
-
   async function sharedRows(keys) {
     const rows = new Map();
     for (let i = 0; i < keys.length; i += 90) {
@@ -61,11 +60,25 @@ export function senderImages(deps, vault) {
   async function writeShared(key, answer) {
     const t = now();
     let image = null, ttl = TTL.none;
-    if (answer.image) { image = await store(sharedKey, answer.image.bytes); ttl = TTL.found; }
-    else if (answer.failed) ttl = TTL.failed;
-    await db.run(`INSERT INTO sender_images (key, image, checked_at, expires_at) VALUES (?, ?, ?, ?)
+    let objectKey = null;
+    if (answer.image) {
+      image = await sha256Hex(answer.image.bytes);
+      const object = await db.first(`INSERT INTO sender_objects(image,object_key,touched_at) VALUES (?,?,?)
+        ON CONFLICT(image) DO UPDATE SET touched_at=max(touched_at,excluded.touched_at) RETURNING object_key`,
+        image, `senders/shared-v2/${crypto.randomUUID()}`, t);
+      objectKey = object.object_key;
+      if (!(await blobs.head(objectKey)) && !(await blobs.put(objectKey, answer.image.bytes, {sha256:image}))) throw new Error("image checksum");
+      ttl = TTL.found;
+    } else if (answer.failed) ttl = TTL.failed;
+    const published = await db.run(`INSERT INTO sender_images (key, image, checked_at, expires_at) SELECT ?, ?, ?, ?
+      WHERE ? IS NULL OR EXISTS (SELECT 1 FROM sender_objects WHERE image=? AND object_key=?)
       ON CONFLICT (key) DO UPDATE SET image = excluded.image, checked_at = excluded.checked_at, expires_at = excluded.expires_at`,
-      key, image, t, t + ttl);
+      key, image, t, t + ttl,image,image,objectKey);
+    if (!published.changes && objectKey) {
+      await db.run("INSERT OR IGNORE INTO sender_object_trash VALUES(?)",objectKey);
+      await deleteRetired(deps,objectKey);
+      return null;
+    }
     return image;
   }
 
@@ -99,17 +112,29 @@ export function senderImages(deps, vault) {
   async function syncContacts(account) {
     for (const { link, kinds } of await contactLinks(account)) {
       if (kinds.length === 0) {
-        if (await db.first("SELECT 1 AS x FROM sender_contact_syncs WHERE account_id = ? AND google_sub = ?", account, link.sub)) await forgetContacts(deps, account, link.sub);
+        if (await db.first("SELECT 1 FROM sender_contacts WHERE account_id=? AND google_sub=? LIMIT 1", account, link.sub)) {
+          await forgetContacts(deps, account, link.sub, link.contact_epoch);
+        }
         continue;
       }
       const synced = await db.first("SELECT synced_at FROM sender_contact_syncs WHERE account_id = ? AND google_sub = ?", account, link.sub);
       if (synced && now() - Number(synced.synced_at) < TTL.contacts) continue;
       try { await readContacts(account, link, kinds); }
       catch (error) {
-        if (error instanceof GoogleRefused) await forgetContacts(deps, account, link.sub);
-        else console.log(`senders: contacts unavailable (${error.name} ${error.status ?? ""})`);
-        await db.run(`INSERT INTO sender_contact_syncs (account_id, google_sub, synced_at) VALUES (?, ?, ?)
-          ON CONFLICT (account_id, google_sub) DO UPDATE SET synced_at = excluded.synced_at`, account, link.sub, now());
+        if (error instanceof GoogleRefused) {
+          await db.batch([
+            { sql: "UPDATE google_links SET contact_epoch=contact_epoch+1 WHERE account_id=? AND sub=? AND contact_epoch=?",
+              params: [account, link.sub, link.contact_epoch] },
+            { sql: `INSERT INTO sender_contact_syncs(account_id,google_sub,synced_at) SELECT ?,?,? WHERE changes()=1
+                ON CONFLICT(account_id,google_sub) DO UPDATE SET synced_at=excluded.synced_at`,
+              params: [account, link.sub, now()] },
+          ]);
+          await forgetContacts(deps, account, link.sub, link.contact_epoch);
+          continue;
+        }
+        console.log(`senders: contacts unavailable (${error.name} ${error.status ?? ""})`);
+        await db.run(`INSERT INTO sender_contact_syncs (account_id, google_sub, synced_at) SELECT ?, ?, ? WHERE ${currentGrant}
+          ON CONFLICT (account_id, google_sub) DO UPDATE SET synced_at = excluded.synced_at`, account, link.sub, now(), account, link.sub, link.contact_epoch, now());
       }
     }
   }
@@ -117,45 +142,60 @@ export function senderImages(deps, vault) {
   async function readContacts(account, link, kinds) {
     const { accessToken } = await deps.google.refresh(await vault.open(link.sub, link.refresh_token));
     const found = new Map();
+    let rowCount = 0;
     for (const kind of kinds) {
       let page = null;
       for (let n = 0; n < MOST_CONTACT_PAGES; n++) {
         const { people, next } = await deps.google.contacts(accessToken, kind, page);
         for (const person of people) {
           const photos = new Map(contactPhotos(person).map(([source, url, profileId]) => [source, { url, profileId }]));
+          if (!photos.size) continue;
           const profile = photos.get("profile");
           for (const e of person.emailAddresses ?? []) {
+            if (rowCount >= MOST_CONTACT_ROWS) break;
             const parts = addressParts(e?.value);
-            if (!parts || found.size >= MOST_CONTACT_ROWS) continue;
-            const hash = await sha256Hex(parts.address);
+            if (!parts) continue;
             const own = Boolean(profile?.profileId) && e?.metadata?.source?.type === "PROFILE" && e.metadata.source.id === profile.profileId;
             const mine = photos.get("contact") ?? (own ? null : profile);
-            if (mine && !found.has(`${hash} contact`)) found.set(`${hash} contact`, mine.url);
-            if (own && !found.has(`${hash} profile`)) found.set(`${hash} profile`, profile.url);
+            const row = found.get(parts.address) ?? {};
+            if (mine && row.contact === undefined) { row.contact = mine.url; rowCount++; }
+            if (own && row.profile === undefined && rowCount < MOST_CONTACT_ROWS) { row.profile = profile.url; rowCount++; }
+            found.set(parts.address, row);
           }
         }
         if (!next) break;
         page = next;
       }
     }
-    const kept = new Map((await db.all("SELECT address_hash, photo_url, image, image_checked_at FROM sender_contacts WHERE account_id = ? AND google_sub = ? AND source = 'contact' AND image IS NOT NULL", account, link.sub))
+    const kept = new Map((await db.all("SELECT address_hash, photo_url, image, image_checked_at, grant_epoch FROM sender_contacts WHERE account_id = ? AND google_sub = ? AND source = 'contact' AND image IS NOT NULL", account, link.sub))
       .map((r) => [r.address_hash, r]));
-    const rows = [...found].map(([id, url]) => {
-      const [hash, source] = id.split(" ");
-      const old = source === "contact" ? kept.get(hash) : null;
-      const same = old && old.photo_url === url;
-      return [account, link.sub, hash, source, url, same ? old.image : null, same ? old.image_checked_at : null];
-    });
-    const statements = [{ sql: "DELETE FROM sender_contacts WHERE account_id = ? AND google_sub = ?", params: [account, link.sub] }];
-    for (let i = 0; i < rows.length; i += 14) {
-      const part = rows.slice(i, i + 14);
-      statements.push({ sql: `INSERT INTO sender_contacts (account_id, google_sub, address_hash, source, photo_url, image, image_checked_at) VALUES ${part.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")}`, params: part.flat() });
+    const grant = [account, link.sub, link.contact_epoch, now()];
+    const statements = [{ sql: `DELETE FROM sender_contacts WHERE account_id=? AND google_sub=? AND ${currentGrant}`, params: [account,link.sub,...grant] }];
+    const entries = [...found];
+    for (let i = 0; i < entries.length; i += 100) {
+      const page = entries.slice(i, i + 100);
+      const hashes = await Promise.all(page.map(([address]) => sha256Hex(address)));
+      const rows = [];
+      for (let index = 0; index < page.length; index++) {
+        const hash = hashes[index];
+        const photo = page[index][1];
+        if (photo.contact !== undefined) {
+          const old = kept.get(hash);
+          const same = old && old.grant_epoch === link.contact_epoch && old.photo_url === photo.contact;
+          rows.push([hash, "contact", photo.contact, same ? old.image : null, same ? old.image_checked_at : null]);
+          if (same) kept.delete(hash);
+        }
+        if (photo.profile !== undefined) rows.push([hash, "profile", photo.profile, null, null]);
+      }
+      statements.push({sql:`INSERT INTO sender_contacts(account_id,google_sub,grant_epoch,address_hash,source,photo_url,image,image_checked_at)
+        SELECT ?,?,?,json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),
+          json_extract(value,'$[3]'),json_extract(value,'$[4]') FROM json_each(?) WHERE ${currentGrant}`,
+        params:[account,link.sub,link.contact_epoch,JSON.stringify(rows),...grant]});
     }
-    statements.push({ sql: `INSERT INTO sender_contact_syncs (account_id, google_sub, synced_at) VALUES (?, ?, ?)
-      ON CONFLICT (account_id, google_sub) DO UPDATE SET synced_at = excluded.synced_at`, params: [account, link.sub, now()] });
-    for (let i = 0; i < statements.length; i += 50) await db.batch(statements.slice(i, i + 50));
-    const gone = [...kept.values()].filter((r) => !rows.some((row) => row[2] === r.address_hash && row[5] === r.image));
-    await removeUnused(deps, account, gone.map((r) => r.image));
+    statements.push({sql:`INSERT INTO sender_contact_syncs(account_id,google_sub,synced_at) SELECT ?,?,? WHERE ${currentGrant}
+      ON CONFLICT(account_id,google_sub) DO UPDATE SET synced_at=excluded.synced_at`,params:[account,link.sub,now(),...grant]});
+    await db.batch(statements);
+    await removeUnused(deps, account, Array.from(kept.values(), r => r.image));
   }
 
   async function contactPhoto(account, row) {
@@ -163,9 +203,31 @@ export function senderImages(deps, vault) {
     if (!row.image && row.image_checked_at && now() - Number(row.image_checked_at) < TTL.none) return null;
     const answer = await googlePhoto(sources, row.photo_url);
     if (answer.failed) return row.image ?? null;
-    const image = answer.image ? await store((i) => ownKey(account, i), answer.image.bytes) : null;
-    await db.run("UPDATE sender_contacts SET image = ?, image_checked_at = ? WHERE account_id = ? AND google_sub = ? AND address_hash = ? AND source = 'contact'",
-      image, now(), account, row.google_sub, row.address_hash);
+    const image = answer.image ? await sha256Hex(answer.image.bytes) : null;
+    let objectKey = null;
+    if (image) {
+      const generation = await db.first(`INSERT INTO sender_private_objects(account_id,image,object_key,touched_at)
+        SELECT ?,?,?,? WHERE ${currentGrant} ON CONFLICT(account_id,image) DO UPDATE SET
+        touched_at=max(touched_at,excluded.touched_at) RETURNING object_key`, account,image,
+        `senders/u/${account}/${crypto.randomUUID()}/${image}`,now(),account,row.google_sub,row.grant_epoch,now());
+      if (!generation) return null;
+      objectKey = generation.object_key;
+      if (!await blobs.head(objectKey) && !await blobs.put(objectKey,answer.image.bytes,{sha256:image})) throw new Error("image checksum");
+    }
+    const saved = await db.run(`UPDATE sender_contacts SET image=?,image_checked_at=? WHERE account_id=? AND google_sub=?
+      AND address_hash=? AND source='contact' AND grant_epoch=? AND photo_url=? AND ${currentGrant}
+      AND (? IS NULL OR EXISTS(SELECT 1 FROM sender_private_objects WHERE object_key=?))`,
+      image,now(),account,row.google_sub,row.address_hash,row.grant_epoch,row.photo_url,account,row.google_sub,row.grant_epoch,now(),objectKey,objectKey);
+    if (!saved.changes) {
+      if (image) {
+        await removeUnused(deps, account, [image]);
+        if (!await db.first("SELECT 1 FROM sender_private_objects WHERE object_key=?", objectKey)) {
+          await db.run("INSERT OR IGNORE INTO sender_object_trash VALUES(?)",objectKey);
+          await deleteRetired(deps,objectKey);
+        }
+      }
+      return null;
+    }
     if (row.image && row.image !== image) await removeUnused(deps, account, [row.image]);
     return image;
   }
@@ -192,7 +254,7 @@ export function senderImages(deps, vault) {
     if (profile) {
       const image = await shared(rows, pKey, () => googlePhoto(sources, profile.photo_url), mayAsk);
       if (image) return image;
-    } else if (pRow?.image) return pRow.image;
+    } else if (pRow?.image && pRow.expires_at > now()) return pRow.image;
     const brandable = !isProvider(parts);
     const domainHash = await sha256Hex(parts.domain);
     if (brandable) {
@@ -224,8 +286,8 @@ export function senderImages(deps, vault) {
     const contacts = [];
     for (let i = 0; i < hashes.length; i += 90) {
       const part = hashes.slice(i, i + 90);
-      contacts.push(...await db.all(`SELECT google_sub, address_hash, source, photo_url, image, image_checked_at FROM sender_contacts
-        WHERE account_id = ? AND address_hash IN (${part.map(() => "?").join(",")})`, account, ...part));
+      contacts.push(...await db.all(`SELECT google_sub, address_hash, source, photo_url, image, image_checked_at, grant_epoch FROM sender_contacts
+        WHERE account_id = ? AND ${liveContact} AND address_hash IN (${part.map(() => "?").join(",")})`, account, ...part));
     }
     const keys = [];
     for (const k of valid) {
@@ -253,10 +315,12 @@ export function senderImages(deps, vault) {
   }
 
   async function image(account, id) {
-    const own = await db.first("SELECT 1 AS x FROM sender_contacts WHERE account_id = ? AND image = ? LIMIT 1", account, id);
-    if (own) return blobs.get(ownKey(account, id));
-    const shared = await db.first("SELECT 1 AS x FROM sender_images WHERE image = ? LIMIT 1", id);
-    if (shared) return blobs.get(sharedKey(id));
+    const own = await db.first(`SELECT o.object_key FROM sender_private_objects o WHERE o.account_id=? AND o.image=? AND EXISTS
+      (SELECT 1 FROM sender_contacts WHERE account_id=o.account_id AND image=o.image AND ${liveContact})`,account,id);
+    if (own) { const blob = await blobs.get(own.object_key); return blob && {...blob,privateContact:true}; }
+    const shared = await db.first(`SELECT o.object_key FROM sender_objects o WHERE o.image=? AND EXISTS
+      (SELECT 1 FROM sender_images s WHERE s.image=o.image AND s.expires_at>?)`,id,now());
+    if (shared) return blobs.get(shared.object_key);
     return null;
   }
 
@@ -270,20 +334,49 @@ async function within(work, ms) {
 }
 
 async function removeUnused(deps, account, images) {
-  for (const image of new Set(images.filter(Boolean))) {
-    const still = await deps.db.first("SELECT 1 AS x FROM sender_contacts WHERE account_id = ? AND image = ? LIMIT 1", account, image);
-    if (!still) await deps.blobs.delete(ownKey(account, image));
+  const distinct = [...new Set(images.filter(Boolean))];
+  const immediate = [];
+  for (let i=0; i<distinct.length; i+=200) {
+    const old = await deps.db.all(`DELETE FROM sender_private_objects WHERE account_id=? AND image IN
+      (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM sender_contacts c
+        WHERE c.account_id=sender_private_objects.account_id AND c.image=sender_private_objects.image) RETURNING object_key`,
+      account,JSON.stringify(distinct.slice(i,i+200)));
+    immediate.push(...old.slice(0,200-immediate.length).map(row=>row.object_key));
+  }
+  for (let i=0; i<immediate.length; i+=AT_ONCE) {
+    const keys=immediate.slice(i,i+AT_ONCE);
+    await Promise.all(keys.map(key=>deps.blobs.delete(key)));
+    await deps.db.run("DELETE FROM sender_object_trash WHERE object_key IN (SELECT value FROM json_each(?))",JSON.stringify(keys));
   }
 }
 
-export async function forgetContacts(deps, account, sub = null) {
-  const where = sub ? "account_id = ? AND google_sub = ?" : "account_id = ?";
-  const params = sub ? [account, sub] : [account];
-  const images = (await deps.db.all(`SELECT DISTINCT image FROM sender_contacts WHERE ${where} AND image IS NOT NULL`, ...params)).map((r) => r.image);
+async function deleteRetired(deps,key) {
+  await deps.blobs.delete(key);
+  await deps.db.run("DELETE FROM sender_object_trash WHERE object_key=?",key);
+}
+
+async function retireUnusedObjects(deps, table, limit) {
+  const name = "inspect-" + table;
+  const cursor = await deps.db.first("SELECT account_id FROM job_cursors WHERE name=?",name);
+  const page = await deps.db.all(`SELECT object_key FROM ${table} WHERE object_key>? ORDER BY object_key LIMIT ?`,
+    cursor?.account_id ?? "",limit);
+  const references = table === "sender_private_objects"
+    ? "SELECT 1 FROM sender_contacts c WHERE c.account_id=sender_private_objects.account_id AND c.image=sender_private_objects.image"
+    : "SELECT 1 FROM sender_images s WHERE s.image=sender_objects.image";
   await deps.db.batch([
-    { sql: `DELETE FROM sender_contacts WHERE ${where}`, params },
-    { sql: `DELETE FROM sender_contact_syncs WHERE ${where}`, params },
+    {sql:`DELETE FROM ${table} WHERE object_key IN (SELECT value FROM json_each(?))
+       AND touched_at<? AND NOT EXISTS(${references})`,params:[JSON.stringify(page.map(r=>r.object_key)),deps.now()-DAY]},
+    {sql:`INSERT INTO job_cursors(name,account_id) VALUES(?,?) ON CONFLICT(name)
+       DO UPDATE SET account_id=excluded.account_id`,params:[name,page.length===limit?page.at(-1).object_key:""]},
   ]);
+}
+
+export async function forgetContacts(deps, account, sub = null, retiredEpoch = null) {
+  const where = sub ? "account_id=? AND google_sub=? AND grant_epoch<=?" : "account_id=?";
+  const params = sub ? [account, sub, retiredEpoch] : [account];
+  const images = (await deps.db.all(`SELECT DISTINCT image FROM sender_contacts WHERE ${where} AND image IS NOT NULL`, ...params)).map((r) => r.image);
+  await deps.db.run(`DELETE FROM sender_contacts WHERE ${where}`, ...params);
+  if (!sub) await deps.db.run("DELETE FROM sender_contact_syncs WHERE account_id=?", account);
   await removeUnused(deps, account, images);
   if (!sub) {
     for (let keys = await deps.blobs.list(`senders/u/${account}/`); keys.length; keys = await deps.blobs.list(`senders/u/${account}/`)) {
@@ -318,7 +411,7 @@ export function senderImageRoutes(app, deps, { signedIn, readJson, vault }) {
     const type = sniff(bytes);
     if (!type) return c.body(null, 404);
     return c.body(bytes, 200, {
-      "Content-Type": type, "Cache-Control": "private, max-age=2592000, immutable",
+      "Content-Type": type, "Cache-Control": blob.privateContact ? "private, no-store" : "private, max-age=86400, immutable",
       "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
     });
   });
@@ -334,4 +427,39 @@ export function contactPhotos(person) {
     if (source && !out.has(source)) out.set(source, [photo.url, source === "profile" ? photo.metadata.source.id ?? null : null]);
   }
   return [...out].map(([source, [url, profileId]]) => [source, url, profileId]);
+}
+
+export async function sweepSenderImages(deps, limit = 200) {
+  if (limit < 1) return;
+  const {db,blobs} = deps, t = deps.now();
+  let remaining = limit;
+  const retired = await db.all("SELECT * FROM sender_retired_grants ORDER BY account_id,google_sub LIMIT ?",Math.min(limit,20));
+  for (const grant of retired) {
+    const removed = await db.all(`DELETE FROM sender_contacts WHERE rowid IN (
+      SELECT rowid FROM sender_contacts WHERE account_id=? AND google_sub=? AND grant_epoch<=? LIMIT ?) RETURNING image`,
+      grant.account_id,grant.google_sub,grant.through_epoch,remaining);
+    await removeUnused(deps,grant.account_id,removed.map(row=>row.image));
+    if (removed.length < remaining) await db.run(
+      "DELETE FROM sender_retired_grants WHERE account_id=? AND google_sub=? AND through_epoch=?",
+      grant.account_id,grant.google_sub,grant.through_epoch);
+    remaining -= removed.length;
+    if (!remaining) break;
+  }
+  await db.run("DELETE FROM sender_images WHERE key IN (SELECT key FROM sender_images WHERE expires_at<=? ORDER BY expires_at,key LIMIT ?)",t,limit);
+  await retireUnusedObjects(deps,"sender_objects",limit);
+  await retireUnusedObjects(deps,"sender_private_objects",limit);
+  for (const {object_key} of await db.all("SELECT object_key FROM sender_object_trash ORDER BY object_key LIMIT ?",limit)) {
+    await deleteRetired(deps,object_key);
+  }
+  for (const [name,prefix,table] of [
+    ["legacy-sender-objects","senders/shared/","sender_objects"],
+    ["legacy-private-sender-objects","senders/u/","sender_private_objects"],
+  ]) {
+    const cursor = await db.first("SELECT account_id FROM job_cursors WHERE name=?",name);
+    if (cursor?.account_id === "~") continue;
+    const keys = await blobs.list(prefix,limit,cursor?.account_id ?? "");
+    for (const key of keys) if (!await db.first(`SELECT 1 FROM ${table} WHERE object_key=?`,key)) await blobs.delete(key);
+    await db.run(`INSERT INTO job_cursors(name,account_id) VALUES (?,?)
+      ON CONFLICT(name) DO UPDATE SET account_id=excluded.account_id`, name,keys.length < limit ? "~" : keys.at(-1));
+  }
 }

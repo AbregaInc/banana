@@ -196,7 +196,7 @@ struct RootView: View {
                 #endif
             } else if ProcessInfo.processInfo.arguments.contains("--library") {
                 #if BANANA_MODULE_PODCASTS
-                PodcastsView()
+                PodcastsView().toastHost()
                 #endif
             } else if ProcessInfo.processInfo.arguments.contains("--notes") {
                 #if BANANA_MODULE_NOTES

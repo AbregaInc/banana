@@ -51,8 +51,12 @@ enum SyncAdapters {
         #endif
     }
 
-    static func clearLocalData(_ stores: SyncStores) async -> Int? {
+    static func clearLocalData(_ stores: SyncStores, previousAccount: String? = nil) async -> Int? {
         guard LegacyTier.allCases.allSatisfy({ !LegacyCloud.mayWrite($0) }) else { return nil }
+        #if BANANA_AI
+        do { try AssistantStore.shared.eraseHistory(for: previousAccount ?? AssistantStore.shared.historyOwner) }
+        catch { return nil }
+        #endif
         await prepareEverythingElse()
         let reset: Set<String> = ["health.snapshot", "podcast.progress", "podcast.transcript"]
         var count = 0

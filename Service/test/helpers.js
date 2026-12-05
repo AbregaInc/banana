@@ -172,7 +172,7 @@ export function setup(options = {}) {
   const apns = fakeApns();
   const dir = tempDir();
   const blobs = fsBlobs(join(dir, "blobs"));
-  const spaces = spacesSqlite(join(dir, "spaces"), { blobs });
+  const spaces = spacesSqlite(join(dir, "spaces"), { blobs, now: () => clock, limits: options.spaceLimits });
   const deps = {
     db, google, apns, blobs, spaces, changes: null,
     config: { publicUrl: "https://service.test", tokenKey: TOKEN_KEY, googleClientId: "web-client", googleClientSecret: "", googleRedirectUri: "", apnsKey: "", apnsKeyId: "", apnsTeamId: "", eventAlerts: true,

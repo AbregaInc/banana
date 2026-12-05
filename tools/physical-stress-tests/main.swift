@@ -8,7 +8,8 @@ func check(_ expected: Bool, _ arguments: [String], _ bundleID: String? = identi
                  "Unexpected launch authorization: \(arguments), \(bundleID ?? "nil")")
     checks += 1
 }
-for route in ["--plan", "--mail"] {
+let surfaces = ["--plan", "--mail", "--notes", "--library"]
+for route in surfaces {
     let valid = baseValid.map { $0 == "--plan" ? route : $0 }
     check(true, valid)
     for identity: String? in [nil, "com.boris.banana", "com.boris.banana.beta", "com.boris.banana.mac.stressreview"] {
@@ -26,6 +27,6 @@ for route in ["--plan", "--mail"] {
         check(false, valid + [route])
     }
     check(true, valid + ["--stress-calendar-fixture", "varied-v1", "--stress-events-per-day", "100"])
+    for other in surfaces where other != route { check(false, valid + [other]) }
 }
-check(false, baseValid + ["--mail"])
 print("Physical review launch policy: \(checks) checks passed")

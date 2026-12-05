@@ -7,12 +7,15 @@ final class EventAlertPlanTests: XCTestCase {
     func testCalendarMuteKeepsOtherCalendarsAndMergedInvitationsAudible() throws {
         let wife = GoogleCalendarIDs.calendarInfoID("wife@example.com")
         let mine = GoogleCalendarIDs.calendarInfoID("me@example.com")
-        XCTAssertFalse(EventAlertPlan.allows(calendarID: wife, muted: ["wife@example.com"]))
-        XCTAssertFalse(EventAlertPlan.allows(calendarID: wife, muted: [wife]), "Exclusions use info IDs")
-        XCTAssertTrue(EventAlertPlan.allows(calendarID: mine, muted: ["wife@example.com"]))
-        XCTAssertTrue(EventAlertPlan.allows(calendarID: wife, alsoOn: [mine], muted: ["wife@example.com"]))
-        XCTAssertFalse(EventAlertPlan.allows(calendarID: wife, alsoOn: [mine], muted: ["wife@example.com", "me@example.com"]))
-        XCTAssertTrue(EventAlertPlan.allows(calendarID: nil, muted: ["wife@example.com"]))
+        let filter = EventAlertPlan.CalendarMuteFilter(muted: ["wife@example.com"])
+        XCTAssertFalse(filter.allows(calendarID: wife))
+        XCTAssertFalse(EventAlertPlan.CalendarMuteFilter(muted: [wife]).allows(calendarID: wife))
+        XCTAssertTrue(filter.allows(calendarID: mine))
+        XCTAssertTrue(filter.allows(calendarID: wife, alsoOn: [mine]))
+        XCTAssertFalse(EventAlertPlan.CalendarMuteFilter(muted: [wife, mine]).allows(calendarID: wife, alsoOn: [mine]))
+        XCTAssertTrue(filter.allows(calendarID: nil))
+        XCTAssertFalse(filter.allows(calendarID: nil, alsoOn: [wife]))
+        XCTAssertTrue(EventAlertPlan.CalendarMuteFilter(muted: []).allows(calendarID: wife))
         var settings = SmartScheduleSettings()
         settings.mutedCalendarIDs = ["wife@example.com"]
         let copy = try JSONDecoder().decode(SmartScheduleSettings.self, from: JSONEncoder().encode(settings))
@@ -61,6 +64,19 @@ final class EventAlertPlanTests: XCTestCase {
         let items = EventAlertPlan.items(from: many, leads: [5], now: now)
         XCTAssertTrue(items.first?.id.hasPrefix("e0#") == true)
         XCTAssertEqual(items, items.sorted { $0.fireAt < $1.fireAt })
+    }
+
+    func testPreviewMatchesFirstScheduledAlertAcrossTiesAndPassedLeads() {
+        let candidates = [event("past", inMinutes: -2), event("tie-first", inMinutes: 45),
+                          event("tie-second", inMinutes: 45), event("soon", inMinutes: 2),
+                          event("soon", inMinutes: 1), event("far", inMinutes: 12_000)]
+        for leads in [[], [0], [5, 15, 5], [0, 30], [-1]] {
+            for rows in [candidates, Array(candidates.reversed())] {
+                let scheduled = EventAlertPlan.items(from: rows, leads: leads, now: now)
+                XCTAssertEqual(EventAlertPlan.items(from: rows, leads: leads, now: now, limit: 1),
+                               Array(scheduled.prefix(1)))
+            }
+        }
     }
 
     func testDuplicateEventIDsProduceOneSetOfAlerts() {

@@ -18,6 +18,8 @@ struct CalendarViewportItem {
     var retainsActiveGesture = false
     var allowsHitTesting = true
     var move: CalendarViewportMove? = nil
+    var meeting: (() -> CalendarMeetingCell)? = nil
+    var openMeeting: (() -> Void)? = nil
     let content: () -> AnyView
 
     func namespaced(_ day: String) -> Self {
@@ -27,24 +29,51 @@ struct CalendarViewportItem {
                     move: move.map {
                         CalendarViewportMove(id: prefix + $0.id, columnWidth: $0.columnWidth,
                                              changed: $0.changed, ended: $0.ended, cancelled: $0.cancelled)
-                    }, content: content)
+                    }, meeting: meeting, openMeeting: openMeeting, content: content)
     }
 
     func clipped(to column: CGRect) -> Self? {
+        guard !frame.isEmpty else { return nil }
+        if column.contains(frame) { return self }
         let clippedFrame = frame.intersection(column)
         guard !clippedFrame.isNull, !clippedFrame.isEmpty else { return nil }
-        guard clippedFrame != frame else { return self }
+        let clip = CalendarViewportClip(sourceSize: frame.size, visibleSize: clippedFrame.size,
+            offset: CGSize(width: frame.minX - clippedFrame.minX, height: frame.minY - clippedFrame.minY))
         return Self(id: id, frame: clippedFrame, zIndex: zIndex,
                     retainsActiveGesture: retainsActiveGesture, allowsHitTesting: allowsHitTesting,
-                    move: move) {
-            AnyView(content()
-                .frame(width: frame.width, height: frame.height)
-                .offset(x: frame.minX - clippedFrame.minX, y: frame.minY - clippedFrame.minY)
-                .frame(width: clippedFrame.width, height: clippedFrame.height, alignment: .topLeading)
-                .clipped()
-                .contentShape([.interaction, .accessibility], Rectangle()))
+                    move: move, meeting: meeting.map { make in {
+                        var value = make()
+                        value.clip = clip
+                        return value
+                    } }, openMeeting: openMeeting) {
+            AnyView(clip.view(content()))
         }
     }
+}
+
+struct CalendarViewportClip: Equatable {
+    let sourceSize: CGSize
+    let visibleSize: CGSize
+    let offset: CGSize
+
+    func view<Content: View>(_ content: Content) -> some View {
+        content.frame(width: sourceSize.width, height: sourceSize.height)
+            .offset(offset)
+            .frame(width: visibleSize.width, height: visibleSize.height, alignment: .topLeading)
+            .clipped()
+            .contentShape([.interaction, .accessibility], Rectangle())
+    }
+}
+
+struct CalendarMeetingCell: Equatable {
+    let paint: CalendarEventPaint
+    let label: String
+    let size: CGSize
+    let blocked: Bool
+    let saving: Bool
+    let optimisticStart: Date?
+    let sortPriority: Double
+    var clip: CalendarViewportClip? = nil
 }
 
 struct CalendarViewportMove {
@@ -56,20 +85,38 @@ struct CalendarViewportMove {
 }
 
 private final class CalendarFixedFrameCell: UICollectionViewCell {
-    private static let preservesHostingContent: Bool = {
-        #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("--calendar-preserve-cell-host")
-        #else
-        false
-        #endif
-    }()
+    var meetingID: String?
+    var meetingContent: CalendarMeetingCell?
+    var openMeeting: (() -> Void)?
+    #if DEBUG
+    private(set) var wasReused = false
+    #endif
     override func preferredLayoutAttributesFitting(
         _ attributes: UICollectionViewLayoutAttributes
     ) -> UICollectionViewLayoutAttributes { attributes }
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        if !Self.preservesHostingContent { contentConfiguration = nil }
+        #if DEBUG
+        wasReused = true
+        #endif
+        CalendarDayCollectionView.retireContent(of: self)
+    }
+}
+
+private final class CalendarCellEnvironment: ObservableObject {
+    @Published var values = EnvironmentValues()
+}
+
+private struct CalendarHostedMeeting: View {
+    let content: CalendarMeetingCell
+    @ObservedObject var inherited: CalendarCellEnvironment
+    let open: () -> Void
+
+    var body: some View {
+        content.view(open: open)
+            .environment(\.self, inherited.values)
+            .environment(\.calendarNativeCell, true)
     }
 }
 
@@ -114,6 +161,37 @@ private final class CalendarDayCollectionLayout: UICollectionViewLayout {
 }
 
 final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSource {
+    private enum ConfigurationOrigin { case modelApply, dequeue, willDisplay }
+    #if DEBUG && os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+    override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+        let preferences = super.preferredFocusEnvironments
+        StationaryCalendarProbe.recordGridPreferences(self, preferences: preferences)
+        return preferences
+    }
+    var stationaryDequeues: [[String: Any]]?
+    var stationaryVisibleIDs: [String] {
+        indexPathsForVisibleItems.compactMap { items.indices.contains($0.item) ? items[$0.item].id : nil }.sorted()
+    }
+    #endif
+    #if DEBUG
+    private static let preservesHostingContent = ProcessInfo.processInfo.arguments.contains("--calendar-preserve-cell-host")
+    private var dequeuedReusedCells = 0
+    private var dequeuedWithHostingContent = 0
+    private var reusedHostingViews = 0
+    #endif
+
+    static func retireContent(of cell: UICollectionViewCell) {
+        if let fixed = cell as? CalendarFixedFrameCell {
+            fixed.meetingID = nil
+            fixed.meetingContent = nil
+            fixed.openMeeting = nil
+        }
+        #if DEBUG
+        if preservesHostingContent { return }
+        #endif
+        cell.contentConfiguration = nil
+    }
+
     private static let viewportAuditEnabled: Bool = {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("--calendar-viewport-audit")
@@ -133,10 +211,111 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
     #if DEBUG
     private var pageApplications = 0
     private var membershipReloads = 0
-    private var cellConfigurations = 0
+    private var configurationsByOrigin = (modelApply: 0, dequeue: 0, willDisplay: 0)
+    private var cellConfigurations: Int {
+        configurationsByOrigin.modelApply + configurationsByOrigin.dequeue + configurationsByOrigin.willDisplay
+    }
+    private func recordConfiguration(_ origin: ConfigurationOrigin) {
+        guard Self.viewportAuditEnabled else { return }
+        switch origin {
+        case .modelApply: configurationsByOrigin.modelApply += 1
+        case .dequeue: configurationsByOrigin.dequeue += 1
+        case .willDisplay: configurationsByOrigin.willDisplay += 1
+        }
+    }
     private var layoutPasses = 0
     private var rulerChanges: [[String: Double]] = []
     var pageAudit: (() -> [String: Any])?
+
+    #if targetEnvironment(simulator) || STRESS_DEVICE_AUDIT
+    var stationaryActivity: (layouts: Int, configurations: Int, modelApply: Int, dequeue: Int, willDisplay: Int) {
+        (layoutPasses, cellConfigurations, configurationsByOrigin.modelApply,
+         configurationsByOrigin.dequeue, configurationsByOrigin.willDisplay)
+    }
+
+    private var stationaryReadableBounds: CGRect {
+        guard let window else { return .null }
+        return bounds.inset(by: UIEdgeInsets(top: 1, left: gutterWidth, bottom: 1, right: 1))
+            .intersection(convert(window.bounds, from: window))
+    }
+
+    func stationaryEditableItemTops() -> [String: CGFloat] {
+        let readable = stationaryReadableBounds
+        var result: [String: CGFloat] = [:]
+        for path in indexPathsForVisibleItems where items.indices.contains(path.item) {
+            let item = items[path.item]
+            guard item.move != nil, let cell = cellForItem(at: path), !cell.isHidden else { continue }
+            let frame = cell.layer.presentation()?.frame ?? cell.frame
+            let visible = readable.intersection(frame)
+            if visible.width > 2, visible.height > 2 { result[item.id] = frame.minY }
+        }
+        return result
+    }
+
+    func stationaryMeetingFrames() -> [String: CGRect] {
+        guard let display = window?.layer.presentation() else { return [:] }
+        let readable = stationaryReadableBounds
+        var frames: [String: CGRect] = [:]
+        for path in indexPathsForVisibleItems where items.indices.contains(path.item) {
+            let item = items[path.item]
+            guard item.move != nil, let cell = cellForItem(at: path), !cell.isHidden,
+                  let layer = cell.layer.presentation(), readable.intersects(layer.frame) else { continue }
+            frames[item.id] = layer.convert(layer.bounds, to: display)
+        }
+        return frames
+    }
+
+    func stationaryItemGeometry(_ id: String) -> [String: Double] {
+        let readable = stationaryReadableBounds
+        var state = ["viewportTop": Double(readable.minY), "viewportBottom": Double(readable.maxY),
+                     "viewportLeft": Double(readable.minX), "viewportRight": Double(readable.maxX)]
+        guard !readable.isNull, let index = items.firstIndex(where: { $0.id == id }) else {
+            return ["descriptorPresent": 0]
+        }
+        let item = items[index]
+        state["descriptorPresent"] = 1
+        state["descriptorTop"] = Double(item.frame.minY)
+        state["descriptorLeft"] = Double(item.frame.minX)
+        state["descriptorWidth"] = Double(item.frame.width)
+        state["descriptorHeight"] = Double(item.frame.height)
+        guard let cell = cellForItem(at: IndexPath(item: index, section: 0)), !cell.isHidden else { return state }
+        let frame = cell.layer.presentation()?.frame ?? cell.frame
+        let intersection = frame.intersection(readable)
+        state["cellTop"] = Double(frame.minY)
+        if intersection.width > 2, intersection.height > 2 { state["visibleTop"] = Double(frame.minY) }
+        return state
+    }
+
+    func stationarySample(anchor: String?, expected: Set<String> = []) -> (String, [String: Double])? {
+        guard let window else { return nil }
+        let paths = indexPathsForVisibleItems.filter { items.indices.contains($0.item) }
+        let path: IndexPath?
+        if let anchor {
+            path = paths.first { items[$0.item].id == anchor }
+        } else {
+            let readable = bounds.inset(by: UIEdgeInsets(top: 1, left: gutterWidth, bottom: 1, right: 1))
+            path = paths.compactMap { path -> (IndexPath, CGFloat)? in
+                let item = items[path.item]
+                let id = item.id.split(separator: "|", maxSplits: 1).last.map(String.init) ?? item.id
+                let visible = readable.intersection(item.frame)
+                guard item.move != nil, expected.contains(id), !visible.isNull, !visible.isEmpty else { return nil }
+                return (path, abs(visible.midY - readable.midY) + abs(visible.midX - readable.midX))
+            }.min { $0.1 < $1.1 }?.0
+        }
+        let ruler = convert(CGPoint.zero, to: window).y
+        var sample: [String: Double] = ["time": CACurrentMediaTime(), "rulerY": ruler,
+            "scrollY": contentOffset.y, "layouts": Double(layoutPasses), "reloads": Double(membershipReloads),
+            "configurations": Double(cellConfigurations), "applies": Double(pageApplications)]
+        if let path, let cell = cellForItem(at: path), let layer = cell.layer.presentation(),
+           let displayedWindow = window.layer.presentation() {
+            let frame = layer.convert(layer.bounds, to: displayedWindow)
+            sample["x"] = frame.minX; sample["y"] = frame.minY
+            sample["width"] = frame.width; sample["height"] = frame.height
+            return (items[path.item].id, sample)
+        }
+        return anchor.map { ($0, sample) }
+    }
+    #endif
     #endif
 
     func auditMove(_ message: @autoclosure () -> String) {
@@ -163,8 +342,17 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
                 payload["applies"] = pageApplications
                 payload["reloads"] = membershipReloads
                 payload["cellConfigurations"] = cellConfigurations
+                payload["dequeuedReusedCells"] = dequeuedReusedCells
+                payload["dequeuedWithHostingContent"] = dequeuedWithHostingContent
+                payload["reusedHostingViews"] = reusedHostingViews
                 payload["layouts"] = layoutPasses
                 payload["rulerChanges"] = rulerChanges
+                #if targetEnvironment(simulator) || STRESS_DEVICE_AUDIT
+                if !StationaryCalendarProbe.checkpoint.isEmpty {
+                    payload["stationaryUpdate"] = StationaryCalendarProbe.checkpoint
+                    payload["stationaryResult"] = StationaryCalendarProbe.result
+                }
+                #endif
                 let origin = convert(bounds, to: window).origin
                 payload["windowX"] = origin.x
                 payload["windowY"] = origin.y
@@ -199,9 +387,10 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
         true
         #endif
     }()
+    private let deferredCells = NSHashTable<UICollectionViewCell>.weakObjects()
     private let calendarLayout = CalendarDayCollectionLayout()
     private var items: [CalendarViewportItem] { calendarLayout.items }
-    private var environment = EnvironmentValues()
+    private let meetingEnvironment = CalendarCellEnvironment()
     weak var calendarBackground: UIView?
     weak var frozenGutter: UIView?
     var gutterWidth: CGFloat = 0
@@ -302,8 +491,40 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
         previewCell?.layer.shadowOffset = CGSize(width: 0, height: 3)
     }
 
+    private struct MembershipEdits {
+        var removed: [IndexPath]
+        var inserted: [IndexPath]
+        var moved: [(from: IndexPath, to: IndexPath)] = []
+    }
+
+    private func membershipEdits(to next: [CalendarViewportItem]) -> MembershipEdits? {
+        let oldIDs = items.map(\.id)
+        let newIDs = next.map(\.id)
+        let oldSet = Set(oldIDs), newSet = Set(newIDs)
+        guard oldSet.count == oldIDs.count, newSet.count == newIDs.count, !oldSet.isDisjoint(with: newSet)
+        else { return nil }
+        let removed = oldIDs.indices.filter { !newSet.contains(oldIDs[$0]) }.map { IndexPath(item: $0, section: 0) }
+        let inserted = newIDs.indices.filter { !oldSet.contains(newIDs[$0]) }.map { IndexPath(item: $0, section: 0) }
+        var edits = MembershipEdits(removed: removed, inserted: inserted)
+        if !oldIDs.lazy.filter(newSet.contains).elementsEqual(newIDs.lazy.filter(oldSet.contains)) {
+            #if DEBUG && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+            if ProcessInfo.processInfo.arguments.contains("--calendar-reload-reordered-cells") { return nil }
+            #endif
+            let destination = Dictionary(uniqueKeysWithValues: zip(newIDs, newIDs.indices))
+            for (source, id) in oldIDs.enumerated() {
+                guard let target = destination[id], target != source else { continue }
+                edits.moved.append((IndexPath(item: source, section: 0), IndexPath(item: target, section: 0)))
+            }
+        }
+        return edits
+    }
+
     func apply(_ next: [CalendarViewportItem], height: CGFloat, width: CGFloat? = nil,
-               environment: EnvironmentValues, preservesActiveGesture: Bool) {
+               environment: EnvironmentValues, preservesActiveGesture: Bool, samePage: Bool = false) {
+        #if DEBUG && os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+        StationaryCalendarProbe.mark("gridApplyBegin", grid: self)
+        defer { StationaryCalendarProbe.mark("gridApplyEnd", grid: self) }
+        #endif
         #if DEBUG
         if Self.viewportAuditEnabled { pageApplications += 1 }
         #endif
@@ -311,24 +532,41 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
             cancelMovePreview()
         }
         let membershipChanged = !items.elementsEqual(next) { $0.id == $1.id }
-        let changedFrames = calendarLayout.replaceItems(next)
-        self.environment = environment
+        meetingEnvironment.values = environment
         let activeItem = next.firstIndex { $0.id == previewID || $0.retainsActiveGesture }
-        if changedFrames || calendarLayout.height != height || calendarLayout.contentWidth != width ||
-            calendarLayout.activeItem != activeItem {
-            calendarLayout.height = height
-            calendarLayout.contentWidth = width
-            calendarLayout.activeItem = activeItem
-            calendarLayout.invalidateLayout()
+        func updateLayout() {
+            let changedFrames = calendarLayout.replaceItems(next)
+            if changedFrames || calendarLayout.height != height || calendarLayout.contentWidth != width ||
+                calendarLayout.activeItem != activeItem {
+                calendarLayout.height = height
+                calendarLayout.contentWidth = width
+                calendarLayout.activeItem = activeItem
+                calendarLayout.invalidateLayout()
+            }
         }
-        if membershipChanged {
-            #if DEBUG
-            if Self.viewportAuditEnabled { membershipReloads += 1 }
-            #endif
-            reloadData()
-        } else if !preservesActiveGesture && previewID == nil {
+        let edits = membershipChanged && samePage && window != nil && numberOfItems(inSection: 0) == items.count
+            ? membershipEdits(to: next) : nil
+        if let edits {
+            UIView.performWithoutAnimation {
+                performBatchUpdates {
+                    updateLayout()
+                    self.deleteItems(at: edits.removed)
+                    self.insertItems(at: edits.inserted)
+                    for move in edits.moved { self.moveItem(at: move.from, to: move.to) }
+                }
+            }
+        } else {
+            updateLayout()
+            if membershipChanged {
+                #if DEBUG
+                if Self.viewportAuditEnabled { membershipReloads += 1 }
+                #endif
+                reloadData()
+            }
+        }
+        if (!membershipChanged || edits != nil), !preservesActiveGesture && previewID == nil {
             for path in indexPathsForVisibleItems {
-                if let cell = cellForItem(at: path) { configure(cell, at: path) }
+                if let cell = cellForItem(at: path) { configure(cell, at: path, origin: .modelApply) }
             }
         }
         calendarBackground?.frame = CGRect(x: 0, y: 0, width: width ?? bounds.width, height: height)
@@ -362,13 +600,13 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
         if isTracking || isDragging { openingRulerOffset = nil }
         let viewport = frame
         let windowSize = window.bounds.size
+        let top = convert(bounds, to: window).minY
         if let previous = rulerPosition, rulerWindow === window,
-           previous.viewport == viewport, previous.windowSize == windowSize {
+           previous.viewport == viewport, previous.windowSize == windowSize, previous.topInWindow == top {
             rulerPosition?.offset = contentOffset.y
             rulerPosition?.contentHeight = contentSize.height
             return
         }
-        let top = convert(bounds, to: window).minY
         #if DEBUG
         if Self.viewportAuditEnabled, rulerChanges.count < 24 {
             rulerChanges.append(["time": ProcessInfo.processInfo.systemUptime, "top": top,
@@ -398,6 +636,10 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
     }
 
     override func layoutSubviews() {
+        #if DEBUG && os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+        StationaryCalendarProbe.mark("gridLayoutBegin", grid: self)
+        defer { StationaryCalendarProbe.mark("gridLayoutEnd", grid: self) }
+        #endif
         super.layoutSubviews()
         #if DEBUG
         if Self.viewportAuditEnabled { layoutPasses += 1 }
@@ -407,6 +649,13 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
             prepareOpeningPosition(self)
         }
         preserveRulerWhenResized()
+        if deferredCells.count > 0 {
+            for cell in deferredCells.allObjects {
+                guard let path = indexPath(for: cell), items.indices.contains(path.item),
+                      shouldHost(items[path.item]) else { continue }
+                configure(cell, at: path, origin: .willDisplay)
+            }
+        }
         if let calendarBackground {
             calendarBackground.frame = CGRect(x: 0, y: 0, width: calendarLayout.collectionViewContentSize.width, height: calendarLayout.height)
             sendSubviewToBack(calendarBackground)
@@ -421,28 +670,96 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = dequeueReusableCell(withReuseIdentifier: "event", for: indexPath)
-        configure(cell, at: indexPath)
+        #if DEBUG && os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+        if let count = stationaryDequeues?.count, count < 512, items.indices.contains(indexPath.item) {
+            let item = items[indexPath.item]
+            stationaryDequeues?.append(["time": CACurrentMediaTime(), "id": item.id,
+                "item": indexPath.item, "frame": [item.frame.minX, item.frame.minY, item.frame.width, item.frame.height],
+                "bounds": [bounds.minX, bounds.minY, bounds.width, bounds.height]])
+        }
+        #endif
+        #if DEBUG
+        var previousHost: UIView?
+        if Self.viewportAuditEnabled, (cell as? CalendarFixedFrameCell)?.wasReused == true {
+            dequeuedReusedCells += 1
+            if cell.contentConfiguration != nil {
+                dequeuedWithHostingContent += 1
+                previousHost = cell.contentView
+            }
+        }
+        #endif
+        configure(cell, at: indexPath, origin: .dequeue)
+        #if DEBUG
+        if let previousHost, cell.contentView === previousHost { reusedHostingViews += 1 }
+        #endif
         return cell
     }
 
-    func configure(_ cell: UICollectionViewCell, at path: IndexPath) {
+    func prepareForDisplay(_ cell: UICollectionViewCell, at path: IndexPath) {
         guard items.indices.contains(path.item) else { return }
-        #if DEBUG
-        if Self.viewportAuditEnabled { cellConfigurations += 1 }
-        #endif
+        if cell.contentConfiguration == nil ||
+            (items[path.item].meeting != nil && (cell as? CalendarFixedFrameCell)?.meetingID != items[path.item].id) {
+            configure(cell, at: path, origin: .willDisplay)
+        }
+    }
+
+    func endedDisplaying(_ cell: UICollectionViewCell) {
+        deferredCells.remove(cell)
+        Self.retireContent(of: cell)
+    }
+
+    private func shouldHost(_ item: CalendarViewportItem) -> Bool {
+        if item.retainsActiveGesture || item.id == previewID { return true }
+        let upcoming = isDragging || isTracking || isDecelerating
+            ? bounds.insetBy(dx: -bounds.width / 4, dy: -bounds.height / 4) : bounds
+        return upcoming.intersects(item.frame)
+    }
+
+    private func configure(_ cell: UICollectionViewCell, at path: IndexPath, origin: ConfigurationOrigin) {
+        guard items.indices.contains(path.item) else { return }
         let item = items[path.item]
+        if !shouldHost(item) {
+            if cell.contentConfiguration != nil { Self.retireContent(of: cell) }
+            deferredCells.add(cell)
+            return
+        }
+        deferredCells.remove(cell)
         if previewCell === cell { previewCell = nil }
         cell.transform = .identity
         cell.alpha = item.retainsActiveGesture ? 0.75 : 1
         cell.layer.shadowOpacity = item.retainsActiveGesture ? 0.25 : 0
         cell.layer.zPosition = CGFloat(item.zIndex)
-        let environment = environment
-        cell.contentConfiguration = UIHostingConfiguration {
-            item.content()
-                .environment(\.self, environment)
-                .environment(\.calendarNativeCell, true)
-                .id(item.id)
-        }.margins(.all, 0).minSize(width: 0, height: 0)
+        let fixed = cell as? CalendarFixedFrameCell
+        fixed?.openMeeting = item.openMeeting
+        if let fixed, let meeting = item.meeting?() {
+            if fixed.meetingID != item.id || fixed.meetingContent != meeting || cell.contentConfiguration == nil {
+                fixed.meetingContent = meeting
+                fixed.meetingID = item.id
+                let inherited = meetingEnvironment
+                let id = item.id
+                cell.contentConfiguration = UIHostingConfiguration {
+                    CalendarHostedMeeting(content: meeting, inherited: inherited, open: { [weak fixed] in
+                        fixed?.openMeeting?()
+                    }).id(id)
+                }.margins(.all, 0).minSize(width: 0, height: 0)
+                #if DEBUG
+                recordConfiguration(origin)
+                #endif
+            }
+        } else {
+            fixed?.meetingID = nil
+            fixed?.meetingContent = nil
+            let environment = meetingEnvironment.values
+            cell.contentConfiguration = UIHostingConfiguration {
+                item.content()
+                    .environment(\.self, environment)
+                    .environment(\.calendarNativeCell, true)
+                    .id(item.id)
+            }.margins(.all, 0).minSize(width: 0, height: 0)
+            #if DEBUG
+            recordConfiguration(origin)
+            #endif
+        }
         cell.backgroundColor = .clear
         cell.isUserInteractionEnabled = item.allowsHitTesting
         cell.clipsToBounds = false

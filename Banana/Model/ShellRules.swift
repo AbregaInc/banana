@@ -134,8 +134,8 @@ struct ShellSearchGroups<Item: Identifiable> {
 
     var more: Set<Group> = []
 
-    func ordered(from section: AppSection) -> [Group] {
-        let groups = nonEmpty
+    func ordered(from section: AppSection, including offered: Set<Group> = []) -> [Group] {
+        let groups = Group.allCases.filter { offered.contains($0) || !items($0).isEmpty }
         guard let first = Group.of(section), groups.contains(first) else { return groups }
         return [first] + groups.filter { $0 != first }
     }

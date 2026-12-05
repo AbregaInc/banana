@@ -7,7 +7,22 @@ import os
 final class PodcastLibrary: ObservableObject {
     private nonisolated static let log = Logger(subsystem: "com.boris.banana", category: "podcastLibrary")
 
-    @Published private(set) var podcasts: [Podcast] = []
+    @Published private(set) var podcasts: [Podcast] = [] { didSet { ownershipRevision &+= 1 } }
+    private var ownershipRevision: UInt64 = 0
+    private var reservations = EpisodeReservations()
+
+    private func reserveEpisodes(_ episodes: [Episode], for feed: URL) async throws -> (kept: [Episode], claim: EpisodeReservations.Claim) {
+        while true {
+            try Task.checkCancellation()
+            let revision = ownershipRevision
+            let snapshot = podcasts
+            let available = try await Task.detached(priority: .utility) {
+                try EpisodeOwnership.unclaimed(episodes, feedURL: feed, among: snapshot)
+            }.value
+            if revision == ownershipRevision { return reservations.reserve(available.kept, for: feed) }
+        }
+    }
+
     private var catalog: PodcastCatalog?
     @Published var isWorking = false
     @Published var errorMessage: String?
@@ -122,8 +137,9 @@ final class PodcastLibrary: ObservableObject {
             guard case .fresh(let feed, let etag, let lastModified) = try await FeedParser.load(url) else {
                 return nil
             }
-            let owned = EpisodeOwnership.unclaimed(feed.episodes, feedURL: url, among: podcasts)
-            if owned.dropped > 0 { Self.log.notice("subscribe: \(owned.dropped) episode ids already belong to another show, left out") }
+            let owned = try await reserveEpisodes(feed.episodes, for: url)
+            defer { reservations.release(owned.claim) }
+            if owned.kept.count < feed.episodes.count { Self.log.notice("subscribe: \(feed.episodes.count - owned.kept.count) episode ids already belong to another show, left out") }
             var podcast = Podcast(
                 feedURL: url,
                 title: feed.title,
@@ -209,6 +225,7 @@ final class PodcastLibrary: ObservableObject {
     }
 
     private struct FeedUpdate {
+        let claim: EpisodeReservations.Claim
         let id: UUID
         let feed: Podcast
         let etag: String?
@@ -233,16 +250,19 @@ final class PodcastLibrary: ObservableObject {
             guard case .fresh(let feed, let etag, let lastModified) = result else {
                 return .unchanged
             }
-            let owned = EpisodeOwnership.unclaimed(feed.episodes, feedURL: requested.feedURL, among: podcasts)
-            if owned.dropped > 0 { Self.log.notice("refresh: \(owned.dropped) episode ids already belong to another show, left out") }
+            let owned = try await reserveEpisodes(feed.episodes, for: requested.feedURL)
+            var staged = false
+            defer { if !staged { reservations.release(owned.claim) } }
+            if owned.kept.count < feed.episodes.count { Self.log.notice("refresh: \(feed.episodes.count - owned.kept.count) episode ids already belong to another show, left out") }
             let incoming = Podcast(id: id, feedURL: requested.feedURL, title: feed.title,
                                    author: feed.author, artworkURL: feed.artworkURL, episodes: owned.kept)
             let stored: Podcast
             if let catalog {
                 stored = try await Task.detached(priority: .utility) { try catalog.stage(incoming) }.value
             } else { stored = incoming }
+            staged = true
             return .changed(FeedUpdate(
-                id: id,
+                claim: owned.claim, id: id,
                 feed: stored,
                 etag: etag,
                 lastModified: lastModified
@@ -261,6 +281,7 @@ final class PodcastLibrary: ObservableObject {
         var updatedPodcasts = podcasts
         var changed = false
         for update in updates {
+            defer { reservations.release(update.claim) }
             guard let idx = updatedPodcasts.firstIndex(where: { $0.id == update.id }) else { continue }
             updatedPodcasts[idx].title = update.feed.title
             updatedPodcasts[idx].author = update.feed.author

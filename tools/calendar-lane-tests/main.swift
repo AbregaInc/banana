@@ -49,8 +49,127 @@ check(stretched.first { $0.index == 0 }?.laneSpan == 1, "all-day block cannot co
 let blocked = CalendarLanePlan.make([interval("long", 0, 86400), interval("a", 3600, 7200), interval("b", 3600, 7200), interval("c", 3600, 7200), interval("wide", 14400, 25200), interval("inside", 18000, 21600)])
 check(blocked.first { $0.index == 4 }?.laneSpan == 1, "expansion stops at an overlapping event")
 check(blocked.first { $0.index == 5 }?.laneSpan == 2, "an event farther right can still use its own empty neighbour")
+for width: CGFloat in [7, 48, 96, 160, 187.214285714, 393, 1024] {
+    for count in [1, 2, 7, 8, 13, 14, 100, 1000] {
+        var previousEnd: CGFloat = 3
+        for lane in 0..<count {
+            let cell = CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: lane, lanes: count, span: 1)
+            check(cell.lowerBound >= previousEnd && cell.upperBound > cell.lowerBound,
+                  "every lane must occupy distinct space at width \(width) and count \(count)")
+            check(cell.upperBound <= width - 3, "lane exceeds its day column")
+            let expanded = CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: lane, lanes: count, span: count - lane)
+            check(expanded.lowerBound == cell.lowerBound && abs(expanded.upperBound - (width - 3)) < 1e-8,
+                  "expansion must reach the last lane without crossing the day edge")
+            previousEnd = cell.upperBound
+        }
+        check(abs(previousEnd - (width - 3)) < 1e-8, "final lane must reach the usable edge")
+    }
+}
+check(CalendarLanePlan.horizontalSpan(width: 160, inset: 3, lane: 0, lanes: 2, span: 1) == 3..<79, "sparse leading lane")
+check(CalendarLanePlan.horizontalSpan(width: 160, inset: 3, lane: 1, lanes: 2, span: 1) == 81..<157, "sparse trailing lane")
+check(CalendarLanePlan.horizontalSpan(width: 4, inset: 3, lane: 1, lanes: 2, span: 1) == 2..<2, "a collapsed column has no usable space")
+for width: CGFloat in [64, 117.666666667, 187.214285714, 353, 1024] {
+    let capacity = CalendarLanePlan.visibleMobileLanes(width: width)
+    check(capacity > 0, "each supported column has a visible lane")
+    for lane in 0..<capacity {
+        let full = CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: lane, lanes: capacity, span: 1)
+        check(full.upperBound - full.lowerBound >= CalendarLanePlan.mobileTileWidth - 1e-8, "a retained lane must fit readable text and a tap")
+    }
+    let tooMany = CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: capacity, lanes: capacity + 1, span: 1)
+    check(tooMany.upperBound - tooMany.lowerBound < CalendarLanePlan.mobileTileWidth, "overflow begins at the first unreadably narrow lane")
+}
+check(CalendarLanePlan.visibleMobileLanes(width: 353) == 6, "the crowded phone day presents six readable lanes")
+check(CalendarLanePlan.visibleMobileLanes(width: 117.666666667) == 2, "the crowded phone week presents two readable lanes")
+check(CalendarLanePlan.visibleMobileLanes(width: 187.214285714) == 3, "the crowded tablet week presents three readable lanes")
+check(CalendarLanePlan.visibleMobileLanes(width: 187, minimumTileWidth: 74) == 2, "larger text needs wider lanes")
+check(CalendarLanePlan.visibleMobileLanes(width: 64, minimumTileWidth: 74) == 1, "a narrow split keeps the entire available column")
+let populatedDay = (0..<100).map { i in
+    let start = Double(i * 600)
+    return interval("stress-event-\(i)", start, start + (i.isMultiple(of: 10) ? 86400 : 1800))
+}
+let dayPlan = CalendarLanePlan.make(populatedDay)
+let finalMeeting = dayPlan.first { $0.index == 99 }!
+var rescheduledDay = populatedDay
+rescheduledDay[1] = interval("stress-event-1", 99 * 600, 99 * 600 + 1800)
+let movedPlan = CalendarLanePlan.make(rescheduledDay)
+for width: CGFloat in [117.666666667, 187.214285714] {
+    let capacity = CalendarLanePlan.visibleMobileLanes(width: width)
+    check(finalMeeting.lane >= capacity,
+          "the meeting opened by the phone and tablet overflow workflow must actually be outside the grid")
+    check(dayPlan.first { $0.index == 1 }!.lane < capacity && movedPlan.first { $0.index == 1 }!.lane >= capacity,
+          "the provider update must move the 00:10 tile into the 16:30 overflow list on both widths")
+}
+
+func mobileItems(_ intervals: [Interval]) -> [CalendarLanePlan.MobileItem] {
+    CalendarLanePlan.make(intervals).map { placement in
+        let item = intervals[placement.index]
+        return .init(id: item.id, start: item.start, end: item.end, lane: placement.lane,
+                     laneCount: placement.laneCount, laneSpan: placement.laneSpan)
+    }
+}
+
+let tomorrow = Date(timeIntervalSince1970: 86400)
+let twoDays = (0..<200).map { i -> Interval in
+    let start = Double(i / 100 * 86400 + i % 100 * 600)
+    return interval("stress-event-\(i)", start, start + (i.isMultiple(of: 10) ? 86400 : 1800))
+}
+func followingDay(_ intervals: [Interval]) -> [CalendarLanePlan.MobileItem] {
+    mobileItems(intervals.filter { $0.end > tomorrow && $0.start < tomorrow.addingTimeInterval(86400) })
+}
+var later = twoDays
+later[10] = interval("stress-event-10", 9600, 9600 + 86400)
+let beforeMove = followingDay(twoDays), afterMove = followingDay(later)
+for capacity in [2, 3, 6] {
+    let history = CalendarLanePlan.MobileHistory()
+    let before = history.slots(for: beforeMove, on: tomorrow, capacity: capacity)
+    let after = history.slots(for: afterMove, on: tomorrow, capacity: capacity)
+    let watched = "stress-event-110"
+    let old = before[beforeMove.firstIndex { $0.id == watched }!]
+    check(old != nil && after[afterMove.firstIndex { $0.id == watched }!] == old, "a neighbouring-day reschedule must preserve the reading tile")
+    for i in afterMove.indices {
+        guard let slot = after[i] else { continue }
+        for j in afterMove.indices where i < j && after[j]?.lane == slot.lane {
+            check(afterMove[i].end.timeIntervalSince(afterMove[j].start) < 60 ||
+                  afterMove[j].end.timeIntervalSince(afterMove[i].start) < 60,
+                  "retaining lanes must never put overlapping events in the same slot")
+        }
+    }
+    check(history.slots(for: afterMove, on: tomorrow, capacity: capacity) == after, "a duplicate snapshot must preserve the entire layout")
+    check(history.slots(for: beforeMove, on: tomorrow, capacity: capacity) == before, "restoring the provider snapshot must restore every tile and overflow entry")
+}
 var seed: UInt64 = 0xCA1E2026
 func next() -> UInt64 { seed = seed &* 6364136223846793005 &+ 1; return seed }
+for trial in 0..<60 {
+    let capacity = 1 + Int(next() % 6)
+    let intervals = (0..<40).map { i -> Interval in
+        let start = Double(next() % 18000)
+        return interval("meeting-\(i)", start, start + Double(next() % 10800))
+    }
+    let initial = mobileItems(intervals)
+    let history = CalendarLanePlan.MobileHistory()
+    let original = history.slots(for: initial, on: tomorrow, capacity: capacity)
+    let chosen = trial % intervals.count
+    var edited = intervals
+    edited[chosen] = interval("meeting-\(chosen)", 300, 13200)
+    edited.remove(at: (chosen + 1) % intervals.count)
+    edited.append(interval("added", 600, 14400))
+    let current = mobileItems(edited)
+    let slots = history.slots(for: current, on: tomorrow, capacity: capacity)
+    for i in current.indices {
+        let item = current[i]
+        if let old = initial.firstIndex(where: { $0.id == item.id && $0.start == item.start && $0.end == item.end }),
+           let retained = original[old] {
+            check(slots[i] != nil, "an unrelated provider edit cannot hide a previously readable meeting")
+            if item.laneCount > capacity { check(slots[i]?.lane == retained.lane, "a saturated group must keep the unchanged slot") }
+        }
+        guard let slot = slots[i] else { continue }
+        for j in current.indices where j > i && slots[j]?.lane == slot.lane {
+            check(item.end.timeIntervalSince(current[j].start) < 60 || current[j].end.timeIntervalSince(item.start) < 60,
+                  "random provider updates must preserve conflict-free visible lanes")
+        }
+    }
+    check(history.slots(for: initial, on: tomorrow, capacity: capacity) == original, "Undo must restore the exact prior projection")
+}
 for count in [0, 1, 2, 10, 100, 300, 1000, 4000] {
     for trial in 0..<30 {
         let items = (0..<count).map { i -> Interval in
