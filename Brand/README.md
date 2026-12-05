@@ -1,13 +1,13 @@
 # Banana brand masters
 
-The default face looks straight ahead. `BananaMascot.png` is the opaque centered
-master and `Gazes/` holds the four diagonal masters. These ImageGen edits of the
-dimensional face move both pupils toward the named corner or center while preserving
-the eye whites, highlights, eyebrow, smile and yellow tile. The final masters share
-the original artwork outside the eyes. `Explorations/` retains the original
-right-looking face and its reference sheet.
+Edit `BananaMascot.svg` to change the face. Its paths and gradients trace the
+dimensional logo in `Explorations/`. The default looks straight ahead. Both pupils
+and their catchlights share one SVG group, clipped to the eye whites. Each
+diagonal translates that group by 16 units on each axis in the 256-unit viewBox.
 
-Run `python3 tools/app-store/brand.py` to export the native, website and cloud assets.
+Run `python3 tools/app-store/brand.py` to rebuild the four SVGs in `Gazes/`, the
+native PNGs, website marks, and both App Store brand packages. The exporter uses
+librsvg and Pillow. `BananaMascot.png` is the opaque 1024px export of the default.
 The app targets include their own `AppIcons.xcassets` or `BetaAppIcons.xcassets`.
 The four alternate Home Screen icons and their Settings previews carry the same
 badge as the installed app. Mac uses the masked rendition from the same catalog
@@ -18,8 +18,9 @@ AI controls use the small, full-color marks in `Banana/Gaze.xcassets`. Choose
 the control’s corner relative to its content. The mark looks inward and follows
 leading and trailing placements in right-to-left layouts.
 
-Website and cloud header assets are exported at 192px. Public booking pages use
-a generated 48px inline raster for their 16px footer and favicon.
+The website and cloud app share the centered SVG. A 192px WebP is also available
+for the website header. Public booking pages embed the SVG for their 16px footer
+and use the same vector as their favicon.
 
 ## Watch red/black and tinted faces
 

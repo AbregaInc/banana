@@ -1,10 +1,16 @@
+import hashlib
+import importlib.util
 import json
 import unittest
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 
 ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("brand", ROOT / "tools/app-store/brand.py")
+brand = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(brand)
 DIRECTIONS = {"Center": (0, 0), "UpLeft": (-1, -1), "UpRight": (1, -1),
               "DownLeft": (-1, 1), "DownRight": (1, 1)}
 
@@ -61,18 +67,96 @@ class BrandGazeTests(unittest.TestCase):
             if gaze != "Center":
                 self.assert_gaze(ROOT / "Banana/Gaze.xcassets" / f"BananaGaze{gaze}.imageset/mark.png", gaze)
 
-    def test_only_the_eyes_change_on_the_original_face(self):
-        reference = ROOT / "Brand/Explorations/BananaDefaultDimensional-v1.png"
-        with Image.open(reference) as image:
-            original = image.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
-        for gaze in DIRECTIONS:
-            name = "BananaMascot.png" if gaze == "Center" else f"Gazes/{gaze}.png"
-            with self.subTest(gaze=gaze), Image.open(ROOT / "Brand" / name) as master:
-                diff = ImageChops.difference(original, master)
-                self.assertIsNotNone(diff.getbbox())
-                diff.paste(0, (128, 334, 473, 709))
-                diff.paste(0, (553, 298, 905, 696))
-                self.assertIsNone(diff.getbbox())
+    def test_all_vector_gazes_differ_by_one_translation(self):
+        centered = ET.canonicalize(from_file=brand.SOURCE, strip_text=True)
+        for gaze, (x, y) in DIRECTIONS.items():
+            with self.subTest(gaze=gaze):
+                path = brand.SOURCE if gaze == "Center" else ROOT / f"Brand/Gazes/{gaze}.svg"
+                published = ET.canonicalize(from_file=path, strip_text=True)
+                self.assertEqual(published, ET.canonicalize(brand.gaze_svg(gaze), strip_text=True))
+                root = ET.fromstring(published)
+                self.assertIsNone(root.find(".//{*}image"))
+                self.assertIsNone(root.find(".//{*}feImage"))
+                self.assertNotIn("data:", published)
+                self.assertTrue(all(node.get("href").startswith("#") for node in root.iter() if node.get("href")))
+                pupils = root.find(".//*[@id='pupils']")
+                self.assertEqual([eye.get("href") for eye in pupils], ["#pupil", "#pupil"])
+                self.assertEqual(pupils.get("transform"), f"translate({16 * x} {16 * y})")
+                pupils.set("transform", "translate(0 0)")
+                self.assertEqual(ET.canonicalize(ET.tostring(root), strip_text=True), centered)
+
+    def test_only_the_eyes_change_in_the_rendered_icons(self):
+        with Image.open(ROOT / "Brand/BananaMascot.png") as centered:
+            for gaze in DIRECTIONS.keys() - {"Center"}:
+                alternate = ROOT / f"Brand/AppIcons.xcassets/AppIcon{gaze}.appiconset/icon.png"
+                with self.subTest(gaze=gaze), Image.open(alternate) as image:
+                    diff = ImageChops.difference(centered, image)
+                    self.assertIsNotNone(diff.crop((128, 334, 473, 709)).getbbox())
+                    self.assertIsNotNone(diff.crop((553, 298, 905, 696)).getbbox())
+                    diff.paste(0, (128, 334, 473, 709))
+                    diff.paste(0, (553, 298, 905, 696))
+                    self.assertIsNone(diff.getbbox())
+
+    def test_both_catchlights_stay_visible_in_every_gaze(self):
+        with Image.open(ROOT / "Brand/BananaMascot.png") as centered:
+            for gaze, (x, y) in DIRECTIONS.items():
+                if gaze == "Center":
+                    continue
+                path = ROOT / f"Brand/AppIcons.xcassets/AppIcon{gaze}.appiconset/icon.png"
+                with self.subTest(gaze=gaze), Image.open(path) as image:
+                    for left, top, right, bottom in ((247, 429, 310, 496), (671, 395, 740, 470)):
+                        eye = centered.crop((left, top, right, bottom))
+                        glint = eye.getchannel("G").point(lambda value: 255 if value > 225 else 0)
+                        original = glint.histogram()[255]
+                        self.assertGreater(original, 800)
+                        dx, dy = 64 * x, 64 * y
+                        moved = image.crop((left + dx, top + dy, right + dx, bottom + dy))
+                        difference = ImageChops.difference(eye, moved).convert("L")
+                        matches = ImageChops.multiply(glint, difference.point(lambda error: 255 if error < 3 else 0))
+                        self.assertGreater(matches.histogram()[255] / original, .95)
+
+    def test_public_marks_share_the_centered_svg(self):
+        source = brand.SOURCE.read_bytes()
+        for path in ("Brand/BananaMark.svg", "Brand/BananaAppIcon.svg", "LandingPage/site/assets/img/banana-mark.svg",
+                     "Service/public/app/assets/mark.svg", "AppStore/Generated/brand/BananaAppIcon.svg",
+                     "AppStore/Generated/calendar-only/brand/BananaAppIcon.svg"):
+            with self.subTest(path=path):
+                self.assertEqual((ROOT / path).read_bytes(), source)
+
+    def test_published_pages_reference_the_current_icon_revision(self):
+        revision = hashlib.sha256(brand.SOURCE.read_bytes()).hexdigest()[:12]
+        for shell, asset in (("LandingPage/site/index.html", "mark-192.webp"),
+                             ("LandingPage/templates/editorial.html", "mark-192.webp"),
+                             ("Service/src/web/page.js", "mark.svg")):
+            with self.subTest(shell=shell):
+                page = (ROOT / shell).read_text()
+                self.assertIn(f"{asset}?v={revision}", page)
+                self.assertIn(f"favicon-48.png?v={revision}", page)
+
+    def test_store_manifests_match_the_exported_icons(self):
+        store = ROOT / "AppStore/Generated"
+        for package in (store, store / "calendar-only"):
+            recorded = json.loads((package / "checksums.json").read_text())
+            for name in ("BananaMark.svg", "BananaAppIcon.svg", "BananaAppIconMaster.png", "BananaBetaAppIconMaster.png"):
+                with self.subTest(package=package, name=name):
+                    path = f"brand/{name}"
+                    self.assertEqual(recorded[path], hashlib.sha256((package / path).read_bytes()).hexdigest())
+
+    def test_vector_trace_preserves_the_dimensional_face(self):
+        paths = (ROOT / "Brand/BananaMascot.png", ROOT / "Brand/Explorations/BananaDefaultDimensional-v1.png")
+        images = []
+        for path in paths:
+            with Image.open(path) as image:
+                images.append(image.convert("RGB").resize((256, 256), Image.Resampling.LANCZOS))
+        difference = ImageChops.difference(*images)
+        difference.paste(0, (30, 78, 119, 180))
+        difference.paste(0, (136, 72, 227, 176))
+        self.assertLess(max(ImageStat.Stat(difference).mean), 4)
+        for box, channel, cutoff in (((145, 25, 236, 68), "R", 110), ((94, 173, 160, 217), "G", 130)):
+            silhouettes = [i.crop(box).getchannel(channel).point(lambda v: 255 if v < cutoff else 0) for i in images]
+            overlap = ImageChops.darker(*silhouettes).histogram()[255]
+            union = ImageChops.lighter(*silhouettes).histogram()[255]
+            self.assertGreater(overlap / union, .95)
 
     def test_beta_badge_is_preserved_for_every_alternate(self):
         for gaze in DIRECTIONS.keys() - {"Center"}:

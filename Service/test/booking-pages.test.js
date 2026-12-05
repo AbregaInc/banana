@@ -5,6 +5,7 @@ import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import * as pages from "../src/booking/pages/index.js";
 import { jsonData } from "../src/booking/pages/index.js";
+import { ICON, LOGO } from "../src/booking/pages/brand.gen.js";
 import { kit } from "../src/booking/pages/kit.js";
 import { SCRIPTS, HEAD, KIT, SOURCE } from "../src/booking/pages/scripts.gen.js";
 import { sources } from "../src/booking/pages/sources.js";
@@ -13,6 +14,13 @@ import { CSS } from "../src/booking/pages/style.js";
 
 const K = kit();
 const gz = (s) => gzipSync(s, { level: 9 }).length;
+
+test("the booking favicon and footer use the same centered vector", () => {
+  const prefix = "data:image/svg+xml,";
+  assert.ok(ICON.startsWith(prefix));
+  assert.equal(decodeURIComponent(ICON.slice(prefix.length)), LOGO);
+  assert.match(LOGO, /id="pupils" transform="translate\(0 0\)"/);
+});
 const MIN = 60000;
 const NY = "America/New_York";
 const MEET = { id: "meet", kind: "meet", label: "Google Meet" };
@@ -98,7 +106,8 @@ test("nothing is loaded from elsewhere except Turnstile", () => {
       assert.ok(m[3].startsWith("/") || m[3].startsWith("data:"), `${name}: <${m[1]}> loads ${m[3]}`);
     }
     assert.ok(!/<img\b/.test(r.html), `${name} has no images`);
-    assert.match(r.html, /<svg viewBox="0 0 48 48"/, `${name}: the logo is inline`);
+    assert.match(r.html, /<svg\b[^>]*viewBox="0 0 256 256"[^>]*aria-hidden="true"/, `${name}: the logo is inline`);
+    assert.doesNotMatch(r.html, /<image\b/, `${name}: the logo uses vector shapes`);
   }
   for (const [name, src] of Object.entries(SCRIPTS)) {
     for (const url of src.match(/https?:\/\/[^"' ]+/g) || []) {
