@@ -1,8 +1,5 @@
 import Foundation
 
-/// The service's side of `/v2/sync` and the blob routes (docs/design/DATA-PLATFORM.md §4), in
-/// memory, for engine tests: the catalog checks, the Health consent, hub-only writers, the blob
-/// index, clamping, one merge (`RecordMerge`, as `space.js` does it), `seq`, and paging by count.
 final class MemorySyncServer: @unchecked Sendable {
     struct Stored { var state: RecordState; var seq: Int64 }
 
@@ -17,26 +14,16 @@ final class MemorySyncServer: @unchecked Sendable {
 
     var consent = true
     var hubDevices: Set<String> = []
-    /// This life of the space; new at every wipe.
     private(set) var epoch = UUID().uuidString
     var pageSize = 1000
-    /// The service's clock, in ms.
     var now: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
-    /// Devices that can't reach the service.
     var offline: Set<String> = []
-    /// Blobs whose upload fails, as the network does.
     var failingPuts: Set<String> = []
-    /// Blobs whose upload the service refuses with this status, for good.
     var refusingPuts: [String: Int] = [:]
-    /// Blobs whose download fails.
     var failingGets: Set<String> = []
-    /// Requests with more changes than this are refused as too large (413).
     var tooLargeAbove: Int?
-    /// Types refused with a reason, as the service would for a rule this stand-in doesn't model.
     var refuse: [String: String] = [:]
-    /// Awaited with each request before the service handles it: a test edits a store mid-flight.
     var beforeSync: (@Sendable (SyncRequest) async -> Void)?
-    /// Answers lost after the request was applied, per device.
     var dropAnswers: [String: Int] = [:]
 
     init(catalog: DataCatalog) { self.catalog = catalog }
@@ -47,7 +34,6 @@ final class MemorySyncServer: @unchecked Sendable {
         return try body(self)
     }
 
-    /// The visible records, as a store would hold them: fields without `null`s.
     func visible(type: String) -> [String: [String: JSONValue]] {
         with { server in
             var out: [String: [String: JSONValue]] = [:]
@@ -65,7 +51,6 @@ final class MemorySyncServer: @unchecked Sendable {
     struct Offline: Error {}
     struct AnswerLost: Error {}
 
-    /// A change made by some other device, straight into the space.
     func inject(_ type: String, _ id: String, set: [String: JSONValue], clock: String, delete: String? = nil) {
         with { server in
             let key = RecordKey(type: type, id: id)
@@ -78,7 +63,6 @@ final class MemorySyncServer: @unchecked Sendable {
         }
     }
 
-    /// Started over, as after an account's space was wiped: a new epoch, nothing in it.
     func wipe() {
         with { server in
             server.records = [:]
@@ -88,7 +72,6 @@ final class MemorySyncServer: @unchecked Sendable {
         }
     }
 
-    /// Back to an earlier point, as a point-in-time restore: what changed after `seq` is gone.
     func restore(toSeq point: Int64) {
         with { server in
             server.records = server.records.filter { $0.value.seq <= point }
@@ -96,11 +79,8 @@ final class MemorySyncServer: @unchecked Sendable {
         }
     }
 
-    /// The blob index lost a blob the device thinks is there (`blob_missing` next time).
     func forgetBlob(_ sha: String) { with { _ = $0.blobs.removeValue(forKey: sha) } }
 
-    /// `platform`: the device row's platform, as the service reads it (nil: by `hubDevices`).
-    /// `pageRecords`: the page size for this request (nil: `pageSize`).
     func handle(_ request: SyncRequest, platform: String? = nil, pageRecords: Int? = nil) throws -> SyncAnswer {
         lock.lock()
         defer { lock.unlock() }
@@ -114,13 +94,9 @@ final class MemorySyncServer: @unchecked Sendable {
             func refuse(_ reason: String) { rejected.append(.init(type: change.type, id: change.id, reason: reason)) }
             guard let entry = catalog[change.type] else { refuse("unknown_type"); continue }
             if let reason = self.refuse[change.type] { refuse(reason); continue }
-            // In the service's order (Service/src/space.js): the record's checks, then its clocks,
-            // then its blobs.
             let isHub = platform.map { $0 == "iphone" } ?? hubDevices.contains(request.device)
             if entry.writers == .hub && !isHub { refuse("hub_only"); continue }
             if entry.isHealth && !consent { refuse("consent"); continue }
-            // A clock more than five minutes ahead is refused, never brought down (the device
-            // stamps it again).
             let clocks = change.clocks
             let fast = (Array(clocks.values) + [change.delete].compactMap { $0 }).contains { (HLC($0)?.ms ?? 0) > ceiling }
             if fast { refuse("clock"); continue }
@@ -137,7 +113,6 @@ final class MemorySyncServer: @unchecked Sendable {
             }
             applied.append(.init(type: change.type, id: change.id, clocks: state.clocks, deleted: state.deleted))
         }
-        // A cursor past the head means the space was started over: read it from the start.
         let from = request.since >= 0 && request.since <= seq ? request.since : 0
         let after = records.filter { $0.value.seq > from }.sorted { $0.value.seq < $1.value.seq }
         let page = after.prefix(pageRecords ?? pageSize)
@@ -172,13 +147,11 @@ final class MemorySyncServer: @unchecked Sendable {
     func set(_ body: (MemorySyncServer) -> Void) { with(body) }
 }
 
-/// One device's connection to a `MemorySyncServer`.
 struct MemoryTransport: SyncTransport {
     let server: MemorySyncServer
     let device: String
 
     func sync(_ request: SyncRequest) async throws -> SyncAnswer {
-        // Through the wire format, as the real one goes.
         let body = try request.body()
         let decoded = try JSONDecoder().decode(WireRequest.self, from: body)
         if let hook = server.with({ $0.beforeSync }) { await hook(decoded.request) }
@@ -212,7 +185,6 @@ struct MemoryTransport: SyncTransport {
     }
 }
 
-/// The request as the service reads it off the wire.
 private struct WireRequest: Decodable {
     struct Change: Decodable {
         var type: String, id: String, set: [String: JSONValue], clocks: [String: String], delete: String?, schema: Int
@@ -229,12 +201,10 @@ private struct WireRequest: Decodable {
     }
 }
 
-/// The answer as the service writes it.
 private struct EncodableAnswer: Encodable {
     let answer: SyncAnswer
     init(_ answer: SyncAnswer) { self.answer = answer }
 
-    // No `clamped`: the service refuses fast clocks now, and the engine mustn't depend on it.
     private enum Keys: String, CodingKey { case now, epoch, head, next, more, applied, changes, rejected, consents }
 
     func encode(to encoder: Encoder) throws {

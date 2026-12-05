@@ -63,7 +63,7 @@ class MacReportSheetTests(unittest.TestCase):
         cls.work = tempfile.TemporaryDirectory()
         work = Path(cls.work.name)
         center = (ROOT / "Banana/Views/ProblemReports/ProblemReportCenter.swift").read_text()
-        types = center[center.index("/// What the page in front adds to a report"):center.index("#if os(iOS)\ntypealias PlatformImage")]
+        types = center[center.index("struct ProblemReportPageContext {"):center.index("#if os(iOS)\ntypealias PlatformImage")]
         (work / "stubs.swift").write_text(
             "import SwiftUI\nimport AppKit\n"
             "enum DS { enum Space { static let hair: CGFloat = 2; static let xs: CGFloat = 4; static let s: CGFloat = 8; "
@@ -72,7 +72,6 @@ class MacReportSheetTests(unittest.TestCase):
         shutil.copy(ROOT / "Banana/Model/ProblemReports/ProblemReport.swift", work / "ProblemReport.swift")
         sheet = SHEET.read_text().replace("struct ProblemReportSheet: View", "struct SheetUnderTest: View")
         (work / "Sheet.swift").write_text(sheet)
-        # The Mac hosts it at its own size when it has one; a layout that is only a form gets a width alone, as the old presenter gave it.
         view = "SheetUnderTest(draft: sample(), send: { _ in }, cancel: {})"
         (work / "main.swift").write_text(HARNESS.replace("SHEET_VIEW", view + ".frame(width: 440)" if "macSheet" not in sheet else view))
         build = subprocess.run(["swiftc", "-O", "-parse-as-library", "-o", str(work / "harness"), "main.swift", "stubs.swift",

@@ -1,22 +1,10 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// One search list from two answers (MAIL-ENGINE 9.4): what the device's own index matched, and
-/// what Gmail matched that it did not. Pure, so every rule is a test that hands it rows.
-///
-/// - **One list, newest first.** A conversation counts once; the device's row wins, and a row
-///   only Gmail found is marked `fromGmailSearch`.
-/// - **Nothing is promised below what is known.** While the device has more matches below its
-///   last row, or Gmail may still add conversations below the oldest it has added, the rows
-///   past that point wait: a row shown there now could have others belong above it later.
-/// - **Nothing already shown goes away for that.** Rows at or above `frontier` — the oldest row
-///   this search has delivered — are kept whatever waits. What joins above them is the list's
-///   to place (MailListModel's rest rules keep rows still under a hand).
 enum MailSearchMerge {
     struct Result: Equatable {
         var rows: [MailRow]
         var hasMore: Bool
-        /// Rows in `rows` that only Gmail found.
         var added: Int
     }
 

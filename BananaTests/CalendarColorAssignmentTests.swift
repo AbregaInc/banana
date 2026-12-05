@@ -1,7 +1,5 @@
 import XCTest
 
-/// Every calendar its own colour (`CalendarColorAssignment`), tested on the colours real
-/// Google calendars actually have: two work accounts both Peacock, another person's two calendars both grey.
 final class CalendarColorAssignmentTests: XCTestCase {
     private typealias Cal = CalendarColorAssignment.Calendar
 
@@ -50,7 +48,6 @@ final class CalendarColorAssignmentTests: XCTestCase {
         XCTAssertNotEqual(colours["gmail"], "#42d692", "your choice took it, so gmail moves")
     }
 
-    /// A colour given out never pushes another calendar off a Google colour it could have kept.
     func testANewColourNeverDisplacesAKeptOne() {
         let cals = [Cal(id: "a", googleHex: "#9fe1e7", isPrimary: true, account: "a"),
                     Cal(id: "b", googleHex: "#9fe1e7", isPrimary: true, account: "b"),

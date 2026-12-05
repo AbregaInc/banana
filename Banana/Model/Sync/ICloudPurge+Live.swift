@@ -1,15 +1,12 @@
 import CloudKit
 import Foundation
 
-/// The purge as the app runs it (`SpaceSyncLaunch` hands it to `MoveOver`): CloudKit, iCloud Drive
-/// and the key-value store themselves. Everything it decides is in `ICloudPurge`.
 extension ICloudPurge {
     static func live(account: String) -> ICloudPurge {
         ICloudPurge(Dependencies(
             cloudKit: LiveICloudPurgeCloudKit(), drive: LiveICloudPurgeDrive(),
             keyValues: NSUbiquitousKeyValueStore.default, keyValueCopies: .standard,
             container: AppCloud.containerID, legacyContainer: AppCloud.legacyContainerID,
-            // CloudKit ends the process for a container it isn't entitled to without an entitlement.
             iCloudAllowed: AppCloud.mayUseCloud(arguments: ProcessInfo.processInfo.arguments, entitled: AppCloud.hasContainerEntitlement),
             localDefaults: .standard, supportDirectory: AppSupport.directory,
             account: account, defaults: .standard,
@@ -56,8 +53,6 @@ struct LiveICloudPurgeCloudKit: ICloudPurgeCloudKit {
 
 @MainActor
 struct LiveICloudPurgeDrive: ICloudPurgeDrive {
-    /// `url(forUbiquityContainerIdentifier:)` can block: off the main thread. Nil for a container
-    /// this build isn't entitled to.
     func documents(container: String) async -> URL? {
         guard !container.isEmpty else { return nil }
         return await Task.detached(priority: .utility) {
@@ -70,8 +65,6 @@ struct LiveICloudPurgeDrive: ICloudPurgeDrive {
         try await Task.detached(priority: .utility) { try Self.removeCoordinated(url) }.value
     }
 
-    /// The item, or its not-yet-downloaded placeholder (`.<name>.icloud`), deleted through a file
-    /// coordinator so iCloud Drive deletes it everywhere.
     private nonisolated static func removeCoordinated(_ url: URL) throws -> Int {
         let manager = FileManager.default
         let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
@@ -90,7 +83,7 @@ struct LiveICloudPurgeDrive: ICloudPurgeDrive {
             do {
                 try manager.removeItem(at: coordinated)
             } catch let error as CocoaError where error.code == .fileNoSuchFile {
-                files = 0   // gone meanwhile: done
+                files = 0
             } catch {
                 removeError = error
             }

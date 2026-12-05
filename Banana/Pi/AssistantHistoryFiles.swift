@@ -1,8 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// The installation-wide database predates account namespaces. Only the account already bound
-/// to this installation on upgrade can inherit it. The owner decision survives a restart.
 struct AssistantHistoryFiles {
     let root: URL
     let defaults: UserDefaults

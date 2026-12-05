@@ -10,7 +10,8 @@
 #      links to it: Service/README.md, "Versioned source offer");
 #   2. npm test;
 #   3. the pending D1 migrations, each checked additive (tools/release/migration-additive.py), then
-#      applied: before the Worker, which may read their columns;
+#      applied: before the Worker, which may read their columns (--defer-migration FILE skips a
+#      reviewed post-deploy destructive migration until after the Worker is live);
 #   4. wrangler deploy with SOURCE_REVISION and SOURCE_ARCHIVE_URL for this commit;
 #   5. smoke test: /v1/health, /v2/sync answers signed_out, /v1/source names this commit.
 # The rules (tools/release/deploy_guard.py, docs/release/RELEASE-PROCESS.md):
@@ -34,12 +35,18 @@ target=${1:-}; shift || true
 yes_prod=0
 replace_baseline=0
 hotfix=0
+defer_migrations=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --yes-prod) yes_prod=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --replace-baseline) replace_baseline=1; shift ;;
     --hotfix) hotfix=1; shift ;;
+    --defer-migration)
+      [ $# -ge 2 ] || die "--defer-migration requires a migration filename"
+      [[ "$2" =~ ^[0-9]{4}_[A-Za-z0-9_]+\.sql$ ]] || die "invalid --defer-migration filename: $2"
+      [ -f "Service/migrations/$2" ] || die "unknown --defer-migration file: Service/migrations/$2"
+      defer_migrations+=("$2"); shift 2 ;;
     *) die "unknown option $1" ;;
   esac
 done
@@ -49,7 +56,6 @@ case "$target" in
         [ "$yes_prod" = 1 ] || die "production deploys need --yes-prod" ;;
   *) sed -n '2,21p' "$0"; exit 2 ;;
 esac
-# One deploy per target at a time: a second one waits, then sees what the first put live.
 if [ "$DRY_RUN" != 1 ] && [ -z "${BANANA_DEPLOY_LOCKED:-}" ]; then
   export BANANA_DEPLOY_LOCKED=1
   exec tools/agents/xcode-lock.sh -l "deploy-$target" "$0" "${all_args[@]}"
@@ -95,7 +101,6 @@ else
   die "$why"
 fi
 if [ "$target" = prod ] && [ "$DRY_RUN" != 1 ]; then
-  # The owner's word, for this commit, recorded (tools/release/approval.py): before any work is done.
   python3 tools/release/approval.py require deploy prod --bind-revision || exit 3
 fi
 if [ "$DRY_RUN" != 1 ]; then
@@ -106,7 +111,6 @@ say "  SOURCE_ARCHIVE_URL=$archive"
 step_done
 
 step tests
-# npm runs inside Service/ so a version manager (Volta) picks the Node it pins there.
 (cd Service && run npm ci --no-audit --no-fund) || die "npm ci failed"
 (cd Service && run npm test) || die "service tests failed"
 step_done
@@ -122,10 +126,32 @@ else
   pending=$(grep -oE '[0-9]{4}_[A-Za-z0-9_]+\.sql' "$OUT/migrations-list.txt" | sort -u)
   say "  pending: ${pending:-none}"
 fi
+is_deferred_migration() {
+  local candidate=$1 d
+  for d in ${defer_migrations[@]+"${defer_migrations[@]}"}; do
+    [ "$d" = "$candidate" ] && return 0
+  done
+  return 1
+}
 if [ -n "$pending" ]; then
-  files=(); for f in $pending; do files+=("Service/migrations/$f"); done
-  python3 tools/release/migration-additive.py "${files[@]}" || die "a pending migration is not additive: apply it as its own reviewed step"
-  (cd Service && run "${WRANGLER[@]}" d1 migrations apply "$db" --remote "${env_args[@]}") || die "migrations failed"
+  apply_pending=() deferred_pending=()
+  for f in $pending; do
+    if is_deferred_migration "$f"; then deferred_pending+=("$f")
+    else apply_pending+=("$f"); fi
+  done
+  if [ ${#deferred_pending[@]} -gt 0 ]; then
+    say "  deferred post-deploy migrations: ${deferred_pending[*]}"
+  fi
+  if [ ${#apply_pending[@]} -gt 0 ]; then
+    if [ ${#deferred_pending[@]} -gt 0 ] && [ "$DRY_RUN" != 1 ]; then
+      die "cannot run wrangler d1 migrations apply while deferred migrations remain pending (${deferred_pending[*]}): apply pre-deploy migrations (${apply_pending[*]}) first so only deferred migrations remain pending, then rerun"
+    fi
+    files=(); for f in "${apply_pending[@]}"; do files+=("Service/migrations/$f"); done
+    python3 tools/release/migration-additive.py "${files[@]}" || die "a pending migration is not additive: apply it as its own reviewed step"
+    (cd Service && run "${WRANGLER[@]}" d1 migrations apply "$db" --remote "${env_args[@]}") || die "migrations failed"
+  elif [ ${#deferred_pending[@]} -gt 0 ]; then
+    say "  skipping pre-deploy migrations apply; apply deferred migration(s) after smoke test: ${deferred_pending[*]}"
+  fi
 fi
 step_done
 

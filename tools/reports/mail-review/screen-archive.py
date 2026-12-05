@@ -17,8 +17,8 @@ import zlib
 from lxml import etree
 
 
-BODY_LIMIT = 2 * 1024 * 1024  # MailHTMLPreparer.maximumBytes
-BLOB_LIMIT = 16 * 1024 * 1024  # MailBlobCodec.maximumBytes
+BODY_LIMIT = 2 * 1024 * 1024
+BLOB_LIMIT = 16 * 1024 * 1024
 HTML = etree.HTMLParser(encoding="UTF-8", no_network=True, recover=True)
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 HIDDEN = re.compile(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0)\s*(?:!important\s*)?(?:;|$)", re.I)
@@ -109,8 +109,6 @@ def signals(raw, prepared):
     for cell in root.iter("td"):
         if not BACKGROUND.search(cell.get("style", "")) or not visible(cell):
             continue
-        # Some malformed layouts put a link around a table. A repair parser can
-        # move that link outside the cell, so screen the authored image pair itself.
         if any(img.get("alt", "").strip() for img in cell.iter("img")):
             found.add("backgroundArtworkAlternative")
             break

@@ -18,7 +18,6 @@ final class MailMessageImporterTests: XCTestCase {
     func testArrivalBoundaryImportCostAgainstTriggerAblation() async throws {
         let budget = CostBudget(self)
         let reference = try await stores(), current = try await stores()
-        // Isolated temporary control only: identical importer/schema, arrival triggers off.
         try await reference.index.write {
             try $0.execute(sql: "DROP TRIGGER message_arrival_insert; DROP TRIGGER message_arrival_move")
         }
@@ -174,5 +173,45 @@ final class MailMessageImporterTests: XCTestCase {
         XCTAssertEqual(Set(rows.map(\.account)), ["a@example.com", "b@example.com"])
         let count = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message") }
         XCTAssertEqual(count, 2)
+    }
+
+    func testDMARCMismatchKeepsParsedSenderWithUnverifiedFlagAndRefusesFromMe() async throws {
+        let stores = try await stores()
+        let unverified = #"{"id":"u1","threadId":"tu1","historyId":"40","internalDate":"130000","labelIds":["INBOX","UNREAD"],"payload":{"headers":[{"name":"From","value":"Noor Haddad <noor@plan.example>"},{"name":"Authentication-Results","value":"mx.google.com; dmarc=fail header.from=other.example"},{"name":"To","value":"a@example.com"},{"name":"Subject","value":"Notice"}]}}"#
+        let spoofedSent = #"{"id":"u2","threadId":"tu2","historyId":"41","internalDate":"131000","labelIds":["SENT"],"payload":{"headers":[{"name":"From","value":"Me <a@example.com>"},{"name":"Authentication-Results","value":"mx.google.com; dmarc=fail header.from=evil.example"},{"name":"To","value":"other@plan.example"},{"name":"Subject","value":"Spoof"}]}}"#
+        _ = try await stores.index.write { db in
+            try MailMessageImporter.apply(try self.fetched(unverified), account: "a@example.com", myAddresses: ["a@example.com"], in: db)
+            try MailMessageImporter.apply(try self.fetched(spoofedSent), account: "a@example.com", myAddresses: ["a@example.com"], in: db)
+        }
+        let inboxRows = try await rows(stores)
+        XCTAssertEqual(inboxRows.first?.people.first?.a, "noor@plan.example")
+        XCTAssertEqual(inboxRows.first?.people.first?.n, "Noor Haddad")
+
+        let conversation = try await MailConversationReader(stores: stores).conversation(
+            MailConversationID(account: "a@example.com", thread: "tu1"))
+        let msg = try XCTUnwrap(conversation?.messages.first)
+        XCTAssertTrue(msg.isSenderUnverified)
+        XCTAssertEqual(msg.from.address, "noor@plan.example")
+        XCTAssertEqual(MailSenderPolicyTarget.orderedBlockTargets(for: msg.from.address), ["@plan.example", "noor@plan.example"])
+
+        let display = MailMessageDisplay(msg)
+        XCTAssertTrue(display.isSenderUnverified)
+        XCTAssertEqual(display.face.address, "", "unverified sender suppresses verified brand logo lookup")
+
+        let facts = try MailConversationFacts(XCTUnwrap(conversation))
+        XCTAssertEqual(facts.participants.first?.address, "noor@plan.example")
+        XCTAssertEqual(facts.participants.first?.isUnverified, true)
+
+        let storedSpoof = try await stores.index.read { db in
+            try Int.fetchOne(db, sql: "SELECT flags FROM message WHERE gmail_id='u2'") ?? 0
+        }
+        let spoofFlags = MailMessageFlags(rawValue: storedSpoof)
+        XCTAssertFalse(spoofFlags.contains(.fromMe))
+        XCTAssertTrue(spoofFlags.contains(.unverifiedSender))
+
+        let allowedOvernight = try await stores.index.read { db in
+            try MailOvernightDrafts.latestInbound(MailConversationID(account: "a@example.com", thread: "tu1"), in: db)
+        }
+        XCTAssertNil(allowedOvernight)
     }
 }

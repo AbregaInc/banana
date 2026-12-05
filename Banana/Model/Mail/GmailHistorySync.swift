@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Resumes only an established checkpoint. Bootstrap/reconciliation and durable
-/// post-commit recovery are explicit dependencies, never replaced by a first-page read.
 actor GmailHistorySync {
     enum Failure: Error { case busy, wrongAccount, malformed, invalidLimit }
     enum Result: Equatable, Sendable {
@@ -37,8 +35,6 @@ actor GmailHistorySync {
         let profile = try await api.profile(token: bearer)
         guard profile.emailAddress?.lowercased() == account else { throw Failure.wrongAccount }
         try Task.checkCancellation()
-        // Tombstones and stubs survive a crash after checkpoint commit but before
-        // follow-up cleanup/fetch work; recovery must drain/reschedule them first.
         try await recover(account)
         let position = try await stores.index.read { db -> (String?, Int64?) in
             guard let row = try Row.fetchOne(db, sql: "SELECT checkpoint,last_sync_at FROM account WHERE email=?", arguments: [account]) else { return (nil, nil) }
@@ -47,8 +43,6 @@ actor GmailHistorySync {
         guard var rawPosition = position.0, var checkpoint = GmailNumber.unsigned(rawPosition), checkpoint > 0 else {
             return .needsReconcile
         }
-        // Gmail page tokens belong to this fixed start position, even as each
-        // committed page advances the restart checkpoint stored on disk.
         let requestStart = checkpoint
         var cursor: String?
         var seenTokens = Set<String>()
@@ -85,9 +79,6 @@ actor GmailHistorySync {
                     return (value, value.change)
                 }
             } catch is MailHistoryRules.Failure {
-                // An unusable delta cannot become deletion/label evidence. Retrying the
-                // same history position cannot repair it either. Roll back that page and
-                // use the existing bounded full reconciliation, preserving local intent.
                 let expectedPosition = rawPosition
                 _ = try await writer.transact { db in
                     try MailSyncCheckpoint.expire(account: account, expected: expectedPosition, in: db)

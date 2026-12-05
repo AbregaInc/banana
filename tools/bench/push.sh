@@ -1,7 +1,4 @@
 #!/bin/zsh
-# Copy the bench dishes into Banana's Documents/bench on a device, for `--estimator-bench`.
-#   tools/bench/push.sh <device UDID> [folder, default build/bench/nutrition5k]
-# Writes only the app's own Documents/bench/nutrition5k; touches nothing else.
 set -euo pipefail
 udid=${1:?device UDID}
 folder=${2:-build/bench/nutrition5k}

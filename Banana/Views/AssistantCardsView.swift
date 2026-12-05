@@ -95,6 +95,14 @@ struct AssistantCard: Decodable, Equatable {
         var createdAt: String?
     }
 
+    struct BookingTypeItem: Decodable, Equatable {
+        var title: String
+        var slug: String?
+        var durationMinutes: Int?
+        var active: Bool?
+        var url: String?
+    }
+
     var kind: String
     var title: String
     var windowLabel: String?
@@ -113,6 +121,12 @@ struct AssistantCard: Decodable, Equatable {
     var placeName: String?
     var enabledCount: Int?
     var mailbox: String?
+    var bookingURL: String?
+    var bookingHandle: String?
+    var bookingAvailable: Bool?
+    var hasConfirmedLink: Bool?
+    var canShare: Bool?
+    var bookingNote: String?
     var items: [EventItem]?
     var slots: [FreeSlot]?
     var tasks: [TaskItem]?
@@ -123,6 +137,7 @@ struct AssistantCard: Decodable, Equatable {
     var routines: [RoutineItem]?
     var threads: [InboxThread]?
     var notes: [NoteItem]?
+    var bookingTypes: [BookingTypeItem]?
 }
 
 struct AssistantCardView: View, Equatable {
@@ -193,6 +208,8 @@ struct AssistantCardView: View, Equatable {
             inboxContent
         case "notes":
             notesContent
+        case "booking_link":
+            bookingLinkContent
         default:
             EmptyView()
         }
@@ -209,6 +226,7 @@ struct AssistantCardView: View, Equatable {
         case "routines": "repeat"
         case "inbox": "tray.fill"
         case "notes": "note.text"
+        case "booking_link": "link"
         default: "square.grid.2x2"
         }
     }
@@ -237,6 +255,9 @@ struct AssistantCardView: View, Equatable {
         case "notes":
             guard let total = card.totalCount else { return nil }
             return card.hasMore == true ? "\(total)+" : "\(total)"
+        case "booking_link":
+            guard let types = card.bookingTypes, !types.isEmpty else { return nil }
+            return "\(types.count)"
         default:
             return nil
         }
@@ -250,6 +271,7 @@ struct AssistantCardView: View, Equatable {
         case "routines": return .routines
         case "inbox": return ModuleStore.shared.includes(.email) ? .mail : nil
         case "notes": return .notes
+        case "booking_link": return .settings
         default: return nil
         }
     }
@@ -541,6 +563,58 @@ struct AssistantCardView: View, Equatable {
                 }
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var bookingLinkContent: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            if let urlString = card.bookingURL, !urlString.isEmpty {
+                HStack(alignment: .center, spacing: DS.Space.s) {
+                    Text(urlString)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                    Spacer(minLength: DS.Space.s)
+                    if card.hasConfirmedLink == true || card.canShare == true {
+                        Button("Copy Booking Link") {
+                            _ = BookingCenter.shared.copyLink(confirm: true)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("assistant.card.booking_link.copy")
+                    }
+                }
+            } else if let note = card.bookingNote, !note.isEmpty {
+                Text(note)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            let types = (card.bookingTypes ?? []).filter { $0.active != false }
+            ForEach(Array(types.enumerated()), id: \.offset) { _, item in
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title)
+                            .font(.subheadline.weight(.medium))
+                        if let minutes = item.durationMinutes {
+                            Text("\(minutes) min")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: DS.Space.s)
+                    if let itemURL = item.url, !itemURL.isEmpty {
+                        Button("Copy") {
+                            BookingCenter.copy(itemURL)
+                            ToastCenter.shared.notify("Link copied")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+            }
         }
     }
 

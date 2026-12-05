@@ -1,8 +1,5 @@
 import XCTest
 
-/// Skipping a routine moment shows that it worked: a toast names it, with Undo, and the moment
-/// reads as skipped when its sheet opens again. A skip used to change nothing on screen until the
-/// timeline recomputed.
 final class CueSkipUITest: XCTestCase {
     func testASkipSaysSoAndCanBeUndone() throws {
         XCUIDevice.shared.orientation = .portrait
@@ -30,11 +27,8 @@ final class CueSkipUITest: XCTestCase {
         cue.tap()
         XCTAssertTrue(app.buttons["Skip this one"].waitForExistence(timeout: 3), "Undo brings it back")
 
-        // Skipped, it reads as skipped the moment it's opened again; Restore says so too.
         app.buttons["Skip this one"].tap()
         XCTAssertTrue(toast.waitForExistence(timeout: 2))
-        // At the bottom of the grid the toast overlaps the cue. XCTest can report
-        // the underlying tile as hittable even though the pill receives its tap.
         app.buttons["Dismiss"].tap()
         XCTAssertTrue(toast.waitForNonExistence(timeout: 3))
         cue = try revealCalendarButton("Wind", in: app)

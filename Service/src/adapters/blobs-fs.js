@@ -1,7 +1,3 @@
-// deps.blobs on Node: files in a directory, one per key (`s/<space>/<sha>`, `trash/<space>/<sha>`).
-// The same calls as adapters/r2.js. A put streams to a temporary file while hashing it, and only a
-// body whose SHA-256 matches is kept.
-
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
@@ -10,7 +6,6 @@ import { pipeline } from "node:stream/promises";
 
 const KEY = /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/;
 
-/** @param {string} dir */
 export function fsBlobs(dir) {
   mkdirSync(dir, { recursive: true });
   const path = (key) => {
@@ -21,9 +16,7 @@ export function fsBlobs(dir) {
   let temp = 0;
 
   return {
-    /** @param {ReadableStream|AsyncIterable<Uint8Array>} body */
     async put(key, body, { sha256, length }) {
-      // Bytes in hand (a problem report's files) as one chunk, as R2 takes them.
       if (body instanceof Uint8Array) body = [body];
       const file = path(key);
       mkdirSync(dirname(file), { recursive: true });
@@ -63,7 +56,6 @@ export function fsBlobs(dir) {
       const target = path(to);
       mkdirSync(dirname(target), { recursive: true });
       renameSync(source, target);
-      // The trash's 30 days count from the move, as R2's copy is new when it lands there.
       const now = new Date();
       utimesSync(target, now, now);
     },

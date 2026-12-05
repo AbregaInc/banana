@@ -1,8 +1,5 @@
 import Foundation
 
-/// Width-independent overlap layout. Input indices address the immutable day snapshot, so a
-/// plan cannot accidentally retain stale titles, completion state or pending-write state.
-/// Production keeps the result with that snapshot, never in a process-wide ID-only cache.
 enum CalendarLanePlan {
     struct Interval: Sendable {
         let id: String
@@ -16,8 +13,6 @@ enum CalendarLanePlan {
         var laneSpan: Int = 1
     }
 
-    /// A tile needs room for its text and a touch target. The two-point gaps and
-    /// three-point edge insets match horizontalSpan. A narrow column keeps one tile.
     static let mobileTileWidth: CGFloat = 48
     static func visibleMobileLanes(width: CGFloat, minimumTileWidth: CGFloat = mobileTileWidth) -> Int {
         let minimum = max(mobileTileWidth, minimumTileWidth)
@@ -39,8 +34,6 @@ enum CalendarLanePlan {
         let span: Int
     }
 
-    /// Only the mounted days and their last two distinct geometries are retained. A provider
-    /// reread reuses the current geometry. Restoring a change brings back its original lanes.
     final class MobileHistory {
         private struct Snapshot {
             let items: [MobileItem]
@@ -98,8 +91,6 @@ enum CalendarLanePlan {
             return slots
         }
 
-        /// Unchanged visible intervals already fit in their old lanes. Reserve those slots
-        /// first. A new or rescheduled interval can occupy only a gap between reservations.
         private func preserve(group: Range<Int>, items: [MobileItem], pinned: [Int: Int],
                               capacity: Int, slots: inout [MobileSlot?]) {
             var reserved = Array(repeating: [Int](), count: capacity)
@@ -132,8 +123,6 @@ enum CalendarLanePlan {
         }
     }
 
-    /// Every overlapping event gets space inside its own day. Keep the ordinary
-    /// two-point gap when it fits, and share the available width in dense columns.
     static func horizontalSpan(width: CGFloat, inset: CGFloat, lane: Int, lanes: Int, span: Int) -> Range<CGFloat> {
         let edge = min(inset, max(0, width) / 2)
         let available = max(0, width - 2 * edge)
@@ -144,8 +133,6 @@ enum CalendarLanePlan {
         return start..<max(start, end)
     }
 
-    /// Preserve the calendar's displayed-minute convention, including the strict boundary:
-    /// a 59-second overlap shares a lane; a 60-second overlap does not.
     static func make(_ intervals: [Interval]) -> [Placement] {
         let sorted = intervals.indices.sorted {
             let a = intervals[$0], b = intervals[$1]
@@ -169,8 +156,6 @@ enum CalendarLanePlan {
             for index in cluster {
                 result[index].laneCount = laneEnds.count
                 let placement = result[index], item = intervals[placement.index]
-                // A lane's prefix maximum answers whether any interval overlaps, including
-                // short/nested inputs, without rescanning the entire overlap cluster.
                 for lane in (placement.lane + 1)..<laneEnds.count {
                     let candidates = lanes[lane]
                     var low = 0, high = candidates.count

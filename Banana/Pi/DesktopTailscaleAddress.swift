@@ -2,7 +2,6 @@
 import Foundation
 
 enum DesktopTailscaleAddress {
-    /// Ask the installed Tailscale client only for this Mac's own address.
     static func detect() async -> String? {
         let paths = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale",
                      "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"]

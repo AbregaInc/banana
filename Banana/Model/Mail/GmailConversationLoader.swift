@@ -3,17 +3,12 @@ import Foundation
 import GRDB
 import CryptoKit
 
-/// Read-only provider ingestion. The index is promoted only after original content
-/// and its prepared representation are committed. No sync checkpoint is advanced.
 actor GmailConversationLoader {
     let stores: MailStores
     let writer: MailWriter
     let api: any GmailAPI
     let token: @Sendable (String) async throws -> String
     enum Failure: Error, Equatable { case wrongAccount, malformed, missingMessage, incompleteBody }
-    /// Preparations made because someone asked for the body (an open, a Load control) while its
-    /// original was here and its prepared form was not: the cases where an open waits on the
-    /// preparer. Everything else is prepared ahead (`preparedAhead`).
     private(set) var preparedOnRequest = 0
     private(set) var preparedAhead = 0
 
@@ -85,8 +80,6 @@ actor GmailConversationLoader {
         try await commit([(fetched, identity.1, identity.0)], account: account)
     }
 
-    /// Optional background verification, independent of body availability. Old cached
-    /// structures gain fingerprints too; failures leave every original attachment visible.
     func verifyCalendarCopies(_ id: MailMessageID) async throws {
         let account = id.account.lowercased()
         let original = try await stores.blobs.read { db -> (Data, String)? in
@@ -98,7 +91,8 @@ actor GmailConversationLoader {
         var structure = try JSONDecoder().decode(MIMEStructure.self, from: MailBlobCodec.decode(original.0))
         let originalStructure = structure
         let calendars = structure.attachments.filter(\.isCalendarFile)
-        let needsInvitation = structure.invite?.uid == nil && structure.calendarInvitationChecked != true
+        let needsCounterTimes = structure.invite?.method?.uppercased() == "COUNTER" && structure.invite?.proposedStart == nil
+        let needsInvitation = (structure.invite?.uid == nil && structure.calendarInvitationChecked != true) || needsCounterTimes
         let canReadInvitation = needsInvitation && (1...4).contains(calendars.count)
             && calendars.allSatisfy { (1...256 * 1024).contains($0.size ?? 0) }
         let candidates = canReadInvitation ? calendars : structure.uncheckedCalendarCopies
@@ -116,7 +110,7 @@ actor GmailConversationLoader {
             if calendars.count > 1 {
                 structure.attachments[index].contentSHA256 = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
             }
-            if structure.invite?.uid == nil, let invite = MIMEStructure.calendarInvitation(bytes, partID: part.partID) {
+            if (structure.invite?.uid == nil || needsCounterTimes), let invite = MIMEStructure.calendarInvitation(bytes, partID: part.partID) {
                 structure.invite = invite
             }
         }
@@ -125,7 +119,6 @@ actor GmailConversationLoader {
         guard structure != originalStructure else { return }
         let encoded = try MailBlobCodec.encode(JSONEncoder().encode(structure))
         let changed = try await stores.blobs.write { db in
-            // A refresh may have replaced the provider handles while requests were in flight.
             try db.execute(sql: "UPDATE content SET structure=?,bytes=bytes-length(structure)+? WHERE account=? AND gmail_id=? AND structure=?",
                            arguments: [encoded, encoded.count, account, id.message, original.0])
             return db.changesCount > 0
@@ -139,11 +132,6 @@ actor GmailConversationLoader {
         }
     }
 
-    /// Messages Banana Cloud already holds (MAIL-CLOUD-SYNC §5a), stored as `body` stores a read:
-    /// content and its prepared form first, then one index transaction for all of them. Each is
-    /// applied at its own `historyId` (the cloud's position for its labels), so the stale-read rule
-    /// holds. A message this device holds no row for is skipped; one whose text cannot be stored
-    /// here gets its headers only (`CloudStored.headersOnly`) and is left to the per-message path.
     func storeCloud(_ messages: [GmailMessage], account rawAccount: String) async throws -> CloudStored {
         let account = rawAccount.lowercased()
         let ids = messages.compactMap(\.id)
@@ -163,9 +151,6 @@ actor GmailConversationLoader {
             return (FetchedMessage(wire: message, floor: floor, headers: MessageHeaders(payload: message.payload), structure: nil), row.1, row.0)
         }
         var problems: [String] = []
-        // Mail known only by id is not listed until its headers are in, and they came with this
-        // batch: they go in first, in one transaction, so new mail is on the list now rather than
-        // after every body of the batch has been prepared.
         var listedFirst = Set<String>()
         let stubs = messages.filter { $0.id.flatMap { rows[$0]?.2 } == 0 }.compactMap(headersOnly)
         if !stubs.isEmpty {
@@ -186,9 +171,6 @@ actor GmailConversationLoader {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                // One message that cannot be stored here (malformed, too large, a part that would
-                // not load) never holds back the rest of the batch. Its headers still go in, so its
-                // row is listed; its text is left to the per-message path.
                 problems.append(Self.describe(error))
                 if listedFirst.contains(messageID) { unstored.append(messageID) }
                 else if let item = headersOnly(message) { headed.append(item) }
@@ -200,26 +182,73 @@ actor GmailConversationLoader {
         return result
     }
 
-    /// What `storeCloud` did with a batch: text stored, headers only, and why any could not be stored
-    /// (error kinds only: no ids, addresses or content).
+    func ingestCloudMessage(_ message: GmailMessage, text: [MailCloudText.Part]? = nil,
+                            account rawAccount: String) async throws -> Bool {
+        let account = rawAccount.lowercased()
+        guard let messageID = message.id, !messageID.isEmpty,
+              let expectedThread = message.threadId, !expectedThread.isEmpty,
+              let floor = message.historyId else { return false }
+        try Task.checkCancellation()
+        let resolved = try await writer.transactValue { db -> (row: (rowID: Int64, thread: String, complete: Bool)?, change: MailStoreChange) in
+            let headerChange = try MailMessageImporter.apply(
+                FetchedMessage(wire: message, floor: floor, headers: MessageHeaders(payload: message.payload), structure: nil),
+                account: account, myAddresses: [account], in: db
+            )
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT m.msg_pk, t.gmail_id, (m.fetch_state=2 AND m.prep_state=2)
+                FROM message m
+                JOIN thread t ON t.thread_pk=m.thread_pk
+                JOIN account a ON a.account_pk=m.account_pk
+                WHERE a.email=? AND m.gmail_id=? AND m.vis!=4
+                """, arguments: [account, messageID]) else {
+                return (nil, headerChange)
+            }
+            let rowID: Int64 = row[0]
+            let threadID: String = row[1]
+            let complete: Bool = row[2]
+            return ((rowID, threadID, complete), headerChange)
+        }
+        guard let row = resolved, row.thread == expectedThread else { return false }
+        let id = MailMessageID(account: account, message: messageID)
+        let hasPrepared: Bool
+        if row.complete {
+            hasPrepared = try await MailBlobStore(stores: stores).prepared(account: account, messageID: messageID) != nil
+        } else {
+            hasPrepared = false
+        }
+        if !hasPrepared {
+            let fetched = try await complete(message, id: id, thread: row.thread, rowID: row.rowID, floor: floor,
+                                             access: { [token] in try await token(account) })
+            try await commit([(fetched, row.rowID, row.thread)], account: account)
+        }
+        if let text, !text.isEmpty {
+            try await stores.blobs.write { db in
+                try MailCloudText.store([(account: account, gmailID: messageID, parts: text)], in: db)
+            }
+            try await stores.index.write { db in
+                try db.execute(sql: """
+                    UPDATE message SET cloud_text=2
+                    WHERE msg_pk=? AND gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)
+                    """, arguments: [row.rowID, messageID, account])
+            }
+        }
+        return true
+    }
+
     struct CloudStored: Equatable, Sendable {
         var stored: [String] = []
         var headersOnly: [String] = []
         var problems: [String] = []
     }
 
-    /// An error's kind for the log: never an id, address, URL, SQL or content.
     static func describe(_ error: Error) -> String {
         if let gmail = error as? GmailError { return String(describing: gmail) }
         if let database = error as? DatabaseError { return "sqlite code=\(database.extendedResultCode.rawValue)" }
         if let url = error as? URLError { return "URLError code=\(url.code.rawValue)" }
         let type = String(reflecting: Swift.type(of: error)), name = String(describing: error)
-        // A case without a payload names itself; anything else is its type and code only.
         return name.allSatisfy { $0.isLetter || $0.isNumber } ? "\(type).\(name)" : "\(type); code=\((error as NSError).code)"
     }
 
-    /// `commit` for a cloud batch, each message in its own savepoint: one the index refuses is left
-    /// out without undoing the others.
     private func commitCloud(_ ready: [(fetched: FetchedMessage, rowID: Int64, thread: String)],
                              headed: [(fetched: FetchedMessage, rowID: Int64, thread: String)],
                              account: String) async throws -> CloudStored {
@@ -252,8 +281,6 @@ actor GmailConversationLoader {
         }
     }
 
-    /// A `full` message made whole (external body parts read through `attachment`), its content and
-    /// prepared form committed to `blobs.sqlite`.
     private func complete(_ fetched: GmailMessage, id: MailMessageID, thread: String, rowID: Int64, floor: UInt64,
                           access: () async throws -> String) async throws -> FetchedMessage {
         let account = id.account.lowercased(), blobs = MailBlobStore(stores: stores)
@@ -302,8 +329,6 @@ actor GmailConversationLoader {
         return FetchedMessage(wire: message, floor: floor, headers: MessageHeaders(payload: message.payload), structure: extraction.structure)
     }
 
-    /// One index transaction for messages whose content is committed: rows, labels (stale-read
-    /// rule), `fetch_state = 2, prep_state = 2`.
     private func commit(_ ready: [(fetched: FetchedMessage, rowID: Int64, thread: String)], account: String) async throws {
         guard !ready.isEmpty else { return }
         try Task.checkCancellation()
@@ -317,9 +342,6 @@ actor GmailConversationLoader {
             return change
         }
     }
-    /// Prepares an original this device already stores whose prepared form is missing or was made
-    /// by an older preparer (`MailReprepare`), and tells open screens. False when there is no
-    /// stored original, or it cannot be prepared.
     func prepareStored(_ id: MailMessageID) async throws -> Bool {
         let account = id.account.lowercased()
         guard let identity = try await stores.index.read({ db -> (String, Int64)? in
@@ -342,23 +364,23 @@ actor GmailConversationLoader {
         let needsSender = try await stores.index.read { db in
             try Bool.fetchOne(db, sql: "SELECT from_addr IS NULL FROM message WHERE msg_pk=?", arguments: [rowID]) == true
         }
-        // A damaged original's headers must not hide an otherwise valid prepared body.
-        let sender = needsSender ? try? await MailBlobStore(stores: stores).sender(account: account, messageID: id.message) : nil
-        let name = sender.flatMap { MailAddressRules.displayName($0.name, address: $0.address) }
+        let recovered = needsSender ? try? await MailBlobStore(stores: stores).parsedSender(account: account, messageID: id.message) : nil
+        let name = recovered.flatMap { MailAddressRules.displayName($0.address.name, address: $0.address.address) }
         _ = try await writer.transact { db in
             var change = MailStoreChange(conversations: [MailConversationID(account: account, thread: thread)])
-            if let sender, let threadPK = try Int64.fetchOne(db, sql: "SELECT thread_pk FROM message WHERE msg_pk=? AND gmail_id=? AND from_addr IS NULL",
+            if let recovered, let threadPK = try Int64.fetchOne(db, sql: "SELECT thread_pk FROM message WHERE msg_pk=? AND gmail_id=? AND from_addr IS NULL",
                                                             arguments: [rowID, id.message]) {
-                // Header recovery follows the importer's ownership rule. A matching From
-                // address alone cannot classify an incoming message as one the user sent.
-                let filedAsMine = try sender.key == account && (Bool.fetchOne(db, sql: """
+                let sender = recovered.address
+                let filedAsMine = try recovered.authenticated && sender.key == account && (Bool.fetchOne(db, sql: """
                     SELECT EXISTS (
                         SELECT 1 FROM message_label ml JOIN label l ON l.label_pk=ml.label_pk
                         WHERE ml.msg_pk=? AND l.gmail_id IN ('SENT','DRAFT')
                     )
                     """, arguments: [rowID]) == true)
+                var addedFlags: MailMessageFlags = filedAsMine ? [.fromMe] : []
+                if !recovered.authenticated { addedFlags.insert(.unverifiedSender) }
                 try db.execute(sql: "UPDATE message SET from_addr=?,from_name=?,fts_dirty=1,flags=flags|? WHERE msg_pk=? AND from_addr IS NULL",
-                               arguments: [sender.key, name, filedAsMine ? MailMessageFlags.fromMe.rawValue : 0, rowID])
+                               arguments: [sender.key, name, addedFlags.rawValue, rowID])
                 change.formUnion(try MailIndexWriter.rebuildThread(threadPK,
                     facts: MailMessageImporter.facts(threadPK: threadPK, in: db), myAddresses: [account], in: db))
             }

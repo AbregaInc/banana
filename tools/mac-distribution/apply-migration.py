@@ -51,7 +51,6 @@ def replace_roots(source, target, transaction, names, expected, before_commit, c
         commit()
         record('complete')
     except BaseException:
-        # Keep attempted new data too, rather than deleting any copy on failure.
         for name in reversed(moved_new):
             (target / name).rename(staged / name)
         for name in reversed(moved_old):

@@ -1,4 +1,3 @@
-// Build fixtures from Banana's actual registrations; never execute a capability.
 import { build } from '../pi-host-proof/runtime/node_modules/esbuild/lib/main.js';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';

@@ -1,9 +1,5 @@
 import XCTest
 
-/// The composer's chords on the Mac (`MailComposerChord`), told from the key's own modifiers.
-/// SwiftUI's shortcut match does not count Shift, so every chord that has a twin one Shift away
-/// was taken for it: plain ⌘A opened the file panel, ⌘C revealed Cc, ⌘, discarded the draft, and
-/// ⇧⌘↩ sent without Done. Pure: the event's facts come in as arguments.
 @MainActor
 final class MailComposerChordTests: XCTestCase {
 
@@ -12,8 +8,6 @@ final class MailComposerChordTests: XCTestCase {
         MailComposerChord.resolve(isReturn: isReturn, characters: characters, command: command, shift: shift,
                                   option: option, control: control)
     }
-
-    // MARK: Send
 
     func testCommandReturnSendsAndShiftCommandReturnSendsAndMarksDone() {
         XCTAssertEqual(resolve(isReturn: true), .send)
@@ -32,8 +26,6 @@ final class MailComposerChordTests: XCTestCase {
         }
     }
 
-    // MARK: The table, held against the document (MAIL-UX 4.2.6)
-
     func testEachChordIsExactlyItsOwnAndItsShiftTwinIsAnother() {
         let plain: [String: MailComposerChord] = [
             "b": .format(.bold), "i": .format(.italic), "u": .format(.underline),
@@ -45,20 +37,17 @@ final class MailComposerChordTests: XCTestCase {
         ]
         for (key, chord) in plain { XCTAssertEqual(resolve(key), chord, "⌘\(key)") }
         for (key, chord) in shifted { XCTAssertEqual(resolve(key, shift: true), chord, "⇧⌘\(key)") }
-        // The twin of each, one Shift away, is not the composer's: it is the system's or a section's.
         for key in shifted.keys where plain[key] == nil {
             XCTAssertNil(resolve(key), "plain ⌘\(key) is not the composer's (Copy, Paste, Select All, Settings, a section)")
         }
         for key in plain.keys where shifted[key] == nil {
             XCTAssertNil(resolve(key, shift: true), "⇧⌘\(key) is not a chord")
         }
-        // ⌘B is bold and ⇧⌘B is Bcc, and neither takes the other.
         XCTAssertEqual(resolve("b"), .format(.bold))
         XCTAssertEqual(resolve("b", shift: true), .recipient(.bcc))
     }
 
     func testTheKeyIsReadWhateverShiftMadeOfIt() {
-        // The event's characters are the key's own letter, or the symbol Shift makes of it.
         XCTAssertEqual(resolve("&", shift: true), .paragraph(.number))
         XCTAssertEqual(resolve("*", shift: true), .paragraph(.bullet))
         XCTAssertEqual(resolve("(", shift: true), .paragraph(.quote))
@@ -89,16 +78,12 @@ final class MailComposerChordTests: XCTestCase {
         }
     }
 
-    // MARK: When the composer is offered a chord
-
     func testTheComposerIsNotOfferedAChordUnderTheCommandMenuOrInTheFilePanel() {
         XCTAssertTrue(MailComposerChord.isOffered(commandMenuShown: false, inFilePanel: false))
         XCTAssertFalse(MailComposerChord.isOffered(commandMenuShown: true, inFilePanel: false))
         XCTAssertFalse(MailComposerChord.isOffered(commandMenuShown: false, inFilePanel: true))
         XCTAssertFalse(MailComposerChord.isOffered(commandMenuShown: true, inFilePanel: true))
     }
-
-    // MARK: What views registered
 
     func testAChordRunsWhatItsViewRegisteredAndOnlyThat() {
         let chords = MailComposerChords()
@@ -114,7 +99,6 @@ final class MailComposerChordTests: XCTestCase {
     }
 
     func testAViewThatGoesAwayTakesBackItsOwnChordsAndNotTheNewOnes() {
-        // A view made again registers before the old one is gone: the old one must not wipe it.
         let chords = MailComposerChords()
         var ran: [String] = []
         let old = UUID(), new = UUID()

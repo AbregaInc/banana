@@ -20,7 +20,6 @@ def missing_selections(tree, selected):
 
 def main():
     device, bundle, *options = sys.argv[1:]
-    # The runner constructs -only-testing:Target, Target/Class, or Target/Class/method.
     selected = [option.split("/", 1)[1] for option in options if "/" in option]
 
     def read(kind):

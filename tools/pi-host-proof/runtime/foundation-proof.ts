@@ -99,7 +99,6 @@ export async function runFoundationProof() {
   }
 }
 
-// The real on-device model, using the same policy factory as Banana on iOS, with fictional logs.
 async function runNutritionFoundationProof() {
   const availability = JSON.parse(nativeModelStatus()) as { available: boolean; contextWindow: number };
   if (!availability.available) return { mode: nativeMode, passed: false, unavailable: true, availability };

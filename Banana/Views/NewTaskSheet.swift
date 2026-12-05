@@ -3,12 +3,6 @@ import SwiftUI
 import AppKit
 #endif
 
-// The new-reminder sheet and its list picker, shared by every device. (It lived in the retired
-// Today screen's file.)
-
-/// Creates the task where Banana already reads tasks: the person's default Apple Reminders list.
-/// A time makes it immediately eligible for calendar write-back; a day-only task waits in the
-/// reminders line above the day.
 struct NewTaskSheet: View {
     @EnvironmentObject private var occurrences: OccurrenceStore
     @EnvironmentObject private var smart: SmartScheduleStore
@@ -23,7 +17,6 @@ struct NewTaskSheet: View {
     @State private var notes = ""
     @State private var priority = 0
     @State private var recurrence: CalendarItemRecurrence = .never
-    /// Due around a moment rather than only at its time — after your workout (`ReminderAnchors`).
     @State private var anchor: TimingAnchor?
     @State private var recurrenceHasEnd = false
     @State private var recurrenceEnd = Date()
@@ -35,10 +28,7 @@ struct NewTaskSheet: View {
     @State private var loading = false
     @FocusState private var titleFocused: Bool
     private let reminderID: String?
-    /// Reminders has nothing under this id (deleted elsewhere since the plan last read): said as
-    /// that, not as a save that failed.
     @State private var couldNotOpen = false
-    /// The preview's made-up reminders aren't in Reminders; the sheet shows what the plan knows.
     private var isPreviewSample: Bool {
         #if DEBUG
         reminderID?.hasPrefix("preview-") == true
@@ -46,15 +36,11 @@ struct NewTaskSheet: View {
         false
         #endif
     }
-    /// Opened from the plan: whether it's done, and what ticks it (`TaskTick`).
     private let tick: (done: Bool, toggle: () -> Void)?
-    /// A repeating reminder's missed instances ("Missed yesterday"), and "Missed it" for an
-    /// overdue one (`OccurrenceStore.markMissed`).
     struct Missed {
         var note: String?
         var markMissed: (() -> Void)?
 
-        /// For a reminder on the plan; nil when there's nothing to say or do.
         @MainActor init?(_ occurrence: Occurrence) {
             guard !occurrence.completed, occurrence.missed != nil || occurrence.canBeMarkedMissed else { return nil }
             note = occurrence.missed?.text
@@ -68,18 +54,12 @@ struct NewTaskSheet: View {
     private var onAssistantSave: (() -> Void)? = nil
     @Environment(\.workspaceChrome) private var workspaceChrome
 
-    /// `initialDue` lets a caller that already knows the time — the week grid's "new reminder
-    /// here" — open the sheet on that slot instead of an hour from now.
-    /// - Parameter title: the reminder's title as the plan shows it, so the sheet opens with it
-    ///   already there to read (and still has it if Reminders can't be read).
     init(reminderID: String? = nil, initialDue: Date? = nil, title: String? = nil,
          tick: (done: Bool, toggle: () -> Void)? = nil, missed: Missed? = nil) {
         self.reminderID = reminderID
         self.tick = tick
         self.missed = missed
         if let title { _title = State(initialValue: title) }
-        // An hour from now lands on an arbitrary minute (14:37). Seed the grid the picker
-        // steps on, so the default offered is 15:00 and not something only typing could reach.
         let initial = FiveMinuteGrid.snapped(
             initialDue ?? Date().addingTimeInterval(3_600))
         _day = State(initialValue: initial)
@@ -116,9 +96,6 @@ struct NewTaskSheet: View {
             second: 0,
             of: day
         ) ?? day
-        // The five-minute grid is the product rule, not just the iOS picker's step: the Mac
-        // still uses a plain minute picker, and an off-grid due date can arrive from a
-        // reminder authored in Apple Reminders.
         return FiveMinuteGrid.snapped(exact)
     }
 
@@ -194,8 +171,6 @@ struct NewTaskSheet: View {
 
     @ViewBuilder private var taskSections: some View {
         Section {
-            // On as many lines as it needs: this is where a reminder too long for its
-            // chip or its block is read.
             TextField("Reminder title", text: $title, prompt: Text("What needs doing?"), axis: .vertical)
                 .labelsHidden()
                 .lineLimit(1...5)
@@ -224,15 +199,11 @@ struct NewTaskSheet: View {
                 }
                 .accessibilityIdentifier("task.list.destination")
             }
-            // With no list to choose there is no List row: a grey "Default" read as a
-            // control that didn't work, and named nothing.
         } header: {
             if !embedded { Text("Reminder") }
         }
 
         if let tick {
-            // Read here, ticked here: where a block is too narrow to carry its own circle
-            // (a phone's week), this is the tick.
             Section {
                 Button {
                     dismiss()
@@ -270,9 +241,6 @@ struct NewTaskSheet: View {
             }
             if hasTime {
                 TimeField("Time", selection: $time)
-                // How long the calendar is blocked for it, when reminders block time
-                // (Settings); otherwise how long it takes on the timeline. "Reserve" was
-                // jargon, and it showed on a reminder with no time to reserve.
                 Picker(smart.settings.reserveTaskTime ? "Block time" : "Takes", selection: $durationMinutes) {
                     ForEach(TaskDurationStore.options, id: \.self) { minutes in
                         Text("\(minutes) min").tag(minutes)
@@ -296,17 +264,12 @@ struct NewTaskSheet: View {
         } header: {
             Text("When")
         }
-        // No footer: three sentences on where it's saved and what reserving does. The
-        // List row says where; Block time says what it blocks.
-
         if recurrence != .never {
             Section {
                 TimingFields(anchor: $anchor, time: $time, others: anchorChoices, showsOwnTime: false)
             } header: {
                 Text("Due around")
             }
-            // The summary line in TimingFields says it in words; a grey paragraph under it
-            // explained it again.
         }
 
         if !conflicts.isEmpty {
@@ -397,8 +360,6 @@ struct NewTaskSheet: View {
 }
 
 extension NewTaskSheet {
-    /// What a reminder could be due around besides the usual moments: other repeating reminders,
-    /// and Taken items.
     var anchorChoices: [TimingAnchor.Moment] {
         var seen = Set<String>()
         let reminders = occurrences.occurrences
@@ -418,7 +379,6 @@ extension NewTaskSheet {
         occurrences.occurrences.first { $0.reminderID == reminderID }?.reminderExternalID
     }
 
-    /// Ties it (or unties it) in `ReminderAnchors`, with its time of day as what it's due at otherwise.
     func saveAnchor() {
         let rules = ReminderAnchors.shared
         let external = reminderID.flatMap(externalID(of:))

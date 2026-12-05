@@ -1,9 +1,6 @@
 import XCTest
 import AppKit
 
-/// The formatting keys act on the selection in the body and on nothing else (MAIL-UX 4.2.6): Cmd-B,
-/// -I, -U, Cmd-K with words selected, the list and quote keys (Shift-Cmd-8, -7, -9), and a plain paste
-/// (Shift-Cmd-V). The format bar marks a button `isSelected` when the selection has what it does.
 final class MailFormattingKeysTests: MacMailTestCase {
 
     private func selectedWords(_ text: String = "the report") {

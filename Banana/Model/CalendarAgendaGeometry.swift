@@ -1,8 +1,6 @@
 import Foundation
 import CoreGraphics
 
-/// A day uses elapsed time so DST's repeated hour has two distinct positions. Clip before
-/// drawing: overnight events must not cover the next day's section or collapse into 6 AM.
 struct CalendarAgendaGeometry {
     struct Frame: Equatable {
         let y: CGFloat
@@ -31,8 +29,6 @@ struct CalendarAgendaGeometry {
         return result
     }
 
-    /// Extend short artwork only into unoccupied time, never across another start or day end.
-    /// A single sorted set replaces a per-event scan; equal starts share the same successor.
     func frames(_ intervals: [DateInterval], minimum: CGFloat) -> [Frame] {
         precondition(minimum.isFinite && minimum >= 0)
         let starts = intervals.map { y($0.start) }

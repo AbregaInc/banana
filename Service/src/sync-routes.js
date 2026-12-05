@@ -1,9 +1,3 @@
-// The data platform's routes (docs/design/DATA-PLATFORM.md §4, §7, §8): sync, blobs, the Health
-// consent, export, and what devices report of their move off iCloud. The records live in the
-// spaces (deps.spaces), the files in deps.blobs; D1 knows the spaces and who belongs to them.
-//
-// Never logged: record contents, blob hashes, space or device ids.
-
 import { CATALOG } from "./catalog.js";
 import { fromBase64, hmacHex } from "./crypto.js";
 
@@ -11,28 +5,18 @@ const DAY = 24 * 60 * 60 * 1000;
 const ACTIVE = 30 * DAY;
 const MOST_SYNC_BODY = 2 * 1024 * 1024;
 const MOST_CHANGES = 500;
-const MOST_BLOB = 100 * 1024 * 1024;   // the zone's request limit
-const MOST_CONSENT_VERSIONS = 20;   // active consent versions logged per account
+const MOST_BLOB = 100 * 1024 * 1024;
+const MOST_CONSENT_VERSIONS = 20;
 const SYNC_GAP = 3000;
-const STALE_SLOT = 10_000;            // a trailing push not sent by then was lost with its isolate
+const STALE_SLOT = 10_000;
 const SYNC_PUSH = { aps: { "content-available": 1 }, b: { k: "sync" } };
 const SHA = /^[0-9a-f]{64}$/;
 
-/** Each account's own space. */
 export const personalSpace = (account) => `sp_${account}`;
 const blobKey = (space, sha) => `s/${space}/${sha}`;
 const recent = (d, t) => Math.max(Number(d.updated_at ?? 0), Number(d.last_sync_at ?? 0)) >= t - ACTIVE;
 const list = (json) => { try { const v = JSON.parse(json ?? "null"); return Array.isArray(v) ? v : []; } catch { return []; } };
 
-/**
- * What /v1/account says of the move off iCloud (§3 seeding rule 2, §8.4):
- * - seeded: the types the account's iPhone has seeded (an iphone row active in the last 30 days),
- *   or null when there is none, and a spoke seeds on its own;
- * - flipped: every device row active in the last 30 days has stopped writing iCloud (the drain
- *   can stop); false with none;
- * - icloud: "purge" when the account's flag allows it and every device row active in the last 30
- *   days has its seed acknowledged and has stopped writing iCloud; else "keep".
- */
 export async function syncSummary(deps, account) {
   const t = deps.now();
   const devices = (await deps.db.all(
@@ -49,39 +33,23 @@ export async function syncSummary(deps, account) {
   };
 }
 
-/**
- * Account deletion (§9): every space the account alone belongs to is wiped (its blobs go to the
- * trash afterwards, a batch at a time). Returns the D1 statements for the deletion's batch.
- */
 export async function wipeSpaces(deps, account, { first = [] } = {}) {
   const alone = await deps.db.all(
     `SELECT m.space_id FROM space_members m WHERE m.account_id = ?
        AND NOT EXISTS (SELECT 1 FROM space_members o WHERE o.space_id = m.space_id AND o.account_id <> ?)`, account, account);
-  // Authority first (`first`: the account's sessions), and its memberships: nothing signed in can
-  // reach the spaces while they are wiped.
   await deps.db.batch([...first, { sql: "DELETE FROM space_members WHERE account_id = ?", params: [account] }]);
   for (const { space_id } of alone) await deps.spaces.get(space_id).wipe();
   return [
     { sql: "DELETE FROM space_members WHERE account_id = ?", params: [account] },
     { sql: "DELETE FROM spaces WHERE owner = ? AND id NOT IN (SELECT space_id FROM space_members)", params: [account] },
-    // A space shared with others outlives its owner (none yet): another member takes it.
     { sql: "UPDATE spaces SET owner = (SELECT m.account_id FROM space_members m WHERE m.space_id = spaces.id ORDER BY m.created_at LIMIT 1) WHERE owner = ?", params: [account] },
     { sql: "DELETE FROM consents_log WHERE account_id = ?", params: [account] },
   ];
 }
 
-/**
- * @param {import("hono").Hono} app
- * @param {import("./app.js").Deps} deps
- * @param {{signedIn: Function, readJson: Function, TOO_LARGE: symbol, BAD: symbol,
- *          push: (account: string, push: {payload: object, collapseId: string, except?: string, label?: string}) => Promise<void>,
- *          onAccepted?: ((account: string, types: Set<string>) => void) | null}} shared
- */
 export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push, onAccepted = null }) {
   const { db, now, defer } = deps;
 
-  /** The space a call names (default: the account's own, made on first use), or null when the
-   * account isn't a member. */
   async function spaceFor(account, requested) {
     const own = personalSpace(account);
     const id = requested ?? own;
@@ -99,12 +67,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
   const notMember = (c) => c.json({ error: "not_member" }, 403);
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
 
-  // ---- the sync push: at most one every 3 s per account, and none lost ----
-  // A change inside the 3 s after a push joins one trailing push, sent when the window ends: one
-  // slot per account in D1 (sync_push_due_at), opened by the first such change, which waits for it
-  // (waitUntil on Workers, well inside its 30 s). sync_push_from is the one device whose changes
-  // it carries, kept out of the push, or "*" once changes from two devices joined (it goes to all).
-  // A slot whose isolate died is stale after 10 s, and the next change opens a new one.
   async function syncPush(account, from, t) {
     const leading = await db.run(
       `UPDATE accounts SET last_sync_push_at = ? WHERE id = ? AND (last_sync_push_at IS NULL OR last_sync_push_at <= ?)
@@ -122,8 +84,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     }
     defer((async () => {
       await sleep(due - t);
-      // The slot is this waiter's while its due time stands; a change that joins between the read
-      // and the claim makes the claim miss, and the loop reads again.
       for (let tries = 0; tries < 5; tries++) {
         const slot = await db.first("SELECT sync_push_due_at, sync_push_from FROM accounts WHERE id = ?", account);
         if (Number(slot?.sync_push_due_at) !== due) return;
@@ -137,8 +97,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     })().catch((error) => console.log(`push(sync): failed (${error.name})`)));
   }
 
-  // The change stream (§9): T1 with a keyed hash of the space, its day and the catalog's analytics
-  // fields; T2 only what happened to which type. Never in the way of the answer.
   let analyticsKey;
   async function stream(space, accepted, at) {
     analyticsKey ??= deps.config.analyticsKey || await hmacHex(fromBase64(deps.config.tokenKey), "banana analytics v1");
@@ -156,7 +114,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     }
     if (changes.length > MOST_CHANGES) return c.json({ error: "too_many_changes" }, 413);
     const account = c.get("account");
-    // The device row, not the request, says what the device is (hub-only types).
     const device = await db.first("SELECT id, platform FROM devices WHERE id = ? AND account_id = ?", body.device, account);
     if (!device) return c.json({ error: "unknown_device" }, 404);
     const space = await spaceFor(account, body.space);
@@ -165,21 +122,16 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     let result;
     try { result = await deps.spaces.get(space).sync({ account, device: device.id, platform: device.platform, since, changes, now: t }); }
     catch (error) {
-      // The account was deleted while this request was on its way: nothing is written.
       if (error?.name === "SpaceClosed" || /space closed/.test(String(error?.message))) return c.json({ error: "signed_out" }, 401);
       throw error;
     }
     const { answer, accepted } = result;
     await db.run("UPDATE devices SET last_sync_at = ? WHERE id = ?", t, device.id);
     if (accepted.length) {
-      // The other devices fetch: at most one push every 3 s per account, never to the sender. All of
-      // it after the answer.
       defer(syncPush(account, device.id, t).catch((error) => console.log(`push(sync): failed (${error.name})`)));
       if (deps.changes) defer(stream(space, accepted, t).catch((error) => console.log(`changes: failed (${error.name})`)));
       if (onAccepted && space === personalSpace(account)) onAccepted(account, new Set(accepted.map((a) => a.type)));
     }
-    // Older clients treat unknown per-record rejections as permanent. A transport-level retry
-    // preserves pending edits on those builds. Accepted writes remain idempotent.
     if (answer.rejected.some(r => r.reason === "budget_initializing")) {
       c.header("Retry-After", "5");
       return c.json({ error: "budget_initializing" }, 503);
@@ -191,10 +143,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     return c.json(answer);
   });
 
-  // ---- blobs: content-addressed, never overwritten, streamed both ways ----
-
-  // X-Banana-Type names the catalog type the blob is for (one with blobs): its tier goes in the
-  // index, so a withdrawal finds every T2 blob, named by a record or not. T2 needs the consent.
   app.put("/v2/blobs/:sha", signedIn, async (c) => {
     const sha = c.req.param("sha");
     const type = c.req.header("x-banana-type");
@@ -235,7 +183,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     return c.body(null, 204);
   });
 
-  // GET streams the blob; Hono answers HEAD with this route, and then only its size is read.
   app.get("/v2/blobs/:sha", signedIn, async (c) => {
     const sha = c.req.param("sha");
     if (!SHA.test(sha)) return c.json({ error: "bad_request" }, 400);
@@ -249,8 +196,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
       "content-type": "application/octet-stream", "content-length": String(found.size), "cache-control": "private, no-store" } });
   });
 
-  // ---- the Health consent (§7): the space first, then the D1 log; both safe to retry ----
-
   app.put("/v2/consents/health", signedIn, async (c) => {
     const body = await readJson(c, 4096);
     const version = body?.version;
@@ -259,7 +204,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
       return c.json({ error: "bad_request" }, 400);
     }
     const account = c.get("account");
-    // The log names the consent texts a person agreed to: a handful, not one row per made-up string.
     const active = await db.first("SELECT COUNT(*) AS n FROM consents_log WHERE account_id = ? AND kind = 'health' AND withdrawn_at IS NULL AND version <> ?", account, version);
     if (Number(active.n) >= MOST_CONSENT_VERSIONS) return c.json({ error: "too_many_versions" }, 409);
     const space = await spaceFor(account);
@@ -273,7 +217,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     return c.body(null, 204);
   });
 
-  // Every T2 record and its history go at once; the blobs follow to the trash in batches.
   app.delete("/v2/consents/health", signedIn, async (c) => {
     const account = c.get("account");
     const space = await spaceFor(account);
@@ -282,8 +225,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     return c.body(null, 204);
   });
 
-  // ---- export (GDPR Art. 20): every record, its history, the blob list, as NDJSON, streamed ----
-
   app.get("/v2/export", signedIn, async (c) => {
     const space = await spaceFor(c.get("account"), c.req.query("space"));
     if (!space) return notMember(c);
@@ -291,8 +232,6 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     return new Response(response.body, { headers: {
       "content-type": "application/x-ndjson", "content-disposition": 'attachment; filename="banana-export.ndjson"' } });
   });
-
-  // ---- what a device reports of its move off iCloud (§8) ----
 
   app.put("/v2/devices/:id/sync-state", signedIn, async (c) => {
     const body = await readJson(c, 65_536);

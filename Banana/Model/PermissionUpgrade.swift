@@ -2,7 +2,6 @@ import Foundation
 import Combine
 import CryptoKit
 
-/// Provider-neutral requirements. Unknown grant metadata is not evidence of missing access.
 struct PermissionRequirement: Equatable {
     var id: String
     var title: String
@@ -15,7 +14,6 @@ struct PermissionUpgradeNeed: Equatable, Identifiable {
     var requirement: PermissionRequirement
     var missing: Set<String>
 
-    /// Stable across ordering and partial grants; a new requirement can prompt again.
     var id: String {
         let key = ([provider, account.lowercased(), requirement.id] + requirement.scopes.sorted()).joined(separator: "\n")
         return SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -89,7 +87,6 @@ final class PermissionUpgradePromptModel: ObservableObject {
         await completeDismissal(using: action)
     }
 
-    /// The native sheet calls this only after dismissal; offers can update while it closes.
     func completeDismissal(using action: @escaping @MainActor ([PermissionUpgradeNeed]) async -> PermissionUpgradeOutcome) async {
         guard let value = queued else { return }
         queued = nil

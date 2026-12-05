@@ -33,7 +33,7 @@ def normal_preferences():
 
 try:
     with (repo / '.build/pi-mac-app-build.log').open('w') as log:
-        result = subprocess.run(['xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'BananaMacPi',
+        result = subprocess.run([str(repo / 'tools/agents/xcode-lock.sh'), '-l', 'build', 'xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'BananaMacPi',
                                  '-configuration', 'PiDevelopment', '-destination', 'platform=macOS',
                                  '-derivedDataPath', str(build), 'CODE_SIGNING_ALLOWED=NO', 'build'],
                                 cwd=repo, stdout=log, stderr=subprocess.STDOUT, timeout=600)

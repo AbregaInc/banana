@@ -1,7 +1,5 @@
 import XCTest
 
-/// The one planner behind Busy copies (`BusyCopyPlanner`): what a write-back pass does on a
-/// calendar, and therefore what the first run's consent screen counts before anyone says yes.
 final class BusyCopyPlannerTests: XCTestCase {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private var later: Date { now.addingTimeInterval(3_600) }
@@ -64,15 +62,12 @@ final class BusyCopyPlannerTests: XCTestCase {
         let recorded = ["a|work": BusyCopyPlanner.Recorded(eventID: "x", fingerprint: 1, etag: "e")]
         let moved = BusyCopyPlanner.plan(desired: [wanted("a", 2)], owned: ["a": [owned("x")]], recorded: recorded, now: now)
         XCTAssertEqual(moved.writes, [.update(index: 0, eventID: "x", etag: "e")])
-        // Written by another device: this one has no record, so it rewrites rather than duplicates.
         let foreign = BusyCopyPlanner.plan(desired: [wanted("a")], owned: ["a": [owned("x", etag: "f")]], recorded: [:], now: now)
         XCTAssertEqual(foreign.writes, [.update(index: 0, eventID: "x", etag: "f")])
         XCTAssertEqual(foreign.creates, 0)
     }
 
     func testACopyAlreadySayingWhatIsWantedIsNeverWritten() {
-        // Written by another device, so this one's record is stale or missing — and it says
-        // exactly what this pass wants. Nothing to write; the ledger just learns the version.
         let wantedCopy = BusyCopyPlanner.Desired(appItemID: "a", ledgerKey: "a|work", fingerprint: 1, content: "Busy|10:00")
         let stale = ["a|work": BusyCopyPlanner.Recorded(eventID: "x", fingerprint: 1, etag: "old")]
         for recorded in [stale, [:]] {
@@ -87,8 +82,6 @@ final class BusyCopyPlannerTests: XCTestCase {
     }
 
     func testACopySayingSomethingElseIsRewrittenWhateverThisDeviceRecorded() {
-        // This device's record says it wrote this very version, but the server copy reads
-        // differently (edited by hand, or written from older inputs): what the server says wins.
         let recorded = ["a|work": BusyCopyPlanner.Recorded(eventID: "x", fingerprint: 1, etag: "e")]
         let plan = BusyCopyPlanner.plan(
             desired: [BusyCopyPlanner.Desired(appItemID: "a", ledgerKey: "a|work", fingerprint: 1, content: "Busy|10:00")],
@@ -112,11 +105,6 @@ final class BusyCopyPlannerTests: XCTestCase {
         XCTAssertEqual(plan.removals, 1)
     }
 
-    // MARK: - Devices taking turns
-
-    /// Google's side of one calendar: the copies Banana owns, each with the version and content a
-    /// read would return. Every write gives the copy a new version, as Google does — even when the
-    /// content is the same.
     private struct Server {
         var copies: [String: (eventID: String, etag: String, content: String)] = [:]
         var versions = 0
@@ -134,7 +122,6 @@ final class BusyCopyPlannerTests: XCTestCase {
         }
     }
 
-    /// One device's write-back pass over the server, with its own ledger.
     private struct Device {
         var recorded: [String: BusyCopyPlanner.Recorded] = [:]
 
@@ -165,9 +152,6 @@ final class BusyCopyPlannerTests: XCTestCase {
         }
     }
 
-    /// Two devices wanting the same blocks, each running a pass after the other's writes (every
-    /// write reaches the other as calendar news). Comparing versions, each rewrote whatever the
-    /// other had just written, and that never ended; comparing content, they settle at once.
     func testTwoDevicesWantingTheSameBlocksSettleInsteadOfTakingTurns() {
         let wanted = ["travel-1": "Busy|15:35|15:45", "mirror-2": "Busy|09:00|10:00", "task-3": "Busy|12:00|12:30"]
         func run(readingContent: Bool) -> [Int] {
@@ -191,10 +175,7 @@ final class BusyCopyPlannerTests: XCTestCase {
         XCTAssertEqual(byContent.dropFirst().reduce(0, +), 0, "and then nobody writes again")
     }
 
-    // MARK: - What a copy says
-
     func testContentReadBackFromGoogleEqualsWhatWasWritten() {
-        // A time with a fraction is written as its whole second; read back, it is that second.
         let wanted = Date(timeIntervalSince1970: 1_800_000_000.75)
         let stored = Date(timeIntervalSince1970: 1_800_000_000)
         let end = stored.addingTimeInterval(600)
@@ -204,7 +185,6 @@ final class BusyCopyPlannerTests: XCTestCase {
                           GoogleBusyBlocks.content(title: "Busy", start: stored.addingTimeInterval(300), end: end, isAllDay: false))
         XCTAssertNotEqual(GoogleBusyBlocks.content(title: "Busy", start: stored, end: end, isAllDay: false),
                           GoogleBusyBlocks.content(title: "Lunch", start: stored, end: end, isAllDay: false))
-        // What the writer sends for that time is the same second.
         let body = GoogleBusyBlocks.body(title: "Busy", start: wanted, end: end, timeZoneID: "UTC",
                                          appItemID: "a", variant: "banana-beta")
         let sent = (body["start"] as? [String: Any])?["dateTime"] as? String
@@ -219,8 +199,6 @@ final class BusyCopyPlannerTests: XCTestCase {
         XCTAssertNotEqual(GoogleBusyBlocks.content(title: "Busy", start: day, end: next, isAllDay: true),
                           GoogleBusyBlocks.content(title: "Busy", start: day, end: next, isAllDay: false))
     }
-
-    // MARK: - Refused writes
 
     func testARefusedWriteWaitsUntilSomethingChanged() {
         var refusals = BusyCopyRefusals()

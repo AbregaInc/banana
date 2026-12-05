@@ -95,8 +95,6 @@ final class PodcastEpisodeBrowserTests: XCTestCase {
         XCTAssertEqual(browser.episode(at: 0)?.id, "e900")
         await browser.configure(podcast: completed, includingListened: true)
         XCTAssertEqual(browser.episode(at: 0)?.id, "e0")
-        // Jump away and back while reads are in flight. An obsolete request must not
-        // remove the replacement request or leave the returned viewport unloaded.
         let jumps = [900, 100, 800, 200, 700, 0].map { index in
             Task { await browser.reveal(index) }
         }

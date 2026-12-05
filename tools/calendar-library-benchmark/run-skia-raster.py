@@ -101,7 +101,6 @@ def main():
                 rows.append({'name': name, 'command': command, 'exitCode': code, 'status': status, 'hostMonitor': host.report()})
                 (args.out/'summary.json').write_text(json.dumps(rows, indent=2)+'\n')
                 print(name, status, flush=True)
-    # Exact-pixel success still leaves UI acceptance unmeasured.
     return 1 if any(row['status'] == 'pixel-mismatch' for row in rows) else 2
 
 

@@ -4,10 +4,6 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Settings › Booking (docs/design/BOOKING.md §7, §12), the same page on iPhone, iPad and Mac:
-/// the link, with Copy and Share; the handle, suggested from the Google name and taken with one
-/// "Use"; and the booking types, each switched on or off in its row and edited on tap. Every
-/// change shows at once and syncs behind (`BookingTypeStore`, `BookingCenter`).
 struct BookingSettingsView: View {
     @ObservedObject private var center = BookingCenter.shared
     @ObservedObject private var store = BookingTypeStore.shared
@@ -46,7 +42,6 @@ struct BookingSettingsView: View {
             store.openedBooking()
             draft = center.handle ?? center.suggestion ?? ""
             #if DEBUG
-            // `--booking-preview --booking-editor`: the first type's editor, for its screenshot.
             if center.isPreview, ProcessInfo.processInfo.arguments.contains("--booking-editor"), editing == nil,
                let first = store.types.first {
                 editing = .type(first.id)
@@ -54,8 +49,6 @@ struct BookingSettingsView: View {
             #endif
         }
         .task { await center.refresh() }
-        // What the service decided (or a suggestion that arrived) shows, unless it's being typed.
-        // A refused handle stays in the field, with why under it.
         .onChange(of: center.handle) { _, handle in
             if !handleFocused, center.refusal == nil { draft = handle ?? center.suggestion ?? "" }
         }
@@ -64,10 +57,7 @@ struct BookingSettingsView: View {
         }
     }
 
-    // MARK: - The link
-
     private var typed: String { BookingHandle.normalised(draft) }
-    /// "Use" shows while what's in the field isn't the handle.
     private var showsUse: Bool { !typed.isEmpty && typed != center.handle }
 
     @ViewBuilder private var linkSection: some View {
@@ -92,12 +82,9 @@ struct BookingSettingsView: View {
         }
     }
 
-    /// The site, then the name: one line, or at the largest text sizes the site as a line of its
-    /// own above the field.
     @ViewBuilder private var handleRow: some View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                // One line, never broken inside the address.
                 Text(center.sitePrefix)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -139,7 +126,6 @@ struct BookingSettingsView: View {
         }
     }
 
-    /// Copy and Share, side by side; one above the other at the largest text sizes.
     private func shareRow(_ link: URL) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: DS.Space.s)) : AnyLayout(HStackLayout(spacing: DS.Space.m))
         return layout {
@@ -190,8 +176,6 @@ struct BookingSettingsView: View {
         }
     }
 
-    // MARK: - Types
-
     private var typesSection: some View {
         Section("Types") {
             ForEach(store.types) { entry in
@@ -226,10 +210,6 @@ struct BookingSettingsView: View {
     }
 }
 
-// MARK: - The type editor
-
-/// One booking type, every change saved as it's made. A new type is made when it has a title, its
-/// link from that title; the link then stays, whatever the title becomes.
 struct BookingTypeEditor: View {
     @ObservedObject private var store = BookingTypeStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -302,11 +282,8 @@ struct BookingTypeEditor: View {
         }
     }
 
-    // MARK: Length
-
     private var lengthSection: some View {
         Section("Length") {
-            // One tap each, side by side; a menu at the largest text sizes, where five don't fit.
             let picker = Picker("Length", selection: Binding(
                 get: { BookingType.lengths.contains(draft.minutes) ? draft.minutes : 0 },
                 set: { draft.minutes = $0 == 0 ? (BookingType.lengths.contains(draft.minutes) ? 90 : draft.minutes) : $0 })) {
@@ -315,7 +292,7 @@ struct BookingTypeEditor: View {
             }
             .accessibilityIdentifier("booking.editor.length")
             if typeSize.isAccessibilitySize {
-                picker.pickerStyle(.menu).labelsHidden()   // the section says "Length"
+                picker.pickerStyle(.menu).labelsHidden()
             } else {
                 picker.pickerStyle(.segmented).labelsHidden()
             }
@@ -324,8 +301,6 @@ struct BookingTypeEditor: View {
             }
         }
     }
-
-    // MARK: Hours
 
     private var hoursSection: some View {
         Section {
@@ -340,14 +315,11 @@ struct BookingTypeEditor: View {
         }
     }
 
-    /// A day switched on takes the hours most other days have.
     private func fallbackSpans(for day: Int) -> [BookingSpan] {
         let open = draft.hours.filter { !$0.isEmpty }
         let counts = Dictionary(open.map { ($0, 1) }, uniquingKeysWith: +)
         return counts.max { $0.value < $1.value }?.key ?? [BookingSpan(start: 540, end: 1020)]
     }
-
-    // MARK: More
 
     private var moreSection: some View {
         Section {
@@ -382,12 +354,9 @@ struct BookingTypeEditor: View {
         }
     }
 
-    /// With the hours following travel, the type's zone is only where they are read when nobody
-    /// knows where the owner is.
     private var zoneLabel: String { draft.followsTravel ? "Fallback zone" : "Time zone" }
 }
 
-/// One weekday's hours: on or off, its spans, and another span.
 private struct BookingDayHours: View {
     let day: Int
     @Binding var spans: [BookingSpan]
@@ -400,12 +369,10 @@ private struct BookingDayHours: View {
             set: { spans = $0 ? fallback : [] }))
             .accessibilityIdentifier("booking.editor.day.\(day)")
         ForEach(spans.indices, id: \.self) { index in
-            // From – To on one line; at the largest text sizes, one under the other.
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
                 : AnyLayout(HStackLayout(spacing: DS.Space.s))
             layout {
-                // Read safely: a span taken away can still be asked for while the row goes.
                 ClockPicker(title: "From", minutes: Binding(
                     get: { spans.indices.contains(index) ? spans[index].start : 0 },
                     set: { if spans.indices.contains(index) { spans[index].start = min($0, spans[index].end - 5) } }))
@@ -430,7 +397,6 @@ private struct BookingDayHours: View {
         }
     }
 
-    /// Another span after the last, an hour long, if the day has room.
     private func addSpan() {
         let last = spans.last?.end ?? 540
         let start = min(last + 60, 1380)
@@ -439,7 +405,6 @@ private struct BookingDayHours: View {
     }
 }
 
-/// A clock time with no label of its own, in five-minute steps (`TimeField`'s pickers).
 private struct ClockPicker: View {
     let title: String
     @Binding var minutes: Int
@@ -456,10 +421,6 @@ private struct ClockPicker: View {
     }
 }
 
-// MARK: - Places
-
-/// Where a type's meetings happen: Google Meet, Zoom (its link pasted once), a phone call (who
-/// calls whom, and the number when they call), in person (the address), or another link.
 private struct BookingPlacesSection: View {
     @Binding var type: BookingType
 
@@ -505,7 +466,6 @@ private struct BookingPlacesSection: View {
         }
     }
 
-    /// A place on or off. The last one stays on: a type needs somewhere to meet.
     private func toggle(_ title: String, _ kind: BookingPlace.Kind, made: BookingPlace) -> some View {
         let on = type.place(kind) != nil
         return Toggle(title, isOn: Binding(get: { on }, set: { type.set(kind, to: $0 ? made : nil) }))
@@ -513,7 +473,6 @@ private struct BookingPlacesSection: View {
             .accessibilityIdentifier("booking.editor.place.\(kind.placeID)")
     }
 
-    /// A pasted link, with the system's Paste beside it while it's empty.
     @ViewBuilder private func linkField(_ title: String, _ place: BookingPlace, kind: BookingPlace.Kind) -> some View {
         let text = place.url ?? ""
         HStack(spacing: DS.Space.s) {
@@ -537,10 +496,6 @@ private struct BookingPlacesSection: View {
     }
 }
 
-// MARK: - Time zone
-
-/// Every zone, by city: the type's own, or with "Hours follow where I am" on, the one its hours
-/// are read in when the service doesn't know where the owner is.
 private struct BookingZonePicker: View {
     @Binding var selection: String
     let title: String
@@ -577,9 +532,6 @@ private struct BookingZonePicker: View {
     }
 }
 
-// MARK: - Words
-
-/// How a type's settings read on screen.
 enum BookingText {
     static let notices = [0, 60, 120, 240, 720, 1440, 2880, 10_080]
     static let horizons = [7, 14, 30, 60, 90]
@@ -604,18 +556,14 @@ enum BookingText {
 
     static func buffer(_ minutes: Int) -> String { minutes == 0 ? "None" : DS.duration(minutes: Double(minutes)) }
 
-    /// "New York" for America/New_York.
     static func city(_ zone: String) -> String {
         (zone.split(separator: "/").last.map(String.init) ?? zone).replacingOccurrences(of: "_", with: " ")
     }
 
-    /// Weekdays from the locale's first, Sunday = 0.
     static func weekdayOrder(_ calendar: Calendar = .current) -> [Int] {
         (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 }
     }
 
-    /// "Mon–Fri, 9 AM–5 PM": the days that share the most common hours, then any others; "Off"
-    /// with none.
     static func hoursSummary(_ hours: [[BookingSpan]], calendar: Calendar = .current) -> String {
         let open = weekdayOrder(calendar).filter { !hours[$0].isEmpty }
         guard let first = open.first else { return "Off" }
@@ -636,17 +584,10 @@ enum BookingText {
     }
 }
 
-// MARK: - Sharing the link
-
-/// The booking link as the Mac's share menu takes it: the suggestion is claimed when a service
-/// asks for the link (the menu gives no other word that it was shared), so a host with no handle
-/// yet shares and takes the suggested one in the same click.
 struct BookingLinkItem: Transferable {
     let url: URL
 
     static var transferRepresentation: some TransferRepresentation {
-        // Never waits on the main actor: the share sheet may ask for the item from the main thread
-        // (an iPad's popover did, and hung). The claim is sent, not awaited.
         ProxyRepresentation(exporting: { (item: BookingLinkItem) -> URL in
             Task { @MainActor in BookingCenter.shared.shared(item.url) }
             return item.url
@@ -654,8 +595,6 @@ struct BookingLinkItem: Transferable {
     }
 }
 
-/// "Share booking link" where the calendar is (the Plan's top bar on iPhone and iPad, the Mac's
-/// calendar toolbar): one tap to the share sheet, then the person and Send.
 struct BookingShareButton: View {
     @ObservedObject private var center = BookingCenter.shared
     @ObservedObject private var account = BananaAccount.shared
@@ -670,10 +609,7 @@ struct BookingShareButton: View {
     var body: some View {
         if center.isAvailable, let url = center.shareURL {
             #if os(iOS)
-            // The system's share sheet, anchored to this button: a toolbar ShareLink's popover sat
-            // at the top middle of an iPad, cut off (iPadOS 26). The tap takes the suggestion too.
             Button {
-                // The link shown is the link sent; the suggestion is taken once the share went.
                 anchor.share(url) { center.shared(url) }
             } label: {
                 Label("Share booking link", systemImage: "square.and.arrow.up")
@@ -693,8 +629,6 @@ struct BookingShareButton: View {
 }
 
 #if os(iOS)
-/// Where the share sheet points from: the button, by its place on the screen. (A view behind a
-/// toolbar item isn't in a window on iPadOS 26, so the frame is what's kept.)
 @MainActor
 final class ShareAnchor {
     var frame: CGRect = .zero
@@ -711,7 +645,6 @@ final class ShareAnchor {
         }
         if let popover = sheet.popoverPresentationController {
             if let item = identifier.flatMap({ Self.barItem($0, in: window) }) {
-                // A toolbar item is a bar button of the system's: the popover points at it.
                 popover.sourceItem = item
             } else {
                 popover.sourceView = window
@@ -723,10 +656,8 @@ final class ShareAnchor {
         top.present(sheet, animated: true)
     }
 
-    /// The accessibility id of the toolbar item this shares from, when it is one.
     var identifier: String?
 
-    /// The bar button with this accessibility id in any navigation bar of the window.
     private static func barItem(_ id: String, in view: UIView) -> UIBarButtonItem? {
         if let bar = view as? UINavigationBar {
             for navigationItem in bar.items ?? [] {
@@ -752,7 +683,6 @@ private struct ShareAnchorView: View {
 }
 #endif
 
-/// "Copy booking link", for menus and the share-availability sheet.
 struct CopyBookingLinkButton: View {
     @ObservedObject private var center = BookingCenter.shared
     @ObservedObject private var account = BananaAccount.shared

@@ -1,7 +1,3 @@
-// Moving a space's blobs to the R2 trash (`trash/<space>/<sha>`, gone after 30 days by a lifecycle
-// rule), a batch at a time: one request can't make thousands of R2 calls (DATA-PLATFORM.md §7, §9).
-// The Durable Object runs a step per alarm; on Node a loop does (src/adapters/spaces-sqlite.js).
-
 import { stillTrashed, takeTrash, trashList, untakeTrash } from "./space.js";
 
 export const TRASH_BATCH = 200;
@@ -10,13 +6,6 @@ const NEXT_BATCH = 1000;
 const RETRY_FIRST = 60 * 1000;
 const RETRY_MOST = 60 * 60 * 1000;
 
-/**
- * One batch. A withdrawal's list: the shas it left behind, each taken off the list before it moves
- * and moved back if an upload of the same bytes took it back meanwhile. A wipe: everything still
- * under `s/<space>/`, listed from storage, so a blob put but never indexed goes too.
- * @returns {Promise<{moved: number, more: boolean, wiped: boolean, wipingSince: number|null}>}
- *   wiped: the wipe is done and the space's storage itself can go.
- */
 export async function trashBatch(port, blobs, limit = TRASH_BATCH, at = Date.now()) {
   const { space, wiping, shas } = trashList(port, limit);
   if (!space) return { moved: 0, more: false, wiped: false, wipingSince: null };
@@ -36,13 +25,8 @@ export async function trashBatch(port, blobs, limit = TRASH_BATCH, at = Date.now
   return { moved, more: shas.length === limit, wiped: false, wipingSince: null };
 }
 
-const failures = new WeakMap();   // per space, as long as it stays in memory
+const failures = new WeakMap();
 
-/**
- * One alarm's work: a batch, then when to come back (null: done). A failure is logged and tried
- * again later, 1 min, 2, 4 … up to an hour apart. A wipe still going after a day is logged loudly.
- * @returns {Promise<{next: number|null, wiped: boolean}>}
- */
 export async function trashStep(port, blobs, { now, limit = TRASH_BATCH, log = console.log }) {
   try {
     const r = await trashBatch(port, blobs, limit, now);

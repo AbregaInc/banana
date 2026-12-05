@@ -41,7 +41,6 @@ def wait_snapshot(phase):
             last = json.loads(destination.read_text())
             if last['phase'] == phase:
                 return last
-        # Poll a saved lifecycle predicate, rather than guessing when UIKit is ready.
         time.sleep(0.15)
     raise RuntimeError(f'Did not reach {phase}: {last}')
 
@@ -50,7 +49,6 @@ try:
              '--mode', 'lifecycle-live', '--case', group, '--headless'])
     sleeping = wait_snapshot('sleeping')
     assert sleeping['task']['state']['status'] == 'sleeping'
-    # Opening Settings causes a real scene background transition. No settings are changed.
     command(['device', 'process', 'launch', '--device', args.device, 'com.apple.Preferences'])
     paused = wait_snapshot('paused')
     assert paused['nativeDatabases'] == paused['nativeTimers'] == paused['nativeModelRequests'] == 0, paused
@@ -60,8 +58,6 @@ try:
     hint = json.loads(hint_file.read_text())
     due = sleeping['task']['input']['until']
     assert hint['at'] == due, hint
-    # Use two device timestamps, so host/device clock skew cannot extend this wait.
-    # The subject is real time: keep the app backgrounded across the stored deadline.
     remaining = (due - paused['recordedAt']) / 1000
     assert 0 < remaining <= 15, paused
     deadline = time.monotonic() + remaining

@@ -79,7 +79,6 @@ import Combine
 
     private let id = MailAttachmentID(message: MailMessageID(account: "a@example.com", message: "m1"), part: "2")
 
-    /// Waits until the attachment's progress reaches a finished state, and returns every state it passed through.
     private func finish(_ progress: MailProgress, timeout: TimeInterval = 10) async -> [MailProgress.State] {
         var seen: [MailProgress.State] = [progress.state]
         let done = expectation(description: "attachment finished")
@@ -181,7 +180,7 @@ import Combine
     func testFailureThenRetrySucceeds() async throws {
         let api = Provider(message: wire(size: docx.count, attachmentID: "att1"), bytes: ["att1": docx])
         let (_, source, _) = try await setup(api)
-        await api.fail(times: 2)   // the stored id, and the fresh one after the re-read
+        await api.fail(times: 2)
         let progress = source.attachmentProgress(id)
         source.fetchAttachment(id)
         let first = await finish(progress)
@@ -203,8 +202,6 @@ import Combine
     }
 
     func testATappedAttachmentDoesNotWaitForTheBodyQueue() async throws {
-        // The body queue only runs on an active source, two at a time, and not during a read backoff. This source
-        // is not active, so nothing queued would ever run; the attachment still arrives.
         let api = Provider(message: wire(size: docx.count, attachmentID: "att1"), bytes: ["att1": docx])
         let (_, source, _) = try await setup(api)
         source.fetchBody(MailMessageID(account: account, message: "m1"))

@@ -1,6 +1,4 @@
 #!/bin/bash
-# Real native UI actions against the isolated running stress preview, not the user's Beta.
-# User authorization to drive the desktop is required. This script never changes Automation Mode.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 automation_state="$(automationmodetool 2>&1 || true)"
@@ -15,11 +13,10 @@ fi
 out=".build/native-ui-performance/uitests-$(date +%Y%m%d-%H%M%S)"
 mkdir "$out"
 xcodegen generate > "$out/generate.log"
-xcodebuild build-for-testing -project Banana.xcodeproj -scheme BananaNativePerformanceUITests \
+tools/agents/xcode-lock.sh -l build xcodebuild build-for-testing -project Banana.xcodeproj -scheme BananaNativePerformanceUITests \
   -configuration Release -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath .build/native-ui-test-dd ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
   > "$out/build.log" 2>&1
-# Bound runner-startup hangs as well as test execution. Retain the log/result on failure.
 python3 - "$out" "$@" <<'PYTEST'
 import os, signal, subprocess, sys
 from pathlib import Path

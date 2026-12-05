@@ -1,9 +1,6 @@
 #if !BANANA_PUBLIC
 import GRDB
 
-/// Cache-only index schema from MAIL-ENGINE 4.3, including the owner's retention
-/// fields and the separate recipient summary used by Sent/Drafts row mapping.
-/// Intent and provider state remain outside this migration.
 enum MailIndexSchema {
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v1") { db in
@@ -11,8 +8,6 @@ enum MailIndexSchema {
         }
     }
 
-    /// Revisit only already-downloaded mail whose identity was lost by older header rules.
-    /// Keep headers/list membership and originals; the normal bounded fill/cache promotion repairs it.
     static func registerSenderRecovery(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("sender-domain-recovery-v1") { db in
             try db.execute(sql: "UPDATE message SET prep_state=0 WHERE fetch_state=2 AND from_addr IS NULL")
@@ -21,6 +16,9 @@ enum MailIndexSchema {
             try db.execute(sql: "UPDATE message SET prep_state=0 WHERE fetch_state=2 AND prep_state=2 AND from_addr IS NULL")
         }
         migrator.registerMigration("sender-domain-recovery-v3") { db in
+            try db.execute(sql: "UPDATE message SET prep_state=0 WHERE fetch_state=2 AND prep_state=2 AND from_addr IS NULL")
+        }
+        migrator.registerMigration("sender-domain-recovery-v4") { db in
             try db.execute(sql: "UPDATE message SET prep_state=0 WHERE fetch_state=2 AND prep_state=2 AND from_addr IS NULL")
         }
     }

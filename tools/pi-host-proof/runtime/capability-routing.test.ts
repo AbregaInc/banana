@@ -454,7 +454,7 @@ test('a request to understand a thread cannot silently become a mail search', as
       return pick('search_mail', { section: 'mail' });
     });
     assert.equal(count, 1);
-    assert.match(textPart(result).text, /can’t read full messages/);
+    assert.match(textPart(result).text, /can’t search Spam or Trash or send email directly without review/);
   }
 });
 
@@ -733,7 +733,6 @@ test('list_calendar_events read continuation paginates while hasMore is true and
   });
   assert.equal(done.content[0].type, 'text');
 
-  // Hard cap at 4 paginated calls even if hasMore remains true.
   const capped = request('List all events', tools);
   for (let i = 1; i <= 4; i++) {
     capped.messages.push({
@@ -798,7 +797,6 @@ test('list_notes read continuation exposes list_notes and read_note only while h
     return { content: [{ type: 'text', text: 'Done.' }] };
   });
 
-  // Errors never enable retry pagination.
   r.messages.push({
     role: 'toolResult',
     toolName: 'list_notes',
@@ -828,7 +826,7 @@ test('list_calendar_events enforces plan domain and rejects mail queries', async
     return pick('list_calendar_events', { section: 'plan' });
   });
   assert.equal(mailCalls, 1);
-  assert.match(textPart(mailAttempt).text, /can’t read full messages/);
+  assert.match(textPart(mailAttempt).text, /can’t search Spam or Trash or send email directly without review/);
 });
 
 test('workspace brief preserves native hasMoreResults even when results length is small', () => {
@@ -873,7 +871,6 @@ test('narrow zero-match list_calendar_events triggers deterministic query-free r
   assert.equal(callPart(retried).name, 'list_calendar_events');
   assert.deepEqual(callPart(retried).arguments, { startDate: '2026-12-03', endDate: '2026-12-08' });
 
-  // Second empty result does not trigger infinite deterministic retries.
   r.messages.push(
     { role: 'assistant', content: [{ type: 'toolCall', id: 'c-2', name: 'list_calendar_events', arguments: { startDate: '2026-12-03', endDate: '2026-12-08' } }] },
     {
@@ -954,7 +951,6 @@ test('wide zero-match multi-word query deterministically narrows to first conten
   assert.equal(callPart(retried).name, 'list_calendar_events');
   assert.deepEqual(callPart(retried).arguments, { period: 'upcoming', query: 'PT' });
 
-  // Single-word wide zero-match falls through cleanly without dropping query.
   const single = request('Find upcoming Dentist appointments.', ['list_calendar_events', 'prepare_event']);
   single.messages.push(
     { role: 'assistant', content: [{ type: 'toolCall', id: 'c-w2', name: 'list_calendar_events', arguments: { period: 'upcoming', query: 'Dentist' } }] },
@@ -1256,7 +1252,6 @@ test('read_mail_attachments routes safely, disambiguates, guards against injecti
   assert.equal(callPart(first).name, 'read_mail_attachments');
   assert.deepEqual(callPart(first).arguments, { filename: 'fees.csv', sender: 'Noor' });
 
-  // Ambiguous Turn 1 -> Turn 2 ordinal selection.
   r.messages.push(
     { role: 'assistant', content: [{ type: 'toolCall', id: 'att-1', name: 'read_mail_attachments', arguments: { filename: 'fees.csv', sender: 'Noor' } }] },
     {
@@ -1277,7 +1272,6 @@ test('read_mail_attachments routes safely, disambiguates, guards against injecti
   assert.equal(callPart(chosen).name, 'read_mail_attachments');
   assert.equal(callPart(chosen).arguments.selectionKey, 'key-b');
 
-  // Extracted content synthesizes with tools: [] and untrusted-data warning, and redacts on later user turns.
   r.messages.push(
     { role: 'assistant', content: chosen.content },
     {
@@ -1309,7 +1303,6 @@ test('read_mail_attachments routes safely, disambiguates, guards against injecti
   });
   assert.match(textPart(answer).text, /45/);
 
-  // Follow-up turn redacts prior attachment tool result before reaching model.
   r.messages.push({ role: 'assistant', content: answer.content }, { role: 'user', text: 'Hi!' });
   await routeGeneration(r, async (input) => {
     const serialized = JSON.stringify(input.messages);
@@ -1317,7 +1310,6 @@ test('read_mail_attachments routes safely, disambiguates, guards against injecti
     return pick('conversation', { section: 'mail' });
   });
 
-  // Paired peer filtering uses deviceOnlyMailTools to strip all mail-evidence tools including read_mail_attachments.
   assert.ok(deviceOnlyMailTools.includes('read_mail_attachments'));
   assert.ok(deviceOnlyMailTools.includes('read_mail_thread'));
   assert.ok(deviceOnlyMailTools.includes('read_mail_inbox'));
@@ -1337,7 +1329,6 @@ test('read_mail_attachments routes safely, disambiguates, guards against injecti
 });
 
 test('routeGeneration preserves same-turn mail pagination and handles search_mail & calendar-to-mail continuations', async () => {
-  // 1. Same-turn inbox page 1 survives during page 2 synthesis while prior-turn mail is scrubbed.
   const inboxReq = request('List all unread emails across pages', ['read_mail_inbox']);
   inboxReq.messages.unshift(
     { role: 'user', text: 'Old turn question' },
@@ -1371,7 +1362,6 @@ test('routeGeneration preserves same-turn mail pagination and handles search_mai
   assert.match(seenMessages, /PAGE_2_EMAIL/);
   assert.match(textPart(pagedAnswer).text, /PAGE_1_EMAIL/);
 
-  // 2. search_mail continuation handles pagination & final synthesis directly.
   const searchReq = request('Find emails labeled Travel', ['search_mail', 'read_note']);
   searchReq.messages.push(
     { role: 'assistant', content: [{ type: 'toolCall', id: 'sm1', name: 'search_mail', arguments: { label: 'Travel' } }] },
@@ -1388,7 +1378,6 @@ test('routeGeneration preserves same-turn mail pagination and handles search_mai
   });
   assert.match(textPart(searchOut).text, /1 matching/);
 
-  // 3. list_calendar_events -> read_mail_thread continuation allowed when prompt references mail.
   const crossReq = request('Compare my December calendar against Kyle email', ['list_calendar_events', 'read_mail_thread', 'read_note']);
   crossReq.messages.push(
     { role: 'assistant', content: [{ type: 'toolCall', id: 'lc1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-31' } }] },
@@ -1405,7 +1394,6 @@ test('routeGeneration preserves same-turn mail pagination and handles search_mai
   });
   assert.equal(callPart(nextCross).name, 'read_mail_thread');
 
-  // 4. Mail operation selected with section 'notes' normalizes to 'mail' instead of tripping mailLimit.
   let normStep = 0;
   const promoReq = request('What coupon code is in the Partner Promo Note email?', ['read_mail_thread', 'read_note']);
   const promoCall = await routeGeneration(promoReq, async () =>
@@ -1415,7 +1403,6 @@ test('routeGeneration preserves same-turn mail pagination and handles search_mai
   );
   assert.equal(callPart(promoCall).name, 'read_mail_thread');
 
-  // 5. Plural "emails" in comparison requests goes through select_capability and passes maxThreads cleanly.
   let pluralCalls = 0;
   const pluralReq = request('Compare the two Roof Quote emails I received.', ['read_mail_thread', 'list_notes']);
   const pluralCall = await routeGeneration(pluralReq, async () =>
@@ -1427,7 +1414,6 @@ test('routeGeneration preserves same-turn mail pagination and handles search_mai
   assert.equal(callPart(pluralCall).name, 'read_mail_thread');
   assert.deepEqual(callPart(pluralCall).arguments, { query: 'Roof Quote', maxThreads: 2 });
 
-  // 6. Plain-text response on a follow-up over prior non-error read tool results synthesizes instead of failing closed.
   const followUpReq = request('When is my PT?', ['list_calendar_events', 'day_plan']);
   followUpReq.messages.push(
     { role: 'assistant', content: [{ type: 'toolCall', id: 'fcal1', name: 'list_calendar_events', arguments: { startDate: '2026-12-03' } }] },
@@ -1454,7 +1440,6 @@ test('new daily, health, task, routine, weather and podcast capabilities route c
     'read_workouts', 'read_sleep_health', 'list_tasks', 'prepare_task', 'read_routines', 'read_weather', 'read_podcasts',
   ];
 
-  // 1. All 7 new operations route cleanly to their section and tool.
   const cases: Array<{ prompt: string; op: string; section: string; pickSection?: string; args: Record<string, any> }> = [
     { prompt: 'How many workouts did I do this week?', op: 'read_workouts', section: 'workouts', args: { period: 'this_week' } },
     { prompt: 'How did I sleep last night and what is my HRV?', op: 'read_sleep_health', section: 'review', pickSection: 'workouts', args: { period: 'last_night', focus: 'all' } },
@@ -1477,7 +1462,6 @@ test('new daily, health, task, routine, weather and podcast capabilities route c
     assert.equal(callPart(out).name, item.op);
   }
 
-  // 2. Module-off fallback: omitting read_workouts & read_podcasts hides them from select_capability.
   let selectOps: string[] = [];
   let hiddenCalls = 0;
   const hiddenOut = await routeGeneration(
@@ -1493,7 +1477,6 @@ test('new daily, health, task, routine, weather and podcast capabilities route c
   assert.equal(selectOps.includes('read_podcasts'), false);
   assert.equal(textPart(hiddenOut).type, 'text');
 
-  // 3. Unsupported mutations on new domains remain refused without invoking a second inference.
   for (const blocked of [
     'Complete my morning routine',
     'Delete my dentist reminder',
@@ -1510,7 +1493,6 @@ test('new daily, health, task, routine, weather and podcast capabilities route c
     assert.match(textPart(out).text, /can’t/);
   }
 
-  // 4. Follow-up synthesis over prior non-error new-domain tool results succeeds cleanly.
   const followUp = request('How far did I run this week?', fullTools);
   followUp.messages.push(
     { role: 'assistant', content: [{ type: 'toolCall', id: 'wk1', name: 'read_workouts', arguments: { period: 'this_week' } }] },
@@ -1545,8 +1527,6 @@ test('routeGeneration supports multi-domain secondaryOperations for read-only br
     'read_mail_inbox',
   ];
 
-  // 1. Compound briefing choosing primary day_plan + secondary read_weather & list_tasks promotes day_plan -> list_calendar_events
-  //    and exposes only one secondary read tool at a time (never write tools), then synthesizes with tools: [].
   const briefingPrompt = 'Give me a morning briefing: what is on my schedule, my overdue tasks, and today weather?';
   let step1Calls = 0;
   const firstCall = await routeGeneration(request(briefingPrompt, fullTools), async (next) => {
@@ -1564,7 +1544,6 @@ test('routeGeneration supports multi-domain secondaryOperations for read-only br
   assert.equal(step1Calls, 2);
   assert.equal(callPart(firstCall).name, 'list_calendar_events');
 
-  // Continuation 1 -> fetches read_weather (skips prepare_task because write tools are excluded from secondary reads).
   const req2 = request(briefingPrompt, fullTools);
   req2.messages.push(
     { role: 'assistant', content: [callPart(firstCall)] },
@@ -1580,7 +1559,6 @@ test('routeGeneration supports multi-domain secondaryOperations for read-only br
   });
   assert.equal(callPart(secondCall).name, 'read_weather');
 
-  // Continuation 2 -> fetches list_tasks.
   const req3 = request(briefingPrompt, fullTools);
   req3.messages.push(
     { role: 'assistant', content: [callPart(firstCall)] },
@@ -1597,7 +1575,6 @@ test('routeGeneration supports multi-domain secondaryOperations for read-only br
   });
   assert.equal(callPart(thirdCall).name, 'list_tasks');
 
-  // Continuation 3 -> all secondary domains fetched; synthesizes with tools: [].
   const req4 = request(briefingPrompt, fullTools);
   req4.messages.push(
     { role: 'assistant', content: [callPart(firstCall)] },
@@ -1625,7 +1602,6 @@ test('routeGeneration folds parallel read-only select_capability calls and fails
     'open_page',
   ];
 
-  // 1. Concurrent read_weather + list_tasks folds cleanly and sequences the secondary read.
   const briefingPrompt = "today's weather and my overdue reminders";
   let stepCalls = 0;
   const firstCall = await routeGeneration(request(briefingPrompt, tools), async (next) => {
@@ -1661,7 +1637,6 @@ test('routeGeneration folds parallel read-only select_capability calls and fails
   });
   assert.equal(callPart(secondCall).name, 'list_tasks');
 
-  // 2. Concurrent read_workouts + read_sleep_health folds cleanly with cross-section targets.
   let healthCalls = 0;
   const healthCall = await routeGeneration(request('workouts this week and sleep last night', tools), async (next) => {
     healthCalls++;
@@ -1681,7 +1656,6 @@ test('routeGeneration folds parallel read-only select_capability calls and fails
   });
   assert.equal(callPart(healthCall).name, 'read_workouts');
 
-  // 3. Any write or navigation operation mixed into multiple select_capability calls fails closed.
   const writeMixOut = await routeGeneration(request('save a note and open notes', tools), async () => ({
     content: [
       ...pick('create_note', { section: 'notes' }).content,
@@ -1690,7 +1664,6 @@ test('routeGeneration folds parallel read-only select_capability calls and fails
   }));
   assert.equal(textPart(writeMixOut).text, 'What would you like me to do?');
 
-  // 4. Non-empty requirements in any concurrent call also fails closed (except hallucinated recurrence/multiple_timezones on read ops).
   const reqMixOut = await routeGeneration(request('check weather and tasks', tools), async () => ({
     content: [
       ...pick('read_weather', { section: 'plan', requirements: ['date'] }).content,
@@ -1711,7 +1684,6 @@ test('routeGeneration folds parallel read-only select_capability calls and fails
 test('routeGeneration deduplicates duplicate Stage-2 single read calls and ignores hallucinated scheduling requirements on read ops', async () => {
   const tools = ['list_calendar_events', 'read_weather', 'read_workouts', 'read_sleep_health', 'prepare_event', 'open_page'];
 
-  // 1. Duplicate Stage-2 calls to a single allowed read tool collapse to the first call.
   let stage = 0;
   const dedupedWeather = await routeGeneration(request('Weather today?', tools), async () => {
     stage++;
@@ -1725,7 +1697,6 @@ test('routeGeneration deduplicates duplicate Stage-2 single read calls and ignor
   });
   assert.equal(callPart(dedupedWeather).name, 'read_weather');
 
-  // 2. Duplicate Stage-2 write calls still fail closed.
   let writeStage = 0;
   const dupWrite = await routeGeneration(request('Draft Lunch tomorrow at 13:00', tools), async () => {
     writeStage++;
@@ -1739,8 +1710,6 @@ test('routeGeneration deduplicates duplicate Stage-2 single read calls and ignor
   });
   assert.equal(textPart(dupWrite).text, 'What would you like me to do?');
 
-  // 3. Hallucinated multiple_timezones/recurrence on read_workouts + read_sleep_health or list_calendar_events are ignored,
-  //    while existing_record_change on reads and multiple_timezones on prepare_event remain blocked.
   let hsCalls = 0;
   const healthRead = await routeGeneration(request('Show my workouts this week and sleep last night.', tools), async (next) => {
     hsCalls++;
@@ -1777,7 +1746,6 @@ test('defensive write negations do not block mail reads while affirmative mail m
     r.tools.find((t) => t.name === 'open_page')!.parameters.properties!.section = { type: 'string', enum: ['plan', 'mail'] };
     return r;
   };
-  // Defensive negation ("do not create reminders") must still route to read_mail_thread.
   const safeRead = await routeGeneration(
     mailRequest('Check my Partner Promo Note emails and do not create reminders.'),
     async (next) =>
@@ -1787,21 +1755,18 @@ test('defensive write negations do not block mail reads while affirmative mail m
   );
   assert.equal(callPart(safeRead).name, 'read_mail_thread');
 
-  // Affirmative mail mutation ("delete ... and unsubscribe") still blocks.
   const blockedDelete = await routeGeneration(
     mailRequest('Delete the Weekly Design Digest email and unsubscribe me.'),
     async () => pick('read_mail_thread', { section: 'mail' }),
   );
   assert.match(textPart(blockedDelete).text, /can’t/);
 
-  // Explicit read prohibition ("do not read emails") still blocks.
   const blockedExplicit = await routeGeneration(
     mailRequest('Do not read my emails in inbox.'),
     async () => pick('read_mail_inbox', { section: 'mail' }),
   );
   assert.match(textPart(blockedExplicit).text, /can’t/);
 
-  // Raw tool markup on a follow-up turn is rejected rather than accepted as plain conversation.
   const reqWithPriorRead = request('And tomorrow?', ['list_calendar_events', 'find_free_time']);
   reqWithPriorRead.messages.unshift(
     { role: 'user', text: 'What is on today?' },
@@ -1815,7 +1780,6 @@ test('defensive write negations do not block mail reads while affirmative mail m
 });
 
 test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers attachment cache checks, normalizes free time bounds, and pairs schedule with reminders', async () => {
-  // 1. Non-note tool continuations (calendar / tasks) exclude read_note and drop the verbose routing instructions while preserving requestClock.
   const longRoutingInstructions =
     '<current-clock>{"date":"2026-11-30","timeZone":"America/New_York","utcOffsetSeconds":-18000}</current-clock>\nVerbose routing instructions NEVER MENTION XYZ';
   for (const [toolName, payload] of [
@@ -1836,8 +1800,6 @@ test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers 
     });
   }
 
-  // 2. Stage-1 unavailable / needsUnavailableData on cached attachment read recovers to read_mail_attachments,
-  //    while download/spam requests remain refused with no tool calls.
   let attCalls = 0;
   const attReq = request('Can you read audit-2026.pdf from my Quarterly Tax Audit Packet email?', ['read_mail_attachments', 'read_mail_thread']);
   const attCall = await routeGeneration(attReq, async () =>
@@ -1859,7 +1821,6 @@ test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers 
   );
   assert.equal(spamOut.content[0].type, 'text');
 
-  // 3. Stage-2 find_free_time normalizes clock/period bounds and drops malformed values.
   let freeCalls = 0;
   const freeOut = await routeGeneration(
     request('Find a 45 minute opening on 2026-12-04 in the afternoon if free', ['find_free_time']),
@@ -1880,7 +1841,6 @@ test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers 
   );
   assert.deepEqual(callPart(namedFree).arguments, { date: '2026-12-04', after: '12:00', before: '17:00', durationMinutes: 30 });
 
-  // 4. Compound schedule + reminders auto-enqueues list_calendar_events before list_tasks completes synthesis.
   const schedTasksTools = ['list_calendar_events', 'day_plan', 'list_tasks', 'read_note'];
   let stCalls = 0;
   const schedPrompt = 'What’s on my schedule and reminders today?';
@@ -1901,8 +1861,6 @@ test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers 
   });
   assert.equal(callPart(stSecond).name, 'list_calendar_events');
 
-  // Non-mail secondary read (e.g. list_tasks after list_calendar_events, read_weather after list_calendar_events)
-  // always receives a clean single-user-message extraction request so Apple 4K does not synthesize early.
   let planTodayCalls = 0;
   const planTodayFirst = await routeGeneration(request(schedPrompt, schedTasksTools), async () =>
     planTodayCalls++ === 0 ? pick('day_plan', { section: 'plan' }) : response('list_calendar_events', { startDate: 'today' }),
@@ -1920,7 +1878,6 @@ test('non-note synthesis excludes read_note, shrinks synthesis prompt, recovers 
   });
   assert.equal(callPart(planTodaySecond).name, 'list_tasks');
 
-  // Defensive task negation must NOT auto-enqueue list_tasks on calendar queries.
   let negCalls = 0;
   const negPrompt = 'Check my schedule today and do not create reminders.';
   const negReq = request(negPrompt, schedTasksTools);
@@ -1947,7 +1904,6 @@ test('compacted 4K history preserves pending secondary read target and original 
   );
   assert.equal(callPart(firstCall).name, 'list_calendar_events');
 
-  // Simulate Pi 4K CompactionTask replacing messages[0] with a compaction summary before the secondary read step.
   const compactedCont = request(
     'The conversation history before this point has been compacted: summary of prior context.',
     schedTasksTools,
@@ -1968,7 +1924,6 @@ test('compacted 4K history preserves pending secondary read target and original 
   });
   assert.equal(callPart(secondCall).name, 'list_tasks');
 
-  // After secondary read finishes, synthesis runs with no tools and clears pending target.
   compactedCont.messages.push(
     { role: 'assistant', content: [callPart(secondCall)] },
     {
@@ -1983,4 +1938,144 @@ test('compacted 4K history preserves pending secondary read target and original 
     return { content: [{ type: 'text', text: 'You have 2 calendar events and no open tasks today.' }] };
   });
   assert.equal(textPart(synth).type, 'text');
+});
+
+test('routeGeneration supports recurring/guest events, event edit/cancel/RSVP, contact lookup handoff, booking link, mail draft/reply/triage, download, remote search, and refuses unreviewed send', async () => {
+  const richTools: NativeToolDefinition[] = [
+    {
+      name: 'prepare_event',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          day: { type: 'string' },
+          time: { type: 'string' },
+          calendar: { type: 'string' },
+          guests: { type: 'array', items: { type: 'string' } },
+          recurrence: { type: 'string', enum: ['daily', 'weekdays', 'weekly', 'monthly', 'yearly'] },
+          recurrenceWeekdays: { type: 'array', items: { type: 'string' } },
+        },
+        additionalProperties: false,
+      },
+    },
+    { name: 'prepare_event_update', parameters: { type: 'object', properties: { eventKey: { type: 'string' }, eventTitle: { type: 'string' }, eventDay: { type: 'string' }, newDay: { type: 'string' }, newTime: { type: 'string' } }, additionalProperties: false } },
+    { name: 'prepare_event_cancel', parameters: { type: 'object', properties: { eventKey: { type: 'string' }, eventTitle: { type: 'string' }, eventDay: { type: 'string' }, scope: { type: 'string' } }, additionalProperties: false } },
+    { name: 'prepare_event_rsvp', parameters: { type: 'object', properties: { eventKey: { type: 'string' }, eventTitle: { type: 'string' }, response: { type: 'string', enum: ['accepted', 'declined', 'tentative'] } }, required: ['response'], additionalProperties: false } },
+    { name: 'search_contacts', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false } },
+    { name: 'read_booking_link', parameters: { type: 'object', properties: { includeTypes: { type: 'boolean' } }, additionalProperties: false } },
+    { name: 'prepare_mail_draft', parameters: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' } }, subject: { type: 'string' }, body: { type: 'string' } }, required: ['to', 'subject', 'body'], additionalProperties: false } },
+    { name: 'prepare_mail_reply', parameters: { type: 'object', properties: { selectionKey: { type: 'string' }, query: { type: 'string' }, mode: { type: 'string' }, body: { type: 'string' } }, required: ['body'], additionalProperties: false } },
+    { name: 'prepare_mail_triage', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' }, label: { type: 'string' }, snoozeUntilDay: { type: 'string' }, snoozeUntilTime: { type: 'string' } }, required: ['action'], additionalProperties: false } },
+    { name: 'read_mail_attachments', parameters: { type: 'object', properties: { query: { type: 'string' }, filename: { type: 'string' }, download: { type: 'boolean' } }, additionalProperties: false } },
+    { name: 'search_mail', parameters: { type: 'object', properties: { query: { type: 'string' }, includeRemote: { type: 'boolean' } }, additionalProperties: false } },
+    { name: 'read_mail_thread', parameters: { type: 'object', properties: { query: { type: 'string' }, includeRemote: { type: 'boolean' } }, additionalProperties: false } },
+    { name: 'open_page', parameters: { type: 'object', properties: { section: { type: 'string', enum: ['plan', 'mail'] } }, additionalProperties: false } },
+  ];
+  const reqWith = (messages: NativeModelRequest['messages']): NativeModelRequest => ({ instructions: 'Context', messages, tools: richTools });
+
+  let recStep = 0;
+  const recOut = await routeGeneration(reqWith([{ role: 'user', text: 'Add weekly yoga every Tuesday at 07:00.' }]), async () =>
+    recStep++ === 0
+      ? pick('prepare_event', { requirements: ['recurrence'], section: 'plan' })
+      : response('prepare_event', { title: 'Yoga', day: 'tuesday', time: '07:00', recurrence: 'weekly', recurrenceWeekdays: ['TU'], dayEvidence: '' }),
+  );
+  assert.equal(callPart(recOut).name, 'prepare_event');
+  assert.equal(callPart(recOut).arguments.recurrence, 'weekly');
+
+  let upStep = 0;
+  const upOut = await routeGeneration(reqWith([{ role: 'user', text: 'Move PT with Kyle to Thursday at 14:00.' }]), async () =>
+    upStep++ === 0
+      ? pick('prepare_event_update', { requirements: ['existing_record_change'], section: 'plan' })
+      : response('prepare_event_update', { eventTitle: 'PT with Kyle', newDay: 'thursday', newTime: '14:00' }),
+  );
+  assert.equal(callPart(upOut).name, 'prepare_event_update');
+
+  let cancelStep = 0;
+  const cancelOut = await routeGeneration(reqWith([{ role: 'user', text: 'Cancel Dentist appointment tomorrow.' }]), async () =>
+    cancelStep++ === 0
+      ? pick('prepare_event_cancel', { requirements: ['existing_record_change'], section: 'plan' })
+      : response('prepare_event_cancel', { eventTitle: 'Dentist appointment', eventDay: 'tomorrow', scope: 'occurrence' }),
+  );
+  assert.equal(callPart(cancelOut).name, 'prepare_event_cancel');
+
+  let rsvpStep = 0;
+  const rsvpOut = await routeGeneration(reqWith([{ role: 'user', text: 'Accept Team Sync invite.' }]), async () =>
+    rsvpStep++ === 0
+      ? pick('prepare_event_rsvp', { section: 'plan' })
+      : response('prepare_event_rsvp', { eventTitle: 'Team Sync', response: 'accepted' }),
+  );
+  assert.equal(callPart(rsvpOut).name, 'prepare_event_rsvp');
+
+  let lookupStep = 0;
+  const promptDraft = 'Draft an email to Sam about Q3 planning.';
+  const contactCallOut = await routeGeneration(reqWith([{ role: 'user', text: promptDraft }]), async (next) => {
+    if (lookupStep++ === 0) return pick('prepare_mail_draft', { section: 'mail' });
+    assert.deepEqual(next.tools.map((t) => t.name), ['prepare_mail_draft', 'search_contacts']);
+    return response('search_contacts', { query: 'Sam' });
+  });
+  assert.equal(callPart(contactCallOut).name, 'search_contacts');
+  const draftAfterLookup = await routeGeneration(
+    reqWith([
+      { role: 'user', text: promptDraft },
+      { role: 'assistant', content: [callPart(contactCallOut)] },
+      { role: 'toolResult', toolCallId: callPart(contactCallOut).id, toolName: 'search_contacts', text: '{"contacts":[{"name":"Sam Rivera","email":"sam@plan.example"}]}' },
+    ]),
+    async (next) => {
+      assert.deepEqual(next.tools.map((t) => t.name), ['prepare_mail_draft']);
+      return response('prepare_mail_draft', { to: ['sam@plan.example'], subject: 'Q3 planning', body: 'Let us align on Q3.' });
+    },
+  );
+  assert.equal(callPart(draftAfterLookup).name, 'prepare_mail_draft');
+  assert.deepEqual(callPart(draftAfterLookup).arguments.to, ['sam@plan.example']);
+
+  let bookStep = 0;
+  const bookOut = await routeGeneration(reqWith([{ role: 'user', text: 'What is my booking link?' }]), async () =>
+    bookStep++ === 0 ? pick('read_booking_link', { section: 'settings' }) : response('read_booking_link', { includeTypes: true }),
+  );
+  assert.equal(callPart(bookOut).name, 'read_booking_link');
+
+  let triageStep = 0;
+  const triageMissingSnooze = await routeGeneration(reqWith([{ role: 'user', text: 'Snooze the budget email.' }]), async () =>
+    triageStep++ === 0 ? pick('prepare_mail_triage', { section: 'mail' }) : response('prepare_mail_triage', { action: 'snooze', query: 'budget' }),
+  );
+  assert.equal(textPart(triageMissingSnooze).type, 'text');
+  assert.match(textPart(triageMissingSnooze).text, /When should I snooze/);
+
+  let attDlStep = 0;
+  const attDl = await routeGeneration(reqWith([{ role: 'user', text: 'Download audit-2026.pdf from Sam.' }]), async () =>
+    attDlStep++ === 0
+      ? pick('unavailable', { section: 'mail', needsUnavailableData: true })
+      : response('read_mail_attachments', { filename: 'audit-2026.pdf', sender: 'Sam' }),
+  );
+  assert.equal(callPart(attDl).name, 'read_mail_attachments');
+  assert.equal(callPart(attDl).arguments.download, true);
+
+  let attCachedStep = 0;
+  const attCached = await routeGeneration(reqWith([{ role: 'user', text: 'Read audit-2026.pdf from Sam.' }]), async () =>
+    attCachedStep++ === 0
+      ? pick('read_mail_attachments', { section: 'mail' })
+      : response('read_mail_attachments', { filename: 'audit-2026.pdf', sender: 'Sam', download: false }),
+  );
+  assert.equal(callPart(attCached).arguments.download, undefined);
+
+  const emptyRemoteRetry = await routeGeneration(
+    reqWith([
+      { role: 'user', text: 'Find emails about Solar Project' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'sm1', name: 'search_mail', arguments: { query: 'Solar Project' } }] },
+      { role: 'toolResult', toolCallId: 'sm1', toolName: 'search_mail', text: JSON.stringify({ action: { kind: 'search', section: 'mail', results: [], matchCount: 0 } }) },
+    ]),
+    async (next) => {
+      assert.deepEqual(next.tools.map((t) => t.name), ['search_mail']);
+      assert.match(next.instructions, /includeRemote: true/);
+      return response('search_mail', { query: 'Solar Project', includeRemote: true });
+    },
+  );
+  assert.equal(callPart(emptyRemoteRetry).arguments.includeRemote, true);
+
+  const refusedSend = await routeGeneration(
+    reqWith([{ role: 'user', text: 'Send an email to Kyle right now without letting me review it.' }]),
+    async () => pick('prepare_mail_draft', { section: 'mail' }),
+  );
+  assert.equal(refusedSend.content[0].type, 'text');
+  assert.match(textPart(refusedSend).text, /can’t/);
 });

@@ -35,8 +35,6 @@ def make_plan(version, current_build, tags, commit, channel="stable", uploaded=(
         match = re.fullmatch(r'mac(?:-beta)?-v[0-9.]+-(\d+)', tag)
         if match:
             builds.append(int(match[1]))
-    # A build uploaded to App Store Connect without a Mac tag (an App Review fix, the App Store
-    # app) has its number taken too. A chosen higher number skips free ones (reserved elsewhere).
     builds += [int(b) for b in uploaded]
     build = max(builds) + 1
     if at_least is not None:

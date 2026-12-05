@@ -15,8 +15,6 @@ class RegressionTests(unittest.TestCase):
         self.policy = json.loads(gate.POLICY.read_text())
         self.bundle = dict(environment=copy.deepcopy(self.policy['environment']), cases={
             c['name']: json.loads((ROOT / c['reference']).read_text()) for c in self.policy['cases']})
-        # The historical comparison values predate raw samples and host monitoring.
-        # Construct a current, fully evidenced input for these evaluator unit tests.
         for case in self.bundle['cases'].values():
             case['hostMonitor'] = {'clean': True, 'samples': 2, 'overlappingDeveloperProcesses': [], 'errors': []}
             for metric in case['metrics']:

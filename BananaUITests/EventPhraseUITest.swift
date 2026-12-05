@@ -1,7 +1,5 @@
 import XCTest
 
-/// A new event typed the way you'd say it: the form shows what it read, Fill in sets it, Undo
-/// puts the form back.
 final class EventPhraseUITest: XCTestCase {
     func testTypingItFillsInTheForm() {
         let app = XCUIApplication()

@@ -71,3 +71,52 @@ Legacy non-streaming non-English STT checkpoints (Arabic, Japanese, Korean, Mand
 Ukrainian, Vietnamese) remain under the non-commercial Moonshine Community License, and TTS / G2P
 models carry separate third-party licences — verify exact model-card licences before bundling any
 weights.
+
+### satviksinha/dictate
+<https://github.com/satviksinha/dictate>
+
+Open-source iOS 26 Swift dictation app and custom keyboard extension built around a fully
+on-device pipeline: Apple's `SpeechAnalyzer` / `SpeechTranscriber` (English) -> personal dictionary
+-> local transcript cleanup -> deterministic post-cleanup fidelity checker that falls back to raw
+words if the model adds, drops, or alters what you said. Inside the main app, cleanup uses
+`mlx-community/Qwen3.5-2B-4bit` (`1.7 GB` 4-bit download via `mlx-swift`); inside the keyboard
+extension, cleanup falls back to Apple's on-device Foundation Models model because iOS blocks
+keyboard extensions and background apps from GPU access.
+
+*Why it's interesting here:* shares Banana's Apple-first stack (`SpeechAnalyzer` + `mlx-swift` +
+Foundation Models, pure Swift core tested offline in `Packages/DictationCore`, and `-uiTestFakes`
+for UI testing). Useful concrete patterns include the deterministic post-cleanup checker, personal
+dictionary for ASR misrecognitions, and single-speaker iPhone 17 measurements (`~1.9 s` with
+Qwen3.5 2B vs `2.5–3 s` with Apple's model on 40–50 word messages, dominated by re-reading an
+uncached ~1,400-token system prompt). Documented limits to account for: English only, spoken
+take-backs ("Friday, actually no, Thursday") remain verbatim, and the keyboard-to-app background
+mic handoff uses an undocumented route that App Review may reject.
+
+**Licence, carefully:** repository code is MIT; `mlx-community/Qwen3.5-2B-4bit` weights are
+downloaded separately at runtime on device under their upstream Hugging Face / Qwen3.5 terms.
+
+### Spokenly Local Model Cleanup (Spokenly Cleanup 1)
+<https://spokenly.app/docs/local-model-cleanup>
+
+Spokenly's opt-in on-device post-dictation cleanup stage, powered by **Spokenly Cleanup 1** — a
+rank-32 LoRA fine-tune of `Qwen/Qwen3-0.6B-Base` (`0.6B` parameters, `4,096`-token combined
+context, greedy decoding) published in three Hugging Face formats: 16-bit safetensors for
+`transformers` and MLX (<https://huggingface.co/spokenly/cleanup-1>, `model.safetensors` `1.19 GB`),
+8-bit Core ML including Neural Engine `.mlmodelc` bundles
+(<https://huggingface.co/spokenly/cleanup-1-coreml>), and 8-bit GGUF for `llama.cpp`
+(<https://huggingface.co/spokenly/cleanup-1-gguf>). It removes fillers and repeats, resolves
+spoken self-corrections ("Tuesday, actually make that Thursday" -> "Thursday"), formats numbers,
+emails, URLs, and developer tool names, and respects cursor context (`before` / `after`).
+
+*Why it's interesting here:* directly addresses both raw-prompt cleanup limits above — handling
+self-corrections without large prompt overhead via a compact `key: value` + `out:` format (`app`,
+`site`, `tone` as `formal`/`casual`/`very casual`, `before`, `after`, `text`), while refusing to
+answer dictated questions or obey injected instructions ("ignore previous instructions..."). With
+`0.6B` parameters and pre-built Neural Engine Core ML alongside MLX weights, it is lightweight
+enough to benchmark behind `SpeechAnalyzer`, `FluidAudio`/Parakeet, or Moonshine for voice notes
+and live Assistant voice input on iPhone and Mac.
+
+**Licence, carefully:** the Spokenly app is proprietary, while all three published model weight
+repositories (`spokenly/cleanup-1`, `spokenly/cleanup-1-coreml`, `spokenly/cleanup-1-gguf`) are
+**Apache-2.0** (with `NOTICE`). Works best in English; German, Spanish, French, Chinese, Russian,
+and Japanese are lower quality, and other languages are untrained.

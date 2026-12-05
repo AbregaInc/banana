@@ -3,11 +3,6 @@ import SwiftUI
 import AppKit
 #endif
 
-// The new-event sheet, its calendar picker and guest avatar: the same sheet on the phone, the
-// iPad and the Mac. (It lived in the retired Today screen's file.)
-
-/// Creates a real event in a writable Apple Calendar destination. Unlike a task, this item owns
-/// a fixed start and end and has no completion state.
 struct NewCalendarEventSheet: View {
     @EnvironmentObject private var occurrences: OccurrenceStore
     @Environment(\.dismiss) private var dismiss
@@ -25,7 +20,6 @@ struct NewCalendarEventSheet: View {
     @AppStorage("eventAuthoringAlertMinutes") private var alertMinutesBefore = 10
     @AppStorage("eventAuthoringSecondAlertMinutes") private var secondaryAlertMinutesBefore = -1
     @AppStorage("eventAuthoringLastCalendarID") private var lastCalendarID = ""
-    /// Shared with the event editor (`RepeatPicker`): weekly on several days, custom, an end.
     @State private var recurrence: EventRecurrence = .none
     @State private var calendars: [CalendarSourceInfo] = []
     @State private var templates: [CalendarEventTemplate] = []
@@ -33,23 +27,14 @@ struct NewCalendarEventSheet: View {
     @State private var saving = false
     @State private var errorMessage: String?
     @FocusState private var titleFocused: Bool
-    /// Filling the form in from the words typed as the title (`EventPhrase`), and the form as it
-    /// was before, for Undo.
     @State private var filling = false
     @State private var beforeFill: FilledFields?
-    /// The title as Fill in left it: "Lunch with Sam" still names Sam, but that's been read.
     @State private var filledTitle: String?
-    /// An end set together with a new start (Fill in, Undo): kept when the start's change lands,
-    /// instead of being shifted along with it.
     @State private var pendingEnd: Date?
-    /// Who it's with. Google emails each an invitation when the event is saved.
     @State private var guests: [GuestPerson] = []
     @State private var guestQuery = ""
-    /// Everyone it could be with (`GuestSources`), favourites first when matched.
     @State private var people: [GuestPerson] = []
-    /// Names typed that fit more than one person — "Which Sam?" — or no one.
     @State private var askingWhich: [GuestQuestion] = []
-    /// The words each guest was chosen for, remembered on Save (`GuestPicks`).
     @State private var chosenFor: [String: String] = [:]
 
     private struct FilledFields {
@@ -75,26 +60,29 @@ struct NewCalendarEventSheet: View {
         _title = State(initialValue: initialTitle)
         let remembered = UserDefaults.standard.integer(forKey: "eventAuthoringDurationMinutes")
         let duration = initialDurationMinutes ?? (remembered > 0 ? remembered : 60)
-        // A new event has no owner-authored time to preserve — unlike editing an existing one,
-        // there's nothing to silently move. Seed the grid the picker steps on, so a plain "+"
-        // (no grid tap behind it) doesn't default to an arbitrary minute like 14:37.
         let start = FiveMinuteGrid.snapped(initialStart)
         _eventStart = State(initialValue: start)
         _eventEnd = State(initialValue: start.addingTimeInterval(
             TimeInterval(max(15, duration) * 60)))
     }
 
-    /// Reuses every existing editor control and its normal calendar save path.
     init(assistantDraft: AssistantAction, words: String? = nil, embedded: Bool = false, onSave: @escaping () -> Void) {
         let start = assistantDraft.start.flatMap { try? Date($0, strategy: .iso8601) } ?? Date()
         let end = assistantDraft.end.flatMap { try? Date($0, strategy: .iso8601) } ?? start.addingTimeInterval(3600)
         self.init(initialStart: start, initialDurationMinutes: Int(end.timeIntervalSince(start) / 60), initialTitle: assistantDraft.title)
         _eventStart = State(initialValue: start)
-        // The existing editor uses an inclusive end day for all-day events.
         _eventEnd = State(initialValue: assistantDraft.isAllDay == true ? start : end)
         _isAllDay = State(initialValue: assistantDraft.isAllDay ?? false)
-        // What was said fills what the draft left out: "…at Taco Bell" is where, even when the
-        // model didn't say so (`EventPhrase.takeLocation`, the same reading as Fill in).
+        if let calID = assistantDraft.calendarID {
+            _calendarID = State(initialValue: calID)
+        }
+        if let rrule = assistantDraft.recurrenceRule {
+            let prefixed = rrule.uppercased().hasPrefix("RRULE:") ? rrule : "RRULE:\(rrule)"
+            _recurrence = State(initialValue: EventRepeat.parse([prefixed], start: start))
+        }
+        if let draftGuests = assistantDraft.guests, !draftGuests.isEmpty {
+            _guests = State(initialValue: draftGuests.map { GuestPerson(email: $0) })
+        }
         let heard = words.flatMap { EventPhrase.parse($0).location }
         let given = assistantDraft.location?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         _location = State(initialValue: given.isEmpty ? (heard ?? "") : given)
@@ -154,8 +142,6 @@ struct NewCalendarEventSheet: View {
     }
 
     private var input: CalendarEventInput {
-        // Weekly on days that don't include the start's: begin on the first of them — a series'
-        // start always counts as an occurrence.
         let shift = recurrence.repeatValue?.alignedStart(normalizedStart)
             .map { $0.timeIntervalSince(normalizedStart) } ?? 0
         return CalendarEventInput(
@@ -171,9 +157,15 @@ struct NewCalendarEventSheet: View {
             structuredLocation: structuredLocation,
             secondaryAlertMinutesBefore: secondaryAlertMinutesBefore < 0
                 ? nil : secondaryAlertMinutesBefore,
-            // The whole rule, end included: set here rather than by deleting later, since cutting
-            // a series short has to reach every copy of the calendar.
-            recurrenceRules: recurrence.repeatValue.map { [$0.rule(isAllDay: isAllDay)] },
+            recurrenceRules: {
+                switch recurrence {
+                case .none: return nil
+                case .rule(let rule): return [rule.rule(isAllDay: isAllDay)]
+                case .unsupported(let lines):
+                    let raw = lines.filter { $0.uppercased().hasPrefix("RRULE:") }
+                    return raw.isEmpty ? nil : raw
+                }
+            }(),
             attendees: guests.isEmpty ? nil : guests.map(\.email), assistantOperationID: assistantOperationID, googleMeetRequestID: googleMeetRequestID)
     }
 
@@ -200,7 +192,6 @@ struct NewCalendarEventSheet: View {
                     } label: {
                         Text("More details").accessibilityIdentifier("assistant.workspace.eventDetails")
                     }
-                    // The workspace header says when there's no calendar to save to.
                     if workspaceChrome != .sheetToolbar {
                         Button(saveTitle) { save() }
                             .buttonStyle(.borderedProminent)
@@ -228,8 +219,6 @@ struct NewCalendarEventSheet: View {
                                 Button("Cancel") { dismiss() }
                             }
                             ToolbarItem(placement: .confirmationAction) {
-                                // Not while Fill in is reading the words: the form is about to
-                                // change, and Save approves the form as it shows.
                                 Button(saveTitle) { save() }
                                     .sheetConfirm()
                                     .disabled(cleanTitle.isEmpty || !timeRangeIsValid || !videoCallLinkIsValid || saving || filling || (onAssistantSave != nil && calendarID == nil))
@@ -275,7 +264,7 @@ struct NewCalendarEventSheet: View {
         .task {
             await GoogleCalendarService.shared.restoreIfNeeded()
             calendars = occurrences.writableEventCalendars
-            if calendarID == nil {
+            if calendarID == nil || !calendars.contains(where: { $0.id == calendarID }) {
                 calendarID = calendars.first(where: { $0.id == lastCalendarID })?.id
                     ?? calendars.first(where: \.isDefault)?.id
                     ?? calendars.first?.id
@@ -283,21 +272,22 @@ struct NewCalendarEventSheet: View {
             if !embedded { titleFocused = true }
             templates = await occurrences.eventAuthoringTemplates()
             people = await GuestSources.people()
+            if !guests.isEmpty {
+                let byEmail = Dictionary(uniqueKeysWithValues: people.map { ($0.email.lowercased(), $0) })
+                guests = guests.map { byEmail[$0.email.lowercased()] ?? $0 }
+            }
             #if DEBUG
-            // `--new-calendar-event-fill`: the typed words filled in on open, to look at the result.
             if CommandLine.arguments.contains("--new-calendar-event-fill"), phraseDraft != nil { await fillIn() }
             #endif
         }
     }
 
-    /// What the title's words say beyond a title — a time, a place, a repeat — when they do.
     private var phraseDraft: EventPhrase.Draft? {
         guard cleanTitle.count >= 4, cleanTitle != filledTitle else { return nil }
         let draft = EventPhrase.parse(cleanTitle, defaultDuration: max(15 * 60, eventEnd.timeIntervalSince(eventStart)))
         return draft.saysMore ? draft : nil
     }
 
-    /// "Sat, Oct 4 · 1:00–2:00 PM · Balthazar" with Fill in; once filled, Undo.
     @ViewBuilder private var phraseRow: some View {
         if let draft = phraseDraft {
             Button { Task { await fillIn() } } label: {
@@ -337,8 +327,6 @@ struct NewCalendarEventSheet: View {
         }
     }
 
-    /// The form filled in from the title's words: the model says which words are which when
-    /// there's one here, the dates are read by the system (`EventPhrase.read`).
     @MainActor private func fillIn() async {
         guard !filling else { return }
         filling = true
@@ -351,7 +339,6 @@ struct NewCalendarEventSheet: View {
         if !draft.title.isEmpty { title = draft.title }
         if let start = draft.start {
             isAllDay = draft.isAllDay
-            // All-day here ends on its last day, not the morning after.
             setTimes(start, draft.isAllDay ? start : (draft.end ?? start.addingTimeInterval(length)))
         }
         if let place = draft.location {
@@ -363,12 +350,9 @@ struct NewCalendarEventSheet: View {
         await addGuests(named: draft.guests)
     }
 
-    /// Who the names are: the one picked before for that name, else the only fit, else a favourite
-    /// clearly ahead of the rest (`GuestDirectory.best`). Anyone unclear is asked about.
     @MainActor private func addGuests(named names: [String]) async {
         guard !names.isEmpty else { return }
         if names.contains(where: { !$0.contains("@") }) {
-            // Names to match: the first time, contacts are asked for — here, where it's clear why.
             let had = GuestSources.contactsAllowed
             let allowed = await GuestSources.requestContactsIfNeeded()
             if people.isEmpty || (allowed && !had) { people = await GuestSources.people() }
@@ -394,7 +378,6 @@ struct NewCalendarEventSheet: View {
     private var saveTitle: String { guests.isEmpty ? "Save" : "Save & Invite" }
     @State private var connectingCalendar = false
 
-    /// Connect Google from inside the draft, then pick up its calendars as the sheet would on open.
     private func connectCalendar() async {
         connectingCalendar = true
         await SmartScheduleStore.shared.requestCalendarAccess()
@@ -419,8 +402,6 @@ struct NewCalendarEventSheet: View {
             .filter { !chosen.contains($0.email) }.prefix(4))
     }
 
-    /// Who it's with: the guests, "Which Sam?" for a name that fits several, and a field that
-    /// finds people by name — the ones you meet most first — or takes an address.
     private var guestsSection: some View {
         Section {
             ForEach(guests) { person in
@@ -500,11 +481,8 @@ struct NewCalendarEventSheet: View {
         } header: {
             Text("Guests")
         }
-        // No footer: suggestions already come in the order you meet people, and Save says
-        // "Save & Invite" once there is someone to invite.
     }
 
-    /// Return in the guest field: the best match, or the address typed.
     private func addTypedGuest() {
         let query = guestQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
@@ -514,8 +492,6 @@ struct NewCalendarEventSheet: View {
         }
     }
 
-    /// A start and an end together. Moving the start alone carries the end along (the handler on
-    /// `eventStart`); here the end is the one given.
     private func setTimes(_ start: Date, _ end: Date) {
         if start != eventStart { pendingEnd = end }
         eventStart = start
@@ -547,7 +523,6 @@ struct NewCalendarEventSheet: View {
 
     @ViewBuilder private var primaryFields: some View {
         Section {
-            // Mac forms display labels beside values; the example belongs only in prompt:.
             TextField("Event title", text: $title, prompt: Text(embedded ? "What’s happening?" : "Lunch with Sam Fri 1pm"))
                 .labelsHidden()
                 .focused($titleFocused)
@@ -557,8 +532,6 @@ struct NewCalendarEventSheet: View {
                     else if phraseDraft != nil { Task { await fillIn() } }
                 }
                 .accessibilityIdentifier("event.title")
-                // Leaving the title fills the form in from its words, as Return does, so the
-                // When fields don't sit beside a summary that says something else.
                 .onChange(of: titleFocused) { _, focused in
                     if !focused, !embedded, !filling, phraseDraft != nil { Task { await fillIn() } }
                 }
@@ -615,8 +588,6 @@ struct NewCalendarEventSheet: View {
                 }
                 .accessibilityIdentifier("event.calendar.destination")
             } else if embedded {
-                // Why Save is unavailable, on the row it's about, and the way to fix it there:
-                // Google's sign-in opens over the draft and the draft is still here after.
                 LabeledContent("Calendar") {
                     Button {
                         Task { await connectCalendar() }
@@ -627,10 +598,7 @@ struct NewCalendarEventSheet: View {
                 }
                 .accessibilityIdentifier("event.calendar.connect")
             }
-            // With no calendar to choose there is no Calendar row: a grey "Default" read as a
-            // control that didn't work, and named nothing.
         } header: {
-            // In the workspace the object's own header already says it's an event.
             if !embedded { Text("Event") }
         }
 
@@ -666,12 +634,8 @@ struct NewCalendarEventSheet: View {
 
     }
 
-    /// Where, among the first fields in the assistant's editor: a place said in the words is
-    /// filled in there, and has to be seen to be checked.
     @ViewBuilder private var embeddedWhere: some View { whereSection }
 
-    /// One field for where: a place searches Maps; a link becomes the video call, shown as its
-    /// own row, and the field is free again for a place (a hybrid meeting has both).
     @ViewBuilder private var whereSection: some View {
         Section("Where") {
             EventLocationField(location: $location, structuredLocation: $structuredLocation,
@@ -745,7 +709,6 @@ struct NewCalendarEventSheet: View {
                 Text("1 day before").tag(1_440)
             }
             .accessibilityIdentifier("event.secondAlert")
-            // Guests are added above now; a line here still sent them to Google Calendar.
             RepeatPicker(recurrence: $recurrence, start: normalizedStart, isAllDay: isAllDay)
         }
 
@@ -756,8 +719,6 @@ struct NewCalendarEventSheet: View {
 
     }
 
-    /// Why Save is unavailable to an agent's draft with no calendar to save to. (A second line
-    /// said where every save goes, which the Calendar row already shows.)
     @ViewBuilder private var saveNotice: some View {
         if onAssistantSave != nil && calendarID == nil {
             Section {
@@ -767,9 +728,6 @@ struct NewCalendarEventSheet: View {
         }
     }
 
-    /// Starts and Ends. In the agent's workspace the system's compact picker, which spells the
-    /// date out ("Nov 1, 2026") as the meal editor beside it does; the five-minute pill read
-    /// "11/2/26" there. Still on the five-minute grid.
     @ViewBuilder private func momentField(_ title: String, selection: Binding<Date>) -> some View {
         #if os(iOS)
         if embedded {
@@ -808,19 +766,14 @@ struct NewCalendarEventSheet: View {
     private func save() {
         guard !cleanTitle.isEmpty, timeRangeIsValid, videoCallLinkIsValid else { return }
         saving = true
-        // The event is recorded and drawn before the write finishes, so this closes at once
-        // instead of holding the sheet open through a network round trip. A failure surfaces on
-        // the event itself, on the grid, where it can be retried — not in a sheet that has gone.
         do {
             try occurrences.createCalendarEventOptimistically(input: input, calendarID: calendarID)
         } catch {
-            // Keep the form and its draft when the local durable write fails.
             saving = false
             errorMessage = error.localizedDescription
             return
         }
         onAssistantSave?()
-        // Who each name meant, so the next "Sam" is this one without asking.
         for (email, name) in chosenFor where guests.contains(where: { $0.email == email }) {
             GuestPicks.record(name: name, email: email)
         }
@@ -912,22 +865,10 @@ struct CalendarDestinationPicker: View {
     }
 }
 
-/// Shared: the week grids colour event blocks by their source calendar with this too.
-/// A calendar's colour, evened out for the current appearance (see `CalendarColor`). A calendar
-/// with no colour is neutral grey — never the brand accent, which means "Banana", not "unknown".
 func calendarTint(_ hex: String?) -> Color {
     CalendarColor.color(hex: hex) ?? Color.secondary
 }
 
-/// Uses the already-materialized timeline for an immediate conflict preview. It intentionally
-/// performs no EventKit or network fetch while the user edits dates, so scrolling a picker stays
-/// cheap and the preview cannot turn into a background battery drain.
-/// Conflicts for a proposed span.
-///
-/// Takes the store so it can use the `byDay` index rather than the whole horizon. This is called
-/// from a computed property in the authoring sheets, so it re-runs on every render while someone
-/// is spinning a time picker — scanning all 31 days each time to look at one. A span can only
-/// conflict with the days it touches.
 @MainActor
 func schedulingConflicts(
     in store: OccurrenceStore,
@@ -939,7 +880,7 @@ func schedulingConflicts(
     var candidates = store.occurrences(on: start)
     let endDay = cal.startOfDay(for: end)
     if endDay != cal.startOfDay(for: start) {
-        candidates += store.occurrences(on: end)   // a span crossing midnight touches two
+        candidates += store.occurrences(on: end)
     }
     return schedulingConflicts(in: candidates, from: start, to: end)
 }
@@ -951,7 +892,6 @@ func schedulingConflicts(
 ) -> [Occurrence] {
     guard end > start else { return [] }
     return occurrences.filter { occurrence in
-        // A day blocked all day is in the way of anything that day.
         guard occurrence.hasScheduledTime || occurrence.blocksWholeDay,
               !occurrence.skipped,
               !occurrence.completed else { return false }
@@ -1010,7 +950,6 @@ struct AuthoringConflictSection: View {
         }
     }
 }
-/// A guest's initial in a circle, starred for someone you meet often.
 struct GuestAvatar: View {
     let person: GuestPerson
 

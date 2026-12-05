@@ -9,7 +9,6 @@ async function body(response) {
  const all=new Uint8Array(bytes);let offset=0;for(const c of chunks){all.set(c,offset);offset+=c.length;}
  try{return JSON.parse(new TextDecoder().decode(all));}catch{throw new GoogleError('mail response invalid',502);}
 }
-/** Gmail-only routes. MIME bytes stream; an upload is attempted once, never retried here. */
 export function mailGoogle(fetch) {
  const missing=result=>result?.error?.code===404&&(result.error.status==='NOT_FOUND'||result.error.errors?.some(e=>e.reason==='notFound'));
  const get=async(token,path)=>{
@@ -63,7 +62,6 @@ export function mailGoogle(fetch) {
   async mailFindDraft(token,messageID) {
    const query=new URLSearchParams({q:`rfc822msgid:${messageID}`,maxResults:'100'});
    const result=await get(token,`drafts?${query}`);
-   // Absence, duplicate matches or incomplete pages cannot authorize another create.
    if(result.nextPageToken||!Array.isArray(result.drafts)||result.drafts.length!==1)return null;
    const draft=await get(token,`drafts/${encodeURIComponent(result.drafts[0].id)}?format=metadata`);
    return typeof draft?.id==='string'&&draft.message?.labelIds?.includes('DRAFT')&&matchingHeader(draft.message,messageID)?{status:200,body:draft}:null;

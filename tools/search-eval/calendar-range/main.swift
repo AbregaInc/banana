@@ -1,7 +1,5 @@
 import Foundation
 
-// A value-sized event fixture makes the cost of copying rows visible. Matches are checked
-// against an independent scan, including ties and events crossing a query boundary.
 struct Item {
     let id: Int
     let start, end: Date

@@ -22,8 +22,6 @@ func area(_ window: [String: Any]) -> Double {
     return width * height
 }
 
-// `window_id <pid> --all`: every visible window of the app, "id x y width height" (points),
-// largest first: the window and anything over it, such as a sheet, which is a window of its own.
 if CommandLine.arguments.contains("--all") {
     for window in matches.sorted(by: { area($0) > area($1) }) {
         guard let number = window[kCGWindowNumber as String] as? Int,

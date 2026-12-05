@@ -1,8 +1,6 @@
 #if DEBUG && os(iOS) && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
 import UIKit
 
-/// Measures changes underneath a reader who stays at the same hour. Only the isolated
-/// stress route starts this display link. It samples presentation geometry, not touch latency.
 @MainActor
 final class StationaryCalendarProbe: NSObject {
     static private(set) var checkpoint = ""
@@ -61,8 +59,6 @@ final class StationaryCalendarProbe: NSObject {
 
     private var actionBoundaries: [[String: Any]] = []
 
-    /// All boundaries share the native touch and display-link clock. Limit recording
-    /// to the two real actions and to the grid observed by this isolated fixture.
     static func mark(_ event: String, grid: CalendarDayCollectionView? = nil) {
         guard let probe = observingFocus, grid == nil || grid === probe.viewport,
               probe.phase == "reminder-completion" || probe.phase == "reminder-undo" else { return }
@@ -98,7 +94,6 @@ final class StationaryCalendarProbe: NSObject {
     private var referenceViewportOrigin: CGPoint = .zero
 
     @objc private func frame() {
-        // A temporarily unmounted viewport also counts as a frame without the meeting.
         var sample = viewport?.stationarySample(anchor: anchor)?.1 ?? ["time": CACurrentMediaTime()]
         if phase.hasPrefix("interleaved-"), let viewport {
             let current = viewport.stationaryMeetingFrames()
@@ -112,8 +107,6 @@ final class StationaryCalendarProbe: NSObject {
             sample["meetings"] = Double(referenceFrames.count)
             sample["missingMeetings"] = Double(missing)
             sample["meetingFrameShift"] = Double(shift)
-            // Completing a reminder can collapse the band above the scroll view. UIKit
-            // changes contentOffset by exactly that distance to keep the hour in place.
             let origin = viewport.convert(viewport.bounds.origin, to: viewport.window)
             let dx = viewport.contentOffset.x - referenceOffset.x
             let dy = viewport.contentOffset.y - referenceOffset.y
@@ -137,7 +130,6 @@ final class StationaryCalendarProbe: NSObject {
 
     enum ForegroundEdit { case rename(String), move(minuteOfDay: Int), addJoinLink }
 
-    /// Publish after returning from Home while the list is open. A second return restores a move.
     static func publishOnForeground(title: String, edit: ForegroundEdit, reportDirectory: URL) async {
         let store = OccurrenceStore.shared
         guard let original = store.occurrences.first(where: { $0.meeting != nil && $0.title == title }) else { return }
@@ -231,7 +223,6 @@ final class StationaryCalendarProbe: NSObject {
             save(["error": "No stationary visible event", "week": week]); return
         }
         if let run {
-            // Let the recorder attach to a fully visible, stationary grid before delivering the updates.
             let ready = reportDirectory.appendingPathComponent(name + ".ready")
             let start = reportDirectory.appendingPathComponent(name + ".start")
             try? Data(run.uuidString.utf8).write(to: ready, options: .atomic)
@@ -245,8 +236,6 @@ final class StationaryCalendarProbe: NSObject {
             try? FileManager.default.removeItem(at: ready)
             try? FileManager.default.removeItem(at: start)
         }
-        // This delay defines an observation window. The unmodified quiet stage measures the
-        // display link and any normal idle layout under identical conditions.
         let link = CADisplayLink(target: monitor, selector: #selector(frame))
         link.add(to: .main, forMode: .common)
         defer { link.invalidate() }
@@ -281,16 +270,12 @@ final class StationaryCalendarProbe: NSObject {
             await action()
             let end = CACurrentMediaTime()
             try? await Task.sleep(for: .milliseconds(450))
-            // A publication may precede creation of its visible cell. Keep the move
-            // window open until the displayed position changes or the deadline expires.
             if let settled {
                 let deadline = end + 2
                 while !settled(), CACurrentMediaTime() < deadline, !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
             }
-            // Display callbacks can fall on either side of a new provider notification.
-            // Read counters at both stage boundaries, on the same actor that publishes.
             if observesFocus { monitor.recordFocusBoundary("settled") }
             let after = measuredGrid.stationaryActivity
             actions.append(["phase": name, "began": begin, "wallTime": wallTime, "actionMS": (end - begin) * 1000,
@@ -312,8 +297,6 @@ final class StationaryCalendarProbe: NSObject {
         var rescheduleReachable: Bool?
         var rescheduleGeometry: [String: Any]?
         if ProcessInfo.processInfo.arguments.contains("--stress-calendar-reschedule") {
-            // A layout descriptor can exist hours outside the visible grid. Require a
-            // displayed editable cell before the update, after the move and on restore.
             guard let view = monitor.viewport else { save(["error": "Calendar viewport closed"]); return }
             let tops = view.stationaryEditableItemTops()
             let calendar = Calendar.app
@@ -447,7 +430,6 @@ final class StationaryCalendarProbe: NSObject {
         }
         var interleavedStates: [Bool] = []
         if ProcessInfo.processInfo.arguments.contains("--stress-calendar-interleavings") {
-            // Capture one reference before either ordering so a shift between stages also fails.
             monitor.referenceFrames = measuredGrid.stationaryMeetingFrames()
             monitor.referenceOffset = measuredGrid.contentOffset
             monitor.referenceViewportOrigin = measuredGrid.convert(measuredGrid.bounds.origin, to: measuredGrid.window)

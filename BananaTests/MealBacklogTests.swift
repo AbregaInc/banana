@@ -210,7 +210,6 @@ final class MealInboxItemTests: XCTestCase {
 }
 
 final class MealPhotoImageTests: XCTestCase {
-    /// A small JPEG carrying the EXIF a phone camera writes.
     private func jpeg(original: String?, offset: String?) -> Data {
         let context = CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -260,7 +259,6 @@ final class GroundedFoodEstimateTests: XCTestCase {
         .init(name: name, foodID: id, grams: grams, portion: "1 cup", ownEstimate: own, confidence: confidence)
     }
 
-    /// "1 cup" of it is USDA's cup of that food (235 g), not the model's guess of 300 g.
     func testTheChosenDatabaseFoodGivesTheNumbersForTheStatedAmount() {
         let items = GroundedFoodEstimate.resolve([part("chicken curry", id: "fndds:1", grams: 300)],
                                                  lookup: { $0 == "fndds:1" ? self.curry : nil })
@@ -373,7 +371,6 @@ final class FoodMatchCoverageTests: XCTestCase {
     }
 }
 
-/// Changing what a meal was said to be, after it's been estimated.
 final class MealWordsTests: XCTestCase {
     private let proposal = MealProposal(name: "Curry", items: [MealItem(name: "Curry", serving: "", macros: .init(calories: 400))])
 

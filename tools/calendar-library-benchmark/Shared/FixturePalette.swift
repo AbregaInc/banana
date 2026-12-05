@@ -1,7 +1,5 @@
 import CoreGraphics
 
-// Identical calendar colors across candidate renderers; the frozen uniform
-// workload continues using each renderer's original color.
 enum FixturePalette {
     static let colors: [CGColor] = [
         (0.10, 0.40, 0.85), (0.75, 0.20, 0.25), (0.15, 0.60, 0.30),

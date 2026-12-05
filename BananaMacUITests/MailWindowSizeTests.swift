@@ -1,14 +1,9 @@
 import XCTest
 
-/// Which columns show at which width of Mail's own area (`MailArrangement`: the list alone below 660,
-/// a pane from 660; in the window's shell the places are the title's menu, so no control column,
-/// and the details start closed). Mail's area is the window's less the rail, so the cases measure
-/// it rather than assume it.
 final class MailWindowSizeTests: MacMailTestCase {
 
     private func expectTheColumnsTheWidthCalls(for context: String, file: StaticString = #filePath, line: UInt = #line) {
         guard let width = mailWidth() else { return XCTFail("Mail's width cannot be measured \(context)", file: file, line: line) }
-        // Within a few points of a breakpoint the layout may go either way.
         for edge in [MailArrangement.paneAt, MailArrangement.controlAt, MailArrangement.detailsAt] where abs(width - edge) < 14 {
             return
         }

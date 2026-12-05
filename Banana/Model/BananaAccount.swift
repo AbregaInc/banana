@@ -3,28 +3,10 @@ import Security
 import Foundation
 import os
 
-/// Banana's own account (docs/design/ACCOUNTS.md): made by connecting Google, shared by this
-/// person's devices, and the way the Banana service knows where to push when a Google calendar
-/// changes.
-///
-/// The session sits in iCloud Keychain next to the Google credentials, so signing in on one
-/// device signs in the others; each device then registers itself and its push token. Each device
-/// also keeps a watch at Google on every calendar it reads, addressed to the service, which pushes
-/// to every device of the account when Google calls.
-///
-/// Nothing here needs a hand: no button, no switch. What can go wrong on its own (the service
-/// unreachable for a moment, a watch that failed to open) is retried, and written to the journal
-/// (`☁️ account` lines), never put on screen. The one line Settings shows is the state: whether
-/// calendar changes reach this device at once.
-///
-/// Nothing here runs without `BananaService.isAvailable`: anyone's own build stays as it was.
 @MainActor
 final class BananaAccount: ObservableObject {
     static let shared = BananaAccount()
 
-    /// The account as the service last described it. Each description also tells
-    /// `GoogleCalendarService` which connected accounts the service still has no Google access of
-    /// its own for, so those show "Sign in again" where a signed-out account already does.
     @Published private(set) var account: BananaService.Account? {
         didSet {
             if let account {
@@ -44,70 +26,111 @@ final class BananaAccount: ObservableObject {
         }
     }
     @Published private(set) var working = false
-    /// Something a person has to act on (the Google account belongs to another Banana account; a
-    /// delete that didn't go through). Never a passing failure.
     @Published private(set) var lastError: String?
-    /// This device's push token is with the service: the service can reach it.
     @Published private(set) var pushRegistered = false
 
     var isSignedIn: Bool { session != nil }
 
-    /// Whether a change on a Google calendar reaches this device as it happens (a push), rather
-    /// than at the next two-minute ask.
     var updatesAreInstant: Bool { BananaService.updatesAreInstant(pushRegistered: pushRegistered, account: account) }
 
     private static let log = Logger(subsystem: "com.boris.banana", category: "account")
-    private static let keychainAccount = "banana-session"
+    private static let refusedSessionKeyDefaults = "bananaAccountRefusedSessionKey"
     private static let deviceSecretAccount = "banana-device-secret"
-    /// How long after a failed pass the next try is: a minute, then five.
     static let retryDelays: [TimeInterval] = [60, 5 * 60]
-    /// How often a running app makes sure its watches at Google are current, with no one touching
-    /// it: a Mac left open for a week would otherwise let them lapse (they live seven days).
     static let keepEvery: TimeInterval = 6 * 3_600
 
     private let defaults = UserDefaults.standard
     private var session: String?
+    private var sessionNeedsKeychainRepair = false
+    private var lastSessionVerifiedAt: Date?
     private var pushToken: String?
     private var started = false
     private var watching: AnyCancellable?
-    /// Re-registers the device when what it takes pushes about changes (a module switched).
     private var capabilityWatch: AnyCancellable?
     private var pass: Task<Void, Never>?
     private var passAgain: String?
     private var retry: Task<Void, Never>?
     private var keeping: Task<Void, Never>?
     private var policyRefresh: Task<Void, Never>?
-    /// A call didn't reach the service during the current pass.
     private var transportFailed = false
+
+    private var sessionAccount: String {
+        BananaService.sessionKeychainAccount(for: BananaService.host)
+    }
+
+    private var refusedSessionKey: String? {
+        get { defaults.string(forKey: Self.refusedSessionKeyDefaults) }
+        set {
+            if let newValue { defaults.set(newValue, forKey: Self.refusedSessionKeyDefaults) }
+            else { defaults.removeObject(forKey: Self.refusedSessionKeyDefaults) }
+        }
+    }
+
+    private func loadStoredSession() -> BananaService.StoredSessionResolution? {
+        let service = AppVariant.current.googleKeychainService
+        let scoped = sessionAccount
+        let host = BananaService.host
+        let refused = refusedSessionKey
+        let scopedSynced = SyncedKeychain.readSynced(service: service, account: scoped) { String(data: $0, encoding: .utf8) }
+        let scopedLocal = SyncedKeychain.readLocal(service: service, account: scoped) { String(data: $0, encoding: .utf8) }
+        if let resolved = BananaService.resolveStoredSession(
+            host: host,
+            scopedSynced: scopedSynced,
+            scopedLocal: scopedLocal,
+            legacySynced: nil,
+            legacyLocal: nil,
+            refusedKey: refused
+        ) {
+            return resolved
+        }
+        guard scoped != BananaService.legacySessionKeychainAccount else { return nil }
+        let legacySynced = SyncedKeychain.readSynced(service: service, account: BananaService.legacySessionKeychainAccount) {
+            String(data: $0, encoding: .utf8)
+        }
+        let legacyLocal = SyncedKeychain.readLocal(service: service, account: BananaService.legacySessionKeychainAccount) {
+            String(data: $0, encoding: .utf8)
+        }
+        return BananaService.resolveStoredSession(
+            host: host,
+            scopedSynced: scopedSynced,
+            scopedLocal: scopedLocal,
+            legacySynced: legacySynced,
+            legacyLocal: legacyLocal,
+            refusedKey: refused
+        )
+    }
 
     private init() {
         FeatureAccessStore.shared.reportTransition = { PlaybackDiagnostics.shared.log("feature access", $0) }
-        session = SyncedKeychain.read(service: AppVariant.current.googleKeychainService,
-                                      account: Self.keychainAccount) { String(data: $0, encoding: .utf8) }
+        if let resolved = loadStoredSession() {
+            session = resolved.session
+            sessionNeedsKeychainRepair = resolved.needsKeychainRepair
+        }
         FeatureAccessStore.shared.bind(session: session, host: BananaService.host)
     }
 
-    /// At launch, and each time the app comes forward: pick up a session signed in on another
-    /// device, join any Google account not yet in the Banana account, register this device, and
-    /// keep the watched calendars current.
     func start() {
         guard BananaService.isAvailable else { return }
-        if session == nil {
-            session = SyncedKeychain.read(service: AppVariant.current.googleKeychainService,
-                                          account: Self.keychainAccount) { String(data: $0, encoding: .utf8) }
+        if session == nil, let resolved = loadStoredSession() {
+            session = resolved.session
+            sessionNeedsKeychainRepair = resolved.needsKeychainRepair
+            if refusedSessionKey != nil { refusedSessionKey = nil }
         }
         FeatureAccessStore.shared.bind(session: session, host: BananaService.host)
         if !started {
             started = true
-            // The Google accounts, their calendars, or the ones set not to count changed: join any
-            // new account and bring the watches in line.
             watching = GoogleCalendarService.shared.$calendars.map { _ in () }
                 .merge(with: SmartScheduleStore.shared.$settings.map(\.excludedCalendarIDs).removeDuplicates().map { _ in () })
                 .debounce(for: .seconds(3), scheduler: RunLoop.main)
                 .sink { [weak self] in self?.runPass(reason: "calendars changed") }
-            // Email switched on or off here or on another device: the service hears it at once, so
-            // its mail pushes reach only the devices that show Mail.
-            capabilityWatch = ModuleStore.shared.$choice.map(BananaService.deviceCapabilities(modules:))
+            capabilityWatch = ModuleStore.shared.$choice.map { _ in () }
+                .merge(with: NotificationCenter.default.publisher(for: AppSettings.mailNotificationsDidChange).map { _ in () })
+                .map { _ in
+                    BananaService.deviceCapabilities(
+                        modules: ModuleStore.shared.choice,
+                        mailAlerts: AppSettings.currentMailNotificationsEnabled
+                    )
+                }
                 .removeDuplicates().dropFirst()
                 .sink { [weak self] _ in Task { await self?.registerDevice() } }
             policyRefresh = Task { [weak self] in
@@ -128,11 +151,9 @@ final class BananaAccount: ObservableObject {
         runPass(reason: "start")
     }
 
-    /// One pass over everything, one at a time. A pass the service couldn't be reached during is
-    /// tried again on its own (`retryDelays`); after that the next start does.
     private func runPass(reason: String, attempt: Int = 0) {
         retry?.cancel()
-        guard pass == nil else { passAgain = reason; return }   // follows the one under way
+        guard pass == nil else { passAgain = reason; return }
         pass = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -140,13 +161,11 @@ final class BananaAccount: ObservableObject {
                 if let again = self.passAgain { self.passAgain = nil; self.runPass(reason: again) }
             }
             self.transportFailed = false
-            if self.isSignedIn { await self.refreshShared() }     // which Google accounts are linked already
+            if self.isSignedIn { await self.refreshShared() }
             await self.signInByIdentity()
             if self.isSignedIn {
                 await self.registerDevice()
                 await self.sendWatchLists()
-                // The booking link, or the handle to suggest, so the calendar's Share works on its
-                // first tap. Once it's known, Booking and sharing read it again themselves.
                 await BookingCenter.shared.refreshIfUnknown()
             }
             guard self.transportFailed, attempt < Self.retryDelays.count else { return }
@@ -160,18 +179,12 @@ final class BananaAccount: ObservableObject {
         }
     }
 
-    /// Every connected Google account joins the Banana account by itself: the app mints Google's
-    /// identity token with the refresh token it already holds and hands it to the service. No
-    /// sign-in sheet, no button, every account (The author, 18 Oct 2026: "Why is it not just auto
-    /// triggered?"). Only the accounts not yet in the Banana account are sent.
     private func signInByIdentity() async {
-        // The account was deleted, here or on another device: nothing signs in again by itself,
-        // which would start a new account and upload this device's data to it. A sign-in the
-        // person makes (googleSignedIn) does.
-        if !isSignedIn && deletedHere { return }
+        if !isSignedIn && staysSignedOut { return }
         let google = GoogleCalendarService.shared
         let linked = Set((account?.google ?? []).map { $0.email.lowercased() })
-        let missing = BananaService.accountsToLink(connected: google.accounts.map(\.id), linked: linked, signedIn: isSignedIn)
+        let mintable = google.accounts.filter(\.hasLocalRefreshToken).map(\.id)
+        let missing = BananaService.accountsToLink(connected: mintable, linked: linked, signedIn: isSignedIn)
         var disconnected = false
         for email in missing {
             let idToken: String
@@ -183,18 +196,17 @@ final class BananaAccount: ObservableObject {
             }
             guard case var (data, status)? = await send(.identity(idToken: idToken, device: device())) else { continue }
             if status == 409, BananaService.failure(in: data) == "device_taken" {
-                // This device's id is another account's, and not this install's: a new id, once.
                 newDeviceIdentity()
                 guard case let (retried, again)? = await send(.identity(idToken: idToken, device: device())) else { continue }
                 (data, status) = (retried, again)
             }
             if status == 200, let answer = try? JSONDecoder().decode(BananaService.SignInAnswer.self, from: data) {
                 if let new = answer.session { keep(session: new) }
+                else if let current = session { ensureSessionPersisted(current, forceCheck: true) }
                 account = answer.account
                 lastError = nil
                 PlaybackDiagnostics.shared.log("☁️ account", "joined: \(answer.account.google.count) Google account(s), \(answer.account.devices) device(s)")
             } else if status == 403, BananaService.failure(in: data) == "disconnected" {
-                // Disconnected from the Banana account, which still has another Google account.
                 disconnected = true
             } else if status == 409 {
                 lastError = "A Google account here belongs to another Banana account."
@@ -208,20 +220,12 @@ final class BananaAccount: ObservableObject {
     static let disconnectedMessage = "That Google account was disconnected from Banana. Sign in with one still connected."
 
     #if DEBUG
-    /// `--settings --account-disconnected-preview`: Settings as it is after a refused sign-in.
     func showRefusalForPreview() { lastError = Self.disconnectedMessage }
     #endif
 
-    // MARK: - Signing in
-
-    /// Google's sign-in finished with a one-time code for the service: sign in with it, or link
-    /// this Google account to the account already signed in. The code lasts minutes, so this
-    /// follows the sign-in at once.
     func googleSignedIn(code: String?) async {
         guard BananaService.isAvailable else { return }
         guard let code else {
-            // Google hands over a code only when the service's client is right; without one the
-            // service never gets access, so it is written down rather than passed over in silence.
             PlaybackDiagnostics.shared.log("☁️ account", "Google gave no code for the service at a sign-in")
             return
         }
@@ -230,20 +234,17 @@ final class BananaAccount: ObservableObject {
         guard case let (data, status)? = await send(.signIn(code: code, device: device())) else { return }
         switch status {
         case 200:
-            deletedHere = false   // signed in on purpose: joining by itself is fine again
+            staysSignedOut = false
             guard let answer = try? JSONDecoder().decode(BananaService.SignInAnswer.self, from: data) else { return }
             if let new = answer.session { keep(session: new) }
+            else if let current = session { ensureSessionPersisted(current, forceCheck: true) }
             account = answer.account
             lastError = nil
             if answer.account.google.contains(where: { $0.access == false }) {
-                // A sign-in with a code should leave the service with a token. Google leaves it
-                // out when this web client was granted before: then its grant has to be revoked
-                // for the next sign-in to bring one (see docs/design/ACCOUNTS.md).
                 PlaybackDiagnostics.shared.log("☁️ account", "signed in with a code, but the service still lacks Google access for an account")
             }
             await sendWatchLists()
         case 409 where BananaService.failure(in: data) == "device_taken":
-            // The code is spent; with a new device id the identity sign-in joins at once.
             newDeviceIdentity()
             runPass(reason: "new device id")
         case 409:
@@ -251,16 +252,12 @@ final class BananaAccount: ObservableObject {
         case 403 where BananaService.failure(in: data) == "disconnected":
             lastError = Self.disconnectedMessage
         default:
-            // Passing: the identity sign-in at the next pass joins the account anyway.
             PlaybackDiagnostics.shared.log("☁️ account", "sign-in with a code answered \(status)")
         }
     }
 
-    /// A Google account disconnected in Banana: the service stops watching it and gives up its
-    /// access.
     func googleDisconnected(email: String) async {
         guard isSignedIn else { return }
-        // Close its watches at Google while this device can still reach the account.
         if case let (data, 200)? = await send(.channels),
            let channels = try? JSONDecoder().decode(BananaService.ChannelsAnswer.self, from: data).channels {
             for channel in channels where channel.email.lowercased() == email.lowercased() { await close(channel) }
@@ -269,38 +266,37 @@ final class BananaAccount: ObservableObject {
         await refresh()
     }
 
-    private var sharedRefresh: Task<Bool, Never>?
+    private var sharedRefresh: (id: UUID, task: Task<Bool, Never>)?
     private var sharedRefreshFailedAt: Date?
 
-    /// One refresh for everyone waiting on the account at the same moment: at launch the account
-    /// pass, Mail and Calendar each needed it, and each asked the service on its own. For a minute
-    /// after one fails it answers at once, so work that waits on it offline is not held each time.
     @discardableResult
     func refreshShared() async -> Bool {
-        if let sharedRefresh { return await sharedRefresh.value }
+        if let running = sharedRefresh { return await running.task.value }
         if let failed = sharedRefreshFailedAt, Date().timeIntervalSince(failed) < 60 { return false }
-        let task = Task { await self.refresh() }
-        sharedRefresh = task
-        let answered = await task.value
-        sharedRefresh = nil
-        sharedRefreshFailedAt = answered ? nil : Date()
-        return answered
+        let id = UUID()
+        let task = Task { @MainActor [weak self] () -> Bool in
+            guard let self else { return false }
+            defer {
+                if self.sharedRefresh?.id == id { self.sharedRefresh = nil }
+            }
+            let answered = await self.refresh()
+            if self.isSignedIn { self.sharedRefreshFailedAt = answered ? nil : Date() }
+            return answered
+        }
+        sharedRefresh = (id, task)
+        return await task.value
     }
 
-    /// True when the service answered with the account.
     @discardableResult
     func refresh() async -> Bool {
         guard isSignedIn, let requestedSession = session,
               case let (data, status)? = await send(.account), session == requestedSession else { return false }
         guard status == 200, let described = try? JSONDecoder().decode(BananaService.Account.self, from: data) else { return false }
         account = described
+        ensureSessionPersisted(requestedSession)
         return true
     }
 
-    /// Deletes the account on the service: every calendar watch, Google's access, every row.
-    /// Proof first: a fresh Google sign-in with one of the account's Google accounts, whose
-    /// one-time code goes along; a session alone never deletes. The Google accounts stay connected
-    /// in the app; connecting one again starts a new account.
     func deleteAccount() async -> Bool {
         guard BananaService.isAvailable else { return true }
         let hint = account?.google.first?.email ?? GoogleCalendarService.shared.accounts.first?.email
@@ -320,9 +316,8 @@ final class BananaAccount: ObservableObject {
         switch status {
         case 204:
             let deleted = account?.id
-            deletedHere = true
+            staysSignedOut = true
             signedOut()
-            // The data platform's mirror of the deleted account goes with it.
             if let deleted { SpaceSyncLaunch.forget(account: deleted) }
             lastError = nil
             return true
@@ -338,7 +333,16 @@ final class BananaAccount: ObservableObject {
         return false
     }
 
-    // MARK: - This device
+    func signOut() async {
+        guard let ending = session else { return }
+        staysSignedOut = true
+        retry?.cancel()
+        guard let host = BananaService.host else { signedOut(); return }
+        let status = await BananaService.signOut(session: ending, host: host, everywhere: true) { signedOut() }
+        if status != 204 {
+            PlaybackDiagnostics.shared.log("☁️ account", "DELETE /v1/session \(status.map { "answered \($0)" } ?? "failed")")
+        }
+    }
 
     func pushTokenArrived(_ token: Data) {
         let hex = BananaService.hex(token)
@@ -349,32 +353,27 @@ final class BananaAccount: ObservableObject {
         Task { await registerDevice() }
     }
 
-    /// What the service last accepted from this device, under which session, and when.
-    private var registered: (device: BananaService.Device, session: String, at: Date)?
-    private var registering: Task<Void, Never>?
+    private let registrar = BananaService.DeviceRegistrar()
     private func registerDevice() async {
-        guard isSignedIn, let session else { return }
-        if let inFlight = registering {
-            await inFlight.value
-            return await registerDevice()
-        }
-        let device = device()
-        guard BananaService.registrationDue(device, session: session, last: registered, now: Date()) else { return }
-        let task = Task { [weak self] in
-            guard let self, case let (_, status)? = await self.send(.device(device)), status == 204 else { return }
-            self.registered = (device, session, Date())
-            self.pushRegistered = device.push != nil
-            PlaybackDiagnostics.shared.log("☁️ account", "device registered, push \(device.push == nil ? "no" : "yes") (\(device.pushEnv))")
-        }
-        registering = task
-        await task.value
-        registering = nil
+        await registrar.registerIfDue(
+            current: { [weak self] in
+                guard let self, self.isSignedIn, let session = self.session else { return nil }
+                return (session, self.device())
+            },
+            send: { [weak self] device in
+                guard let self, case let (_, status)? = await self.send(.device(device)) else { return false }
+                return status == 204
+            },
+            onRegistered: { [weak self] device in
+                guard let self else { return }
+                self.pushRegistered = device.push != nil
+                PlaybackDiagnostics.shared.log("☁️ account", "device registered, push \(device.push == nil ? "no" : "yes") (\(device.pushEnv))")
+            }
+        )
     }
 
-    /// This install's id, as the service knows the device; the data platform's clocks carry it.
     var deviceIdentifier: String { deviceID }
 
-    /// This install's id: random, this device only.
     private var deviceID: String {
         if let id = defaults.string(forKey: "bananaDeviceID") { return id }
         let id = UUID().uuidString
@@ -382,9 +381,6 @@ final class BananaAccount: ObservableObject {
         return id
     }
 
-    /// This install's secret: 32 random bytes, in this device's keychain only (never synced, not
-    /// restored to another device). The service moves this device's row to another account only
-    /// for the install that holds it.
     private var deviceSecret: String? {
         let service = AppVariant.current.googleKeychainService
         if let stored = DeviceKeychain.read(service: service, account: Self.deviceSecretAccount) { return stored }
@@ -396,8 +392,6 @@ final class BananaAccount: ObservableObject {
         return secret
     }
 
-    /// The service said this device's id belongs to another account and isn't this install's: a
-    /// new id and secret.
     private func newDeviceIdentity() {
         defaults.removeObject(forKey: "bananaDeviceID")
         DeviceKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.deviceSecretAccount)
@@ -412,28 +406,23 @@ final class BananaAccount: ObservableObject {
         BananaService.Device(id: deviceID, platform: Telemetry.platform, push: pushToken,
                              pushEnv: pushEnvironment,
                              bundle: Bundle.main.bundleIdentifier ?? "com.boris.banana", providerProtocol: 1,
-                             capabilities: BananaService.deviceCapabilities(modules: ModuleStore.shared.choice),
+                             capabilities: BananaService.deviceCapabilities(
+                                modules: ModuleStore.shared.choice,
+                                mailAlerts: AppSettings.currentMailNotificationsEnabled
+                             ),
                              secret: deviceSecret)
     }
 
-    // MARK: - Calendars to watch
-
     private var keepingWatches = false
 
-    /// Calendars Google won't send change notices for, on this device.
     private var unwatchable: Set<String> {
         get { Set(defaults.stringArray(forKey: "bananaUnwatchableCalendars") ?? []) }
         set { defaults.set(Array(newValue).sorted(), forKey: "bananaUnwatchableCalendars") }
     }
 
-    /// Makes sure every calendar this device reads has a live watch at Google that tells the
-    /// service when it changes: opens the missing ones and renews the ones ending within a day with
-    /// this device's own Google access, and closes the ones no longer wanted. Any device of the
-    /// account may do it; the plan settles on one watch per calendar.
     private func sendWatchLists() async {
         guard isSignedIn, let account, !keepingWatches else { return }
         let google = GoogleCalendarService.shared
-        // Only after a full calendar list: a list missing an account's calendars would close its watches.
         guard !google.calendars.isEmpty, google.accountsWithUnreadableCalendars.isEmpty else {
             PlaybackDiagnostics.shared.log("☁️ account", "watches wait for a full calendar list")
             return
@@ -446,13 +435,10 @@ final class BananaAccount: ObservableObject {
             excluded: SmartScheduleStore.shared.settings.excludedCalendarIDs.union(unwatchable))
             .filter { linked.contains($0.key) }
         if FeatureAccessStore.shared.calendarReadContext != nil {
-            // Existing service watch reconciliation owns renewals and alert reads. Old native
-            // channels expire naturally; keeping them briefly avoids a notification gap.
             for (email, ids) in wanted { _ = await send(.serverCalendars(email: email, ids: ids)) }
             return
         }
         for email in wanted.keys {
-            // Revocation/sign-out cannot silently return provider ownership to this device.
             if (try? await Self.requiresCloudCalendar(email: email)) != false { return }
         }
         guard case let (data, status)? = await send(.channels), status == 200,
@@ -470,8 +456,6 @@ final class BananaAccount: ObservableObject {
                 opened += 1
                 for old in plan.replaced["\(item.email)\n\(item.calendarID)"] ?? [] { await close(old) }
             } catch {
-                // Some calendars (holidays, subscribed feeds) can't be watched: remembered, so they
-                // aren't asked for again at every start. The two-minute ask still reads them.
                 if error is CalendarWatchUnsupported {
                     unwatchable.insert(item.calendarID)
                     newlyUnwatchable += 1
@@ -500,14 +484,9 @@ final class BananaAccount: ObservableObject {
         _ = await send(.closeChannel(id: channel.id))
     }
 
-    // MARK: - Event alerts (docs/design/EVENT-ALERTS.md)
-
     private var reportedHeld: BananaService.HeldReport?
     private var reportedAlertSettings: (leads: [Int], zone: String)?
 
-    /// The local alerts this device holds now (the service won't push those to it), the calendars
-    /// it rings for and the events it skips (the service rings for nothing else). Sent only when it
-    /// changed since last time.
     func reportHeldAlerts(_ ids: [String], quiet: [String]) async {
         guard isSignedIn else { return }
         let report = BananaService.HeldReport(ids: ids, calendars: alertCalendars, quiet: quiet)
@@ -517,8 +496,6 @@ final class BananaAccount: ObservableObject {
         PlaybackDiagnostics.shared.log("🔔 alert", "told the service this device holds \(report.ids.count) alert(s), rings for \(report.calendars?.count ?? 0) calendar(s), skips \(report.quiet.count)")
     }
 
-    /// The calendars this device's event alerts come from: the ones it reads and watches. Nil until
-    /// the calendar list is whole, so a partial list never silences a calendar.
     private var alertCalendars: [String]? {
         let google = GoogleCalendarService.shared
         guard !google.calendars.isEmpty, google.accountsWithUnreadableCalendars.isEmpty else { return nil }
@@ -529,7 +506,6 @@ final class BananaAccount: ObservableObject {
             .values.flatMap { $0 }
     }
 
-    /// The lead times (and this device's zone) the service words its alerts with.
     func alertSettingsChanged(leads: [Int]) async {
         guard isSignedIn else { return }
         let zone = TimeZone.current.identifier
@@ -539,8 +515,6 @@ final class BananaAccount: ObservableObject {
         reportedAlertSettings = settings
     }
 
-    /// The Health consent given or withdrawn (`PUT`/`DELETE /v2/consents/health`). True once the
-    /// service has it; both are safe to send again.
     func setHealthConsent(_ granted: Bool, version: String) async -> Bool {
         guard isSignedIn else { return false }
         guard case let (_, status)? = await send(.healthConsent(granted: granted, version: version, device: deviceID)) else {
@@ -549,8 +523,6 @@ final class BananaAccount: ObservableObject {
         return status == 204 || status == 200
     }
 
-    /// A booking call (`BookingCenter`): nil when not signed in, or when the service couldn't be
-    /// reached.
     func bookingCall(_ call: BananaService.Call) async -> (data: Data, status: Int)? {
         guard isSignedIn, let (data, status) = await send(call) else { return nil }
         return (data, status)
@@ -561,12 +533,8 @@ final class BananaAccount: ObservableObject {
         return CloudProviderOperationJournal.context(account: account.id, host: host)
     }
 
-    /// The pause provider changes keep after the service says it is full. Mail, Calendar and drafts share
-    /// the service's limit, so one 429 pauses them all: the change stays in its journal and goes when the
-    /// pause ends, instead of every queued change asking in turn and being refused.
     private var operationBackoff = OperationBackoff()
 
-    /// Seconds left of the pause, nil when none.
     private func operationPause() -> TimeInterval? { operationBackoff.remaining(at: Date()) }
 
     private func noteOperationAnswer(_ status: Int) {
@@ -615,7 +583,6 @@ final class BananaAccount: ObservableObject {
         return answer.0
     }
 
-    /// The shared cloud mailbox's feed or catch-up check (`kind` "feed" or "check"); its status is the caller's.
     func mailFeedRequest(kind: String, reference: String, body: Data) async throws -> (Data, Int) {
         let route = try CloudMailReference(value: reference)
         guard let requestSession = session, FeatureAccessStore.shared.mailContext == route.context,
@@ -630,8 +597,6 @@ final class BananaAccount: ObservableObject {
         return answer
     }
 
-    /// Sender images, for `MailSenderImages`: never the account's state, never a sign-out. Nil
-    /// when there is no session or Mail is not allowed here, or the service could not be reached.
     func senderImagesRequest(_ call: BananaService.Call) async -> (Data, Int)? {
         guard let host = BananaService.host, let session, FeatureAccessStore.shared.allows("email") else { return nil }
         var request = BananaService.request(call, host: host, session: session)
@@ -653,7 +618,6 @@ final class BananaAccount: ObservableObject {
         try Task.checkCancellation()
         guard session == requestSession, FeatureAccessStore.shared.mailContext == route.context else { throw GmailError.networkDisabled }
         let call: BananaService.Call = ticket.map { .mailOperation($0.body) } ?? .mailRead(envelope)
-        // A change is only sent outside a pause; its journal entry is already saved, so it is not lost.
         if ticket != nil, let wait = operationPause() { throw GmailError.limited(.user, retryAfter: wait) }
         guard let answer = await send(call) else { throw GmailError.unknownOutcome }
         guard session == requestSession, FeatureAccessStore.shared.mailContext == route.context else { throw GmailError.networkDisabled }
@@ -692,7 +656,6 @@ final class BananaAccount: ObservableObject {
         guard session == requestSession, FeatureAccessStore.shared.calendarReadContext == context else {
             throw CloudCalendarSnapshot.Failure.contextChanged
         }
-        // The change is in its journal; it goes when the pause ends. Same as the service being unreachable.
         if operationPause() != nil { throw CloudCalendarSnapshot.Failure.unavailable }
         guard let answer = await send(.calendarOperation(ticket.body)) else {
             throw CloudCalendarSnapshot.Failure.unavailable
@@ -729,8 +692,6 @@ final class BananaAccount: ObservableObject {
         return answer
     }
 
-    /// Read through the service's Google grant. This does not change native cache/write ownership.
-    /// A response from an earlier session must never enter the current account's calendar.
     func calendarSnapshot(from: Date, to: Date) async throws -> CloudCalendarSnapshot {
         let bounds = try CloudCalendarSnapshot.bounds(from: from, to: to)
         guard let requestSession = session, let accountID = account?.id,
@@ -741,7 +702,6 @@ final class BananaAccount: ObservableObject {
         guard session == requestSession, account?.id == accountID,
               FeatureAccessStore.shared.allows("calendarCloud") else { throw CloudCalendarSnapshot.Failure.contextChanged }
         guard status == 200 else { throw CloudCalendarSnapshot.Failure.unavailable }
-        // Large weeks decode away from input/rendering. Recheck the session after suspension too.
         let result = try await Task.detached(priority: .userInitiated) {
             try CloudCalendarSnapshot.decode(data, from: bounds.from, to: bounds.to)
         }.value
@@ -750,40 +710,71 @@ final class BananaAccount: ObservableObject {
         return result
     }
 
-    /// An alert dismissed, opened or answered here: the other devices stop showing it.
     func clearAlert(_ id: String) async {
         guard isSignedIn else { return }
         _ = await send(.clearAlert(id: id, device: deviceID))
     }
 
-    // MARK: - Plumbing
+    func clearMailAlert(account: String, thread: String?, message: String?) async {
+        guard isSignedIn else { return }
+        guard thread != nil || message != nil else { return }
+        _ = await send(.clearMailAlert(account: account, thread: thread, message: message, device: deviceID))
+    }
 
     private func keep(session new: String) {
         session = new
+        staysSignedOut = false
+        if refusedSessionKey != nil { refusedSessionKey = nil }
+        sessionNeedsKeychainRepair = false
+        lastSessionVerifiedAt = Date()
         FeatureAccessStore.shared.bind(session: new, host: BananaService.host)
-        SyncedKeychain.write(Data(new.utf8), service: AppVariant.current.googleKeychainService,
-                             account: Self.keychainAccount)
+        SyncedKeychain.writeSyncedAndLocal(Data(new.utf8), service: AppVariant.current.googleKeychainService,
+                                           account: sessionAccount)
+    }
+
+    private func ensureSessionPersisted(_ verifiedSession: String, forceCheck: Bool = false) {
+        guard session == verifiedSession else { return }
+        staysSignedOut = false
+        if refusedSessionKey != nil { refusedSessionKey = nil }
+        let checkInterval: TimeInterval = 10 * 60
+        let due = forceCheck || sessionNeedsKeychainRepair
+            || (lastSessionVerifiedAt.map { Date().timeIntervalSince($0) >= checkInterval } ?? true)
+        guard due else { return }
+        lastSessionVerifiedAt = Date()
+        let service = AppVariant.current.googleKeychainService
+        let scoped = sessionAccount
+        let data = Data(verifiedSession.utf8)
+        let local = SyncedKeychain.readLocal(service: service, account: scoped) { String(data: $0, encoding: .utf8) }
+        let synced = SyncedKeychain.readSynced(service: service, account: scoped) { String(data: $0, encoding: .utf8) }
+        var repaired: [String] = []
+        if local != verifiedSession, SyncedKeychain.writeLocal(data, service: service, account: scoped) {
+            repaired.append("local")
+        }
+        if (synced ?? "").isEmpty, SyncedKeychain.writeSynced(data, service: service, account: scoped) {
+            repaired.append("synced")
+        }
+        sessionNeedsKeychainRepair = false
+        if !repaired.isEmpty {
+            PlaybackDiagnostics.shared.log("☁️ account", "repaired session storage (\(repaired.joined(separator: ", ")))")
+        }
     }
 
     private var provingAgain = false
 
-    /// The account was deleted (here, or on another device that told this one through the service):
-    /// until the person signs in on purpose, the app doesn't sign in again by itself.
-    private var deletedHere: Bool {
+    private var staysSignedOut: Bool {
         get { defaults.bool(forKey: "bananaAccountDeleted") }
         set { defaults.set(newValue, forKey: "bananaAccountDeleted") }
     }
 
-    /// The session ended while the account stays (its Google account was disconnected or refused,
-    /// or its proof is old): sign in again at once, by identity, with a Google account still
-    /// linked. Nothing on screen unless none can.
     private func proveAgain(after ended: String) {
         guard !provingAgain else { return }
-        // Another device may have proven the account again already: its session is in the keychain.
-        if let stored = SyncedKeychain.read(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount,
-                                            { String(data: $0, encoding: .utf8) }), stored != ended {
-            session = stored
-            FeatureAccessStore.shared.bind(session: stored, host: BananaService.host)
+        if let stored = SyncedKeychain.readSynced(service: AppVariant.current.googleKeychainService, account: sessionAccount,
+                                                  { String(data: $0, encoding: .utf8) }),
+           !stored.isEmpty,
+           stored != ended,
+           BananaService.sessionRefusalKey(host: BananaService.host, session: stored) != refusedSessionKey {
+            keep(session: stored)
+            runPass(reason: "adopted stored session")
             return
         }
         provingAgain = true
@@ -798,36 +789,37 @@ final class BananaAccount: ObservableObject {
         }
     }
 
-    /// The service doesn't know this session (`BananaService.afterRefusal`): a newer one in the
-    /// shared item is used; otherwise this device signs out, removing only the refused session.
     private func refused(_ refused: String) {
-        let stored = SyncedKeychain.read(service: AppVariant.current.googleKeychainService,
-                                         account: Self.keychainAccount) { String(data: $0, encoding: .utf8) }
+        let stored = SyncedKeychain.readSynced(service: AppVariant.current.googleKeychainService,
+                                               account: sessionAccount) { String(data: $0, encoding: .utf8) }
         switch BananaService.afterRefusal(refused: refused, stored: stored) {
-        case .use(let current):
-            session = current
-            FeatureAccessStore.shared.bind(session: current, host: BananaService.host)
+        case .use(let current)
+            where BananaService.sessionRefusalKey(host: BananaService.host, session: current) != refusedSessionKey:
+            keep(session: current)
             PlaybackDiagnostics.shared.log("☁️ account", "a refused session was not the stored one: the stored one is used")
-        case .signOut:
-            signedOut(removing: Data(refused.utf8))
+            runPass(reason: "adopted stored session")
+        default:
+            refusedSessionKey = BananaService.sessionRefusalKey(host: BananaService.host, session: refused)
+            signedOut(removing: Data(refused.utf8), includeSynced: false)
         }
     }
 
-    private func signedOut(removing refused: Data? = nil) {
+    private func signedOut(removing refused: Data? = nil, includeSynced: Bool = true) {
         session = nil
         FeatureAccessStore.shared.bind(session: nil, host: BananaService.host)
         account = nil
         pushRegistered = false
-        registered = nil
+        registrar.reset()
+        sharedRefreshFailedAt = nil
+        sessionNeedsKeychainRepair = false
+        lastSessionVerifiedAt = nil
         reportedHeld = nil
         reportedAlertSettings = nil
-        if let refused {
-            SyncedKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount, ifHolding: refused)
-        } else {
-            SyncedKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.keychainAccount)
-        }
-        defaults.removeObject(forKey: "bananaWatchLists")   // what build 56 kept; no longer used
-        PlaybackDiagnostics.shared.log("☁️ account", "signed out")
+        SyncedKeychain.forgetSession(service: AppVariant.current.googleKeychainService,
+                                     accounts: Array(Set([sessionAccount, BananaService.legacySessionKeychainAccount])),
+                                     refused: refused, includeSynced: includeSynced)
+        defaults.removeObject(forKey: "bananaWatchLists")
+        PlaybackDiagnostics.shared.log("☁️ account", includeSynced ? "signed out" : "signed out locally")
     }
 
     #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -844,8 +836,6 @@ final class BananaAccount: ObservableObject {
     }
     #endif
 
-    /// One call. Nil when the service couldn't be reached. A 401 on a signed-in call means the
-    /// account is gone (deleted on another device): this device signs out too.
     private func send(_ call: BananaService.Call) async -> (Data, Int)? {
         guard let host = BananaService.host else { return nil }
         let requestSession = session
@@ -856,8 +846,8 @@ final class BananaAccount: ObservableObject {
             if status == 401, let requestSession, session == requestSession, BananaService.failure(in: data) == "signed_out" {
                 if BananaService.reproves(in: data) { proveAgain(after: requestSession) }
                 else if BananaService.wasDeleted(in: data) {
-                    deletedHere = true
-                    signedOut()
+                    staysSignedOut = true
+                    signedOut(removing: Data(requestSession.utf8), includeSynced: true)
                 } else {
                     refused(requestSession)
                 }
@@ -874,6 +864,5 @@ final class BananaAccount: ObservableObject {
         }
     }
 
-    /// The session for other calls to the service (`Telemetry`).
     var authorization: String? { session }
 }

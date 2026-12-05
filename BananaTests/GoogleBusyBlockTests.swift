@@ -1,11 +1,5 @@
 import XCTest
 
-/// Busy blocks written through Google's API rather than through Apple Calendar's CalDAV mirror.
-///
-/// The ownership marker is the point. A block written to a Google calendar through CalDAV comes
-/// back with its `url` stripped, so Banana stops recognising a block it wrote, ingests it as a real
-/// meeting, and writes another on top — the "I deleted it and it came back, twice as long" report.
-/// `extendedProperties.private` is not rewritten by any sync layer.
 final class GoogleBusyBlockTests: XCTestCase {
     private typealias B = GoogleBusyBlocks
 
@@ -17,8 +11,6 @@ final class GoogleBusyBlockTests: XCTestCase {
                appItemID: item, variant: variant)
     }
 
-    /// A block that doesn't mark you busy protects nothing. A "Busy" copy is readable by the
-    /// calendar's readers, so they can trace it to its source; a titled copy stays private.
     func testABlockIsOpaqueAndOnlyATitledOneIsPrivate() {
         let body = self.body()
         XCTAssertEqual(body["transparency"] as? String, "opaque")
@@ -29,7 +21,6 @@ final class GoogleBusyBlockTests: XCTestCase {
         XCTAssertNil((body["extendedProperties"] as? [String: Any])?["shared"], "no sources, no shared properties")
     }
 
-    /// Eight calendars all alerting for the same hold is what makes people switch the feature off.
     func testABlockCarriesNoReminders() {
         let reminders = body()["reminders"] as? [String: Any]
         XCTAssertEqual(reminders?["useDefault"] as? Bool, false)
@@ -45,7 +36,6 @@ final class GoogleBusyBlockTests: XCTestCase {
     func testOwnershipIsReadBackOnlyForTheSameBuild() {
         let mine = [B.itemIDKey: "mirror-abc", B.variantKey: "banana"]
         XCTAssertEqual(B.appItemID(fromPrivateProperties: mine, variant: "banana"), "mirror-abc")
-        // The beta must not be able to delete the production app's blocks, or the reverse.
         XCTAssertNil(B.appItemID(fromPrivateProperties: mine, variant: "banana-beta"))
     }
 
@@ -57,8 +47,6 @@ final class GoogleBusyBlockTests: XCTestCase {
             fromPrivateProperties: [B.itemIDKey: "", B.variantKey: "banana"], variant: "banana"))
     }
 
-    /// Google matches these as `key=value`. Filtering server-side is what makes recovery one
-    /// request instead of listing a calendar and sifting it locally.
     func testTheServerSideFiltersAreKeyEqualsValue() {
         XCTAssertEqual(B.ownershipFilter(variant: "banana"), "bananaVariant=banana")
         XCTAssertEqual(B.itemFilter(appItemID: "mirror-abc"), "bananaItemID=mirror-abc")
@@ -72,11 +60,6 @@ final class GoogleBusyBlockTests: XCTestCase {
     }
 }
 
-/// Shared calendars you have turned on for busy blocks.
-///
-/// Someone else's calendar is opt-in, and the opt-in syncs between devices as plain Google calendar
-/// ids — so it has to survive the synced encoding, and settings from before it existed must still
-/// decode.
 final class SharedCalendarOptInSettingTests: XCTestCase {
 
     func testNothingSharedIsOnByDefault() {
@@ -92,8 +75,6 @@ final class SharedCalendarOptInSettingTests: XCTestCase {
         XCTAssertEqual(decoded.writeBackSharedCalendarIDs, ["google-calendar:dGVhbQ=="])
     }
 
-    /// An older build wrote `writeBackThroughGoogleAPI`, since removed. Its settings must decode
-    /// with everything else intact rather than failing and resetting Smart Schedule.
     func testSettingsFromAnOlderBuildStillDecode() throws {
         let legacy = Data(#"{"enabled":true,"reserveTaskTime":false,"writeBackThroughGoogleAPI":true}"#.utf8)
         let decoded = try JSONDecoder().decode(SmartScheduleSettings.self, from: legacy)

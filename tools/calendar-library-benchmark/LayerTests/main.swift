@@ -2,7 +2,6 @@ import AppKit
 import QuartzCore
 import CryptoKit
 
-/// Offscreen native layer-tree pixel oracle. This is not visible interaction timing.
 @main
 struct LayerChecks {
     @MainActor

@@ -19,10 +19,21 @@ import { brief } from './workspace-brief.ts';
 
 export { brief };
 
+export type WorkspaceBatchSlot = {
+  index: number;
+  operation: string;
+  action: JsonObject;
+};
+
 export type WorkspaceDocState = {
   revision: number;
   action: JsonObject | null;
+  actions?: JsonObject[];
   operation: string | null;
+  operations?: string[];
+  batchId?: string | null;
+  batchBaseRevision?: number | null;
+  batchSlots?: WorkspaceBatchSlot[];
 };
 
 type WorkspaceOwner = Pick<Harness, 'snapshot' | 'commit'>;
@@ -33,7 +44,7 @@ export const WorkspaceDoc = defineDoc<WorkspaceDocState>({
   scope: 'conversation',
   history: 'latest',
   fork: 'current',
-  initial: () => ({ revision: 0, action: null, operation: null }),
+  initial: () => ({ revision: 0, action: null, actions: [], operation: null, operations: [] }),
   checkpointWhen: () => true,
 });
 
@@ -47,21 +58,103 @@ export async function updateWorkspace(
 ): Promise<WorkspaceAction | null> {
   const before = await owner.snapshot(WorkspaceDoc, conversationId, ctx);
   if (before?.operation === operation) return before.action as WorkspaceAction | null;
+  if (Array.isArray(before?.operations)) {
+    const existingIdx = before.operations.indexOf(operation);
+    if (existingIdx >= 0 && Array.isArray(before.actions) && before.actions[existingIdx]) {
+      return before.actions[existingIdx] as WorkspaceAction;
+    }
+  }
   const revision = before?.revision ?? 0;
-  if (fields.revision !== revision) throw new Error('The workspace changed. Try again.');
-  const action: WorkspaceAction | null =
-    fields.kind === 'dismiss'
-      ? null
-      : ((await nativeTool({ name: 'app_workspace', arguments: fields, operationId: operation }, ctx.abortSignal)) as WorkspaceAction);
+  const batchId = typeof fields.batchId === 'string' && fields.batchId ? fields.batchId : null;
+  const batchIndex = typeof fields.batchIndex === 'number' && Number.isInteger(fields.batchIndex) ? fields.batchIndex : 0;
+  const inActiveBatch = Boolean(batchId && before?.batchId === batchId && before?.batchBaseRevision === fields.revision);
+  if (fields.revision !== revision && !inActiveBatch) throw new Error('The workspace changed. Try again.');
+
+  const {
+    batchId: _ignoredBatchId,
+    batchIndex: _ignoredBatchIndex,
+    deviceEvidenceOnly,
+    ...forwardFields
+  } = fields as Record<string, unknown> & {
+    batchId?: unknown;
+    batchIndex?: unknown;
+    deviceEvidenceOnly?: unknown;
+  };
+
+  let prepared: WorkspaceAction | null;
+  if (fields.kind === 'dismiss') {
+    prepared = null;
+  } else {
+    prepared = (await nativeTool(
+      {
+        name: 'app_workspace',
+        arguments: forwardFields,
+        operationId: operation,
+        ...(deviceEvidenceOnly === true ? { deviceEvidenceOnly: true } : {}),
+      },
+      ctx.abortSignal,
+    )) as WorkspaceAction;
+  }
+
+  let committedPrimary: WorkspaceAction | null = prepared;
   await owner.commit(async (tx) => {
     const doc = await tx.doc(WorkspaceDoc, conversationId);
-    if (doc.operation === operation) return;
-    if (doc.revision !== revision) throw new Error('The workspace changed while preparing this action. Try again.');
-    doc.revision = revision + 1;
-    doc.action = action as unknown as JsonObject | null;
+    if (doc.operation === operation || (Array.isArray(doc.operations) && doc.operations.includes(operation))) return;
+    if (fields.kind === 'dismiss') {
+      if (doc.revision !== revision) throw new Error('The workspace changed while preparing this action. Try again.');
+      doc.revision = revision + 1;
+      doc.batchId = null;
+      doc.batchBaseRevision = null;
+      doc.batchSlots = [];
+      if (typeof fields.actionId === 'string' && fields.actionId) {
+        const existing = Array.isArray(doc.actions) ? doc.actions : doc.action ? [doc.action] : [];
+        const remaining = existing.filter((item) => (item as { id?: unknown }).id !== fields.actionId);
+        doc.actions = remaining;
+        doc.action = remaining[0] ?? null;
+        committedPrimary = (remaining[0] as WorkspaceAction | undefined) ?? null;
+      } else {
+        doc.actions = [];
+        doc.action = null;
+        committedPrimary = null;
+      }
+      doc.operation = operation;
+      doc.operations = [];
+      return;
+    }
+
+    const expectedBasis = fields.revision;
+    const batchMatches = Boolean(batchId && doc.batchId === batchId && doc.batchBaseRevision === expectedBasis);
+    if (doc.revision !== expectedBasis && !batchMatches) {
+      throw new Error('The workspace changed while preparing this action. Try again.');
+    }
+
+    if (batchId && prepared) {
+      const priorSlots = batchMatches && Array.isArray(doc.batchSlots) ? doc.batchSlots : [];
+      const nextSlots = [...priorSlots, { index: batchIndex, operation, action: prepared as unknown as JsonObject }].sort(
+        (a, b) => a.index - b.index,
+      );
+      const bounded = nextSlots.slice(0, 4);
+      doc.batchId = batchId;
+      doc.batchBaseRevision = typeof expectedBasis === 'number' ? expectedBasis : doc.revision;
+      doc.batchSlots = bounded;
+      doc.actions = bounded.map((s) => s.action);
+      doc.action = doc.actions[0] ?? null;
+      doc.operations = bounded.map((s) => s.operation);
+      doc.operation = operation;
+      doc.revision = doc.revision + 1;
+      return;
+    }
+
+    doc.revision = doc.revision + 1;
+    doc.batchId = null;
+    doc.batchBaseRevision = null;
+    doc.batchSlots = [];
+    doc.action = prepared as unknown as JsonObject | null;
+    doc.actions = prepared ? [prepared as unknown as JsonObject] : [];
     doc.operation = operation;
+    doc.operations = prepared ? [operation] : [];
   }, ctx);
-  return action;
+  return committedPrimary;
 }
 
 export async function workspaceRequestText(
@@ -85,29 +178,71 @@ export async function workspaceRequestText(
   return api.memo('workspace-request-text', text, ctx);
 }
 
+const weekdayEnum = Type.String({ enum: ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] });
+
 export function workspaceExtension(
   nativeTool: NativeToolInvoker,
   uuid: () => string,
   requestText: (api: ToolExecutionApi, ctx: Context) => Promise<string | undefined> = async () => undefined,
   mailAvailable = false,
   deferredTools?: ReadonlySet<string>,
+  prepareDeviceMail?: (toolName: string, api: ToolExecutionApi, ctx: Context) => Promise<boolean>,
 ) {
-  const names = new Set(['prepare_meal', 'prepare_event', 'prepare_event_from_email', 'prepare_task', 'search_app', 'search_mail', 'open_page']);
+  const names = new Set([
+    'prepare_meal',
+    'prepare_event',
+    'prepare_event_from_email',
+    'prepare_event_update',
+    'prepare_event_cancel',
+    'prepare_event_rsvp',
+    'prepare_mail_draft',
+    'prepare_mail_reply',
+    'prepare_mail_triage',
+    'prepare_task',
+    'search_app',
+    'search_mail',
+    'open_page',
+  ]);
   const day = { day: Type.Optional(Type.String({ description: 'The day word as the person said it: today, tomorrow, yesterday, a weekday, or YYYY-MM-DD. Default today.' })) };
-  const tool = <T extends TProperties>(name: string, description: string, fields: T, kind: string, sectionName?: string) =>
+  const tool = <T extends TProperties>(
+    name: string,
+    description: string,
+    fields: T,
+    kind: string,
+    sectionName?: string,
+    extraFields?: (args: Record<string, unknown>) => Record<string, unknown>,
+  ) =>
     defineTool({
       name,
       description,
-      parameters: Type.Object({ ...fields, revision: Type.Optional(Type.Integer({ description: 'Host metadata; omit.' })) }, { additionalProperties: false }),
+      parameters: Type.Object(
+        {
+          ...fields,
+          revision: Type.Optional(Type.Integer()),
+          batchId: Type.Optional(Type.String()),
+          batchIndex: Type.Optional(Type.Integer()),
+        },
+        { additionalProperties: false },
+      ),
       replay: 'safe',
       ...(deferredTools?.has(name) ? { deferred: true as const } : {}),
       execute: async (args, api, ctx): Promise<ToolExecutionResult> => {
         const operation = await api.memo('workspace-operation', uuid(), ctx);
         const sourceRequest = await requestText(api, ctx);
+        const deviceEvidenceOnly = prepareDeviceMail ? await prepareDeviceMail(name, api, ctx) : false;
+        const typedArgs = args as Record<string, unknown>;
+        const extra = extraFields ? extraFields(typedArgs) : {};
         const action = await updateWorkspace(
           api,
           api.conversationId,
-          { ...args, kind, ...(sectionName ? { section: sectionName } : {}), ...(sourceRequest ? { sourceRequest } : {}) },
+          {
+            ...typedArgs,
+            ...extra,
+            kind,
+            ...(sectionName ? { section: sectionName } : {}),
+            ...(sourceRequest ? { sourceRequest } : {}),
+            ...(deviceEvidenceOnly ? { deviceEvidenceOnly: true } : {}),
+          },
           operation,
           nativeTool,
           ctx,
@@ -129,47 +264,62 @@ export function workspaceExtension(
         },
         afterResponse: async (message, api, ctx) => {
           const revision = await api.memo<number>('workspace-basis', ctx);
-          for (const part of message.content) {
-            if (part.type === 'toolCall' && names.has(part.name)) {
-              if (!Number.isSafeInteger(revision)) throw new Error('Missing workspace revision.');
-              part.arguments = { ...part.arguments, revision: revision! };
-            }
-          }
+          const workspaceCalls = message.content.filter(
+            (part): part is Extract<(typeof message.content)[number], { type: 'toolCall' }> => part.type === 'toolCall' && names.has(part.name),
+          );
+          if (!workspaceCalls.length) return;
+          if (!Number.isSafeInteger(revision)) throw new Error('Missing workspace revision.');
+          const batchId = workspaceCalls.length > 1 ? uuid() : undefined;
+          workspaceCalls.forEach((part, index) => {
+            part.arguments = {
+              ...part.arguments,
+              revision: revision!,
+              ...(batchId ? { batchId, batchIndex: index } : {}),
+            };
+          });
         },
       }),
     ],
     sections: [
       section('app-workspace', async ({ read, conversationId }, ctx) => {
         const doc = await read.snapshot(WorkspaceDoc, conversationId, ctx);
+        const actions = Array.isArray(doc?.actions) && doc.actions.length > 0 ? doc.actions : doc?.action ? [doc.action] : [];
+        const workspaceSummary =
+          actions.length > 1
+            ? JSON.stringify(actions.map((item) => brief(item as WorkspaceAction)))
+            : JSON.stringify(brief((actions[0] ?? null) as WorkspaceAction | null));
         return (
           `Revision ${doc?.revision ?? 0}\n` +
-          'Draft tools open native review and never save; never claim a draft is saved. prepare_meal is for a NEW food entry from foods the person listed; prepare_meal_copy repeats an existing logged meal. prepare_event: copy the exact day word into day whenever a day was named (today, tomorrow, weekday, YYYY-MM-DD) including all-day events; omit day only when no day was mentioned. Example: {"title":"Writing retreat","day":"tomorrow","isAllDay":true}. Use nutrition_view with foodName for logged meals or a food, even when the person says find or search. search_app opens an in-app UI search view (terminates turn without returning note/event text); to read/check notes use list_notes / read_note. One day\'s schedule: day_plan. Multi-day calendar events: list_calendar_events. Current workspace: ' +
-          JSON.stringify(brief((doc?.action ?? null) as WorkspaceAction | null))
+          'Draft/confirmation tools open native review and never auto-save or auto-send; never claim saved/sent. Multiple drafts requested together may be emitted together. Workspace: ' +
+          workspaceSummary
         );
       }),
     ],
     tools: [
       tool(
         'prepare_meal',
-        'Prepare a NEW meal for native review from foods and amounts the user supplied. Do not estimate nutrition or call this to copy an existing meal.',
+        'Prepare a NEW meal draft for review from user-supplied foods and amounts (never estimate nutrition or copy existing meals).',
         { title: Type.Optional(Type.String()), foods: Type.Array(Type.Object({ name: Type.String(), quantity: Type.String() }, { additionalProperties: false })), ...day },
         'meal',
       ),
       tool(
         'prepare_event',
-        'Open ONE new one-off calendar event draft directly requested by the person (never saves). If drafting from an email proposal (including after check_calendar_interval), call prepare_event_from_email instead to preserve exact UTC offsets. If time or AM/PM is missing, ask instead. Never for editing, cancelling, recurring events, alerts, or invites.',
+        'Prepare ONE new event (one-off or recurring, guests, calendar) for review. Copy day words verbatim. For email-proposed times use prepare_event_from_email; for edits use prepare_event_update. Ask if time/AM/PM missing.',
         {
-          title: Type.String({ description: 'Activity or quoted title verbatim.' }),
-          day: Type.Optional(
-            Type.String({
-              description: 'Day word copied verbatim: today, tomorrow, weekday, or YYYY-MM-DD; omit only when no day given.',
-            }),
-          ),
-          time: Type.Optional(Type.String({ description: 'Start in 24h HH:mm; omit only for all-day.' })),
-          durationMinutes: Type.Optional(Type.Integer({ description: 'Requested duration in minutes (default 60).' })),
+          title: Type.String({ description: 'Title verbatim.' }),
+          day: Type.Optional(Type.String({ description: 'today, tomorrow, weekday, or YYYY-MM-DD.' })),
+          time: Type.Optional(Type.String({ description: '24h HH:mm; omit if all-day.' })),
+          durationMinutes: Type.Optional(Type.Integer({ description: 'Default 60.' })),
           isAllDay: Type.Optional(Type.Boolean()),
           location: Type.Optional(Type.String()),
           notes: Type.Optional(Type.String()),
+          calendar: Type.Optional(Type.String({ description: 'Target calendar name.' })),
+          guests: Type.Optional(Type.Array(Type.String(), { description: 'Guest emails (resolve via search_contacts first).' })),
+          recurrence: Type.Optional(Type.String({ enum: ['daily', 'weekdays', 'weekly', 'monthly', 'yearly'] })),
+          recurrenceInterval: Type.Optional(Type.Integer()),
+          recurrenceWeekdays: Type.Optional(Type.Array(weekdayEnum)),
+          recurrenceUntil: Type.Optional(Type.String({ description: 'YYYY-MM-DD or day word.' })),
+          recurrenceCount: Type.Optional(Type.Integer()),
         },
         'event',
       ),
@@ -177,40 +327,90 @@ export function workspaceExtension(
         ? [
             tool(
               'prepare_event_from_email',
-              'Draft ONE new calendar event whenever the proposed time comes from an email (including after check_calendar_interval); prefer this over prepare_event for email-sourced times. Never saves.',
+              'Draft ONE new event from an email time proposal (preferred over prepare_event after read_mail_thread / check_calendar_interval). Never saves.',
               {
-                title: Type.String({ description: 'Event title verbatim.' }),
-                sourceStart: Type.String({ description: 'Exact ISO-8601 start timestamp with UTC offset from read_mail_thread or check_calendar_interval.' }),
-                sourceEnd: Type.String({ description: 'Exact ISO-8601 end timestamp with UTC offset from read_mail_thread or check_calendar_interval.' }),
-                notes: Type.String({ description: 'Short attribution note quoting email subject/sender.' }),
+                title: Type.String(),
+                sourceStart: Type.String({ description: 'ISO-8601 start with offset.' }),
+                sourceEnd: Type.String({ description: 'ISO-8601 end with offset.' }),
+                notes: Type.String({ description: 'Email subject/sender attribution.' }),
+                calendar: Type.Optional(Type.String()),
+                guests: Type.Optional(Type.Array(Type.String())),
               },
               'event',
             ),
           ]
         : []),
       tool(
-        'prepare_task',
-        'Open ONE new reminder/task draft in Plan for the person to review (never saves). Use when asked to create or add a reminder or to-do; never for editing, completing, or deleting existing tasks. Omit unused optional parameters.',
+        'prepare_event_update',
+        'Confirmation card to edit, reschedule, move calendar, change recurrence, or update guests on an existing event (never auto-saves). Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).',
         {
-          title: Type.String({ description: 'Reminder title verbatim.' }),
-          day: Type.Optional(Type.String({ description: 'Due day word: today, tomorrow, weekday, or YYYY-MM-DD.' })),
-          time: Type.Optional(Type.String({ description: 'Optional 24h HH:mm time; omit for an unscheduled/day-only reminder.' })),
-          priority: Type.Optional(Type.Integer({ description: 'Optional priority: 1 (high), 5 (medium), or 9 (low).' })),
+          eventKey: Type.Optional(Type.String({ description: 'Exact eventKey from list_calendar_events in this turn.' })),
+          eventTitle: Type.Optional(Type.String()),
+          eventDay: Type.Optional(Type.String()),
+          newTitle: Type.Optional(Type.String()),
+          newDay: Type.Optional(Type.String()),
+          newTime: Type.Optional(Type.String({ description: '24h HH:mm.' })),
+          newDurationMinutes: Type.Optional(Type.Integer()),
+          newIsAllDay: Type.Optional(Type.Boolean()),
+          newLocation: Type.Optional(Type.String()),
+          newNotes: Type.Optional(Type.String()),
+          newCalendar: Type.Optional(Type.String()),
+          addGuests: Type.Optional(Type.Array(Type.String())),
+          removeGuests: Type.Optional(Type.Array(Type.String())),
+          recurrence: Type.Optional(Type.String({ enum: ['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'] })),
+          recurrenceInterval: Type.Optional(Type.Integer()),
+          recurrenceWeekdays: Type.Optional(Type.Array(weekdayEnum)),
+          recurrenceUntil: Type.Optional(Type.String()),
+          recurrenceCount: Type.Optional(Type.Integer()),
+          scope: Type.Optional(Type.String({ enum: ['occurrence', 'this_and_following', 'series'] })),
+        },
+        'eventUpdate',
+      ),
+      tool(
+        'prepare_event_cancel',
+        'Confirmation card to cancel/delete an existing event (never silent). Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).',
+        {
+          eventKey: Type.Optional(Type.String({ description: 'Exact eventKey from list_calendar_events in this turn.' })),
+          eventTitle: Type.Optional(Type.String()),
+          eventDay: Type.Optional(Type.String()),
+          scope: Type.Optional(Type.String({ enum: ['occurrence', 'this_and_following', 'series'] })),
+        },
+        'eventCancel',
+      ),
+      tool(
+        'prepare_event_rsvp',
+        'Confirmation card to RSVP (accepted, declined, tentative) to an invite. Call list_calendar_events first to get eventKey (or pass eventTitle and eventDay).',
+        {
+          eventKey: Type.Optional(Type.String({ description: 'Exact eventKey from list_calendar_events in this turn.' })),
+          eventTitle: Type.Optional(Type.String()),
+          eventDay: Type.Optional(Type.String()),
+          response: Type.String({ enum: ['accepted', 'declined', 'tentative'] }),
+        },
+        'eventRsvp',
+      ),
+      tool(
+        'prepare_task',
+        'Open ONE new reminder/task draft for review (never edits/completes existing tasks).',
+        {
+          title: Type.String(),
+          day: Type.Optional(Type.String({ description: 'today, tomorrow, weekday, or YYYY-MM-DD.' })),
+          time: Type.Optional(Type.String({ description: '24h HH:mm.' })),
+          priority: Type.Optional(Type.Integer({ description: '1 high, 5 medium, 9 low.' })),
           notes: Type.Optional(Type.String()),
         },
         'task',
       ),
       tool(
         'search_app',
-        'Open an in-app UI search screen for one named event or literal quoted phrase (terminates the turn and never returns text to chat). NEVER use search_app when asked what notes or voice notes say, to check/read/summarize notes, or in multi-domain questions—use list_notes/read_note for notes and list_calendar_events for events.',
-        { query: Type.String(), section: Type.Optional(Type.String({ enum: ['plan', 'notes'], description: 'plan for a named calendar event UI lookup, notes for UI search card only (never for reading notes); omit otherwise.' })) },
+        'Open UI search card for one named event or quoted phrase (terminates turn; never use to read notes/voice notes—use list_notes/read_note).',
+        { query: Type.String(), section: Type.Optional(Type.String({ enum: ['plan', 'notes'] })) },
         'search',
       ),
       ...(mailAvailable
         ? [
             tool(
               'search_mail',
-              'Metadata search list ONLY (returns ONLY subject/sender/date/selectionKey—NEVER email bodies or snippets). For reading, summarizing, or checking email contents, agendas, or quotes, use read_mail_thread instead (or follow search_mail with read_mail_thread using selectionKey). Never call for Spam/Trash.',
+              'Metadata search card ONLY (subject/sender/date/selectionKey—never bodies). Pass includeRemote: true if local cache misses. Never call just to read an email (use read_mail_thread) or for Spam/Trash.',
               {
                 query: Type.Optional(Type.String()),
                 sender: Type.Optional(Type.String()),
@@ -219,11 +419,60 @@ export function workspaceExtension(
                 mailbox: Type.Optional(Type.String({ enum: ['inbox', 'sent', 'drafts', 'starred', 'important', 'all'] })),
                 hasAttachment: Type.Optional(Type.Boolean()),
                 label: Type.Optional(Type.String()),
-                limit: Type.Optional(Type.Integer({ description: 'Threads per page, 1 to 25 (default 10).' })),
-                cursor: Type.Optional(Type.String({ description: 'Pagination cursor from a previous nextCursor value. Omit on the first call.' })),
+                includeRemote: Type.Optional(Type.Boolean()),
+                limit: Type.Optional(Type.Integer({ description: '1..25 (default 10).' })),
+                cursor: Type.Optional(Type.String({ description: 'Pagination cursor from previous nextCursor.' })),
               },
               'search',
               'mail',
+            ),
+            tool(
+              'prepare_mail_draft',
+              'Prepare a NEW email draft review card (NEVER auto-sends). Resolve unknown recipient emails with search_contacts first.',
+              {
+                to: Type.Array(Type.String(), { description: 'Recipient email addresses.' }),
+                cc: Type.Optional(Type.Array(Type.String())),
+                bcc: Type.Optional(Type.Array(Type.String())),
+                subject: Type.String(),
+                body: Type.String(),
+                account: Type.Optional(Type.String()),
+              },
+              'mailDraft',
+              undefined,
+              () => ({ mode: 'new' }),
+            ),
+            tool(
+              'prepare_mail_reply',
+              'Prepare a reply, reply_all, or forward draft card for a thread (NEVER auto-sends).',
+              {
+                selectionKey: Type.Optional(Type.String()),
+                query: Type.Optional(Type.String()),
+                sender: Type.Optional(Type.String()),
+                mode: Type.Optional(Type.String({ enum: ['reply', 'reply_all', 'forward'] })),
+                to: Type.Optional(Type.Array(Type.String())),
+                cc: Type.Optional(Type.Array(Type.String())),
+                body: Type.String(),
+              },
+              'mailDraft',
+              undefined,
+              (args) => ({ mode: typeof args.mode === 'string' && args.mode ? args.mode : 'reply' }),
+            ),
+            tool(
+              'prepare_mail_triage',
+              'Confirmation card for mail triage (archive, unarchive, mark_read, mark_unread, star, unstar, snooze, unsnooze, add_label, remove_label, trash, unsubscribe). Never silent.',
+              {
+                action: Type.String({
+                  enum: ['archive', 'unarchive', 'mark_read', 'mark_unread', 'star', 'unstar', 'snooze', 'unsnooze', 'add_label', 'remove_label', 'trash', 'unsubscribe'],
+                }),
+                selectionKeys: Type.Optional(Type.Array(Type.String())),
+                query: Type.Optional(Type.String()),
+                sender: Type.Optional(Type.String()),
+                mailbox: Type.Optional(Type.String({ enum: ['inbox', 'sent', 'drafts', 'starred', 'important', 'all'] })),
+                label: Type.Optional(Type.String()),
+                snoozeUntilDay: Type.Optional(Type.String({ description: 'today, tomorrow, weekday, or YYYY-MM-DD.' })),
+                snoozeUntilTime: Type.Optional(Type.String({ description: '24h HH:mm (default 09:00).' })),
+              },
+              'mailTriage',
             ),
           ]
         : []),

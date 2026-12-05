@@ -3,7 +3,6 @@ import test from 'node:test';
 import { buildToolCard } from './cards.ts';
 
 test('buildToolCard formats and caps all nine native inline card kinds cleanly', () => {
-  // 1. list_calendar_events marks conflicts, validates HTTPS joinURL, and caps at 6 rows.
   const eventsCard = buildToolCard(
     'list_calendar_events',
     JSON.stringify({
@@ -30,7 +29,6 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(eventsCard?.items?.[1].joinURL, undefined);
   assert.equal(eventsCard?.overlapsCount, 1);
 
-  // 2. find_free_time accepts production windows array and calculates durationMinutes.
   const freeCard = buildToolCard(
     'find_free_time',
     JSON.stringify({
@@ -45,7 +43,6 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(freeCard?.slots?.[0].durationMinutes, 135);
   assert.equal(freeCard?.slots?.[0].weekday, 'Thu');
 
-  // 3. list_tasks
   const tasksCard = buildToolCard(
     'list_tasks',
     JSON.stringify({
@@ -61,7 +58,6 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(tasksCard?.overdueCount, 1);
   assert.equal(tasksCard?.tasks?.[0].due, '2026-12-01 · 5:00 PM');
 
-  // 4. read_workouts
   const workoutsCard = buildToolCard(
     'read_workouts',
     JSON.stringify({
@@ -75,7 +71,6 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(workoutsCard?.workouts?.length, 5);
   assert.equal(workoutsCard?.totalWorkouts, 2);
 
-  // 5. read_sleep_health
   const healthCard = buildToolCard(
     'read_sleep_health',
     JSON.stringify({
@@ -91,7 +86,6 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(healthCard?.metrics?.length, 2);
   assert.equal(healthCard?.latestNight?.asleepHours, 7.2);
 
-  // 6. read_weather
   const weatherCard = buildToolCard(
     'read_weather',
     JSON.stringify({
@@ -103,7 +97,6 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(weatherCard?.placeName, 'Harbor Point');
   assert.equal(weatherCard?.days?.[0].peakPrecipPercent, 65);
 
-  // 7. read_routines
   const routinesCard = buildToolCard(
     'read_routines',
     JSON.stringify({
@@ -115,7 +108,6 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(routinesCard?.kind, 'routines');
   assert.equal(routinesCard?.enabledCount, 1);
 
-  // 8. read_mail_inbox preserves latestMessageIsMine
   const inboxCard = buildToolCard(
     'read_mail_inbox',
     JSON.stringify({
@@ -129,7 +121,6 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(inboxCard?.threads?.[0].date, '2026-12-02');
   assert.equal(inboxCard?.threads?.[0].latestMessageIsMine, true);
 
-  // 9. list_notes caps at 5 notes and formats createdAt date
   const notesCard = buildToolCard(
     'list_notes',
     JSON.stringify({
@@ -148,6 +139,28 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   assert.equal(notesCard?.notes?.length, 5);
   assert.equal(notesCard?.notes?.[0].id, 'n-1');
   assert.equal(notesCard?.notes?.[0].createdAt, '2026-11-29');
+
+  const bookingCard = buildToolCard(
+    'read_booking_link',
+    JSON.stringify({
+      available: true,
+      hasConfirmedLink: true,
+      canShare: true,
+      handle: 'noor',
+      bookingURL: 'https://book.bananatheapp.com/noor',
+      bookingTypes: [
+        { title: '30-minute chat', slug: '30m', durationMinutes: 30, active: true, url: 'https://book.bananatheapp.com/noor/30m' },
+      ],
+    }),
+  );
+  assert.equal(bookingCard?.kind, 'booking_link');
+  assert.equal(bookingCard?.title, 'Booking link');
+  assert.equal(bookingCard?.bookingURL, 'https://book.bananatheapp.com/noor');
+  assert.equal(bookingCard?.bookingHandle, 'noor');
+  assert.equal(bookingCard?.hasConfirmedLink, true);
+  assert.equal(bookingCard?.canShare, true);
+  assert.equal(bookingCard?.bookingTypes?.length, 1);
+  assert.equal(bookingCard?.bookingTypes?.[0].durationMinutes, 30);
 });
 
 test('buildToolCard omits empty results and malformed payloads cleanly', () => {

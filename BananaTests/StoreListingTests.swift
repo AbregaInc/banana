@@ -1,9 +1,5 @@
 import XCTest
 
-/// The App Store listing's own rules, read from the files that carry it (`tools/app-store`):
-/// Apple's field limits, a keyword field that doesn't spend itself on words the name and
-/// subtitle already hold, a screenshot set for every device the app runs on, and a Mac capture
-/// that can't touch the data of the Banana installed on the Mac.
 final class StoreListingTests: XCTestCase {
     private static let tool = SourceTree.root
         .appendingPathComponent("tools/app-store")
@@ -18,7 +14,6 @@ final class StoreListingTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    /// Lowercased words, a plural counted as its singular ("Podcasts" is "podcast").
     private func words(_ text: String) -> Set<String> {
         Set(text.lowercased().split { !$0.isLetter }.map { word in
             word.count > 3 && word.hasSuffix("s") && !word.hasSuffix("ss") ? String(word.dropLast()) : String(word)
@@ -30,17 +25,11 @@ final class StoreListingTests: XCTestCase {
         XCTAssertLessThanOrEqual(try field("subtitle").count, 30)
         XCTAssertLessThanOrEqual(try field("promotional_text").count, 170)
         XCTAssertLessThanOrEqual(try field("description").count, 4000)
-        // The keyword field is counted in bytes.
         XCTAssertLessThanOrEqual(try field("keywords").utf8.count, 100)
     }
 
     func testIndexedFieldsCoverTheCalendarAndOptionalModules() throws {
-        // The website tagline can lead the subtitle; the calendar and the name of every module
-        // the listed app can turn on still need coverage across the fields Apple indexes,
-        // without duplicating subtitle words. The names come from the modules themselves, so a
-        // renamed or added module is a listing to update, not a test to edit.
         let indexed = words(try field("name") + " " + field("subtitle") + " " + field("keywords"))
-        // This listing is Stable's: every module but Email, which follows its own switch.
         let listed = try ModuleSettings.modules("BANANA_ALL_MODULES")
         XCTAssertFalse(listed.isEmpty)
         var wanted: Set<String> = ["calendar"]
@@ -49,7 +38,6 @@ final class StoreListingTests: XCTestCase {
     }
 
     func testNoKeywordRepeatsAWordOfTheNameOrSubtitle() throws {
-        // Apple indexes the name and subtitle already: a repeat buys nothing and costs room.
         let indexed = words(try field("name")).union(words(try field("subtitle")))
         let keywords = try field("keywords").split(separator: ",").map(String.init)
         XCTAssertFalse(keywords.isEmpty)
@@ -60,9 +48,6 @@ final class StoreListingTests: XCTestCase {
     }
 
     func testTheListingPromisesNothingTheAppNoLongerHas() throws {
-        // Switched off or removed on 8 Oct 2026: guided workout plans, Re-plan, Plan's List, the
-        // bedside clock and the workout flyover. The copy and the captions are read, and so are
-        // the scenes: one that opens a retired screen photographs what nobody can reach.
         let retired = ["guided plan", "strength or stretch", "form guide", "re-plan", "replan",
                        "bedside", "standby", "flyover", "workout plan"]
         var text = try ["description", "promotional_text", "whats_new", "subtitle", "keywords"]
@@ -74,7 +59,6 @@ final class StoreListingTests: XCTestCase {
                 text += "\n" + ["headline", "subhead", "eyebrow"].compactMap { scene[$0] as? String }.joined(separator: "\n")
                 let route = scene["route"] as? [String] ?? []
                 XCTAssertFalse(id.contains("guided"), "\(platform) \(id)")
-                // `--workouts-route plan` opened guided plans; `--today` a screen with no way in.
                 if let at = route.firstIndex(of: "--workouts-route"), at + 1 < route.count {
                     XCTAssertFalse(["plan", "guided-plans"].contains(route[at + 1]), "\(platform) \(id) opens guided plans")
                 }
@@ -84,7 +68,6 @@ final class StoreListingTests: XCTestCase {
                 }
             }
         }
-        // And the App Store app's own listing and set.
         text += "\n" + (try ["description", "promotional_text", "whats_new", "subtitle", "keywords"]
             .map(appStoreField).joined(separator: "\n"))
         for platform in ["iphone", "ipad", "mac"] {
@@ -100,16 +83,12 @@ final class StoreListingTests: XCTestCase {
     }
 
     func testTheDescriptionSaysBananaGivesNoMedicalAdvice() throws {
-        // Sleep, heart rate, supplements and medication are shown, not interpreted.
         XCTAssertTrue(try field("description").contains("does not give medical advice"))
     }
 
     func testEveryDeviceTheAppRunsOnHasAScreenshotSet() throws {
         let manifest = try manifest()
         let capture = try XCTUnwrap(manifest["capture"] as? [String: Any])
-        // Apple's sizes for each device held its usual way up; a set captured on its side
-        // (`<platform>_orientation` is landscape_left or landscape_right, which the generator
-        // rotates the device to) is the same size turned, long side first.
         for (platform, size) in [("iphone", [1320, 2868]), ("ipad", [2064, 2752]), ("watch", [416, 496]), ("mac", [2880, 1800])] {
             let scenes = try XCTUnwrap(manifest["\(platform)_scenes"] as? [[String: Any]], "no \(platform) set")
             XCTAssertTrue((1...10).contains(scenes.count), "\(platform): \(scenes.count) screenshots, Apple takes one to ten")
@@ -123,23 +102,17 @@ final class StoreListingTests: XCTestCase {
     }
 
     func testTheMacCaptureRunsTheBetaNeverTheDailyApp() throws {
-        // The daily app's own target, built unsigned, has the installed app's identity and its
-        // files in ~/Library/Application Support. Beta keeps its own (`AppSupport.directory`).
         let generator = try String(contentsOf: Self.tool.appendingPathComponent("generate.py"), encoding: .utf8)
         XCTAssertTrue(generator.contains(#""-scheme", "BananaMacBeta""#))
         XCTAssertFalse(generator.contains(#""-scheme", "BananaMac","#))
         XCTAssertFalse(generator.contains("CODE_SIGNING_ALLOWED=NO"))
     }
 
-    // MARK: - The App Store app's own listing (calendar-only)
-
     private func appStoreField(_ name: String) throws -> String {
         try String(contentsOf: Self.tool.appendingPathComponent("metadata/calendar-only/en-US/\(name).txt"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The listing for the App Store configuration describes the modules it carries
-    /// (BANANA_APP_STORE_MODULES) and no other: no module it leaves out is named or searched for.
     func testTheAppStoreListingNamesOnlyWhatItsBuildCarries() throws {
         XCTAssertLessThanOrEqual(try appStoreField("name").count, 30)
         XCTAssertLessThanOrEqual(try appStoreField("subtitle").count, 30)
@@ -164,14 +137,11 @@ final class StoreListingTests: XCTestCase {
         }
     }
 
-    // MARK: - The App Store app's screenshots (flavours/calendar-only.json)
-
     private func flavour() throws -> [String: Any] {
         let data = try Data(contentsOf: Self.tool.appendingPathComponent("flavours/calendar-only.json"))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    /// The module a capture route opens, for the routes that open one (RootView's DEBUG routes).
     private static let moduleRoutes: [String: AppModule] = [
         "--wellness": .food, "--nutrition-week": .food, "--food-search": .food, "--my-foods": .food,
         "--energy-balance": .food, "--scan-correct-preview": .food, "--meal-backlog": .food,
@@ -183,8 +153,6 @@ final class StoreListingTests: XCTestCase {
         "--mail": .email, "--mail-fresh": .email,
     ]
 
-    /// Its build is made with exactly the App Store app's modules, and the generator refuses a
-    /// build that carries any other set (`check_modules`), so no capture can show a module.
     func testTheAppStoreSetIsCapturedFromABuildWithItsModules() throws {
         let flavour = try flavour()
         XCTAssertEqual(flavour["modules_setting"] as? String, "BANANA_APP_STORE_MODULES")
@@ -197,12 +165,9 @@ final class StoreListingTests: XCTestCase {
         XCTAssertTrue(generator.contains("check_modules(manifest, app / \"Contents/Info.plist\")"))
     }
 
-    /// Every scene opens a screen the App Store app has, says nothing about a module it leaves
-    /// out, and there is a set for each device it runs on and none for one it doesn't.
     func testTheAppStoreSetShowsOnlyWhatItsBuildCarries() throws {
         let flavour = try flavour()
         let carried = Set(try ModuleSettings.modules("BANANA_APP_STORE_MODULES"))
-        // The Watch app serves only Workouts and Podcasts: without either it is left out.
         let hasWatch = !carried.isDisjoint(with: [.workouts, .podcasts])
         XCTAssertEqual(flavour["watch_scenes"] != nil, hasWatch, "a Watch set only with a Watch app")
         let left = AppModule.allCases.filter { !carried.contains($0) }
@@ -221,7 +186,6 @@ final class StoreListingTests: XCTestCase {
                         XCTAssertTrue(carried.contains(module), "\(platform) \(id) opens \(module), which this build leaves out")
                     }
                 }
-                // The tab (`--tab`) or the Mac's sidebar section (`section`) it opens.
                 let tab = route.firstIndex(of: "--tab").flatMap { route.indices.contains($0 + 1) ? route[$0 + 1] : nil }
                 for name in [tab, scene["section"] as? String].compactMap({ $0 }) {
                     let section = try XCTUnwrap(AppSection(rawValue: name), "\(platform) \(id): no section \(name)")
@@ -232,8 +196,6 @@ final class StoreListingTests: XCTestCase {
                 }
                 let caption = words(["headline", "subhead", "eyebrow"].compactMap { scene[$0] as? String }.joined(separator: " "))
                 XCTAssertTrue(caption.isDisjoint(with: leftWords), "\(platform) \(id) names \(caption.intersection(leftWords).sorted())")
-                // Guideline 5.2.5: a forecast in a screenshot shows Apple Weather's mark, which
-                // sits under the week, so the forecast opens scrolled to it.
                 if route.contains("--weather-detail") || route.contains("--open-weather") {
                     XCTAssertTrue(route.contains("--scroll-bottom"), "\(platform) \(id): the forecast without Apple Weather's mark")
                 }
@@ -241,9 +203,6 @@ final class StoreListingTests: XCTestCase {
         }
     }
 
-    /// The App Store app asks for location only while in use (the forecast, travel time): trip
-    /// learning, with Always location and Motion, is a feature it leaves out (Config/Modules.json),
-    /// so its derived Info.plists have neither usage string. Beta and Stable keep it.
     func testTheAppStoreAppLeavesTripLearningOut() throws {
         let settings = try ModuleSettings.read()
         XCTAssertTrue(try XCTUnwrap(settings["BANANA_ALL_MODULES"]).contains("BANANA_FEATURE_TRIP_LEARNING"))

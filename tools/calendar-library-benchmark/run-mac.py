@@ -46,7 +46,6 @@ metadata.update(memoRasterText=a.memo_raster_text, batchEventFills=a.batch_event
 (a.out/'environment.json').write_text(json.dumps(metadata,indent=2)+'\n')
 cases = [('day',d,n,'canvas','none') for d,n in [(30,100),(365,100),(3650,100),(365,300)]]
 cases += [('week',365,n,'canvas','none') for n in [100,300]]
-# Matched controls are repeated beside each ablation to reveal load drift. No result is discarded.
 for disabled in ['force-index','linear-lanes','force-heap','no-cache','no-prefetch','no-overscan','no-text-cache','no-text-prefetch','no-glyph-culling','full-surface','full-text-prefetch']:
     cases += [('week',365,100,'canvas','none'),('week',365,100,'canvas',disabled)]
 cases += [('week',365,100,'cells','none'),('week',365,100,'cells','no-reuse')]

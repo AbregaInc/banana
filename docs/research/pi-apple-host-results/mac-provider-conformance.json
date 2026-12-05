@@ -62,8 +62,8 @@
     }
   ],
   "availability": {
+    "available": true,
     "reason": "available",
-    "contextWindow": 4096,
-    "available": true
+    "contextWindow": 4096
   }
 }

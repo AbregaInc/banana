@@ -4,17 +4,11 @@ import ImageIO
 import PhotosUI
 import SwiftUI
 
-// The meal backlog on screen: what's waiting ("To log"), adding photos and words for any day,
-// and reviewing a day's estimates before they're logged. Shared by the iPhone's Nutrition list
-// and the iPad/Mac Nutrition page. See docs/design/MEAL-BACKLOG.md.
-
-/// A day to open a sheet for.
 struct MealDayRequest: Identifiable {
     let day: Date
     var id: Date { day }
 }
 
-/// "Today 12:40", "Yesterday 19:05", "Mon, Sep 28 · 08:10".
 enum MealInboxText {
     static func when(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)
@@ -28,9 +22,6 @@ enum MealInboxText {
     static func meals(_ count: Int) -> String { count == 1 ? "1 meal" : "\(count) meals" }
 }
 
-// MARK: - Photos
-
-/// One meal photo, or a placeholder while it's still on its way from another device.
 struct MealPhotoThumb: View {
     let id: UUID
     var size: CGFloat = 56
@@ -52,8 +43,6 @@ struct MealPhotoThumb: View {
     }
 }
 
-/// A meal's photos, a few of them, with how many more there are. Each opens full size, the
-/// rest a swipe away (`MealPhotoViewer`).
 struct MealPhotoStrip: View {
     let ids: [UUID]
     var size: CGFloat = 56
@@ -72,10 +61,6 @@ struct MealPhotoStrip: View {
     }
 }
 
-// MARK: - One waiting meal
-
-/// A backlog meal that isn't estimated yet: asks what it was, shows it being estimated, or says
-/// why it couldn't be.
 struct MealInboxRow: View {
     let item: MealInboxItem
     var onEnterByHand: (MealInboxItem) -> Void
@@ -84,8 +69,6 @@ struct MealInboxRow: View {
     @ObservedObject private var processor = MealBacklogProcessor.shared
     @State private var note = ""
 
-    /// One row like any list's: the photo, when it was eaten, what it needs, and everything else
-    /// it can do in its menu — also on a right-click on the Mac and, in a list, a swipe.
     var body: some View {
         HStack(alignment: .top, spacing: DS.Space.m) {
             if item.hasPhotos {
@@ -120,8 +103,6 @@ struct MealInboxRow: View {
         }
         .padding(.vertical, DS.Space.xs)
         #if os(macOS)
-        // A right-click; on a phone the … is the menu (a long-press one on the row stopped its
-        // items from doing anything).
         .contextMenu { if item.state != .proposed { actions } }
         #endif
         .swipeActions(edge: .trailing) {
@@ -131,7 +112,6 @@ struct MealInboxRow: View {
         }
     }
 
-    /// What else a waiting meal can do, by its state.
     @ViewBuilder private var actions: some View {
         switch item.state {
         case .awaitingNote:
@@ -162,7 +142,6 @@ struct MealInboxRow: View {
 
     private var trimmed: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// The question, answered in place: a field like any list's, sent with Return or Add.
     private var asking: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
             TextField("Meal description", text: $note, prompt: Text("What was this?"), axis: .vertical)
@@ -183,7 +162,6 @@ struct MealInboxRow: View {
             }
         }
         .task(id: item.id) {
-            // A photo like a meal logged before comes with its words, ready to Add.
             guard item.hasPhotos, let words = await processor.suggestedWords(for: item), trimmed.isEmpty else { return }
             note = words
         }
@@ -195,8 +173,6 @@ struct MealInboxRow: View {
         note = ""
     }
 
-    /// Being estimated, or waiting its turn (on another device, or for a retry): one state, since
-    /// either way it needs nothing from the person. Words can be added or changed meanwhile.
     @ViewBuilder private var estimating: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             estimatingLine
@@ -220,10 +196,6 @@ struct MealInboxRow: View {
         }
     }
 
-    /// A failed estimate is mostly passing (the model was busy, no network), so it's tried again
-    /// by itself, a few times, further apart each time — no button to press. Until then the row
-    /// waits like any other; only once those are spent does it say it couldn't, with Enter by
-    /// hand and Try again in its menu.
     private var failed: some View {
         let gaveUp = MealAutoRetry.isSpent(item.id)
         return VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -239,8 +211,6 @@ struct MealInboxRow: View {
     }
 }
 
-/// How often a failed estimate has been tried again by itself, this launch: three times, at
-/// 20 s, 1 min and 3 min, then it waits for the person (Try again, Enter by hand in its menu).
 @MainActor
 enum MealAutoRetry {
     private static var attempts: [UUID: Int] = [:]
@@ -255,8 +225,6 @@ enum MealAutoRetry {
 
     static func isSpent(_ id: UUID) -> Bool { nextDelay(id) == nil }
 
-    /// Waits out the next delay and tries again, if it's still failed. Run by the backlog on the
-    /// page (`MealBacklogPanel`), which is there whether or not the day is open.
     static func run(_ id: UUID, in inbox: MealInboxStore) async {
         guard let delay = nextDelay(id) else { return }
         try? await Task.sleep(for: delay)
@@ -266,19 +234,11 @@ enum MealAutoRetry {
     }
 }
 
-// MARK: - The backlog
-
-/// Everything waiting, one row per day: what's ready to log and what's still to finish, with the
-/// day's photos. A tap opens the day (`MealDayReviewView`), the one place its meals are listed,
-/// checked and logged — a day's meals were a summary row here and its meals again under it.
-/// Empty when there's nothing — the page hides it then.
 struct MealBacklogPanel: View {
     var onReviewDay: (Date) -> Void
-    /// Kept for the pages that pass it; entering a meal by hand now starts in the day's review.
     var onEnterByHand: (MealInboxItem) -> Void
     @ObservedObject private var inbox = MealInboxStore.shared
 
-    /// In a `List` each is its own row, with its separator and swipe; elsewhere they're stacked.
     var inList = false
 
     var body: some View {
@@ -295,7 +255,6 @@ struct MealBacklogPanel: View {
         ForEach(MealBacklogDays.days(inbox.items), id: \.self) { day in
             let items = MealBacklogDays.items(inbox.items, on: day)
             dayRow(day, items)
-                // A failed estimate is tried again by itself, a few times (`MealAutoRetry`).
                 .background {
                     ForEach(items.filter { $0.state == .failed }) { item in
                         Color.clear.task(id: item.id) { await MealAutoRetry.run(item.id, in: inbox) }
@@ -304,8 +263,6 @@ struct MealBacklogPanel: View {
         }
     }
 
-    /// "1 ready · about 922 kcal · 1 to finish · 2 estimating": what the day holds, by what each
-    /// needs — the person (ready, to finish) or nothing yet (estimating).
     @MainActor static func summary(_ items: [MealInboxItem]) -> String {
         let ready = items.filter { $0.state == .proposed }
         let toFinish = items.filter { $0.state == .awaitingNote || ($0.state == .failed && MealAutoRetry.isSpent($0.id)) }
@@ -341,7 +298,6 @@ struct MealBacklogPanel: View {
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // Something to approve: the row says so in its verb, as a list's row action does.
                 if ready {
                     Text("Review").font(.subheadline.weight(.semibold)).foregroundStyle(DS.Palette.accent)
                 }
@@ -354,17 +310,11 @@ struct MealBacklogPanel: View {
     }
 }
 
-// MARK: - Reviewing a day
-
-/// A day's estimated meals, checked and logged together. Each keeps its own time; its items open
-/// in the same editor a typed meal uses.
 struct MealDayReviewView: View {
     let day: Date
     @EnvironmentObject private var wellness: WellnessStore
     @ObservedObject private var inbox = MealInboxStore.shared
     @Environment(\.dismiss) private var dismiss
-    /// A meal opened to be checked, and the food to open in it when it was opened for one
-    /// ("Other…" on its portion question). One value, for the reason `ScanRequest` is one.
     private struct CheckRequest: Identifiable {
         let id = UUID()
         var item: MealInboxItem
@@ -372,9 +322,6 @@ struct MealDayReviewView: View {
     }
 
     @State private var checking: CheckRequest?
-    /// A meal being corrected with the package it came from (`ScanCorrectionSheet`): the whole
-    /// meal (`target` nil) or one item of it ("Scan its package"). One value, not a meal and a
-    /// target beside it: a sheet can be built before a target set a line earlier has landed.
     private struct ScanRequest: Identifiable {
         let id = UUID()
         var item: MealInboxItem
@@ -382,8 +329,6 @@ struct MealDayReviewView: View {
     }
 
     @State private var scanRequest: ScanRequest?
-    /// Derived from the current proposals, including meals arriving after the review opens.
-    /// Keeping a second state copy can leave a newly arrived meal without its question.
     private var questions: [PortionQuestion.Question] {
         PortionQuestion.questions(proposed, portions: { FoodDatabase.food(id: $0)?.portions ?? [] })
     }
@@ -401,8 +346,6 @@ struct MealDayReviewView: View {
                 }
                 let rest = items.filter { $0.state != .proposed }
                 if !rest.isEmpty {
-                    // Not part of this Log yet: each is logged here once it's ready. In the order
-                    // they were eaten, as the meals above are.
                     Section("To finish") {
                         ForEach(rest) { MealInboxRow(item: $0, onEnterByHand: { checking = CheckRequest(item: $0) }) }
                     }
@@ -417,7 +360,6 @@ struct MealDayReviewView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    // Says what it saves: the meals ready, not the ones still estimating.
                     Button(proposed.isEmpty ? "Log" : "Log \(MealInboxText.meals(proposed.count))") {
                         inbox.log(proposed.map(\.id), into: wellness)
                         if items.isEmpty { dismiss() }
@@ -438,12 +380,10 @@ struct MealDayReviewView: View {
                                     onApply: { applyScan($0, to: item.id) })
             }
             .onChange(of: items.isEmpty) { _, empty in if empty { dismiss() } }
-            // A sheet sits above the app's own toast; a scan's Undo has to show here.
             .toastHost()
         }
     }
 
-    /// A scanned food in the estimate, at once — with Undo.
     private func applyScan(_ result: ScanCorrectionResult, to id: UUID) {
         guard let proposal = inbox.item(id)?.proposal else { return }
         let before = proposal.items
@@ -461,7 +401,6 @@ struct MealDayReviewView: View {
             message = "Added \(result.food.name)"
         }
         inbox.editProposal(id, items: items.map(MealEntry.sanitizedItem), name: proposal.name)
-        // Its package doesn't say a serving and nothing else says how much: asked, in the editor.
         if (result.item.grams ?? 0) <= 0 {
             checking = inbox.item(id).map { CheckRequest(item: $0, food: result.item.id) }
         }
@@ -484,8 +423,6 @@ struct MealDayReviewView: View {
         }
     }
 
-    /// One food of a meal, with what can be done to it alone: scan the package it came in, or take
-    /// it out. A tap opens them on the phone; on the Mac they're on the row's right-click.
     @ViewBuilder private func foodActions(_ food: MealItem, in item: MealInboxItem) -> some View {
         #if os(iOS)
         Menu {
@@ -507,13 +444,11 @@ struct MealDayReviewView: View {
         Button("Scan its package", systemImage: "barcode.viewfinder") {
             scanRequest = ScanRequest(item: item, target: food.id)
         }
-        // The only food in it: that's "Not a meal", in the card's menu.
         if (item.proposal?.items.count ?? 0) > 1 {
             Button("Take it out", systemImage: "minus.circle", role: .destructive) { remove(food, from: item.id) }
         }
     }
 
-    /// A food that wasn't there, out of the estimate at once — with Undo.
     private func remove(_ food: MealItem, from id: UUID) {
         guard let proposal = inbox.item(id)?.proposal else { return }
         let before = proposal.items
@@ -527,8 +462,6 @@ struct MealDayReviewView: View {
     }
 
     private func foodRow(_ food: MealItem) -> some View {
-        // The model's own figures, with no USDA food behind them: worth a look, and the row says
-        // so in a word ("Estimated"), in amber after its serving, instead of a bare triangle.
         let estimated = food.reference == nil && (food.confidence ?? 1) < 0.9
         return HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
             Text(food.name).lineLimit(1)
@@ -546,9 +479,7 @@ struct MealDayReviewView: View {
         .font(.callout)
     }
 
-    /// How much of a food there was, asked once: an answer is the best thing to learn from.
     private func portionQuestion(_ question: PortionQuestion.Question) -> some View {
-        // Wraps: "1½ miniature" and Other… don't fit one line of a phone's card.
         WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs) {
             Text("How much?").font(.caption).foregroundStyle(.secondary)
             ForEach(question.choices, id: \.self) { choice in
@@ -559,7 +490,6 @@ struct MealDayReviewView: View {
                 .buttonStyle(.secondarySmall)
                 .accessibilityIdentifier("mealReview.portion")
             }
-            // None of those: any amount, in any of its measures or grams, in the editor.
             Button("Other\u{2026}") {
                 checking = inbox.items.first { $0.id == question.mealID }
                     .map { CheckRequest(item: $0, food: question.itemID) }
@@ -580,12 +510,10 @@ struct MealDayReviewView: View {
                         Text("\(NutritionText.kcal(proposal.totals)) \u{00B7} \(NutritionText.macroLine(proposal.totals))")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                        // What the photos' depth measured, which the estimate was told.
                         if let measured = MealPhotoDepth.caption(item.photos.compactMap(\.depth)) {
                             Text(measured).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 .accessibilityIdentifier("mealReview.measured")
                         }
-                        // What you said it was — tap to change it and estimate again.
                         if !item.trimmedNote.isEmpty || item.hasPhotos { MealWordsButton(item: item) }
                     }
                 }
@@ -600,18 +528,15 @@ struct MealDayReviewView: View {
                         .font(.caption)
                         .foregroundStyle(DS.Palette.warning)
                 }
-                // A meal from before, by its photo: one tap estimates it fresh.
                 if proposal.repeatOf != nil {
                     Button("Not the same") { inbox.notTheSame(item.id) }
                         .buttonStyle(.inline)
                         .accessibilityIdentifier("mealReview.notSame")
                 }
                 HStack {
-                    // The day is the sheet's: only the time is the meal's own.
                     TimeField("Time", selection: Binding(get: { item.eatenAt }, set: { inbox.setEatenAt(item.id, $0) }))
                         .labelsHidden()
                     Spacer()
-                    // One control for the meal besides its time: its menu, Edit first.
                     Menu {
                         Button("Edit", systemImage: "pencil") { checking = CheckRequest(item: item) }
                             .accessibilityIdentifier("mealReview.edit")
@@ -634,14 +559,8 @@ struct MealDayReviewView: View {
     }
 }
 
-// MARK: - Adding photos and words
-
-/// Photos and words for a day, all at once. Photos go on the day and time they were taken, close
-/// ones together as one meal; each asks what it was (left blank, it's estimated from the photo
-/// alone). Words are split into the meals they name.
 struct MealDumpView: View {
     let day: Date
-    /// Images dropped on the page (Mac, iPad), to start from.
     var initialImages: [Data] = []
 
     @Environment(\.dismiss) private var dismiss
@@ -650,7 +569,6 @@ struct MealDumpView: View {
     @State private var photos: [Picked] = []
     @State private var notes: [UUID: String] = [:]
     @State private var words = ""
-    /// Meals (keyed by their first photo) already looked up against the meals logged before.
     @State private var lookedUp: Set<UUID> = []
     @State private var reading = 0
     #if os(iOS)
@@ -663,9 +581,7 @@ struct MealDumpView: View {
         let jpeg: Data
         let takenAt: Date?
         let thumbnail: CGImage?
-        /// What its depth measured (`MealPhotoDepth`), for the meal's photo.
         var depth: PhotoDepth?
-        /// It carried a depth map, measurable or not.
         var carriesDepth = false
     }
 
@@ -679,7 +595,6 @@ struct MealDumpView: View {
         NavigationStack {
             Form {
                 Section {
-                    // The photo as it is (a HEIC stays one), so a Portrait photo keeps its depth.
                     PhotosPicker(selection: $pickerItems, matching: .images, preferredItemEncoding: .current,
                                  photoLibrary: .shared()) {
                         WellnessTileLabel("Choose photos", systemImage: "photo.on.rectangle.angled")
@@ -730,8 +645,6 @@ struct MealDumpView: View {
             .task { await loadDropped() }
             #if os(iOS)
             .sheet(isPresented: $showCamera) {
-                // Banana's own camera keeps the depth in the photo, so the plate can be measured;
-                // the system's can't, and is there for phones without a depth camera.
                 if MealDepthCamera.isAvailable {
                     MealDepthCameraView { data, source in addCameraPhoto(data, depthSource: source) }
                 } else {
@@ -761,7 +674,6 @@ struct MealDumpView: View {
                     }
                 }
             }
-            // Left blank, it's estimated from the photo alone; words make it better.
             TextField("Meal description", text: note, prompt: Text("What was this?"), axis: .vertical)
                 .labelsHidden()
                 .lineLimit(1...3)
@@ -770,7 +682,6 @@ struct MealDumpView: View {
         }
     }
 
-    /// Fills in each meal's words from the logged meal its photos look like, once per meal.
     private func suggest() async {
         for group in groups {
             guard let key = group.first?.id, lookedUp.insert(key).inserted else { continue }
@@ -782,7 +693,6 @@ struct MealDumpView: View {
     }
 
     private func load(_ items: [PhotosPickerItem]) async {
-        // Deselected in the picker: gone here too.
         let kept = Set(items)
         for (item, id) in picked where !kept.contains(item) {
             photos.removeAll { $0.id == id }
@@ -794,7 +704,6 @@ struct MealDumpView: View {
             defer { reading -= 1 }
             guard let data = try? await item.loadTransferable(type: Data.self),
                   var photo = await Self.prepare(data) else { continue }
-            // An edited Portrait photo may have left its depth behind; the library's original has it.
             if !photo.carriesDepth, let id = item.itemIdentifier {
                 photo.depth = await MealPhotoLibraryReader.originalDepth(localIdentifier: id)
             }
@@ -804,7 +713,6 @@ struct MealDumpView: View {
     }
 
     #if os(iOS)
-    /// A photo just taken. It may carry no date of its own here: it was taken just now.
     private func addCameraPhoto(_ data: Data, depthSource: PhotoDepth.Source = .portrait) {
         Task {
             reading += 1
@@ -827,7 +735,6 @@ struct MealDumpView: View {
         }
     }
 
-    /// The small copy kept, its time, what its depth measured, and a thumbnail — off the main thread.
     private static func prepare(_ data: Data, takenAt fallback: Date? = nil,
                                 depthSource: PhotoDepth.Source = .portrait) async -> Picked? {
         await Task.detached(priority: .userInitiated) {
@@ -862,7 +769,6 @@ struct MealDumpView: View {
 
 #if DEBUG
 extension MealDumpView {
-    /// Three drawn "photos" with camera times: two at lunch yesterday, one at dinner.
     static func previewImages(now: Date = Date()) -> [Data] {
         let calendar = Calendar.current
         let yesterday = calendar.date(byAdding: .day, value: -1, to: now) ?? now
@@ -894,7 +800,6 @@ extension MealDumpView {
 }
 #endif
 
-/// An image dropped on the Nutrition page: file data from Finder or Photos.
 struct DroppedMealImage: Transferable {
     let data: Data
 

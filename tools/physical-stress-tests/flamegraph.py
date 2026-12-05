@@ -65,7 +65,6 @@ def fold(xml, scope):
 
 
 def folded_text(stacks):
-    # Semicolon delimits frames in the folded format. Escape literal delimiters in symbols.
     def escape(frame):
         return frame.replace('%', '%25').replace(';', '%3B').replace('\n', '%0A').replace('\r', '%0D')
 
@@ -92,7 +91,6 @@ def export(xml, scope_path, out, renderer=None):
                   'foldedSHA256': sha256(folded)}
         if renderer:
             graph = out / (phase + '.svg')
-            # v1.0 emits rectangles in Perl hash order. Fix it as well as the colors.
             env = dict(os.environ, LC_ALL='C', PERL_HASH_SEED='0', PERL_PERTURB_KEYS='0')
             with graph.open('wb') as svg:
                 subprocess.run(['perl', str(renderer), '--hash', '--encoding', 'UTF-8',

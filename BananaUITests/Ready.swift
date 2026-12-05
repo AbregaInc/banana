@@ -1,8 +1,6 @@
 import XCTest
 
 extension XCTestCase {
-    /// Goes on as soon as `ready` is true, instead of sleeping for a guessed time. Returns
-    /// whether it became true within `timeout`; the caller asserts when that matters.
     @discardableResult
     func waitUntil(timeout: TimeInterval = 5, _ ready: @escaping () -> Bool) -> Bool {
         if ready() { return true }
@@ -12,29 +10,23 @@ extension XCTestCase {
 }
 
 extension XCUIApplication {
-    /// Convert measured element geometry into a screen coordinate.
     func pointAtCenter(of element: XCUIElement) -> XCUICoordinate {
         let target = element.frame, origin = frame.origin
         return coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: target.midX - origin.x, dy: target.midY - origin.y))
     }
 
-    /// The bare toolbar point used by ControlRulesWalkUITest; tapping a menu's own
-    /// anchor can select an item laid out over it instead of dismissing the menu.
     func dismissNativeMenu(item: XCUIElement) -> Bool {
         coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.095)).tap()
         return item.waitForNonExistence(timeout: 3)
     }
 
-    /// Every UI test runs the app as it was before the data platform: no engine, iCloud as today
-    /// (`--no-space-sync`, docs/design/DATA-PLATFORM.md §2). Called right before each launch.
     func withoutSpaceSync() {
         if !launchArguments.contains("--no-space-sync") { launchArguments.append("--no-space-sync") }
     }
 }
 
 extension XCUIApplication {
-    /// Native calendars virtualize cells in a collection view; the reference renderer scrolls.
     func calendarTimeGrid() -> XCUIElement {
         let native = collectionViews.firstMatch
         let reference = scrollViews.matching(identifier: "mobile.week.timeGrid").firstMatch
@@ -51,17 +43,12 @@ extension XCUIApplication {
         } ?? reference
     }
 
-    /// The identifier is inherited by the weekday header scroll view too. Choose visible timed
-    /// canvas, and clip to the window so gestures never start in that header or end off screen.
     func calendarGridViewport() -> CGRect? {
         let grid = calendarTimeGrid()
         guard grid.exists else { return nil }
         let candidates = grid.elementType == .collectionView
             ? collectionViews : scrollViews
         let window = windows.firstMatch.frame
-        // UIKit already lays out the timed viewport inside the native screen chrome.
-        // The reference renderer's guessed 180pt exclusion cuts this short landscape
-        // viewport almost in half, producing tiny drags that fail to reveal evicted cells.
         if grid.elementType == .collectionView {
             let visible = grid.frame.intersection(window)
             let minimumHeight: CGFloat = window.width > window.height ? 40 : 200
@@ -78,12 +65,9 @@ extension XCUIApplication {
     }
 }
 
-
 extension XCTestCase {
-    /// Native cells exist only in the viewport; scroll before asking for their buttons.
     func revealCalendarButton(_ prefix: String, in app: XCUIApplication,
                               referenceLabelPattern: String? = nil) throws -> XCUIElement {
-        // SwiftUI event tiles with a context menu can be PopUpButton in modern AX.
         let buttons = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix))
         XCTAssertTrue(app.calendarTimeGrid().waitForExistence(timeout: 20))
         for _ in 0..<16 {
@@ -92,8 +76,6 @@ extension XCTestCase {
                item.frame.height > viewport.height || (item.frame.minY >= viewport.minY && item.frame.maxY <= viewport.maxY) { return item }
             let viewport = try XCTUnwrap(app.calendarGridViewport(),
                 "No timed viewport: app \(app.frame), window \(app.windows.firstMatch.frame), grid \(app.calendarTimeGrid().frame)\n\(app.debugDescription)")
-            // A zoom can evict the target's native cell. A known fixture hour remains in the
-            // grid background, so use its position instead of always searching toward midnight.
             let reference = referenceLabelPattern.map {
                 app.calendarTimeGrid().staticTexts.matching(NSPredicate(format: "label MATCHES %@", $0)).firstMatch
             }
@@ -106,8 +88,6 @@ extension XCTestCase {
                 above = false
             }
             if referenceLabelPattern == nil {
-                // Without an hour anchor this is an exploratory search for an
-                // unmounted item. Preserve its ordinary scrolling gesture.
                 let start = app.calendarPoint(in: viewport, y: above ? 0.3 : 0.75)
                 let end = app.calendarPoint(in: viewport, y: above ? 0.75 : 0.3)
                 start.press(forDuration: 0.05, thenDragTo: end)
@@ -119,8 +99,6 @@ extension XCTestCase {
                 ?? viewport.height * (above ? 0.4 : -0.4)
             let shift = min(viewport.height * 0.4, max(-viewport.height * 0.4, delta))
             let start = app.calendarPoint(in: viewport, y: 0.5)
-            // End the pan at rest. A flick's deceleration can jump past a short
-            // landscape viewport and make the search alternate forever.
             start.press(forDuration: 0.05,
                         thenDragTo: start.withOffset(CGVector(dx: 0, dy: shift)),
                         withVelocity: .slow, thenHoldForDuration: 0.2)
@@ -130,10 +108,7 @@ extension XCTestCase {
     }
 }
 
-
 extension XCUIApplication {
-    /// The native viewport exposes actual visible descriptor identities under its audit flag.
-    /// Reference renderers retain their day container; both return date|event-identities.
     func calendarDaySnapshot(referenceID: String) -> String? {
         let native = collectionViews.firstMatch
         if native.exists {

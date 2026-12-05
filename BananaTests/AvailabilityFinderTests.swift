@@ -7,7 +7,6 @@ final class AvailabilityFinderTests: XCTestCase {
         return c
     }()
 
-    /// Monday 28 Sep 2026 at the given local time.
     private func monday(_ hour: Int, _ minute: Int = 0, plusDays: Int = 0) -> Date {
         let base = calendar.date(from: DateComponents(year: 2026, month: 9, day: 28, hour: hour, minute: minute))!
         return calendar.date(byAdding: .day, value: plusDays, to: base)!

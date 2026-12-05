@@ -1,8 +1,5 @@
 import XCTest
 
-/// Google's timestamps are read by hand (`GoogleCalendarDates.fastRFC3339`) because two
-/// `ISO8601DateFormatter` attempts per timestamp were a large part of building a calendar window.
-/// The hand reader must give exactly what the formatters gave, and leave anything else to them.
 final class GoogleCalendarDatesTests: XCTestCase {
     private let whole: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -54,11 +51,11 @@ final class GoogleCalendarDatesTests: XCTestCase {
 
     func testAnythingElseIsLeftToTheFormatters() {
         for value in [
-            "2026-02-30T09:00:00Z",        // no such day
+            "2026-02-30T09:00:00Z",
             "2026-13-01T09:00:00Z",
             "2026-10-04T24:00:00Z",
             "2026-10-04T09:00:60Z",
-            "2026-10-04T09:00:00",          // no zone
+            "2026-10-04T09:00:00",
             "2026-10-04",
             "2026-10-04t09:00:00z",
             "2026-10-04T09:00:00.Z",

@@ -63,9 +63,6 @@ class HostMonitor:
         try:
             self.load_samples.append(dict(elapsedSeconds=time.monotonic()-self.started,
                                           loadAverage=list(os.getloadavg())))
-            # Darwin's ucomm reads the kernel's short executable name. All
-            # monitored names fit. Resolving every process's path can time out
-            # while the simulator is booting services.
             short_names = sys.platform == 'darwin' and all(len(name.encode()) < 16 for name in DEVELOPER_PROCESSES)
             name_column = 'ucomm=' if short_names else 'comm='
             columns = ('pid=,' if self.workload_pid is None else 'pid=,ppid=,') + name_column

@@ -1,20 +1,10 @@
 import Combine
 import SwiftUI
 
-/// What needs attention beside the reminders: routines past their time, and in builds with Food
-/// meals to review and doses due (`PlanAttentionSnapshot`). They are chips in the same row as
-/// the day's reminders and routines, on every device (owner, 9 Nov 2026: "they should be
-/// unified"); there is no band, badge or count of their own.
-///
-/// The plan grid must not rebuild for these stores' publishes (docs/performance/
-/// ui-performance-contract.md). It observes only this object, which publishes the number of
-/// items when that number changes; the chips themselves are their own observed subview
-/// (`PlanAttentionChips`).
 @MainActor
 final class PlanAttention: ObservableObject {
     static let shared = PlanAttention()
 
-    /// How many items there are. Published only when it changes.
     @Published private(set) var count = 0
     private var watching: Set<AnyCancellable> = []
 
@@ -24,14 +14,12 @@ final class PlanAttention: ObservableObject {
             RoutineStore.shared.objectWillChange.map { _ in }.eraseToAnyPublisher(),
             ModuleStore.shared.objectWillChange.map { _ in }.eraseToAnyPublisher(),
             AnchoredTimingHub.shared.objectWillChange.map { _ in }.eraseToAnyPublisher(),
-            // A routine or a dose comes due with the clock, not with a store.
             Timer.publish(every: 60, on: .main, in: .common).autoconnect().map { _ in }.eraseToAnyPublisher(),
         ]
         #if BANANA_MODULE_FOOD
         changes.append(MealInboxStore.shared.objectWillChange.map { _ in }.eraseToAnyPublisher())
         changes.append(WellnessStore.shared.objectWillChange.map { _ in }.eraseToAnyPublisher())
         #endif
-        // `objectWillChange` comes before the change: count once the stores have settled.
         Publishers.MergeMany(changes)
             .debounce(for: .milliseconds(50), scheduler: RunLoop.main)
             .sink { [weak self] in self?.refresh() }
@@ -46,13 +34,7 @@ final class PlanAttention: ObservableObject {
 
 }
 
-/// The attention items as chips, the reminders' look and actions: the circle does it (a
-/// routine done, a dose taken), the words open it (a routine's sheet, a meal to review). Placed
-/// inside a row's own layout: its body is the chips themselves, so a wrapping row wraps them
-/// with the reminders. Only on today's row.
 struct PlanAttentionChips: View {
-    /// The most chips before the rest fold behind "+N more" (a row that wraps); nil shows all
-    /// (a row that scrolls sideways).
     var limit: Int?
     var desktop = false
 
@@ -133,8 +115,6 @@ struct PlanAttentionChips: View {
     }
 }
 
-/// One attention item, drawn as a reminder chip is (`WeekView.reminderChip` on a phone and an
-/// iPad, the To do row on the Mac): a circle that does it, the words, and when it was due.
 private struct AttentionChip: View {
     let chip: PlanAttentionSnapshot.Chip
     let desktop: Bool
@@ -183,8 +163,6 @@ private struct AttentionChip: View {
         .accessibilityIdentifier("plan.attention.chip")
     }
 
-    /// The reminders' ground: the Mac's To do rows are a wash of the reminders' colour, a
-    /// phone's and an iPad's chips are the calendar's white with a hairline.
     @ViewBuilder private var chipGround: some View {
         if desktop {
             Capsule().fill(DS.Palette.task.opacity(DS.Tint.subtle))
@@ -216,13 +194,11 @@ struct PlanAttentionSnapshot {
     var meals: [MealInboxItem] = []
     var doses: [Dose] = []
     #else
-    // Food's two parts, empty in a build without it.
     var meals: [Never] = []
     var doses: [Never] = []
     #endif
     var count: Int { routines.count + meals.count + doses.count }
 
-    /// One item as a chip, in the row's order: routines, then meals, then doses.
     struct Chip: Identifiable {
         enum Kind {
             case routine(RoutineItem)
@@ -236,7 +212,6 @@ struct PlanAttentionSnapshot {
         var title: String
         var detail: String
         var symbol: String
-        /// Past its time (a routine, a dose), not merely waiting (a meal to review).
         var late: Bool
     }
 
@@ -265,7 +240,6 @@ struct PlanAttentionSnapshot {
         var result = Self()
         let store = OccurrenceStore.shared
         let index = store.planAttentionIndex
-        // A routine with no time of its own is already in the row as one of the day's moments.
         index.forEachDueRoutine(
             in: store.occurrences, routines: RoutineStore.shared.routines, now: now
         ) { occurrence, routine in
@@ -281,7 +255,6 @@ struct PlanAttentionSnapshot {
                     due: AnchoredTimingHub.shared.dueDate(supplement, now: now), now: now) else { return nil }
                 return Dose(supplement: supplement, due: due)
             }
-            // A dose that is also an open reminder ("Creatine") is already a reminder chip.
             .filter { dose in
                 !index.containsOpenReminder(named: dose.supplement.name, in: store.occurrences)
             }
@@ -365,8 +338,6 @@ struct PlanAttentionList: View {
             #endif
         }
         #if os(macOS)
-        // List has no useful intrinsic height. Give the desktop sheet a usable
-        // initial size while retaining room for resizing and scrolling.
         .frame(minWidth: 520, idealWidth: 580, minHeight: 480, idealHeight: 600)
         #endif
     }

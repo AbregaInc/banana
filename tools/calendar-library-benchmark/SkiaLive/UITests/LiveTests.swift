@@ -74,8 +74,6 @@ final class LiveTests: XCTestCase {
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
         let source = shot.image.cgImage!
-        // Exclude only the trailing scroll-indicator band. Canonical zero-filled
-        // RGBA storage avoids PNG metadata and uninitialized row-padding differences.
         let width = source.width - 36, height = source.height
         var bytes = Data(count: width*height*4)
         bytes.withUnsafeMutableBytes { raw in
@@ -88,8 +86,6 @@ final class LiveTests: XCTestCase {
         return bytes
     }
     func testPixelsAfterPagingAndEviction() {
-        // A fresh process starts at offset zero; this scenario does not inherit
-        // gesture-dependent final offsets from the separate scrolling scenario.
         let initial = timelinePixels("initial-page")
         press("live.next"); waitReady()
         XCTAssertNotEqual(timelinePixels("next-page"), initial, "The content must change, not just the heading")

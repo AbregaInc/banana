@@ -1,9 +1,7 @@
 import XCTest
 
-/// Run with BananaPi / PiDevelopment: no preview, fake-model or onboarding overrides.
 #if PI_DEVELOPMENT
 final class PiLaunchUITest: XCTestCase {
-    /// Home is the fixed app, as in Main; the agent is reached through it, never instead of it.
     func testNormalColdLaunchReachesTheFixedAppWithoutCloudSetup() {
         let app = XCUIApplication()
         app.launch()
@@ -48,8 +46,6 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
 }
 
 #if PI_DEVELOPMENT
-/// The agent as an input method: words in the + sheet become the app's own editor, and the
-/// saved thing lands on its page; a question in Review opens its answer.
 final class AgentInputUITest: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -82,8 +78,6 @@ final class AgentInputUITest: XCTestCase {
         let show = app.buttons["assistant.workspace.showMeal"]
         XCTAssertTrue(show.waitForExistence(timeout: 15), app.debugDescription)
         show.tap()
-        // Check the durable result. XCTest can wait for an animation notification long enough
-        // after the tap that the temporary Undo toast has already expired.
         XCTAssertTrue(waitUntil(timeout: 10) { !app.descendants(matching: .any)["assistant.input"].firstMatch.exists }, app.debugDescription)
         let meal = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
                                                     "nutrition.meal", "Pi UI breakfast")).firstMatch
@@ -103,8 +97,6 @@ final class AgentInputUITest: XCTestCase {
     }
 
     func testNutritionsLineHandsItsWordsToTheAddSheet() throws {
-        // The line is the wide Nutrition page's (iPad, Mac); a phone's Food page has none, and
-        // its + is the one way in.
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .phone, "no Nutrition line on a phone")
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--assistant-test-navigation", "--assistant-reset", "--disable-icloud",
@@ -113,7 +105,6 @@ final class AgentInputUITest: XCTestCase {
         let line = app.textFields["nutrition.phrase"]
         XCTAssertTrue(line.waitForExistence(timeout: 25), app.debugDescription)
         line.tap(); line.typeText("Make a meal with 2 eggs and 1 banana\n")
-        // The + sheet opens already working on the words: the meal draft, no second step.
         XCTAssertTrue(app.buttons["assistant.workspace.saveMeal"].waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -138,7 +129,6 @@ final class AgentInputUITest: XCTestCase {
         openAdd(in: app)
         type("Create Pi UI Lunch tomorrow at 13:00 for 30 minutes", in: app)
         XCTAssertTrue(app.textFields["event.title"].waitForExistence(timeout: 20), app.debugDescription)
-        // Checked, not tapped: tests never open a real Google sign-in.
         XCTAssertTrue(app.descendants(matching: .any)["event.calendar.connect"].firstMatch.exists, app.debugDescription)
         XCTAssertFalse(app.buttons["event.save"].isEnabled)
         XCTAssertFalse(app.buttons["plan.calendar.connect"].exists, "Plan doesn't lead with setup")
@@ -177,7 +167,6 @@ final class AssistantUITest: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 15) { button.isEnabled }, app.debugDescription)
         button.tap()
     }
-    /// Sample data sits in its own submenu of the options menu.
     private func openSampleData(in app: XCUIApplication) {
         app.buttons["assistant.options"].tap()
         let menu = app.buttons["Sample data"]
@@ -201,7 +190,6 @@ final class AssistantUITest: XCTestCase {
         XCTAssertTrue(original.waitForExistence(timeout: 5)); original.tap()
         XCTAssertTrue(app.staticTexts["Local reply: Hello Pi"].waitForExistence(timeout: 10))
     }
-    // The same existing shell entry opens the integrated assistant on phone and iPad.
     func testAssistantOpensThroughTheAppShell() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--assistant-test-navigation", "--assistant-reset", "--disable-icloud", "-onboardingCompleted", "YES", "-finishSetupDismissed", "YES"]
@@ -336,13 +324,13 @@ final class AssistantUITest: XCTestCase {
         XCTAssertTrue(count.waitForExistence(timeout: 15), app.debugDescription)
         let before = count.label
         openSampleData(in: app)
-        app.buttons["Load sample meal history"].tap()   // submenu items keep labels, not identifiers
+        app.buttons["Load sample meal history"].tap()
         let badge = app.staticTexts["assistant.samples.badge"]
         XCTAssertTrue(badge.waitForExistence(timeout: 10), app.debugDescription)
         let loaded = count.label
         XCTAssertNotEqual(loaded, before)
         openSampleData(in: app)
-        app.buttons["Load sample meal history"].tap()   // submenu items keep labels, not identifiers
+        app.buttons["Load sample meal history"].tap()
         XCTAssertEqual(count.label, loaded)
         app.buttons["assistant.new"].tap()
         let explore = app.buttons["assistant.samples.explore"]
@@ -378,7 +366,6 @@ final class AssistantUITest: XCTestCase {
         if !copy.isHittable { app.swipeDown() }
         copy.tap()
         XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
-        // In the workspace, "Approve and save" is the approval: no separate review switch.
         XCTAssertFalse(app.switches["foodText.confirmed"].exists, app.debugDescription)
         XCTAssertTrue(waitUntil { save.isEnabled }, app.debugDescription)
         if !save.isHittable { app.swipeUp() }
@@ -421,7 +408,6 @@ final class AssistantUITest: XCTestCase {
         let name = app.textFields["foodText.mealName"]
         XCTAssertTrue(name.waitForExistence(timeout: 15), app.debugDescription)
         name.tap()
-        // This field is trailing-aligned; place the caret after the seeded name.
         name.coordinate(withNormalizedOffset: CGVector(dx: 0.995, dy: 0.5)).tap()
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: (name.value as? String ?? "").count))
         name.typeText("Inline breakfast")
@@ -482,7 +468,6 @@ final class AssistantUITest: XCTestCase {
     }
 
     #if !PI_DEVELOPMENT
-    // Main opens the Assistant through the unified shell; Pi has separate entry tests.
     func testGlobalMealSearchLinksThroughNormalAppShell() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--assistant-test-navigation", "--assistant-reset", "--wellness", "--disable-icloud", "-onboardingCompleted", "YES"]

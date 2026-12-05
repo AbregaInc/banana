@@ -32,7 +32,6 @@ let fall = CalendarDayClockGeometry(day: instant("2026-11-01T00:00:00-04:00"), c
 check(fall.y(instant("2026-11-01T01:30:00-04:00")) == 84, "first repeated hour")
 check(fall.y(instant("2026-11-01T01:30:00-05:00")) == 84, "fixed wall-clock policy retained; Agenda uses elapsed time")
 
-// Matched in-day work only: the old projection is incorrect for midnight boundaries.
 @inline(never) func reference(_ date: Date) -> CGFloat {
     let c = Calendar.current.dateComponents([.hour, .minute], from: date)
     return (CGFloat(c.hour ?? 0) + CGFloat(c.minute ?? 0) / 60) * 56

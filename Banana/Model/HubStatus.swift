@@ -1,16 +1,6 @@
 import Combine
 import Foundation
 
-/// How the phone is getting on with the things only it does, so every device's controls can say.
-///
-/// A setting is one synced value with the same control everywhere (docs/design/ADAPTIVE-LAYOUT.md,
-/// rule 5); the phone acts on it. This is the other half: what came of it — learning your trips,
-/// or waiting for "Always" location. Kept apart from the settings on purpose: the settings sync as
-/// one blob, last writer wins, and the phone writing its status into them would overwrite a change
-/// just made on another device.
-///
-/// Every field is optional and an unknown value reads as nil, so a newer phone's status never
-/// fails to decode on an older iPad or Mac.
 struct HubStatus: Codable, Equatable, Sendable {
     enum TripLearning: String, Codable, Sendable {
         case running
@@ -24,20 +14,13 @@ struct HubStatus: Codable, Equatable, Sendable {
 
     var updatedAt: Date = .distantPast
     var tripLearning: TripLearning?
-    /// Apple Health connected on the phone, and when it last read it.
     var healthConnected: Bool?
     var healthReadAt: Date?
-    /// Alarm permission on the phone, and the next alarm it has armed.
     var alarmsAllowed: Bool?
     var nextAlarm: Date?
-    /// Whether the phone may show notifications.
     var notificationsAllowed: Bool?
-    /// The Watch app's version as it last reported it ("1.0 (51)"), and episodes still on their
-    /// way to it.
     var watchVersion: String?
     var watchEpisodesPending: Int?
-    /// The one-off alarms the phone has armed, of the synced list — so an alarm added on the iPad
-    /// or the Mac can say whether it will actually ring yet.
     var armedAlarms: [UUID]?
 
     init() {}
@@ -57,8 +40,6 @@ struct HubStatus: Codable, Equatable, Sendable {
     }
 }
 
-/// Things another device asks the phone to do — the controls for its jobs, pressed on an iPad or
-/// the Mac. Each is the moment it was asked; the phone does it once for each new moment.
 struct HubRequests: Codable, Equatable, Sendable {
     var watchResync: Date?
 
@@ -77,7 +58,6 @@ struct HubRequests: Codable, Equatable, Sendable {
         }
     }
 
-    /// The requests newer than the ones already done.
     func pending(after handled: HubRequests) -> [Kind] {
         Kind.allCases.filter { kind in
             guard let asked = self[kind] else { return false }
@@ -86,8 +66,6 @@ struct HubRequests: Codable, Equatable, Sendable {
     }
 }
 
-/// The phone's `HubStatus`: written there, read everywhere, over iCloud's key-value store (the
-/// same road the phone's wake plan takes).
 @MainActor
 final class HubStatusStore: ObservableObject {
     static let shared = HubStatusStore()
@@ -100,7 +78,6 @@ final class HubStatusStore: ObservableObject {
     private static let handledKey = "hubRequestsHandled.v1"
     private var observer: NSObjectProtocol?
 
-    /// The phone's hands for requests from other devices; set at launch.
     var onRequest: ((HubRequests.Kind) -> Void)? {
         didSet { handleRequests() }
     }
@@ -111,45 +88,34 @@ final class HubStatusStore: ObservableObject {
             guard let self else { return }
             let requests = self.storedRequests
             if self.read() { SyncReport.changed(Self.syncStatusType, [Self.syncStatusID]) }
-            // Late arrivals for the data platform (this runs as one, `LegacyKVS`).
             if self.storedRequests != requests { SyncReport.changed(Self.syncRequestType, [Self.syncRequestID]) }
             self.handleRequests()
         }
     }
-
-    // MARK: - The data platform (docs/design/DATA-PLATFORM.md, `SettingsAdapters`)
 
     static let syncStatusType = "core.hubStatus"
     static let syncStatusID = "hubStatus"
     static let syncRequestType = "core.hubRequest"
     static let syncRequestID = "requests"
 
-    /// Another account signed in on this device and the person said to clear it first
-    /// (docs/design/DATA-PLATFORM.md §2): the other account's phone status is forgotten here.
-    /// This device only: nothing is reported or published, and iCloud's key-value store isn't
-    /// written.
     func resetForAccountChange() {
         status = HubStatus()
     }
 
-    /// What the iPad and the Mac have asked the phone to do.
     var syncRequests: HubRequests { storedRequests }
 
-    /// The phone's status, on an iPad or the Mac: kept as iCloud's was, when it's newer.
     func adoptSynced(_ remote: HubStatus) {
         guard remote.updatedAt > status.updatedAt, let data = try? JSONEncoder().encode(remote) else { return }
         status = remote
-        cloud.set(data, forKey: Self.key)   // this device's own copy once it no longer writes iCloud
+        cloud.set(data, forKey: Self.key)
     }
 
-    /// Requests from another device; on the phone, done at once.
     func adoptSynced(_ remote: HubRequests) {
         guard remote != storedRequests, let data = try? JSONEncoder().encode(remote) else { return }
         cloud.set(data, forKey: Self.requestsKey)
         handleRequests()
     }
 
-    /// From an iPad or the Mac: ask the phone to do one of its jobs. On the phone itself, just do it.
     func request(_ kind: HubRequests.Kind) {
         if DeviceRole.current.isHub {
             onRequest?(kind)
@@ -163,8 +129,6 @@ final class HubStatusStore: ObservableObject {
         SyncReport.changed(Self.syncRequestType, [Self.syncRequestID])
     }
 
-    /// The phone: do what's been asked since last time — on a sync from another device, and when
-    /// the app comes to the front.
     func handleRequests() {
         guard DeviceRole.current.isHub, let onRequest else { return }
         let handled = (UserDefaults.standard.data(forKey: Self.handledKey))
@@ -183,15 +147,11 @@ final class HubStatusStore: ObservableObject {
             ?? HubRequests()
     }
 
-    /// The phone only: change its status and publish it. Anywhere else, nothing happens — the
-    /// status is the phone's to report.
     func update(_ change: (inout HubStatus) -> Void) {
         guard DeviceRole.current.isHub else { return }
         var next = status
         change(&next)
         guard next != status else { return }
-        // Only Health's read time moved: that's the phone's heartbeat, not news. The data
-        // platform hears it at most every 10 minutes (every other change at once).
         var heartbeat = next
         heartbeat.healthReadAt = status.healthReadAt
         let onlyHeartbeat = heartbeat == status
@@ -206,7 +166,6 @@ final class HubStatusStore: ObservableObject {
         }
     }
 
-    /// When the status last went to the data platform, and how often a heartbeat alone may.
     private var reportedAt: Date?
     private static let heartbeatReport: TimeInterval = 10 * 60
 
@@ -221,8 +180,6 @@ final class HubStatusStore: ObservableObject {
 }
 
 extension HubStatus.TripLearning? {
-    /// What a "Learn from my trips" control says under itself, given whether it's on, and whether
-    /// this device is the phone doing the learning.
     func caption(wanted: Bool, onHub: Bool) -> String? {
         guard wanted else { return nil }
         switch self {
@@ -238,7 +195,6 @@ extension HubStatus.TripLearning? {
     }
 }
 
-/// The phone's status in words, for the rows on an iPad or the Mac.
 struct PhoneStatusText {
     let status: HubStatus
     var now = Date()
@@ -281,8 +237,6 @@ struct PhoneStatusText {
         return pending > 0 ? "\(version) \u{00B7} \(pending) to send" : "Banana \(version)"
     }
 
-    /// Under a one-off alarm on the iPad or the Mac: whether the phone has it armed.
-    /// There's no push to the phone, so one added here is armed the next time Banana opens there.
     func alarmLine(_ id: UUID) -> String {
         if status.armedAlarms?.contains(id) == true { return "Rings on your iPhone" }
         if status.alarmsAllowed == false { return "Alarms aren\u{2019}t allowed on your iPhone" }

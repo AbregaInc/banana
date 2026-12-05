@@ -6,7 +6,6 @@ import MLXFoundationModels
 import MLXHuggingFace
 import Tokenizers
 
-/// A local-only inference probe. No AppleRuntimeHost, app stores, or capability executor is linked.
 private struct NoDownloads: Downloader {
     func download(id: String, revision: String?, matching patterns: [String], useLatest: Bool,
                   progressHandler: @Sendable @escaping (Progress) -> Void) async throws -> URL {
@@ -119,7 +118,6 @@ struct PiModelBenchApp: App {
         for (key,value) in required {
             guard let actualValue = actual[key], NSDictionary(dictionary:["v":value]).isEqual(to:["v":actualValue]) else { return false }
         }
-        // A food search is an explicit food name, never a nutrient or accidental prior query.
         if name == "nutrition_view", required["foodName"] == nil,
            let food = actual["foodName"] as? String, !food.isEmpty { return false }
         return true

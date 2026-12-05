@@ -1,6 +1,5 @@
 import XCTest
 
-/// What an episode row says about when it came out and how much is left.
 final class EpisodeRowTextTests: XCTestCase {
     private var calendar: Calendar = {
         var c = Calendar(identifier: .gregorian)

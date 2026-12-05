@@ -1,13 +1,6 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
-/// The detail view's top section: the activity's tile, name and when, then a card of every stat
-/// this workout has, in rows of equal columns with a line between rows (the approved Workout
-/// image, 16 Oct 2026). Whether the full recording is here is said under the map, where it
-/// matters; the fitness sync picture is in Settings.
-///
-/// Standalone — takes only the workout summary. `settings` arrives via the ambient environment
-/// the composing view (`WorkoutDetailScreen`, `WideWorkoutDetailView`) already provides.
 struct WorkoutHeroHeader: View {
     let workout: FitnessSessionSummary
 
@@ -18,7 +11,6 @@ struct WorkoutHeroHeader: View {
 
     private var activityKind: WorkoutActivityKind { WorkoutActivityKind(activity: workout.activity) }
 
-    /// Four across on a phone, as in the image; six where the page is wide.
     private var columns: Int {
         #if os(macOS)
         6
@@ -34,8 +26,6 @@ struct WorkoutHeroHeader: View {
         }
     }
 
-    // MARK: - Identity
-
     private var identityRow: some View {
         HStack(alignment: .center, spacing: 12) {
             ZStack {
@@ -48,7 +38,6 @@ struct WorkoutHeroHeader: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(workout.activity).font(WorkoutType.heroActivity)
-                // One line: the whole date when it fits, the short weekday and month when not.
                 ViewThatFits(in: .horizontal) {
                     Text(workout.start.formatted(date: .complete, time: .shortened))
                     Text(workout.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute()))
@@ -60,10 +49,6 @@ struct WorkoutHeroHeader: View {
         }
     }
 
-    // MARK: - Stats
-
-    /// Rows of `columns` cells, a line between rows; a short last row leaves its cells empty so
-    /// every column lines up.
     private var statCard: some View {
         let all = stats
         let rows = stride(from: 0, to: all.count, by: columns).map { Array(all[$0..<min($0 + columns, all.count)]) }
@@ -83,17 +68,13 @@ struct WorkoutHeroHeader: View {
                 }
             }
         }
-        // Full width however few stats there are, like every card on the page.
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DS.Space.l)
         .dsCard()
     }
 
-    /// Fixed order, content-gated: a stat appears only when its value exists, but the ORDER
-    /// never changes.
     private var stats: [(label: String, value: String)] {
         var out: [(label: String, value: String)] = []
-        // Pauses left out, as on the Watch and in Apple Health.
         out.append(("Time", durationText(workout.activeDuration)))
         if let s = distanceOrLaps { out.append(s) }
         if let s = paceOrSpeed { out.append(s) }
@@ -109,8 +90,6 @@ struct WorkoutHeroHeader: View {
         if let power = workout.insights?.averagePower {
             out.append(("Avg power", "\(Int(power.rounded())) W"))
         }
-        // Recorded cadence is cycling-only — gating on activity kind (not just on the value
-        // being non-nil) keeps a stray sample from ever implying a run has cadence.
         if activityKind == .cycling, let cadence = workout.insights?.averageCadence {
             out.append(("Avg cadence", "\(Int(cadence.rounded()))"))
         }
@@ -150,8 +129,6 @@ struct WorkoutHeroHeader: View {
         return nil
     }
 
-    // MARK: - Laps (pool swim only)
-
     private var lapCount: Int? {
         if !workout.laps.isEmpty { return workout.laps.count }
         guard let distance = workout.totalDistance else { return nil }
@@ -168,12 +145,8 @@ struct WorkoutHeroHeader: View {
         return workout.activeDuration / Double(laps)
     }
 
-    // MARK: - Formatting
-
     private func durationText(_ seconds: TimeInterval) -> String { WorkoutComparisons.durationText(seconds) }
 
-    /// Same mph/km-h conversion the Speed chart's y-axis uses (`WorkoutChartsSection`), applied to
-    /// a single raw m/s value for the "Max speed" stat.
     private func speedText(mps: Double) -> String {
         let value = mps * (settings.distanceUnit == .miles ? 2.236936 : 3.6)
         return String(format: "%.1f %@", value, settings.distanceUnit == .miles ? "mph" : "km/h")

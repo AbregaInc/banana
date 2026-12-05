@@ -1,9 +1,5 @@
 import XCTest
 
-/// Snooze on the sample mail, in the app's own layout (the bottom-bar shell on a phone, the rail on
-/// an iPad): from a row's leading swipe, and from the reader's "…". Either way the picker's times
-/// are one tap, the conversation leaves the inbox with a toast that says until when, and it is
-/// in Snoozed.
 final class MailSnoozeUITest: MailUITestCase {
 
     private func launchShell() {
@@ -52,7 +48,6 @@ final class MailSnoozeUITest: MailUITestCase {
         let more = app.buttons["mail.reader.more"]
         XCTAssertTrue(more.waitForExistence(timeout: 5), "the reader's \u{2026}\n\(app.debugDescription)")
         more.tap()
-        // A menu's items keep their words, not always their identifiers (Star shows none either).
         let item = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", MailID.snoozeMenu, "Snooze\u{2026}")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), "\u{2026} \u{203A} Snooze\u{2026}\n\(app.debugDescription)")
         item.tap()
@@ -60,7 +55,6 @@ final class MailSnoozeUITest: MailUITestCase {
         XCTAssertTrue(weekend.waitForExistence(timeout: 5), "the picker, as a sheet\n\(app.debugDescription)")
         weekend.tap()
         XCTAssertTrue(waitForToast(containing: "Snoozed"), "the toast says it was snoozed\n\(app.debugDescription)")
-        // Disposing, as Done is: the reader moves on to the next conversation, or back to the list.
         if element(MailID.back).exists { element(MailID.back).tap() }
         XCTAssertTrue(waitGone(row("receipt"), timeout: 5), "it left the inbox")
         expectInSnoozed("receipt")

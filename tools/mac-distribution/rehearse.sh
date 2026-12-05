@@ -1,5 +1,4 @@
 #!/bin/bash
-# Prepare two isolated local installers. Does not launch, install, or publish an app.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${BANANA_TEST_BASE_URL:?Set your Tailscale preview base URL, including /updates/test}"

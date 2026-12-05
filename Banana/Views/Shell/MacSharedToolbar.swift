@@ -1,8 +1,6 @@
 #if os(macOS)
 import SwiftUI
 
-/// Pages supply controls bound to their own state. The window owns the items, their order and
-/// their widths, so swapping pages does not ask the native toolbar to arrange a new set of items.
 struct MacSharedToolbar: ViewModifier {
     let section: AppSection
     let railShown: Bool
@@ -14,7 +12,6 @@ struct MacSharedToolbar: ViewModifier {
         case narrow, standard, wide
 
         init(width: CGFloat) {
-            // Leave room for AppKit's item margins before moving to the wider slots.
             if width < 715 { self = .narrow }
             else if width < 825 { self = .standard }
             else { self = .wide }
@@ -80,7 +77,6 @@ struct MacSharedToolbar: ViewModifier {
                     }
             }
             .toolbar(removing: .title)
-            // The resize divider between list and detail belongs below this bar.
             .toolbarBackground(.background, for: .windowToolbar)
             .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
             .onGeometryChange(for: Layout.self) { geometry in

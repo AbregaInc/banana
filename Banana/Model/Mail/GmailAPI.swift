@@ -1,27 +1,22 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Each method is one request. Retry, durable intent and sync checkpoints belong above this boundary.
 protocol GmailAPI: Sendable {
     func profile(token: String) async throws -> GmailProfile
     func labels(token: String) async throws -> [GmailLabel]
     func listMessages(token: String, labelIDs: [String], query: String?, includeSpamTrash: Bool,
                       pageToken: String?, maxResults: Int) async throws -> GmailIDPage
     func history(token: String, start: String, pageToken: String?, maxResults: Int) async throws -> GmailHistoryPage
-    /// Direct reads normalize omitted labels to []; malformed label arrays throw.
-    /// History messages deliberately keep omitted labels unknown.
     func message(token: String, id: String, format: GmailFormat) async throws -> GmailMessage
     func thread(token: String, id: String, format: GmailFormat) async throws -> GmailThread
     func attachment(token: String, messageID: String, attachmentID: String) async throws -> GmailPartBody
     func modify(token: String, id: String, add: [String], remove: [String]) async throws
     func trash(token: String, id: String) async throws
     func untrash(token: String, id: String) async throws
-    /// One of Banana's own labels, hidden from Gmail's label list and message list (MAIL-ENGINE 8.1).
     func createLabel(token: String, name: String) async throws -> GmailLabel
 }
 
 extension GmailAPI {
-    /// A reader that cannot write labels refuses, rather than pretending a label was made.
     func createLabel(token: String, name: String) async throws -> GmailLabel { throw GmailError.refused(.invalidArgument) }
 }
 
@@ -35,7 +30,6 @@ enum GmailLimit: Equatable, Sendable { case user, project, concurrent, bandwidth
 enum GmailReason: String, Sendable { case invalidArgument, failedPrecondition, tooLarge, invalidTo, labelLimit, other }
 
 enum GmailHTTPRules {
-    /// Only a structured provider rejection can establish absence. Proxy HTML 404 is not deletion evidence.
     static func failure(status: Int, data: Data, retryAfter: TimeInterval?) -> GmailError {
         struct Envelope: Decodable {
             struct Detail: Decodable {

@@ -58,6 +58,22 @@ struct DesktopPeerLinkTest {
             precondition(invalid == nil)
         }
 
+        let statusChunk = DesktopPeerLink.Response(payload: "Loading model…", error: nil, kind: "status")
+        let deltaChunk = DesktopPeerLink.Response(payload: "Hello", error: nil, kind: "delta")
+        let finalChunk = DesktopPeerLink.Response(payload: "Hello world", error: nil, kind: "final")
+        precondition(!statusChunk.isTerminal && !deltaChunk.isTerminal && finalChunk.isTerminal)
+        precondition(DesktopPeerLink.Response(payload: nil, error: nil, kind: nil).isTerminal)
+        precondition(DesktopPeerLink.Response(payload: nil, error: "boom", kind: "status").isTerminal)
+
+        let sealedChunk = try DesktopCloudRelay.sealChunk(deltaChunk, id: requestID, challenge: challenge, pairing: pairing)
+        precondition(sealedChunk.first == 0x2b)
+        let openedChunk = try DesktopCloudRelay.openChunk(frame: sealedChunk, id: requestID, challenge: challenge, pairing: pairing)
+        precondition(openedChunk == deltaChunk)
+        precondition((try? DesktopCloudRelay.openChunk(frame: sealedChunk, id: DesktopCloudRelay.nonce(), challenge: challenge, pairing: pairing)) == nil)
+        precondition((try? DesktopCloudRelay.openChunk(frame: sealedChunk, id: requestID, challenge: DesktopCloudRelay.nonce(), pairing: pairing)) == nil)
+        precondition((try? DesktopCloudRelay.openChunk(frame: sealedChunk, id: requestID, challenge: challenge, pairing: DesktopPeerLink.Pairing())) == nil)
+        precondition((try? DesktopCloudRelay.open(DesktopPeerLink.Response.self, frame: sealedChunk, id: requestID, challenge: challenge, pairing: pairing, response: true)) == nil)
+
         let listener = try NWListener(using: pairing.parameters())
         defer { listener.cancel() }
         listener.newConnectionHandler = { connection in
@@ -68,10 +84,15 @@ struct DesktopPeerLinkTest {
                     let request = try await DesktopPeerLink.within(.seconds(3), connection: connection) {
                         try await DesktopPeerLink.read(DesktopPeerLink.Request.self, from: connection)
                     }
+                    if request.operation == "test.stream.v1" {
+                        try await DesktopPeerLink.send(DesktopPeerLink.Response(payload: "Waiting…", error: nil, kind: "status"), to: connection)
+                        try await DesktopPeerLink.send(DesktopPeerLink.Response(payload: "Te", error: nil, kind: "delta"), to: connection)
+                        try await DesktopPeerLink.send(DesktopPeerLink.Response(payload: request.payload, error: nil, kind: "final"), to: connection)
+                        return
+                    }
                     precondition(request.version == 1 && request.operation == "test.echo.v1")
                     try await DesktopPeerLink.send(DesktopPeerLink.Response(payload: request.payload, error: nil), to: connection)
                 } catch {
-                    // The wrong pairing never reaches the application protocol.
                 }
             }
         }
@@ -93,6 +114,21 @@ struct DesktopPeerLinkTest {
             return try await DesktopPeerLink.read(DesktopPeerLink.Response.self, from: client)
         }
         precondition(response.payload == "Test ✓" && response.error == nil)
+
+        print("Exchanging streaming TLS request")
+        let streamClient = try await DesktopPeerLink.open(endpoint, pairing: pairing, localOnly: false, timeout: .seconds(3))
+        defer { streamClient.cancel() }
+        try await DesktopPeerLink.send(DesktopPeerLink.Request("test.stream.v1", payload: "Done ✓"), to: streamClient)
+        var frames: [DesktopPeerLink.Response] = []
+        while true {
+            let f = try await DesktopPeerLink.within(.seconds(3), connection: streamClient) {
+                try await DesktopPeerLink.read(DesktopPeerLink.Response.self, from: streamClient)
+            }
+            frames.append(f)
+            if f.isTerminal { break }
+        }
+        precondition(frames.map(\.kind) == ["status", "delta", "final"])
+        precondition(frames.last?.payload == "Done ✓")
 
         print("Checking rejected pairing")
         if let wrong = try? await DesktopPeerLink.open(endpoint, pairing: .init(), localOnly: false, timeout: .seconds(3)) {

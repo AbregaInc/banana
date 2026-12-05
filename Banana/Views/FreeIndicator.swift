@@ -1,14 +1,5 @@
 import SwiftUI
 
-/// The shared indicator for an event marked "Show As: Free".
-///
-/// These used to be dropped at ingest, so a dinner booked through a reservation service — which
-/// is where transparent events overwhelmingly come from — simply never appeared, with nothing
-/// anywhere to say why. They are shown now, and the indicator has to answer the obvious next
-/// question: why does this one look different?
-///
-/// Hollow rather than filled, everywhere. A free event is on your day but is not holding the
-/// slot, and an outline reads as exactly that against the solid blocks around it.
 struct FreeBadge: View {
     var body: some View {
         Text("Free")
@@ -24,8 +15,6 @@ struct FreeBadge: View {
 }
 
 extension View {
-    /// Grid-block treatment for a free event: same tint, but dashed, so it reads as not occupying
-    /// the slot at a glance across a week — where there is no room for the badge.
     @ViewBuilder
     func freeBlockTreatment(_ isFree: Bool, tint: Color, cornerRadius: CGFloat = 4) -> some View {
         overlay {

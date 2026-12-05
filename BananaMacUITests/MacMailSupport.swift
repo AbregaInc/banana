@@ -2,42 +2,10 @@ import XCTest
 import AppKit
 import ApplicationServices
 
-// The Mac's Mail, driven with real key presses, clicks and window drags.
-//
-// READ THIS BEFORE RUNNING ANYTHING. These cases launch Banana Beta on the owner's desktop and take
-// his keyboard and mouse. Nobody runs them but `tools/mac-mail-uitest.sh`, which says so, waits for
-// Return, and refuses to start if a Banana Beta is already running. Mail is in front of them for
-// about fifteen minutes.
-//
-// What the cases hold the build to: `docs/design/MAIL-UX.md` section 4 (the key map, K1-K12) and
-// section 3 (the triage rules), as far as the build has them. Where the build has less than the
-// design, the case tests what the build says it does (`MailKeymap`, `MailKeyDispatch`) and the
-// difference is listed here, so that a missing key is not a failing case:
-//   - `?` and `/` do nothing in Mail (the design makes them the shortcut sheet and search);
-//   - Tab / Shift-Tab do not change split; Cmd-Up / Cmd-Down, Space, X, Shift-J/K, Cmd-A, the filters,
-//     the G prefix, # ! L V H and Cmd-F are not in the keymap;
-//   - Cmd-R in Mail still jumps to Plan and refreshes the calendar (design 4.3: "Check Mail");
-//   - Option-Cmd-S / P / I (the columns) are not built: `\` and `]` are the column keys;
-//   - an unmapped letter is passed on, not swallowed (design K5).
-
-// MARK: - What the suite may touch
-
 enum MacMail {
-    /// The installed Beta's bundle identifier, which the test app shares (`BananaMacBeta`).
     static let betaBundleID = "com.boris.banana.mac.beta"
     static let betaName = "Banana Beta"
 
-    /// Every launch argument has a reason.
-    ///
-    /// `--ui-audit` is the Mac's own route that keeps the production graph from starting
-    /// (BananaApp.swift: the Mac branch of `mainScene` uses `configuredPlatformRoot`, not
-    /// `configuredRoot`, so `wireUp()` never runs; and it seeds `OccurrenceStore`'s preview, after
-    /// which every recompute returns before `CalendarWriteBack.sync`). `--mail` is in
-    /// `VisualAuditRoute.flags`, but that type is `#if DEBUG && os(iOS)`: on the Mac `--mail` does
-    /// nothing at all, so it cannot be what keeps this launch safe. It is passed all the same.
-    /// `--mac-section mail` lands on Mail (MacNavigator). `--disable-icloud` stops the CloudKit
-    /// syncs that App.init starts. `--mail-fresh` gives Mail's sample source no `UserDefaults`, so
-    /// scheduled messages are neither read nor kept.
     static func launchArguments(open: String? = nil, state: String? = nil, extra: [String] = []) -> [String] {
         var arguments = ["--ui-audit", "--disable-icloud", "--mac-section", "mail",
                          "--mail", "--mail-fresh",
@@ -48,7 +16,6 @@ enum MacMail {
         return arguments + extra
     }
 
-    /// Banana Beta processes that are not ours.
     static func runningBetas(excluding ours: Set<pid_t> = []) -> [NSRunningApplication] {
         NSWorkspace.shared.runningApplications.filter { app in
             guard !ours.contains(app.processIdentifier), !app.isTerminated else { return false }
@@ -57,8 +24,6 @@ enum MacMail {
     }
 }
 
-/// Thrown from `setUp` when the suite must not start. It is never turned into a skip: a suite that
-/// quietly did not run is not a suite that passed.
 struct MacMailRefusal: Error, CustomStringConvertible {
     let description: String
 
@@ -77,15 +42,6 @@ struct MacMailRefusal: Error, CustomStringConvertible {
     }
 }
 
-// MARK: - The sample mailbox, as the tests know it
-
-/// `MailFixtureConversations`, written down: the order the Inbox has and what each conversation is
-/// called. The fixtures are not compiled into the tests (they need the app's types), so this is a
-/// copy, and `MacMailTestCase.launchMail` checks the order on screen against it at every launch:
-/// when the fixtures change this says so by name, and the cases that follow are not trusted.
-///
-/// Newest first, as the list shows it: the newest message's time, "now" being Monday 5 October 2026
-/// at 9:41 AM.
 enum MacMailFixture {
     static let inbox: [String] = [
         "q3", "invite", "plain-chain", "receipt", "me-newest", "vip-1", "newsletter", "standup",
@@ -96,7 +52,6 @@ enum MacMailFixture {
         "dentist", "digest", "taxes", "parking", "photos", "hiring", "intro",
     ]
 
-    /// What the reading pane calls a conversation: its subject without "Re:" (`cleanSubject`).
     static let titles: [String: String] = [
         "q3": "Q3 numbers before Thursday",
         "invite": "Invitation: Design review",
@@ -119,7 +74,6 @@ enum MacMailFixture {
 
     static func title(_ key: String) -> String { titles[key] ?? key }
 
-    /// Who the reply to q3 goes to, and who a reply to all adds (Jane; he is left out).
     static let sam = "sam@lee.example"
     static let jane = "jane@parkdesign.example"
 
@@ -127,11 +81,6 @@ enum MacMailFixture {
     static let starredCount = 2
 }
 
-// MARK: - The accessibility API, for the three things XCUITest cannot say
-
-/// The test runner is an accessibility client already (XCUITest needs it), so it can ask the system
-/// what has the keyboard focus, and set the size of the app's window. When it is not trusted every
-/// call here answers nil/false and the callers fall back or say so.
 enum MacAX {
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
@@ -145,7 +94,6 @@ enum MacAX {
         value(element, name) as? String
     }
 
-    /// The element with the keyboard focus, in the frontmost app, as "role identifier 'title'".
     static func focusedDescription() -> String {
         guard isTrusted else { return "(not an accessibility client, so focus cannot be read)" }
         let system = AXUIElementCreateSystemWide()
@@ -157,7 +105,6 @@ enum MacAX {
         return "\(role) id=\(identifier) title='\(title)'"
     }
 
-    /// The identifier of the focused element, or of the nearest ancestor that has one.
     static func focusedIdentifier() -> String? {
         guard isTrusted else { return nil }
         let system = AXUIElementCreateSystemWide()
@@ -165,7 +112,6 @@ enum MacAX {
         return identifierWalkingUp(from: ref as! AXUIElement)
     }
 
-    /// The titles and descriptions of the focused element and its first ancestors.
     static func focusedNames() -> [String] {
         guard isTrusted else { return [] }
         let system = AXUIElementCreateSystemWide()
@@ -194,14 +140,11 @@ enum MacAX {
         return nil
     }
 
-    // MARK: Windows
-
     private static func windows(of pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         return (value(app, kAXWindowsAttribute as String) as? [AXUIElement]) ?? []
     }
 
-    /// The biggest window of the process: the main one, not a panel or a sheet.
     private static func mainWindow(of pid: pid_t) -> AXUIElement? {
         windows(of: pid).max { area($0) < area($1) }
     }
@@ -231,9 +174,6 @@ enum MacAX {
         return CGRect(origin: position, size: size)
     }
 
-    /// Sets the main window's frame, position first, so that a wide window is not clamped against
-    /// the edge of the screen. True when it has taken what was asked for, to a few points (a window
-    /// has a smallest size, and a screen a biggest).
     @discardableResult
     static func setFrame(_ frame: CGRect, ofMainWindowOf pid: pid_t) -> Bool {
         guard isTrusted, let window = mainWindow(of: pid) else { return false }
@@ -250,10 +190,6 @@ enum MacAX {
     }
 }
 
-// MARK: - The clipboard is his
-
-/// What was on the pasteboard, put back. A case that needs something to paste takes the pasteboard
-/// and gives it back, however it ends.
 final class MacPasteboardLoan {
     private let saved: [[NSPasteboard.PasteboardType: Data]]
 
@@ -281,25 +217,15 @@ final class MacPasteboardLoan {
     }
 }
 
-// MARK: - The base case
-
-/// One launch of Mail on the sample mailbox, a window to look at, keys to press, and the evidence
-/// kept: a screenshot of the app's own window at each step (never the screen, which has his other
-/// windows on it), and on a failure what had the focus and the window's accessibility hierarchy.
 class MacMailTestCase: XCTestCase {
 
     private(set) var app: XCUIApplication!
-    /// The processes this case launched, so that they are not mistaken for his Beta.
     private var ours: Set<pid_t> = []
     private var step = 0
     private var originalFrame: CGRect?
     private var pasteboardLoan: MacPasteboardLoan?
 
-    /// The window every case starts from: wide enough for control, list and reading pane, whatever
-    /// size the Beta last closed at.
     static let startingSize = CGSize(width: 1120, height: 780)
-
-    // MARK: Life
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -312,7 +238,6 @@ class MacMailTestCase: XCTestCase {
         pasteboardLoan?.giveBack()
         pasteboardLoan = nil
         guard let app else { return }
-        // Put his window back the way it was: a Beta that closes at another size reopens at it.
         if let originalFrame, let pid = ours.first {
             MacAX.setFrame(originalFrame, ofMainWindowOf: pid)
         }
@@ -324,10 +249,6 @@ class MacMailTestCase: XCTestCase {
         }
     }
 
-    // MARK: Launching
-
-    /// Mail, on the sample mailbox, in a window of `startingSize`. `open` and `state` are
-    /// `--mail-open` and `--mail-state` (`MailSession+App`).
     func launchMail(open: String? = nil, state: String? = nil, extra: [String] = [],
                     size: CGSize? = MacMailTestCase.startingSize, expectList: Bool = true) {
         continueAfterFailure = false
@@ -354,7 +275,6 @@ class MacMailTestCase: XCTestCase {
         shot("launched")
     }
 
-    /// The first rows on screen must be the first of `MacMailFixture.inbox`, in that order.
     private func verifyTheFixtureIsTheOneThisSuiteWasWrittenFor() {
         guard eventually("rows in the list", timeout: 15, report: false, { visibleRowKeys().count >= 5 }) else {
             XCTFail("No rows in Mail's list.\n\(app.debugDescription)")
@@ -366,9 +286,6 @@ class MacMailTestCase: XCTestCase {
                        "The sample mailbox is not in the order this suite was written for: update MacMailFixture (MacMailSupport.swift) from MailFixtureConversations before trusting any case.")
     }
 
-    // MARK: Looking
-
-    /// Any element with the identifier, whatever it is.
     func el(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
@@ -381,7 +298,6 @@ class MacMailTestCase: XCTestCase {
 
     func row(_ key: String) -> XCUIElement { el(MailID.row(key)) }
 
-    /// The conversations the list has on screen, top to bottom (a table draws the rows it shows).
     func visibleRowKeys() -> [String] {
         let prefix = MailID.list + ".row."
         let found = elements(withPrefix: prefix).allElementsBoundByIndex
@@ -391,10 +307,9 @@ class MacMailTestCase: XCTestCase {
             .map { (key: String($0.identifier.dropFirst(prefix.count)), top: $0.frame.minY) }
             .sorted { $0.top < $1.top }
             .map(\.key)
-            .filter { seen.insert($0).inserted }   // a row may be offered twice by the table and its cell
+            .filter { seen.insert($0).inserted }
     }
 
-    /// The subject at the top of the conversation the pane shows, or the one that is open.
     func shownTitle() -> String? {
         let title = el(MailID.conversationTitle)
         guard title.exists else { return nil }
@@ -402,10 +317,6 @@ class MacMailTestCase: XCTestCase {
         return text.isEmpty ? nil : text
     }
 
-    /// A conversation open full width. A container's identifier replaces its buttons' own in the Mac's
-    /// accessibility tree (found by the offscreen driver: every button of the header says
-    /// `mail.conversation`, every place says `mail.control`, the pane's say `mail.pane`), so the
-    /// buttons are found by what they say (`button(labelStarting:)`) and the open screen by its container.
     var isOpen: Bool { has(MailID.conversation) }
     var paneIsShowing: Bool { has(MailID.pane) }
     var hasComposer: Bool { has(MailID.composer) }
@@ -417,7 +328,6 @@ class MacMailTestCase: XCTestCase {
             ?? windows.firstMatch
     }
 
-    /// The composer's body, wherever the identifier landed.
     var composerBody: XCUIElement {
         let direct = app.textViews[MailID.composerBody]
         if direct.exists { return direct }
@@ -433,7 +343,6 @@ class MacMailTestCase: XCTestCase {
         return (el(identifier).value as? String) ?? ""
     }
 
-    /// A button that is "on": the format bar marks a button by `isSelected`.
     func isOn(_ identifier: String) -> Bool {
         let button = el(identifier)
         if button.isSelected { return true }
@@ -443,14 +352,12 @@ class MacMailTestCase: XCTestCase {
 
     func focusedIdentifier() -> String? { MacAX.focusedIdentifier() }
 
-    /// A button by the start of what it says. The places of the control column are "Inbox, 40".
     func button(labelStarting prefix: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
     }
 
     func place(_ title: String) -> XCUIElement { button(labelStarting: title + ",") }
 
-    /// How many conversations a place says it holds (the control column), or nil.
     func placeCount(_ title: String) -> Int? {
         let button = place(title)
         guard button.exists else { return nil }
@@ -468,15 +375,11 @@ class MacMailTestCase: XCTestCase {
         return Int(text[found].replacingOccurrences(of: ",", with: ""))
     }
 
-    // MARK: Toasts
-
-    /// The toast whose words contain every fragment, if one is up.
     func toast(containing fragments: String...) -> XCUIElement? {
         let found = app.staticTexts.matching(Self.containing(fragments)).firstMatch
         return found.exists ? found : nil
     }
 
-    /// Every fragment, in the label or in the value (a static text keeps its words in either).
     private static func containing(_ fragments: [String]) -> NSPredicate {
         NSCompoundPredicate(andPredicateWithSubpredicates: fragments.map {
             NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", $0, $0)
@@ -496,8 +399,6 @@ class MacMailTestCase: XCTestCase {
         return appeared
     }
 
-    // MARK: Keys
-
     @nonobjc func press(_ key: String, _ flags: XCUIElement.KeyModifierFlags = []) {
         front()
         app.typeKey(key, modifierFlags: flags)
@@ -513,7 +414,6 @@ class MacMailTestCase: XCTestCase {
         app.typeText(text)
     }
 
-    /// The same key `count` times, one press each (a held key's auto-repeat cannot be sent).
     func press(_ key: String, times count: Int) {
         for _ in 0..<count { press(key) }
     }
@@ -524,10 +424,6 @@ class MacMailTestCase: XCTestCase {
 
     func settle(_ seconds: TimeInterval = 0.25) { Thread.sleep(forTimeInterval: seconds) }
 
-    // MARK: Waiting
-
-    /// Polls until `condition` holds. Fails the case, with `what`, if it never does (unless `report`
-    /// is false, when it only answers).
     @discardableResult
     func eventually(_ what: @autoclosure () -> String, timeout: TimeInterval = 5, report: Bool = true,
                     file: StaticString = #filePath, line: UInt = #line,
@@ -541,7 +437,6 @@ class MacMailTestCase: XCTestCase {
         return false
     }
 
-    /// The pane (or the open conversation) shows this conversation.
     func expectShown(_ key: String, _ context: String = "", timeout: TimeInterval = 6,
                      file: StaticString = #filePath, line: UInt = #line) {
         let wanted = MacMailFixture.title(key)
@@ -562,9 +457,6 @@ class MacMailTestCase: XCTestCase {
                        "The Inbox count moved \(context)", file: file, line: line)
     }
 
-    // MARK: Evidence
-
-    /// A picture of the app's window, and only it.
     func shot(_ name: String) {
         guard let app, app.state == .runningForeground || app.state == .runningBackground else { return }
         step += 1
@@ -591,18 +483,14 @@ class MacMailTestCase: XCTestCase {
         add(hierarchy)
     }
 
-    // MARK: The window
-
     var windowFrame: CGRect { mainWindow.frame }
 
-    /// Sets the main window's size. Without the accessibility API it drags the window's right edge.
     @discardableResult
     func resizeWindow(to size: CGSize, quietly: Bool = false) -> Bool {
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let wanted = CGSize(width: min(size.width, screen.width), height: min(size.height, screen.height))
         var done = false
         if let pid = ours.first {
-            // AX coordinates have their origin at the top left of the main screen.
             let primary = NSScreen.screens.first?.frame.height ?? screen.maxY
             let origin = CGPoint(x: screen.minX + 20, y: primary - screen.maxY + 20)
             done = MacAX.setFrame(CGRect(origin: origin, size: wanted), ofMainWindowOf: pid)
@@ -615,7 +503,6 @@ class MacMailTestCase: XCTestCase {
         return done
     }
 
-    /// The fallback: press on the right edge of the window and drag.
     private func dragRightEdge(to width: CGFloat) -> Bool {
         let window = mainWindow
         guard window.exists else { return false }
@@ -631,7 +518,6 @@ class MacMailTestCase: XCTestCase {
         return false
     }
 
-    /// How wide Mail's own area is: from the left edge of its first column to the window's right edge.
     func mailWidth() -> Double? {
         let left = [MailID.control, MailID.list]
             .map { el($0) }
@@ -642,15 +528,10 @@ class MacMailTestCase: XCTestCase {
         return Double(windowFrame.maxX - left)
     }
 
-    // MARK: Borrowing the clipboard
-
     func borrowPasteboard() {
         if pasteboardLoan == nil { pasteboardLoan = MacPasteboardLoan() }
     }
 
-    // MARK: Things that must not happen
-
-    /// A chord must do what it says and nothing else: no panel opened, no sheet, still Mail.
     func expectOnlyTheMainWindow(_ context: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(app.windows.count, 1, "An extra window came up \(context): \(app.windows.allElementsBoundByIndex.map(\.title))",
                        file: file, line: line)
@@ -658,10 +539,7 @@ class MacMailTestCase: XCTestCase {
         XCTAssertTrue(has(MailID.control) || has(MailID.list), "Mail is no longer in front \(context)", file: file, line: line)
     }
 
-    /// The ⌘K menu's own words: a command title nothing else on screen says.
     var commandMenuIsUp: Bool { app.staticTexts["Go to today"].exists }
-
-    // MARK: Reaching the composer
 
     @discardableResult
     func openReplyComposer(_ key: String = "q3") -> Bool {
@@ -671,24 +549,18 @@ class MacMailTestCase: XCTestCase {
         return up
     }
 
-    /// What each field says of itself (its accessibility label), for when the system names the focused
-    /// element by its container's identifier: the offscreen driver found a field's editor reporting
-    /// `mail.pane` for every field in the pane.
     private static let fieldLabels: [String: String] = [
         MailID.composerTo: "To", MailID.composerCc: "Cc", MailID.composerBcc: "Bcc",
         MailID.composerSubject: "Subject", MailID.composerBody: "Message",
         MailID.timePickerField: "Send later\u{2026}",
     ]
 
-    /// Whether the keyboard is in the element with this identifier, by what the system says is focused:
-    /// its identifier, or the label it carries.
     func hasFocus(_ identifier: String) -> Bool {
         if MacAX.focusedIdentifier() == identifier { return true }
         guard let label = Self.fieldLabels[identifier] else { return false }
         return MacAX.focusedNames().contains(label)
     }
 
-    /// Clicks into a field and waits for the keyboard to be there.
     func focus(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
         let target = identifier == MailID.composerBody ? composerBody : el(identifier)
         XCTAssertTrue(target.waitForExistence(timeout: 8), "\(identifier) is not on screen", file: file, line: line)

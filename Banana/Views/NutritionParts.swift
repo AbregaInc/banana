@@ -1,9 +1,6 @@
 #if BANANA_MODULE_FOOD
 import SwiftUI
 
-/// A symbol beside a line of text: the symbol on a solid tile, the words in the primary colour
-/// (DESIGN-SYSTEM.md: never a bare outline glyph in the accent). For action rows in a form or a
-/// list — "Take a photo", "Scan barcode", "My foods".
 struct WellnessTileLabel: View {
     let title: String
     let systemImage: String
@@ -24,20 +21,11 @@ struct WellnessTileLabel: View {
     }
 }
 
-
-/// Nutrition pieces the phone's Food tab and the Mac's Nutrition page share, so a meal and a
-/// day's macros read the same on both.
-
-/// One macro's total: its symbol in a tinted tile, its name and its grams, on a faint wash of
-/// its colour. The colour is in the tile, never a stripe (the standard, 2), and the number stays
-/// primary: colour on every number stops meaning anything.
 struct MacroTile: View {
     let name: String
-    /// Nil: nothing to count yet ("—").
     let grams: Double?
     let color: Color
 
-    /// The macro's own symbol, the same on every surface.
     private var symbol: String {
         switch name {
         case "Protein": "fork.knife"
@@ -60,9 +48,6 @@ struct MacroTile: View {
     }
 }
 
-/// Calories over the three macros' tiles: a food you're adding, a meal, a day. One figure
-/// everywhere, so a food, a meal and a day read as the same kind of number. Nil macros: nothing
-/// logged yet, every number "—".
 struct NutritionSummary: View {
     var label: String? = nil
     let macros: NutritionMacros?
@@ -81,8 +66,6 @@ struct NutritionSummary: View {
     }
 }
 
-/// A meal on the day's timeline: its time in a column of its own, its photo when it has one,
-/// what it was, its macros, its calories, and the chevron that says it opens.
 struct MealRowLabel: View {
     let meal: MealEntry
 
@@ -112,11 +95,9 @@ struct MealRowLabel: View {
     }
 }
 
-/// The last seven days, each with its calories — a glance at the week, and a tap to go to a day.
 struct NutritionWeekStrip: View {
     @Binding var day: Date
     let index: NutritionDays.Index
-    /// Days with backlog meals still to log get a dot.
     @ObservedObject private var inbox = MealInboxStore.shared
 
     var body: some View {
@@ -160,10 +141,6 @@ struct NutritionWeekStrip: View {
     }
 }
 
-/// Your logs against your weight (`EnergyBalance`), worked out from Health's synced series and
-/// the meals given. It reads Health here rather than the page doing it: HealthKitStore publishes
-/// in bursts (an import, a sync), and only this should redraw for them, not the page's list.
-/// Draws nothing until there's something to say.
 struct EnergyBalanceReport<Content: View>: View {
     @EnvironmentObject private var health: HealthKitStore
     let meals: [MealEntry]
@@ -178,15 +155,10 @@ struct EnergyBalanceReport<Content: View>: View {
     }
 }
 
-/// What `EnergyBalance` says, the same on the phone and the Mac: the answer, then how it was
-/// reached. While there isn't enough yet, only the one quiet line saying what's missing. It's
-/// about how complete the logs are, so nothing here is coloured as good or bad, and nothing
-/// suggests eating differently.
 struct EnergyBalanceCard: View {
     let balance: EnergyBalance
 
     static let title = "Your logs and your weight"
-    /// Under the card once there's an answer: where the numbers come from, and that it's only a report.
     static let footnote = "Weight from Health, energy from your Watch. A report only \u{2014} it never changes a meal."
 
     var body: some View {
@@ -211,8 +183,6 @@ struct EnergyBalanceCard: View {
     }
 }
 
-/// "Logged Oatmeal · 320 kcal — Undo": a save confirms itself without a dialog, and a slip is
-/// one tap to take back (DESIGN-SYSTEM.md, "Confirming and undoing").
 enum MealLoggedToast {
     @MainActor
     static func offer(_ meal: MealEntry, in wellness: WellnessStore) {
@@ -227,14 +197,10 @@ enum MealLoggedToast {
     }
 }
 
-/// One timing clash between two things taken today, with its fix: the phone's Taken tab and the
-/// wide Nutrition page show the same card. (The wide page had none, while its editor promised
-/// that Banana "can offer to move a supplement when its timing clashes".)
 struct SupplementClashRow: View {
     @EnvironmentObject private var wellness: WellnessStore
     let conflict: SupplementInteractions.Conflict
     let fix: SupplementInteractions.Suggestion?
-    /// Why it happens is worth reading once and is noise on every later look: behind the ⓘ.
     @State private var showingWhy = false
 
     var body: some View {
@@ -286,7 +252,6 @@ struct SupplementClashRow: View {
         }
     }
 
-    /// The fix for a clash, among the day's suggestions: the one that moves either of its two.
     static func fix(for conflict: SupplementInteractions.Conflict,
                     in suggestions: [SupplementInteractions.Suggestion]) -> SupplementInteractions.Suggestion? {
         suggestions.first { $0.supplementName == conflict.earlier.name || $0.supplementName == conflict.later.name }

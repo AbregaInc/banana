@@ -1,7 +1,5 @@
 import Foundation
 
-/// A versioned replay file. It carries only fictional records and commands; no URL, credentials,
-/// storage path or production capability can be supplied by a scenario.
 struct DemoScenario: Codable, Sendable {
     var version = 1
     var name: String

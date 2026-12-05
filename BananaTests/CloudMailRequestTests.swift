@@ -26,8 +26,6 @@ final class CloudMailRequestTests: XCTestCase {
             XCTAssertEqual(body["resource"] as? String, resource)
         }
     }
-    /// Snooze's hidden labels (MAIL-ENGINE 8): the service's createLabel operation, for Banana's
-    /// names only — the shape Service/src/mail-operation.js accepts, nothing more.
     func testCreatingALabelIsTheServicesCreateLabelOperationForBananasNamesOnly() throws {
         let body = try JSONSerialization.data(withJSONObject: ["name": "Banana/Snoozed/20261107T0900Z",
             "labelListVisibility": "labelHide", "messageListVisibility": "hide"])

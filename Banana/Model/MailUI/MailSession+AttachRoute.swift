@@ -2,18 +2,8 @@
 import Foundation
 
 #if DEBUG
-/// More states for a screenshot, since the Simulator cannot press a key or drag a file
-/// (`--mail-state <name>`, with `--mail-open <key>` for the conversation):
-///
-/// `format`: a reply with bold, italic, a link, bullets and a numbered list in it, and the format bar
-/// showing. `attach`: a new message to Sam with a PDF, a picture and a CSV attached. `attach-over`:
-/// a new message with a PDF on it and a file that would take it over what Gmail takes, refused in
-/// words. `format-attach`: the formatted reply with a PDF and a picture on it, to see the whole
-/// composer at once. `sent-format`: that reply, sent, so the conversation shows what it looks like. A
-/// composer from a route does not ask for the caret.
 extension MailSession {
 
-    /// True if `state` was one of these.
     func applyAttachRoute(_ state: String) -> Bool {
         switch state {
         case "format", "sent-format", "format-attach":
@@ -90,7 +80,6 @@ extension MailSession {
         await composer.files.settle()
     }
 
-    /// A file that says it is this big and holds nothing: all a size limit needs.
     private nonisolated static func sparseFile(named name: String, megabytes: Int) -> URL? {
         let folder = MailIntake.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let url = folder.appendingPathComponent(name)

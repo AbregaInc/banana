@@ -3,9 +3,7 @@ import AVFoundation
 import Combine
 import SwiftUI
 
-/// Capture on iPhone/Watch; review with full podcast context on either screen.
 struct NotesView: View {
-    /// The room this screen has (docs/design/ADAPTIVE-LAYOUT.md).
     @Environment(\.layoutClass) private var layoutClass
     @ObservedObject private var store = VoiceNoteStore.shared
     @EnvironmentObject private var smart: SmartScheduleStore
@@ -17,14 +15,11 @@ struct NotesView: View {
     private var filter: LiveFilter { presentation.filter }
     private var filterBar: some View { LiveFilterSearch(scope: "notes", filter: $presentation.filter).padding(.horizontal).padding(.vertical, 8).background(.background) }
 
-    /// The open note: the pushed screen on iPhone, the list selection on the Mac. Kept in
-    /// ShellNavigation, not `@State`, so leaving the tab or the app doesn't close it.
     private var selection: UUID? {
         get { shell.state.notes.last }
         nonmutating set { shell.state.notes = newValue.map { [$0] } ?? [] }
     }
 
-    /// A restored note deleted in the meantime (here or on another device) shouldn't reopen.
     private func pruneOpenNotes() {
         guard store.storageError == nil else { return }
         let kept = ShellState.pruned(shell.state.notes, known: Set(shell.state.notes.filter { store.note($0) != nil }))
@@ -91,8 +86,6 @@ struct NotesView: View {
         }
     }
 
-    /// Toolbar control for the synced show-archived toggle. Only offered once something
-    /// is actually archived — before that it would be a mystery button.
     @ViewBuilder private var archivedToggleButton: some View {
         if hasArchived {
             Button {
@@ -107,8 +100,6 @@ struct NotesView: View {
         }
     }
 
-    /// What Copy and Share put on the pasteboard: the thought itself, or a stub for a
-    /// note that hasn't transcribed yet.
     private func shareText(for note: VoiceNote) -> String {
         if let transcript = note.transcript, !transcript.isEmpty { return transcript }
         return "Voice note recorded \(note.createdAt.formatted(.dateTime.month().day().hour().minute()))"
@@ -120,8 +111,6 @@ struct NotesView: View {
             #if os(macOS)
             wideLayout
             #else
-            // The list beside the open note where there's room for both (an iPad, an unfolded
-            // phone); one pushed over the other where there isn't.
             if layoutClass == .regular {
                 padLayout
             } else {
@@ -144,8 +133,6 @@ struct NotesView: View {
         .onChange(of: filter) { _, _ in pageOffset = 0 }
         .onChange(of: includesArchived) { _, _ in pageOffset = 0 }
         .task(id: query) { [request = query] in
-            // Keep the displayed page across tab visits. Revision changes, filters and paging
-            // invalidate it; cancellation and failures never mark an unfinished page as loaded.
             #if DEBUG
             let reuseLoadedPage = !ProcessInfo.processInfo.arguments.contains("--notes-reload-on-appear")
             #else
@@ -198,8 +185,6 @@ struct NotesView: View {
             }
             if let pageError { ContentUnavailableView("Notes unavailable", systemImage: "exclamationmark.triangle", description: Text(pageError)) }
         }
-        // Writing a note, or editing one's text — from the list, the toolbar or a note's own
-        // screen. In ShellNavigation so a half-written note survives a trip to another app.
         .sheet(item: Binding(
             get: { shell.state.noteComposer.map(NoteComposerTarget.init(id:)) },
             set: { shell.state.noteComposer = $0?.id }
@@ -207,7 +192,6 @@ struct NotesView: View {
             NoteComposer(target: target.id)
         }
         #if DEBUG
-        // `--note-composer`: open the composer at launch, for a screenshot.
         .task {
             if ProcessInfo.processInfo.arguments.contains("--note-composer") {
                 shell.state.noteComposer = NoteComposer.new
@@ -221,9 +205,6 @@ struct NotesView: View {
     }
 
     #if os(iOS)
-    /// A note in the list: pushed where the list has the screen to itself, shown beside the
-    /// list where there's room (the open note is the same `ShellNavigation` path either way, so
-    /// turning an iPad keeps it).
     @ViewBuilder private func noteLink(_ note: VoiceNote) -> some View {
         if layoutClass == .regular {
             Button { shell.state.notes = [note.id] } label: {
@@ -244,22 +225,13 @@ struct NotesView: View {
         NavigationStack(path: $shell.state.notes) { notesList }
     }
 
-    /// The list beside the open note, in the system's split view: it gives the list its
-    /// width, its title, its search field and its toolbar, and keeps clear of the tab bar. (It
-    /// was a hand-made row of two panes, which sat badly under the iPad's tab bar.)
     private var padLayout: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             notesList
                 .environment(\.shellFieldInDetail, true)
-                // The grouped page's own white rows on grey, not the sidebar's grey tint, which
-                // made every note look selected or disabled.
                 .scrollContentBackground(.hidden)
                 .background(Color(.systemGroupedBackground))
-                // Asked for, not granted: on an iPad held upright the system keeps this column at
-                // 320 pt whatever is asked (measured with 360 to 460 and with a fixed 400), so
-                // what is in it is laid out for 320 (`inColumn`).
                 .navigationSplitViewColumnWidth(min: 360, ideal: 400, max: 460)
-                // Always beside its note: the list is the way to every other note.
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             NavigationStack {
@@ -276,7 +248,6 @@ struct NotesView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
-    /// Beside the open note, the list is a 320 pt column that already has margins of its own.
     private var inColumn: Bool { layoutClass == .regular }
 
     private var notesList: some View {
@@ -317,7 +288,7 @@ struct NotesView: View {
                             offsets.map { filteredNotes[$0] }.forEach { DeleteUndo.note($0, in: store) }
                         }
                     }
-                    }   // end !filteredNotes.isEmpty
+                    }
                     if !archivedNotes.isEmpty {
                         Section("Archived") {
                             ForEach(archivedNotes) { note in
@@ -348,15 +319,13 @@ struct NotesView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .shellBottomBarClearance()
             .safeAreaInset(edge: .top) { filterBar }
             .safeAreaInset(edge: .bottom, spacing: 0) { pagingControls }
             .pageNavigationTitle("Notes")
             .shellPageTitle("Notes")
             .navigationDestination(for: UUID.self) { VoiceNoteDetailView(noteID: $0) }
-            // Runs whether or not the list itself is on screen (a restored stack opens with the
-            // note pushed), and again whenever notes change on another device.
             .onChange(of: store.revision, initial: true) { _, _ in pruneOpenNotes() }
-            // Beside a note the list has no room to pull down for its search field: it stays out.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ReviewToolbarItem(section: .notes)
@@ -364,8 +333,6 @@ struct NotesView: View {
                     MoreMenu { archivedToggleButton }
                 }
             }
-            // The one + (`PageChrome`). There were four ways in: two icons at the top right, a
-            // card at the head of the list and a row under it.
             .addMenu(identifier: "notes.add") {
                 Button { store.beginCapture(kind: .podcastCapture) } label: {
                     Label("Record", systemImage: "mic.fill")
@@ -376,11 +343,9 @@ struct NotesView: View {
                 }
                 .accessibilityIdentifier("notes.write")
             }
-            // The same two, picked from the + on the tab bar's row.
             .onAdd(.recordNote, .writeNote) { kind in
                 if kind == .recordNote { store.beginCapture(kind: .podcastCapture) } else { writeNote() }
             }
-            // The recording screen is shown by RootView's VoiceCaptureHost (see there).
             .task { await store.refreshFromCloud() }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -413,7 +378,6 @@ struct NotesView: View {
                                 VoiceNoteRow(note: note)
                                     .tag(note.id)
                                     .contextMenu {
-                                        // Copy and Share, as the phone's list has.
                                         Button {
                                             NSPasteboard.general.clearContents()
                                             NSPasteboard.general.setString(shareText(for: note), forType: .string)
@@ -559,8 +523,6 @@ struct NotesView: View {
             if !search.isEmpty {
                 Text("Try a podcast name, episode title, or words from the note.")
             } else if hasArchived {
-                // Everything is archived and the toggle is off — say so instead of
-                // pretending the notes are gone.
                 Text("All your notes are archived. Show them from the \u{2026} menu.")
             }
         } actions: {
@@ -574,11 +536,8 @@ struct NotesView: View {
     }
 }
 
-/// Session-only reading state survives tab changes, backgrounding and compact/wide transitions.
-/// Scroll offsets don't publish: scrolling a note must not invalidate the whole notes list.
 @MainActor
 extension NotesView {
-    /// Notes opens on this search (the field's "Show all in Notes").
     @MainActor static func search(_ words: String) {
         NotesPresentation.shared.filter = words.isEmpty ? LiveFilter(scope: "notes") : LiveFilterParser.parse(words, scope: "notes")
     }
@@ -588,7 +547,6 @@ private final class NotesPresentation: ObservableObject {
     static let shared = NotesPresentation()
     @Published var filter = LiveFilter(scope: "notes")
     var offsets: [UUID: CGFloat] = [:]
-    // Only the last successful page. A query key includes the source revision and every filter.
     var cachedPage: NotesView.PageSnapshot?
 }
 
@@ -602,10 +560,6 @@ private struct VoiceNoteRow: View {
                 .foregroundStyle(note.status == .transcribed ? .primary : .secondary)
                 .lineLimit(3)
             if let context = note.context {
-                // What it was said over: the episode, in the quiet colour (the accent is for what
-                // can be tapped, and the row is the tap).
-                // A plain stack, not a Label: in a List a Label gets a whole icon column.
-                // Only the title truncates; the timestamp keeps its width.
                 HStack(spacing: DS.Space.xs) {
                     Image(systemName: "headphones")
                     Text(context.episodeTitle ?? context.podcastTitle ?? "Podcast")
@@ -630,7 +584,6 @@ private struct VoiceNoteRow: View {
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 5)
-        // The separator starts under the title, whatever the lines below hold.
         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         .accessibilityIdentifier("notes.row.\(note.id.uuidString)")
     }
@@ -654,8 +607,6 @@ private struct VoiceNoteDetailView: View {
         self.noteID = noteID
         _position = State(initialValue: ScrollPosition(y: NotesPresentation.shared.offsets[noteID] ?? 0))
     }
-    /// Drives `audioPosition`/finish-detection only while actually playing — see
-    /// `startTicker`/`stopTicker`. Idle and paused states cost zero wakeups.
     @State private var ticker: AnyCancellable?
 
     private var note: VoiceNote? { store.note(noteID) }
@@ -673,6 +624,7 @@ private struct VoiceNoteDetailView: View {
                     .frame(maxWidth: 760, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
+                .shellBottomBarClearance()
                 .accessibilityIdentifier("notes.detail.\(noteID.uuidString)")
                 .scrollPosition($position)
                 .onScrollGeometryChange(for: CGFloat.self) {
@@ -701,11 +653,6 @@ private struct VoiceNoteDetailView: View {
         }
     }
 
-    /// Polls `audioPlayer.currentTime` at the same 5 Hz cadence the old unconditional
-    /// timer used, but only while `playing` is true — see the wakeup-cost finding this
-    /// replaced. Also carries the original finish-detection: if the player stops on its
-    /// own (natural end of track), snap to duration and flip `playing` back to false
-    /// (which tears the ticker down via the `onChange` above).
     private func startTicker() {
         ticker = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect().sink { _ in
             guard let audioPlayer else { return }
@@ -717,15 +664,6 @@ private struct VoiceNoteDetailView: View {
         }
     }
 
-    /// Cancels the ticker. Reads `audioPlayer.currentTime` one last time first so the
-    /// displayed position is exact at the pause instant instead of up to 200ms stale —
-    /// matching what the old ungated timer's next tick would have overwritten it with.
-    ///
-    /// Skipped once `audioPosition` already reached `duration`: natural end-of-track flips
-    /// `playing` to false inside the ticker's own sink (above), which re-enters this via the
-    /// `onChange(of: playing)` — re-reading `currentTime` here would clobber the deliberate
-    /// snap-to-`duration` with a value that can be fractionally short of it (AVAudioPlayer's
-    /// buffer/frame rounding), showing e.g. "2:59" instead of "3:00" at the end.
     private func stopTicker() {
         if let audioPlayer, audioPosition < audioPlayer.duration {
             audioPosition = audioPlayer.currentTime
@@ -759,8 +697,6 @@ private struct VoiceNoteDetailView: View {
 
     private func detailHeader(_ note: VoiceNote) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            // The selected note's actions stay with the note, leaving the window toolbar
-            // available for actions that work across the whole Notes section.
             HStack {
                 Label("\(sourceLabel(note)) · \(note.createdAt.formatted(date: .abbreviated, time: .shortened))",
                       systemImage: sourceIcon(note))
@@ -776,7 +712,6 @@ private struct VoiceNoteDetailView: View {
                 #endif
             }
 
-            // A written note, or one whose audio is gone, has nothing to play.
             if !note.isWritten && store.hasAudio(for: note) {
             Button { toggleAudio(note) } label: {
                 Label(playing ? "Pause recording" : "Play recording",
@@ -874,7 +809,6 @@ private struct VoiceNoteDetailView: View {
         #endif
         if audioPlayer == nil, let url = store.audioURL(for: note) {
             if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path) {
-                // Its recording comes down on first use (the data platform), then it plays.
                 Task { @MainActor in
                     guard let fetched = await store.ensureAudio(for: note) else { return }
                     audioPlayer = try? AVAudioPlayer(contentsOf: fetched)

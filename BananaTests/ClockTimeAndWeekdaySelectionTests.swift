@@ -1,7 +1,6 @@
 import SwiftUI
 import XCTest
 
-/// `ClockTime`: a clock time stored as minutes after midnight, for a `TimeField`.
 final class ClockTimeTests: XCTestCase {
     private let calendar: Calendar = {
         var cal = Calendar(identifier: .gregorian)
@@ -56,7 +55,6 @@ final class ClockTimeTests: XCTestCase {
     }
 }
 
-/// `WeekdaySelection`: which days are on after a tap in `WeekdayToggleRow`.
 final class WeekdaySelectionTests: XCTestCase {
     func testATapTurnsADayOnOrOff() {
         XCTAssertEqual(WeekdaySelection.toggled(3, in: [2], allowsEmpty: false), [2, 3])

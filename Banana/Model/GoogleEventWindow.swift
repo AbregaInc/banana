@@ -1,45 +1,23 @@
 import Foundation
 import CoreLocation
 
-/// One event as Google returned it, with the calendar it was read from.
 struct GoogleFetchedEvent {
-    /// The raw Google calendar id (not Banana's prefixed info id).
     let calendarID: String
     let event: GoogleEvent
 }
 
-/// Turns raw Google events into the calendar window the rest of Banana plans with: the agenda,
-/// the busy coverage write-back reuses, the located events travel reads, and the travel blocks
-/// another device wrote.
-///
-/// This is the Google-only replacement for `CalendarService.eventWindow`, and it keeps that
-/// function's rules on purpose — the same events count as meetings, as busy, and as travel — so
-/// dropping Apple Calendar changes where the data comes from, not what Banana does with it. The
-/// one real difference is ownership: a block Banana wrote is recognised by the private extended
-/// properties Google stores for it, which survive sync, instead of by a URL marker that CalDAV
-/// strips.
 enum GoogleEventWindowBuilder {
 
-    /// Who wrote an event, read from its private extended properties.
     struct Ownership: Equatable {
-        /// The writing build's marker (`banana`, `banana-beta`, legacy `quarters`).
         let variant: String
         let appItemID: String
     }
 
-    /// Provenance of a third-party calendar sync copy, read from verified structured metadata.
-    /// Only empirically verified provider schemas belong here; never guess undocumented keys or
-    /// match broad prefixes that also tag real events (e.g. Reclaim writes
-    /// `reclaim_entry_source = CONNECTED_CALENDAR` onto real user events).
     struct ExternalSyncCopy: Equatable {
         let provider: String
-        /// Source keys (`GoogleBusyBlocks.sourceKey`) when the tool records the source calendar
-        /// and event ids, so `hidingVisibleCopies` can fold this copy into its source and record
-        /// `blocksOn`.
         let sources: Set<String>
     }
 
-    /// An event reduced to the fields any of the outputs need.
     struct Normalized {
         let calendarID: String
         let eventID: String
@@ -50,23 +28,17 @@ enum GoogleEventWindowBuilder {
         let location: String?
         let notes: String?
         let conferenceURL: URL?
-        /// "Show as: Free". Still on the timeline, never busy.
         let isFree: Bool
         let isDeclined: Bool
-        /// Your reply as Google spells it, when you are on the guest list.
         let myResponse: String?
-        /// There are other (human) guests and every one of them declined.
         let othersAllDeclined: Bool
-        /// Guests other than you (rooms excluded).
         let otherGuestCount: Int
         let attendeeCount: Int
         let isRecurring: Bool
         let timeZone: TimeZone?
         let ownership: Ownership?
         let externalSyncCopy: ExternalSyncCopy?
-        /// Google's kind: "default", or one it manages ("birthday", "workingLocation"…).
         var eventType: String? = nil
-        /// Raw ids of other calendars this event was merged from by `dedupe`.
         var alsoOn: [String] = []
         var calendarBlocksTime = true
         var isSharedCalendar = false
@@ -77,21 +49,17 @@ enum GoogleEventWindowBuilder {
         var originalStart: Date? = nil
         var endTimeZone: String? = nil
         var searchPeople: [String] = []
+        var attendees: [MeetingAttendee] = []
 
         var searchDetails: String? {
             guard !isSharedAvailability else { return nil }
             let text = ([notes].compactMap { $0 } + searchPeople).joined(separator: "\n")
             return text.isEmpty ? nil : text
         }
-        /// Where this Busy copy came from (`GoogleBusyBlocks.sources`): empty for anything else.
         var copySources: Set<String> = []
-        /// Keys of copies of this event merged into it by `dedupe` (the same invitation on other
-        /// calendars): with its own `sourceKey`, what a copy of it records as its source.
         var alsoOnKeys: [String] = []
-        /// Calendars holding a Busy copy of this event that is hidden because this is visible.
         var blocksOn: [String] = []
 
-        /// This event's key as a source (`GoogleBusyBlocks.sourceKey`).
         var sourceKey: String { GoogleBusyBlocks.sourceKey(calendarID: calendarID, eventID: eventID) }
 
         var copyKey: String? {
@@ -105,34 +73,18 @@ enum GoogleEventWindowBuilder {
             isSharedCalendar && CalendarEventTitlePolicy.isPrivacyPlaceholder(title) && otherGuestCount == 0
         }
 
-        /// A privacy-style title ("Busy", "Private", "Reserved", untitled) on a solo event on an
-        /// owned calendar (zero human guests). A non-empty standalone blocker is still a real
-        /// commitment on the user's timeline; marking it as a placeholder lets `dedupe` suppress a
-        /// same-slot third-party sync copy behind the detailed meeting while keeping standalone
-        /// blockers visible.
         var isPlaceholder: Bool {
             !isSharedCalendar && CalendarEventTitlePolicy.isPrivacyPlaceholder(title) && otherGuestCount == 0
         }
 
-        /// A privacy-placeholder sync copy on an owned calendar written by a recognized third-party
-        /// sync tool. Kept in `busyIntervals` as reusable foreign coverage (`isAppWritten == false`),
-        /// and hidden from meetings, all-day items, and travel when its source calendar is not
-        /// connected. Copies whose source calendar IS connected fold into the source earlier in
-        /// `hidingVisibleCopies`, regardless of title.
         var isExternalSyncPlaceholder: Bool {
             externalSyncCopy != nil && isPlaceholder
         }
     }
 
-    /// What each included calendar is to the viewer: whose it is and whether it blocks their
-    /// time. One derivation for every read, so the calendars a pass copies from are the ones
-    /// Settings shows under Blocks my time.
     struct CalendarRoles: Equatable {
-        /// Raw ids of the viewer's own calendars.
         var owned: Set<String> = []
-        /// Raw id → the calendar's data owner, where Google names one.
         var owners: [String: String] = [:]
-        /// Raw ids whose events make the viewer unavailable.
         var blocking: Set<String> = []
 
         init(_ calendars: [GoogleCalendar], blockingOverrides: [String: Bool]) {
@@ -143,8 +95,6 @@ enum GoogleEventWindowBuilder {
             }
         }
     }
-
-    // MARK: - Ownership
 
     static func ownership(of event: GoogleEvent) -> Ownership? {
         guard let properties = event.extendedProperties?.private,
@@ -181,8 +131,6 @@ enum GoogleEventWindowBuilder {
         return ExternalSyncCopy(provider: "reclaim", sources: sources)
     }
 
-    // MARK: - Normalising
-
     static func normalize(_ fetched: GoogleFetchedEvent) -> Normalized? {
         let event = fetched.event
         guard event.status != "cancelled",
@@ -195,6 +143,18 @@ enum GoogleEventWindowBuilder {
         let others = (event.attendees ?? []).filter {
             $0.selfAttendee != true && !($0.email ?? "").hasSuffix("resource.calendar.google.com")
         }
+        let parsedAttendees: [MeetingAttendee] = Array((event.attendees ?? []).compactMap { attendee in
+            let email = attendee.email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !email.isEmpty, !email.lowercased().hasSuffix("resource.calendar.google.com") else { return nil }
+            let name = attendee.displayName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            return MeetingAttendee(
+                email: email,
+                name: name,
+                responseStatus: attendee.responseStatus,
+                isOrganizer: attendee.organizer == true,
+                isCurrentUser: attendee.selfAttendee == true
+            )
+        }.prefix(25))
         let syncCopy = externalSyncCopy(of: event)
         return Normalized(
             calendarID: fetched.calendarID,
@@ -227,15 +187,11 @@ enum GoogleEventWindowBuilder {
             endTimeZone: event.end?.timeZone,
             searchPeople: ([event.organizer?.displayName, event.organizer?.email] +
                 (event.attendees ?? []).flatMap { [$0.displayName, $0.email] }).compactMap { $0 },
+            attendees: parsedAttendees,
             copySources: GoogleBusyBlocks.sources(of: event.extendedProperties).union(syncCopy?.sources ?? [])
         )
     }
 
-    // MARK: - The window
-
-    /// `allDayCalendarIDs`: the raw ids of the calendars whose all-day events show and block
-    /// (`AllDayEvents.shows`). None by default: a read for something else (templates, probes)
-    /// takes no all-day events.
     static func window(from fetched: [GoogleFetchedEvent],
                        calendar: Calendar = .current,
                        allDayCalendarIDs: Set<String> = [],
@@ -244,8 +200,6 @@ enum GoogleEventWindowBuilder {
                        calendarOwners: [String: String] = [:],
                        blockingCalendarIDs: Set<String>? = nil,
                        hiddenSharedAvailabilityCalendarIDs: Set<String> = []) -> CalendarEventWindow {
-        // A stable order makes every tie below deterministic, so two devices reading the same
-        // calendars keep the same copy of a duplicated meeting.
         let events = fetched.compactMap { item -> Normalized? in
             guard var event = normalize(item) else { return nil }
             event.calendarBlocksTime = blockingCalendarIDs?.contains(item.calendarID) ?? true
@@ -259,18 +213,12 @@ enum GoogleEventWindowBuilder {
         }
 
         let busyIntervals = Self.busyIntervals(events, allDayCalendarIDs: allDayCalendarIDs, allDayChoice: allDayChoice)
-        // Only the original is listed: a Busy copy whose source this read can see is hidden, whoever
-        // wrote it and whoever owns either calendar, and the source records where it blocks time.
-        // A copy whose source is out of sight (a free/busy-only calendar) stays: it is all the
-        // viewer knows. Busy coverage above is unchanged.
         let shown = Self.hidingVisibleCopies(events)
         return Self.window(events: shown, busyIntervals: busyIntervals, calendar: calendar,
                            allDayCalendarIDs: allDayCalendarIDs, allDayChoice: allDayChoice,
                            hiddenSharedAvailabilityCalendarIDs: hiddenSharedAvailabilityCalendarIDs)
     }
 
-    /// Every copy whose source is among `events` is removed; each source gains the copy's
-    /// calendar in `blocksOn`.
     static func hidingVisibleCopies(_ events: [Normalized]) -> [Normalized] {
         var sourceIndex: [String: Int] = [:]
         for (index, event) in events.enumerated() where event.copySources.isEmpty {
@@ -327,22 +275,14 @@ enum GoogleEventWindowBuilder {
             allDayEvents: allDay)
     }
 
-    // MARK: - Rules (the same ones CalendarService applies to EventKit events)
-
-    /// A timed entry that is really on your day: not all-day, not cancelled, not one you declined.
-    /// Transparency is deliberately NOT considered here — a dinner marked free still shows.
     static func occupiesTimeline(_ event: Normalized) -> Bool {
         !event.isAllDay && event.end > event.start && !event.isDeclined
     }
 
-    /// Whether an event consumes availability. Transparency is honoured here and only here.
     static func blocksTime(_ event: Normalized) -> Bool {
         event.calendarBlocksTime && occupiesTimeline(event) && !event.isFree
     }
 
-    /// An all-day event that shows: on a calendar whose all-day events show, not declined, an
-    /// event rather than a status ("Home"), not hidden by you, not one of Banana's own busy
-    /// copies, and not a third-party sync placeholder.
     static func qualifiesAsAllDay(_ event: Normalized, shown: Set<String>,
                                   choice: AllDayEvents.Choice = .init()) -> Bool {
         event.isAllDay && event.end > event.start && !event.isDeclined
@@ -351,38 +291,24 @@ enum GoogleEventWindowBuilder {
             && !AllDayEvents.isHidden(title: event.title, eventType: event.eventType, choice: choice)
     }
 
-    /// An all-day event that blocks its days: one that shows and is Busy on your copy — or
-    /// Banana's own or a third-party sync busy copy of one, which is coverage another calendar
-    /// already has.
     static func blocksDays(_ event: Normalized, shown: Set<String>,
                            choice: AllDayEvents.Choice = .init()) -> Bool {
         guard event.calendarBlocksTime, event.isAllDay, event.end > event.start, !event.isFree, !event.isDeclined else { return false }
         return event.isAppWritten || event.isExternalSyncPlaceholder || qualifiesAsAllDay(event, shown: shown, choice: choice)
     }
 
-    /// Shown on the agenda as a meeting. Banana's own blocks never are — that is the loop where a
-    /// block reads back as a meeting and gets mirrored again — and recognized third-party sync
-    /// placeholders plus untitled solo entries on owned calendars stay hidden coverage, while
-    /// user-authored standalone blockers ("Busy", "Private", "Reserved") qualify so they both
-    /// show and mirror across the person's calendars.
     static func qualifiesAsMeeting(_ event: Normalized) -> Bool {
         guard !event.isAppWritten, !event.isExternalSyncPlaceholder else { return false }
         guard event.isSharedAvailability || !event.title.isEmpty || event.otherGuestCount > 0 else { return false }
         return occupiesTimeline(event)
     }
 
-    /// Looser than a meeting: keeps all-day located events (a hotel stay is exactly the anchor
-    /// for the days you're not flying). Only things with a place count, and only ones the owner
-    /// made or answered: an invitation nobody answered was written by someone else, and it would
-    /// move the owner's public booking hours to another zone (WhereaboutsBuilder).
     static func qualifiesForTravel(_ event: Normalized) -> Bool {
         event.calendarBlocksTime && !event.isAppWritten && !event.isExternalSyncPlaceholder
             && !event.isSharedAvailability && !event.isDeclined && event.location != nil
             && event.myResponse != "needsAction"
     }
 
-    /// Explicitly shared support text. Labels preserve equality only within this report;
-    /// never include titles, addresses, emails, provider IDs or extended-property values.
     static func reconciliationReport(_ fetched: [GoogleFetchedEvent], calendars: [GoogleCalendar]) -> String {
         let byID = Dictionary(calendars.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var labels: [String: [String: String]] = [:]
@@ -403,7 +329,6 @@ enum GoogleEventWindowBuilder {
             if $0.calendarID != $1.calendarID { return $0.calendarID < $1.calendarID }
             return $0.eventID < $1.eventID
         }
-        // Report only intervals with shared availability: unrelated event details never enter it.
         struct Interval: Hashable { let start: Date; let end: Date; let allDay: Bool }
         let intervals = Set(events.filter(\.isSharedAvailability).map { Interval(start: $0.start, end: $0.end, allDay: $0.isAllDay) })
         var lines = ["Banana calendar reconciliation v1", "Report-local labels; no event titles, emails, locations or provider identifiers."]
@@ -417,10 +342,6 @@ enum GoogleEventWindowBuilder {
         return lines.joined(separator: "\n")
     }
 
-    // MARK: - Dedupe
-
-    /// Collapse the same event seen on several calendars — an invite that reached two of your
-    /// accounts, or a meeting and its "Busy" mirror. Scoped per day, like the EventKit reader.
     private static func perDay(_ events: [Normalized], calendar: Calendar) -> [Normalized] {
         var byDay: [Date: [Normalized]] = [:]
         var order: [Date] = []
@@ -444,16 +365,12 @@ enum GoogleEventWindowBuilder {
         var result: [Normalized] = []
         for key in order {
             let group = groups[key] ?? []
-            // Shared availability ("Busy" on someone else's calendar) must not suppress the
-            // viewer's own standalone blocker in the same slot; only a real detailed meeting does.
             let hasDetailed = group.contains { !$0.isPlaceholder && !$0.isSharedAvailability }
             let candidates = hasDetailed ? group.filter { !$0.isPlaceholder } : group
             if candidates.count == 1 { result.append(candidates[0]); continue }
             let hasMirrors = candidates.contains { $0.isSharedAvailability && $0.ownership?.appItemID.hasPrefix("mirror-") == true }
             var merged: [String: Normalized] = [:]
             var keys: [String] = []
-            // Register every original copy BEFORE picking a richer winner: the winning invite
-            // may be on the viewer's calendar while a losing copy belongs to the mirror's owner.
             var sources: [String: Set<String>] = [:]
             func add(_ event: Normalized, as key: String) {
                 guard let existing = merged[key] else {
@@ -495,8 +412,6 @@ enum GoogleEventWindowBuilder {
                     if let owner = event.calendarOwner {
                         sources["\(owner)\u{1F}\(mirror)", default: []].insert(identity)
                     }
-                    // Whoever's calendar it is on: a writer copies what it can see, which includes
-                    // calendars shared with it (a family calendar), not only its own.
                     sources[Self.anyOwner + mirror, default: []].insert(identity)
                 }
             }
@@ -521,8 +436,6 @@ enum GoogleEventWindowBuilder {
         return result
     }
 
-    /// Group marked Busy copies within this interval. An explicit source trace matches mirrors
-    /// even when Google omits the calendar owner. A bare Busy entry has no matching proof.
     private static func markedAvailabilityIdentities(_ events: [Normalized]) -> [Int: Int] {
         enum Proof: Hashable {
             case mirrorOwner(item: String, owner: String)
@@ -582,21 +495,14 @@ enum GoogleEventWindowBuilder {
         return identities
     }
 
-    /// The key prefix for sources registered without an owner scope.
     private static let anyOwner = "*\u{1F}"
 
-    /// The one visible event a Banana mirror copies. A mirror's id is the fingerprint of the exact
-    /// title, start and end it copied, so a visible event with that fingerprint over the same
-    /// interval is its source: the same owner's first, then anyone's, as long as exactly one
-    /// visible event fits. The copy's calendar stays on the merged entry (`alsoOn`).
     private static func mirrorSource(item: String, owner: String?, in sources: [String: Set<String>]) -> String? {
         if let owner, let matches = sources["\(owner)\u{1F}\(item)"], matches.count == 1 { return matches.first }
         if let matches = sources[anyOwner + item], matches.count == 1 { return matches.first }
         return nil
     }
 
-    /// Lowercased, scheduling prefixes and leading symbols removed, so the same meeting under
-    /// slightly different names across accounts collapses to one.
     static func normalizedTitle(_ raw: String) -> String {
         var s = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let prefixes = ["appointment:", "invitation:", "invite:", "canceled:", "cancelled:",
@@ -621,15 +527,10 @@ enum GoogleEventWindowBuilder {
         return score
     }
 
-    // MARK: - Outputs
-
     private static func meetingInfo(_ event: Normalized) -> MeetingInfo {
         let location = event.isSharedAvailability ? nil : event.location
         let detected = event.isSharedAvailability ? nil : MeetingLink.detect(location: location, notes: event.notes,
                                           url: event.conferenceURL)
-        // A link alone doesn't make it a call: Google adds a Meet link to any event you invite
-        // someone to, so an appointment at a street address is somewhere you go — and gets its
-        // travel time — while keeping the link for anyone joining remotely.
         let isVirtual = looksVirtual(location)
             || (detected != nil && !PlaceQuery.isStreetAddress(location ?? ""))
         return MeetingInfo(
@@ -652,7 +553,8 @@ enum GoogleEventWindowBuilder {
             startTimeZone: event.timeZone?.identifier, endTimeZone: event.endTimeZone,
             copySources: event.isSharedAvailability ? [] : [event.sourceKey] + event.alsoOnKeys,
             blockingCalendarIDs: event.blocksOn.map(GoogleCalendarIDs.calendarInfoID),
-            searchDetails: event.searchDetails)
+            searchDetails: event.searchDetails,
+            attendees: event.isSharedAvailability ? [] : event.attendees)
     }
 
     private static func allDayInfo(_ event: Normalized) -> MeetingInfo {
@@ -673,7 +575,8 @@ enum GoogleEventWindowBuilder {
             isAllDay: true, isAvailabilityOnly: event.isSharedAvailability, calendarBlocksTime: event.calendarBlocksTime,
             copySources: [event.sourceKey] + event.alsoOnKeys,
             blockingCalendarIDs: event.blocksOn.map(GoogleCalendarIDs.calendarInfoID),
-            searchDetails: event.searchDetails)
+            searchDetails: event.searchDetails,
+            attendees: event.isSharedAvailability ? [] : event.attendees)
     }
 
     private static func looksVirtual(_ address: String?) -> Bool {
@@ -688,9 +591,6 @@ enum GoogleEventWindowBuilder {
                     isAllDay: event.isAllDay, timeZone: event.timeZone)
     }
 
-    /// Travel blocks Banana wrote — possibly on another device — grouped per item across the
-    /// calendars they were mirrored to. Any variant's: a second device must defend the time either
-    /// way, and none of these are ever written back again (they arrive as `.external`).
     static func syncedTravelBlocks(in events: [Normalized]) -> [CalendarSyncedTravelBlock] {
         let marked = events.filter {
             $0.isAppWritten && ($0.ownership?.appItemID.hasPrefix("travel-") == true) && blocksTime($0)
@@ -715,10 +615,7 @@ enum GoogleEventWindowBuilder {
     }
 }
 
-/// Small agenda questions several screens ask of a meeting list.
 enum CalendarAgenda {
-    /// The first meeting on each day — the one a wake time is planned around. Today's already-
-    /// started meetings don't count; later days count from midnight.
     static func firstMeetings(_ meetings: [MeetingInfo], now: Date,
                               calendar: Calendar = .current) -> [Date: MeetingInfo] {
         let today = calendar.startOfDay(for: now)
@@ -737,33 +634,21 @@ private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
 
-/// Finding the Google copy of a block Banana wrote through Apple Calendar, from the ledger alone.
-///
-/// An EventKit identifier for a CalDAV event is `<store id>:<event UID>`, and the UID is what
-/// CalDAV hands Google as the event's iCalendar UID. So the ledger — on any device, read on any
-/// device — names the Google event directly, and no Apple Calendar access is needed to find it.
 enum LegacyBlockMatcher {
     enum Outcome: Equatable {
-        /// Untagged, unambiguous, no attendees: this is the block.
         case adopt(calendarID: String, eventID: String)
-        /// Already carries this build's marker.
         case alreadyOurs(calendarID: String, eventID: String, appItemID: String)
-        /// Carries the other build's marker.
         case otherVariant
-        /// No live event with that UID in the calendars read.
         case notFound
-        /// Found, but not safe to claim: it has attendees, or the UID names different events.
         case unsafe
     }
 
-    /// The event UID inside an EventKit identifier, or nil if it has no store prefix.
     static func uid(fromEventKitIdentifier identifier: String) -> String? {
         guard let colon = identifier.lastIndex(of: ":") else { return nil }
         let uid = identifier[identifier.index(after: colon)...]
         return uid.isEmpty ? nil : String(uid)
     }
 
-    /// Google events indexed by upper-cased iCalUID. Cancelled events are left out.
     static func index(_ events: [GoogleFetchedEvent]) -> [String: [GoogleFetchedEvent]] {
         var index: [String: [GoogleFetchedEvent]] = [:]
         for item in events where item.event.status != "cancelled" {
@@ -777,7 +662,6 @@ enum LegacyBlockMatcher {
                       variant: String) -> Outcome {
         guard let uid = uid(fromEventKitIdentifier: eventKitIdentifier),
               let hits = index[uid.uppercased()], !hits.isEmpty else { return .notFound }
-        // A calendar shared between two accounts lists the same event twice, under one id.
         let distinct = Dictionary(hits.map { ($0.event.id!, $0) }, uniquingKeysWith: { first, _ in first })
         guard distinct.count == 1, let hit = distinct.values.first, let eventID = hit.event.id else {
             return .unsafe

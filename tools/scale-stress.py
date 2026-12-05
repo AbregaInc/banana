@@ -44,7 +44,6 @@ if not 0 <= a.idle_seconds <= 60:
 def run(*args, check=True, env=None):
     return subprocess.run(args, check=check, text=True, capture_output=True, timeout=300, env=env)
 
-# simctl only: never install on a physical device or launch the Mac production app.
 devices = json.loads(run('xcrun', 'simctl', 'list', 'devices', 'available', '-j').stdout)['devices']
 if not any(d['udid'] == a.device for group in devices.values() for d in group):
     p.error('device must be an available Simulator UUID')
@@ -64,7 +63,7 @@ commit = run('git', '-C', str(ROOT), 'rev-parse', 'HEAD').stdout.strip()
 failed = False
 for days in a.days:
     run('xcrun', 'simctl', 'terminate', a.device, bundle, check=False)
-    report_path.unlink(missing_ok=True)  # Only this harness's prior result, never user data.
+    report_path.unlink(missing_ok=True)
     idle_path.unlink(missing_ok=True)
     host_load = os.getloadavg()
     started = time.monotonic()
@@ -128,7 +127,6 @@ for days in a.days:
         regressions = []
         for metric in report['metrics']:
             before = old[metric['name']]['medianMS']
-            # Both an absolute floor and a relative margin: don't fail on sub-ms timer noise.
             if metric['medianMS'] - before > max(5, before * .25):
                 regressions.append(metric['name'])
         if report['residentMB'] - baseline['residentMB'] > max(64, baseline['residentMB'] * .20):
@@ -149,8 +147,6 @@ for days in a.days:
               f'p95={metric["p95MS"]:.2f}ms budget={metric["budgetMS"]:g}ms {"PASS" if ok else "FAIL"}', flush=True)
         failed |= not ok
     try:
-        # simctl returns "<bundle>: <pid>". Inspect this launch and retain the timed report
-        # above even if the process exits before the diagnostic can attach.
         if a.vmmap_summary:
             launched_bundle, separator, pid = launch.stdout.strip().rpartition(': ')
             if not separator or launched_bundle != bundle or not pid.isdecimal():

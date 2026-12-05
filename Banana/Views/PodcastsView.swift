@@ -1,23 +1,16 @@
 #if BANANA_MODULE_PODCASTS
 import SwiftUI
 
-/// The Podcasts tab: subscribed feeds, plus adding a new one by URL.
 struct PodcastsView: View {
     @EnvironmentObject var library: PodcastLibrary
     @EnvironmentObject var wake: WakeStore
-    // Action-only (delete cleanup) — observing the download manager here re-rendered the whole
-    // List container on every percent tick. Rows that show download state observe it themselves.
     private var downloads: DownloadManager { WakeCoordinator.shared.downloads }
     @State private var showingAdd = false
-    /// The open podcast. In ShellNavigation, not `@State`: the iOS tree is rebuilt after every
-    /// trip to the background, and the Mac rebuilds this view whenever the sidebar leaves it.
     @ObservedObject private var shell = ShellNavigation.shared
     @ObservedObject private var toasts = ToastCenter.shared
     private var shows: [Podcast] {
         PendingRemovals.visible(library.podcasts, id: { DeleteUndo.hidingID(podcast: $0.id) }, hiding: toasts.hiddenIDs)
     }
-    /// A grid of shows where there's room for one, the list where there isn't
-    /// (docs/design/ADAPTIVE-LAYOUT.md).
     @Environment(\.layoutClass) private var layoutClass
 
     var body: some View {
@@ -54,7 +47,6 @@ struct PodcastsView: View {
             )
         .task {
             downloads.startPeerSharing()
-            // A podcast unsubscribed in the meantime shouldn't reopen as "Podcast unavailable".
             let kept = ShellState.pruned(shell.state.library, known: Set(library.podcasts.map(\.id)))
             if kept != shell.state.library { shell.state.library = kept }
             #if DEBUG
@@ -110,7 +102,6 @@ struct PodcastsView: View {
                                     }
                                 }
                             }
-                            // Press-and-hold offers what the swipe does, as the grid's rows do.
                             .contextMenu {
                                 Button("Unsubscribe", systemImage: "trash", role: .destructive) { unsubscribe(podcast.id) }
                             }
@@ -120,11 +111,10 @@ struct PodcastsView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .shellBottomBarClearance()
                     .tint(.gray)
                     .accessibilityIdentifier("library.list")
                     .refreshable {
-                        // Explicit gesture — skip the staleness throttle and re-apply the
-                        // auto-download rules so new episodes start fetching right away.
                         await downloads.refreshFeedsAndReconcile(force: true)
                     }
                 }
@@ -134,8 +124,6 @@ struct PodcastsView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            // What you've listened to, and where, is looking back: in Review (the chart
-            // button), under Listening. It was a clock menu here, and in Settings before that.
             .toolbar {
                 ReviewToolbarItem(section: .library)
                 #if os(iOS)
@@ -151,8 +139,6 @@ struct PodcastsView: View {
         } description: {
             Text("Search for any show by name.")
         } actions: {
-            // Ink on the accent, like every other main button: the system's white label on this
-            // orange is 2.3:1.
             Button("Add podcast") { showingAdd = true }
                 .buttonStyle(AppButtonStyle(kind: .primary))
         }
@@ -160,8 +146,6 @@ struct PodcastsView: View {
 }
 
 extension PodcastsView {
-    /// The wide arrangement: shows as cards, as many across as fit. A list of one-line rows
-    /// stretched across an iPad left most of the screen empty.
     var showGrid: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: DS.Space.xl, alignment: .top)],
@@ -181,10 +165,10 @@ extension PodcastsView {
             }
             .padding(DS.Space.xl)
         }
+        .shellBottomBarClearance()
         .refreshable { await downloads.refreshFeedsAndReconcile(force: true) }
     }
 
-    /// As swipe-to-delete does in the list.
     func unsubscribe(_ id: UUID) {
         guard let podcast = library.podcast(id) else { return }
         let library = library, wake = wake, downloads = downloads
@@ -196,7 +180,6 @@ extension PodcastsView {
     }
 }
 
-/// A show in the Library's grid: its artwork, its name, and how many episodes are unplayed.
 struct PodcastCard: View {
     let podcast: Podcast
     let isWake: Bool
@@ -251,12 +234,7 @@ struct PodcastRow: View {
         return "\(count) · Updated \(latest.formatted(.relative(presentation: .named)))"
     }
 
-    /// "810 episodes · Updated 2 days ago · ⬇ 15" as one run of text, so it wraps as a sentence.
-    /// The count used to be a separate Label beside it, which squeezed the text into a column
-    /// and pulled the row's separator over to itself.
     private var detailLine: Text {
-        // The unplayed count is the badge on the right; this line says how fresh the show is
-        // instead of repeating it.
         let base = Text(subtitle)
         guard downloaded > 0 else { return base }
         return base + Text(" \u{00B7} ")
@@ -276,9 +254,6 @@ struct PodcastRow: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            // The separator starts under the title on every row. Left to SwiftUI, it lined up
-            // with whichever text it found first — the download count, or text inside the
-            // artwork — so each row's line started somewhere different.
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer()
             if isWake {
@@ -309,8 +284,6 @@ struct PodcastRow: View {
     }
 }
 
-/// Sheet to find and subscribe to a podcast by searching the iTunes directory
-/// (or pasting a raw RSS URL as a fallback).
 struct AddPodcastSheet: View {
     var initialQuery = ""
     @EnvironmentObject var library: PodcastLibrary
@@ -407,8 +380,6 @@ struct AddPodcastSheet: View {
         } else if isSearching {
             ProgressView()
         } else if results.isEmpty && !looksLikeURL && !query.isEmpty {
-            // Only when a search returned nothing — the Sleep-stories section already
-            // fills the empty-query state (overlaying here would stack on top of it).
             ContentUnavailableView.search(text: query)
         }
     }
@@ -438,7 +409,6 @@ struct AddPodcastSheet: View {
         subscribing = true
         Task {
             let newID = await library.addPodcast(from: feedURL)
-            // First subscription becomes the wake source by default.
             if let newID, wake.source == nil { wake.setPodcast(newID) }
             subscribing = false
             if library.errorMessage == nil { dismiss() }
@@ -446,8 +416,6 @@ struct AddPodcastSheet: View {
     }
 }
 
-/// Cached artwork (disk + memory via `ImageCache`) with a placeholder — fetches
-/// each image at most once instead of re-pulling it over Wi-Fi on every appearance.
 struct Artwork: View {
     let url: URL?
     var size: CGFloat
@@ -459,9 +427,6 @@ struct Artwork: View {
         self.url = url
         self.size = size
         self.fallbackSeed = fallbackSeed
-        // Synchronous memory-cache check: `.task` runs after first layout, so even artwork
-        // already decoded in memory flashed the placeholder for a frame and popped. A hit here
-        // renders on the very first pass; misses keep the async disk/network path.
         _image = State(initialValue: url.flatMap {
             ImageCache.shared.memoryImage(
                 for: $0,
@@ -484,8 +449,6 @@ struct Artwork: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: DS.artworkRadius(for: size), style: .continuous))
-        // A hairline edge, so a white cover doesn't dissolve into a light background (or a dark
-        // one into a dark background).
         .overlay(RoundedRectangle(cornerRadius: DS.artworkRadius(for: size), style: .continuous)
             .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
         .task(id: "\(url?.absoluteString ?? "none")|\(displayScale)") {
@@ -518,8 +481,6 @@ struct Artwork: View {
 
     private static var initialDisplayScale: CGFloat {
         #if os(iOS)
-        // iPhone artwork is normally 3x. The environment-provided exact scale takes over in the
-        // view task; this value only enables a no-placeholder first frame on a warm cache.
         return 3
         #else
         return 2

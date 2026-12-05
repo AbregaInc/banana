@@ -25,7 +25,7 @@ final class MailOvernightDraftWindowTests: XCTestCase {
     func testLaterArrivalAfterAnEmptyScanAndRestart() throws {
         let bedtime = try XCTUnwrap(MailDraftNight.current(at: at(4, 22), calendar: calendar))
         var scan = MailOvernightScan.resume(nil, night: bedtime)
-        scan.before = nil // The empty inbox page at bedtime is exhausted.
+        scan.before = nil
         let later = try XCTUnwrap(MailDraftNight.current(at: at(5, 1), calendar: calendar))
         scan = .resume(try JSONEncoder().encode(scan), night: later)
         XCTAssertNil(scan.before)

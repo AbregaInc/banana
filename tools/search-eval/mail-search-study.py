@@ -107,7 +107,6 @@ def body_texts(db, blobs, ids, personal):
                 f"SELECT thread_pk,packed FROM body WHERE thread_pk IN ({placeholder(ids)})", ids
             )
         }
-    # Use the newest indexed message in each candidate conversation. Prepared text may be absent.
     rows = db.execute(
         f"""
         SELECT t.thread_pk,a.email,m.gmail_id FROM thread t
@@ -238,7 +237,6 @@ def suggest(query, ids, meta):
         counts = Counter(v for pk in ids for v in meta[pk][kind] if kind != "topic" or v not in existing)
         eligible = [v for v, c in counts.items() if 2 <= c <= 0.8 * len(ids)]
         if eligible:
-            # Split the visible set; insertion order breaks ties by the first result carrying the value.
             result[kind] = min(eligible, key=lambda v: abs(counts[v] - len(ids) / 2))
     return result
 
@@ -279,7 +277,6 @@ def verify_scope(db, kind, value, ids):
 
 
 def sender_choices(db, prefix, mine):
-    # The existing composer's indexed prefix range, 400-row cap and ranking formula.
     seen = set()
     scored = []
     now_ms = datetime.datetime(2026, 11, 25, tzinfo=datetime.UTC).timestamp() * 1000
@@ -332,7 +329,6 @@ def facets(db, engine, searcher, tasks, seed):
         meta = metadata(db, ids, self_addresses)
         options = suggest(query, ids, meta)
         generation = (time.perf_counter_ns() - start) / 1e6
-        # Target data first enters here, after all displayable choices are fixed.
         target = metadata(db, [pk], self_addresses)[pk]
         row = {
             "id": task["id"],
@@ -430,7 +426,6 @@ def postings_features(index, searcher, text, ids):
     if not pairs or not ids:
         return [0.0] * len(ids), False
     fields = ["subject", "snippet", "body"]
-    # Each pair contributes half a point for a window and the other half for exact order.
     clauses = []
     for a, b in pairs:
         exact = index.parse_query(f'"{a} {b}"', fields)
@@ -532,7 +527,6 @@ def main():
         result["baseIndex"] = json.loads((root / "field-stats.json").read_text())
         result["refinements"] = facets(db, scoped, scoped.searcher(), tasks, args.seed)
         for task, row in zip(tasks, result["refinements"]):
-            # Check all ranks, including non-target ranks, before comparing a scope to the baseline.
             if rank_completed_query(engine, engine.searcher(), task["query"]) != rank_completed_query(
                 scoped, scoped.searcher(), task["query"]
             ):

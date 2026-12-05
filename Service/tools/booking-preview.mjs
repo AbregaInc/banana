@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// Renders every booking page with sample views, serves them with their real headers and fake
-// answers for the routes the pages call, and, when Playwright is installed somewhere, screenshots
-// them at 390, 768 and 1280 px, walks the main flows and runs Lighthouse on the times page.
-//
-//   node Service/tools/booking-preview.mjs --out DIR                 render only (check_book.py uses this)
-//   node Service/tools/booking-preview.mjs --out DIR --serve         render and serve on :8787
-//   node Service/tools/booking-preview.mjs --out DIR --shots --deps D
-//        D holds node_modules with playwright (and lighthouse); nothing is installed into the repo.
-//
-// No real accounts, no real Google: every answer comes from the fake routes below.
 
 import { createServer } from "node:http";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
@@ -27,12 +17,9 @@ const arg = (name, fallback = null) => { const i = process.argv.indexOf(name); r
 const flag = (name) => process.argv.includes(name);
 const OUT = resolve(arg("--out", join(process.env.TMPDIR || "/tmp", "booking-preview")));
 const PORT = Number(arg("--port", "8787"));
-const TEST_SITEKEY = "1x00000000000000000000AA";   // Cloudflare's always-passes test key
-
-// ---------- sample data ----------
+const TEST_SITEKEY = "1x00000000000000000000AA";
 
 const MIN = 60000, DAY = 86400000;
-/** Weekday slots on the host's wall clock, from `fromDay` days ahead, for `days` days. */
 function hostSlots(zone, { days = 30, from = 9 * 60, to = 17 * 60, step = 30, minutes = 30, skip = () => false, startAt = Date.now(), weekends = false } = {}) {
   const out = [];
   const today = K.key(startAt, zone);
@@ -43,7 +30,7 @@ function hostSlots(zone, { days = 30, from = 9 * 60, to = 17 * 60, step = 30, mi
     for (let m = from; m + minutes <= to; m += step) {
       let t = Date.UTC(y, mo - 1, d, 0, m);
       t -= K.offset(t, zone) * MIN;
-      t = Date.UTC(y, mo - 1, d, 0, m) - K.offset(t, zone) * MIN;   // again, across a change
+      t = Date.UTC(y, mo - 1, d, 0, m) - K.offset(t, zone) * MIN;
       if (t < startAt + 4 * 3600000 || skip(t)) continue;
       out.push({ start: new Date(t).toISOString(), end: new Date(t + minutes * MIN).toISOString() });
     }
@@ -64,13 +51,11 @@ const none = { state: "none" };
 const sam = { state: "remembered", name: "Sam Lee", email: "sam@example.com", phone: "+1 917 555 0142", zone: "Asia/Tokyo" };
 const verified = (manage) => ({ ...sam, state: "verified", zone: "Europe/London",
   upcoming: [{ manageUrl: manage, hostName: "Ana Ruiz", title: "Design review", start: slotsNY[6].start, end: slotsNY[6].end }] });
-// Bob already holds a time with Noor: the fake service asks before booking him again.
 const bob = { state: "remembered", name: "Bob Ito", email: "bob@example.com", zone: NY };
 const bookingOf = (slot, place, extra = {}) => ({
   start: slot.start, end: slot.end, place, placeDetail: null, manageUrl: "/m/9f2c4e.sig", icsUrl: "/b/9f2c4e.ics?sig=x",
   guestEmail: "sam@example.com", undoUntil: null, status: "confirmed", ...extra,
 });
-// The week the clocks change: UK on 25 Oct 2026, US on 1 Nov 2026.
 const dstSlots = hostSlots(NY, { startAt: Date.UTC(2026, 9, 21, 12), days: 16 });
 const common = { turnstileSiteKey: TEST_SITEKEY, csrf: "csrf-preview", connect: { url: "/b/connect?return=/noor/intro" }, busy: null };
 
@@ -108,8 +93,6 @@ export const VIEWS = {
   "forget-none": ["forget", { guest: sam, upcomingCount: 0, csrf: "c" }],
 };
 
-// ---------- render ----------
-
 export function renderAll(out = OUT) {
   mkdirSync(out, { recursive: true });
   const index = [];
@@ -122,8 +105,6 @@ export function renderAll(out = OUT) {
   writeFileSync(join(out, "index.json"), JSON.stringify(index));
   return index;
 }
-
-// ---------- serve, with fake routes ----------
 
 const TYPES = {};
 const sent = (res, status, body, type = "application/json") => { res.writeHead(status, { "content-type": type }); res.end(body == null ? "" : typeof body === "string" ? body : JSON.stringify(body)); };
@@ -146,7 +127,6 @@ function serve(out) {
       if (p.startsWith("/p/")) {
         const name = p.slice(3).replace(/\.html$/, "");
         if (!existsSync(join(out, `${name}.html`))) return sent(res, 404, "nope", "text/plain");
-        // Re-rendered on each load, so "now" and the nonce are fresh.
         const [fn, view] = VIEWS[name];
         const r = pages[fn](view);
         res.writeHead(r.status, r.headers);
@@ -156,7 +136,6 @@ function serve(out) {
         return later(200, () => sent(res, 409, { existing: { start: slotsNY[0].start, end: slotsNY[0].end, title: "Intro call", manage: "b0b1.sig" } }));
       }
       if (/^\/[^/]+\/[^/]+\/book$/.test(p) && req.method === "POST") {
-        // The second time of any day is "taken" once, to show the nearest times.
         const ms = Date.parse(json.start), day = K.key(ms, json.zone || "UTC");
         const ofDay = slotsNY.map((s) => Date.parse(s.start)).filter((s) => K.key(s, json.zone || "UTC") === day);
         if (ofDay.indexOf(ms) === 1 && !taken.has(ms)) {
@@ -180,7 +159,6 @@ function serve(out) {
       if (p === "/b/undo" || p === "/b/forget" || p === "/b/code" || p === "/b/not-me" || /\/cancel$/.test(p)) return later(120, () => sent(res, 204, null));
       if (/\/move$/.test(p)) {
         const ms = Date.parse(json.start);
-        // As the route answers: the moved booking, with the service's own Undo window for the move.
         return later(200, () => sent(res, 200, { booking: { start: json.start, end: new Date(ms + 30 * MIN).toISOString(), status: "confirmed", invite: "sent", icsUrl: "/b/9f2c4e.ics?sig=x",
           undoMs: 5000, undoes: "move", undoUntil: new Date(Date.now() + 5000).toISOString() } }));
       }
@@ -204,8 +182,6 @@ function serve(out) {
   }).listen(PORT);
 }
 
-// ---------- screenshots, flows and Lighthouse ----------
-
 const WIDTHS = [[390, 844, true], [768, 1024, true], [1280, 860, false]];
 
 async function shots(out, deps) {
@@ -223,7 +199,6 @@ async function shots(out, deps) {
     page.on("console", (m) => { if (m.type() === "error" && !/challenges\.cloudflare|turnstile|Private Access Token|preloaded using link preload/i.test(m.text())) errors.push(`${opts.name}: ${m.text()}`); });
     return page;
   };
-  // Each page at each width, the browser in the zone the server rendered for.
   const zoneOfView = (name) => VIEWS[name][1]?.zone || NY;
   for (const name of Object.keys(VIEWS)) {
     for (const size of WIDTHS) {
@@ -233,7 +208,6 @@ async function shots(out, deps) {
       await page.context().close();
     }
   }
-  // Flows, at phone width.
   const phone = WIDTHS[0];
   const flow = async (name, tz, steps) => {
     const page = await newPage(phone, { name, tz });
@@ -246,7 +220,6 @@ async function shots(out, deps) {
     await page.context().close();
   };
   const settle = (ms) => (page) => page.waitForTimeout(ms);
-  // The browser is in Tokyo but the server rendered New York: relabelled before anything shows.
   await flow("times-ny-none:vpn", "Asia/Tokyo", [["relabelled", settle(50)]]);
   await flow("times-ny-none", NY, [
     ["sheet", (p) => p.locator("#grid .t").first().click()],
@@ -302,7 +275,6 @@ async function shots(out, deps) {
   await flow("forget", NY, [["done", async (p) => { await p.click("#fg"); await p.waitForTimeout(300); }]]);
   await flow("confirmed-meet-undo", "Asia/Tokyo", [["undone", async (p) => { await p.click("[data-undo]"); await p.waitForTimeout(100); }]]);
 
-  // Interaction timing: tap to "Booked" on screen, in the page's own clock.
   const page = await newPage(phone, { name: "timing", tz: "Asia/Tokyo" });
   await page.goto(`${base}/p/times-tokyo-remembered`, { waitUntil: "load" });
   const tap = await page.evaluate(() => new Promise((res) => {

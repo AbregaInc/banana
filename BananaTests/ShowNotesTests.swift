@@ -1,7 +1,5 @@
 import XCTest
 
-/// Show notes arrive as HTML. The Episode info sheet used WebKit's importer, which froze the app;
-/// these pin the plain-string replacement's output.
 final class ShowNotesTests: XCTestCase {
     private func text(_ html: String) -> String? {
         ShowNotes.attributed(html).map { String($0.characters) }
@@ -50,5 +48,49 @@ final class ShowNotesTests: XCTestCase {
     func testEmptyIsNothing() {
         XCTAssertNil(text("   "))
         XCTAssertNil(text("<p> </p>"))
+        XCTAssertNil(text("<html-blob><br>&nbsp;</html-blob>"))
+    }
+
+    func testCalendarNotesStripEmptyAnchorAndPreserveInlineNewlines() throws {
+        let reported = #"Noor: <a target="_blank">+44 20 7946 0955</a>"#
+        let parsedReported = try XCTUnwrap(ShowNotes.attributed(reported))
+        XCTAssertEqual(String(parsedReported.characters), "Noor: +44 20 7946 0955")
+        XCTAssertTrue(parsedReported.runs.compactMap(\.link).isEmpty)
+
+        let multilineInline = "Agenda\nNoor: <a target=\"_blank\">+44 20 7946 0955</a>\nBridge: https://plan.example/join"
+        let parsedMultiline = try XCTUnwrap(ShowNotes.attributed(multilineInline))
+        XCTAssertEqual(String(parsedMultiline.characters),
+                       "Agenda\nNoor: +44 20 7946 0955\nBridge: https://plan.example/join")
+        XCTAssertEqual(parsedMultiline.runs.compactMap(\.link).map(\.absoluteString),
+                       ["https://plan.example/join"])
+    }
+
+    func testGoogleCalendarBlobEmphasisBreaksAndEntities() throws {
+        let html = #"<html-blob><b>Topic</b> &amp; <i>Notes</i><br/><a href="https://plan.example/agenda" target="_blank">Open agenda</a><hr>Line two</html-blob>"#
+        let parsed = try XCTUnwrap(ShowNotes.attributed(html))
+        XCTAssertEqual(String(parsed.characters), "Topic & Notes\nOpen agenda\n\nLine two")
+
+        let links = parsed.runs.compactMap(\.link).map(\.absoluteString)
+        XCTAssertEqual(links, ["https://plan.example/agenda"])
+
+        let boldRuns = parsed.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+            .map { String(parsed[$0.range].characters) }
+        XCTAssertEqual(boldRuns, ["Topic"])
+
+        let italicRuns = parsed.runs.filter { $0.inlinePresentationIntent?.contains(.emphasized) == true }
+            .map { String(parsed[$0.range].characters) }
+        XCTAssertEqual(italicRuns, ["Notes"])
+    }
+
+    func testAngleBracketedAddressesAndRepeatedURLsRemainIntactAndUnsafeSchemesStayPlain() throws {
+        let textWithBrackets = "Contact <noor@plan.example> or <https://plan.example/join> or again https://plan.example/join"
+        let parsed = try XCTUnwrap(ShowNotes.attributed(textWithBrackets))
+        XCTAssertEqual(String(parsed.characters), textWithBrackets)
+        XCTAssertEqual(parsed.runs.compactMap(\.link).map(\.absoluteString),
+                       ["mailto:noor@plan.example", "https://plan.example/join", "https://plan.example/join"])
+
+        let unsafe = try XCTUnwrap(ShowNotes.attributed(
+            "<p>Run: shortcuts://run-shortcut?name=x</p><p>Script: javascript:alert(1)</p><p>Prefs: prefs:root=General</p>"))
+        XCTAssertTrue(unsafe.runs.compactMap(\.link).isEmpty)
     }
 }

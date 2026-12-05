@@ -1,6 +1,5 @@
 import XCTest
 
-/// Runs the real screen with every store overloaded at the same time. No provider services run.
 final class ScaleStressUITests: XCTestCase {
     #if PHYSICAL_STRESS_UI_TESTS
     private var requestedOrientation: UIDeviceOrientation?
@@ -24,8 +23,6 @@ final class ScaleStressUITests: XCTestCase {
     }
     #endif
 
-    // These cases keep the full physical review history and the unchanged
-    // Simulator baseline. Assert the intended workload, never the observed count.
     private var variedCalendarDays: Int {
         #if PHYSICAL_STRESS_UI_TESTS
         365
@@ -36,7 +33,6 @@ final class ScaleStressUITests: XCTestCase {
     private func launch(_ route: String, extra: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         #if PHYSICAL_STRESS_UI_TESTS
-        // This runner can only drive the separately installed physical review app.
         let app = XCUIApplication(bundleIdentifier: "com.boris.banana.stressreview")
         let defaultDays = "90"
         #else
@@ -56,27 +52,19 @@ final class ScaleStressUITests: XCTestCase {
         if route == "--plan", ProcessInfo.processInfo.environment["STRESS_CALENDAR_PRESS"] == "race" {
             app.launchArguments.append("--stress-calendar-press-race")
         }
-        // Every physical route opens the separately signed review app with the same
-        // isolated stores and provider-write guards.
         if !app.launchArguments.contains("--stress-actionable-calendar") {
             app.launchArguments.append("--stress-actionable-calendar")
         }
-        // Preserve the email/calendar-focused physical review workload. Individual
-        // cases may explicitly choose another fixture; do not overwrite their flags.
         for (flag, value) in [("--stress-mail-days", "90"), ("--stress-event-days", "365"),
                               ("--stress-notes", "5000"), ("--stress-podcasts", "20"),
                               ("--stress-episodes-per-show", "1000")] where !app.launchArguments.contains(flag) {
             app.launchArguments += [flag, value]
         }
         #endif
-        // `MAIL_SENDER_IMAGES=1` (TEST_RUNNER_MAIL_SENDER_IMAGES to xcodebuild): the Mail cases with
-        // sender pictures on every third face (drawn stand-ins, MAIL-UX "Sender images"), for an
-        // ablation against the same build without them.
         if route == "--mail", ProcessInfo.processInfo.environment["MAIL_SENDER_IMAGES"] == "1" {
             app.launchArguments += ["--mail-sender-images"]
         }
         if route == "--plan" {
-            // Older comparison builds used an opt-in fast rate on both axes.
             if ProcessInfo.processInfo.environment["STRESS_FAST_DAY_SNAP"] == "1" {
                 app.launchArguments += ["--calendar-fast-day-snap"]
             }
@@ -197,8 +185,6 @@ final class ScaleStressUITests: XCTestCase {
         let reader = app.descendants(matching: .any)[MailID.conversation].firstMatch
         let expand = app.descendants(matching: .any)[MailID.expand].firstMatch
         let more = app.buttons["mail.pane.more"]
-        // Window width and the pane preference determine how a row opens. A landscape
-        // phone can show the same reading pane as a tablet.
         XCTAssertTrue(waitUntil { reader.exists || expand.isHittable || more.isHittable })
         if !reader.exists {
             if !expand.isHittable { more.tap() }
@@ -226,7 +212,6 @@ final class ScaleStressUITests: XCTestCase {
         let app = launch("--mail")
         let rows = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "mail.list.row."))
-        // Use the screen's shared identifier rather than relying on a fixture's incidental order.
         let list = app.descendants(matching: .any)[MailID.list].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let options = XCTMeasureOptions()
@@ -404,8 +389,6 @@ final class ScaleStressUITests: XCTestCase {
         var flags = ["--stress-mail-long-body"]
         if clocked {
             flags.append("--stress-mail-presentation-clock")
-            // A wide pane automatically selects the first conversation. Start it on
-            // another real fixture row so the measured selection must replace its body.
             flags += readingPane ? ["--mail-cursor", "quoted-reader"] : ["--mail-pane", "off"]
         }
         if diskBody { flags.append("--stress-mail-disk-reader") }
@@ -455,8 +438,6 @@ final class ScaleStressUITests: XCTestCase {
         let firstY = first.frame.minY
         if clocked {
             if diskBody {
-                // The first verified opening can be readable before the decoder
-                // finishes. Wait only to collect the complete native receipt.
                 XCTAssertTrue(waitUntil { (clockReading()?["diskReads"] as? [[String: Double]])?.count == 1 })
             }
             var reading = try XCTUnwrap(clockReading())
@@ -532,8 +513,6 @@ final class ScaleStressUITests: XCTestCase {
 
     private static let stressRow = "mail.list.row.stress-"
 
-    /// The newest fixture day's hours 22 and 23 contain 152 messages. Any
-    /// earlier hour or previous day is past both 100-row window boundaries.
     private func deepVisibleStressMail(in list: XCUIElement) -> String? {
         visibleStressMailRows(in: list).sorted().first { id in
             guard let number = Int(id.dropFirst(Self.stressRow.count)) else { return false }
@@ -541,8 +520,6 @@ final class ScaleStressUITests: XCTestCase {
         }
     }
 
-    /// No buttons page the list: flinging alone goes down through several slides of the window,
-    /// and flinging back up brings the newest mail back.
     func testMailScrollCrossesSlidingWindowsAndComesBack() {
         executionTimeAllowance = 300
         let app = launch("--mail", extra: ["--mail-window-rows", "100"])
@@ -569,8 +546,6 @@ final class ScaleStressUITests: XCTestCase {
         XCTAssertFalse(opening.isDisjoint(with: back), "The return gestures must show the opening messages again")
     }
 
-    /// A search's results keep coming as they are scrolled, past several windows, with no Again
-    /// or Older, and a result found that way opens.
     func testMailSearchScrollsThroughItsPagesAndOpens() {
         executionTimeAllowance = 300
         let app = launch("--mail", extra: ["--mail-window-rows", "100"])
@@ -597,15 +572,10 @@ final class ScaleStressUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Stress email \(number)"].firstMatch.exists)
     }
 
-    /// Frame hitches while flinging down through pages of older mail: every iteration goes on
-    /// from where the last one stopped, so the list appends pages under the fling. Simulator
-    /// evidence for comparison only, not 120 Hz acceptance.
     func testMailScrollThroughPagesHitches() {
         checkMailScrollHitches(extra: [])
     }
 
-    /// The same flings through a 300-row window, so the list also slides under them
-    /// (`--mail-window-rows`; the commit before continuous scrolling ignores the argument).
     func testMailScrollThroughSlidingWindowsHitches() {
         checkMailScrollHitches(extra: ["--mail-window-rows", "300"])
     }
@@ -639,8 +609,6 @@ final class ScaleStressUITests: XCTestCase {
         let app = launch("--mail")
         let list = app.descendants(matching: .any)[MailID.list].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10))
-        // Cross the initial 100-row browsing page. A fast swipe can go straight past a
-        // particular message, so open a new visible row after observing 100 distinct ones.
         var seen = Set<String>()
         var selected: String?
         var unchanged = 0
@@ -751,7 +719,6 @@ final class ScaleStressUITests: XCTestCase {
         capture("podcasts-mark-played-undo")
     }
 
-
     func testNativeWeekCalendarScroll() {
         checkDenseCalendarScroll(extra: [])
     }
@@ -785,15 +752,10 @@ final class ScaleStressUITests: XCTestCase {
         XCTAssertTrue(viewport.waitForExistence(timeout: 10))
         let preparedArtwork = viewport.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@",
             ["calendar.preparedArtwork", "calendar.nativeArtwork.direct"]))
-        // The normal renderer makes the event itself an accessible button. Prepared images
-        // and direct canvases belong to the opt-in renderer and have their own readiness check.
         let artwork = prepared ? preparedArtwork : viewport.buttons.matching(
             NSPredicate(format: "label MATCHES %@", #".+ · [0-9]+-[0-9]+, .+"#))
         func visibleArtwork() -> XCUIElement? {
             let bounds = viewport.frame
-            // Stop at the first visible event. Enumerating every remote AX frame
-            // inside a readiness predicate can consume the entire XCTest timeout
-            // on a large iPad viewport even when the first event is already ready.
             return artwork.allElementsBoundByIndex.first {
                 $0.isHittable && !$0.frame.intersection(bounds).isEmpty
             }
@@ -840,18 +802,14 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     #if PHYSICAL_STRESS_UI_TESTS
-    // A sustained interaction window for an external Instruments capture of the
-    // integrated app. XCTest gesture durations are not frame/input measurements.
     func testPhysicalWeekScrollTrace() { checkPhysicalScrollTrace(mode: "Week") }
     func testPhysicalDayScrollTrace() { checkPhysicalScrollTrace(mode: "Day") }
-    // Same native viewport, fixture and gestures, with its hosting view retained on reuse.
     func testPhysicalWeekPreservedHostScrollTrace() {
         checkPhysicalScrollTrace(mode: "Week", extra: ["--calendar-preserve-cell-host"])
     }
     func testPhysicalDayPreservedHostScrollTrace() {
         checkPhysicalScrollTrace(mode: "Day", extra: ["--calendar-preserve-cell-host"])
     }
-    // UIKit cell prefetching experiment (off in production): cells prepared ahead of display.
     func testPhysicalWeekPrefetchScrollTrace() {
         checkPhysicalScrollTrace(mode: "Week", extra: ["--calendar-prefetch-cells"])
     }
@@ -859,7 +817,6 @@ final class ScaleStressUITests: XCTestCase {
         checkPhysicalScrollTrace(mode: "Day", extra: ["--calendar-prefetch-cells"])
     }
 
-    // Supplementary capacity probes leave the default 100/day acceptance case intact.
     func testPhysicalWeekDensity1ScrollTrace() { checkPhysicalScrollTrace(mode: "Week", density: 1) }
     func testPhysicalWeekDensity10ScrollTrace() { checkPhysicalScrollTrace(mode: "Week", density: 10) }
     func testPhysicalWeekDensity30ScrollTrace() { checkPhysicalScrollTrace(mode: "Week", density: 30) }
@@ -868,9 +825,6 @@ final class ScaleStressUITests: XCTestCase {
     func testPhysicalDayDensity30ScrollTrace() { checkPhysicalScrollTrace(mode: "Day", density: 30) }
 
     private func checkPhysicalScrollTrace(mode: String, density: Int = 100, extra: [String] = []) {
-        // The orientation is an input of the trace (STRESS_ORIENTATION=portrait|landscape, from the
-        // xctestrun the profiler writes), never an accident of how the device was lying. The device
-        // must comply before any scrolling is measured, so a trace cannot be mislabelled.
         let environment = ProcessInfo.processInfo.environment
         let requested = environment["STRESS_ORIENTATION"] ?? environment["STRESS_DEVICE_ORIENTATION"] ?? "portrait"
         XCTAssertTrue(["portrait", "landscape"].contains(requested), "Unknown STRESS_ORIENTATION \(requested)")
@@ -883,7 +837,6 @@ final class ScaleStressUITests: XCTestCase {
             wantsPortrait ? app.frame.height > app.frame.width : app.frame.width > app.frame.height
         }
         if !waitUntil(timeout: 10, oriented) {
-            // One more request (the other landscape side for landscape) before giving up.
             XCUIDevice.shared.orientation = wantsPortrait ? .portrait : .landscapeRight
             if !waitUntil(timeout: 10, oriented) {
                 let state = XCTAttachment(string: "requested=\(requested) device=\(XCUIDevice.shared.orientation.rawValue) app=\(app.frame)")
@@ -913,7 +866,6 @@ final class ScaleStressUITests: XCTestCase {
         if density == 100 {
             XCTAssertEqual(fixture?["distinctDailyPatterns"] as? Int, 365)
         } else {
-            // At sparse densities some empty/single-event days can share a shape.
             XCTAssertGreaterThan(fixture?["distinctDailyPatterns"] as? Int ?? 0, 1)
         }
         let workload = XCTAttachment(string: metadata)
@@ -1006,8 +958,6 @@ final class ScaleStressUITests: XCTestCase {
                               "Tab did not establish keyboard focus on this destination")
             let gridFocus = grid.descendants(matching: .any)
                 .matching(NSPredicate(format: "hasFocus == YES")).firstMatch
-            // Tab may start in the shell. Check entry into the calendar and a reversible
-            // move between its controls before testing the reminder interaction.
             for _ in 0..<32 where !gridFocus.exists {
                 app.typeKey(.tab, modifierFlags: [])
             }
@@ -1132,8 +1082,6 @@ final class ScaleStressUITests: XCTestCase {
             XCTAssertEqual(number("x"), number("gutterX"), accuracy: 1)
         }
         let height = number("contentHeight")
-        // A 13-inch iPad can initially show almost all 24 hours. Create a genuinely
-        // smaller viewport into the day before asserting offscreen cell recycling.
         viewport.pinch(withScale: 2.5, velocity: 1)
         XCTAssertGreaterThan(number("contentHeight"), height * 1.1, "Pinch must resize the real native content")
         XCTAssertLessThan(number("visibleCells"), number("descriptors"), "Zoomed offscreen cells must be recycled")
@@ -1168,11 +1116,9 @@ final class ScaleStressUITests: XCTestCase {
         }
         let title = app.staticTexts["mobile.day.title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
-        // Scrolling virtualizes the visible cells. The date range identifies the week.
         func week() -> String? { title.exists ? title.label : nil }
         let original = week()
         XCTAssertNotNil(original)
-        // Ordinary swipes still browse the current week's columns before its boundary.
         for _ in 0..<8 {
             if number("x") >= max(0, number("contentWidth") - number("width")) - 2 { break }
             let before = number("x")
@@ -1225,8 +1171,6 @@ final class ScaleStressUITests: XCTestCase {
                                            "--stress-calendar-fixture", "varied-v1"] + extra)
         let viewport = app.collectionViews.firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 10))
-        // Launch may select landscape for a tablet run. Establish the measured portrait
-        // state on the mounted grid before comparing its width after rotation.
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(waitUntil {
             let screen = app.windows.firstMatch.frame
@@ -1240,14 +1184,11 @@ final class ScaleStressUITests: XCTestCase {
             }
             return number.doubleValue
         }
-        // The fixture starts today. Use the following week so a selected column
-        // has real events even late in the current week, before rotating.
         let initialWeek = app.calendarDaySnapshot(referenceID: "mobile.day.surface.0")
         app.buttons["Next week"].tap()
         XCTAssertTrue(waitUntil {
             app.calendarDaySnapshot(referenceID: "mobile.day.surface.0") != initialWeek && number("visibleCells") > 0
         })
-        // Establish a user-selected column instead of relying on today's weekday.
         if number("contentWidth") > number("width") + 1 {
             if number("x") > 1 { viewport.swipeRight() } else { viewport.swipeLeft() }
         }
@@ -1282,10 +1223,6 @@ final class ScaleStressUITests: XCTestCase {
         }
         capture("native-week-rotation")
     }
-
-
-
-
 
     func testDayMidnightExtent() {
         let app = launch("--plan", extra: ["-mobileDayScrollOffset", "560"])
@@ -1365,8 +1302,6 @@ final class ScaleStressUITests: XCTestCase {
         #else
         viewport.pinch(withScale: 1.5, velocity: 1)
         #endif
-        // Zoom can recycle the 11 AM ruler. Require the real content geometry to grow,
-        // rather than querying an hour that is no longer in the visible native viewport.
         let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             contentHeight() > heightBeforeZoom * 1.25
         }, object: viewport)
@@ -1444,8 +1379,6 @@ final class ScaleStressUITests: XCTestCase {
         try checkDaySwipes(orientation: .landscapeLeft)
     }
 
-    /// UIKit's scrolling signposts cover the drag and deceleration. Check both destinations on
-    /// every iteration so a motionless or repeated page cannot produce a fast passing sample.
     func testDaySwipeRoundTripHitches() throws {
         let app = launch("--plan", extra: ["-mobileDayScrollOffset", "560", "--calendar-viewport-audit"])
         app.segmentedControls.buttons["Day"].tap()
@@ -1555,8 +1488,6 @@ final class ScaleStressUITests: XCTestCase {
             let landedY = try XCTUnwrap(landed["y"] as? Double)
             let rulerY = try XCTUnwrap(landed["windowY"] as? Double) - landedY
             let gutterX = try XCTUnwrap(landed["gutterX"] as? Double) - (try XCTUnwrap(landed["x"] as? Double))
-            // A changing band can resize the viewport. The hour's absolute screen
-            // position is the invariant; unchanged chrome also preserves its raw offset.
             if (!changingBands && abs(landedY - initialY) > 2) || abs(rulerY - initialRulerY) > 2 || abs(gutterX) > 2 {
                 attachObservations()
             }
@@ -1570,7 +1501,6 @@ final class ScaleStressUITests: XCTestCase {
         }
         attachObservations()
         XCTAssertEqual(eventIDs(try XCTUnwrap(observations.last)), originalIDs)
-        // A short lateral drag can be abandoned over an event without opening it or changing day.
         let middle = viewport.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
         middle.press(forDuration: 0, thenDragTo: middle.withOffset(CGVector(dx: 22, dy: 0)),
                      withVelocity: .slow, thenHoldForDuration: 0.2)
@@ -1590,8 +1520,6 @@ final class ScaleStressUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         #if PHYSICAL_STRESS_UI_TESTS
-        // The paired XCTest service can deliver a verdict without delivering attachment bytes.
-        // Mirror this fixture's numeric audit into the test runner's own temporary directory.
         if let key = ProcessInfo.processInfo.environment["STRESS_GEOMETRY_RUN"], let run = UUID(uuidString: key) {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(run.uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1669,7 +1597,6 @@ final class ScaleStressUITests: XCTestCase {
         let orientation = try XCTUnwrap(UIInterfaceOrientation(rawValue: XCUIDevice.shared.orientation.rawValue))
         let screen = XCUIScreen.main.screenshot().image.size
         let centeredX = try XCTUnwrap(initial["x"] as? Double)
-        // Uninterrupted forward, reverse, then a change of mind during the coast.
         let chains = [[true, true], [false, false], [true, false],
                       [true, true, true, true], [false, false, true, false], [false, false],
                       Array(repeating: true, count: 8), Array(repeating: false, count: 8)]
@@ -1717,7 +1644,6 @@ final class ScaleStressUITests: XCTestCase {
                 guard next["phase"] as? String == "scroll after rebase" else { continue }
                 let finger = try XCTUnwrap(next["dx"] as? Double) - XCTUnwrap(rebased["dx"] as? Double)
                 let motion = try XCTUnwrap(next["x"] as? Double) - newX
-                // At an edge UIKit can resist the finger. In the interior it follows it directly.
                 XCTAssertLessThanOrEqual(abs(motion), abs(finger) + 2)
                 if min(newX, newX + motion) > 16, max(newX, newX + motion) < 2 * abs(shift) - 16 {
                     XCTAssertEqual(motion, -finger, accuracy: 2)
@@ -1762,8 +1688,6 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     func testNativeDayCreateGesture() {
-        // The dense fixture contains 24-hour timed events, so use the existing empty audit
-        // route to exercise the blank-slot gesture without changing the stress workload.
         continueAfterFailure = false
         #if PHYSICAL_STRESS_UI_TESTS
         let app = launch("--plan", extra: ["--calendar-viewport-audit"])
@@ -1788,8 +1712,6 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     func testNativeWeekCreateGesture() {
-        // Exercise the production Week gesture/editor bridge on the isolated empty audit
-        // route. This supplements the unchanged dense scroll workload; it does not save.
         continueAfterFailure = false
         #if PHYSICAL_STRESS_UI_TESTS
         let app = launch("--plan", extra: ["--calendar-viewport-audit"])
@@ -1818,8 +1740,6 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     private func verifyEmptyCreationViewport(_ viewport: XCUIElement) {
-        // The full fixture history remains loaded. Navigate before its first day
-        // to find blank slots; never remove events to make a gesture test pass.
         let empty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             guard let value = viewport.value as? String, let data = value.data(using: .utf8),
                   let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
@@ -1831,15 +1751,11 @@ final class ScaleStressUITests: XCTestCase {
     func testNativeDayEventAccessibility() { checkDayEventAccessibility(extra: []) }
     func testPreparedDayEventAccessibility() { checkDayEventAccessibility(extra: ["--calendar-prepared-artwork"]) }
 
-
     private func checkDayEventAccessibility(extra: [String]) {
         let app = launch("--plan", extra: ["-mobileDayScrollOffset", "56", "--stress-actionable-calendar"] + extra)
         app.segmentedControls.buttons["Day"].tap()
         let viewport = app.calendarTimeGrid()
         for (title, short) in [("Stress event 7", true), ("Stress event 40", false)] {
-            // A half-hour meeting and the overnight meeting that begins at 06:40
-            // exercise both text layouts. Its first-day portion also fits the
-            // prepared renderer's image budget on a 3× display.
             let event = viewport.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
             if !short {
                 for _ in 0..<4 where !event.exists || !event.isHittable { viewport.swipeUp() }
@@ -1858,8 +1774,6 @@ final class ScaleStressUITests: XCTestCase {
             let label = event.label
             let repetitions = label.components(separatedBy: title + ",").count - 1
             print("DAY_EVENT_ACCESSIBILITY=\(label)")
-            // The outer cell has ignored child accessibility since 7d3733519. Even
-            // the inner-artwork legacy flag must not reintroduce repeated announcements.
             XCTAssertEqual(repetitions, 1, "One event must announce its title/time once")
             event.tap()
             XCTAssertTrue(app.buttons["eventDetail.edit"].waitForExistence(timeout: 5))
@@ -1910,9 +1824,6 @@ final class ScaleStressUITests: XCTestCase {
               let suffix = event.label.range(of: #" · [0-9]+-[0-9]+"#, options: .regularExpression) else {
             XCTFail("A varied event must remain available after scrolling"); return
         }
-        // The fixture suffix identifies the complete title even when it contains commas
-        // or SwiftUI duplicates a descendant accessibility label. Do not weaken identity
-        // checking to merely finding an open detail sheet.
         let title = String(event.label[..<suffix.upperBound])
         capture("varied-native-day")
         event.tap()
@@ -1935,8 +1846,6 @@ final class ScaleStressUITests: XCTestCase {
         let viewport = app.collectionViews.firstMatch
         XCTAssertTrue(viewport.waitForExistence(timeout: 10))
         app.buttons["Next day"].tap()
-        // Event 10 started yesterday at 01:40 and ends today at 01:40. Moving its
-        // continuation one hour must retain yesterday as the original start date.
         let event = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event 10,")).firstMatch
         XCTAssertTrue(event.waitForExistence(timeout: 10))
         XCTAssertTrue(event.isHittable)
@@ -1960,11 +1869,7 @@ final class ScaleStressUITests: XCTestCase {
         if !week.isSelected { week.tap() }
         let grid = app.collectionViews.firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 10))
-        // Read the cell and its descendants in one snapshot. Index-based live queries
-        // can resolve to a different reusable cell between successive frame reads.
         let tree = try grid.snapshot()
-        // The date and its +N button jointly occupy one actual day column.
-        // Checking only the button against its cell misses a spill by both of them.
         var dayFrames: [String: CGRect] = [:]
         func collectDayHeaders(_ node: XCUIElementSnapshot) {
             if node.elementType == .button, node.identifier.hasPrefix("calendar.day."),
@@ -2045,7 +1950,6 @@ final class ScaleStressUITests: XCTestCase {
         let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Stress event 0,")).firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 10))
         XCTAssertTrue(tile.isHittable)
-        // Grid text grows through XXXL. A single tile may use the whole column between its insets.
         let traits = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
         let readingWidth = UIFontMetrics(forTextStyle: .caption2).scaledValue(for: 48, compatibleWith: traits)
         let minimum = min(readingWidth, column.width - 6)
@@ -2089,7 +1993,7 @@ final class ScaleStressUITests: XCTestCase {
         capture("crowded-week-dates")
         let all = app.descendants(matching: .any)["calendar.day.items.list"].firstMatch
         let list = app.descendants(matching: .any)["calendar.day.overflow.list"].firstMatch
-        let visibleTitle = "Stress event 0" // first lane, starting at midnight
+        let visibleTitle = "Stress event 0"
         date.tap()
         XCTAssertTrue(all.waitForExistence(timeout: 5))
         XCTAssertTrue(all.staticTexts[visibleTitle].firstMatch.exists)
@@ -2117,8 +2021,6 @@ final class ScaleStressUITests: XCTestCase {
         }, "Wait for the filter to replace the original rows")
         XCTAssertFalse(list.staticTexts[visibleTitle].firstMatch.exists, "The overflow list must exclude a meeting kept on the grid")
 
-        // Ten long meetings overlap the final half-hour meeting in this fixture.
-        // It falls outside the complete lanes available in both phone and tablet Week.
         let title = "Stress event 99"
         search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: visibleTitle.count))
         search.typeText(title)
@@ -2132,7 +2034,6 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     func testCrowdedDayOpensAnOverflowedMeetingFromTheDateBar() throws {
-        // Even the full landscape iPad Day must exceed its lane capacity.
         let app = launch("--plan", extra: ["--calendar-viewport-audit", "--stress-actionable-calendar",
             "--stress-calendar-fixture", "varied-v1", "--stress-events-per-day", "1000",
             "--stress-event-days", "2", "-planMode", "day"])
@@ -2231,8 +2132,6 @@ final class ScaleStressUITests: XCTestCase {
         func checkTime(in container: XCUIElement, _ expected: String, nearEnd: Bool = false) {
             XCTAssertTrue(container.waitForExistence(timeout: 5))
             let row = container.buttons.containing(.staticText, identifier: title).firstMatch
-            // The moved meeting is in the last half-hour of this 100-meeting day.
-            // SwiftUI lists create their rows as the reader scrolls.
             for _ in 0..<20 {
                 if row.exists && row.isHittable { break }
                 if nearEnd { container.swipeUp() } else { container.swipeDown() }
@@ -2283,8 +2182,6 @@ final class ScaleStressUITests: XCTestCase {
         }
         for _ in 0..<12 where !clockVisible() {
             let bounds = app.calendarGridViewport() ?? viewport.frame
-            // Move toward the viewport's centre by a bounded distance. Full flings can
-            // overshoot the clock and oscillate when toolbars leave a short viewport.
             let shift = min(bounds.height * 0.4, max(-bounds.height * 0.4,
                                                     bounds.midY - clock.frame.midY))
             let origin = app.calendarPoint(in: bounds, y: 0.5)
@@ -2345,8 +2242,6 @@ final class ScaleStressUITests: XCTestCase {
 
     private func checkDayMoveFailure(swiftUIControl: Bool = false, beyondViewport: Bool = false,
                                      exclusive: Bool = false, parentFeedback: Bool = false, recovery: Bool = false) {
-        // The 01:10 meeting has a readable tile even on a compact phone. Keep its
-        // one-hour drag and destination inside the viewport on the unchanged dense day.
         let app = launch("--plan", extra: ["-mobileDayScrollOffset", "56", "--calendar-native-move-audit", "--stress-actionable-calendar",
                                          "--calendar-move-render-probe"]
                          + (swiftUIControl ? ["--calendar-swiftui-day-move"] : [])
@@ -2380,8 +2275,6 @@ final class ScaleStressUITests: XCTestCase {
             ? min(app.frame.maxY - 10, viewport.frame.maxY + 20) - originalFrame.midY : 56
         start.press(forDuration: 0.55, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
                     withVelocity: .slow, thenHoldForDuration: 0.3)
-        // The actionable fixture rejects provider lookup before account restore/networking.
-        // Reaching this error proves the move gesture committed, rather than merely scrolling.
         let failure = app.alerts["Couldn’t move that event"]
         let failed = failure.waitForExistence(timeout: 5)
         print("CALENDAR_MOVE_AUDIT=\(viewport.value ?? "missing")")
@@ -2395,8 +2288,6 @@ final class ScaleStressUITests: XCTestCase {
             return
         }
         if exclusive {
-            // Documented negative control, not the shipping cooperative policy:
-            // docs/performance/scale-results/calendar-native-drag-20261010/README.md.
             let audit = viewport.value as? String ?? ""
             XCTAssertFalse(failed, "Exclusive recognition must reproduce its blocked move")
             XCTAssertTrue(audit.contains("preventedBy ") && audit.contains("allowed=true"),
@@ -2457,8 +2348,6 @@ final class ScaleStressUITests: XCTestCase {
         }
     }
 
-    // List/Agenda was retired in 462fbb35. Exercise real retained settings against the
-    // current planner instead of benchmarking an unreachable third picker option.
     func testRetiredListSettingUsesDay() {
         checkRetiredAgendaSetting(["-planMode", "list"])
     }
@@ -2492,8 +2381,6 @@ final class ScaleStressUITests: XCTestCase {
         app.buttons["sheet.close"].tap()
     }
 
-    /// The actionable element deliberately ignores decorative children for VoiceOver. Read
-    /// actual renderer-branch mount evidence, rather than asking AX for hidden image identifiers.
     @discardableResult
     private func requireMountedArtwork(in app: XCUIApplication, title: String? = nil) -> Set<String> {
         let probe = app.descendants(matching: .any)["calendar.artwork.mounted"].firstMatch
@@ -2564,8 +2451,6 @@ final class ScaleStressUITests: XCTestCase {
     }
 
     private func checkDenseCalendarScroll(extra: [String], mode: String = "Week") {
-        // Exercise the actual mode-switching container. The old standalone --week audit
-        // route bypasses PlannerTab and can show a picker inherited from another launch.
         print("CALENDAR_SCROLL_PROTOCOL=5 explicit-week-event-61-reachability/clock-anchor")
         let app = launch("--plan", extra: extra + ["--calendar-viewport-audit", "--stress-actionable-calendar"])
         XCTAssertTrue(app.segmentedControls.buttons["Week"].isSelected)
@@ -2579,12 +2464,7 @@ final class ScaleStressUITests: XCTestCase {
         print("CALENDAR_SCROLL_MODE=\(mode)")
         XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 10),
                       "The calendar must install the native viewport without an opt-in flag")
-        // The app initially scrolls to the current hour. Late-night runs used to measure
-        // empty hours because fixture events end at 16:30; existence alone accepted offscreen
-        // rows. Center the same 10:10 fixture event for both renderer policies.
         if mode == "Week" {
-            // The old test accepted event 61's AX hit box outside its clipped column,
-            // then opened another event. Require this exact event through the day list.
             let lists = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day.items."))
             let window = app.windows.firstMatch.frame
             guard let list = lists.allElementsBoundByIndex.first(where: {
@@ -2607,9 +2487,6 @@ final class ScaleStressUITests: XCTestCase {
             app.buttons["sheet.close"].tap()
         }
         let viewport = app.calendarTimeGrid()
-        // Use the same visible hour in both modes. A meeting at that time may
-        // legitimately appear in overflow. The measured round trip still has to
-        // travel in both directions, and the last tap below opens a real grid tile.
         let target = app.staticTexts["10 AM"].firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 10))
         func targetVisible() -> Bool {
@@ -2617,8 +2494,6 @@ final class ScaleStressUITests: XCTestCase {
             return frame.height > 0 && frame.midY > viewport.frame.minY + 16 && frame.midY < viewport.frame.maxY - 30
         }
         for _ in 0..<12 where !targetVisible() {
-            // Full flings can alternate past the required starting hour. Use the same
-            // bounded centering as the native Week recovery check, before measuring.
             let bounds = app.calendarGridViewport() ?? viewport.frame
             let shift = min(bounds.height * 0.4, max(-bounds.height * 0.4,
                                                     bounds.midY - target.frame.midY))

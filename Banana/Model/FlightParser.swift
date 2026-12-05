@@ -1,32 +1,21 @@
 import Foundation
 
-/// Device-only flight extraction — no external flight API. Given a calendar event's raw text,
-/// it decides whether the event is a flight and, if so, resolves origin/destination airports
-/// from the bundled `AirportTable`. The arrival *time* is NOT here: it comes free from the
-/// event's own `endDate`.
-///
-/// With every airport in the table, three capital letters are an airport more often than not
-/// ("JAN", "SAT", "API"), so a code is only as good as what stands beside it. What counts:
-///   - a route between two airports ("EWR → MIA", "EWR-MIA", "EWR to MIA", "(EWR) … (MIA)"):
-///     3 between two large airports, 2 otherwise, and 1 when it reads as something else — a
-///     month or a weekday on either side ("JAN-MAR", "SAT-SUN"), or everyday capitals on both
-///     ("USA-CAN");
-///   - a flight number with a real airline's code ("UA 857", "B6 123", "W6 2314"): 2;
-///   - "to <city>" for a city with a large airport, said as a flight ("Flight to Miami"): 1;
-///   - an airline's name, and the word flight (or ✈, or "Fly …"): 1 each;
-///   - a video-call link as the location: −5.
-/// Three or more, with a destination, is a flight. `FlightParserTests` holds the cases.
 enum FlightParser {
-    struct Result {
+    struct Result: Equatable, Sendable {
         var origin: Airport?
         var destination: Airport
         var confidence: Int
-        var method: String   // "code-pair" | "city-name"
+        var method: String
     }
 
-    // MARK: - What is known
+    private static let maxNotesLength = 8_192
 
-    /// Airline names as they're written in a calendar event, lowercased.
+    private static func boundedNotes(_ notes: String?) -> String {
+        guard let notes, !notes.isEmpty else { return "" }
+        guard notes.count > maxNotesLength else { return notes }
+        return String(notes.prefix(maxNotesLength))
+    }
+
     private static let airlineWords = [
         "united ", "delta ", "american air", "jetblue", "alaska air", "southwest", "spirit air", "frontier air",
         "hawaiian air", "air canada", "westjet", "porter air", "lufthansa", "british airways", "air france", "klm",
@@ -41,33 +30,24 @@ enum FlightParser {
         "latam", "avianca", "copa air", "aeromexico", "volaris", "azul", "gol ",
     ]
 
-    /// Two-character IATA airline codes: what makes "UA 857" a flight number and "PR 12" not.
-    /// A digit can be either character ("B6", "U2", "9W"), which a pattern of two letters missed.
     private static let airlineCodes: Set<String> = [
-        // North America
         "AA", "UA", "DL", "B6", "WN", "AS", "NK", "F9", "HA", "G4", "SY", "MX", "XP", "AC", "WS", "PD", "TS", "F8",
         "AM", "Y4", "VB", "4O",
-        // Europe
         "BA", "VS", "U2", "LS", "BY", "FR", "W6", "W4", "W9", "LH", "LX", "OS", "SN", "EW", "4U", "DE", "X3", "AF",
         "KL", "HV", "TO", "IB", "I2", "VY", "UX", "TP", "AZ", "EI", "SK", "DY", "D8", "AY", "FI", "LO", "OK", "RO",
         "JU", "OU", "A3", "BT", "FB", "TK", "PC", "XQ", "LG", "KM", "V7", "QS", "0B",
-        // Middle East and Africa
         "LY", "EK", "FZ", "EY", "QR", "GF", "SV", "XY", "WY", "KU", "RJ", "ME", "MS", "AT", "TU", "AH", "ET", "KQ",
         "SA", "FA", "WB", "MK",
-        // Asia and the Pacific
         "QF", "VA", "JQ", "NZ", "FJ", "SQ", "TR", "MH", "AK", "D7", "OD", "TG", "FD", "VN", "VJ", "PR", "5J", "Z2",
         "GA", "QZ", "QG", "JT", "ID", "CX", "HX", "UO", "CI", "BR", "JX", "IT", "JL", "NH", "MM", "GK", "BC", "KE",
         "OZ", "7C", "LJ", "TW", "CA", "MU", "CZ", "HU", "3U", "ZH", "MF", "9C", "HO", "AI", "6E", "UK", "SG", "IX",
         "QP", "UL", "PK", "BG",
-        // Latin America
         "CM", "AV", "LA", "JJ", "G3", "AD", "AR", "H2", "JA", "P5",
     ]
 
     private static let months: Set<String> = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
     private static let weekdays: Set<String> = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 
-    /// Airport codes that are also everyday capitals. One beside a plain code is still a route
-    /// ("EWR → DEN"); two together read as something else ("USA-CAN", "API-SDK").
     private static let everydayCapitals: Set<String> = [
         "USA", "CAN", "API", "SDK", "CEO", "CFO", "CTO", "COO", "CMO", "FYI", "ETA", "TBD", "TBA", "AMA", "PDF",
         "DOC", "QBR", "OKR", "KPI", "ROI", "VIP", "ETC", "THE", "AND", "FOR", "YOU", "ALL", "NEW", "OLD", "OUT",
@@ -78,8 +58,6 @@ enum FlightParser {
         "PRO", "CON", "YES", "NOT", "NOW", "WHO", "WHY", "HOW", "ICE", "SKI", "SPA", "ZAG", "GOA", "DIY", "RSV",
     ]
 
-    /// A city with more than one large airport, and the one a flight "to" it means when the event
-    /// names only the city. The zone and the name are the same either way; this picks the dot.
     private static let mainAirport: [String: String] = [
         "new york": "JFK", "london": "LHR", "paris": "CDG", "tokyo": "HND", "chicago": "ORD", "washington": "IAD",
         "milan": "MXP", "rome": "FCO", "moscow": "SVO", "shanghai": "PVG", "beijing": "PEK", "houston": "IAH",
@@ -94,14 +72,11 @@ enum FlightParser {
         "cordoba": "COR", "victoria": "YYJ", "st louis": "STL", "detroit": "DTW", "delhi": "DEL",
     ]
 
-    /// Lowercased, accents and full stops gone, so "São Paulo", "Sao Paulo" and "St. Louis" meet.
     static func folded(_ text: String) -> String {
         text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .replacingOccurrences(of: ".", with: "")
     }
 
-    /// City → airport for "to <city>", from the large airports in the table: the same city every
-    /// run (it was whichever the dictionary happened to list first).
     private static let cityIndex: [String: String] = {
         var index: [String: String] = [:]
         for airport in AirportTable.all.values.sorted(by: { $0.code < $1.code }) where airport.size == .large {
@@ -113,12 +88,6 @@ enum FlightParser {
         return index
     }()
 
-    /// Compiled once — NSRegularExpression construction is the expensive part of a match, and these
-    /// patterns are fixed literals that always compile. NSRegularExpression is immutable/thread-safe
-    /// after construction, so a single shared instance is safe to reuse from every caller. Kept
-    /// optional (`try?`, not `try!`) so a future edit that breaks one of these literals degrades to
-    /// "flight detection silently stops matching" — matching every other caller in this file —
-    /// instead of trapping the process; `FlightParser.parse` runs on every calendar event shown.
     private static let flightNumberRegex = try? NSRegularExpression(
         pattern: "(?<![A-Za-z0-9])([A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])\\s?([0-9]{1,4})(?![A-Za-z0-9])")
     private static let routeRegex = try? NSRegularExpression(
@@ -129,24 +98,17 @@ enum FlightParser {
         pattern: #"\bboard(?:ing|s)?(?:\s+time)?\s*(?:at|[:\-–—])?\s*([0-2]?\d)(?:[:.]([0-5]\d))?\s*([ap]\.?m\.?)?\b"#,
         options: [.caseInsensitive])
 
-    /// Read the airport table and build the city index now, off the main thread, so the first
-    /// calendar event drawn doesn't pay for them (a few milliseconds, once).
     static func warmUp() {
         _ = cityIndex.count
     }
 
-    // MARK: - Parsing
-
-    /// Parse a flight, or nil if the event doesn't look like one (confidence gate + destination
-    /// required). A resolvable code with no supporting signal (e.g. "SFO parking") is rejected.
     static func parse(title: String, location: String?, notes: String?) -> Result? {
-        let loc = location ?? "", note = notes ?? ""
+        let loc = location ?? ""
+        if isVirtual(loc) { return nil }
+        let note = boundedNotes(notes)
         let hay = "\(title)\n\(note)\n\(loc)"
-        let low = hay.lowercased()
 
         var confidence = 0
-        if isVirtual(loc) { confidence -= 5 }   // a "MIA sync" on Zoom is not a flight
-
         var origin: Airport?
         var destination: Airport?
         var method = ""
@@ -156,33 +118,35 @@ enum FlightParser {
             origin = route.origin; destination = route.destination; method = "code-pair"
             confidence += route.strength
         }
-        // Every city is found after "to ", so nothing is looked for unless "to " is there.
-        if destination == nil, low.contains("to "), let code = cityDestination(in: hay, numbered: numbered) {
+        var lowStorage: String?
+        func lowercasedHay() -> String {
+            if let lowStorage { return lowStorage }
+            let value = hay.lowercased()
+            lowStorage = value
+            return value
+        }
+        if destination == nil, lowercasedHay().range(of: "to ", options: .literal) != nil,
+           let code = cityDestination(in: hay, numbered: numbered) {
             destination = AirportTable.lookup(code); method = "city-name"; confidence += 1
         }
 
-        if numbered { confidence += 2 }
-        if airlineWords.contains(where: low.contains) { confidence += 1 }
-        if saysFlight(low) || hay.contains("✈") { confidence += 1 }
+        guard let dest = destination else { return nil }
 
-        guard confidence >= 3, let dest = destination else { return nil }
-        // Google's own flight events name the city in the title and the airport you leave from
-        // in the location ("Newark EWR"): that is the origin.
+        if numbered { confidence += 2 }
+        let low = lowercasedHay()
+        if airlineWords.contains(where: { low.range(of: $0, options: .literal) != nil }) { confidence += 1 }
+        if saysFlight(low) || hay.range(of: "✈", options: .literal) != nil { confidence += 1 }
+
+        guard confidence >= 3 else { return nil }
         if origin == nil { origin = airport(named: loc, otherThan: dest) }
         return Result(origin: origin, destination: dest, confidence: confidence, method: method)
     }
 
-    /// Returns a boarding time only when the calendar text explicitly labels one. This deliberately
-    /// does not synthesize the usual "30–45 minutes before departure" value: airline schedules,
-    /// aircraft and airports vary, and a guessed value must never look authoritative in the UI.
-    ///
-    /// Most airline calendar events express boarding in the departure airport's local time. EventKit
-    /// gives us that event time zone separately, so callers should pass it instead of using the
-    /// device's current zone (which may still be the zone the traveler is leaving from days later).
     static func boardingTime(title: String, location: String?, notes: String?,
                              departure: Date, timeZone: TimeZone?) -> Date? {
         guard let boardingRegex else { return nil }
-        let text = [title, notes ?? "", location ?? ""].joined(separator: "\n")
+        let note = boundedNotes(notes)
+        let text = [title, note, location ?? ""].joined(separator: "\n")
         let ns = text as NSString
 
         for match in boardingRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
@@ -190,8 +154,6 @@ enum FlightParser {
             let minuteText = capture(match, 2, in: ns)
             let meridiem = capture(match, 3, in: ns).lowercased().replacingOccurrences(of: ".", with: "")
 
-            // Avoid reading "boarding group 5" as 05:00. A bare hour is a time only when it has
-            // an AM/PM marker; 24-hour values still need minutes (for example "Boarding 17:40").
             guard !minuteText.isEmpty || !meridiem.isEmpty,
                   var hour = Int(hourText), hour >= 0, hour <= 23 else { continue }
             let minute = Int(minuteText) ?? 0
@@ -209,7 +171,6 @@ enum FlightParser {
             components.second = 0
             guard var candidate = calendar.date(from: components) else { continue }
 
-            // A flight just after midnight commonly boards on the prior calendar day.
             if candidate > departure.addingTimeInterval(15 * 60),
                let previousDay = calendar.date(byAdding: .day, value: -1, to: candidate) {
                 candidate = previousDay
@@ -221,19 +182,19 @@ enum FlightParser {
         return nil
     }
 
-    // MARK: - internals
-
     private static func isVirtual(_ s: String) -> Bool {
         let a = s.lowercased()
-        return ["http://", "https://", "zoom.", "meet.google", "teams.microsoft", "webex"].contains { a.contains($0) }
+        return ["http://", "https://", "zoom.", "meet.google", "teams.microsoft", "webex"]
+            .contains { a.range(of: $0, options: .literal) != nil }
     }
 
     private static func saysFlight(_ low: String) -> Bool {
-        low.contains("flight") || low.hasPrefix("fly ") || low.contains("\nfly ") || low.contains("flying to ")
+        low.range(of: "flight", options: .literal) != nil
+            || low.hasPrefix("fly ")
+            || low.range(of: "\nfly ", options: .literal) != nil
+            || low.range(of: "flying to ", options: .literal) != nil
     }
 
-    /// An airline's two-character code and one to four digits ("AA 1234", "UA857", "B6 23"). "AM"
-    /// straight after a clock time ("9:30 AM 2026") is the morning, not Aeromexico.
     private static func hasFlightNumber(_ text: String) -> Bool {
         guard let flightNumberRegex else { return false }
         let ns = text as NSString
@@ -249,7 +210,6 @@ enum FlightParser {
         return false
     }
 
-    /// How much a pair of codes says by itself (see the type's comment).
     static func strength(of origin: Airport, to destination: Airport) -> Int {
         let codes = [origin.code, destination.code]
         if codes.contains(where: { months.contains($0) || weekdays.contains($0) }) { return 1 }
@@ -257,11 +217,6 @@ enum FlightParser {
         return origin.size == .large && destination.size == .large ? 3 : 2
     }
 
-    /// Origin/destination from an explicit "SFO → MIA" / "SFO-MIA" / "EWR to MIA" (direction
-    /// wins), else the first two DISTINCT parenthesised codes in reading order. NOT first/last —
-    /// the origin airport is often repeated at the end (a location field), which collapsed the
-    /// route to origin→origin (caught on real TripIt data). Of several routes written out, the
-    /// one that says most.
     private static func codePair(in text: String) -> (origin: Airport, destination: Airport, strength: Int)? {
         let deparened = text.replacingOccurrences(of: "(", with: " ").replacingOccurrences(of: ")", with: " ")
         var best: (origin: Airport, destination: Airport, strength: Int)?
@@ -281,9 +236,6 @@ enum FlightParser {
         return (distinct[0], distinct[1], strength(of: distinct[0], to: distinct[1]))
     }
 
-    /// The city after "to", when the line says it as a flight: a flight word before it ("Flight to
-    /// Miami", "United flight to Austin") or a flight number in the event. "Talk to Jackson about
-    /// the Delta flight" names a person. The longest city that fits wins ("to San José del Cabo").
     private static func cityDestination(in text: String, numbered: Bool) -> String? {
         for line in text.split(whereSeparator: \.isNewline) {
             let words = folded(String(line)).split(whereSeparator: { !($0.isLetter || $0 == "'" || $0 == "✈") })
@@ -301,8 +253,6 @@ enum FlightParser {
         return nil
     }
 
-    /// The airport written in a location ("Newark EWR"), by its code: the first that isn't the
-    /// destination and doesn't read as a month or a weekday.
     private static func airport(named location: String, otherThan destination: Airport) -> Airport? {
         for g in captures(bareCodeRegex, location) {
             guard !months.contains(g[1]), !weekdays.contains(g[1]),
@@ -335,9 +285,6 @@ enum FlightParser {
     }
 
     #if DEBUG
-    /// Deterministic launch-harness checks for the edge cases that would make a wrong boarding
-    /// time actively harmful. Kept beside the parser so future syntax changes extend the fixture
-    /// set instead of relying on another overnight device run.
     static func boardingVerificationFailures() -> [String] {
         guard let zone = TimeZone(identifier: "America/New_York") else { return ["missing test time zone"] }
         var calendar = Calendar(identifier: .gregorian)

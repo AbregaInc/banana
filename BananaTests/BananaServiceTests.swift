@@ -1,6 +1,5 @@
 import XCTest
 
-/// What the app sends the Banana service and reads back (`BananaService`, docs/design/ACCOUNTS.md).
 final class BananaServiceTests: XCTestCase {
     private let device = BananaService.Device(id: "6F1C2E0A-0000-4000-8000-000000000001", platform: "iphone",
                                               push: nil, pushEnv: "development", bundle: "com.boris.banana")
@@ -42,7 +41,6 @@ final class BananaServiceTests: XCTestCase {
     }
 
     func testADeviceSaysWhatItTakesPushesAboutAtEveryRegistration() throws {
-        // Service/src/device-features.js: an empty list is an answer (none), so it is sent too.
         for (capabilities, expected) in [(["mail"], ["mail"]), ([String](), [String]())] {
             var reporting = device
             reporting.capabilities = capabilities
@@ -56,11 +54,10 @@ final class BananaServiceTests: XCTestCase {
     }
 
     func testMailIsReportedOnlyWhileTheEmailModuleIsOn() {
-        // This test bundle builds Email in (BANANA_LOCAL_EMAIL=YES); a Stable build reports [] for
-        // every choice, because ModuleChoice.includes is false for a module the build lacks.
         XCTAssertTrue(AppModule.email.isAvailable)
-        XCTAssertEqual(BananaService.deviceCapabilities(modules: .everything), ["mail"])
-        XCTAssertEqual(BananaService.deviceCapabilities(modules: .only(["email", "notes"])), ["mail"])
+        XCTAssertEqual(BananaService.deviceCapabilities(modules: .everything), ["mail", "mailAlerts"])
+        XCTAssertEqual(BananaService.deviceCapabilities(modules: .everything, mailAlerts: false), ["mail"])
+        XCTAssertEqual(BananaService.deviceCapabilities(modules: .only(["email", "notes"])), ["mail", "mailAlerts"])
         XCTAssertEqual(BananaService.deviceCapabilities(modules: .only(["notes"])), [])
         XCTAssertEqual(BananaService.deviceCapabilities(modules: .only([])), [])
         XCTAssertEqual(BananaService.deviceCapabilities(modules: ModuleChoice.everything.setting(.email, on: false)), [])
@@ -79,7 +76,6 @@ final class BananaServiceTests: XCTestCase {
     }
 
     func testSigningInByIdentitySendsGoogleIdentityTokenAndTheDevice() throws {
-        // No sign-in sheet: the token comes from the refresh token the app already holds.
         let request = BananaService.request(.identity(idToken: "eyJ.x.y", device: device), host: "service.example", session: nil)
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(request.url?.path, "/v1/google/identity")
@@ -127,10 +123,10 @@ final class BananaServiceTests: XCTestCase {
         }
         let channels = [
             ch("fresh", "a@x.com", "primary", 5),
-            ch("spare", "a@x.com", "primary", 3),          // a second watch on the same calendar
-            ch("ending", "a@x.com", "family", 0.5),         // ends within the day: renew
-            ch("gone", "a@x.com", "old", 5),                 // no longer read
-            ch("mid", "b@x.com", "work", nil, status: "pending"),  // another device opening it
+            ch("spare", "a@x.com", "primary", 3),
+            ch("ending", "a@x.com", "family", 0.5),
+            ch("gone", "a@x.com", "old", 5),
+            ch("mid", "b@x.com", "work", nil, status: "pending"),
         ]
         let plan = BananaService.watchPlan(wanted: ["a@x.com": ["family", "primary"], "b@x.com": ["work"]],
                                            channels: channels, now: now)
@@ -140,8 +136,6 @@ final class BananaServiceTests: XCTestCase {
     }
 
     func testOnlyGoogleAccountsNotYetInTheBananaAccountAreLinked() {
-        // Every pass used to send all four accounts again (four token mints, four calls, four
-        // audit rows), because the account wasn't read first (18 Oct 2026).
         XCTAssertEqual(BananaService.accountsToLink(connected: ["a@x.com", "B@x.com", "c@x.com"],
                                                     linked: ["b@x.com"], signedIn: true), ["a@x.com", "c@x.com"])
         XCTAssertEqual(BananaService.accountsToLink(connected: ["a@x.com"], linked: ["a@x.com"], signedIn: true), [])
@@ -151,15 +145,14 @@ final class BananaServiceTests: XCTestCase {
 
     func testAccountsTheServiceHasNoAccessForAreToSignInAgain() throws {
         let account = BananaService.Account(id: "acc", google: [
-            .init(email: "A@x.com", status: "ok", watching: 3, access: false),   // joined by identity token
-            .init(email: "b@x.com", status: "ok", watching: 1, access: true),    // signed in with a code
+            .init(email: "A@x.com", status: "ok", watching: 3, access: false),
+            .init(email: "b@x.com", status: "ok", watching: 1, access: true),
             .init(email: "c@x.com", status: "refused", watching: 0, access: false),
-            .init(email: "gone@x.com", status: "ok", watching: 0, access: false), // no longer connected here
+            .init(email: "gone@x.com", status: "ok", watching: 0, access: false),
         ], devices: 1)
         XCTAssertEqual(BananaService.accountsToSignInAgain(connected: ["a@x.com", "b@x.com", "c@x.com"], account: account),
                        ["a@x.com", "c@x.com"])
         XCTAssertEqual(BananaService.accountsToSignInAgain(connected: ["a@x.com"], account: nil), [])
-        // A service from before the flag says nothing: nobody is asked.
         let old = try JSONDecoder().decode(BananaService.Account.self,
                                            from: Data(#"{"id":"acc","google":[{"email":"a@x.com","status":"ok","watching":2}],"devices":1}"#.utf8))
         XCTAssertNil(old.google[0].access)
@@ -194,18 +187,15 @@ final class BananaServiceTests: XCTestCase {
     }
 
     func testALocalAlertsIdIsTheOneTheServiceUses() {
-        // The device plans `<infoID>#<lead>`; the service names `calendarId|eventId|lead`.
         let infoID = GoogleCalendarIDs.eventInfoID(calendarID: "ann@example.com", eventID: "abc123")
         XCTAssertEqual(BananaService.alertID(planItemID: "\(infoID)#5"), "ann@example.com|abc123|5")
         XCTAssertEqual(BananaService.alertID(planItemID: "\(infoID)#now"), "ann@example.com|abc123|now")
         XCTAssertEqual(BananaService.alertRoute(of: "ann@example.com|abc123|5")?.eventID, "abc123")
         XCTAssertNil(BananaService.alertRoute(of: "ann@example.com|abc123"))
-        // Not Google's: the plan's own id stays.
         XCTAssertEqual(BananaService.alertID(planItemID: "ek:1#5"), "ek:1#5")
     }
 
     func testDeletingSendsAFreshSignInsCode() throws {
-        // A session alone never deletes the account (docs/design/ACCOUNTS.md, 18 Oct 2026).
         let request = BananaService.request(.deleteAccount(code: "4/0Fresh"), host: "service.example", session: "abc")
         XCTAssertEqual(request.httpMethod, "DELETE")
         XCTAssertEqual(request.url?.path, "/v1/account")
@@ -247,8 +237,6 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(lists, ["a@example.com": ["home", "work"]])
     }
 
-    /// 19 Oct 2026: the service rang for calendars the devices leave out — a hidden one, and ones
-    /// set not to count, which Settings keeps by info id and the list compared by raw id.
     func testHiddenCalendarsAndOnesSetNotToCountByInfoIDAreNeitherWatchedNorRungFor() {
         let lists = BananaService.watchLists(
             calendars: [("a@example.com", "a@example.com", false), ("a@example.com", "launches@group", true),
@@ -264,14 +252,12 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(body["ids"] as? [String], ["c|e|0", "c|e|5"])
         XCTAssertEqual(body["calendars"] as? [String], ["b", "c"])
         XCTAssertEqual(body["quiet"] as? [String], ["c|skipped"])
-        // Without a whole calendar list it says no calendars, and the service rings it for nothing.
         let partial = BananaService.request(.heldAlerts(device: "d1", report: .init(ids: [], calendars: nil, quiet: [])), host: "h", session: "s")
         XCTAssertNil(try json(partial)["calendars"])
         XCTAssertEqual(BananaService.alertEvent(infoID: GoogleCalendarIDs.eventInfoID(calendarID: "c@x", eventID: "e_1")), "c@x|e_1")
         XCTAssertNil(BananaService.alertEvent(infoID: "reminder:123"))
     }
 
-    /// Build 59 doubled the ending on a whole client id, so Google gave no code for the service.
     func testTheServerClientIdIsWholeWhicheverFormTheSettingHolds() {
         XCTAssertEqual(BananaService.fullClientID("123-abc"), "123-abc.apps.googleusercontent.com")
         XCTAssertEqual(BananaService.fullClientID("123-abc.apps.googleusercontent.com"), "123-abc.apps.googleusercontent.com")
@@ -282,8 +268,6 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertNil(BananaService.configured("NoSuchKey", in: bundle))
     }
 
-    /// The device is told to the service when something it holds changed, not on every pass:
-    /// launches sent the same registration two or three times within a second.
     func testDeviceRegistrationIsSentOnlyWhenSomethingChangedOrADayPassed() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertTrue(BananaService.registrationDue(device, session: "s1", last: nil, now: now), "never told")
@@ -315,5 +299,385 @@ final class BananaServiceTests: XCTestCase {
                        [signedOut], "every calendar: the message alone")
         XCTAssertEqual(CalendarReadProblems.summary([("Work", "Not found"), ("Family", signedOut), ("Fitness", signedOut)], calendars: 5),
                        ["Not found (Work)", signedOut + " (Family, Fitness)"])
+    }
+
+    @MainActor
+    func testConcurrentDeviceRegistrationsShareOneInFlightRequestWithoutRecursing() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var firstDevice = device
+        firstDevice.push = "token-1"
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", firstDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+        XCTAssertEqual(sent.count, 1)
+
+        let waiter = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", firstDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return true
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        await Task.yield()
+
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+        await waiter.value
+
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(registered, [firstDevice])
+    }
+
+    @MainActor
+    func testDeviceChangeMidFlightTriggersFollowUpRegistrationAfterInFlightCompletes() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var currentDevice = device
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", currentDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+
+        currentDevice.push = "abcd"
+        let waiter = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", currentDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return true
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        await Task.yield()
+
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+        await waiter.value
+
+        XCTAssertEqual(sent.map(\.push), [nil, "abcd"])
+        XCTAssertEqual(registered.map(\.push), [nil, "abcd"])
+    }
+
+    @MainActor
+    func testManyConcurrentDeviceRegistrationsCompleteWithOneRequest() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", self.device) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+
+        let waiters = (0..<10).map { _ in
+            Task { @MainActor in
+                await registrar.registerIfDue(
+                    current: { ("s1", self.device) },
+                    send: { candidate in
+                        sent.append(candidate)
+                        return true
+                    },
+                    onRegistered: { registered.append($0) }
+                )
+            }
+        }
+        await Task.yield()
+
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+        for waiter in waiters { await waiter.value }
+
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(registered.count, 1)
+    }
+
+    @MainActor
+    func testSignOutMidFlightIgnoresLateRegistrationSuccess() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var signedIn = true
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { signedIn ? ("s1", self.device) : nil },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+
+        signedIn = false
+        registrar.reset()
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertNil(registrar.last)
+        XCTAssertTrue(registered.isEmpty)
+    }
+
+    @MainActor
+    func testCancelledCreatorStillClearsInFlightForWaiters() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var currentDevice = device
+        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var sendStarted: CheckedContinuation<Void, Never>?
+        var sent: [BananaService.Device] = []
+        var registered: [BananaService.Device] = []
+
+        let first = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", currentDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return await withCheckedContinuation { continuation in
+                        continuations.append(continuation)
+                        sendStarted?.resume()
+                        sendStarted = nil
+                    }
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        if continuations.isEmpty {
+            await withCheckedContinuation { sendStarted = $0 }
+        }
+
+        currentDevice.push = "new-token"
+        let waiter = Task { @MainActor in
+            await registrar.registerIfDue(
+                current: { ("s1", currentDevice) },
+                send: { candidate in
+                    sent.append(candidate)
+                    return true
+                },
+                onRegistered: { registered.append($0) }
+            )
+        }
+        await Task.yield()
+
+        first.cancel()
+        await Task.yield()
+
+        continuations.removeFirst().resume(returning: true)
+        await first.value
+        await waiter.value
+
+        XCTAssertEqual(sent.map(\.push), [nil, "new-token"])
+        XCTAssertEqual(registered.map(\.push), [nil, "new-token"])
+    }
+
+    func testSessionKeychainAccountScopesByNormalizedHost() {
+        XCTAssertEqual(BananaService.sessionKeychainAccount(for: "beta-api.bananatheapp.com"),
+                       "banana-session:beta-api.bananatheapp.com")
+        XCTAssertEqual(BananaService.sessionKeychainAccount(for: "  API.BananaTheApp.com \n"),
+                       "banana-session:api.bananatheapp.com")
+        XCTAssertNotEqual(BananaService.sessionKeychainAccount(for: "beta-api.bananatheapp.com"),
+                          BananaService.sessionKeychainAccount(for: "api.bananatheapp.com"))
+        XCTAssertEqual(BananaService.sessionKeychainAccount(for: nil), BananaService.legacySessionKeychainAccount)
+        XCTAssertEqual(BananaService.sessionKeychainAccount(for: "   "), BananaService.legacySessionKeychainAccount)
+    }
+
+    func testResolveStoredSessionPrefersScopedSyncedFallsBackToLocalAndSurvivesTombstone() {
+        let host = "beta-api.bananatheapp.com"
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "synced-token",
+                scopedLocal: "stale-local",
+                legacySynced: "legacy-token",
+                legacyLocal: nil,
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "synced-token", source: .scopedSynced, needsKeychainRepair: true)
+        )
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "matching-token",
+                scopedLocal: "matching-token",
+                legacySynced: nil,
+                legacyLocal: nil,
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "matching-token", source: .scopedSynced, needsKeychainRepair: false)
+        )
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: nil,
+                scopedLocal: "local-token",
+                legacySynced: "legacy-token",
+                legacyLocal: nil,
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "local-token", source: .scopedLocal, needsKeychainRepair: true),
+            "if iCloud Keychain deletes the synced copy, the device stays signed in from its local copy and repairs synced"
+        )
+    }
+
+    func testResolveStoredSessionSkipsRefusedTokenButAdoptsNewerSyncedToken() {
+        let host = "beta-api.bananatheapp.com"
+        let refusedKey = BananaService.sessionRefusalKey(host: host, session: "bad-token")
+
+        XCTAssertNil(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "bad-token",
+                scopedLocal: "bad-token",
+                legacySynced: "bad-token",
+                legacyLocal: nil,
+                refusedKey: refusedKey
+            ),
+            "a refused token in synced or legacy storage must not re-sign in into a 401 loop"
+        )
+
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "fresh-token",
+                scopedLocal: "bad-token",
+                legacySynced: nil,
+                legacyLocal: nil,
+                refusedKey: refusedKey
+            ),
+            BananaService.StoredSessionResolution(session: "fresh-token", source: .scopedSynced, needsKeychainRepair: true)
+        )
+
+        let prodRefusedKey = BananaService.sessionRefusalKey(host: "api.bananatheapp.com", session: "shared-token")
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: "shared-token",
+                scopedLocal: "shared-token",
+                legacySynced: nil,
+                legacyLocal: nil,
+                refusedKey: prodRefusedKey
+            ),
+            BananaService.StoredSessionResolution(session: "shared-token", source: .scopedSynced, needsKeychainRepair: false),
+            "a refusal recorded for another host must not reject this host's session"
+        )
+    }
+
+    func testResolveStoredSessionMigratesLegacyKeyOnlyWhenScopedMissing() {
+        let host = "beta-api.bananatheapp.com"
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: nil,
+                scopedLocal: nil,
+                legacySynced: "legacy-token",
+                legacyLocal: nil,
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "legacy-token", source: .legacy, needsKeychainRepair: true)
+        )
+        XCTAssertEqual(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: nil,
+                scopedLocal: nil,
+                legacySynced: nil,
+                legacyLocal: "legacy-local",
+                refusedKey: nil
+            ),
+            BananaService.StoredSessionResolution(session: "legacy-local", source: .legacy, needsKeychainRepair: true)
+        )
+        let refusedLegacy = BananaService.sessionRefusalKey(host: host, session: "legacy-token")
+        XCTAssertNil(
+            BananaService.resolveStoredSession(
+                host: host,
+                scopedSynced: nil,
+                scopedLocal: nil,
+                legacySynced: "legacy-token",
+                legacyLocal: nil,
+                refusedKey: refusedLegacy
+            )
+        )
+    }
+
+    func testGoogleAccountCredentialLocalRefreshTokenEligibility() {
+        XCTAssertFalse(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "rt-1", grantedScopes: [], cloudOnly: true).hasLocalRefreshToken
+        )
+        XCTAssertFalse(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "", grantedScopes: [], cloudOnly: nil).hasLocalRefreshToken
+        )
+        XCTAssertFalse(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "  \n ", grantedScopes: [], cloudOnly: false).hasLocalRefreshToken
+        )
+        XCTAssertTrue(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "rt-1", grantedScopes: [], cloudOnly: nil).hasLocalRefreshToken
+        )
+        XCTAssertTrue(
+            GoogleAccountCredential(email: "a@example.com", refreshToken: "rt-1", grantedScopes: [], cloudOnly: false).hasLocalRefreshToken
+        )
     }
 }

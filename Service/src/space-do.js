@@ -1,8 +1,3 @@
-// A space on Workers: one Durable Object with SQLite storage per space, running src/space.js over
-// ctx.storage.sql (DATA-PLATFORM.md §2). Small calls go over RPC; the export streams through fetch()
-// as a Response, never as an RPC return value (32 MiB limit). Blob moves to the trash run on the
-// object's alarm, a batch at a time.
-
 import { DurableObject } from "cloudflare:workers";
 import * as space from "./space.js";
 import { spaceLimits } from "./space-budget.js";
@@ -12,7 +7,6 @@ import { r2Blobs } from "./adapters/r2.js";
 export class Space extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    // sql.exec gives a cursor; BEGIN/COMMIT aren't allowed, transactionSync is the transaction.
     this.limits = spaceLimits(env);
     this.port = {
       exec: (sql, ...args) => ctx.storage.sql.exec(sql, ...args).toArray(),
@@ -20,7 +14,6 @@ export class Space extends DurableObject {
     };
   }
 
-  /** Wiped for good (its account deleted): the mark outlives the storage the wipe emptied. */
   async closed() { return (await this.ctx.storage.get("closed")) != null; }
 
   async sync(request) {
@@ -53,7 +46,6 @@ export class Space extends DurableObject {
   async recordBlob(sha, size, at, type, spaceId, lease) {
     if (await this.closed()) return { ok: false, reason: "closed" };
     const result = space.recordBlob(this.port, sha, size, at, type, spaceId, this.limits, lease);
-    // Bytes wait UNNAMED_GRACE for a record to name them; the alarm looks then.
     if (result.ok && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Number(at) + space.UNNAMED_GRACE);
     return result;
   }
@@ -80,7 +72,6 @@ export class Space extends DurableObject {
     await this.arm();
   }
 
-  /** The alarm runs whenever there's trash to move or a wipe to finish. */
   async arm() {
     if (!space.trashPending(this.port)) return;
     await this.armNow();
@@ -91,7 +82,6 @@ export class Space extends DurableObject {
     if (alarm === null || alarm > now) await this.ctx.storage.setAlarm(now);
   }
 
-  // A batch per alarm. Failures are caught in trashStep and come back later with backoff.
   async alarm() {
     const now = Date.now();
     const unnamed = space.collectUnnamed(this.port, now);
@@ -102,7 +92,6 @@ export class Space extends DurableObject {
       await this.ctx.storage.put("closed", Date.now());
       return;
     }
-    // Trash just listed moves at once; else back when the batch or the oldest unnamed bytes are due.
     const times = [unnamed.trashed && step.next === null ? now : null, step.next, unnamed.next, space.expireRecycled(this.port,now,200)].filter((t) => t != null);
     if (times.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...times), now));
   }
@@ -113,7 +102,6 @@ export class Space extends DurableObject {
   }
 }
 
-/** deps.spaces on Workers: a space id names its object (idFromName). */
 export function doSpaces(namespace) {
   return {
     get(id) {

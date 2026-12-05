@@ -446,10 +446,14 @@ Owner, 19–20 Oct:
   - `guests` holds `(account_id, email unique, name, phone, zone, verified_at, last_seen_at)`.
   - `guest_grants` holds `(sub, account_id, email, refresh_token encrypted, scopes, status)`, a
     separate table so a host's `google_links` token is never overwritten.
-- **Recognised** (a `__Host-` cookie on `book.`, HttpOnly, Secure, SameSite=Lax, a year, stored hashed
-  in `sessions`, POSTs checked for `Origin`): the form is prefilled, with "not you?". Nothing is shown
-  from their history.
-- **Verified** (Google, or a 6-digit emailed code asked only when they want their history): upcoming
+- **Recognised** (a `__Host-` cookie on `book.`, HttpOnly, Secure, SameSite=Lax, stored hashed in
+  `sessions`, POSTs checked for `Origin` and a CSRF token): the form is prefilled, with "not you?".
+  Nothing is shown from their history. A session ends 180 days after it began, used or not: longer
+  than a web session's 30 days because it opens only the guest's own times and free/busy, and guests
+  come back rarely. After it, the browser books once as a stranger (Turnstile) and a verified guest
+  proves the email again.
+- **Verified** (Google with PKCE, or a 6-digit emailed code asked only when they want their history;
+  asking for a code passes Turnstile unless this browser booked with or proved that email): upcoming
   times, change from the list and Forget me. Automatic free/busy needs Google: the code proves the
   address, and what came from Google (a grant, a Banana person's busy times) opens only to the
   browser that proved that Google account, by its `sub`. An address can change hands; a `sub` cannot.
@@ -527,7 +531,8 @@ Owner, 19–20 Oct:
 4. **Scopes:** the exact scope name, a per-link scope check, the consent screen's status, a separate
    code exchange and redirect URI.
 5. **Abuse:** input caps and escaping, the rate-limiting binding, per-email limits; Turnstile is one
-   defence, not the only one.
+   defence, not the only one. When the binding fails, codes are refused; other limits fall back to
+   the isolate's own window.
 6. **Retention:** guest data in D1 for 30 days after the event, never in the space history.
 7. **No cross-isolate cache;** narrow re-reads.
 8. **The manage page reads the event live,** rather than trusting a reader that may not run.

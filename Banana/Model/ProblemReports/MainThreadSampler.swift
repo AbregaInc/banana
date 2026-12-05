@@ -2,24 +2,14 @@ import Foundation
 import Darwin
 import MachO
 
-/// The main thread's call stack, read from another thread while the main one is stuck: what a
-/// hang report needs and MetricKit only delivers a day later. Costs nothing until it is asked:
-/// it remembers the main thread's port once, and reads the stack only when a hang is caught.
-///
-/// The main thread is suspended for the read and nothing is allocated while it is (it may hold
-/// the allocator's lock): the frame-pointer chain is walked into a buffer made beforehand, each
-/// read through `vm_read_overwrite`, which fails instead of crashing on a bad pointer. Names and
-/// image offsets are looked up after it runs again.
 enum MainThreadSampler {
     nonisolated(unsafe) private static var mainThread: thread_act_t = 0
 
-    /// Call once, on the main thread.
     static func remember() {
         guard pthread_main_np() != 0, mainThread == 0 else { return }
         mainThread = mach_thread_self()
     }
 
-    /// Return addresses of the main thread, innermost first; empty when it couldn't be read.
     static func addresses(most: Int = 64) -> [UInt] {
         let thread = mainThread
         guard thread != 0, pthread_main_np() == 0 else { return [] }
@@ -31,8 +21,6 @@ enum MainThreadSampler {
         return Array(UnsafeBufferPointer(start: buffer, count: count))
     }
 
-    /// The stack as text: one line per frame with its image, offset and the image's UUID, which is
-    /// what `atos` needs against that build's dSYM.
     static func sample(most: Int = 64) -> String? {
         let frames = addresses(most: most)
         guard !frames.isEmpty else { return nil }
@@ -54,7 +42,6 @@ enum MainThreadSampler {
         return (lines + ["", "Binary images:"] + images.values.sorted()).joined(separator: "\n")
     }
 
-    /// The first frame that isn't the system's: what a hang groups by.
     static func signature(of sample: String) -> String? {
         let system = ["libsystem", "libdispatch", "libobjc", "libswift", "CoreFoundation", "UIKitCore", "AppKit",
                       "SwiftUI", "SwiftUICore", "Foundation", "QuartzCore", "GraphicsServices", "dyld", "???"]
@@ -93,7 +80,6 @@ enum MainThreadSampler {
         #else
         return 0
         #endif
-        // Pointer authentication bits, if any, are not part of the address.
         let mask: UInt = 0x0000_000F_FFFF_FFFF
         var n = 0
         buffer[n] = pc & mask; n += 1
@@ -107,7 +93,6 @@ enum MainThreadSampler {
             }
             guard ok == KERN_SUCCESS, read == size, frame.returnAddress != 0 else { break }
             buffer[n] = frame.returnAddress & mask; n += 1
-            // The chain only goes up the stack; anything else is a broken frame.
             guard frame.previous > fp else { break }
             fp = frame.previous
         }

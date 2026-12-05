@@ -33,8 +33,6 @@ final class WellnessModelsTests: XCTestCase {
         XCTAssertEqual(entry.totals.fatGrams, 12)
     }
 
-    // MARK: - Whole-meal aggregate confidence (natural-language food entry review summary, §2)
-
     private func item(_ name: String, confidence: Double?) -> MealItem {
         MealItem(name: name, serving: "1 serving", macros: .init(calories: 100), confidence: confidence)
     }
@@ -48,7 +46,6 @@ final class WellnessModelsTests: XCTestCase {
     }
 
     func testMealConfidenceBoundaryMatchesTheRowCutoff() {
-        // Mirrors ResolvedFoodItem.isConfident's own >= 0.9 threshold exactly.
         XCTAssertTrue(MealEntry.isConfident([item("Egg", confidence: 0.9)]))
         XCTAssertFalse(MealEntry.isConfident([item("Egg", confidence: 0.899)]))
     }
@@ -57,8 +54,6 @@ final class WellnessModelsTests: XCTestCase {
         XCTAssertTrue(MealEntry.isConfident([]))
         XCTAssertEqual(MealEntry(items: []).totals, NutritionMacros())
     }
-
-    // MARK: - Saved-meal editing (MealEntry.sanitizedItem / updating / applyingUpdate)
 
     func testSanitizedItemFillsFallbacksAndClampsOutOfRangeValues() {
         let dirty = MealItem(name: "   ", serving: "  ",
@@ -85,7 +80,7 @@ final class WellnessModelsTests: XCTestCase {
         XCTAssertEqual(updated.date, originalDate)
         XCTAssertEqual(updated.name, "Breakfast")
         XCTAssertEqual(updated.items.map(\.name), ["Oatmeal", "Berries"])
-        XCTAssertEqual(updated.totals.calories, 200) // totals recompute from the new items
+        XCTAssertEqual(updated.totals.calories, 200)
     }
 
     func testCorrectingMealTimeMovesDayWithoutLosingIdentityOrPhoto() throws {
@@ -128,10 +123,7 @@ final class WellnessModelsTests: XCTestCase {
         XCTAssertEqual(result, meals)
     }
 
-    // MARK: - MealEntry.name backward compatibility
-
     func testMealEntryDecodesAnAbsentNameAsEmpty() throws {
-        // No "name" key — exactly what wellness.json looked like before meal naming shipped.
         let json = """
         {"id":"5C9C3B6E-2B1E-4C1A-8B1E-9C1A2B1E2B1E","date":0,
         "items":[{"id":"5C9C3B6E-2B1E-4C1A-8B1E-9C1A2B1E2B12","name":"Oatmeal","serving":"1 cup",
@@ -227,9 +219,6 @@ final class WellnessModelsTests: XCTestCase {
         XCTAssertTrue(definitions.allSatisfy { $0.equipment.isSubset(of: [.bodyweight]) })
     }
 
-    /// Every supplement already on disk was written before medications existed and before the
-    /// ingredient panel was captured. Both new fields have to be additive or adding drug tracking
-    /// silently drops someone's whole schedule on first launch.
     func testASupplementWrittenBeforeMedicationsExistedStillDecodes() throws {
         let legacy = """
         {"id":"44444444-4444-4444-4444-444444444444","name":"Vitamin D","dose":"1 capsule",
@@ -267,14 +256,6 @@ final class WellnessModelsTests: XCTestCase {
         XCTAssertTrue(DeterministicWorkoutBuilder.build(preferences: preferences).exercises.isEmpty)
     }
 
-    // MARK: - wellness.json decode-and-quarantine (WellnessSnapshotLoader / WellnessSnapshot)
-    //
-    // `WellnessStore` itself pulls in sync and persistence dependencies, and its
-    // singleton would read/write the owner's real Application Support directory on first touch —
-    // so these exercise `WellnessSnapshotLoader`/`WellnessSnapshot` directly, the pure decode
-    // and quarantine logic `WellnessStore.decodeAndSort` delegates to, entirely against temp
-    // files. Never touches the real `wellness.json`.
-
     private func makeTempWellnessDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("WellnessSnapshotLoaderTests-\(UUID().uuidString)", isDirectory: true)
@@ -283,9 +264,6 @@ final class WellnessModelsTests: XCTestCase {
     }
 
     func testOneMealMissingARequiredKeyStillLoadsEveryOtherMeal() throws {
-        // "items" is MealEntry's one required field (see its init(from:) doc comment) — a meal
-        // missing it looks exactly like a corrupt record. The other two meals, and the rest of
-        // the snapshot, must still load.
         let json = """
         {"meals":[
             {"id":"11111111-1111-1111-1111-111111111111","date":0,
@@ -324,7 +302,6 @@ final class WellnessModelsTests: XCTestCase {
         let dir = try makeTempWellnessDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("wellness.json")
-        // The first supplement is missing "name" — SupplementSchedule's one required field.
         let json = """
         {"supplements":[
             {"id":"11111111-1111-1111-1111-111111111111","hour":8,"minute":0},

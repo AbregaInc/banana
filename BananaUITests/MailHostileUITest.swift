@@ -1,13 +1,7 @@
 import XCTest
 import UIKit
 
-/// Hostile and awkward use: rapid repeated actions, acting while a toast is up, backgrounding with a
-/// composer open, rotating an iPad, very long and very odd text, the largest and smallest text
-/// sizes, the keyboard over the field, a sheet dismissed halfway, places that empty. Where the
-/// design has a rule it is the oracle; where it does not, the test records what happened.
 final class MailHostileUITest: MailUITestCase {
-
-    // MARK: Rapid repeated actions
 
     func testTenDonesAsFastAsTheTestCanSwipe() {
         launch()
@@ -25,7 +19,6 @@ final class MailHostileUITest: MailUITestCase {
         snap("00-after-ten-fast")
         let left = visibleRowKeys()
         note("ten fast Dones took \(took)s; swiped \(swiped); left on screen \(left)")
-        // T18: ten presses, ten conversations, each on the row the last one left.
         XCTAssertEqual(Set(swiped).count, 10, "every swipe took a different row: \(swiped)")
         XCTAssertEqual(headerCount(), 30, "ten gone, no more and no fewer")
         for key in swiped { XCTAssertFalse(left.contains(key), "\(key) is still showing") }
@@ -45,7 +38,6 @@ final class MailHostileUITest: MailUITestCase {
         undoButton.tap()
         XCTAssertTrue(row("invite").waitForExistence(timeout: 3), "the first Undo puts invite back")
         snap("00-after-first-undo")
-        // The toast now reads "Undone" with "Undo previous: Marked Done" (T26).
         let previous = app.buttons["toast.action"].firstMatch
         let offered = previous.waitForExistence(timeout: 2)
         note("after one Undo the toast offers: \(offered ? previous.label : "nothing")")
@@ -55,7 +47,6 @@ final class MailHostileUITest: MailUITestCase {
         snap("01-after-second-undo")
         XCTAssertEqual(visibleRowKeys().prefix(2), ["q3", "invite"], "both back in their places: \(visibleRowKeys())")
         XCTAssertEqual(headerCount(), 40)
-        // A third press, with nothing left: nothing happens, and nothing is lost.
         if app.buttons["toast.action"].exists { app.buttons["toast.action"].tap() }
         if undoButton.exists { undoButton.tap() }
         Thread.sleep(forTimeInterval: 0.5)
@@ -70,8 +61,6 @@ final class MailHostileUITest: MailUITestCase {
         let send = button(MailID.send)
         XCTAssertTrue(send.waitForExistence(timeout: 10), "Send is in the footer\n\(app.debugDescription)")
         if !send.isHittable { app.swipeUp() }
-        // A point on the screen, not on the button: the second tap lands where the first did,
-        // after the button has gone with the composer.
         let frame = send.frame
         let where_ = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
         where_.tap()
@@ -79,11 +68,9 @@ final class MailHostileUITest: MailUITestCase {
         Thread.sleep(forTimeInterval: 1.5)
         snap("00-after-double-send")
         XCTAssertTrue(waitForToast(containing: "Sending", timeout: 3))
-        // The second tap landed on whatever was under the sheet: nothing else must have happened.
         XCTAssertTrue(element(MailID.conversation).exists || element(MailID.pane).exists, "still on the conversation")
         XCTAssertFalse(body.exists, "no second composer")
         let sentCards = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'nothing is really sent' OR label CONTAINS 'nothing was really sent'"))
-        // Newest first: what was sent is at the top, under the subject.
         app.swipeDown()
         let count = sentCards.count
         note("sample-sent cards after a double tap on Send: \(count)")
@@ -98,7 +85,6 @@ final class MailHostileUITest: MailUITestCase {
         launch()
         fullSwipeDone(row("q3"))
         XCTAssertTrue(waitForToast(containing: "Q3 numbers", timeout: 3))
-        // Straight away, with that toast up: another Done.
         fullSwipeDone(row("invite"))
         XCTAssertTrue(waitForToast(containing: "Invitation", timeout: 3), "the toast shows the latest change (T27)")
         snap("00-second-toast")
@@ -109,11 +95,8 @@ final class MailHostileUITest: MailUITestCase {
         snap("01-after-undo")
     }
 
-    // MARK: Backgrounding
-
     func testBackgroundingMidCompositionKeepsTheTextTheComposerAndThePlace() {
         launch()
-        // Deep in the list, so the position is something to lose.
         XCTAssertTrue(scrollToRow("flight"), "\(visibleRowKeys())")
         Thread.sleep(forTimeInterval: 0.4)
         let keysBefore = visibleRowKeys()
@@ -126,15 +109,12 @@ final class MailHostileUITest: MailUITestCase {
         snap("01-after-return")
         XCTAssertTrue(body.waitForExistence(timeout: 10), "the composer is still open after 4 s in the background\n\(app.debugDescription)")
         XCTAssertTrue(bodyText.contains("Half a thought"), "the text survived: \(bodyText)")
-        // The caret is where it was: typing lands at the end.
         body.tap()
         Thread.sleep(forTimeInterval: 0.3)
         body.typeText(" and the rest")
         XCTAssertTrue(bodyText.contains("Half a thought and the rest"), "the caret was at the end: \(bodyText)")
         snap("02-typed-after")
         if hasPane {
-            // The keyboard covers the lower half of a landscape iPad, and the list column with it:
-            // the row is looked for once the keyboard is down.
             hideKeyboard()
             Thread.sleep(forTimeInterval: 0.8)
             XCTAssertTrue(row(key).exists && row(key).isHittable, "the list is still around \(key): \(visibleRowKeys())")
@@ -145,8 +125,6 @@ final class MailHostileUITest: MailUITestCase {
             Thread.sleep(forTimeInterval: 0.5)
             let keysAfter = visibleRowKeys()
             note("list after background and back: \(keysAfter) (was \(keysBefore))")
-            // The slice restores the list by revealing the cursor row, not to the point (T46's
-            // `restoreViewport` is not carried out yet): the row is on screen, whole or in part.
             XCTAssertTrue(row(key).exists && row(key).isHittable, "the list came back around \(key) (T46)")
         }
     }
@@ -167,8 +145,6 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertEqual(wasScrolled, stillScrolled, "the reader's position survived the background (6.2.10)")
     }
 
-    /// The path he really uses on an iPad: the sidebar's Mail, in the production shell, whose tree
-    /// is discarded 2.5 s after backgrounding.
     func testBackgroundingOnTheProductionShellOnIPad() throws {
         try XCTSkipUnless(isPad, "the production shell's sidebar has Mail on an iPad only")
         MailTurn.ask(landscape: true)
@@ -176,12 +152,8 @@ final class MailHostileUITest: MailUITestCase {
         app.launchArguments = ["--ui-preview", "--dummy-health", "--disable-icloud", "--mail-fresh", "-onboardingCompleted", "YES"]
         app.launch()
         XCTAssertTrue(MailTurn.settle(app, landscape: true), "the production-shell journey requires landscape")
-        // The shell is up when its first section is named; on its side the sidebar is open and
-        // names it as a row, upright it is a button.
         let plan = app.descendants(matching: .any)["Plan"].firstMatch
         if !plan.waitForExistence(timeout: 8) {
-            // A simulator that has just been erased puts the system's question about the location
-            // over the production shell, and nothing under it can be reached until it is answered.
             let notNow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons
                 .matching(NSPredicate(format: "label BEGINSWITH[c] 'Don'")).firstMatch
             if notNow.waitForExistence(timeout: 5) { notNow.tap() }
@@ -190,7 +162,6 @@ final class MailHostileUITest: MailUITestCase {
                 XCTFail("the shell came up with its Plan button\n\(app.debugDescription)")
             }
         }
-        // On its side the sidebar is already open; upright it is behind its button.
         var mail = app.buttons["Mail"].firstMatch.exists ? app.buttons["Mail"].firstMatch : app.staticTexts["Mail"].firstMatch
         if !mail.waitForExistence(timeout: 3) {
             let toggle = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'sidebar'")).firstMatch
@@ -214,8 +185,6 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(conversationShows("Invitation: Design review", timeout: 5), "the pane shows the same conversation")
     }
 
-    // MARK: Rotation
-
     func testRotatingTheIPadWithAComposerAConversationAndThePickerOpen() throws {
         try XCTSkipUnless(isPad, "rotation is the iPad's")
         launch()
@@ -228,9 +197,7 @@ final class MailHostileUITest: MailUITestCase {
         snap("01-landscape-composer")
         XCTAssertTrue(body.waitForExistence(timeout: 5), "the composer survived the turn")
         XCTAssertTrue(bodyText.contains("Turning"), bodyText)
-        // Room for the details column in landscape, but it starts closed (direction B).
         XCTAssertFalse(element(MailID.details).exists, "the details start closed")
-        // The picker open, then turn back.
         hideKeyboard()
         button(MailID.composerSendLater).tap()
         XCTAssertTrue(element(MailID.timePicker).waitForExistence(timeout: 5))
@@ -244,7 +211,6 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(element(MailID.timePicker).waitForExistence(timeout: 5), "the picker is still open")
         XCTAssertEqual(field.value as? String, "fri 9", "with what was typed")
         XCTAssertFalse(element(MailID.details).exists, "portrait has no details column")
-        // A conversation open full width, turned both ways.
         element(MailID.timePicker).buttons["Close"].firstMatch.tap()
         element(MailID.expand).tap()
         XCTAssertTrue(element(MailID.conversation).waitForExistence(timeout: 5))
@@ -255,11 +221,8 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(body.exists, "and the reply card is still in it: \(bodyText)")
     }
 
-    // MARK: Odd text
-
     func testVeryLongSubjectEmptySubjectEmojiOnlyAndRightToLeft() {
         launch()
-        // A 300-character subject on a new message.
         element(MailID.compose).tap()
         XCTAssertTrue(toField.waitForExistence(timeout: 10))
         toField.tap()
@@ -281,14 +244,12 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(waitForToast(containing: "Sending", timeout: 3), "a long subject and an emoji body send")
         snap("01-long-subject-sent")
         Thread.sleep(forTimeInterval: 0.5)
-        // Its row, in Done (a sent new message is a conversation of its own, out of the inbox).
         show(place: "Done")
         Thread.sleep(forTimeInterval: 0.8)
         snap("02-done-with-long-subject")
         let keys = visibleRowKeys()
         note("Done after sending a new message: \(keys)")
 
-        // No subject at all: sent without a question (6.3.3).
         show(place: "Inbox")
         Thread.sleep(forTimeInterval: 0.4)
         element(MailID.compose).tap()
@@ -305,7 +266,6 @@ final class MailHostileUITest: MailUITestCase {
         snap("03-no-subject-sent")
         Thread.sleep(forTimeInterval: 0.5)
 
-        // Right-to-left, in a reply to the Hebrew conversation.
         XCTAssertTrue(scrollToRow("rtl"), "\(visibleRowKeys())")
         if hasPane { row("rtl").tap(); Thread.sleep(forTimeInterval: 0.5) } else { openConversation("rtl") }
         reply("Reply")
@@ -343,7 +303,6 @@ final class MailHostileUITest: MailUITestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
         if allow.waitForExistence(timeout: 2) { allow.tap() }
         Thread.sleep(forTimeInterval: 0.8)
-        // A trailing comma commits the lot to chips.
         toField.typeText(",")
         let start = Date()
         let hundredth = chip("person100@many.example")
@@ -366,10 +325,8 @@ final class MailHostileUITest: MailUITestCase {
         launch(open: "q3", state: "reply")
         XCTAssertTrue(body.waitForExistence(timeout: 10))
         let paragraph = "This is a long paragraph that is pasted in whole, to see what the editor does with a great deal of text at once. "
-        let big = String(repeating: paragraph, count: 180)   // about 20,000 characters
+        let big = String(repeating: paragraph, count: 180)
         UIPasteboard.general.string = big
-        // A point near the top of the editor, not its middle: on an iPad on its side the keyboard
-        // covers the lower part of the editor, and a press at its centre is a press on a key.
         let top = body.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.05))
         top.tap()
         Thread.sleep(forTimeInterval: 0.3)
@@ -386,10 +343,6 @@ final class MailHostileUITest: MailUITestCase {
         note("pasting \(big.count) characters took \(took)s; landed: \(landed)")
         snap("00-big-paste")
         XCTAssertTrue(landed, "the text is in the editor: \(bodyText.count) characters")
-        // The clock includes the 2 s the test waits for an "Allow Paste" alert, which the system
-        // shows only on the first paste, so a bound of 5 s sat inside the noise of that wait (4.99 s
-        // on the phone, 5.27 s on the iPad, with nothing else different). A stalled editor is a
-        // hang of many seconds; that is what this is here to catch.
         XCTAssertLessThan(took, 15, "the paste did not stall the editor")
         hideKeyboard()
         app.swipeUp()
@@ -400,13 +353,10 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(waitForToast(containing: "Sending", timeout: 5))
     }
 
-    // MARK: Text sizes
-
     func testTheLargestTextSizeKeepsRowsApart() {
         launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         snap("00-xxxl-inbox")
         let keys = visibleRowKeys()
-        // At this size a row is near 250 points: one whole row on a phone's screen is the truth.
         XCTAssertGreaterThanOrEqual(keys.count, 1, "\(keys)")
         let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
         let callout = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits).lineHeight
@@ -421,7 +371,6 @@ final class MailHostileUITest: MailUITestCase {
         reply("Reply")
         Thread.sleep(forTimeInterval: 0.8)
         snap("02-xxxl-composer")
-        // The row labels keep to one line each (To, From, Subject).
         let subject = app.staticTexts["Subject"].firstMatch
         XCTAssertTrue(subject.waitForExistence(timeout: 3))
         XCTAssertLessThan(subject.frame.height, subheadline * 1.6, "the Subject label is one line, not one letter a line")
@@ -438,8 +387,6 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(body.exists)
     }
 
-    // MARK: The keyboard and the sheet
-
     func testTheKeyboardAndWhereSendIs() throws {
         try XCTSkipIf(hasPane, "the sheet and the keyboard over it are the phone's")
         launch(open: "q3", state: "reply")
@@ -453,10 +400,8 @@ final class MailHostileUITest: MailUITestCase {
         let keyboard = app.keyboards.firstMatch.frame
         let sendVisible = send.exists && send.isHittable && send.frame.maxY < keyboard.minY
         note("with the keyboard up, Send is reachable without dismissing it: \(sendVisible); keyboard top \(keyboard.minY), send \(send.frame)")
-        // The caret's line is above the keyboard: the editor keeps what is typed in view.
         let caretLine = app.staticTexts["line eight"].firstMatch
         if !sendVisible {
-            // Can Send be reached by scrolling the sheet, with the keyboard still up?
             app.swipeUp()
             Thread.sleep(forTimeInterval: 0.5)
             snap("01-scrolled-with-keyboard")
@@ -491,8 +436,6 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(body.waitForExistence(timeout: 10))
         XCTAssertTrue(bodyText.contains("Halfway."), "Continue reopens it with its text: \(bodyText)")
     }
-
-    // MARK: Places that empty
 
     func testEmptyingTheInboxWithDones() {
         launch()

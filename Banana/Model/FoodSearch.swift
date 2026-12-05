@@ -1,20 +1,6 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// Finding a food by name and adding it at an amount — "Trader Joe's cut and peeled carrots",
-/// "mini scallops" — without a photo, a barcode or a model's guess. Three places, best first:
-///
-/// - **Yours:** what you've logged before, at your usual amount, and the packages you've scanned,
-///   matched by name — and whatever you picked for these words last time (`FoodSearchPicks`).
-///   The more you log, the more of what you search for is already here.
-/// - **Foods:** Banana's bundled USDA foods, offline (`FoodDatabase`). A brand in the words is left
-///   out of this search: Trader Joe's carrots are carrots.
-/// - **Products:** packaged products — the bundled USDA branded ones and, online, Open Food Facts
-///   — of the brand named, when one is (`brand(in:index:)`).
-///
-/// Every result has numbers per 100 g and real household measures, so the amount is chosen
-/// ("1 cup", "10 baby carrots", grams) and everything follows it. Pure, for tests; where it looks
-/// is `FoodSearchSources`.
 enum FoodSearch {
     enum Section: Int, CaseIterable, Hashable, Sendable {
         case yours, foods, products
@@ -32,17 +18,12 @@ enum FoodSearch {
         var id: String
         var section: Section
         var name: String
-        /// "Had 6 times · usually 85 g", "USDA · 41 kcal per 100 g".
         var detail: String
-        /// It at the amount it starts at — `start`.
         var item: MealItem
-        /// Household measures to choose the amount in, most common first. Empty for something of
-        /// yours logged without a weight: its amount is a number of what was logged.
         var portions: [FoodPortion]
         var start: Amount
     }
 
-    /// How much: a count of a measure, of grams, of ounces, or of what was logged.
     struct Amount: Hashable, Sendable {
         enum Unit: Hashable, Sendable { case portion(FoodPortion), grams, ounces, servings }
         var count: Double
@@ -51,13 +32,8 @@ enum FoodSearch {
 
     static let ounce = 28.3495
 
-    // MARK: - Words
-
     private static let filler: Set<String> = ["a", "an", "and", "the", "of", "with", "in", "on", "some", "my", "from", "at"]
 
-    /// Lowercased, diacritics folded, apostrophes closed up ("Joe's" → "joes"), plurals singular
-    /// ("carrots" → "carrot", "joes" → "joe"), filler and bare numbers dropped. `singular: false`
-    /// keeps plurals, for a search sent as typed.
     static func words(_ text: String, singular: Bool = true) -> [String] {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
             .replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "\u{2019}", with: "")
@@ -72,30 +48,20 @@ enum FoodSearch {
         return String(word.dropLast())
     }
 
-    /// The same words in any order, for remembering what was picked for them.
     static func key(_ query: String) -> String { words(query).sorted().joined(separator: " ") }
 
-    // MARK: - Brands
-
     struct Brand: Hashable, Sendable {
-        /// As products are labelled: "Trader Joe's".
         var name: String
-        /// The words of it a search used, folded: ["trader", "joe"].
         var words: [String]
     }
 
-    /// Every way a search may name a brand — its first two or three words ("trader joe", "whole
-    /// foods market"), or its one word when that word is only ever a brand ("chobani") — to the
-    /// brand as labelled. Built once from the bundled products' brands.
     struct BrandIndex: Sendable {
         var phrases: [String: String] = [:]
 
-        /// Short names people use.
         static let aliases = ["tj": "Trader Joe's", "tjs": "Trader Joe's"]
 
         init(phrases: [String: String] = [:]) { self.phrases = phrases }
 
-        /// `brands` with how many products each has: the most-sold wins a phrase two share.
         init(brands: [(name: String, products: Int)], brandWords: Set<String>) {
             for (name, _) in brands.sorted(by: { $0.products > $1.products }) {
                 let label = FoodSearch.label(brand: name)
@@ -109,7 +75,6 @@ enum FoodSearch {
         }
     }
 
-    /// "TRADER JOE'S" → "Trader Joe's"; "Whole Foods Market, Inc." → "Whole Foods Market".
     static func label(brand: String) -> String {
         var name = brand.trimmingCharacters(in: .whitespacesAndNewlines)
         let suffixes = [", inc.", ", inc", " inc.", " inc", ", llc", " llc", " co.", " corp.", " corp", " company", ", ltd", " ltd"]
@@ -124,7 +89,6 @@ enum FoodSearch {
         if name.lowercased().hasPrefix("the ") { name = String(name.dropFirst(4)) }
         let letters = name.filter(\.isLetter)
         if !letters.isEmpty, letters == letters.uppercased() {
-            // Capitalise each word, leaving what follows an apostrophe small ("Joe's", not "Joe'S").
             name = name.split(separator: " ").map { word in
                 word.prefix(1).uppercased() + word.dropFirst().lowercased()
             }.joined(separator: " ")
@@ -132,7 +96,6 @@ enum FoodSearch {
         return name
     }
 
-    /// A brand's first one, two and three words, folded, each with the label up to there.
     static func prefixes(of label: String) -> [(phrase: String, prefix: String)] {
         var out: [(String, String)] = []
         var folded: [String] = []
@@ -148,9 +111,6 @@ enum FoodSearch {
         return out
     }
 
-    /// The brand a search names, at its start ("trader joes carrots") or its end ("carrots from
-    /// trader joes"), and the words left: the food. Never the whole search, and never words that
-    /// name a food (`isFood`): "baby carrots raw" is carrots, whatever some company is called.
     static func brand(in query: String, index: BrandIndex,
                       isFood: (String) -> Bool = { _ in false }) -> (brand: Brand, food: [String])? {
         let all = words(query)
@@ -167,8 +127,6 @@ enum FoodSearch {
         return nil
     }
 
-    /// Whether some of these foods are named by every one of the words: "baby carrot" is
-    /// "Carrots, baby, raw"; "trader joe" names nothing.
     static func names(_ phrase: String, among matches: [FoodMatch]) -> Bool {
         let wanted = Set(words(phrase))
         return !wanted.isEmpty && matches.contains {
@@ -176,9 +134,6 @@ enum FoodSearch {
         }
     }
 
-    // MARK: - Amounts
-
-    /// Grams of an amount; nil for a count of what was logged.
     static func grams(_ amount: Amount) -> Double? {
         switch amount.unit {
         case .portion(let portion): amount.count * portion.grams
@@ -188,8 +143,6 @@ enum FoodSearch {
         }
     }
 
-    /// The result as an item at an amount, under the name given (its own when blank). Numbers
-    /// from a database follow the weight; something of yours without one scales by the count.
     static func item(_ result: Result, amount: Amount, name: String) -> MealItem {
         var item = result.item
         item.id = UUID()
@@ -205,7 +158,6 @@ enum FoodSearch {
         return item
     }
 
-    /// "1½ cups · 180 g", "3 oz · 85 g", "120 g", "2 × 1 bowl".
     static func serving(_ amount: Amount, base: String = "") -> String {
         let count = number(amount.count)
         switch amount.unit {
@@ -223,14 +175,12 @@ enum FoodSearch {
         }
     }
 
-    /// Measures whose first word is the thing counted: "1 cup chopped" → "2 cups chopped".
     private static let unitWords: Set<String> = [
         "cup", "tablespoon", "teaspoon", "slice", "piece", "serving", "stick", "container", "package",
         "can", "bottle", "bar", "link", "patty", "fillet", "bowl", "plate", "scoop", "handful", "pouch",
     ]
     private static let abbreviations: Set<String> = ["oz", "g", "tbsp", "tsp", "ml", "lb", "fl", "cups", "pieces"]
 
-    /// "1 baby carrot" at 10 → "10 baby carrots"; "typical portion" at 2 → "2 × typical portion".
     static func counted(_ label: String, count: String) -> String {
         guard label.hasPrefix("1 ") else { return "\(count) \u{00D7} \(label)" }
         var rest = String(label.dropFirst(2))
@@ -258,7 +208,6 @@ enum FoodSearch {
         return word + "s"
     }
 
-    /// ¼, ½, 1¾, 2, 0.3.
     static func number(_ value: Double) -> String {
         let whole = Int(value)
         let fraction = value - Double(whole)
@@ -270,8 +219,6 @@ enum FoodSearch {
         return value.formatted(.number.precision(.fractionLength(0...2)))
     }
 
-    /// One step more or less: a quarter of a measure under one, a half above; 1 oz; grams by
-    /// 1 under 20 g, 5 under 100 g and 10 above — a sheet of seaweed is 3 g, a bowl of rice 200.
     static func stepped(_ amount: Amount, by direction: Int) -> Amount {
         var amount = amount
         let step: Double
@@ -287,8 +234,6 @@ enum FoodSearch {
         return amount
     }
 
-    /// The same weight in another unit, rounded to what that unit counts in: whole grams, a
-    /// quarter of a measure or an ounce. A count of what was logged can't be weighed: it stays.
     static func converted(_ amount: Amount, to unit: Amount.Unit) -> Amount {
         guard let grams = grams(amount) else { return Amount(count: amount.count, unit: unit) }
         switch unit {
@@ -301,12 +246,8 @@ enum FoodSearch {
         }
     }
 
-    /// Where a result starts: your usual weight in the measure it was logged in, when that's one
-    /// of its measures and the weight is close to a quarter of it (so the amount isn't changed by
-    /// saying it), else in grams; for a database food its first measure, else 100 g.
     static func startAmount(portions: [FoodPortion], grams: Double?, serving: String = "") -> Amount {
         if let grams, grams > 0 {
-            // The measure the serving names: "1½ cups · 180 g" is in cups.
             let logged = Set(words(serving))
             let named = portions.filter { $0.grams > 0 && !words($0.label).isEmpty && Set(words($0.label)).isSubset(of: logged) }
             if let portion = named.max(by: { words($0.label).count < words($1.label).count }) {
@@ -320,17 +261,11 @@ enum FoodSearch {
         return Amount(count: 100, unit: .grams)
     }
 
-    // MARK: - The amount of something in a meal
-
-    /// What an amount can be counted in: the food's own measures, then grams and ounces — or,
-    /// for something with no weight, only servings of what was logged.
     static func units(portions: [FoodPortion], weighable: Bool) -> [Amount.Unit] {
         guard weighable else { return [.servings] }
         return portions.filter { $0.grams > 0 }.map { .portion($0) } + [.grams, .ounces]
     }
 
-    /// A measure as named beside its count: "regular · 200 g", "cup, sliced · 104 g", "grams",
-    /// "× 1 can". `serving`: one of what was logged, for something counted in servings.
     static func unitName(_ unit: Amount.Unit, serving: String = "") -> String {
         switch unit {
         case .portion(let portion):
@@ -344,8 +279,6 @@ enum FoodSearch {
         }
     }
 
-    /// A measure as a chip to tap: "g", "oz", "cup", "regular", "package" — the count and what
-    /// one weighs are beside it (`unitName`).
     static func unitChip(_ unit: Amount.Unit) -> String {
         switch unit {
         case .portion(let portion):
@@ -357,19 +290,13 @@ enum FoodSearch {
         }
     }
 
-    /// Where something already in a meal starts: in the measure its serving names when saying so
-    /// doesn't change its weight ("1/2 cup · 60 g" is ½ cup), else in grams. Something without a
-    /// weight is one of what was logged.
     static func amount(of item: MealItem, portions: [FoodPortion]) -> Amount {
         guard let grams = item.grams, grams > 0 else {
-            // A food whose numbers follow its weight, with no weight yet: grams, to be said.
             return item.reference != nil ? Amount(count: 0, unit: .grams) : Amount(count: 1, unit: .servings)
         }
         return startAmount(portions: portions, grams: grams, serving: item.serving)
     }
 
-    /// Something in a meal at another amount. With a weight its numbers follow it (from its food
-    /// when it has one); counted in servings, it's `base` — as first logged — times the count.
     static func item(_ item: MealItem, at amount: Amount, base: MealItem) -> MealItem {
         if let grams = grams(amount), item.reference != nil || (item.grams ?? 0) > 0 {
             var updated = item.withGrams(grams)
@@ -383,10 +310,6 @@ enum FoodSearch {
         return updated
     }
 
-    // MARK: - Which foods
-
-    /// The word a search is about: the last of its food's words, before any "with" — "carrot"
-    /// of "trader joes cut and peeled carrots", "oatmeal" of "oatmeal with blueberries".
     static func head(of query: String, brand: Brand?) -> String? {
         let lowered = " " + query.lowercased() + " "
         let main = lowered.components(separatedBy: " with ").first ?? lowered
@@ -395,10 +318,6 @@ enum FoodSearch {
         return food.last ?? words(query).last
     }
 
-    /// The foods worth showing for a search: those with its head word as a whole word ("Carrots,
-    /// raw", not "Lamb, NS as to cut"; "Scallops, fried", not "Potato, scalloped"), each name
-    /// once, the ones named for it ("Carrots, …") before those that only have some ("Peas and
-    /// carrots"). When none has it, the database's own order.
     static func focused(_ matches: [FoodMatch], head: String?, limit: Int) -> [FoodMatch] {
         var seen = Set<String>()
         let unique = matches.filter { seen.insert($0.reference.name.lowercased()).inserted }
@@ -413,9 +332,6 @@ enum FoodSearch {
         return Array(ordered.prefix(limit))
     }
 
-    // MARK: - From the database
-
-    /// A bundled USDA food or product as a result, at its first measure.
     static func result(_ match: FoodMatch, section: Section) -> Result {
         let start = startAmount(portions: match.portions, grams: nil)
         let grams = grams(start) ?? 100
@@ -426,8 +342,6 @@ enum FoodSearch {
                       detail: section == .products ? "USDA branded" : "USDA", item: item, portions: match.portions, start: start)
     }
 
-    /// Bundled matches split into foods and products, each `focused` on the head word; with a
-    /// brand named, only that brand's products.
     static func split(_ matches: [FoodMatch], brand: Brand?, head: String?, limit: Int) -> (foods: [Result], products: [Result]) {
         let generic = matches.filter { !$0.reference.id.hasPrefix("branded:") }
         var branded = matches.filter { $0.reference.id.hasPrefix("branded:") }
@@ -440,14 +354,8 @@ enum FoodSearch {
                 }.map { result($0, section: .products) })
     }
 
-    // MARK: - Open Food Facts
-
     static let searchFields = "code,product_name,brands,nutriments,serving_quantity,serving_size,product_quantity"
 
-    /// The search sent to Open Food Facts. With a brand: the food's last word — its head noun,
-    /// in English — of that brand ("carrots AND brands:\"trader joe's\""): its search can't OR
-    /// words together, and a brand's whole range is short enough to rank here. Without one: the
-    /// words, kept below only when a product's name has every one.
     static func onlineURL(_ query: String, brand: Brand?) -> URL? {
         var typed = words(query, singular: false)
         if let brand { typed = typed.filter { !brand.words.contains(singular($0)) } }
@@ -469,15 +377,10 @@ enum FoodSearch {
         return components?.url
     }
 
-    /// Open Food Facts' answer as results: products with calories per 100 g whose names have a
-    /// word of the food (every word, without a brand), each once — those that are the food
-    /// first, then the best covered, at most `limit`.
     static func products(fromSearch data: Data, food: [String], brand: Brand?, limit: Int = 8) -> [Result] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let hits = object["hits"] as? [[String: Any]] else { return [] }
         struct Ranked { var result: Result; var about: Bool; var covered: Int; var extra: Int; var order: Int }
-        // A product is about what its name ends in: "Organic Whole Carrots" are carrots, "Carrot
-        // Ginger Soup" is soup.
         let head = food.last
         var ranked: [Ranked] = []
         var seen = Set<String>()
@@ -527,8 +430,6 @@ enum FoodSearch {
         }.prefix(limit).map(\.result)
     }
 
-    /// "Spinach Dip - Trader Joe's - Trader Joe's" → "Spinach Dip": the parts that are only the
-    /// brand go. Nil when nothing else is left.
     static func productName(_ raw: String?, brands: [String]) -> String? {
         guard let raw else { return nil }
         let brandKeys = Set(brands.map { key($0) })
@@ -547,7 +448,6 @@ enum FoodSearch {
         return []
     }
 
-    /// A number Open Food Facts may send as a number or a string.
     private static func numeric(_ value: Any?) -> Double? {
         let number: Double?
         if let value = value as? Double { number = value }
@@ -557,12 +457,6 @@ enum FoodSearch {
         return number.flatMap { $0.isFinite ? $0 : nil }
     }
 
-    // MARK: - Yours
-
-    /// What you've logged that the words name — by its name, or the food behind it — and your
-    /// scanned packages, at your usual amount. Anything picked for these words before comes first,
-    /// then the most had. A brand in the words needn't be in the name: "Trader Joe's carrots"
-    /// finds the carrots you logged.
     static func yours(_ query: String, meals: [MealEntry], myFoods: [MyFood], picked: [String: Int],
                       brand: Brand?, portions: (String) -> [FoodPortion] = { _ in [] },
                       now: Date = Date(), limit: Int = 6) -> [Result] {
@@ -593,7 +487,6 @@ enum FoodSearch {
             let item = tally.last.item
             let picks = item.reference.map { picked[$0.id] ?? 0 } ?? 0
             guard picks > 0 || named([item.name, item.reference?.name ?? ""]) else { continue }
-            // Your usual amount: the middle of the last few weights.
             var usual = item
             let recent = tally.grams.suffix(5).sorted()
             if !recent.isEmpty, let grams = usual.grams, grams > 0 {
@@ -616,7 +509,6 @@ enum FoodSearch {
             let picks = picked[myFood.reference.id] ?? 0
             guard found[key] == nil, picks > 0 || named([myFood.name] + myFood.standsFor) else { continue }
             let measures = MyFoods.measures(myFood)
-            // One serving, when its package says one; else no amount yet — to be said.
             let start = myFood.servingStated && !measures.isEmpty
                 ? Amount(count: 1, unit: .portion(measures[0])) : Amount(count: 0, unit: .grams)
             let startGrams = grams(start) ?? 0
@@ -633,7 +525,6 @@ enum FoodSearch {
         }.prefix(limit).map(\.result)
     }
 
-    /// What you usually have around now, as results: for an empty search.
     static func usual(_ foods: [UsualFoods.Food], portions: (String) -> [FoodPortion] = { _ in [] },
                       limit: Int = 8) -> [Result] {
         foods.prefix(limit).map { food in
@@ -647,7 +538,6 @@ enum FoodSearch {
         }
     }
 
-    /// Picked results first, in how often; the rest as they were.
     static func pickedFirst(_ results: [Result], picked: [String: Int]) -> [Result] {
         guard !picked.isEmpty else { return results }
         return results.enumerated().sorted { a, b in

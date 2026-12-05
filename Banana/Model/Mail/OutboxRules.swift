@@ -1,12 +1,9 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Message-level assertions; never issue a thread mutation that can sweep in a later reply.
 enum OutboxRules {
     enum Failure: Error { case unsupportedChange, invalidLabels }
 
-    /// `bananaLabelIDs`: this account's own labels Gmail already has, name → id (section 8). A Banana
-    /// label it does not have yet is named (`name:<name>`) and delivery creates it (6.5 step 2).
     static func assertions(for change: MailChange, account: String, messages: [MessageFacts], asOf: Int64,
                            bananaLabelIDs: [String: String] = [:]) throws -> [Assertion] {
         let eligible = messages.filter {
@@ -24,8 +21,6 @@ enum OutboxRules {
             }
         }
         let last = eligible.last.map { [$0] } ?? []
-        /// Any change of his that takes a conversation out of the inbox also ends what a snooze left
-        /// on it, so nothing of it is left to fire (8.2, E-5). `keeping`: the snooze being made now.
         func endSnooze(keeping: String? = nil) {
             for message in eligible {
                 for ref in BananaLabelRules.snoozeRefs(message) where ref != keeping { set(ref, false, on: [message]) }
@@ -51,17 +46,13 @@ enum OutboxRules {
             guard !to.isEmpty, from != "", to != (from ?? "INBOX") else { throw Failure.invalidLabels }
             set(to, true, on: eligible); set(from ?? "INBOX", false, on: eligible); endSnooze()
         case .snooze(let until, let ifNoReply):
-            // "If no reply" is Waiting/<t> (8.1, P19b), which is not built: never a plain snooze in disguise.
             guard !ifNoReply else { throw Failure.unsupportedChange }
-            // Out of the inbox, with the time it comes back in a label's name; any other snooze and a
-            // Returned from an earlier one go, so two devices that snoozed offline converge (8.2).
             let ref = BananaLabelRules.ref(BananaLabelRules.snoozedName(until: until), ids: bananaLabelIDs)
             set(ref, true, on: eligible); set("INBOX", false, on: eligible)
             endSnooze(keeping: ref)
         case .unsnooze:
             endSnooze(); set("INBOX", true, on: last)
         case .mute:
-            // Mute needs rule 6 (replies kept out of the inbox) running somewhere; not built.
             throw Failure.unsupportedChange
         }
         return result

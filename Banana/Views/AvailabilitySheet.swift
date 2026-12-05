@@ -5,9 +5,6 @@ import UIKit
 import AppKit
 #endif
 
-/// Share availability: pick a meeting length and a range of days, get a paragraph of open times
-/// to paste into an email. Reads the timeline Banana already has — no extra calendar fetch — so
-/// it opens instantly and agrees with the grid behind it.
 struct AvailabilitySheet: View {
     @ObservedObject private var store = OccurrenceStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -31,11 +28,8 @@ struct AvailabilitySheet: View {
         return r
     }
 
-    /// Busy means what write-back would advertise as busy: meetings not marked free, plus
-    /// Banana's own busy blocks (travel, scheduled work). Cues, tasks and alarms are not busy.
     static func busyIntervals(in occurrences: [Occurrence]) -> [DateInterval] {
         occurrences.compactMap { occurrence in
-            // A day blocked all day offers none of it.
             if occurrence.blocksWholeDay, let end = occurrence.end, end > occurrence.start {
                 return DateInterval(start: occurrence.start, end: end)
             }
@@ -65,7 +59,6 @@ struct AvailabilitySheet: View {
         let text = self.text
         NavigationStack {
             Form {
-                // The booking link first: guests pick a time themselves, live.
                 Section { CopyBookingLinkButton() }
                 Section {
                     Picker("Meeting length", selection: $durationMinutes) {
@@ -113,8 +106,6 @@ struct AvailabilitySheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     #if os(iOS)
-                    // One verb: the system's share sheet, which has Copy in it. Copy here and a
-                    // second share button at the bottom were two ways to do one thing.
                     ShareLink(item: text) { Text("Share") }.sheetConfirm()
                         .accessibilityIdentifier("availability.copy")
                     #else
@@ -155,9 +146,6 @@ struct AvailabilitySheet: View {
 }
 
 #if os(macOS)
-/// The Mac's share-availability panel: a right-hand drawer beside the week, like the event
-/// inspector, so the times being offered are visible on the calendar while you choose them
-/// (see `OfferedSlotsOverlay`). Same settings as the iPhone sheet, stored under the same keys.
 struct MacAvailabilityPanel: View {
     @ObservedObject private var store = OccurrenceStore.shared
     @ObservedObject private var booking = BookingCenter.shared
@@ -201,7 +189,6 @@ struct MacAvailabilityPanel: View {
             }
             .padding(DS.Space.l)
 
-            // The booking link first: guests pick a time themselves, live.
             if booking.isAvailable, booking.shareURL != nil {
                 CopyBookingLinkButton()
                     .buttonStyle(.secondary)
@@ -293,7 +280,6 @@ struct MacAvailabilityPanel: View {
         .onChange(of: slots) { _, new in nav.offeredSlots = new }
     }
 
-    /// One setting: icon, label, control — the icon column lines every row up, as in an inspector.
     private func row(_ symbol: String, _ label: String, @ViewBuilder control: () -> some View) -> some View {
         HStack(spacing: DS.Space.m) {
             Image(systemName: symbol)

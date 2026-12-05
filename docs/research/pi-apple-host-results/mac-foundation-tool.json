@@ -2,8 +2,8 @@
   "mode": "foundation-tool",
   "availability": {
     "reason": "available",
-    "available": true,
-    "contextWindow": 4096
+    "contextWindow": 4096,
+    "available": true
   },
   "modelCalls": 2,
   "toolCalls": 1,
@@ -18,7 +18,7 @@
   "results": [
     {
       "role": "toolResult",
-      "toolCallId": "EAD0710E-48BD-42A9-8677-CA6BB9703471",
+      "toolCallId": "050F1920-C4BF-4674-B171-8B22E49DD2FA",
       "toolName": "banana_probe",
       "content": [
         {
@@ -27,8 +27,8 @@
         }
       ],
       "isError": false,
-      "durationMs": 0,
-      "timestamp": 1792821929100
+      "durationMs": 6,
+      "timestamp": 1796109995469
     }
   ]
 }

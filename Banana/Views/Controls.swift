@@ -1,24 +1,5 @@
 import SwiftUI
 
-// One look for each control (DESIGN-SYSTEM.md, "One look for each control").
-//
-// Every control here is the system's, with the app's choices set once: which system style a job
-// gets, its size and its shape. A page never draws a button, a chip or a field of its own. The
-// system then draws them the way the OS it runs on draws them.
-
-// MARK: - Buttons
-
-/// The app's buttons: `.primary`, `.secondary` and `.quiet`, each in three sizes.
-///
-/// - `.primary`: the one main action of a page, a sheet's content or a card. Filled, ink on the
-///   accent (the system's white label is 2.3:1 on Banana's orange).
-/// - `.secondary`: an action beside or under it. The system's bordered button.
-/// - `.quiet`: the way out ("Not now"). Words alone, in the secondary colour.
-/// - `.inline`: a small action in a line of text or a dense row ("Undo", "Edit"). Words alone,
-///   in the accent.
-///
-/// Sizes: `.page` is full width at the bottom of a page or sheet; the plain one sits on a card or
-/// in a row; `.small` sits inside a line or a dense card.
 struct AppButtonStyle: PrimitiveButtonStyle {
     enum Kind { case primary, secondary, quiet, inline }
     enum Size { case page, regular, small }
@@ -27,9 +8,7 @@ struct AppButtonStyle: PrimitiveButtonStyle {
     var size: Size = .regular
     var fill: Color = DS.Palette.accent
     var label: Color = DS.Palette.onAccent
-    /// A hairline, for a button that is the colour of the page (Google's white one).
     var outline: Color?
-    /// A rounded rectangle of this radius instead of the capsule (the first run's buttons).
     var cornerRadius: CGFloat? = nil
 
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
@@ -38,8 +17,6 @@ struct AppButtonStyle: PrimitiveButtonStyle {
             configuration.label
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: size == .page ? .infinity : nil)
-                // A finger's target, whatever the size the system draws at (its regular
-                // bordered button is 34 points tall on a phone).
                 .frame(minHeight: labelHeight)
         }
         .controlSize(size == .page ? .large : size == .small ? .small : .regular)
@@ -63,7 +40,6 @@ struct AppButtonStyle: PrimitiveButtonStyle {
         case .quiet:
             button.buttonStyle(.borderless).foregroundStyle(.secondary)
         case .inline:
-            // A Mac's borderless button is grey; its link is the accent.
             #if os(macOS)
             button.buttonStyle(.link)
             #else
@@ -97,10 +73,7 @@ extension PrimitiveButtonStyle where Self == AppButtonStyle {
 }
 
 extension View {
-    /// A button that is only a symbol, inside content (not a toolbar, which sizes its own): the
-    /// system's borderless button on a full-size target.
     func iconButton() -> some View {
-        // A pointer needs less than a finger.
         #if os(macOS)
         buttonStyle(.borderless)
         #else
@@ -111,10 +84,6 @@ extension View {
     }
 }
 
-// MARK: - Choices
-
-/// One of a few choices that can each be on or off (weekdays, a filter): the system's toggle
-/// button, as a capsule. For one choice out of a few, use a `Picker`.
 struct ChoiceChip<Label: View>: View {
     @Binding var isOn: Bool
     @ViewBuilder var label: Label
@@ -127,7 +96,6 @@ struct ChoiceChip<Label: View>: View {
     }
 }
 
-/// A word or two that says what something is (a state, a count, a kind). Not tappable.
 struct Tag: View {
     let text: String
     var systemImage: String?
@@ -146,8 +114,6 @@ struct Tag: View {
     }
 }
 
-/// Which days are on after one is tapped (`WeekdayToggleRow`). Unless the row may be left with
-/// no day, the last one stays on.
 enum WeekdaySelection {
     static func toggled<Day: Hashable>(_ day: Day, in selection: Set<Day>, allowsEmpty: Bool) -> Set<Day> {
         guard canToggle(day, in: selection, allowsEmpty: allowsEmpty) else { return selection }
@@ -161,10 +127,6 @@ enum WeekdaySelection {
     }
 }
 
-// MARK: - Clock time
-
-/// The one way to set a clock time: the system's compact hour-and-minute field, in five-minute
-/// steps. (the author, 11 Oct 2026: "we need five minutes steppers it can't be one minute".)
 struct TimeField: View {
     private let title: String
     @Binding private var selection: Date
@@ -176,15 +138,12 @@ struct TimeField: View {
         range = nil
     }
 
-    /// Between two times of the same day (`ClockTime.range`).
     init(_ title: String, selection: Binding<Date>, in range: ClosedRange<Date>) {
         self.title = title
         _selection = selection
         self.range = range
     }
 
-    /// The system's wheels, for a page whose whole question is the time (onboarding's wake
-    /// and wind-down). A row in a form is the compact field.
     func wheels() -> TimeField {
         var copy = self
         copy.showsWheels = true
@@ -195,7 +154,6 @@ struct TimeField: View {
 
     var body: some View {
         #if os(macOS)
-        // The Mac's field steps by single minutes; `FiveMinuteGrid.stepped` makes them fives.
         if let range {
             DatePicker(title, selection: FiveMinuteGrid.binding($selection), in: range, displayedComponents: .hourAndMinute)
         } else {
@@ -217,8 +175,6 @@ struct TimeField: View {
     }
 }
 
-/// The one way to set a day and a time together (an event's start, an alarm, when a meal was
-/// eaten): the system's compact field, in the same five-minute steps.
 struct MomentField: View {
     private let title: String
     @Binding private var selection: Date
@@ -247,16 +203,13 @@ struct MomentField: View {
 }
 
 extension FiveMinuteGrid {
-    /// A binding whose every change lands on the grid (`stepped`).
     static func binding(_ date: Binding<Date>) -> Binding<Date> {
         Binding(get: { date.wrappedValue },
                 set: { date.wrappedValue = stepped(from: date.wrappedValue, to: $0) })
     }
 }
 
-/// A clock time kept as minutes after midnight, for a `TimeField`.
 enum ClockTime {
-    /// One fixed day, so a time never lands in a day's missing or repeated hour.
     private static let day = Date(timeIntervalSinceReferenceDate: 0)
 
     static func date(minutes: Int, calendar: Calendar = .current) -> Date {
@@ -270,7 +223,6 @@ enum ClockTime {
         return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
     }
 
-    /// The minutes a picked time is stored as: inside `range`, when there is one.
     static func stored(_ date: Date, in range: ClosedRange<Int>? = nil, calendar: Calendar = .current) -> Int {
         let picked = minutes(of: date, calendar: calendar)
         guard let range else { return picked }
@@ -287,10 +239,6 @@ enum ClockTime {
     }
 }
 
-// MARK: - Fields and forms
-
-/// The notes field of an editing sheet: grows with what is typed, between the same limits
-/// everywhere.
 struct NotesField: View {
     let title: String
     @Binding var text: String
@@ -302,7 +250,6 @@ struct NotesField: View {
 }
 
 extension View {
-    /// Every sheet that edits something: the system's grouped form, at a readable width.
     @ViewBuilder func editingFormStyle() -> some View {
         #if os(macOS)
         self.formStyle(.grouped).formControls()
@@ -311,8 +258,6 @@ extension View {
         #endif
     }
 
-    /// What every form's controls share, set once on the form: a switch is a switch (a bare
-    /// `Toggle` is a checkbox in some Mac containers) and it is on in the accent.
     func formControls() -> some View {
         #if os(macOS)
         toggleStyle(.switch).tint(DS.Palette.accent)
@@ -321,15 +266,11 @@ extension View {
         #endif
     }
 
-    /// Something that floats over the page for a moment (a toast, a notice, a map's legend):
-    /// the system's glass, as a capsule.
     func floatingCapsule() -> some View {
         glassEffect(.regular, in: .capsule)
     }
 }
 
-/// The sign that a row opens something, where the row isn't a `NavigationLink` (which draws its
-/// own): the system's chevron, in the tertiary colour, at the trailing edge.
 struct RowChevron: View {
     var body: some View {
         Image(systemName: "chevron.right")
@@ -339,14 +280,6 @@ struct RowChevron: View {
     }
 }
 
-
-/// Shows the shared editor sections in the assistant's existing scroll surface.
-/// A second Form/NavigationStack here would add competing scrolling and toolbars.
-///
-/// Drawn as a grouped Form draws them, so a field reads the same here as in any sheet: each
-/// section a group on the page's grouped background, a header above it, plain fields with the
-/// value at the trailing edge. (Bordered fields here made four kinds of box on one screen.)
-/// The host scroll view sits on `DS.Palette.page`.
 struct InlineEditorSections<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
@@ -379,10 +312,6 @@ struct InlineEditorSections<Content: View>: View {
     }
 }
 
-// MARK: - Weather symbols
-
-/// A forecast symbol, everywhere one is drawn: each layer in its part's colour (clouds grey, the
-/// sun and moon yellow, rain and snow blue: `DS.Palette.Weather`, `WeatherSymbolLayers`).
 struct WeatherSymbol: View {
     let name: String
     init(_ name: String) { self.name = name }

@@ -12,7 +12,6 @@ final class MailSyncFillTests: XCTestCase {
                     arguments: [key, key == 1 ? 2 : 1, "m\(key)", 1, key == 2 ? 2 : 0, key == 2 ? 2 : 0, key == 3 ? 4 : 0])
             }
             try db.execute(sql: "INSERT INTO held_removal(msg_pk,evidence,found_at) VALUES(4,1,1)")
-            // Newest first: every row is undated here, so the newest row first.
             let first = try MailSyncFill.page(account: "a@example.com", after: nil, in: db)
             XCTAssertEqual(first.map(\.key), Array((Int64(25)...40).reversed()))
             let next = try MailSyncFill.page(account: "a@example.com", after: first.last?.cursor, in: db)
@@ -28,7 +27,6 @@ final class MailSyncFillTests: XCTestCase {
         try MailSlices.migrations().index.migrate(queue)
         try queue.write { db in
             try db.execute(sql: "INSERT INTO account(account_pk,email) VALUES(1,'a@example.com')")
-            // Inserted oldest-last (as history appends new mail after a backfill), dated otherwise.
             for (key, date) in [(1, 500), (2, 100), (3, 900), (4, 300), (5, 700)] {
                 try db.execute(sql: "INSERT INTO message(msg_pk,account_pk,gmail_id,thread_pk,internal_date) VALUES(?,1,?,1,?)",
                                arguments: [key, "m\(key)", date])

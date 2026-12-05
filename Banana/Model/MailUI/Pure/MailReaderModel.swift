@@ -2,11 +2,9 @@
 import Foundation
 import Combine
 
-/// Fold only the quoted run; a signature picture after it remains visible.
 enum MailQuoteFolding {
     static func hiddenRange(in blocks: [MailTextBlock], from start: Int?, expanded: Bool, entireTail: Bool = false) -> Range<Int>? {
         guard !expanded, let start, start > 0, blocks.indices.contains(start) else { return nil }
-        // Local outgoing cards append the quote as a separate part with its original block styles.
         if entireTail { return start..<blocks.count }
         guard case .quote = blocks[start].kind else { return nil }
         var end = start
@@ -18,12 +16,6 @@ enum MailQuoteFolding {
     }
 }
 
-/// The open conversation as the reader draws it: the conversation, kept current, and each
-/// message's body as the source made it. Ready bodies are reused; placeholders and changed
-/// body states are re-read on notification. Reads never fetch (`MailSource.body`).
-///
-/// It belongs to the session, not to the reader's view, so a view tree thrown away in the
-/// background does not lose the conversation (ShellNavigation's reason).
 @MainActor
 final class MailReaderModel: ObservableObject {
     let id: MailConversationID
@@ -34,14 +26,9 @@ final class MailReaderModel: ObservableObject {
         opening?.id == id ? opening?.body : bodies[id]
     }
 
-    /// Index-aligned with each body's blocks. Opening and complex paragraphs are ready
-    /// when the body appears. A nil entry is a small paragraph below the opening pages.
     private(set) var styled: [MailMessageID: [AttributedString?]] = [:]
     private(set) var timeNotes: [MailMessageID: [Int: [MailReaderTime.Note]]] = [:]
-    /// What the details column says about it, prepared when the conversation arrives.
     @Published private(set) var facts: MailConversationFacts?
-    /// What each message's card says above its text, and the subject as a row says it. Prepared
-    /// when the conversation arrives, so no view works any of it out.
     @Published private(set) var messages: [MailMessageDisplay] = []
     @Published private(set) var title = ""
     @Published private(set) var verificationCode: MailVerificationCode?
@@ -52,13 +39,37 @@ final class MailReaderModel: ObservableObject {
         var allowSubjectCode: Bool
     }
     private var verificationBasis: VerificationBasis?
-    /// True until the source has said whether it holds this conversation.
+    enum RemoteLoadState: Equatable, Sendable {
+        case idle, loading, notFound, failed
+    }
+
     @Published private(set) var isLoading = true
-    /// Opening an attachment: Quick Look, and nothing else (MAIL-UX 6.2.9).
+    @Published private(set) var remoteLoadState: RemoteLoadState = .idle
+    private var retryRemoteAction: (@MainActor () -> Void)?
     let opener: MailAttachmentOpener
 
-    /// Survives the view tree being discarded in the background. Not published: scrolling
-    /// must not invalidate the conversation or its message cards.
+    var isWaitingForContent: Bool {
+        guard remoteLoadState == .loading else { return false }
+        if isLoading { return true }
+        guard let conversation else { return true }
+        if !conversation.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        if messages.isEmpty { return true }
+        return messages.allSatisfy {
+            $0.senderAddress.isEmpty && $0.firstLine.isEmpty && (bodies[$0.id] == nil || bodies[$0.id] == .notOnDevice)
+        }
+    }
+
+    func setRemoteLoadState(_ state: RemoteLoadState, retry: (@MainActor () -> Void)? = nil) {
+        if let retry { retryRemoteAction = retry }
+        remoteLoadState = state
+    }
+
+    func retryRemote() {
+        retryRemoteAction?()
+    }
+
     var scrollOffset: CGFloat = 0
 
     private let source: MailSource
@@ -78,13 +89,10 @@ final class MailReaderModel: ObservableObject {
         }
     }
 
-    /// Finishes when every body asked for so far has arrived. For tests.
     func waitForBodies() async {
         await loading?.value
     }
 
-    /// A visible card gets one priority fetch automatically. Reappearing does not
-    /// retry-loop offline failures; explicit retry remains available.
     func revealBody(_ message: MailMessageID) {
         guard conversation?.messages.contains(where: { $0.id == message }) == true else { return }
         revealed.insert(message)
@@ -109,13 +117,9 @@ final class MailReaderModel: ObservableObject {
         let generation = bodyGeneration
         let oldStates = bodyStates
         bodyStates.removeAll(keepingCapacity: true)
-        // An unsent draft belongs to the composer or the saved-draft marker, never a
-        // delivered-looking message card. Keep outbox states visible for Undo and retry.
         let ordered = MailReadingOrder.newestFirst(conversation?.messages ?? [])
         let visible = ordered.filter { ($0.draft == nil && !$0.isUnsentDraft) || $0.delivery != nil }
         for message in visible { bodyStates[message.id] = message.body }
-        // Keep the paragraph on screen during a header refresh. Only the task
-        // that decoded this opening may reuse its styles when its tail arrives.
         if let current = opening, current.id != visible.first?.id || bodyStates[current.id] != oldStates[current.id] {
             opening = nil
         }
@@ -139,13 +143,20 @@ final class MailReaderModel: ObservableObject {
         opener.update(messages)
         title = conversation.map { MailToastText.cleanSubject($0.subject) } ?? ""
         isLoading = false
+        if let conversation {
+            let hasSubject = !conversation.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasVisibleMessageContent = visible.contains {
+                !$0.from.address.isEmpty || !$0.firstLine.isEmpty || ($0.body != .notOnDevice && $0.body != .preparing)
+            }
+            if hasSubject || hasVisibleMessageContent {
+                remoteLoadState = .idle
+            }
+        }
         guard let conversation else {
             verificationBasis = nil
             if verificationCode != nil { verificationCode = nil }
             return
         }
-        // Only the newest message can supply a code. An outgoing reply or a newer unrelated
-        // message must never promote an older code from the conversation.
         let newest = ordered.first
         let eligible = newest.flatMap { message -> MailMessage? in
             guard !message.isMine, !message.from.isMe, message.draft == nil, !message.isUnsentDraft, message.delivery == nil else { return nil }
@@ -153,7 +164,6 @@ final class MailReaderModel: ObservableObject {
         }
         let basis = eligible.map { VerificationBasis(message: $0.id, subject: String(conversation.subject.prefix(512)), body: $0.body, allowSubjectCode: conversation.messages.count == 1) }
         if basis != verificationBasis, verificationCode != nil { verificationCode = nil }
-        // In the order they are read: the newest first.
         let firstCard = visible.first?.id
         let missing = visible.map(\.id)
             .filter { bodies[$0] == nil || bodies[$0] == .notOnDevice }
@@ -183,23 +193,14 @@ final class MailReaderModel: ObservableObject {
             }
             await self?.publishBodies(arrived, dates: dates, generation: generation)
         }
-        // Start reading now instead of queueing behind the screen that is opening: the read
-        // then overlaps the transition. On a physical iPhone 14 Pro this moved a prepared
-        // body's first readable frame from 145 to 91 ms median after the tap (6 runs each).
-        // Starting can deliver a newer conversation synchronously; only the current
-        // generation keeps its task.
         let started = Task.immediate(operation: read)
         if bodyGeneration == generation { loading = started } else { started.cancel() }
     }
 
-    /// Styles the opening of each arrived body and finds the times its text names, off the main
-    /// thread, then publishes the bodies with them.
     private func publishBodies(_ arrived: [MailMessageID: MailBody], dates: [MailMessageID: Date],
                                generation: UInt64, basis: VerificationBasis? = nil, codeBody: MailBody? = nil,
                                openingID: MailMessageID? = nil) async {
         guard !arrived.isEmpty || codeBody != nil, !Task.isCancelled, bodyGeneration == generation else { return }
-        // The prefix contains the extractor's entire search window. Its code and
-        // annotations stay in place when the same read finishes decoding the tail.
         let completingOpening = openingID == nil && opening.map {
             $0.generation == generation && arrived[$0.id] != nil && arrived[$0.id] != .notOnDevice
         } == true
@@ -272,9 +273,6 @@ final class MailReaderModel: ObservableObject {
     }
 }
 
-/// The order an open conversation is read in: the newest message at the top, then the older ones
-/// going down (the owner's ruling of 7 Nov 2026). By date, newest first; messages sent at the same
-/// moment keep the later-arrived one above.
 enum MailReadingOrder {
     static func newestFirst(_ messages: [MailMessage]) -> [MailMessage] {
         messages.enumerated()

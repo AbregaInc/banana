@@ -1,18 +1,8 @@
 import SwiftUI
 
-// The first run's pictures, placed in the accepted artwork's own coordinates
-// (output/imagegen/onboarding-v12, each screen 1024 wide). A canvas shows one band of the art's
-// height at the column's width; every shape, card and mascot below gives its corners in art
-// pixels, so a page and its artwork line up when laid side by side. The mascot is a picture per
-// page (Brand.xcassets, `Mascot…`), cut from that page's artwork with its pose and gaze; the
-// rest is drawn here. The whole picture is one accessibility element: it illustrates, the words
-// and controls around it say.
-
-/// Art pixels to points, for one canvas.
 struct ArtSpace {
     let scale: CGFloat
     let top: CGFloat
-    /// How far past the canvas's sides a band may run, in art pixels.
     let bleed: CGFloat
 
     func x(_ value: CGFloat) -> CGFloat { value * scale }
@@ -22,15 +12,12 @@ struct ArtSpace {
         CGRect(x: x(x0), y: y(y0), width: (x1 - x0) * scale, height: (y1 - y0) * scale)
     }
     func length(_ value: CGFloat) -> CGFloat { value * scale }
-    /// A rectangle inside something already placed, from that thing's corner.
     func local(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat) -> CGRect {
         CGRect(x: x0 * scale, y: y0 * scale, width: (x1 - x0) * scale, height: (y1 - y0) * scale)
     }
-    /// Type inside a picture follows the picture, not Dynamic Type: it is part of the drawing.
     func font(_ px: CGFloat, _ weight: Font.Weight = .medium) -> Font { .system(size: px * scale, weight: weight) }
 }
 
-/// One stretch of the artwork, from `top` to `bottom`, at the width it is given.
 struct ArtCanvas<Content: View>: View {
     let top: CGFloat
     let bottom: CGFloat
@@ -64,20 +51,13 @@ extension CGRect {
 }
 
 extension View {
-    /// Placed by its frame in a canvas.
     func placed(_ rect: CGRect) -> some View {
         frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
     }
 }
 
-// MARK: - Shared parts
-
-/// The flat yellow band: a top and a bottom contour, each one cubic curve across the art, run
-/// on past both sides of a column (`ArtSpace.bleed`).
 struct BandShape: Shape {
-    /// From x 0 to x 1024: start, two controls, end, in art pixels.
     let top: [CGPoint]
-    /// From x 1024 back to x 0.
     let bottom: [CGPoint]
     let art: ArtSpace
 
@@ -97,16 +77,12 @@ struct BandShape: Shape {
     }
 }
 
-/// Banana, as the page's artwork poses it: a fine ivory rim where it overlaps colour, and a
-/// restrained shadow, as in the accepted welcome.
 struct MascotPicture: View {
     let name: String
     let rect: CGRect
     var rim: CGFloat = 3
 
     var body: some View {
-        // Always scaled as one: Banana is a rounded square (about 1:1, Brand/BananaMascotReference),
-        // and a frame of another shape only leaves space around it, never stretches it.
         Image(name)
             .resizable()
             .interpolation(.high)
@@ -124,7 +100,6 @@ struct MascotPicture: View {
     }
 }
 
-/// A calendar panel: a dot and a name, faint lines, and whatever blocks it holds.
 struct CalendarPanel<Blocks: View>: View {
     let title: String
     let dot: Color
@@ -139,7 +114,6 @@ struct CalendarPanel<Blocks: View>: View {
                 .fill(FirstRun.card)
                 .overlay(RoundedRectangle(cornerRadius: art.length(24), style: .continuous).strokeBorder(FirstRun.cardLine, lineWidth: 1))
                 .shadow(color: .black.opacity(0.06), radius: 6, y: 3)
-            // Faint lines, like an hour grid.
             VStack(spacing: 0) {
                 ForEach(0..<5, id: \.self) { _ in
                     Spacer(minLength: 0)
@@ -161,7 +135,6 @@ struct CalendarPanel<Blocks: View>: View {
     }
 }
 
-/// A block in a panel, at art coordinates relative to the panel's corner.
 struct PanelBlock: View {
     let art: ArtSpace
     let rect: CGRect
@@ -192,16 +165,10 @@ struct PanelBlock: View {
     }
 }
 
-// MARK: - The pages' pictures
-
-// Every scene draws Banana LAST, at its `FirstRunArt` frame: nothing is drawn in front of him
-// (7 Nov 2026). `FirstRunArt.Scene.drawnAbove` stays empty to say so, and the tests check it.
-
 extension ArtSpace {
     func rect(_ frame: CGRect) -> CGRect { rect(frame.minX, frame.minY, frame.maxX, frame.maxY) }
 }
 
-/// Welcome: a day of three events on a card, Banana beside it, looking at it.
 struct WelcomeScene: View {
     let art: ArtSpace
 
@@ -236,13 +203,10 @@ struct WelcomeScene: View {
     }
 }
 
-/// What Banana looks after: Banana at the right, whole, over a small yellow quarter, looking
-/// down at the list.
 struct ModulesScene: View {
     let art: ArtSpace
 
     var body: some View {
-        // The quarter is cut at the art's right edge: the screen's on a phone, the column's in a window.
         Ellipse()
             .fill(FirstRun.yellow)
             .placed(art.rect(880, 420, 1174, 560))
@@ -251,7 +215,6 @@ struct ModulesScene: View {
     }
 }
 
-/// Wake: a flat sun rising, Banana in front of it, whole, looking up at the time.
 struct SunriseScene: View {
     let art: ArtSpace
     private let centre = CGPoint(x: 590, y: 1145)
@@ -276,12 +239,10 @@ struct SunriseScene: View {
     }
 }
 
-/// Wind down: a flat crescent moon and stars, Banana in front of a lilac hill, looking up.
 struct MoonriseScene: View {
     let art: ArtSpace
 
     var body: some View {
-        // The crescent: a disc with a second disc taken out of it.
         Circle()
             .fill(FirstRun.lilacShape)
             .mask {
@@ -312,8 +273,6 @@ struct MoonriseScene: View {
     }
 }
 
-/// The calendar page: a Work calendar and, where Email comes in too, an inbox (else a Personal
-/// calendar), Banana beside them, whole, looking at them.
 struct ConnectScene: View {
     let art: ArtSpace
     var mail = false
@@ -341,7 +300,6 @@ struct ConnectScene: View {
     }
 }
 
-/// An inbox drawn like a calendar panel: an envelope, "Email", three messages as lines.
 struct MailPanel: View {
     let art: ArtSpace
     let frame: CGRect
@@ -380,8 +338,6 @@ struct MailPanel: View {
     }
 }
 
-/// Which calendars make you busy: a busy one filled, one that only shows outlined, Banana
-/// beside them at the left, whole, looking at the outline.
 struct CalendarsScene: View {
     let art: ArtSpace
     let busy: String
@@ -410,7 +366,6 @@ struct CalendarsScene: View {
     }
 }
 
-/// Copies: an event on one calendar becomes "Busy" on the other, Banana in front of the field.
 struct CopiesScene: View {
     let art: ArtSpace
     let source: String
@@ -441,7 +396,6 @@ struct CopiesScene: View {
     }
 }
 
-/// Done: Banana stands in front of the band, a little confetti, looking at the receipt.
 struct DoneScene: View {
     let art: ArtSpace
 

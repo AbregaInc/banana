@@ -12,42 +12,17 @@ import Foundation
 import Photos
 import Vision
 
-/// "Find meal photos automatically": each device with full Photos access looks through new photos
-/// for food and drinks and turns each meal it finds into a backlog item that asks what it was
-/// (docs/design/MEAL-BACKLOG.md, "Scanner").
-///
-/// The Mac does most of it: it's on power, so it looks every 15 minutes while it runs and whenever
-/// the library changes (20 s after the last change, since iCloud delivers photos in bursts). The
-/// iPhone and iPad look when the app comes to the front (at most every 10 minutes), when the
-/// library changes while it's in front, and in a `BGAppRefreshTask` about hourly — and while a Mac
-/// keeps up, only at the last day and a half (`MealPhotoScanShare`). Nothing else on iOS: this app
-/// plays podcasts in the background, and background CPU is what iOS has killed it for before.
-///
-/// Two devices finding the same photo make the same meal (`MealPhotoIdentity`), and a photo any
-/// device already made into a meal is skipped everywhere (`MealPhotoLedger`). Only the iPhone asks
-/// about new meals with a notification.
 @MainActor
 final class MealPhotoScanner: NSObject, ObservableObject {
     static let shared = MealPhotoScanner()
     static let taskID = "com.boris.banana.meals.scan"
 
-    /// Coming to the front starts a pass at most this often.
     static let activeThrottle: TimeInterval = 10 * 60
-    /// Library changes arrive in bursts — iCloud catching up, a burst shot — so a pass waits this
-    /// long after the last one.
     static let changeDebounce: Duration = .seconds(20)
-    /// The earliest iOS may run the next background pass. A floor, not a promise. Hourly while the
-    /// iPhone has to look for itself; a rare safety net while a Mac keeps up and pushes bring its
-    /// finds (`MealBacklogWake`).
     static let backgroundInterval: TimeInterval = 3_600
-    /// The most photos one pass classifies; the rest wait for the next. The first pass goes back two
-    /// weeks, which can be a thousand photos — far more than a background window allows.
     static let foregroundCap = 300
     static let backgroundCap = 120
-    /// A background pass starts no new photo after this long: iOS gives an app refresh about 30 s,
-    /// and what was found still has to be saved and asked about.
     static let backgroundBudget: TimeInterval = 20
-    /// How often the Mac looks, besides library changes.
     static let macInterval: TimeInterval = 15 * 60
 
     static var isMac: Bool { DeviceRole.current == .mac }
@@ -64,20 +39,15 @@ final class MealPhotoScanner: NSObject, ObservableObject {
     @Published private(set) var access: MealPhotoAccess = .notAsked
 
     private var inForeground = false
-    /// The setting as last acted on, so a change to "Ask" alone doesn't start a pass.
     private var lastPrefs: MealPhotoScanPrefs?
     private var observingLibrary = false
     private var asking = false
-    /// A library change asked for a pass while one was running.
     private var passAgain = false
     private var pendingPass: Task<Void, Never>?
     private var foregroundPass: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var moduleWatch: AnyCancellable?
 
-    /// The setting as the scanner obeys it: off while Food is switched off (Settings › Modules),
-    /// whatever the switch says, so no photo is looked at for a module the person hid. The
-    /// setting itself is kept, and turning Food back on picks up where it was.
     private static var prefs: MealPhotoScanPrefs {
         var prefs = MealPhotoScanPrefs.current
         if !ModuleStore.shared.includes(.food) { prefs.enabled = false }
@@ -86,8 +56,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
     private var macTimer: Timer?
     private let stateURL = AppSupport.directory.appendingPathComponent("meal-photo-scan.json")
 
-    /// Made at launch on every device, so nothing here asks Photos anything: `access` is read when
-    /// the scanner acts, and when the setting is on screen.
     private override init() {
         super.init()
         if let data = try? Data(contentsOf: stateURL),
@@ -96,11 +64,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Launch
-
-    /// Call once from app launch, before launch finishes: registers the background task (every
-    /// device, so a launch for it never finds no handler; the work checks it's the phone) and
-    /// starts following the app to the front and back.
     static func register() {
         #if os(iOS)
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskID, using: nil) { task in
@@ -113,13 +76,9 @@ final class MealPhotoScanner: NSObject, ObservableObject {
 
     private func start() {
         #if DEBUG && os(iOS)
-        // Screenshot routes render the real screen without starting production services.
         guard !VisualAuditRoute.matches() else { return }
         #endif
         let center = NotificationCenter.default
-        // Turned on or off here or on another device. A turn later, so a change adopted from
-        // iCloud has landed in full (the start date is assigned before the switch).
-        // Food switched on or off is the scan turned on or off.
         moduleWatch = ModuleStore.shared.$choice.dropFirst().removeDuplicates().sink { _ in
             Task { @MainActor in MealPhotoScanner.shared.settingsChanged() }
         }
@@ -138,15 +97,12 @@ final class MealPhotoScanner: NSObject, ObservableObject {
             },
         ]
         #else
-        // The Mac looks whether or not Banana is the app in front: it's on power, and a Mac app
-        // keeps running. Coming to the front only asks for Photos access if it's never been asked.
         inForeground = true
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { MealPhotoScanner.shared.appBecameActive() }
         })
         macTimer = Timer.scheduledTimer(withTimeInterval: Self.macInterval, repeats: true) { _ in
             Task { @MainActor in
-                // On battery, in Low Power Mode or hot, only new photos start a look.
                 guard MealPhotoScanPace.timerLooks(Self.power) else { return }
                 await MealPhotoScanner.shared.activate(reason: "timer", force: false)
             }
@@ -155,8 +111,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         #endif
     }
 
-    /// Whether looking may happen right now: on iOS only with the app in front (outside a
-    /// background task), on the Mac always.
     private var mayLook: Bool {
         #if os(iOS)
         inForeground && UIApplication.shared.applicationState == .active
@@ -165,7 +119,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         #endif
     }
 
-    /// What the device is running on, for how eagerly to look (`MealPhotoScanPace`).
     static var power: MealPhotoScanPace.Power {
         let info = ProcessInfo.processInfo
         if info.thermalState == .serious || info.thermalState == .critical { return .hot }
@@ -182,7 +135,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         #endif
     }
 
-    /// Whether a permission prompt can be shown now: someone is looking at Banana.
     private var canAsk: Bool {
         #if os(iOS)
         inForeground
@@ -191,12 +143,9 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         #endif
     }
 
-    // MARK: - Front and back
-
     private func appBecameActive() {
         inForeground = true
         pendingPass?.cancel()
-        // A moment after coming to the front, not on it: a cold launch has its first frame to draw.
         pendingPass = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
@@ -209,7 +158,7 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         inForeground = false
         pendingPass?.cancel()
         pendingPass = nil
-        foregroundPass?.cancel()   // saves what it found so far, then stops
+        foregroundPass?.cancel()
         passAgain = false
         stopObservingLibrary()
         schedule()
@@ -232,8 +181,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
             return
         }
         guard inForeground else {
-            // Turned on from another device while the phone is in a pocket: the background task
-            // looks when iOS allows; access is asked for the next time the app is open.
             refreshAccess()
             publishStatus(prefs)
             #if os(iOS)
@@ -241,12 +188,9 @@ final class MealPhotoScanner: NSObject, ObservableObject {
             #endif
             return
         }
-        // Turned on (or its start moved) with the phone in hand: ask for access, look now.
         Task { await activate(reason: "setting changed", force: true) }
     }
 
-    /// In front: ask for Photos access if it's never been asked, follow library changes, and run a
-    /// pass unless one ran in the last 10 minutes (`force` skips that).
     private func activate(reason: String, force: Bool) async {
         let prefs = Self.prefs
         lastPrefs = prefs
@@ -260,8 +204,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
             if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
                 _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             }
-            // Just turned on with the phone in hand: the questions need notifications — asked
-            // after Photos, not on top of it. Only the iPhone asks about meals.
             #if os(iOS)
             if force, prefs.ask, DeviceRole.current.isHub { await MealPhotoNotifications.requestPermissionIfUndecided() }
             #endif
@@ -274,8 +216,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
             return
         }
         startObservingLibrary()
-        // A backfill that stopped part way (the app went to the back), or a start date nothing has
-        // looked from yet, goes straight away.
         let due = force || state.classifierVersion != MealPhotoClassifier.version || state.remaining > 0 || state.countingFrom != prefs.effectiveSince()
             || state.lastCheck.map { Date().timeIntervalSince($0) >= Self.activeThrottle } ?? true
         if due { startForegroundPass(reason: reason) }
@@ -292,15 +232,11 @@ final class MealPhotoScanner: NSObject, ObservableObject {
             repeat {
                 self.passAgain = false
                 let outcome = await self.pass(background: false, reason: reason)
-                // In front, a backfill goes on in batches of `foregroundCap`, each saved as it ends —
-                // as long as each batch gets somewhere (offline, every photo can fail to load).
                 if !outcome.stopped, outcome.classified > 0, self.state.remaining > 0 { self.passAgain = true }
             } while self.passAgain && self.inForeground && !Task.isCancelled
             self.foregroundPass = nil
         }
     }
-
-    // MARK: - Library changes
 
     private func startObservingLibrary() {
         guard !observingLibrary else { return }
@@ -315,8 +251,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
     }
 
     private func libraryChanged() {
-        // Also checked at the time: a change can be delivered after the app has left the front,
-        // and nothing may scan in background audio time.
         guard mayLook else { return }
         #if os(macOS)
         guard let wait = MealPhotoScanPace.afterChange(Self.power) else { return }
@@ -332,11 +266,7 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Background
-
     #if os(iOS)
-    /// Ask iOS for the next background window: on leaving the front and after every background
-    /// run, while the setting is on and there's a library to look through.
     func schedule() {
         guard Self.prefs.enabled, Self.currentAccess() == .full else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.taskID)
@@ -345,19 +275,14 @@ final class MealPhotoScanner: NSObject, ObservableObject {
             try BGTaskScheduler.shared.submit(request)
             Log.sync.notice("meal photos: background scan scheduled")
         } catch {
-            // Swallowing this is how a background task silently never runs.
             Log.sync.error("meal photos: submit FAILED — \(error.localizedDescription, privacy: .public)")
         }
     }
 
     private func run(_ task: BGAppRefreshTask) async {
-        // Chain the next window first, so a run cut short still leaves one on the books.
         schedule()
         let work = Task { @MainActor () -> Outcome in
-            // First what other devices found — cheap, and it may be all there is to do.
             await SpaceSyncLaunch.syncAndWait(reason: "meal background task")
-            // A Mac keeping up has looked already (its finds just arrived); in Low Power Mode or
-            // hot, looking waits for the app to be open.
             let macCovers = MealPhotoScanShare.macKeepingUp(MealPhotoScanReports.shared.all,
                                                             except: MealInboxStore.installID)
             guard !macCovers, Self.power == .battery else { return Outcome() }
@@ -365,8 +290,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         }
         task.expirationHandler = { work.cancel() }
         let outcome = await work.value
-        // Meals found while the app is in front are in the backlog on screen; asking is for now,
-        // and only on the iPhone.
         if !inForeground, UIApplication.shared.applicationState != .active {
             await MealPhotoNotifications.askAboutNew()
         }
@@ -374,13 +297,9 @@ final class MealPhotoScanner: NSObject, ObservableObject {
     }
     #endif
 
-    // MARK: - A pass
-
     struct Outcome {
         var newItems: [MealInboxItem] = []
-        /// Photos classified: 0 when the pass didn't run, or got nowhere.
         var classified = 0
-        /// Cancelled or out of time before it got through everything.
         var stopped = false
     }
 
@@ -398,8 +317,7 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         let startedAt = Date()
         let since = prefs.effectiveSince(now: startedAt)
         state.prepareClassifier(since: since, now: startedAt)
-        saveState() // Persist migration before a cancellation or process exit.
-        // Recovery must cover its whole bounded window, even while a Mac is active.
+        saveState()
         let recentOnly = state.recoveryFrom == nil && !Self.isMac && MealPhotoScanShare.macKeepingUp(
             MealPhotoScanReports.shared.all, except: MealInboxStore.installID, now: startedAt)
         let from = MealPhotoScanShare.windowStart(own: state.windowStart(since: since), onBattery: !Self.isMac,
@@ -409,8 +327,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         let cap = background ? Self.backgroundCap : Self.foregroundCap
         let deadline = background ? startedAt.addingTimeInterval(Self.backgroundBudget) : nil
 
-        // The library read, the classifying and the image work, off the main actor and at utility
-        // priority. Detached, so it doesn't inherit the main actor; cancelling this pass cancels it.
         let worker = Task.detached(priority: .utility) {
             await MealPhotoLibraryReader.read(from: from, skipping: skipping, cap: cap, deadline: deadline,
                                               background: background)
@@ -421,17 +337,12 @@ final class MealPhotoScanner: NSObject, ObservableObject {
             worker.cancel()
         }
 
-        // Another device may have found some of these already (the same iCloud Photos library):
-        // those are its meals, skipped here. The rest are named by their cloud key, so a device
-        // finding them at the same moment makes the same meal, not a second one.
         let inbox = MealInboxStore.shared
         let known = inbox.knownCloudKeys
         let fresh = read.food.filter { photo in
             guard let key = photo.ref.cloudKey else { return true }
             return !known.contains(key) && !MealPhotoLedger.shared.contains(key)
         }
-        // Whatever was found is kept, even from a pass cut short — offered, not edited: another
-        // device may have made the same meal, and anything done to it there wins.
         for photo in fresh { MealPhotoStore.shared.save(photo.jpeg, id: photo.ref.id, offer: photo.ref.cloudKey != nil) }
         let refs = fresh.map(\.ref)
         let groups = MealPhotoGrouping.group(refs, takenAt: { $0.takenAt })
@@ -467,27 +378,19 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         return Outcome(newItems: newItems, classified: read.classified.count, stopped: stopped)
     }
 
-    // MARK: - State and status
-
     private func saveState() {
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? HealthFileProtection.write(data, to: stateURL)
     }
 
-    /// Whether the last pass looked at recent photos only (a Mac keeping up).
     private var recentOnly = false
 
-    /// This device's status for the setting on every device; none while it's off, so turning it
-    /// back on doesn't show how it went last time.
     private func publishStatus(_ prefs: MealPhotoScanPrefs) {
         MealPhotoScanReports.shared.publish(prefs.enabled ? report(for: prefs) : nil)
     }
 
-    /// The report for this device's own settings row (the same one other devices read).
     var report: MealPhotoScanReport { report(for: MealPhotoScanPrefs.current) }
 
-    /// How it's going under the current start date: a pass under another one (before the setting
-    /// was last turned on, or the date moved) says nothing about this one.
     private func report(for prefs: MealPhotoScanPrefs) -> MealPhotoScanReport {
         let since = prefs.effectiveSince()
         let current = state.countingFrom == since
@@ -499,7 +402,6 @@ final class MealPhotoScanner: NSObject, ObservableObject {
                                    onPower: Self.isMac ? Self.power == .mains : nil)
     }
 
-    /// Re-reads Photos access: it changes in Settings, outside the app.
     func refreshAccess() {
         let now = Self.currentAccess()
         if now != access { access = now }
@@ -520,16 +422,11 @@ final class MealPhotoScanner: NSObject, ObservableObject {
 }
 
 extension MealPhotoScanner: PHPhotoLibraryChangeObserver {
-    /// Delivered on a Photos queue.
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
         Task { @MainActor in MealPhotoScanner.shared.libraryChanged() }
     }
 }
 
-// MARK: - Reading the library
-
-/// The part of a pass that touches Photos and Vision. Runs off the main actor, one photo at a
-/// time, checking between photos whether it should stop.
 enum MealPhotoLibraryReader {
     struct Found {
         var ref: MealPhotoRef
@@ -537,7 +434,6 @@ enum MealPhotoLibraryReader {
     }
 
     struct Read {
-        /// Classified, food or not: library id → taken.
         var classified: [String: Date] = [:]
         var food: [Found] = []
         var remaining = 0
@@ -547,18 +443,14 @@ enum MealPhotoLibraryReader {
         var unreadable = 0
     }
 
-    /// The small copy Vision classifies.
     static let classifySize = CGSize(width: 512, height: 512)
 
-    /// `deadline`: start no photo after it. `background`: a background task's pass, which asks
-    /// Vision to go easy.
     static func read(from start: Date, skipping: Set<String>, cap: Int, deadline: Date?,
                      background: Bool) async -> Read {
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "creationDate >= %@", start as NSDate)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         #if os(iOS)
-        // This library's photos, not the albums people share with you (the Mac's default).
         options.includeAssetSourceTypes = [.typeUserLibrary]
         #endif
         let fetched = PHAsset.fetchAssets(with: .image, options: options)
@@ -578,7 +470,6 @@ enum MealPhotoLibraryReader {
                 break
             }
             guard let asset = byID[id], let taken = asset.creationDate else { continue }
-            // Not readable right now (offline, iCloud slow): left unseen, so a later pass tries again.
             guard let decision = await classify(asset, background: background) else {
                 read.unreadable += 1
                 read.remaining += 1
@@ -600,7 +491,6 @@ enum MealPhotoLibraryReader {
             let depth = await depth(of: prepared, asset: asset)
             read.food.append(Found(ref: MealPhotoRef(takenAt: taken, assetID: id, depth: depth), jpeg: prepared.jpeg))
         }
-        // The same photo on every device: its cloud key, and ids made from it.
         let keys = cloudKeys(for: read.food.compactMap(\.ref.assetID))
         for index in read.food.indices {
             guard let asset = read.food[index].ref.assetID, let key = keys[asset] else { continue }
@@ -610,7 +500,6 @@ enum MealPhotoLibraryReader {
         return read
     }
 
-    /// Library ids → cloud keys (`MealPhotoIdentity.key`), for those Photos can name across devices.
     static func cloudKeys(for localIDs: [String]) -> [String: String] {
         guard !localIDs.isEmpty else { return [:] }
         var keys: [String: String] = [:]
@@ -629,7 +518,6 @@ enum MealPhotoLibraryReader {
         var recovered = false
     }
 
-    /// Reuse the same thumbnail for a narrowly gated second opinion, off the main actor.
     static func classify(_ asset: PHAsset, background: Bool) async -> Classification? {
         guard let (image, orientation) = await smallImage(for: asset) else { return nil }
         let revisions = VNClassifyImageRequest.supportedRevisions
@@ -651,7 +539,7 @@ enum MealPhotoLibraryReader {
               revisions.contains(VNClassifyImageRequestRevision1),
               MealPhotoClassifier.needsSecondLook(primary) else { return Classification(meal: false) }
         guard !Task.isCancelled, let secondary = labels(revision: VNClassifyImageRequestRevision1) else {
-            return nil // An interrupted second opinion is not a cached rejection.
+            return nil
         }
         let accepted = MealPhotoClassifier.acceptsSecondLook(secondary)
         return Classification(meal: accepted, secondLook: true, recovered: accepted)
@@ -669,7 +557,6 @@ enum MealPhotoLibraryReader {
             await withCheckedContinuation { (continuation: CheckedContinuation<(CGImage, CGImagePropertyOrientation)?, Never>) in
                 let id = manager.requestImage(for: asset, targetSize: classifySize, contentMode: .aspectFit,
                                               options: options) { image, info in
-                    // High-quality delivery calls once, but a degraded frame is never what we want.
                     if (info?[PHImageResultIsDegradedKey] as? Bool) == true { return }
                     guard request.finish() else { return }
                     #if os(iOS)
@@ -679,7 +566,6 @@ enum MealPhotoLibraryReader {
                     }
                     continuation.resume(returning: (cgImage, CGImagePropertyOrientation(image.imageOrientation)))
                     #else
-                    // The Mac's Photos hands the image upright.
                     guard let image, let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
                         continuation.resume(returning: nil)
                         return
@@ -694,16 +580,12 @@ enum MealPhotoLibraryReader {
         }
     }
 
-    /// What a photo's depth measured. A Portrait photo's edited version may have left its depth
-    /// map behind; then the original, which has it.
     static func depth(of prepared: MealPhotoImage.Prepared, asset: PHAsset) async -> PhotoDepth? {
         guard !prepared.carriesDepth, asset.mediaSubtypes.contains(.photoDepthEffect),
               let original = await imageData(for: asset, version: .original) else { return prepared.depth }
         return MealPhotoDepth.measure(photo: original)
     }
 
-    /// A picked Portrait photo's depth from its original in the library, when the picker handed
-    /// over a version without it and Banana may read the library. Nil otherwise.
     static func originalDepth(localIdentifier: String) async -> PhotoDepth? {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         #if os(iOS)
@@ -717,8 +599,6 @@ enum MealPhotoLibraryReader {
         return MealPhotoDepth.measure(photo: original)
     }
 
-    /// The photo itself — as edited unless asked for the original — for the copy Banana keeps.
-    /// `network`: fetch it from iCloud when it isn't on this device.
     static func imageData(for asset: PHAsset, version: PHImageRequestOptionsVersion = .current,
                           network: Bool = true) async -> Data? {
         let options = PHImageRequestOptions()
@@ -741,7 +621,6 @@ enum MealPhotoLibraryReader {
     }
 }
 
-/// One Photos request: resumes its continuation once, and can be cancelled from another thread.
 private final class PhotoRequest: @unchecked Sendable {
     private let lock = NSLock()
     private var id: PHImageRequestID?
@@ -756,7 +635,6 @@ private final class PhotoRequest: @unchecked Sendable {
         if cancelNow { PHImageManager.default().cancelImageRequest(id) }
     }
 
-    /// True the first time only.
     func finish() -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -770,7 +648,6 @@ private final class PhotoRequest: @unchecked Sendable {
         cancelled = true
         let id = finished ? nil : self.id
         lock.unlock()
-        // A cancelled request calls its handler (nil, PHImageCancelledKey), which resumes.
         if let id { manager.cancelImageRequest(id) }
     }
 }

@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Create or edit a cue: what triggers it, what it plays, and how firmly it fires.
 struct RoutineEditorView: View {
     @EnvironmentObject var routines: RoutineStore
     #if BANANA_MODULE_PODCASTS
@@ -11,7 +10,6 @@ struct RoutineEditorView: View {
 
     @State var draft: Routine
     let isNew: Bool
-    /// Off when opened from Wake & bedtime itself, so the page doesn't link to itself.
     var showsScheduleLink = true
 
     private let icons = ["sunrise.fill", "figure.run", "car.fill", "scope", "figure.walk",
@@ -19,7 +17,6 @@ struct RoutineEditorView: View {
 
     private var autonomy: Autonomy { Autonomy.default(for: draft.triggerKind) }
 
-    /// One form on the iPhone, the iPad and the Mac (ADAPTIVE-LAYOUT.md rule 5).
     var body: some View {
         NavigationStack {
             Form {
@@ -28,12 +25,10 @@ struct RoutineEditorView: View {
                     Picker("Trigger", selection: $draft.triggerKind) {
                         Text("At a time").tag(RoutineTriggerKind.time)
                         Text("Before first meeting").tag(RoutineTriggerKind.earliestMeeting)
-                        // The Wake routine is what the others follow; it can't follow itself.
                         if draft.cueType != .wake {
                             Text("When you wake up").tag(RoutineTriggerKind.wakeUp)
                         }
                         Text("With calendar events").tag(RoutineTriggerKind.calendarMatch)
-                        // Only with Workouts and sleep on, which is what sees a workout start.
                         if RoutineTriggerKind.workoutStart.isOn(in: ModuleStore.shared.effectiveChoice)
                             || draft.triggerKind == .workoutStart {
                             Text("When a workout starts").tag(RoutineTriggerKind.workoutStart)
@@ -73,24 +68,16 @@ struct RoutineEditorView: View {
                         weekdayPicker
                     }
                     if draft.cueType == .wake {
-                        // In Routines the Wake routine is the Wake & bedtime row, which has no
-                        // switch of its own for it: whether it plays at the wake is said here.
                         Toggle("Play at wake", isOn: $draft.enabled)
                     }
                     if draft.triggerKind == .earliestMeeting && showsScheduleLink {
-                        // Its time comes from Wake & bedtime, so that page is one tap away here:
-                        // the Wake routine and Wake & bedtime are one automation, reached from
-                        // either (design climb round 1).
                         NavigationLink {
-                            // From the Wake routine's own editor the page doesn't offer it again.
                             SmartScheduleView()
                         } label: {
                             LabeledContent("Wake & bedtime", value: smart.settings.enabled ? "On" : "Off")
                         }
                     }
                     if draft.triggerKind == .workoutStart {
-                        // How long you train is yours to say: it's the length the workout takes
-                        // on your day when you give it a time.
                         Picker("Usually takes", selection: $draft.durationMinutes) {
                             ForEach([20, 30, 45, 60, 75, 90, 120], id: \.self) { m in
                                 Text(m >= 60
@@ -116,7 +103,6 @@ struct RoutineEditorView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    // A Mac's form sizes a footer to its longest line unless told its width.
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
@@ -203,11 +189,8 @@ struct RoutineEditorView: View {
         dismiss()
     }
 
-    // MARK: - Sub-pickers
-
     private var weekdayPicker: some View { weekdayRow($draft.weekdays, identifier: "routine") }
 
-    /// The one weekday row. Here no day chosen means every day, so the last one can go.
     private func weekdayRow(_ weekdays: Binding<[Int]>, identifier: String) -> some View {
         WeekdayToggleRow(
             selection: Binding(
@@ -239,7 +222,6 @@ struct RoutineEditorView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// A row to swipe along on a phone; a pointer has nothing to swipe with, so the Mac wraps.
     @ViewBuilder private var iconPicker: some View {
         #if os(macOS)
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 38), spacing: 10)], alignment: .leading, spacing: 10) {
@@ -262,8 +244,6 @@ struct RoutineEditorView: View {
                 .onTapGesture { draft.icon = name }
         }
     }
-
-    // MARK: - Bindings
 
     private var timeBinding: Binding<Date> {
         Binding(
@@ -293,14 +273,11 @@ struct RoutineEditorView: View {
         Binding(get: { draft.sleepTimerMinutes ?? 45 }, set: { draft.sleepTimerMinutes = $0 })
     }
 
-    /// What "When you wake up" follows, under the control on both layouts.
     private static let wakeFollowingNote = "Follows your Wake routine: its time each day, which moves with your first meeting, plus the minutes you choose. With no Wake routine it keeps its own time."
 
 }
 
 #if BANANA_MODULE_PODCASTS
-/// The cue's source pool — always editable (drag to reorder, swipe/– to remove, +
-/// to add), so there's no Edit button to toggle.
 private struct CueSourcesEditor: View {
     @EnvironmentObject var library: PodcastLibrary
     @EnvironmentObject var music: MusicController
@@ -347,7 +324,7 @@ private struct CueSourcesEditor: View {
             }
         }
         #if os(iOS)
-        .environment(\.editMode, .constant(.active))   // podcasts always draggable + removable
+        .environment(\.editMode, .constant(.active))
         #endif
         .navigationTitle("Sources")
         .navigationBarTitleDisplayMode(.inline)
@@ -359,7 +336,6 @@ private struct CueSourcesEditor: View {
         }
     }
 
-    // Add/remove sources live in the toolbar so list edit-mode can't grey them out.
     @ViewBuilder private var addMenu: some View {
         Menu {
             if !available.isEmpty {
@@ -388,7 +364,6 @@ private struct CueSourcesEditor: View {
 #endif
 
 #if BANANA_MODULE_PODCASTS
-/// Pick an Apple Music playlist / album / song for a cue.
 private struct CueMusicPicker: View {
     @EnvironmentObject var music: MusicController
     @Binding var selection: MusicWakeItem?

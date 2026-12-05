@@ -1,5 +1,3 @@
-/// Native integration fixture for the account calendar provider. The runner compiles the
-/// composer's production interval and coverage checks against this read-only window.
 import Foundation
 
 @MainActor enum AssistantCapabilities {}

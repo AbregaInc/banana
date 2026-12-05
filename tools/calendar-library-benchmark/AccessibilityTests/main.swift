@@ -39,7 +39,7 @@ struct AccessibilityChecks {
             samples.append(["phase": phase, "totalMS": elapsed, "accessibilityMS": surface.accessibilityWorkMS - old,
                 "createdElements": surface.accessibilityCreatedElements - builds, "retainedElements": elements().count,
                 "peakResidentBytes": peakResidentBytes()])
-            verify() // Correctness checks are deliberately outside timing.
+            verify()
         }
         let viewport = CGRect(x: 0, y: 0, width: 1200, height: 800)
         measure("cold") { surface.install(model.layouts, viewport: viewport) }
@@ -110,7 +110,6 @@ struct AccessibilityChecks {
             check(surface.selectedID == selected, "Retired element changed selection")
         }
         measure("empty") { surface.install([], viewport: viewport) }
-        // install([]) must retire old content, even though update normally early-exits on empty days.
         check(elements().isEmpty, "Empty page retained accessible events")
         let report: [String: Any] = ["scope": "Offscreen AppKit component; no display/input evidence", "density": config.density,
             "ablation": surface.optimizations.disabled, "checks": checks, "samples": samples]

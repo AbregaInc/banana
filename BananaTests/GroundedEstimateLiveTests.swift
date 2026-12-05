@@ -1,11 +1,5 @@
 import XCTest
 
-/// The grounded estimate end to end — Apple's cloud model, the searchFoods tool, the bundled USDA
-/// database — on a real iPhone or iPad with iOS 27. Skipped wherever that model isn't reachable
-/// (the Simulator, a Mac on macOS 26), so the unit suite stays offline.
-///
-/// Run on a device: xcodebuild test … -destination 'id=<device>'
-///   -only-testing:BananaTests/GroundedEstimateLiveTests
 final class GroundedEstimateLiveTests: XCTestCase {
     @MainActor
     func testATypedMealIsGroundedInUSDAFoods() async throws {

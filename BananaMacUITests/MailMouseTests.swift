@@ -1,7 +1,5 @@
 import XCTest
 
-/// The mouse: a click on a row places the cursor and the pane follows (it does not open, where there
-/// is a pane to show it), a double click opens full width, a click on a place changes place.
 final class MailMouseTests: MacMailTestCase {
 
     func testAClickOnARowPlacesTheCursorAndShowsItWithoutOpening() {

@@ -1,37 +1,15 @@
 import Foundation
 import CoreLocation
 
-// Google Calendar's wire format, and the pure logic that turns it into what the rest of Banana
-// uses. Split out of GoogleCalendarService.swift — which is network, keychain and the Google
-// Sign-In SDK — so everything that decides what a Google event MEANS can be unit-tested against
-// real API payloads without any of that.
-
 enum GoogleCalendarEventScope: Equatable {
     case occurrence
     case series
-    /// This occurrence and every later one, leaving earlier occurrences intact.
-    ///
-    /// Google's API has no delete verb for this — the operation is expressed by truncating the
-    /// series' own `RRULE` with an `UNTIL` just before the chosen occurrence. Without it, "delete
-    /// Saturday onward" had to be offered as "delete entire series", which throws away the Tue–Fri
-    /// occurrences the person explicitly wanted to keep.
     case thisAndFollowing
 }
 
 struct GoogleCalendar: Decodable, Identifiable, Hashable {
-    /// Which connected account this calendar came from. Not part of Google's payload — filled in
-    /// as each account's list is loaded, so a request can be made with the right credential. A
-    /// calendar id is globally unique across accounts, which is why nothing persisted had to gain
-    /// an account component.
     var accountEmail: String = ""
 
-    /// Only the fields Google actually sends.
-    ///
-    /// `accountEmail` is filled in by this app after decoding, and it MUST be excluded here: a
-    /// default value does not make a key optional to Swift's synthesised `Decodable`, which
-    /// requires every stored property's key unless it is `Optional`. Leaving it in made every
-    /// calendar-list response fail to decode — reported as `malformedResponse`, seen as accounts
-    /// that connect and then show no calendars at all.
     private enum CodingKeys: String, CodingKey {
         case id, summary, summaryOverride, backgroundColor, accessRole, primary, hidden, deleted, dataOwner, conferenceProperties
     }
@@ -53,11 +31,6 @@ struct GoogleCalendar: Decodable, Identifiable, Hashable {
         isWritable && conferenceProperties?.allowedConferenceSolutionTypes?.contains("hangoutsMeet") == true
     }
 
-    /// The account's own calendar: its primary calendar, or one whose Google data owner is this
-    /// account. Nothing else is: the owner role is also what "make changes and manage sharing"
-    /// grants, and a calendar Google names no data owner for (a group's, such as the family
-    /// calendar) is not one person's. A calendar that isn't the account's own blocks time only
-    /// when Blocks my time is on for it, and takes Busy copies only when opted in.
     var isOwnedByAccount: Bool {
         if isPrimary { return true }
         let viewer = accountEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -66,7 +39,6 @@ struct GoogleCalendar: Decodable, Identifiable, Hashable {
         return owner == viewer
     }
 
-    /// A person, never the connected viewer account or a secondary calendar's opaque id.
     var reconciliationOwner: String? {
         let owner = dataOwner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let owner, !owner.isEmpty { return owner }
@@ -74,14 +46,10 @@ struct GoogleCalendar: Decodable, Identifiable, Hashable {
         return id.lowercased()
     }
 
-    /// Whether this calendar's events make the person unavailable: their choice in Blocks my
-    /// time, else whether the calendar is their own.
     func blocksTime(overrides: [String: Bool]) -> Bool {
         overrides[id] ?? isOwnedByAccount
     }
 
-    /// One entry per calendar id, however many connected accounts list it, in first-seen order;
-    /// where one of them owns it, that account's entry.
     static func onePerCalendar(_ calendars: [GoogleCalendar]) -> [GoogleCalendar] {
         var kept: [String: GoogleCalendar] = [:]
         var order: [String] = []
@@ -110,7 +78,6 @@ struct GoogleCalendarListResponse: Decodable {
 
 struct GoogleEventsResponse: Codable {
     let nextPageToken: String?
-    /// Present on the last page of a list, when the request can be continued incrementally.
     let nextSyncToken: String?
     let items: [GoogleEvent]?
 }
@@ -145,19 +112,12 @@ struct GoogleEvent: Codable {
         let overrides: [Override]?
     }
 
-    /// App-private key/value data. Unlike the `url` marker used on EventKit events, this is not
-    /// rewritten by any sync layer, which is what makes a busy block findable again after it has
-    /// round-tripped through Google.
     struct ExtendedProperties: Codable {
         let `private`: [String: String]?
-        /// Shared properties: where a Busy copy came from (`GoogleBusyBlocks.sourceKeyName`).
         var shared: [String: String]? = nil
     }
 
     let id: String?
-    /// The iCalendar UID. An event created through Apple Calendar's CalDAV mirror keeps the UID
-    /// EventKit gave it (`calendarItemExternalIdentifier`), which is how a block written that way
-    /// is found again through the API — see `LegacyBlockAdoption`.
     let iCalUID: String?
     let extendedProperties: ExtendedProperties?
     let status: String?
@@ -174,19 +134,13 @@ struct GoogleEvent: Codable {
     let recurrence: [String]?
     let recurringEventId: String?
     let htmlLink: String?
-    /// Last modification time (RFC 3339), for telling a real change from a re-read.
     let updated: String?
     let locked: Bool?
-    /// Who organizes it. `self` is true on the organizer's own calendar copy.
     let organizer: Organizer?
     let guestsCanModify: Bool?
-    /// "default", or one Google manages itself ("birthday", "workingLocation", "outOfOffice"…).
     let eventType: String?
-    /// The version, sent back as If-Match so an edit never overwrites a change made since.
     let etag: String?
-    /// An occurrence's place in its series, which a moved occurrence keeps.
     let originalStartTime: EventDate?
-    /// The account that created this event: on a shared calendar, whose Busy copy it is.
     var creator: Organizer? = nil
 
     struct Organizer: Codable {
@@ -206,11 +160,9 @@ struct GoogleAPIErrorEnvelope: Decodable {
     let error: APIError
 }
 
-/// A reply to an invitation, as Google spells it.
 enum GoogleCalendarRSVP: String, Equatable {
     case accepted, declined, tentative
 
-    /// What a reply says once sent: "Going to “Standup”", "Maybe for “Standup”".
     func confirmation(title: String) -> String {
         let name = title.isEmpty ? "the invitation" : "\u{201C}\(title)\u{201D}"
         switch self {
@@ -221,10 +173,6 @@ enum GoogleCalendarRSVP: String, Equatable {
     }
 }
 
-/// Change only the person's own reply in an event's attendee list, leaving every other guest —
-/// and every field Banana does not model (optional, resource, comment, additionalGuests) —
-/// exactly as Google sent it. PATCH replaces the whole attendee list, so it must be the list
-/// Google returned with one value changed, never a re-encoding of Banana's reduced model.
 enum GoogleRSVPPatch {
     static func attendees(_ attendees: [[String: Any]], replying response: GoogleCalendarRSVP) -> [[String: Any]]? {
         guard attendees.contains(where: { $0["self"] as? Bool == true }) else { return nil }
@@ -237,13 +185,6 @@ enum GoogleRSVPPatch {
     }
 }
 
-// MARK: - Identity
-
-/// Banana's identifiers for Google calendars and events.
-///
-/// A Google calendar or event id is not globally distinguishable from an EventKit identifier, so
-/// both are wrapped in a prefixed, base64 form. The calendar id travels inside the event id because
-/// every Calendar API call about an event needs both.
 enum GoogleCalendarIDs {
     static let calendarPrefix = "google-calendar:"
     static let eventPrefix = "google-event:"
@@ -280,8 +221,6 @@ enum GoogleCalendarIDs {
     static func isCalendarInfoID(_ id: String?) -> Bool { id?.hasPrefix(calendarPrefix) == true }
     static func isEventInfoID(_ id: String?) -> Bool { id?.hasPrefix(eventPrefix) == true }
 
-    /// The series master's `eventInfoID` when `eventInfoID` is an expanded Google recurring
-    /// instance (`<master>_YYYYMMDD`, `<master>_YYYYMMDDTHHMMSSZ`, or `<master>_R...`).
     static func recurringMasterEventInfoID(from eventInfoID: String) -> String? {
         guard let route = rawEventRoute(from: eventInfoID),
               let separator = route.eventID.lastIndex(of: "_") else { return nil }
@@ -309,8 +248,6 @@ enum GoogleCalendarIDs {
     }
 }
 
-// MARK: - Dates
-
 enum GoogleCalendarDates {
     static func rfc3339(_ date: Date) -> String {
         fractionalFormatter.string(from: date)
@@ -320,10 +257,6 @@ enum GoogleCalendarDates {
         fastRFC3339(value) ?? fractionalFormatter.date(from: value) ?? wholeSecondFormatter.date(from: value)
     }
 
-    /// Google's own shape — `2026-10-04T09:00:00-07:00`, `…Z`, `….123Z` — read by hand. Two
-    /// `ISO8601DateFormatter` attempts per timestamp (Google rarely sends fractions, so the first
-    /// always failed) were a tenth of building a calendar window, done twice per event per read.
-    /// Anything else, or anything out of range, is nil here and goes to the formatters.
     static func fastRFC3339(_ value: String) -> Date? {
         let bytes = Array(value.utf8)
         guard bytes.count <= 40 else { return nil }
@@ -379,7 +312,6 @@ enum GoogleCalendarDates {
         }
         guard at == bytes.count else { return nil }
 
-        // Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's days_from_civil).
         let y = month <= 2 ? year - 1 : year
         let era = (y >= 0 ? y : y - 399) / 400
         let yearOfEra = y - era * 400
@@ -398,7 +330,6 @@ enum GoogleCalendarDates {
         }
     }
 
-    /// An all-day date (`yyyy-MM-dd`) as local midnight — how an all-day event is placed on a day.
     static func parseDate(_ value: String) -> Date? {
         dateOnlyFormatter.date(from: value)
     }
@@ -407,8 +338,6 @@ enum GoogleCalendarDates {
         dateOnlyFormatter.string(from: date)
     }
 
-    /// The event's span, and whether it is all-day. Nil for anything without a usable, positive
-    /// span — Google sends cancelled instances of a series with no times at all.
     static func range(of event: GoogleEvent) -> (start: Date, end: Date, isAllDay: Bool)? {
         if let startValue = event.start?.dateTime,
            let endValue = event.end?.dateTime,

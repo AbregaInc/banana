@@ -1,7 +1,6 @@
 import Foundation
 import Darwin
 
-// Explicit one-at-a-time ablations. These change implementation cost, never workload or budgets.
 struct Optimizations {
     let renderer: String
     let disabled: String
@@ -12,7 +11,6 @@ struct Optimizations {
         disabled = config.value("--ablation", "none")
         nativeTextRequested = config.args.contains("--raster-native-text")
     }
-    // The retained microbenchmarks show bucket/hash traversal loses for our broad viewports.
     var tileScrollPreload: Bool { ["tile-scroll-prefetch", "tile-prefetch", "tile-prefetch-lookahead", "tile-prefetch-budgeted", "tile-prefetch-text-cull", "tile-prefetch-ax-cache", "tile-prefetch-ax-lazy", "tile-prefetch-native-text", "tile-prefetch-queue-one", "tile-prefetch-queue-two", "tile-prefetch-queue-two-cancel", "tile-prefetch-async-one", "tile-prefetch-async-two", "tile-prefetch-async-lazy", "tile-prefetch-async-layer", "tile-prefetch-async-surface", "tile-prefetch-async-surface-properties", "tile-prefetch-async-surface-cache", "tile-prefetch-async-surface-lazy"].contains(disabled) }
     var tilePagePreload: Bool { ["tile-page-prefetch", "tile-prefetch", "tile-prefetch-lookahead", "tile-prefetch-budgeted", "tile-prefetch-text-cull", "tile-prefetch-ax-cache", "tile-prefetch-ax-lazy", "tile-prefetch-native-text", "tile-prefetch-queue-one", "tile-prefetch-queue-two", "tile-prefetch-queue-two-cancel", "tile-prefetch-async-one", "tile-prefetch-async-two", "tile-prefetch-async-lazy", "tile-prefetch-async-layer", "tile-prefetch-async-surface", "tile-prefetch-async-surface-properties", "tile-prefetch-async-surface-cache", "tile-prefetch-async-surface-lazy"].contains(disabled) }
     var tileLookahead: Bool { ["tile-prefetch-lookahead", "tile-prefetch-budgeted", "tile-prefetch-text-cull", "tile-prefetch-ax-cache", "tile-prefetch-ax-lazy", "tile-prefetch-native-text", "tile-prefetch-queue-one", "tile-prefetch-queue-two", "tile-prefetch-queue-two-cancel", "tile-prefetch-async-one", "tile-prefetch-async-two", "tile-prefetch-async-lazy", "tile-prefetch-async-layer", "tile-prefetch-async-surface", "tile-prefetch-async-surface-properties", "tile-prefetch-async-surface-cache", "tile-prefetch-async-surface-lazy"].contains(disabled) }
@@ -57,8 +55,6 @@ func peakResidentBytes() -> Int64 {
     return Int64(usage.ru_maxrss)
 }
 
-// Sampled physical footprint supplements RSS: native surfaces may be charged differently
-// from ordinary heap images. This is a snapshot, not a kernel-recorded peak.
 func physicalFootprintBytes() -> Int64 {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)

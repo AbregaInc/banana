@@ -1,5 +1,3 @@
-// Shared provider read for the existing web agenda and gated native cloud reader.
-// Read-only: no event, watch or write-back ownership changes occur here.
 import { GoogleRefused } from './google.js';
 import { canRead } from './booking/busy.js';
 import { calendarAgenda, calendarSettings, includesCalendar } from './web/calendar.js';
@@ -20,7 +18,6 @@ async function readCalendarSources(deps, { vault, account, settings, from, to, n
       try {
         const { accessToken } = await deps.google.refresh(await vault.open(link.sub, link.refresh_token));
         const calendars = (await deps.google.calendarList(accessToken)).filter(cal => !cal.deleted && !cal.hidden && (native || includesCalendar(cal, link.email, settings)));
-        // In bounded groups so a large account does not exhaust the Worker's outgoing connections.
         for (let i = 0; i < calendars.length; i += 4) {
           const group = await Promise.all(calendars.slice(i, i + 4).map(async (cal) => {
             try {
@@ -51,8 +48,6 @@ export async function readCalendarWindow(deps, options) {
     }), weekStartWeekday: calendarSettings(options.settings).weekStartWeekday, unavailable: result.unavailable };
 }
 
-// Native caches need provider identities, edit versions and successful empty calendars.
-// Never expose refresh/access tokens or a provider sync token for devices to continue themselves.
 export async function readCalendarSnapshot(deps, options) {
     return readCalendarSources(deps, { ...options, native: true });
 }

@@ -1,8 +1,3 @@
-// deps.spaces on Node: one node:sqlite file per space in a directory, running src/space.js, with
-// the same calls as the Durable Object (src/space-do.js). Calls are synchronous underneath, so a
-// sync is one transaction and nothing interleaves. Blob moves to the trash run in a loop after the
-// call that made them, a batch at a time, as the object's alarm does on Workers.
-
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +7,6 @@ import { TRASH_BATCH, trashStep } from "../trash.js";
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 
-/** A port over one node:sqlite database: {exec, transaction}. */
 export function sqlitePort(db) {
   let depth = 0;
   return {
@@ -35,14 +29,10 @@ export function sqlitePort(db) {
   };
 }
 
-/**
- * @param {string} dir where the space files live
- * @param {{blobs: ReturnType<typeof import("./blobs-fs.js").fsBlobs>}} options
- */
 export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, log = console.log, limits = spaceLimits(process.env) }) {
   mkdirSync(dir, { recursive: true });
-  const open = new Map();     // id → {db, port}
-  const running = new Map();  // id → the trash loop's promise
+  const open = new Map();
+  const running = new Map();
 
   const timers = new Map();
   function schedule(id, at) {
@@ -64,7 +54,7 @@ export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, 
     return s;
   }
 
-  const again = new Set();    // more work arrived while the loop ran
+  const again = new Set();
   function drain(id) {
     if (running.has(id)) { again.add(id); return running.get(id); }
     const work = (async () => {
@@ -80,7 +70,7 @@ export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, 
           s.db.close();
           open.delete(id);
           for (const suffix of ["", "-wal", "-shm"]) rmSync(join(dir, `${id}.sqlite${suffix}`), { force: true });
-          writeFileSync(join(dir, `${id}.closed`), String(now()));   // as the Durable Object's mark
+          writeFileSync(join(dir, `${id}.closed`), String(now()));
           return;
         }
         const expires = space.expireRecycled(s.port,now(),batch);
@@ -135,7 +125,6 @@ export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, 
         async webStatus(types) { return space.webStatus(port(), types); },
         async counts() { return space.counts(port()); },
         async usage() { return space.usage(port()); },
-        /** What the Durable Object's alarm does when unnamed bytes come due (tests, a dev run). */
         async collectUnnamed() { const r = space.collectUnnamed(port(), now()); if (r.trashed) drain(id); return r; },
         async setCalendarPreference(request) { return space.setCalendarPreference(port(), request); },
         async read(type, recordId) { return space.read(port(), type, recordId); },
@@ -146,11 +135,9 @@ export function spacesSqlite(dir, { blobs, batch = TRASH_BATCH, now = Date.now, 
         async export() { return space.exportResponse(port()); },
       };
     },
-    /** Picks up moves a stopped process left half done (at start). */
     resume() {
       for (const name of readdirSync(dir)) if (name.endsWith(".sqlite")) { get(name.slice(0, -7)); drain(name.slice(0, -7)); }
     },
-    /** Waits for every trash loop (tests, shutdown). */
     async idle() { while (running.size) await Promise.all(running.values()); },
     close() { for (const { handle } of timers.values()) clearTimeout(handle); timers.clear(); for (const s of open.values()) s.db.close(); open.clear(); },
   };

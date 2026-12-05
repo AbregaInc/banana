@@ -31,7 +31,6 @@ def git_ok(*args: str) -> bool:
 
 def live_revision(host: str) -> str:
     try:
-        # Cloudflare turns away urllib's default User-Agent.
         request = urllib.request.Request(host + "/v1/source", headers={"User-Agent": "banana-release-status"})
         with urllib.request.urlopen(request, timeout=15) as response:
             return json.load(response).get("revision", "")
@@ -60,6 +59,48 @@ def next_build_number(tag_names: list[str], apple_builds: list[int]) -> tuple[in
     highest = max([*from_tags, *apple_builds, 0])
     where = "a Mac tag" if from_tags and max(from_tags) >= max(apple_builds, default=0) else "App Store Connect"
     return highest + 1, where if highest else "nothing yet"
+
+
+def _load_deploy_log():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("deploy_log", Path(__file__).resolve().with_name("deploy_log.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def latest_site_deploy(entries: list[dict] | None = None) -> dict | None:
+    """Return the most recent successful LandingPage (`target == 'site'`) deploy entry."""
+    if entries is None:
+        log = _load_deploy_log()
+        try:
+            lines = log.path().read_text().splitlines()
+        except OSError:
+            return None
+        entries = []
+        for line in lines:
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                continue
+    for entry in reversed(entries):
+        if entry.get("target") == "site" and entry.get("status") == "ok":
+            return entry
+    return None
+
+
+def site() -> None:
+    print("\nSITE")
+    entry = latest_site_deploy()
+    if not entry:
+        print("  bananatheapp.com  (no deploy recorded yet via LandingPage/publish.sh)")
+        return
+    rev = entry.get("revision", "")
+    subject = git("log", "-1", "--format=%s", rev)[:70] if rev and git_ok("cat-file", "-e", f"{rev}^{{commit}}") else ""
+    at = entry.get("at", "")[:16].replace("T", " ")
+    print(f"  bananatheapp.com  {rev[:8] or '?':8}  {relation(rev)} (deployed {at})")
+    if subject:
+        print(f"                    “{subject}”")
 
 
 def services() -> None:
@@ -128,6 +169,7 @@ def main(argv: list[str]) -> int:
     git("fetch", "-q", "origin")
     print(f"main is {git('rev-parse', '--short', 'origin/main')}; this checkout is {git('rev-parse', '--short', 'HEAD')} on {git('rev-parse', '--abbrev-ref', 'HEAD')}\n")
     services()
+    site()
     built = [] if args.no_apple else apple()
     tags()
     number, where = next_build_number(git("tag", "--list", "mac-v*", "mac-beta-v*").splitlines(), built)

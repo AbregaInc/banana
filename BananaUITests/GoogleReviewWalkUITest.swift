@@ -1,21 +1,10 @@
 import XCTest
 
-/// Drives an installed app through a list of steps read from a JSON file, saving a screenshot and the
-/// element tree after each one. Used to record the Google OAuth review video (docs/release/
-/// google-oauth-verification-reply.md) against the review build; skipped unless REVIEW_WALK names the
-/// steps file (pass it to `xcodebuild test-without-building` as TEST_RUNNER_REVIEW_WALK).
-///
-/// Steps: {"app": "banana"|"springboard"|"safari", "tap": {"id"|"label"|"contains": s, "index": n},
-/// "type": s, "key": s, "modifiers": "cmd,shift", "wait": seconds, "waitFor": {...same as tap},
-/// "swipe": "up"|"down"|"left"|"right", "launch": true, "terminate": true, "note": s}
-/// The simulator is held in landscape for the whole walk: the review video is horizontal.
 final class GoogleReviewWalkUITest: XCTestCase {
     func testWalk() throws {
         guard let path = ProcessInfo.processInfo.environment["REVIEW_WALK"] else {
             throw XCTSkip("REVIEW_WALK not set")
         }
-        // Web pages (Google's sign-in) never go idle, and XCUITest waits for idle before and after
-        // every event: minutes per tap, dead time on video. The walk waits explicitly instead.
         Self.skipQuiescenceWaits()
         XCUIDevice.shared.orientation = .landscapeLeft
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
@@ -44,10 +33,6 @@ final class GoogleReviewWalkUITest: XCTestCase {
             if let q = step["tap"] as? [String: Any] {
                 let e = element(app, q)
                 if e.waitForExistence(timeout: q["timeout"] as? Double ?? 10) {
-                    // Where and when the tap lands, so the recording can show it (taps.txt: epoch,
-                    // centre in points, and the window size, all in the current orientation).
-                    // A control off screen is scrolled to by the tap, so its frame is read again
-                    // after the tap when it is still there and now on screen.
                     let before = e.frame, w = app.windows.firstMatch.frame, at = Date().timeIntervalSince1970
                     if q["force"] as? Bool == true {
                         e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

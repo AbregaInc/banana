@@ -12,20 +12,13 @@ enum MacWeekSpan: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String { isAlignedWeek ? "Week" : "\(rawValue) Days" }
 
-    /// "Week" is the calendar week (honors the configured week start; pages by week).
-    /// Every other span is a rolling window whose anchor puts TODAY in the first
-    /// column — usable on any day, weekend included, and "Today" always lands on today.
     var isAlignedWeek: Bool { self == .sevenDays }
 }
 #endif
 
-/// The primary tab: one timeline at two zoom levels (`PlanMode`). The phone's Day · Week switch
-/// and the Mac's view menu flip between them; the choice persists.
 struct PlannerTab: View, Equatable {
     @AppStorage("planMode") private var mode: PlanMode = .day
     @ObservedObject private var visibility = AppVisibility.shared
-    /// The old "agenda" layout of Week — a "…" setting on the phone, a Calendar/Agenda choice on
-    /// the Mac. It is the List now on both: whoever had picked it starts there.
     @AppStorage(PlannerTab.legacyLayoutKey) private var legacyLayout = "calendar"
     #if os(macOS)
     private static let legacyLayoutKey = "macWeekLayout"
@@ -38,26 +31,8 @@ struct PlannerTab: View, Equatable {
     var body: some View {
         let _ = RenderStats.note("PlannerTab")
 
-        // The timeline does not exist while nobody is looking at it.
-        //
-        // This app plays audio, so it keeps running with the screen off and the phone in a pocket —
-        // and it kept RENDERING there too. The journal caught the whole day: the tree re-rendering
-        // ~7x/second in the background, and once, 154x/second, until iOS killed the process for
-        // burning a core. Three kills in one day.
-        //
-        // I could not find the publisher driving it, and I could not reproduce it on a test rig that
-        // matched every condition I could control. So rather than keep guessing at the cause, remove
-        // the consequence: a backgrounded view has nothing to draw and nobody to draw it for, so
-        // give SwiftUI a body with nothing in it. Whatever is publishing can then invalidate an
-        // empty view as fast as it likes and it costs nothing — the storm still happens, but it
-        // stops being fatal.
-        //
-        // It costs nothing to come back: the view rebuilds on foreground, which is exactly what a
-        // fresh `.task` and a re-read of the occurrence store already do.
         Group {
         if visibility.rendersContent {
-            // What the old agenda setting meant, before `onAppear` has stored it: no frame of
-            // the Week grid first.
             switch mode.retiringAgendaLayout(legacyLayout == "agenda") {
             case .day:
                 #if os(macOS)
@@ -73,7 +48,7 @@ struct PlannerTab: View, Equatable {
                 #endif
             }
         } else {
-            Color.clear   // in your pocket
+            Color.clear
         }
         }
         .onAppear {
@@ -84,12 +59,7 @@ struct PlannerTab: View, Equatable {
     }
 }
 
-/// Plan's period picker: the period's name with a chevron and its dates beside it; under the
-/// chevron Day and Week (the Mac adds 3 and 5 days). The middle of Plan's paging group in every
-/// shell, so no two of them can drift.
 struct PlanPeriodMenu: View {
-    /// The dates on screen (`PlanPaging.dates`): its spoken value, and shown beside the name, or
-    /// under it and then not at all where the row is narrow (`datesPlace`).
     let dates: String
     var datesPlace = DatesPlace.beside
     enum DatesPlace: Hashable { case beside, under, hidden }
@@ -132,8 +102,6 @@ struct PlanPeriodMenu: View {
     }
 
     var body: some View {
-        // What needs attention is in the day's row with the reminders (`PlanAttentionChips`), not
-        // a count or an entry here.
         PageTitleMenu(title: name(choice.wrappedValue), subtitle: datesPlace != .hidden && !dates.isEmpty ? dates : nil,
                       identifier: Self.identifier) {
             Picker("View", selection: choice) {
@@ -141,7 +109,6 @@ struct PlanPeriodMenu: View {
             }
             .pickerStyle(.inline)
         }
-        // Beside or under the name as asked, whatever width class the bar reports.
         .environment(\.layoutClass, datesPlace == .under ? .compact : .regular)
         .accessibilityValue(dates)
         #if os(macOS)
@@ -150,8 +117,6 @@ struct PlanPeriodMenu: View {
     }
 }
 
-/// "‹" or "›" of Plan's paging group: a day in Day, the span in Week. `framed` gives it a 44-point
-/// target of its own where no toolbar sizes it (`PlanPagingRow`).
 struct PlanStepButton: View {
     let delta: Int
     let days: Int
@@ -176,7 +141,6 @@ struct PlanStepButton: View {
     }
 }
 
-/// Today of Plan's paging group, shown only away from the current period (`PlanPaging.showsToday`).
 struct PlanTodayButton: View {
     var framed = false
     var showsPlanShortcut = true
@@ -198,7 +162,6 @@ struct PlanTodayButton: View {
 }
 
 #if os(macOS)
-/// The same date controls for Plan, Workouts, Food and Taken.
 struct MacPeriodPagingControls<Mode: View>: View {
     let days: Int
     let dates: String
@@ -229,7 +192,6 @@ struct MacPeriodPagingControls<Mode: View>: View {
     }
 }
 #else
-/// Plan's paging in the landscape iPad toolbar.
 struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     let days: Int
     let dates: String
@@ -254,15 +216,11 @@ struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     }
 }
 
-/// The same group as a row of its own: the bottom-bar shell's top row (a phone, an iPad upright),
-/// whose hidden bar would fold it into an overflow menu. Glass capsules, as the bar's would be;
-/// what needs attention is in the day's row with the reminders (`PlanAttentionChips`).
 struct PlanPagingRow: View {
     let days: Int
     let dates: String
     let isCurrent: Bool
     var datesPlace = PlanPeriodMenu.DatesPlace.beside
-    /// False where the forecast takes Today's place (`PlanPaging.topRowLayouts`).
     var showsToday = true
     let step: (Int) -> Void
     let toCurrent: () -> Void
@@ -287,7 +245,6 @@ struct PlanPagingRow: View {
 }
 #endif
 
-/// The Day · Week switch outside both shells: the page switch every main page uses (`PageSwitch`).
 struct PlanModePicker: View {
     var fills = false
     var widest: CGFloat = 204

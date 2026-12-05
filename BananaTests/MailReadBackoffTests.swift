@@ -33,7 +33,6 @@ import GRDB
         func listMessages(token: String, labelIDs: [String], query: String?, includeSpamTrash: Bool,
                           pageToken: String?, maxResults: Int) async throws -> GmailIDPage {
             calls.append("page")
-            // A later page failure must preserve an earlier, longer label deadline.
             try await Task.sleep(for: .milliseconds(30))
             pageFinished = true
             if let pageFailure { throw pageFailure }

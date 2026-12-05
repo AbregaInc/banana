@@ -47,20 +47,10 @@ struct VoiceCaptureResult {
     }
 }
 
-/// Records a short spoken note, coexisting with podcast playback.
-///
-/// The podcast owns an `.playback` audio session and, on a run, the output is usually AirPods. To
-/// record cleanly you have to (1) pause the podcast — you can't have it bleeding into the note —
-/// and (2) switch the session to `.playAndRecord` with Bluetooth allowed, which routes the AirPods
-/// mic in. On stop, hand the session back exactly as it was so playback resumes on the same route.
-///
-/// This is deliberately the ONLY thing in the app besides PlayerController that touches the audio
-/// session, and it always restores `.playback` when done — a recorder that leaves the session in
-/// `.playAndRecord` would quietly halve playback volume (the record category ducks) forever after.
 @MainActor
 final class VoiceMemoRecorder: NSObject, ObservableObject {
     @Published private(set) var isRecording = false
-    @Published private(set) var level: Float = 0          // 0…1, for a live meter
+    @Published private(set) var level: Float = 0
     @Published private(set) var elapsed: TimeInterval = 0
 
     private var recorder: AVAudioRecorder?
@@ -70,8 +60,6 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        // A phone call (or Siri) interrupts the recorder silently. Without this, `isRecording`
-        // stayed true and the 20 Hz meter kept polling a stalled recorder until the user noticed.
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance(), queue: .main
@@ -82,11 +70,6 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
             MainActor.assumeIsolated {
                 guard self.isRecording else { return }
                 PlaybackDiagnostics.shared.log("voice note: interrupted — finishing capture")
-                // Finish through the flow's OWNER, not by stopping the recorder underneath it.
-                // Stopping here first zeroed `recorder.currentTime`, so the store's later
-                // finishCapture read a 0s duration and DELETED the interrupted note. Finishing
-                // the capture now — while the recorder still reports its real duration — saves
-                // the audio and files the reminder like any deliberate stop.
                 if VoiceNoteStore.shared.isRecording {
                     VoiceNoteStore.shared.finishCapture(interrupted: true)
                 } else {
@@ -103,7 +86,6 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         return dir
     }
 
-    /// Begin recording to a new file. Returns the filename (relative to `audioDir`) or nil on failure.
     @discardableResult
     func start(parent: DiagnosticTraceContext? = nil) -> String? {
         guard !isRecording else { return nil }
@@ -114,8 +96,6 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         diagnosticSpan = diagnostic
         let session = AVAudioSession.sharedInstance()
         do {
-            // Bluetooth HFP routes the AirPods mic in; .duckOthers + pausing the
-            // player belt-and-braces against anything else making noise into the take.
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
                                     options: [.allowBluetoothHFP, .defaultToSpeaker, .duckOthers])
             try session.setActive(true)
@@ -178,8 +158,6 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         }
     }
 
-    /// Stop recording and hand the audio session back to playback. Returns the finished file's
-    /// duration in seconds (0 if it failed or was too short to keep).
     @discardableResult
     func stop() -> VoiceCaptureResult {
         guard isRecording, let recorder else { return .empty }
@@ -191,8 +169,6 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         isRecording = false
         level = 0
 
-        // Restore the podcast's session. PlayerController re-activates on resume, but the category
-        // must go back to .playback here or the next play stays ducked.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         let result = VoiceCaptureResult.inspect(
             url: url,
@@ -213,13 +189,10 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     }
 
     private func startMeter() {
-        // The timer fires on the main run loop already — assumeIsolated instead of allocating a
-        // fresh Task per tick (this runs at 20 Hz for the length of every note).
         meter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let r = self.recorder else { return }
                 r.updateMeters()
-                // dB (-160…0) → 0…1, curved so speech sits in the visible range.
                 let db = r.averagePower(forChannel: 0)
                 self.level = max(0, min(1, pow(10, db / 40)))
                 if let s = self.startedAt { self.elapsed = Date().timeIntervalSince(s) }

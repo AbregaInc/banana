@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// One actionable element per rendered event, with explicit state instead of merged child labels.
-/// The default semantics remain stable when narrow columns hide their decorative icons.
 struct CalendarEventAccessibility: ViewModifier {
     let occurrence: Occurrence
     let timeRange: String

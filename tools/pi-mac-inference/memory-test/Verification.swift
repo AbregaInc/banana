@@ -1,7 +1,6 @@
+import Darwin
 import Foundation
 
-// MacLocalInference runs its normal native launch, readiness and generation paths. Only
-// the host app environment and the optional Apple model are replaced in this tiny executable.
 enum AppSupport {
     static let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TEST_DIRECTORY"]!)
     static let isPiVerification = true
@@ -33,15 +32,124 @@ enum AppleFoundationModel {
         precondition(!warm.admits(weightBytes: 1, resident: false))
         precondition(!MacInferenceMemory(pressure: 4, headroom: 100 * gib, physicalBytes: 16 * gib).admits(weightBytes: 1, resident: true))
         precondition(MacInferenceMemory.current() != nil)
+        let pageSize: UInt64 = 16_384
+        var snapshot = vm_statistics64()
+        snapshot.free_count = 80_370
+        snapshot.speculative_count = 10_000
+        snapshot.purgeable_count = 21_363
+        snapshot.active_count = 1_663_796
+        snapshot.inactive_count = 1_649_973
+        snapshot.internal_page_count = 1_815_750
+        snapshot.external_page_count = 1_511_960
+        let reportedHeadroom = MacInferenceMemory.headroomBytes(from: snapshot, pageSize: pageSize, physicalBytes: 64 * gib)
+        precondition(reportedHeadroom == (70_370 + 21_363 + 1_511_960) * pageSize)
+        let reportedMem = MacInferenceMemory(pressure: 1, headroom: reportedHeadroom, physicalBytes: 64 * gib)
+        precondition(reportedMem.admits(weightBytes: 3_100_000_000, resident: false))
+        precondition(reportedMem.admits(weightBytes: 14_300_000_000, resident: false))
+        precondition(!reportedMem.admits(weightBytes: 18 * gib, resident: false))
+        precondition(MacInferenceMemory(pressure: 2, headroom: reportedHeadroom, physicalBytes: 64 * gib).admits(weightBytes: 3_100_000_000, resident: false))
+        precondition(!MacInferenceMemory(pressure: 2, headroom: 2 * gib, physicalBytes: 64 * gib).admits(weightBytes: 0, resident: true))
+
+        var dedupVM = vm_statistics64()
+        dedupVM.free_count = 1_000
+        dedupVM.speculative_count = 400
+        dedupVM.purgeable_count = 200
+        dedupVM.external_page_count = 500
+        precondition(MacInferenceMemory.headroomBytes(from: dedupVM, pageSize: pageSize, physicalBytes: 16 * gib) == (600 + 200 + 500) * pageSize)
+
+        var underflowVM = vm_statistics64()
+        underflowVM.free_count = 100
+        underflowVM.speculative_count = 500
+        underflowVM.purgeable_count = 200
+        underflowVM.external_page_count = 500
+        precondition(MacInferenceMemory.headroomBytes(from: underflowVM, pageSize: pageSize, physicalBytes: 16 * gib) == (0 + 200 + 500) * pageSize)
+
+        var hugeVM = vm_statistics64()
+        hugeVM.free_count = 2_000_000
+        hugeVM.external_page_count = 1_000_000
+        precondition(MacInferenceMemory.headroomBytes(from: hugeVM, pageSize: pageSize, physicalBytes: 16 * gib) == 16 * gib)
+        precondition(MacInferenceMemory.headroomBytes(from: hugeVM, pageSize: .max, physicalBytes: 16 * gib) == 16 * gib)
+
+        var busy16VM = vm_statistics64()
+        busy16VM.free_count = 12_800
+        busy16VM.speculative_count = 1_000
+        busy16VM.purgeable_count = 12_800
+        busy16VM.external_page_count = 183_500
+        busy16VM.internal_page_count = 589_824
+        let busy16Headroom = MacInferenceMemory.headroomBytes(from: busy16VM, pageSize: pageSize, physicalBytes: 16 * gib)
+        precondition(!MacInferenceMemory(pressure: 1, headroom: busy16Headroom, physicalBytes: 16 * gib).admits(weightBytes: 3 * gib, resident: false))
+        for busyLevel in [Int32(25), Int32(45)] {
+            let h = MacInferenceMemory.headroomBytes(from: busy16VM, pageSize: pageSize, physicalBytes: 16 * gib, memorystatusLevel: busyLevel)
+            precondition(!MacInferenceMemory(pressure: 1, headroom: h, physicalBytes: 16 * gib, memorystatusLevel: busyLevel).admits(weightBytes: 3 * gib, resident: false))
+            precondition(!MacInferenceMemory(pressure: 2, headroom: h, physicalBytes: 16 * gib, memorystatusLevel: busyLevel).admits(weightBytes: 3 * gib, resident: false))
+        }
+
+        let gemmaWeights = UInt64(14.29 * Double(gib))
+        var reported128VM = vm_statistics64()
+        reported128VM.free_count = 19_556
+        reported128VM.speculative_count = 2_139
+        reported128VM.purgeable_count = 33_619
+        reported128VM.external_page_count = 1_332_642
+        let reported128Headroom = MacInferenceMemory.headroomBytes(
+            from: reported128VM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 43
+        )
+        let reported128Mem = MacInferenceMemory(
+            pressure: 2, headroom: reported128Headroom, physicalBytes: 128 * gib, memorystatusLevel: 43
+        )
+        precondition(reported128Mem.admits(weightBytes: gemmaWeights, resident: false))
+        precondition(reported128Mem.admits(weightBytes: 0, resident: true))
+
+        var mac128HealthyVM = vm_statistics64()
+        mac128HealthyVM.external_page_count = UInt32((18 * gib) / pageSize)
+        let mac128WithoutKernel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib)
+        precondition(!MacInferenceMemory(pressure: 1, headroom: mac128WithoutKernel, physicalBytes: 128 * gib).admits(weightBytes: gemmaWeights, resident: false))
+        let mac128WithKernel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 55)
+        precondition(MacInferenceMemory(pressure: 1, headroom: mac128WithKernel, physicalBytes: 128 * gib, memorystatusLevel: 55).admits(weightBytes: gemmaWeights, resident: false))
+
+        let mac32AdmitHeadroom = MacInferenceMemory.headroomBytes(from: vm_statistics64(), pageSize: pageSize, physicalBytes: 32 * gib, memorystatusLevel: 75)
+        precondition(MacInferenceMemory(pressure: 1, headroom: mac32AdmitHeadroom, physicalBytes: 32 * gib, memorystatusLevel: 75).admits(weightBytes: gemmaWeights, resident: false))
+        let mac32DenyHeadroom = MacInferenceMemory.headroomBytes(from: vm_statistics64(), pageSize: pageSize, physicalBytes: 32 * gib, memorystatusLevel: 65)
+        precondition(!MacInferenceMemory(pressure: 1, headroom: mac32DenyHeadroom, physicalBytes: 32 * gib, memorystatusLevel: 65).admits(weightBytes: gemmaWeights, resident: false))
+
+        var mac128NearWarningVM = vm_statistics64()
+        mac128NearWarningVM.external_page_count = UInt32((10 * gib) / pageSize)
+        let mac128NearWarningHeadroom = MacInferenceMemory.headroomBytes(from: mac128NearWarningVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 30)
+        let mac128NearWarningMem = MacInferenceMemory(pressure: 1, headroom: mac128NearWarningHeadroom, physicalBytes: 128 * gib, memorystatusLevel: 30)
+        precondition(!mac128NearWarningMem.admits(weightBytes: gemmaWeights, resident: false))
+        let reason128 = mac128NearWarningMem.denialReason(weightBytes: gemmaWeights, resident: false) ?? ""
+        precondition(reason128.contains("available") && reason128.contains("needed"))
+
+        var largeCacheVM = vm_statistics64()
+        largeCacheVM.external_page_count = UInt32((30 * gib) / pageSize)
+        let lowKernelHeadroom = MacInferenceMemory.headroomBytes(from: largeCacheVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 20)
+        precondition(!MacInferenceMemory(pressure: 2, headroom: lowKernelHeadroom, physicalBytes: 128 * gib, memorystatusLevel: 20).admits(weightBytes: 3 * gib, resident: false))
+        precondition(!MacInferenceMemory(pressure: 2, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 15).admits(weightBytes: 0, resident: true))
+        precondition(MacInferenceMemory(pressure: 2, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 16).admits(weightBytes: 0, resident: true))
+
+        let criticalHighLevel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 80)
+        precondition(!MacInferenceMemory(pressure: 4, headroom: criticalHighLevel, physicalBytes: 128 * gib, memorystatusLevel: 80).admits(weightBytes: 3 * gib, resident: false))
+        precondition(!MacInferenceMemory(pressure: 4, headroom: criticalHighLevel, physicalBytes: 128 * gib, memorystatusLevel: 80).admits(weightBytes: 0, resident: true))
+
+        let remoteUnavailable = MacLocalInference.MemoryUnavailable(detail: "18.2 GB available, 25.3 GB needed", remote: true)
+        precondition(remoteUnavailable.localizedDescription.hasPrefix("Your Mac’s local model is paused"))
+        precondition(String(describing: remoteUnavailable) == remoteUnavailable.localizedDescription)
+        precondition(remoteUnavailable.localizedDescription.contains("18.2 GB available, 25.3 GB needed"))
+        print("Passed vm_statistics64 headroom checks (file cache, speculative dedup, clamp, busy 16 GiB, 32/128 GiB kernel level, warning vs critical)")
         var swap = MacInferenceMemory.SwapWindow()
         let start = ContinuousClock.now
-        let limit = MacInferenceMemory.SwapWindow.limit
-        precondition(!swap.exceedsLimit(0, at: start))
-        precondition(!swap.exceedsLimit(limit - 1, at: start.advanced(by: .seconds(1))))
-        precondition(swap.exceedsLimit(limit, at: start.advanced(by: .seconds(2))))
-        precondition(!swap.exceedsLimit(limit * 2, at: start.advanced(by: .seconds(12))))
-        precondition(!swap.exceedsLimit(0, at: start.advanced(by: .seconds(13))))
-        print("Passed cold and resident budgets, overflow, windowed system swap burst, pressure and live Darwin sampling")
+        let outLimit128 = MacInferenceMemory.SwapWindow.swapoutLimit(for: 128 * gib)
+        let inLimit128 = MacInferenceMemory.SwapWindow.swapinLimit(for: 128 * gib)
+        precondition(outLimit128 == 1 * gib && inLimit128 == 256 << 20)
+        let outLimit = MacInferenceMemory.SwapWindow.swapoutLimit(for: 16 * gib)
+        let inLimit = MacInferenceMemory.SwapWindow.swapinLimit(for: 16 * gib)
+        precondition(outLimit == 256 << 20 && inLimit == 64 << 20)
+        precondition(swap.denialReason(for: MacInferenceMemory(pressure: 2, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 43, swapoutBytes: 0, swapinBytes: 0), at: start) == nil)
+        precondition(swap.denialReason(for: MacInferenceMemory(pressure: 2, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 43, swapoutBytes: outLimit128, swapinBytes: 0), at: start.advanced(by: .seconds(1))) == nil)
+        precondition(swap.denialReason(for: MacInferenceMemory(pressure: 1, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 60, swapoutBytes: outLimit128, swapinBytes: inLimit128), at: start.advanced(by: .seconds(2))) == "system swap thrashing while running")
+        precondition(swap.denialReason(for: MacInferenceMemory(pressure: 2, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 25, swapoutBytes: outLimit128 * 2, swapinBytes: inLimit128), at: start.advanced(by: .seconds(13))) == nil)
+        precondition(swap.denialReason(for: MacInferenceMemory(pressure: 2, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 25, swapoutBytes: outLimit128 * 3, swapinBytes: inLimit128), at: start.advanced(by: .seconds(14))) == "system swap spike under memory pressure")
+        precondition(swap.denialReason(for: MacInferenceMemory(pressure: 1, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 60, swapoutBytes: 0, swapinBytes: 0), at: start.advanced(by: .seconds(15))) == nil)
+        print("Passed cold and resident budgets, overflow, windowed swap thrashing vs one-way swapout, pressure and live Darwin sampling")
 
         var sample: MacInferenceMemory? = nil
         var clock = ContinuousClock.now
@@ -63,7 +171,6 @@ enum AppleFoundationModel {
                 from: JSONSerialization.data(withJSONObject: document))
             precondition(legacy.promptCacheArgument == "2")
         }
-        // A smaller prompt cache must not lower the 2 GiB cold allowance or foreground reserve.
         let belowColdFloor = MacInferenceMemory(pressure: 1, headroom: green.reserve + 3 * gib, physicalBytes: green.physicalBytes)
         precondition(!belowColdFloor.admits(weightBytes: 1, resident: false))
         precondition(belowColdFloor.admits(weightBytes: 1, resident: true))
@@ -85,8 +192,8 @@ enum AppleFoundationModel {
         sample = green
         try await host.startIfConfigured()
         precondition(host.status["available"] as? Bool == true)
-        sample?.swapoutBytes += limit
-        try await host.startIfConfigured() // Idle worker does not claim background swap as its own.
+        sample?.swapoutBytes += outLimit
+        try await host.startIfConfigured()
         sample = warm
         precondition(host.memoryAllows(config))
         let expectedCache = ProcessInfo.processInfo.environment["EXPECTED_PROMPT_CACHE"]!
@@ -101,14 +208,16 @@ enum AppleFoundationModel {
             try await Task.sleep(for: .milliseconds(20))
         }
         precondition(FileManager.default.fileExists(atPath: marker.path))
-        sample = MacInferenceMemory(pressure: 2, headroom: 100 * gib, physicalBytes: 16 * gib)
+        sample = MacInferenceMemory(pressure: 2, headroom: 100 * gib, physicalBytes: 16 * gib,
+                                    memorystatusLevel: 43, swapoutBytes: (sample?.swapoutBytes ?? 0) + outLimit, swapinBytes: 0)
+        try await Task.sleep(for: .milliseconds(1200))
+        precondition(host.isProcessReady)
+        sample = MacInferenceMemory(pressure: 2, headroom: 100 * gib, physicalBytes: 16 * gib, memorystatusLevel: 15)
         do {
             _ = try await pending.value
             fatalError("Accepted an interrupted generation")
         } catch is MacLocalInference.MemoryUnavailable {}
         precondition(host.status["available"] as? Bool == false)
-        // The fake worker ignored SIGTERM and stalled inside generation; memory stop
-        // must interrupt it. Verify the exact Process was reaped.
         let reap = ContinuousClock.now.advanced(by: .seconds(4))
         while kill(pid, 0) == 0 && ContinuousClock.now < reap { try await Task.sleep(for: .milliseconds(20)) }
         precondition(kill(pid, 0) == -1 && errno == ESRCH)
@@ -116,7 +225,7 @@ enum AppleFoundationModel {
             _ = try await host.generate(request)
             fatalError("An explicit Mac request bypassed pressure guard")
         } catch is MacLocalInference.MemoryUnavailable {}
-        print("Passed pressured in-flight abort, owned-child exit and no backend replay")
+        print("Passed healthy warning tolerance, exhausted warning abort, owned-child exit and no backend replay")
 
         sample = green
         for _ in 0..<3 {
@@ -126,14 +235,13 @@ enum AppleFoundationModel {
             clock = clock.advanced(by: .seconds(10))
         }
         try await host.startIfConfigured()
-        precondition(memoryStops == 2) // One stop event, despite repeated attempts.
+        precondition(memoryStops == 2)
         let recovered = try await host.generate(request)
         precondition(recovered.contains("fixture answer"))
         let nextPID = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
         precondition(pid != nextPID)
-        sample = MacInferenceMemory(pressure: 1, headroom: green.reserve - 1, physicalBytes: 16 * gib)
+        sample = warm
         precondition(host.memoryAllows(config))
-        // Independent evidence: same HMAC worker survives low headroom and continues generation before pressure arrives.
         let residentAnswer = try await host.generate(request)
         precondition(residentAnswer.contains("fixture answer"))
         let samePID = Int32(try String(contentsOf: pidFile, encoding:.utf8))!
@@ -144,7 +252,7 @@ enum AppleFoundationModel {
             try await Task.sleep(for: .milliseconds(20))
         }
         precondition(host.status["available"] as? Bool == false)
-        print("Passed cooldown, recovery, authenticated generation and continued resident low-headroom service, followed by pressure stop")
+        print("Passed cooldown, recovery, authenticated generation and continued resident low-headroom service, followed by critical pressure stop")
         while kill(nextPID, 0) == 0 && ContinuousClock.now < stop { try await Task.sleep(for: .milliseconds(20)) }
         precondition(kill(nextPID, 0) == -1 && errno == ESRCH)
         clock = clock.advanced(by: .seconds(31))
@@ -157,14 +265,15 @@ enum AppleFoundationModel {
             try await Task.sleep(for: .milliseconds(20))
         }
         precondition(FileManager.default.fileExists(atPath: marker.path))
-        sample?.swapoutBytes += limit
-        do { _ = try await swapping.value; fatalError("Active swap burst was accepted") }
+        sample?.swapoutBytes += outLimit
+        sample?.swapinBytes += inLimit
+        do { _ = try await swapping.value; fatalError("Active swap thrashing was accepted") }
         catch is MacLocalInference.MemoryUnavailable {}
         let swappedPID = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
         let reap2 = ContinuousClock.now.advanced(by: .seconds(4))
         while kill(swappedPID, 0) == 0 && ContinuousClock.now < reap2 { try await Task.sleep(for: .milliseconds(20)) }
         precondition(kill(swappedPID, 0) == -1 && errno == ESRCH)
-        print("Passed in-flight host-wide swap burst stop under normal pressure and healthy headroom")
+        print("Passed in-flight bidirectional swap thrashing stop under normal pressure and healthy headroom")
         sample = green
         clock = clock.advanced(by: .seconds(31))
         try await host.startIfConfigured()
@@ -184,16 +293,19 @@ enum AppleFoundationModel {
             loadingPID = Int32((try? String(contentsOf: pidFile, encoding: .utf8)) ?? "") ?? gracefulPID
         }
         precondition(loadingPID != gracefulPID)
-        sample?.swapoutBytes += limit
-        do { try await loading.value; fatalError("Swap burst during preload was accepted") }
+        sample?.swapoutBytes += outLimit
+        sample?.swapinBytes += inLimit
+        do { try await loading.value; fatalError("Swap thrashing during preload was accepted") }
         catch is MacLocalInference.MemoryUnavailable {}
         let reapLoading = ContinuousClock.now.advanced(by: .seconds(4))
         while kill(loadingPID, 0) == 0 && ContinuousClock.now < reapLoading { try await Task.sleep(for: .milliseconds(20)) }
         precondition(kill(loadingPID, 0) == -1 && errno == ESRCH)
-        print("Passed pre-readiness swap burst stop without triggering inference")
+        print("Passed pre-readiness swap thrashing stop without triggering inference")
+        let memoryLogURL = AppSupport.directory.appendingPathComponent("LocalInference/memory.log")
+        let memoryLogContents = try String(contentsOf: memoryLogURL, encoding: .utf8)
+        precondition(!memoryLogContents.isEmpty && memoryLogContents.contains("stop-for-memory") && memoryLogContents.contains("ready"))
+        print("Passed structured LocalInference/memory.log verification")
 
-        // Verify mlx-serve launch arguments across Gemma, Qwen3.5 hybrid SSM, and LFM2 hybrid SSM,
-        // and verify single-file model.safetensors checkpoints pass weight-file validation.
         let ssmRoot = directory.appendingPathComponent("ssm-args", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: ssmRoot) }
         for (modelType, expectedChunk) in [("gemma4", nil as String?), ("qwen3_5", "512"), ("lfm2", "256")] {

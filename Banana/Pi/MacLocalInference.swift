@@ -2,12 +2,8 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
+import os
 
-/// Owns a loopback-only inference worker; Pi and all application effects stay in Banana.
-///
-/// Everything it runs is the app's own: Python, Locals and the pinned packages inside the app
-/// (Contents/Resources/PiRuntime, tools/pi-mac-inference/build-runtime.sh) and the model files
-/// `LocalModel` downloads and checks. Nothing to install or configure.
 @MainActor
 final class MacLocalInference: ObservableObject {
     struct InferenceMetrics: Equatable, Sendable {
@@ -34,7 +30,6 @@ final class MacLocalInference: ObservableObject {
         let maxTokens: Int
         let thinkingLevel: String
         let promptCacheGiB: Double?
-        /// Preserve the legacy 2 GiB worker cache for unqualified profiles.
         var promptCacheArgument: String {
             guard let promptCacheGiB, promptCacheGiB.isFinite, promptCacheGiB > 0,
                   promptCacheGiB <= 2 else { return "2" }
@@ -43,7 +38,6 @@ final class MacLocalInference: ObservableObject {
         let temperature: Double?
         let topP: Double?
         let topK: Int?
-        /// The bundled mlx-serve executable, for the `mlxserve` engine (32 GiB Macs); nil for the Python worker.
         var server: String? = nil
         var directToolUse: Bool? = nil
         var engine: String { String(serverModel.split(separator: "/", maxSplits: 1).first ?? "") }
@@ -68,7 +62,6 @@ final class MacLocalInference: ObservableObject {
         self.now = now
     }
     static let directory = AppSupport.directory.appendingPathComponent("LocalInference", isDirectory: true)
-    /// A verification run may name another profile to qualify (`--assistant-inference-configuration`).
     static var verificationConfigurationURL: URL? {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
@@ -78,19 +71,16 @@ final class MacLocalInference: ObservableObject {
         #endif
         return nil
     }
-    /// mlx-serve inside the app (Contents/Resources/MlxServe, tools/pi-mac-inference/embed-mlx-serve.sh).
     static var mlxServeExecutable: URL? {
         guard let url = Bundle.main.resourceURL?.appendingPathComponent("MlxServe/mlx-serve"),
               FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
         return url
     }
-    /// macOS 26.2 or later (mlx-serve's minimum) and mlx-serve bundled in this build.
     static var supportsMlxServe: Bool {
         ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0))
             && mlxServeExecutable != nil
     }
 
-    /// Build launch arguments for mlx-serve with shared prefix cache, no-PLD, 8-bit KV cache quantization for Gemma 4, and hybrid SSM strides.
     static func mlxServeArguments(for config: Configuration, tokenEnv: String = "BANANA_WORKER_TOKEN") -> [String] {
         let prefixCacheMem: String = {
             if let gib = config.promptCacheGiB, gib.isFinite, gib >= 1, gib <= 2 {
@@ -124,10 +114,8 @@ final class MacLocalInference: ObservableObject {
         return args
     }
 
-    /// Python inside the app.
     static var runtimePython: URL? { Bundle.main.resourceURL?.appendingPathComponent("PiRuntime/bin/python3") }
 
-    /// The app's own model once `LocalModel` has its files ready; nil until then (Pi uses Apple's).
     func resolvedConfiguration() -> Configuration? {
         if let configuration { return configuration }
         if let url = Self.verificationConfigurationURL {
@@ -161,14 +149,25 @@ final class MacLocalInference: ObservableObject {
         return configuration
     }
     struct MemoryUnavailable: LocalizedError, CustomStringConvertible {
-        var description: String { "The local model is paused because this Mac needs more available memory." }
+        let detail: String?
+        let remote: Bool
+        init(detail: String? = nil, remote: Bool = false) {
+            self.detail = detail
+            self.remote = remote
+        }
+        var description: String {
+            let base = remote
+                ? "Your Mac’s local model is paused because it needs more available memory"
+                : "The local model is paused because this Mac needs more available memory"
+            guard let detail, !detail.isEmpty else { return "\(base)." }
+            return "\(base) (\(detail))."
+        }
         var errorDescription: String? { description }
     }
     private var measuredWeights: (directory: String, revision: String, bytes: UInt64)?
     private func weightBytes(_ config: Configuration) -> UInt64 {
         if let cached = measuredWeights, cached.directory == config.modelDirectory,
            cached.revision == config.revision { return cached.bytes }
-        // Normal builds already have a verified manifest, including the exact sizes of all shards.
         let bytes: UInt64
         if Self.verificationConfigurationURL == nil, let manifest = LocalModel.shared.manifest,
            config.revision == manifest.revision {
@@ -194,30 +193,137 @@ final class MacLocalInference: ObservableObject {
     private var stopping = false
     private var stopGeneration: UInt64 = 0
     private var stoppedForMemory = false
+    private var lastMemoryStopDetail: String?
+    private var lastLoggedDenial: (detail: String, at: ContinuousClock.Instant)?
+    private var lastLoggedWarningAt: ContinuousClock.Instant?
+    private static let memoryLogger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.boris.banana",
+        category: "MacLocalInference"
+    )
 
-    func memoryAllows(_ config: Configuration) -> Bool {
-        if let retryAfter, now() < retryAfter { return false }
-        let alive = process?.isRunning == true
-        guard !(alive && stopping), let state = currentMemory() else { return false }
-        return state.admits(weightBytes: alive ? 0 : weightBytes(config), resident: alive)
+    private func logMemoryEvent(
+        _ event: String,
+        detail: String? = nil,
+        sample: MacInferenceMemory? = nil,
+        weightBytes: UInt64? = nil,
+        modelId: String? = nil
+    ) {
+        var parts = [Date.now.ISO8601Format(), event]
+        if let model = modelId ?? configuration?.modelId, !model.isEmpty {
+            parts.append("model=\(model)")
+        }
+        if let detail, !detail.isEmpty {
+            parts.append("detail=\"\(detail)\"")
+        }
+        if let weightBytes, weightBytes > 0 {
+            parts.append("weights=\(MacInferenceMemory.formatGiB(weightBytes))")
+            if let sample, let required = sample.requiredColdHeadroom(weightBytes: weightBytes) {
+                parts.append("required=\(MacInferenceMemory.formatGiB(required))")
+            }
+        }
+        if let sample {
+            parts.append(sample.diagnosticSummary)
+        }
+        let line = parts.joined(separator: " ")
+        Self.memoryLogger.notice("\(line, privacy: .public)")
+
+        let logURL = Self.directory.appendingPathComponent("memory.log")
+        do {
+            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: logURL.path),
+               let size = (attrs[.size] as? NSNumber)?.uint64Value,
+               size > 256 * 1024 {
+                if let existing = try? Data(contentsOf: logURL), existing.count > 128 * 1024 {
+                    let tail = existing.suffix(128 * 1024)
+                    let trimmed = tail.firstIndex(of: 10).map { tail.suffix(from: tail.index(after: $0)) } ?? tail
+                    try? Data(trimmed).write(to: logURL, options: .atomic)
+                } else {
+                    try? FileManager.default.removeItem(at: logURL)
+                }
+            }
+            if !FileManager.default.fileExists(atPath: logURL.path) {
+                FileManager.default.createFile(atPath: logURL.path, contents: nil)
+            }
+            let handle = try FileHandle(forWritingTo: logURL)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data((line + "\n").utf8))
+        } catch {
+        }
     }
 
-    private func residentMemoryAllows(_ state: MacInferenceMemory?) -> Bool {
-        guard let state, state.admits(weightBytes: 0, resident: true) else { return false }
-        guard !ready || activeGenerations > 0 else { swapWindow.clear(); return true }
-        return !swapWindow.exceedsLimit(state.swapoutBytes, at: now())
+    private func logThrottledDenial(
+        _ detail: String,
+        sample: () -> MacInferenceMemory?,
+        weightBytes: UInt64?,
+        modelId: String?
+    ) {
+        let currentTime = now()
+        if let last = lastLoggedDenial,
+           last.detail == detail,
+           last.at.duration(to: currentTime) < .seconds(30) {
+            return
+        }
+        lastLoggedDenial = (detail, currentTime)
+        logMemoryEvent("denied", detail: detail, sample: sample(), weightBytes: weightBytes, modelId: modelId)
+    }
+
+    func memoryDenialDetail(_ config: Configuration) -> String? {
+        if let retryAfter, now() < retryAfter {
+            let detail = lastMemoryStopDetail ?? "cooling down after a recent memory pause"
+            logThrottledDenial(detail, sample: { currentMemory() }, weightBytes: nil, modelId: config.modelId)
+            return detail
+        }
+        let alive = process?.isRunning == true
+        if alive && stopping {
+            let detail = lastMemoryStopDetail ?? "stopping after a memory pause"
+            logThrottledDenial(detail, sample: { currentMemory() }, weightBytes: nil, modelId: config.modelId)
+            return detail
+        }
+        guard let state = currentMemory() else {
+            let detail = "unable to read macOS memory status"
+            logThrottledDenial(detail, sample: { nil }, weightBytes: nil, modelId: config.modelId)
+            return detail
+        }
+        let weights = alive ? 0 : weightBytes(config)
+        if let detail = state.denialReason(weightBytes: weights, resident: alive) {
+            logThrottledDenial(detail, sample: { state }, weightBytes: alive ? nil : weights, modelId: config.modelId)
+            return detail
+        }
+        lastLoggedDenial = nil
+        return nil
+    }
+
+    func memoryAllows(_ config: Configuration) -> Bool {
+        memoryDenialDetail(config) == nil
+    }
+
+    func memoryUnavailableMessage(_ config: Configuration, remote: Bool = false) -> String? {
+        guard let detail = memoryDenialDetail(config) else { return nil }
+        return MemoryUnavailable(detail: detail, remote: remote).localizedDescription
+    }
+
+    private func residentMemoryDenial(_ state: MacInferenceMemory?) -> String? {
+        guard let state else { return "unable to read macOS memory status" }
+        if let reason = state.denialReason(weightBytes: 0, resident: true) { return reason }
+        guard !ready || activeGenerations > 0 else { swapWindow.clear(); return nil }
+        return swapWindow.denialReason(for: state, at: now())
     }
 
     private func checkMemory(_ config: Configuration) throws {
         if stopping, process?.isRunning == true {
-            if stoppedForMemory { throw MemoryUnavailable() }
+            if stoppedForMemory { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
             throw AssistantFailure(message: "The local inference worker is stopping. Try again.")
         }
         if process?.isRunning == true {
-            guard residentMemoryAllows(currentMemory()) else { stopForMemory(); throw MemoryUnavailable() }
-        } else if !memoryAllows(config) {
-            stopForMemory()
-            throw MemoryUnavailable()
+            let sample = currentMemory()
+            if let detail = residentMemoryDenial(sample) {
+                stopForMemory(detail: detail, sample: sample)
+                throw MemoryUnavailable(detail: detail)
+            }
+        } else if let detail = memoryDenialDetail(config) {
+            stopForMemory(detail: detail)
+            throw MemoryUnavailable(detail: detail)
         }
     }
 
@@ -225,10 +331,23 @@ final class MacLocalInference: ObservableObject {
         pressureEvents?.cancel()
         memoryCheck?.cancel()
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        source.setEventHandler { [weak self, weak child] in
+        source.setEventHandler { [weak self, weak child, weak source] in
             MainActor.assumeIsolated {
                 guard let self, let child, self.process === child else { return }
-                self.stopForMemory()
+                if source?.data.contains(.critical) == true {
+                    self.stopForMemory(detail: "macOS memory pressure critical")
+                    return
+                }
+                let state = self.currentMemory()
+                if let detail = self.residentMemoryDenial(state) {
+                    self.stopForMemory(detail: detail, sample: state)
+                    return
+                }
+                let currentTime = self.now()
+                if self.lastLoggedWarningAt.map({ $0.duration(to: currentTime) >= .seconds(30) }) ?? true {
+                    self.lastLoggedWarningAt = currentTime
+                    self.logMemoryEvent("pressure-warning-tolerated", sample: state, modelId: self.configuration?.modelId)
+                }
             }
         }
         pressureEvents = source
@@ -237,29 +356,90 @@ final class MacLocalInference: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, let child, self.process === child, child.isRunning else { return }
-                guard self.residentMemoryAllows(self.currentMemory()) else {
-                    self.stopForMemory()
+                let state = self.currentMemory()
+                if let detail = self.residentMemoryDenial(state) {
+                    self.stopForMemory(detail: detail, sample: state)
                     return
                 }
             }
         }
     }
 
-    private func stopForMemory() {
+    private func stopForMemory(detail: String? = nil, sample: MacInferenceMemory? = nil) {
         let shouldNotify = !stoppedForMemory
         if !stopping, process?.isRunning == true {
             retryAfter = now().advanced(by: .seconds(30))
         }
+        if let detail { lastMemoryStopDetail = detail }
         stoppedForMemory = true
+        logMemoryEvent(
+            "stop-for-memory",
+            detail: lastMemoryStopDetail ?? detail,
+            sample: sample ?? currentMemory(),
+            weightBytes: nil,
+            modelId: configuration?.modelId
+        )
         stop(immediate: true)
         if shouldNotify { NotificationCenter.default.post(name: Self.memoryStopped, object: self) }
     }
+    private static let idleTimeout: Duration = .seconds(15 * 60)
+    private var idleUnloadTask: Task<Void, Never>?
+    private var startInFlight: Task<Void, Error>?
+    private var startWaiters: [CancellableWaiter] = []
+    private final class CancellableWaiter: @unchecked Sendable {
+        let id = UUID()
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Error>?
+        private var finished = false
+        private var cancelled = false
+
+        @discardableResult
+        func attach(_ cont: CheckedContinuation<Void, Error>) -> Bool {
+            let abort = lock.withLock { () -> Bool in
+                if cancelled || finished { return true }
+                continuation = cont
+                return false
+            }
+            if abort {
+                cont.resume(throwing: CancellationError())
+                return false
+            }
+            return true
+        }
+
+        @discardableResult
+        func resume(with result: Result<Void, Error>) -> Bool {
+            let cont = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                guard !finished else { return nil }
+                finished = true
+                let c = continuation
+                continuation = nil
+                return c
+            }
+            guard let cont else { return false }
+            cont.resume(with: result)
+            return true
+        }
+
+        func cancel() {
+            let cont = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                cancelled = true
+                guard !finished else { return nil }
+                finished = true
+                let c = continuation
+                continuation = nil
+                return c
+            }
+            cont?.resume(throwing: CancellationError())
+        }
+    }
+    private var generationQueue: [CancellableWaiter] = []
+    private var generationBusy = false
+
     private(set) var configuration: Configuration?
     private var process: Process?
     private var ready = false
-    /// This launch's secret, given to the worker Banana starts: every request carries it, and every
-    /// answer must carry the proof made from it (pi-inference-worker.py). Another program that took
-    /// the port first can do neither.
+    var isProcessReady: Bool { ready && process?.isRunning == true }
     private let workerToken: String = {
         var bytes = [UInt8](repeating: 0, count: 32)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -269,8 +449,6 @@ final class MacLocalInference: ObservableObject {
         let mac = HMAC<SHA256>.authenticationCode(for: Data("banana-worker".utf8), using: SymmetricKey(data: Data(workerToken.utf8)))
         return mac.map { String(format: "%02x", $0) }.joined()
     }
-    /// A request to the worker: its address, with this launch's secret. mlx-serve takes it as its
-    /// strict API key, so it serves no request without it.
     private func workerRequest(_ config: Configuration, _ path: String) -> URLRequest {
         var request = URLRequest(url: endpoint(config, path))
         if config.usesMlxServe {
@@ -280,9 +458,6 @@ final class MacLocalInference: ObservableObject {
         }
         return request
     }
-    /// The answer came from the worker Banana started. mlx-serve signs no answers: the port was
-    /// free before Banana started it (`portAnswers`), and it exits if it can't bind, which
-    /// `requireCurrent` sees.
     private func fromOwnWorker(_ response: URLResponse) -> Bool {
         if configuration?.usesMlxServe == true { return response is HTTPURLResponse }
         guard let value = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Banana-Worker") else { return false }
@@ -299,11 +474,115 @@ final class MacLocalInference: ObservableObject {
         return URLSession(configuration: config)
     }()
     var status: [String: Any] {
-        ["available": ready, "reason": ready ? "\(configuration?.name ?? "Local model") · On this Mac" : (stoppedForMemory ? MemoryUnavailable().localizedDescription : "Local model unavailable. Try again."),
+        ["available": ready, "reason": ready ? "\(configuration?.name ?? "Local model") · On this Mac" : (stoppedForMemory ? MemoryUnavailable(detail: lastMemoryStopDetail).localizedDescription : "Local model unavailable. Try again."),
          "contextWindow": configuration?.contextWindow ?? 32768, "modelName": configuration?.name ?? "Local Mac model"]
     }
 
+    func warmInBackground() {
+        guard process?.isRunning != true || !ready else {
+            scheduleIdleUnload()
+            return
+        }
+        guard startInFlight == nil, let config = resolvedConfiguration(), memoryAllows(config) else { return }
+        Task { [weak self] in
+            try? await self?.startIfConfigured()
+        }
+    }
+
+    private func scheduleIdleUnload() {
+        idleUnloadTask?.cancel()
+        idleUnloadTask = Task { [weak self] in
+            do { try await Task.sleep(for: Self.idleTimeout) } catch { return }
+            guard let self, self.activeGenerations == 0, !self.generationBusy, self.process?.isRunning == true else { return }
+            self.stop()
+        }
+    }
+
+    private func acquireGenerationSlot(onQueued: (@MainActor () -> Void)? = nil) async throws {
+        try Task.checkCancellation()
+        if !generationBusy {
+            generationBusy = true
+            idleUnloadTask?.cancel()
+            idleUnloadTask = nil
+            return
+        }
+        guard generationQueue.count < 3 else {
+            throw AssistantFailure(message: "The local model is busy. Try again in a moment.")
+        }
+        onQueued?()
+        let waiter = CancellableWaiter()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if waiter.attach(continuation) {
+                    generationQueue.append(waiter)
+                }
+            }
+        } onCancel: {
+            waiter.cancel()
+            Task { @MainActor [weak self] in
+                self?.generationQueue.removeAll { $0.id == waiter.id }
+            }
+        }
+    }
+
+    private func releaseGenerationSlot() {
+        while !generationQueue.isEmpty {
+            let next = generationQueue.removeFirst()
+            if next.resume(with: .success(())) { return }
+        }
+        generationBusy = false
+        if activeGenerations == 0 && process?.isRunning == true {
+            scheduleIdleUnload()
+        }
+    }
+
     func startIfConfigured() async throws {
+        if ready && process?.isRunning == true {
+            scheduleIdleUnload()
+            return
+        }
+        if let startInFlight {
+            try Task.checkCancellation()
+            let waiter = CancellableWaiter()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    if waiter.attach(continuation) {
+                        startWaiters.append(waiter)
+                    }
+                }
+            } onCancel: {
+                waiter.cancel()
+                Task { @MainActor [weak self] in
+                    self?.startWaiters.removeAll { $0.id == waiter.id }
+                }
+            }
+            _ = startInFlight
+            return
+        }
+        let generation = stopGeneration
+        let task = Task { try await self.performStartIfConfigured() }
+        startInFlight = task
+        let result: Result<Void, Error>
+        do {
+            try await task.value
+            result = .success(())
+        } catch {
+            if error is CancellationError, stopGeneration != generation, stoppedForMemory {
+                result = .failure(MemoryUnavailable(detail: lastMemoryStopDetail))
+            } else {
+                result = .failure(error)
+            }
+        }
+        if startInFlight == task {
+            startInFlight = nil
+            let waiters = startWaiters
+            startWaiters.removeAll()
+            for waiter in waiters { waiter.resume(with: result) }
+        }
+        try result.get()
+    }
+
+    private func performStartIfConfigured() async throws {
         if configuration == nil {
             guard let candidate = resolvedConfiguration() else { return }
             guard (1024...65535).contains(candidate.port), candidate.contextWindow >= 4096,
@@ -329,12 +608,11 @@ final class MacLocalInference: ObservableObject {
             if config.usesMlxServe { await Self.stopOrphanedServer(config) }
             let generation = stopGeneration
             let occupied = await portAnswers(config)
-            try Task.checkCancellation()
             if stopGeneration != generation {
-                if stoppedForMemory { throw MemoryUnavailable() }
+                if stoppedForMemory { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
                 throw CancellationError()
             }
-            // Another caller may have started our worker while the probe was suspended.
+            try Task.checkCancellation()
             if occupied && process?.isRunning != true {
                 throw AssistantFailure(message: "Another program is using Banana's inference port. Quit it, or restart the Mac, and try again.")
             }
@@ -348,7 +626,6 @@ final class MacLocalInference: ObservableObject {
             defer { try? output.close() }
             let child = Process()
             if config.usesMlxServe, let server = config.server {
-                // Its own HOME: mlx-serve otherwise keeps state in ~/.mlx-serve.
                 let home = Self.directory.appendingPathComponent("mlx-serve-home", isDirectory: true)
                 try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
                 child.executableURL = URL(fileURLWithPath: server)
@@ -359,7 +636,6 @@ final class MacLocalInference: ObservableObject {
                     throw AssistantFailure(message: "The local inference worker is missing from this build.")
                 }
                 child.executableURL = URL(fileURLWithPath: config.python)
-                // -I: only the app's own Python and packages; -B: never write inside the app.
                 child.arguments = ["-I", "-B", worker.path, String(ProcessInfo.processInfo.processIdentifier), "--model", config.modelDirectory,
                     "--engines", config.engine, "--preload", config.engine, "--host", "127.0.0.1", "--port", String(config.port),
                     "--slots", "1", "--cache-gb", config.promptCacheArgument, "--max-context", String(config.contextWindow), "--max-tokens", String(config.maxTokens),
@@ -370,10 +646,16 @@ final class MacLocalInference: ObservableObject {
             }
             child.standardOutput = output; child.standardError = output
             swapWindow.clear()
-            guard let sample = currentMemory(), sample.admits(weightBytes: weightBytes(config), resident: false) else {
-                stopForMemory(); throw MemoryUnavailable()
+            guard let sample = currentMemory() else {
+                let detail = "unable to read macOS memory status"
+                stopForMemory(detail: detail); throw MemoryUnavailable(detail: detail)
             }
-            _ = swapWindow.exceedsLimit(sample.swapoutBytes, at: now())
+            let weights = weightBytes(config)
+            if let detail = sample.denialReason(weightBytes: weights, resident: false) {
+                stopForMemory(detail: detail, sample: sample); throw MemoryUnavailable(detail: detail)
+            }
+            _ = swapWindow.denialReason(for: sample, at: now())
+            logMemoryEvent("start", sample: sample, weightBytes: weights, modelId: config.modelId)
             try child.run()
             if config.usesMlxServe {
                 try? Data("\(child.processIdentifier)".utf8).write(to: Self.serverPIDFile, options: .atomic)
@@ -382,22 +664,26 @@ final class MacLocalInference: ObservableObject {
             ready = false
             stopping = false
             stoppedForMemory = false
+            lastMemoryStopDetail = nil
             monitorMemory(of: child)
         }
-        guard let child = process else { throw MemoryUnavailable() }
+        guard let child = process else { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
         let deadline = ContinuousClock.now.advanced(by: .seconds(240))
         while ContinuousClock.now < deadline {
-            try Task.checkCancellation()
             try requireCurrent(child)
+            try Task.checkCancellation()
             if let ids = try? await models(config) {
                 try requireCurrent(child)
                 try checkMemory(config)
-                // mlx-serve serves the one folder it was given, under its own name for it.
                 guard config.usesMlxServe ? !ids.isEmpty : ids.contains(config.serverModel) else {
                     stop()
                     throw AssistantFailure(message: "The local worker loaded a different model than this build expects. Update Banana and try again.")
                 }
+                if !ready {
+                    logMemoryEvent("ready", sample: currentMemory(), modelId: config.modelId)
+                }
                 ready = true
+                if activeGenerations == 0 { scheduleIdleUnload() }
                 return
             }
             try await Task.sleep(for: .milliseconds(250))
@@ -407,7 +693,9 @@ final class MacLocalInference: ObservableObject {
         throw AssistantFailure(message: "The local model did not become ready within four minutes.")
     }
 
-    func generate(_ raw: String, onTextDelta: (@MainActor (String) -> Void)? = nil) async throws -> String {
+    func generate(_ raw: String,
+                  onTextDelta: (@MainActor (String) -> Void)? = nil,
+                  onStatus: (@MainActor (String) -> Void)? = nil) async throws -> String {
         guard let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
             throw AssistantFailure(message: "Invalid local inference request.")
         }
@@ -417,14 +705,26 @@ final class MacLocalInference: ObservableObject {
         guard input["backend"] as? String == "mac-local" else {
             throw AssistantFailure(message: "Unsupported inference backend. No fallback was used.")
         }
+        try await acquireGenerationSlot(onQueued: { onStatus?("Waiting for Mac…") })
+        defer { releaseGenerationSlot() }
+        if process?.isRunning != true || !ready {
+            let name = (configuration ?? resolvedConfiguration())?.name ?? "local model"
+            onStatus?("Loading \(name) on your Mac…")
+        }
         try await startIfConfigured()
+        onStatus?("")
         guard ready, let child = process, let config = configuration, input["modelId"] as? String == config.modelId else {
             throw AssistantFailure(message: "The requested local model is not configured on this Mac.")
         }
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
         activeGenerations += 1
         defer {
             activeGenerations -= 1
-            if activeGenerations == 0 { swapWindow.clear() }
+            if activeGenerations == 0 {
+                swapWindow.clear()
+                scheduleIdleUnload()
+            }
         }
         let temperature = config.temperature ?? 0.6
         let topP = config.topP ?? 0.95
@@ -659,7 +959,7 @@ final class MacLocalInference: ObservableObject {
     }
 
     private func requireCurrent(_ child: Process) throws {
-        if stoppedForMemory { throw MemoryUnavailable() }
+        if stoppedForMemory { throw MemoryUnavailable(detail: lastMemoryStopDetail) }
         guard process === child, child.isRunning, !stopping else {
             throw AssistantFailure(message: "The local inference worker stopped. Try again.")
         }
@@ -667,17 +967,27 @@ final class MacLocalInference: ObservableObject {
 
     func stop() { stop(immediate: false) }
 
-    /// Stops any running worker and clears cached model metadata when the local model is removed.
     func clearConfiguration() {
         stop(immediate: true)
         configuration = nil
         measuredWeights = nil
         stoppedForMemory = false
+        lastMemoryStopDetail = nil
         retryAfter = nil
+        lastLoggedDenial = nil
+        lastLoggedWarningAt = nil
     }
 
     private func stop(immediate: Bool) {
         stopGeneration &+= 1
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        startInFlight?.cancel()
+        startInFlight = nil
+        let waiters = startWaiters
+        startWaiters.removeAll()
+        let stopError: Error = stoppedForMemory ? MemoryUnavailable(detail: lastMemoryStopDetail) : CancellationError()
+        for waiter in waiters { waiter.resume(with: .failure(stopError)) }
         pressureEvents?.cancel()
         pressureEvents = nil
         memoryCheck?.cancel()
@@ -685,8 +995,6 @@ final class MacLocalInference: ObservableObject {
         ready = false
         guard let child = process, child.isRunning else { return }
         stopping = true
-        // Keep the Process until it exits. No replacement can be started while this child
-        // holds the port. A memory stop must release a busy native inference kernel promptly.
         if immediate {
             kill(child.processIdentifier, SIGKILL)
         } else {
@@ -709,8 +1017,6 @@ final class MacLocalInference: ObservableObject {
         return active.count
     }
     #endif
-    /// mlx-serve doesn't watch its parent like the Python worker does, so a crash would leave it
-    /// holding ~13.5 GB. The next start stops one left behind, only if it is this build's binary.
     static let serverPIDFile = directory.appendingPathComponent("mlx-serve.pid")
     private static func stopOrphanedServer(_ config: Configuration) async {
         guard let server = config.server,
@@ -722,11 +1028,9 @@ final class MacLocalInference: ObservableObject {
         let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         guard URL(fileURLWithPath: path).resolvingSymlinksInPath().path == URL(fileURLWithPath: server).resolvingSymlinksInPath().path else { return }
         kill(pid, SIGKILL)
-        // Let it release the port before the port check.
         for _ in 0..<40 where kill(pid, 0) == 0 { try? await Task.sleep(for: .milliseconds(50)) }
     }
     private func endpoint(_ config: Configuration, _ path: String) -> URL { URL(string: "http://127.0.0.1:\(config.port)\(path)")! }
-    /// Something answers on the port at all (without sending it anything of the person's).
     private func portAnswers(_ config: Configuration) async -> Bool {
         var request = URLRequest(url: endpoint(config, "/v1/models")); request.timeoutInterval = 2
         return (try? await session.data(for: request)) != nil

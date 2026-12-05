@@ -22,7 +22,6 @@ def declaration(path, start, end):
     return source[source.index(start):source.index(end, source.index(start))]
 
 
-# Compile the production declarations verbatim. Only the store, data and clock are fixtures.
 rules = declaration("Banana/Model/ShellRules.swift", "enum ShellSearchRules {", "/// Where the podcast player")
 if args.reference_matcher:
     start = rules.index("    static func containsPrefix(")

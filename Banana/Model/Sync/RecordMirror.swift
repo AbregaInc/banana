@@ -1,7 +1,6 @@
 import Foundation
 import GRDB
 
-/// A record and its type, as one key.
 struct RecordKey: Hashable, Sendable, Comparable {
     var type: String
     var id: String
@@ -9,28 +8,15 @@ struct RecordKey: Hashable, Sendable, Comparable {
     static func < (lhs: RecordKey, rhs: RecordKey) -> Bool { (lhs.type, lhs.id) < (rhs.type, rhs.id) }
 }
 
-/// The device's copy of the space (docs/design/DATA-PLATFORM.md §6): every record with its clocks,
-/// what waits to go up, and the engine's state. One SQLite file per signed-in account,
-/// `sync/<account>.sqlite` in Application Support, made on first use and left out of backups.
-///
-/// The mirror never prunes: a store's caps drop items from the store only, so a later edit
-/// elsewhere is never mistaken for a re-creation.
 final class RecordMirror: Sendable {
     let queue: DatabaseQueue
 
-    /// Whether a record waits to be handed to its store.
     enum Waiting: Int, Sendable {
         case no = 0
-        /// The store couldn't take it yet (its parent isn't there): offered again only on a replay.
         case refused = 1
-        /// To hand over at the next pass: edited here when it arrived, a write of this device's
-        /// lost to something newer, or its type wasn't seeded yet.
         case redeliver = 2
     }
 
-    /// A record as the mirror keeps it: its merged state (everything known, from the service and
-    /// from this device), its change number, the last encoding this app made of it, and whether
-    /// it waits to be handed to its store again.
     struct Stored: Equatable, Sendable {
         var key: RecordKey
         var state: RecordState
@@ -39,14 +25,11 @@ final class RecordMirror: Sendable {
         var waiting: Waiting
     }
 
-    /// A clock waiting to go up, with the offset this device's clock had when it was made (to
-    /// stamp it again, §3: a fast clock moves back by what was learned since).
     struct PendingClock: Equatable, Sendable {
         var clock: String
         var offset: Int64
     }
 
-    /// What waits to go up for one record: fields at their pending clocks, and perhaps a delete.
     struct Pending: Equatable, Sendable {
         var key: RecordKey
         var fields: [String: (clock: PendingClock, value: JSONValue)]
@@ -59,7 +42,6 @@ final class RecordMirror: Sendable {
         }
     }
 
-    /// An eager blob to fetch, with its retries.
     struct WantedBlob: Equatable, Sendable {
         var key: RecordKey
         var field: String
@@ -67,13 +49,11 @@ final class RecordMirror: Sendable {
         var attempts: Int
     }
 
-    /// The account's mirror file.
     static func url(account: String, in directory: URL = AppSupport.directory) -> URL {
         let safe = account.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0) ? String($0) : "_" }.joined()
         return directory.appendingPathComponent("sync", isDirectory: true).appendingPathComponent("\(safe).sqlite")
     }
 
-    /// Opens (or makes) the mirror at `url`, its folder excluded from backup.
     init(url: URL) throws {
         var folder = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -84,7 +64,6 @@ final class RecordMirror: Sendable {
         try Self.migrator.migrate(queue)
     }
 
-    /// A mirror in memory, for tests.
     init() throws {
         queue = try DatabaseQueue()
         try Self.migrator.migrate(queue)
@@ -143,16 +122,13 @@ final class RecordMirror: Sendable {
         try queue.read { try body(MirrorTransaction(db: $0)) }
     }
 
-    /// One transaction: everything in `body` lands, or none of it.
     func write<T>(_ body: (MirrorTransaction) throws -> T) throws -> T {
         try queue.write { try body(MirrorTransaction(db: $0)) }
     }
 
-    /// Closes the file, before it's deleted (an account forgotten). Nothing reads or writes after.
     func close() throws { try queue.close() }
 }
 
-/// The mirror's calls, inside one read or write.
 struct MirrorTransaction {
     let db: Database
 
@@ -165,8 +141,6 @@ struct MirrorTransaction {
     private static func clocks(_ text: String) -> [String: String] {
         CanonicalJSON.parseFields(text).compactMapValues(\.stringValue)
     }
-
-    // MARK: Meta
 
     func meta<T: Decodable>(_ key: String, as type: T.Type) throws -> T? {
         guard let text = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [key]) else { return nil }
@@ -182,8 +156,6 @@ struct MirrorTransaction {
         try db.execute(sql: "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                        arguments: [key, text])
     }
-
-    // MARK: Records
 
     private func stored(_ row: Row) -> RecordMirror.Stored {
         let encoding: String? = row["localEncoding"]
@@ -222,7 +194,6 @@ struct MirrorTransaction {
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM record WHERE type = ?", arguments: [type]) ?? 0
     }
 
-    /// Records of a type waiting to be handed to their store: all of them, or in one state.
     func waitingIDs(type: String, _ state: RecordMirror.Waiting? = nil) throws -> [String] {
         if let state {
             return try String.fetchAll(db, sql: "SELECT id FROM record WHERE type = ? AND waitingReplay = ? ORDER BY id",
@@ -256,10 +227,6 @@ struct MirrorTransaction {
                        arguments: [encoding.map(Self.text), key.type, key.id])
     }
 
-    // MARK: Outgoing
-
-    /// A field to send at `clock`, made while this device's offset was `offset`. Of two waiting
-    /// for the same field, the later clock stays.
     func enqueue(_ key: RecordKey, fields: [String: JSONValue], clock: String, offset: Int64 = 0) throws {
         for (field, value) in fields {
             try db.execute(sql: """
@@ -279,7 +246,6 @@ struct MirrorTransaction {
             """, arguments: [key.type, key.id, clock, offset])
     }
 
-    /// Every record with something waiting to go up.
     func pendingKeys(deletionsOnly: Bool = false) throws -> [RecordKey] {
         if deletionsOnly {
             return try Row.fetchAll(db, sql: """
@@ -309,9 +275,6 @@ struct MirrorTransaction {
 
     func pendingCount() throws -> Int { try pendingKeys().count }
 
-    /// The answer's clocks for a record this device sent (§4, "Acknowledging"): a waiting field is
-    /// done when the space holds its clock or a later one. An edit made while the request was out
-    /// has a later clock than any the answer can hold for it, so it stays.
     func acknowledge(_ key: RecordKey, clocks: [String: String], deleted: String?) throws {
         for (field, clock) in clocks {
             try db.execute(sql: "DELETE FROM outgoing WHERE type = ? AND id = ? AND field = ? AND clock <= ?",
@@ -323,9 +286,6 @@ struct MirrorTransaction {
         }
     }
 
-    /// What waits for a record, its clocks moved by `move` (nil: keep it), each then made at
-    /// `offset`: the service refused them as too far ahead. The mirror's own copy moves where it
-    /// held the refused clock. True when anything moved.
     @discardableResult
     func restamp(_ key: RecordKey, offset: Int64, _ move: (RecordMirror.PendingClock) -> String?) throws -> Bool {
         guard let pending = try pending(key) else { return false }
@@ -353,8 +313,6 @@ struct MirrorTransaction {
         try db.execute(sql: "DELETE FROM outgoingDelete WHERE type = ? AND id = ?", arguments: [key.type, key.id])
     }
 
-    // MARK: Blobs
-
     func isUploaded(_ sha: String) throws -> Bool {
         try Int.fetchOne(db, sql: "SELECT uploaded FROM blob WHERE sha = ?", arguments: [sha]) == 1
     }
@@ -364,7 +322,6 @@ struct MirrorTransaction {
                        arguments: [sha, uploaded ? 1 : 0])
     }
 
-    /// The blob this device's store holds for a field, by hash.
     func localBlob(_ key: RecordKey, field: String) throws -> String? {
         try String.fetchOne(db, sql: "SELECT sha FROM localBlob WHERE type = ? AND id = ? AND field = ?",
                             arguments: [key.type, key.id, field])
@@ -377,13 +334,10 @@ struct MirrorTransaction {
             """, arguments: [key.type, key.id, field, sha])
     }
 
-    // MARK: Seeds
-
     func addSeedPending(_ key: RecordKey) throws {
         try db.execute(sql: "INSERT INTO seedPending (type, id) VALUES (?, ?) ON CONFLICT DO NOTHING", arguments: [key.type, key.id])
     }
 
-    /// The record came back in an answer: its seed is acknowledged, whatever happened before.
     func clearSeedPending(_ key: RecordKey) throws {
         try db.execute(sql: "DELETE FROM seedPending WHERE type = ? AND id = ?", arguments: [key.type, key.id])
     }
@@ -392,16 +346,12 @@ struct MirrorTransaction {
         try db.execute(sql: "UPDATE seedPending SET rejected = 1 WHERE type = ? AND id = ?", arguments: [key.type, key.id])
     }
 
-    /// Seeded records not yet acknowledged, and those the service refused.
     func seedCounts() throws -> (waiting: Int, rejected: Int) {
         let waiting = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM seedPending WHERE rejected = 0") ?? 0
         let rejected = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM seedPending WHERE rejected = 1") ?? 0
         return (waiting, rejected)
     }
 
-    // MARK: Refusals
-
-    /// The service refused a record for good: kept here with why, until the store reports it again.
     func refuse(_ key: RecordKey, reason: String, at: Int64) throws {
         try db.execute(sql: """
             INSERT INTO refused (type, id, reason, at) VALUES (?, ?, ?, ?)
@@ -415,13 +365,10 @@ struct MirrorTransaction {
 
     func refusedCount() throws -> Int { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM refused") ?? 0 }
 
-    /// The types with a seeded record the service refused for good.
     func refusedSeedTypes() throws -> Set<String> {
         Set(try String.fetchAll(db, sql: "SELECT DISTINCT type FROM seedPending WHERE rejected = 1"))
     }
 
-    /// A blob the service refused for good (a 4xx): its field waits until the store reports the
-    /// record again.
     func refuseBlob(_ key: RecordKey, field: String, sha: String, reason: String, at: Int64) throws {
         try db.execute(sql: """
             INSERT INTO blobRefused (type, id, field, sha, reason, at) VALUES (?, ?, ?, ?, ?, ?)
@@ -434,15 +381,11 @@ struct MirrorTransaction {
                          arguments: [key.type, key.id, field, sha]) != nil
     }
 
-    /// The store reported the record again: what was refused may be tried again.
     func clearRefusals(_ key: RecordKey) throws {
         try db.execute(sql: "DELETE FROM refused WHERE type = ? AND id = ?", arguments: [key.type, key.id])
         try db.execute(sql: "DELETE FROM blobRefused WHERE type = ? AND id = ?", arguments: [key.type, key.id])
     }
 
-    // MARK: Blobs to fetch
-
-    /// An eager blob to fetch; a new hash for the field starts its retries over.
     func want(_ key: RecordKey, field: String, sha: String) throws {
         try db.execute(sql: """
             INSERT INTO blobWanted (type, id, field, sha) VALUES (?, ?, ?, ?)
@@ -475,10 +418,6 @@ struct MirrorTransaction {
                        arguments: [notBefore, wanted.key.type, wanted.key.id, wanted.field, wanted.sha])
     }
 
-    // MARK: Whole types
-
-    /// Everything of these types leaves the mirror: records, what waited to go up, seeds, blobs.
-    /// For a withdrawn Health consent (§7); the stores keep their own copies.
     func drop(types: Set<String>) throws {
         for type in types {
             for table in ["record", "outgoing", "outgoingDelete", "localBlob", "seedPending", "blobWanted", "refused", "blobRefused"] {
@@ -487,8 +426,6 @@ struct MirrorTransaction {
         }
     }
 
-    /// The space was started over (a new epoch, §4): everything that came from it or waited to go
-    /// to it goes. Meta (the clock) stays; the stores seed again.
     func clearForNewEpoch() throws {
         for table in ["record", "outgoing", "outgoingDelete", "seedPending", "localBlob", "blob", "blobWanted",
                       "refused", "blobRefused"] {

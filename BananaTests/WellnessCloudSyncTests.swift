@@ -15,8 +15,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         MealEntry(id: id, date: date, items: [MealItem(name: name, serving: "2", macros: .init(calories: 150))])
     }
 
-    // MARK: - Record names
-
     func testRecordNamesRoundTrip() {
         let id = UUID()
         for record in [WellnessCloudRecord.meal(id), .supplement(id), .dose(supplementID: id, day: "20260927")] {
@@ -37,7 +35,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         let morning = SupplementLog(supplementID: supplement, date: date(27, 8), status: .taken)
         let evening = SupplementLog(supplementID: supplement, date: date(27, 21), status: .skipped)
         let tomorrow = SupplementLog(supplementID: supplement, date: date(28, 8), status: .taken)
-        // A change of mind the same day overwrites the same record on every device.
         XCTAssertEqual(WellnessCloudRecord.dose(morning, calendar: calendar).name,
                        WellnessCloudRecord.dose(evening, calendar: calendar).name)
         XCTAssertNotEqual(WellnessCloudRecord.dose(morning, calendar: calendar).name,
@@ -47,7 +44,6 @@ final class WellnessCloudSyncTests: XCTestCase {
 
     func testAStoredDayWinsOverTheTimeZoneNow() {
         let supplement = UUID()
-        // Taken at 23:30 in New York on the 27th; in London that instant is already the 28th.
         let log = SupplementLog(supplementID: supplement, date: date(27, 23, 30), status: .taken, day: "20260927")
         var london = calendar
         london.timeZone = TimeZone(identifier: "Europe/London")!
@@ -64,7 +60,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         var logs = [lateInNewYork]
         var meals: [MealEntry] = []
         var supplements: [SupplementSchedule] = []
-        // The next morning's dose, logged in London, arrives from the other device.
         let nextMorning = SupplementLog(supplementID: supplement, date: date(28, 4), status: .taken, day: "20260928")
         WellnessCloudMerge.apply(.init(doses: [nextMorning]), meals: &meals, supplements: &supplements,
                                  logs: &logs, calendar: london)
@@ -78,8 +73,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(SupplementLog.self, from: Data(old.utf8)).day)
     }
 
-    // MARK: - Payload and conflicts
-
     func testPayloadCarriesTheEditTime() throws {
         let meal = meal(at: date(27, 8))
         let edited = date(27, 9, 30)
@@ -91,7 +84,6 @@ final class WellnessCloudSyncTests: XCTestCase {
     }
 
     func testTheNewerEditWinsWhicheverUploadedFirst() {
-        // Phone edited at 09:00, Mac at 09:30; the phone's copy reached the server later.
         XCTAssertEqual(WellnessCloudConflict.resolve(localEditedAt: date(27, 9, 30), remoteEditedAt: date(27, 9),
                                                      deletedHere: false), .keepLocal)
         XCTAssertEqual(WellnessCloudConflict.resolve(localEditedAt: date(27, 9), remoteEditedAt: date(27, 9, 30),
@@ -106,8 +98,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         XCTAssertEqual(WellnessCloudConflict.resolve(localEditedAt: nil, remoteEditedAt: date(27, 10),
                                                      deletedHere: true), .ignore)
     }
-
-    // MARK: - Merge
 
     func testRemoteMealIsAddedOrReplacesTheSameIDAndNothingElseMoves() {
         let kept = meal(at: date(27, 8), "Toast")
@@ -130,7 +120,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         var meals = [b, a]
         var supplements: [SupplementSchedule] = []
         var logs: [SupplementLog] = []
-        // A batch that simply doesn't mention a meal leaves it alone.
         WellnessCloudMerge.apply(.init(meals: [meal(at: date(26, 8))]), meals: &meals,
                                  supplements: &supplements, logs: &logs, calendar: calendar)
         XCTAssertEqual(Set(meals.map(\.id)).isSuperset(of: [a.id, b.id]), true)
@@ -161,7 +150,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         var logs = [other, localTaken, yesterday]
         var meals: [MealEntry] = []
         var supplements: [SupplementSchedule] = []
-        // Another device marked today's dose skipped; its log has its own id.
         let remote = SupplementLog(supplementID: vitaminD, date: date(27, 9), status: .skipped)
         WellnessCloudMerge.apply(.init(doses: [remote]), meals: &meals,
                                  supplements: &supplements, logs: &logs, calendar: calendar)
@@ -214,8 +202,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         WellnessCloudMerge.apply(.init(), meals: &meals, supplements: &supplements, logs: &logs, calendar: calendar)
         XCTAssertEqual(meals, before)
     }
-
-    // MARK: - Mac Nutrition days
 
     func testWindowIsTheLastSevenDaysWhileTheDayIsInIt() {
         let days = { (window: [Date]) in window.map { self.calendar.component(.day, from: $0) } }

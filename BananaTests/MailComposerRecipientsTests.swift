@@ -1,9 +1,6 @@
 #if DEBUG || MAIL_FIXTURES
 import XCTest
 
-/// Cc and Bcc in every composer (MAIL-UX 6.3.3): hidden until asked for, each completing against
-/// the people in the sample mail as To does, chips that can be changed and moved, an address that
-/// matches nobody accepted as what it is, and the keys typed on the way to the field going into it.
 @MainActor
 final class MailComposerRecipientsTests: XCTestCase {
 
@@ -29,7 +26,7 @@ final class MailComposerRecipientsTests: XCTestCase {
         let h = MailWriteHarness()
         let composer = await h.reply(to: "q3")
         XCTAssertFalse(composer.shows(.cc))
-        composer.cc = [MailFixtureConversations.jane]       // as reply to all fills it
+        composer.cc = [MailFixtureConversations.jane]
         XCTAssertTrue(composer.shows(.cc))
         XCTAssertEqual(composer.hiddenRows, [.bcc])
     }
@@ -156,15 +153,12 @@ final class MailComposerRecipientsTests: XCTestCase {
         XCTAssertTrue(composer.hasContent, "he chose someone")
     }
 
-    // MARK: Keys on the way to the caret (K12)
-
     func testKeysTypedBeforeTheCaretLandInTheCcFieldAndTriggerNoCommand() async throws {
         let h = MailWriteHarness()
         let composer = await h.newMessage()
         let inbox = h.session.model.rows.map(\.id)
-        composer.reveal(.cc)                             // asks for the caret in Cc
+        composer.reveal(.cc)
 
-        // "sae": s, a and e are letters, and e is also Done. Nothing here is a command.
         for key: Character in ["s", "a", "e"] { h.press(key) }
         XCTAssertEqual(composer.typedAhead, "sae")
         XCTAssertEqual(h.session.model.rows.map(\.id), inbox, "nothing was marked Done")

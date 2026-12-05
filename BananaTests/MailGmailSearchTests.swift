@@ -1,11 +1,7 @@
 import XCTest
 import GRDB
 
-/// Search asks the device and Gmail together (MAIL-ENGINE 9.4): the query sent to Gmail, the one
-/// list made from both answers, and the live source asking, paging, cancelling and going without.
 @MainActor final class MailGmailSearchTests: XCTestCase {
-
-    // MARK: - Gmail's q
 
     func testTypedTextGoesToGmailAsTypedAndShortTextDoesNotGo() {
         XCTAssertEqual(MailGmailQuery.translate("from:sam has:attachment invoice", filters: []),
@@ -39,8 +35,6 @@ import GRDB
         XCTAssertNil(MailGmailQuery.translate(broken.searchExpression, filters: []))
     }
 
-    // MARK: - One list from two answers
-
     private func row(_ thread: String, _ date: Int64, account: String = "a@example.com") -> MailRow {
         MailRow(id: MailConversationID(account: account, thread: thread), key: MailOrderKey(group: 0, sortKey: date, tie: 0),
                 date: Date(timeIntervalSince1970: Double(date)), people: [], peopleTotal: 0, messageCount: 1,
@@ -60,28 +54,22 @@ import GRDB
     }
 
     func testRowsBelowWhatIsKnownWaitAndRowsAlreadyShownStay() {
-        // The device has more below its last row: Gmail's older rows wait for its next page.
         var result = MailSearchMerge.merge(local: [row("l1", 50), row("l2", 40)], localMore: true,
             remote: [row("g1", 45), row("g2", 5)], gmailMore: false, frontier: nil, limit: 50)
         XCTAssertEqual(result.rows.map(\.id.thread), ["l1", "g1", "l2"])
         XCTAssertTrue(result.hasMore)
-        // Gmail may still add rows below its oldest: the device's older rows wait for them.
         result = MailSearchMerge.merge(local: [row("l1", 50), row("l2", 20)], localMore: false,
             remote: [row("g1", 30)], gmailMore: true, frontier: nil, limit: 50)
         XCTAssertEqual(result.rows.map(\.id.thread), ["l1", "g1"])
         XCTAssertTrue(result.hasMore)
-        // ...but a row this search has already shown is never taken away for that.
         result = MailSearchMerge.merge(local: [row("l1", 50), row("l2", 20)], localMore: false,
             remote: [row("g1", 30)], gmailMore: true, frontier: MailOrderKey(group: 0, sortKey: 20, tie: 0), limit: 50)
         XCTAssertEqual(result.rows.map(\.id.thread), ["l1", "g1", "l2"])
-        // The limit is the limit.
         result = MailSearchMerge.merge(local: [row("l1", 50), row("l2", 20)], localMore: false,
             remote: [row("g1", 30)], gmailMore: false, frontier: nil, limit: 2)
         XCTAssertEqual(result.rows.map(\.id.thread), ["l1", "g1"])
         XCTAssertTrue(result.hasMore)
     }
-
-    // MARK: - The live source
 
     private final class Access: MailAccountAccess {
         var connectedAccountIDs = ["a@example.com"]
@@ -94,10 +82,9 @@ import GRDB
         func cancelMailTokenRequests() {}
     }
 
-    /// Gmail with a search: pages of matches by query and page token, and header reads.
     actor Gmail: GmailAPI {
         struct Page { var refs: [(id: String, thread: String)]; var next: String? }
-        var pages: [String: [String: Page]] = [:]   // query → page token ("" first) → page
+        var pages: [String: [String: Page]] = [:]
         var dates: [String: Int64] = [:]
         var failure: Error?
         var hold: Set<String> = []
@@ -158,7 +145,6 @@ import GRDB
         return (source, stores)
     }
 
-    /// Every snapshot of a search until `until` says it is the one.
     private func watch(_ source: MailLiveSource, _ scope: MailScope, limit: Int = 50,
                        until: @escaping (MailListSnapshot) -> Bool) async -> (MailObservation, [MailListSnapshot]) {
         let done = expectation(description: "search reached the expected state")
@@ -191,7 +177,6 @@ import GRDB
         XCTAssertEqual(Set(reads), ["m-new", "m-old"], "a conversation the device holds is not read again")
         let asked = await gmail.asked
         XCTAssertEqual(asked.map(\.query), ["budget"])
-        // The header read is stored: the device's own index finds it from now on.
         let local = try await MailIndexReader(stores: stores).search(MailLocalSearchQuery(text: "budget", account: nil))
         XCTAssertEqual(Set(local.map(\.thread)), ["t-new", "t-local", "t-both", "t-old"])
     }
@@ -208,7 +193,6 @@ import GRDB
         XCTAssertEqual(seen.last?.hasMore, true)
         observation.cancel()
 
-        // What the list does when it is scrolled to the end of what it has: observe on, and ask.
         let done = expectation(description: "the next page joined")
         var last: MailListSnapshot?
         observation = source.observeList(scope, limit: 50) { snapshot in
@@ -233,7 +217,6 @@ import GRDB
         let started = expectation(description: "alpha is asking Gmail")
         var askedAlpha = false
         let alpha = source.observeList(MailScope(place: .search("alpha")), limit: 50) { _ in }
-        // Wait until Gmail has been asked about alpha.
         while !askedAlpha {
             try await Task.sleep(nanoseconds: 50_000_000)
             askedAlpha = await gmail.asked.contains { $0.query == "alpha" }
@@ -321,7 +304,6 @@ import GRDB
         XCTAssertEqual(after.map(\.query), ["budget"])
     }
 
-    // MARK: - Bodies
 
     func testPreparedBodiesAreIndexedOffTheMainThreadAndFoundByLocalSearch() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-body-search-" + UUID().uuidString)
@@ -358,7 +340,6 @@ import GRDB
         XCTAssertEqual(again, 0, "an indexed message leaves the queue")
         found = try await MailLocalSearch.rows(query, stores: stores)
         XCTAssertEqual(found.rows.map(\.thread), ["t0"])
-        // Header words and body words are one search.
         found = try await MailLocalSearch.rows(MailLocalSearchQuery(text: "weekly", account: nil), stores: stores)
         XCTAssertEqual(found.rows.map(\.thread), ["t1"])
 
@@ -379,7 +360,6 @@ import GRDB
         let punctuation = try await MailLocalSearch.rows(personQuery("%%"), stores: stores)
         XCTAssertTrue(punctuation.rows.isEmpty)
 
-        // A message that is not the one indexed under its row never matches that text.
         try await stores.index.write { db in try db.execute(sql: "UPDATE message SET fts_state=0 WHERE gmail_id='m0'") }
         found = try await MailLocalSearch.rows(query, stores: stores)
         XCTAssertTrue(found.rows.isEmpty)

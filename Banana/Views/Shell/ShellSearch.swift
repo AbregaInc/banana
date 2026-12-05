@@ -4,11 +4,6 @@ import SwiftUI
 import UIKit
 #endif
 
-// "Search or ask": the one field of the navigation layer (docs/design/BOTTOM-BAR-SHELL.md). Its
-// results come from the searches the pages already had — the plan's timeline, Mail's index (the
-// same `observeList` a Mail search uses) and Notes' repository — and nothing new is indexed.
-
-/// One thing the field found.
 struct ShellSearchHit: Identifiable, Equatable {
     enum Target: Equatable {
         case plan(start: Date, calendarID: String?, eventID: String?)
@@ -24,27 +19,19 @@ struct ShellSearchHit: Identifiable, Equatable {
     let target: Target
 }
 
-/// What the field has typed and found. Its own object, so a keystroke redraws the field and the
-/// results and never the shell or the page under them.
 @MainActor
 final class ShellSearch: ObservableObject {
     static let shared = ShellSearch()
 
     @Published var text = "" { didSet { updateFieldMode() } }
-    /// The field has the keyboard. Mirrored from the field's focus, for the bar and the results.
     @Published var focused = false {
         didSet {
             if focused && !presented { presented = true }
             updateFieldMode()
         }
     }
-    /// A scroll may dismiss the keyboard while the picker remains the task in progress.
     @Published private(set) var presented = false { didSet { updateFieldMode() } }
 
-    /// The field's mode alone. The bar and the shell observe this, not the search: a keystroke or
-    /// a result arriving changes the mode only when the field empties, fills, opens or closes, and
-    /// they redraw only then (the bar redrew with every keystroke and result, five times a
-    /// second while typing on the owner's phone).
     final class FieldModeState: ObservableObject {
         @Published fileprivate(set) var mode: ShellFieldMode = .idle
     }
@@ -55,11 +42,9 @@ final class ShellSearch: ObservableObject {
         if fieldMode.mode != mode { fieldMode.mode = mode }
     }
     @Published private(set) var groups = ShellSearchGroups<ShellSearchHit>()
-    /// The words `groups` answers, so a result list is never shown under other words.
     @Published private(set) var answered: String?
     @Published private(set) var searchingNotes = false
 
-    /// A request to give the field the keyboard (the bar's field, wherever it is drawn).
     let focusRequests = PassthroughSubject<Bool, Never>()
 
     private var pending: Task<Void, Never>?
@@ -70,7 +55,6 @@ final class ShellSearch: ObservableObject {
 
     var mode: ShellFieldMode { .of(text: text, focused: focused, presented: presented) }
 
-    /// Called on each change of `text`: the searches run once typing settles.
     func textChanged() {
         pending?.cancel()
         guard let query = ShellSearchRules.query(text) else {
@@ -87,11 +71,8 @@ final class ShellSearch: ObservableObject {
         }
     }
 
-    /// The sentence each Mail search the field opened was typed as, by its expression, so the
-    /// search can be edited as it was written ("from mei" stays a sentence, not a chip list).
     private var mailSentences: [String: String] = [:]
 
-    /// A Mail search, back in the field to change: the sentence it was typed as, else its words.
     func edit(mailSearch expression: String) {
         let filter = LiveFilter.fromSearchExpression(expression, scope: "mail")
         text = mailSentences[expression] ?? filter?.text ?? (expression.hasPrefix("banana-filter:") ? "" : expression)
@@ -99,14 +80,11 @@ final class ShellSearch: ObservableObject {
         focusRequests.send(true)
     }
 
-    /// Clears the field and lets the keyboard go.
     func clear() {
         presented = false
         text = ""
         textChanged()
         focusRequests.send(false)
-        // A field in a toolbar (the wide shell's) keeps the keyboard whatever its focus state is
-        // told: the keyboard is let go of directly, and the field counts as put away.
         #if os(iOS)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
@@ -118,7 +96,6 @@ final class ShellSearch: ObservableObject {
         var next = ShellSearchGroups<ShellSearchHit>()
         let snapshot = OccurrenceStore.shared.occurrences
         let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
-        // One more than is listed, to know whether the group has more.
         let worker = Task.detached(priority: .userInitiated) {
             Self.selectPlanOccurrences(query, in: snapshot, limit: shown + 1, now: Date())
         }
@@ -141,8 +118,6 @@ final class ShellSearch: ObservableObject {
         if notes.count > shown { groups.more.insert(.notes) } else { groups.more.remove(.notes) }
         searchingNotes = false
     }
-
-    // MARK: Plan — the timeline already in memory (the assistant's search reads the same).
 
     static func matchingPlanOccurrences(_ query: String, limit: Int, now: Date = Date()) -> [Occurrence] {
         selectPlanOccurrences(query, in: OccurrenceStore.shared.occurrences, limit: limit, now: now)
@@ -193,13 +168,8 @@ final class ShellSearch: ObservableObject {
         }
     }
 
-    /// Google's search across every calendar, for events beyond the days on this device (the
-    /// search Plan's magnifier opens). Calendars are read one page at a time, at most
-    /// `widerPages` of them, and each page joins the group as it arrives.
     static let widerPages = 8
 
-    /// What Google is asked for these words: the sentence's dates when it names some, else a year
-    /// either side of today, on every calendar Plan shows.
     static func widerPlanRequest(_ query: String, now: Date, excluded: Set<String>) -> CalendarSearchQuery {
         let filter = LiveFilterParser.parse(query, scope: "plan")
         let calendar = Calendar.current
@@ -211,7 +181,6 @@ final class ShellSearch: ObservableObject {
             excludedCalendarIDs: excluded, filter: filter)
     }
 
-    /// One of Google's events as a plan hit, keyed as Plan's own are.
     static func found(_ event: GoogleCalendarEvent) -> ShellSearchRules.PlanFound<ShellSearchHit> {
         let route = GoogleCalendarIDs.rawEventRoute(from: event.id)
         let key = route.map { ShellSearchRules.planKey(calendarID: $0.calendarID, eventID: $0.eventID) } ?? "google:" + event.id
@@ -236,8 +205,6 @@ final class ShellSearch: ObservableObject {
         return TimeRangeText.compact(start, end) + " " + dayWords
     }
 
-    // MARK: Notes — the list's own search.
-
     private static func notes(_ query: String, limit: Int) async -> [ShellSearchHit] {
         #if BANANA_MODULE_NOTES
         guard ModuleStore.shared.includes(.notes) else { return [] }
@@ -252,8 +219,6 @@ final class ShellSearch: ObservableObject {
         return []
         #endif
     }
-
-    // MARK: Mail — the same observation a Mail search makes, five rows.
 
     private func searchMail(_ query: String) {
         #if BANANA_UNRELEASED
@@ -300,9 +265,6 @@ final class ShellSearch: ObservableObject {
     }
     #endif
 
-    // MARK: Opening a hit
-
-    /// Opens what was found on its page, and puts the field away.
     func open(_ hit: ShellSearchHit) {
         let words = text
         clear()
@@ -323,8 +285,6 @@ final class ShellSearch: ObservableObject {
         }
     }
 
-    /// The rest of a group: its page's own search, with these words in it. (Plan's opens over the
-    /// results, from the view.)
     func showAll(_ group: ShellSearchGroups<ShellSearchHit>.Group) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch group {
@@ -347,7 +307,6 @@ final class ShellSearch: ObservableObject {
         }
     }
 
-    /// Shows a section: the shell's tab on iOS, the window's section on the Mac.
     static func show(_ section: AppSection) {
         #if os(macOS)
         MacNavigator.shared.section = section
@@ -356,7 +315,6 @@ final class ShellSearch: ObservableObject {
         #endif
     }
 
-    /// Hands the words to the assistant, which starts on them.
     func ask() {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         clear()
@@ -364,8 +322,6 @@ final class ShellSearch: ObservableObject {
     }
 }
 
-/// The assistant this build has, if any: the one the Mac's "Ask or add" and the phone's "…"
-/// opened (`AssistantView`). No assistant, no AI button and no "Ask" row.
 enum ShellAssistant {
     static var isAvailable: Bool {
         #if BANANA_AI
@@ -394,13 +350,10 @@ enum ShellAssistant {
 }
 
 extension Notification.Name {
-    /// The Mac's window opens its assistant panel.
     static let shellOpenAssistant = Notification.Name("banana.shell.open-assistant")
 }
 
 #if !BANANA_PUBLIC
-/// A conversation found by the field: Mail shows the same search, and opens it once the list has
-/// it (a conversation opens from its list, so the cursor and Back work as for any other).
 @MainActor
 enum ShellMailOpener {
     private static var waiting: AnyCancellable?
@@ -426,13 +379,8 @@ enum ShellMailOpener {
 }
 #endif
 
-// MARK: - The results
-
-/// Under the field: the "Ask Banana" row, then what each page's search found. Opened with
-/// nothing typed: what can be added, this page's kinds first (the one list a + used to open).
 struct ShellSearchResults: View {
     @ObservedObject var search: ShellSearch
-    /// The page the field is on, for the add list's order.
     let section: AppSection
     @ObservedObject private var modules = ModuleStore.shared
 
@@ -451,7 +399,6 @@ struct ShellSearchResults: View {
         .listStyle(.plain)
         .scrollDismissesKeyboard(.immediately)
         .sheet(isPresented: $showsCalendarSearch) { CalendarSearchSheet(text: search.text) }
-        // The add rows are the list a + used to open: the same name, for tests and VoiceOver.
         .accessibilityIdentifier(search.mode == .add ? "page.add.list" : "shell.results")
     }
 
@@ -568,7 +515,6 @@ struct ShellSearchResults: View {
 
     private func pick(_ kind: AddKind) {
         search.clear()
-        // The page the kind belongs to starts it (`onAdd`), as a pick from the old + list did.
         if let half = kind.nutritionSection { ShellNavigation.shared.state.nutritionSection = half }
         #if os(macOS)
         if kind == .supplement {

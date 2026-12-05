@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Index-side replay only. The worker must verify the token's account before calling,
-/// publish `change` after commit, then process fetches, tombstone cleanup and intent echoes.
 enum MailHistoryIndex {
     enum Failure: Error { case transactionRequired, invalidPage, changedCheckpoint }
     struct Applied: Sendable {
@@ -98,9 +96,6 @@ enum MailHistoryIndex {
         result.checkpoint = next; result.fetch = plan.fetch; result.echoes = plan.echoes
         return result
     }
-    /// Gmail's positive statements of deletion (`messagesDeleted`, or the cloud feed's deletion,
-    /// which stands on one), under invariant 3: held as a whole when the count trips the hold,
-    /// otherwise deleted with a tombstone. `rows` are the stored rows by Gmail id.
     static func removeStated(_ ids: [String], rows: [String: Row], accountPK: Int64, removals saved: String?,
                              evidence: Int, nowMS: Int64, threads: inout Set<Int64>,
                              in db: Database) throws -> (deleted: [String], held: [String]) {

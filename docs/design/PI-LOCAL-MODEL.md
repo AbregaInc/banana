@@ -65,9 +65,9 @@ multiple models in and out per task:
 
 ### When the Mac needs memory
 
-Before loading weights, Banana checks current macOS memory pressure and estimates reclaimable memory. It budgets the actual weight files, the worker’s 2 GiB cache and 1 GiB of runtime overhead. It also reserves one sixteenth of installed memory for foreground work, bounded between 2 and 8 GiB. These admission margins are conservative estimates. The bundled 4B qualification measured a 5.8 GB peak GPU allocation on its test workload.
+Before loading weights, Banana checks macOS memory pressure and estimates reclaimable memory from free non-speculative pages, volatile purgeable memory, and reclaimable file-backed cache (`external_page_count`), or the kernel's `kern.memorystatus_level` headroom above `max(foregroundReserve, 20% of physical RAM)` without double-counting the foreground reserve. It budgets the actual weight files, the worker’s 2 GiB cache, 1 GiB of runtime overhead, and the foreground reserve (one sixteenth of installed memory, bounded between 2 and 8 GiB). Critical memory pressure (`pressure == 4`) or unknown pressure always blocks and immediately stops the worker; yellow warning pressure (`pressure == 2`) still allows loading when kernel-free headroom exceeds the 20% post-load floor plus the cold budget, and allows an already-resident worker to keep serving while `kern.memorystatus_level > 15%`.
 
-A running worker needs the foreground reserve, so its resident weights are counted once. A pressure warning or a drop below the reserve stops that worker. During loading or generation, 128 MiB of system swapouts within ten seconds also stops it. Swapouts measure host activity and may come from another application. Banana rejects any interrupted answer and waits at least thirty seconds before another local load. An idle Mac conversation can continue with Apple’s on-device provider when it is available. A request addressed to a paired Mac reports the interruption to the caller.
+During loading or generation, bidirectional swap thrashing (`swapouts >= min(1 GiB, max(256 MiB, physicalRAM / 128))` and `swapins >= outLimit / 4` within ten seconds) stops the worker, as does a large swapout burst under yellow warning pressure when `kern.memorystatus_level <= 25%`; harmless one-way compressor flushing while kernel headroom stays healthy is tolerated. Banana rejects any interrupted answer, records structured diagnostics to `LocalInference/memory.log` and `os.Logger`, and waits at least thirty seconds before another local load. An idle Mac conversation can continue with Apple’s on-device provider when it is available. A request addressed to a paired Mac reports the interruption to the caller.
 
 Run `python3 tools/pi-mac-inference/test-memory-guard.py` for the synthetic native worker lifecycle test and `python3 tools/pi-mac-inference/test-worker-lifetime.py` for the bundled worker’s parent-exit and authentication checks.
 
@@ -190,7 +190,7 @@ Qwen3.5 4B keeps `directToolUse: false` in `Banana/Pi/Resources/pi-local-model.j
 Future optimization paths on local inference (`mlx-serve`) and `pi-durable`:
 1. **Suffix KV-cache reuse / RoPE position shifting** across compacted middle spans when multi-page emails or long multi-turn histories exceed 32K.
 2. **Scoped `tool_search` schema compilation** when Apple Foundation Models support open/dynamic subset expansion within a finite schema budget.
-3. **On-device streaming voice (STT/VAD):** evaluate [moonshine-ai/moonshine](../REFERENCES.md#voice) alongside Apple's `SpeechAnalyzer` and `FluidAudio`/Parakeet when planning live voice input for Assistant.
+3. **On-device streaming voice and transcript cleanup:** evaluate [moonshine-ai/moonshine](../REFERENCES.md#voice) alongside Apple's `SpeechAnalyzer` and `FluidAudio`/Parakeet for live voice input, plus [satviksinha/dictate](../REFERENCES.md#satviksinhadictate) and [Spokenly Cleanup 1](../REFERENCES.md#spokenly-local-model-cleanup-spokenly-cleanup-1) for on-device dictation cleanup and fidelity checking.
 
 ## Open
 

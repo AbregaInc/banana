@@ -66,8 +66,6 @@ export function workoutHTML(entry,{unit='kilometers',entries=[]}={}){
   html+=routeHTML(f.route??[]);
   const charts=summaryCharts(f,unit);if(charts)html+=section('Recorded metrics',`<div class="workout-charts">${charts}</div>`);
   if(f.laps?.length){const laps=lapRows(f.laps,f.strokeSeries??[]),fastest=Math.min(...laps.map(l=>l.duration));html+=section('Pool laps',`<table class="table"><thead><tr><th>Lap</th><th>Time</th><th>Strokes</th><th>SWOLF</th></tr></thead><tbody>${laps.map(l=>`<tr ${l.duration===fastest?'class="fastest-lap"':''}><td>${n(l.number)}</td><td>${exactDuration(l.duration)}</td><td>${l.strokes??'—'}</td><td>${l.swolf??'—'}</td></tr>`).join('')}</tbody></table>`);}
-  // The native summary’s distanceMeters is cumulative at each boundary. A mile reader
-  // needs the actual distance track; relabeling stored kilometre splits would change their meaning.
   const splits=f.distanceSeries?.length>1?distanceSplits(f.distanceSeries,unit==='miles'?1609.344:1000):unit==='kilometers'?(f.distanceSplits??[]).map((x,i,a)=>({...x,distanceMeters:x.distanceMeters-(i?a[i-1].distanceMeters:0)})):[];
   if(splits.length&&!pool)html+=section('Distance splits',`<table class="table"><thead><tr><th>Split</th><th>Distance</th><th>Time</th><th>Pace</th></tr></thead><tbody>${splits.map(x=>`<tr><td>${e(String(x.number??''))}${x.partial?' · partial':''}</td><td>${e(distanceText(x.distanceMeters,unit))}</td><td>${exactDuration(x.duration)}</td><td>${e(pace(x.distanceMeters,x.duration,unit))}</td></tr>`).join('')}</tbody></table>`);
   html+=comparison(entry,entries,unit);

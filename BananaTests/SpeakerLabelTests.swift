@@ -1,7 +1,5 @@
 import XCTest
 
-/// Who is speaking in a transcript: the names shown, the phrases a turn is cut into, and how a
-/// diarizer's turns label the words.
 final class SpeakerLabelTests: XCTestCase {
     private func words(_ spoken: [(String, Int?)]) -> [TranscriptWord] {
         spoken.enumerated().map { index, word in
@@ -13,15 +11,12 @@ final class SpeakerLabelTests: XCTestCase {
         Transcript(episodeID: "e", source: .feed, words: words(spoken), speakerNames: names)
     }
 
-    // MARK: Names
-
     func testAPublishersNamesAreUsed() {
         let labels = transcript([("Hi", 0), ("Hello", 1)], names: [0: "Ezra Klein", 1: " Sam "]).speakerLabels
         XCTAssertEqual(labels, [0: "Ezra Klein", 1: "Sam"])
     }
 
     func testUnnamedSpeakersAreNumberedInTheOrderTheyFirstSpeak() {
-        // The diarizer's own numbering is arbitrary: whoever opens the episode is Speaker 1.
         let labels = transcript([("Hi", 4), ("Hello", 2), ("Again", 4)]).speakerLabels
         XCTAssertEqual(labels, [4: "Speaker 1", 2: "Speaker 2"])
     }
@@ -35,8 +30,6 @@ final class SpeakerLabelTests: XCTestCase {
         XCTAssertEqual(transcript([("Hi", 0), ("there", 0)], names: [0: "Host"]).speakerLabels, [:])
         XCTAssertEqual(transcript([("Hi", nil), ("there", nil)]).speakerLabels, [:])
     }
-
-    // MARK: Phrases
 
     func testAPhraseIsOnePersons() {
         let phrases = Phrase.segment(words([("So", 0), ("what", 0), ("happened", 0), ("Well", 1), ("it", 1), ("rained.", 1)]))
@@ -62,8 +55,6 @@ final class SpeakerLabelTests: XCTestCase {
         XCTAssertEqual(phrases.map(\.range), [0..<12, 12..<24, 24..<25])
         XCTAssertTrue(phrases.allSatisfy { $0.speaker == nil && !$0.startsTurn })
     }
-
-    // MARK: A diarizer's turns
 
     func testADiarizersSpeakersAreNumberedByWhoSpeaksFirst() {
         let turns = Diarization.turns([(speaker: "S7", start: 10, end: 20), (speaker: "S2", start: 0, end: 9),

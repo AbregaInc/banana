@@ -10,9 +10,6 @@ def capture(command, **kwargs):
 
 
 def current_sequence(observed):
-    # XCTest may start with the previous process's last screen, still displaying code seven.
-    # A genuine calibration increases from zero to seven. Multiple credible sequences in
-    # the same movie would leave its launch ambiguous.
     runs = []
     current = {}
     for code, timestamp in observed:
@@ -73,8 +70,6 @@ def transition_bounds(times, observed, pulses):
                 intervals.append((times[index - 1] - target, times[index] - target))
     if len(intervals) < 3:
         raise ValueError("Insufficient independent clock transitions")
-    # A sparse movie gives any one transition a wide bracket. Retain the entire
-    # envelope and, separately, the offsets consistent with every marker.
     low, high = zip(*intervals)
     common = (max(low), min(high))
     return (min(low), max(high)), common if common[0] <= common[1] else None
@@ -85,8 +80,6 @@ def align(movie, audit, recording=None):
     same_axis = (width > height) == (audit["window"][0] > audit["window"][1])
     upright = ["", "hflip,vflip"]
     sideways = ["transpose=clock", "transpose=cclock"]
-    # XCTest can encode an upright landscape image into a portrait video raster.
-    # Its dimensions prioritize the search. The colored transitions establish orientation.
     for rotations in ([upright, sideways] if same_axis else [sideways, upright]):
         matches = []
         for rotation in rotations:
@@ -101,8 +94,6 @@ def align(movie, audit, recording=None):
     else:
         raise ValueError("Fewer than four ordered calibration states recorded in any orientation")
     all_offsets = {int(code): pulses[int(code)] - target for code, target, _ in audit["pulses"] if int(code) in pulses}
-    # The first code may arrive while XCTest is still recording the launch transition.
-    # A color change between two recorded codes identifies a transition on an existing layer.
     offsets = [value for code, value in all_offsets.items() if code - 1 in pulses]
     if len(offsets) < 3:
         raise ValueError("Fewer than three transitions between observed calibration codes")

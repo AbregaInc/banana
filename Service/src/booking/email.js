@@ -1,13 +1,5 @@
-// Booking email (docs/design/BOOKING.md §12 "Email"): the `deps.email` port and the messages.
-// Cloudflare Email Service on Workers (`[[send_email]] name = "EMAIL"`, Workers Paid and the domain
-// onboarded); a memory outbox on Node and in tests. From `Banana <book@ce.bananatheapp.com>`, reply-to
-// the host. Every time is in the guest's zone at the meeting's instant ("3:00 pm, New York time").
-//
-// Never logged: addresses, names, notes, links.
-
 import { whenLine } from "./slots.js";
 
-/** The port on Cloudflare Email Service: env.EMAIL.send({...}) (the structured builder form). */
 export function cloudflareEmail(binding) {
   return {
     enabled: true,
@@ -23,20 +15,16 @@ export function cloudflareEmail(binding) {
   };
 }
 
-/** "Banana <book@ce.bananatheapp.com>" as the binding's EmailAddress, {email, name}: the documented way
- * to give a display name. A bare address stays a string. */
 export function address(text) {
   const m = /^\s*(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/.exec(String(text));
   if (!m) return String(text).trim();
   return m[1] ? { email: m[2], name: m[1].replace(/^"|"$/g, "") } : m[2];
 }
 
-/** The port with nowhere to send: kept in memory (Node without a provider, the tests). */
 export function memoryEmail({ log = true, enabled = false } = {}) {
   const sent = [];
   return {
     sent,
-    /** No provider: the pages offer nothing that needs an email (codes, "we emailed you"). */
     enabled,
     async send(message) {
       sent.push(message);
@@ -49,7 +37,6 @@ export function memoryEmail({ log = true, enabled = false } = {}) {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const base64 = (text) => { let s = ""; for (const b of new TextEncoder().encode(text)) s += String.fromCharCode(b); return btoa(s); };
 
-/** The landing page's look, in mail-safe HTML: cream, ink, Plex Mono where the client has it. */
 function layout({ title, lines, button, after }) {
   const body = lines.map((l) => `<p style="margin:0 0 12px">${l}</p>`).join("");
   const action = button ? `<p style="margin:20px 0"><a href="${esc(button.url)}" style="display:inline-block;background:#221d38;color:#fbf6ea;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600">${esc(button.label)}</a></p>` : "";
@@ -66,7 +53,6 @@ const plain = ({ title, lines, button, after }) =>
   [title, "", ...lines.map((l) => l.replace(/<[^>]+>/g, "").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))), button ? `\n${button.label}: ${button.url}` : "", after ? `\n${after.replace(/<br>/g, "\n").replace(/<a href="([^"]*)">([^<]*)<\/a>/g, "$2: $1").replace(/<[^>]+>/g, "").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))}` : ""]
     .join("\n").trim() + "\n";
 
-/** The place in words, after booking: the Meet link, the number, the address. */
 function placeLine(b) {
   switch (b.place_kind) {
     case "meet": return b.place_detail ? `Google Meet: <a href="${esc(b.place_detail)}">${esc(b.place_detail)}</a>` : "Google Meet (the link is in the invite)";
@@ -79,11 +65,6 @@ function placeLine(b) {
   }
 }
 
-/**
- * One booking email. `b` is the booking row with `hostName`, `hostEmail`, `manageUrl`, `pageUrl`
- * and, for a confirmation, `ics` (the calendar file's text).
- * @param {"confirmed"|"reminder24"|"reminder1"|"moved"|"cancelled"|"taken"|"failed"} kind
- */
 export function bookingEmail(kind, b, { from }) {
   const zone = b.guest_zone || "UTC";
   const when = whenLine(Number(b.start_at), Number(b.end_at), zone);
@@ -110,7 +91,6 @@ export function bookingEmail(kind, b, { from }) {
   return message;
 }
 
-/** "You also have:" and the guest's other upcoming times with this host, each with its own link. */
 function othersLine(others, zone) {
   if (!others?.length) return "";
   const items = others.map(({ row, manageUrl }) =>
@@ -118,7 +98,6 @@ function othersLine(others, zone) {
   return `<br><br>You also have:<br>${items.join("<br>")}`;
 }
 
-/** The 6-digit code. */
 export function codeEmail(to, code, { from }) {
   const s = { title: `${code} is your Banana code`, lines: [`Enter <b>${esc(code)}</b> on the booking page. It works for 10 minutes.`], after: "Didn't ask for it? Ignore this email." };
   return { kind: "code", to, from, subject: s.title, html: layout(s), text: plain(s) };

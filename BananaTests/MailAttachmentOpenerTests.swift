@@ -1,7 +1,6 @@
 import XCTest
 
 @MainActor final class MailAttachmentOpenerTests: XCTestCase {
-    /// A source that is asked for an attachment and says what the test tells it to.
     private final class Source: MailSource {
         enum Behaviour { case silent, fails, arrives }
         var behaviour = Behaviour.silent

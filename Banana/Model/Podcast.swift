@@ -2,10 +2,9 @@
 import Foundation
 import os
 
-/// The order in which a feed's episodes are played across alarms.
 enum PlayDirection: String, Codable, CaseIterable, Identifiable {
-    case newestFirst  // latest episode first (news, daily shows)
-    case oldestFirst  // start of the run first (serialized seasons)
+    case newestFirst
+    case oldestFirst
 
     var id: String { rawValue }
 
@@ -24,7 +23,6 @@ enum PlayDirection: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// How many recent episodes of a feed to keep downloaded for offline play.
 enum DownloadRule: Codable, Equatable, Hashable {
     case off
     case latest(Int)
@@ -32,16 +30,12 @@ enum DownloadRule: Codable, Equatable, Hashable {
     var label: String {
         switch self {
         case .off: return "Off"
-        // "unplayed" is load-bearing: `nextUnplayed` skips finished episodes, so this downloads
-        // the n most recent you have NOT finished, not the n most recent overall. The old label
-        // read as the latter and misdescribed the behaviour.
         case .latest(let n): return "Latest \(n) unplayed"
         }
     }
 
     static let presets: [DownloadRule] = [.off, .latest(1), .latest(3), .latest(5)]
 
-    /// How many newest episodes this rule wants downloaded.
     var count: Int {
         switch self {
         case .off: return 0
@@ -50,25 +44,21 @@ enum DownloadRule: Codable, Equatable, Hashable {
     }
 }
 
-/// A single episode parsed from a feed.
 struct EpisodeTranscriptSource: Codable, Hashable, Sendable {
     var url: URL
-    /// Publisher-declared MIME type from `<podcast:transcript type="…">`.
     var type: String?
     var language: String?
 }
 
 struct Episode: Codable, Identifiable, Hashable {
-    var id: String          // guid, or the audio URL if no guid
+    var id: String
     var title: String
     var audioURL: URL
     var pubDate: Date?
-    var duration: Double?   // seconds, if the feed reports it
+    var duration: Double?
     var season: Int?
     var episodeNumber: Int?
     var summary: String?
-    /// Kept for backwards compatibility with saved catalogues from before Banana retained every
-    /// publisher transcript. New feeds populate `transcriptSources` and mirror its first URL here.
     var transcriptURL: URL?
     var transcriptSources: [EpisodeTranscriptSource] = []
 
@@ -79,8 +69,6 @@ struct Episode: Codable, Identifiable, Hashable {
 }
 
 extension Episode {
-    /// Tolerant decoder (in an extension so the memberwise init is preserved):
-    /// missing keys default, so adding a field later won't fail old saved data.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         audioURL = try c.decode(URL.self, forKey: .audioURL)
@@ -96,8 +84,6 @@ extension Episode {
     }
 }
 
-/// A subscribed podcast: feed metadata, its episodes, playback direction, and
-/// per-episode listening progress.
 struct Podcast: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var feedURL: URL
@@ -105,39 +91,20 @@ struct Podcast: Codable, Identifiable, Hashable {
     var author: String?
     var artworkURL: URL?
     var direction: PlayDirection = .newestFirst
-    var speed: Double = 1.0          // playback rate for this feed
-    var autoSkipSeconds: Int = 0     // skip publisher pre-roll on a never-started episode
+    var speed: Double = 1.0
+    var autoSkipSeconds: Int = 0
     var downloadRule: DownloadRule = .off
-    var syncToWatch: Bool = false    // push downloaded episodes to the Watch
-    var watchAudioQuality: WatchAudioQuality?   // nil = use the global default
-    /// Per-show override for automatic ad skipping. nil = follow the global setting.
-    ///
-    /// Separate from the automatic retirement the correction book does. That says "this detector
-    /// got it wrong on this show"; this says "leave this show alone", which is a decision only the
-    /// listener can make — a show whose ads you actually want to hear is not a detector failure.
+    var syncToWatch: Bool = false
+    var watchAudioQuality: WatchAudioQuality?
     var skipsAdsAutomatically: Bool?
-    /// Narrators whose episodes this show should stop offering.
-    ///
-    /// A rotating-cast show is really several shows sharing a feed, and a narrator you do not get
-    /// on with makes those episodes worthless to you while the rest stay wanted. Stored by the
-    /// canonical name so a credit written "Thomas" and one written "Thomas Jones" mute together.
     var mutedNarrators: Set<String> = []
-    /// Voices to stop being offered on this show, judged from the audio.
-    ///
-    /// The point of doing this by sound rather than by name: a show that adds a narrator every few
-    /// weeks would otherwise need a new switch flipped every few weeks. This decides for itself,
-    /// including for someone it has never heard.
     var mutedVoiceGenders: Set<VoiceGender> = []
 
-    /// Whether ads are skipped on this show: its own choice if it has made one, otherwise the
-    /// global setting. A show turned off individually stays off even with the master switch on,
-    /// which is the entire point of having both.
     func skipsAds(defaultingTo globalDefault: Bool) -> Bool {
         skipsAdsAutomatically ?? globalDefault
     }
     private var memoryEpisodes: [Episode] = []
     var episodeSnapshot: EpisodeSnapshot?
-    /// Compatibility for explicit bulk operations. Screens use episodePage/episodeCount.
     var episodes: [Episode] {
         get {
             guard let episodeSnapshot else { return memoryEpisodes }
@@ -174,16 +141,13 @@ struct Podcast: Codable, Identifiable, Hashable {
         return Array(ordered().dropFirst(max(0, offset)).prefix(max(0, limit)))
     }
 
-    // HTTP validators from the last feed fetch — refresh sends them back so an unchanged feed
-    // costs a 304 instead of a full download + parse + catalogue rewrite.
     var etag: String?
     var lastModified: String?
 
-    // Progress tracking
-    var currentEpisodeID: String?          // episode in progress
-    var positions: [String: Double] = [:]  // episodeID -> resume position (seconds)
-    var completed: Set<String> = []        // finished episode IDs
-    var lastPlayedAt: Date?                // when this feed was last played (for resume rewind)
+    var currentEpisodeID: String?
+    var positions: [String: Double] = [:]
+    var completed: Set<String> = []
+    var lastPlayedAt: Date?
 
     init(id: UUID = UUID(), feedURL: URL, title: String, author: String? = nil,
          artworkURL: URL? = nil, direction: PlayDirection = .newestFirst, speed: Double = 1.0,
@@ -202,8 +166,6 @@ struct Podcast: Codable, Identifiable, Hashable {
         self.episodes = episodes
     }
 
-    /// Tolerant decoder: missing keys fall back to defaults so adding a field in a
-    /// later version doesn't wipe podcasts saved by an earlier version.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -217,8 +179,6 @@ struct Podcast: Codable, Identifiable, Hashable {
         downloadRule = try c.decodeIfPresent(DownloadRule.self, forKey: .downloadRule) ?? .off
         syncToWatch = try c.decodeIfPresent(Bool.self, forKey: .syncToWatch) ?? false
         watchAudioQuality = try c.decodeIfPresent(WatchAudioQuality.self, forKey: .watchAudioQuality)
-        // Absent in catalogues saved before per-show ad skipping existed, which is exactly the
-        // "follow the global setting" case, so the missing key needs no migration.
         skipsAdsAutomatically = try c.decodeIfPresent(Bool.self, forKey: .skipsAdsAutomatically)
         mutedNarrators = try c.decodeIfPresent(Set<String>.self, forKey: .mutedNarrators) ?? []
         mutedVoiceGenders = try c.decodeIfPresent(Set<VoiceGender>.self, forKey: .mutedVoiceGenders) ?? []
@@ -262,9 +222,6 @@ struct Podcast: Codable, Identifiable, Hashable {
         try c.encode(lastPlayedAt, forKey: .lastPlayedAt)
     }
 
-    /// Episodes sorted into play order for this feed's direction.
-    /// Sorting is by publish date (falling back to feed order), which naturally
-    /// keeps serialized seasons in sequence for `.oldestFirst`.
     func ordered() -> [Episode] {
         if let episodeSnapshot {
             return (try? episodeSnapshot.page(newest: direction == .newestFirst,
@@ -276,11 +233,6 @@ struct Podcast: Codable, Identifiable, Hashable {
         return direction == .oldestFirst ? chronological : chronological.reversed()
     }
 
-    /// The episode to play next — for the alarm, "Play next episode", a routine and auto-advance:
-    /// resume the current one if it isn't finished, otherwise the first not-yet-completed episode
-    /// in play order. Episodes the voice filter skips are passed over; only an episode tapped in
-    /// the list plays regardless, because that's a choice.
-    /// - Parameter voiceOf: `NarratorVoiceStore.lookup()`. Without it only name mutes apply.
     func nextEpisode(voiceOf: (_ episodeID: String, _ narrator: String?) -> VoiceGender? = { _, _ in nil }) -> Episode? {
         let roster = hasVoiceFilter ? narratorRoster : []
         func skipped(_ episode: Episode) -> Bool { isSkipped(episode, roster: roster, voiceOf: voiceOf) }
@@ -294,9 +246,6 @@ struct Podcast: Codable, Identifiable, Hashable {
         }.first ?? selectedEpisodes(1, newest: direction == .newestFirst, reverseTies: direction == .newestFirst) { _ in true }.first
     }
 
-    /// Small download/play queues need only their best few entries. Keep a bounded ordered
-    /// buffer instead of sorting and allocating an entire feed. Larger requests retain the
-    /// existing stable full sort. Tie direction matches ordered()'s ascending-then-reverse rule.
     private func selectedEpisodes(_ limit: Int, newest: Bool, reverseTies: Bool,
                                   where include: (Episode) -> Bool) -> [Episode] {
         guard limit > 0 else { return [] }
@@ -328,8 +277,6 @@ struct Podcast: Codable, Identifiable, Hashable {
             return episodes.indices.filter { include(episodes[$0]) }
                 .sorted(by: precedes).prefix(limit).map { episodes[$0] }
         }
-        // Keep indices, not Episode copies: the latter retain/release every title, summary,
-        // URL and metadata field even for the thousands of candidates immediately discarded.
         var best: [Int] = []
         best.reserveCapacity(limit)
         for index in episodes.indices {
@@ -342,12 +289,8 @@ struct Podcast: Codable, Identifiable, Hashable {
         return best.map { episodes[$0] }
     }
 
-    /// Whether any narrator or voice is muted for this show.
     var hasVoiceFilter: Bool { !(mutedNarrators.isEmpty && mutedVoiceGenders.isEmpty) }
 
-    /// Whether the voice filter skips this episode: `isMuted`, with the credited narrator resolved
-    /// to the roster's spelling and its voice looked up.
-    /// - Parameter roster: `narratorRoster`, built once by the caller for a whole list.
     func isSkipped(_ episode: Episode, roster: Set<String>,
                    voiceOf: (_ episodeID: String, _ narrator: String?) -> VoiceGender?) -> Bool {
         guard hasVoiceFilter else { return false }
@@ -360,9 +303,6 @@ struct Podcast: Codable, Identifiable, Hashable {
         positions[episodeID] ?? 0
     }
 
-    /// Choose the first playhead for this episode: preserve an existing resume (including the
-    /// long-gap rewind), otherwise apply the show's pre-roll preference. If a publisher reports a
-    /// clip shorter than the preset, start at zero rather than ending it.
     func startPosition(for episode: Episode, at now: Date = Date()) -> Double {
         let saved = resumePosition(for: episode.id)
         if saved > 1 {
@@ -377,27 +317,14 @@ struct Podcast: Codable, Identifiable, Hashable {
         return skipped
     }
 
-    /// The newest `n` episodes by publish date — the set the download rule keeps offline.
     func newestEpisodes(_ n: Int) -> [Episode] {
         selectedEpisodes(n, newest: true, reverseTies: false) { _ in true }
     }
 
-    /// The next `n` *unplayed* episodes in play order — what the download rule keeps
-    /// ready (so already-played episodes never occupy a slot).
-    /// - Parameter voiceOf: resolves a voice for an episode. Receives the canonical narrator name
-    ///   when the episode credits one, because a verdict is reached per NARRATOR and reused across
-    ///   everything they read — that reuse is the whole reason the gender filter exists rather
-    ///   than muting twenty names by hand.
     func nextUnplayed(
         _ n: Int,
         voiceOf: (_ episodeID: String, _ narrator: String?) -> VoiceGender? = { _, _ in nil }
     ) -> [Episode] {
-        // Build the roster ONCE. It walks every episode and runs a regex over each summary, and
-        // `isMuted` used to rebuild it per episode — 799 episodes squared, measured at 64 SECONDS
-        // on a real feed against 146 ms this way. Nothing about the roster changes mid-filter.
-        //
-        // Needed for a GENDER mute too, not just a name mute: a credited episode has to be
-        // canonicalised before its narrator's verdict can be looked up.
         let roster = hasVoiceFilter ? narratorRoster : []
         return unplayed(n, roster: roster, voiceOf: voiceOf)
     }
@@ -408,12 +335,10 @@ struct Podcast: Codable, Identifiable, Hashable {
         guard limit > 0 else { return [] }
         if let snapshot = episodeSnapshot, !completed.isEmpty, !hasVoiceFilter {
             do {
-                // Often the first few episodes are all new, even for a listener with a long history.
                 let first = try snapshot.page(newest: newest, reverseTies: newest, limit: min(limit, 64))
                 if (first.count == limit || first.count == snapshot.count), first.allSatisfy({ !completed.contains($0.id) }) {
                     return first
                 }
-                // Filter on the indexed catalog before reading episode bodies, as the browser does.
                 let excluded = String(decoding: try JSONEncoder().encode(completed), as: UTF8.self)
                 return try snapshot.browsePage(newest: newest, excludingJSON: excluded, offset: 0, limit: limit)
             } catch {
@@ -426,29 +351,11 @@ struct Podcast: Codable, Identifiable, Hashable {
         }
     }
 
-    /// Whether this episode's narrator has been muted for this show.
-    ///
-    /// Episodes whose notes name nobody are never muted: silence about the narrator is not
-    /// evidence about who it is, and guessing here would hide episodes the listener wanted.
-    /// - Parameter roster: pass the show's roster when filtering several episodes, so it is built
-    ///   once rather than per episode. Omitted, it is computed on demand — fine for one episode,
-    ///   ruinous in a loop.
     func isMuted(_ episode: Episode, voice: VoiceGender? = nil, roster: Set<String>? = nil) -> Bool {
-        // Nothing muted means nothing to check, and the roster is never needed. This is the
-        // overwhelmingly common case and it now costs one set lookup rather than a full parse.
         if mutedNarrators.isEmpty && mutedVoiceGenders.isEmpty { return false }
-        // The credited name wins when there is one: it is exact, and the listener chose it
-        // explicitly. Only fall through to the voice when the feed says nothing.
         if let credit = NarratorCredit.name(in: episode.summary) {
             let name = NarratorCredit.canonical(credit, among: roster ?? narratorRoster)
-            // An explicit name mute is the listener's own decision and still wins outright. Any
-            // capitalisation: "Chloe De Burgh" muted covers an episode credited "Chloe de Burgh".
             if mutedNarrators.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { return true }
-            // Then the gender, which is the whole point of having one: muting "female" has to
-            // cover every episode a female narrator reads, or a show that credits its narrators
-            // can only be filtered by muting all twenty of them by hand. `voice` is the reading
-            // for this narrator when one has been reached, and nil means not yet judged — in
-            // which case nothing is muted rather than guessed.
             guard let voice else { return false }
             return mutedVoiceGenders.contains(voice)
         }
@@ -456,8 +363,6 @@ struct Podcast: Codable, Identifiable, Hashable {
         return mutedVoiceGenders.contains(voice)
     }
 
-    /// Canonical narrator names this show has credited, for resolving short forms and for the
-    /// settings list.
     var narratorRoster: Set<String> {
         guard let episodeSnapshot else { return Set(memoryEpisodes.compactMap { NarratorCredit.name(in: $0.summary) }) }
         var names: Set<String> = []
@@ -471,12 +376,6 @@ struct Podcast: Codable, Identifiable, Hashable {
     }
 }
 
-/// A show's settings — everything you choose for it, and nothing it tracks (episodes, progress,
-/// feed caches). What syncs between devices for a podcast (CloudControlsSync), so listening
-/// progress, which has its own sync, can never be touched by a settings change.
-///
-/// Fields a newer build adds must be optional: an older build ignores keys it doesn't know, but
-/// fails a record with a required one missing.
 struct PodcastSettings: Codable, Equatable {
     var direction: PlayDirection
     var speed: Double
@@ -500,7 +399,6 @@ struct PodcastSettings: Codable, Equatable {
         mutedVoiceGenders = podcast.mutedVoiceGenders
     }
 
-    /// `podcast` with these settings, and everything else as it was.
     func applied(to podcast: Podcast) -> Podcast {
         var podcast = podcast
         podcast.direction = direction
@@ -516,9 +414,6 @@ struct PodcastSettings: Codable, Equatable {
     }
 }
 
-/// A show you subscribe to, as it travels between devices: enough to subscribe again elsewhere.
-/// Its episodes come from its feed on each device; its settings (`PodcastSettings`) and progress
-/// sync separately.
 struct PodcastSubscription: Codable, Equatable {
     var feedURL: URL
     var title: String
@@ -532,8 +427,6 @@ struct PodcastSubscription: Codable, Equatable {
         artworkURL = podcast.artworkURL
     }
 
-    /// The show on a device that hasn't read its feed yet: same id as everywhere else, so its
-    /// progress and settings find it.
     func podcast(id: UUID) -> Podcast {
         Podcast(id: id, feedURL: feedURL, title: title, author: author, artworkURL: artworkURL)
     }

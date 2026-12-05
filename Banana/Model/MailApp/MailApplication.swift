@@ -2,12 +2,17 @@
 import Foundation
 import Combine
 
-/// One asynchronous startup for every Mail window. Disk migration never runs on the UI queue.
 @MainActor final class MailApplication: ObservableObject {
+    struct PendingPushOpen {
+        let conversation: MailConversationID
+        let messageID: String?
+    }
+
     static let shared = MailApplication()
     @Published private(set) var session: MailSession?
     @Published private(set) var failed = false
     @Published private(set) var loading = false
+    var pendingPushOpen: PendingPushOpen?
     private var startup: Task<Void, Never>?
     private var accessObservation: AnyCancellable?
     private var accessRefresh: Task<Void, Never>?
@@ -16,9 +21,6 @@ import Combine
         await BananaAccount.shared.refreshShared()
     }
 
-    /// At launch, after the first frame: when the last run left sends or actions queued
-    /// (`MailOutgoingMirror`), start the engine so they go out without Mail being opened.
-    /// Nothing queued means nothing is opened.
     func startIfOutgoingWorkWaits() {
         guard session == nil, MailOutgoingMirror.isSet(), MailPushWake.mailWasOpened else { return }
         start()
@@ -30,14 +32,14 @@ import Combine
         if MailRemovalReviewFixture.enabled {
             loading = true; failed = false
             startup = Task {
-                do { session = MailSession.installLive(try await MailRemovalReviewFixture.make()) }
+                do { installSession(MailSession.installLive(try await MailRemovalReviewFixture.make())) }
                 catch { failed = true }
                 loading = false; startup = nil
             }
             return
         }
         #endif
-        if let fixture = MailSession.shared { session = fixture; return }
+        if let fixture = MailSession.shared { installSession(fixture); return }
         loading = true; failed = false
         startup = Task {
             do {
@@ -51,7 +53,6 @@ import Combine
                     return (try MailStores.open(directories, migrations: MailSlices.migrations()),
                             try MailIntentStore(directories: directories))
                 }.value
-                // An older cache needs one authenticated lookup to scope the local index.
                 if needsMembership { await refresh.value }
                 let api = GmailHTTP(cloudTransport: { path, reference, query, method, body in
                         try await BananaAccount.shared.mailRequest(path: path, reference: reference, query: query, method: method, body: body)
@@ -80,18 +81,14 @@ import Combine
                     .merge(with: FeatureAccessStore.shared.$emailAvailable.removeDuplicates().dropFirst().map { _ in () })
                     .sink { [weak self, weak source] _ in
                         guard let self, self.accessRefresh == nil else { return }
-                        // Both publishers send before their stored value changes. Coalesce them
-                        // and read after the synchronous account/policy update has completed.
                         self.accessRefresh = Task { @MainActor [weak self, weak source] in
                             self?.accessRefresh = nil
                             source?.accessChanged()
                         }
                     }
-                session = MailSession.installLive(source)
-                // A log an older version let grow is emptied once, after Mail is up.
+                installSession(MailSession.installLive(source))
                 Task.detached(priority: .utility) { stores.checkpointOversizedLogs() }
             } catch {
-                // Preserve all files and credentials. Log no SQL, account, subject or payload.
                 let reason = (error as? MailStoreError).map(String.init(describing:))
                     ?? "\(String(reflecting: type(of: error))); code=\((error as NSError).code)"
                 PlaybackDiagnostics.shared.log("mail startup", "failed: \(reason)")
@@ -105,6 +102,44 @@ import Combine
         start()
         await startup?.value
         return session
+    }
+
+    private func installSession(_ created: MailSession) {
+        created.onConversationNotificationClear = { account, thread, message in
+            MailPushes.cleared(
+                BananaService.MailPushTarget(account: account.lowercased(), thread: thread, message: message),
+                tellService: true
+            )
+        }
+        created.onRequestConversationLoad = { [weak self, weak created] id, hintMessageID, reader in
+            guard let self, let created else { return }
+            self.loadConversation(in: created, id: id, hintMessageID: hintMessageID, reader: reader)
+        }
+        if let pending = pendingPushOpen {
+            pendingPushOpen = nil
+            created.openFromPush(pending.conversation, hintMessageID: pending.messageID)
+        }
+        session = created
+    }
+
+    private func loadConversation(in session: MailSession, id: MailConversationID, hintMessageID: String?, reader: MailReaderModel) {
+        guard let source = session.source as? MailLiveSource else { return }
+        reader.setRemoteLoadState(.loading) { [weak self, weak session, weak reader] in
+            guard let self, let session, let reader else { return }
+            self.loadConversation(in: session, id: id, hintMessageID: hintMessageID, reader: reader)
+        }
+        Task { @MainActor [weak reader] in
+            let result = await source.loadConversationOnDemand(id, hintMessageID: hintMessageID)
+            guard let reader else { return }
+            switch result {
+            case .loaded:
+                reader.setRemoteLoadState(.idle)
+            case .notFound:
+                reader.setRemoteLoadState(.notFound)
+            case .failed:
+                reader.setRemoteLoadState(.failed)
+            }
+        }
     }
 }
 

@@ -8,13 +8,11 @@ struct AssistantView: View {
     @State private var showingConversations = false
     @State private var confirmingClear = false
     @State private var showingHistory = false
-    /// Words handed over by the shell's "Ask Banana" row, sent once the model is ready.
     @State private var sendWhenReady = false
     #if PI_DEVELOPMENT
     @ObservedObject private var wellness = WellnessStore.shared
     #endif
     var showsDoneButton = false
-    /// Embedded beside a Mac page; controls stay in the panel rather than the window toolbar.
     var panelClose: (() -> Void)? = nil
     var panelAddSection: AppSection? = nil
     var pickAdd: ((AddKind) -> Void)? = nil
@@ -67,6 +65,11 @@ struct AssistantView: View {
                             }
                         }
                         .accessibilityIdentifier("assistant.conversation.\(conversation.id)")
+                        .swipeActions(edge: .trailing) {
+                            Button("Delete", role: .destructive) {
+                                Task { await assistant.deleteConversation(conversation.id) }
+                            }
+                        }
                     }
                     if assistant.hasMoreConversations {
                         Button("Load more conversations") { Task { await assistant.loadMoreConversations() } }
@@ -79,18 +82,24 @@ struct AssistantView: View {
             .frame(minWidth: 340, minHeight: 360)
             #endif
         }
-        .confirmationDialog("Delete all assistant conversations on this device?", isPresented: $confirmingClear, titleVisibility: .visible) {
+        .confirmationDialog("Delete all assistant conversations?", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("Delete conversations", role: .destructive) {
                 Task { await assistant.clearHistory(); draft = "" }
             }
         } message: { Text("Notes already created by the assistant will stay in Notes.") }
         .alert("Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
-            Button("OK") { assistant.error = nil }
+            #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if assistant.failedPeerPrompt != nil {
+                Button("Answer on this \(DeviceRole.current.name)") {
+                    Task { await assistant.retryFailedPromptOnDevice() }
+                }
+            }
+            #endif
+            Button("OK", role: .cancel) { assistant.error = nil }
         } message: { Text(assistant.error ?? "") }
         .task {
             draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
             assistant.activate()
-            // "Ask Banana: …" under the shell's field: the words are the question, asked at once.
             consumeShellPrompt()
             if panelClose != nil { composerFocused = true }
             #if DEBUG
@@ -193,15 +202,15 @@ struct AssistantView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .background(DS.Palette.page)
                 .onChange(of: assistant.messages.count) { _, _ in
-                    if !assistant.hasSurface && assistant.workspace?.action == nil {
+                    if !assistant.hasSurface && (assistant.workspace?.allActions.isEmpty ?? true) {
                         proxy.scrollTo("assistant.bottom", anchor: .bottom)
                     }
                 }
                 .onChange(of: assistant.messages.last?.id) { _, id in
                     if let id, assistant.messages.last?.agenda != nil { proxy.scrollTo(id, anchor: .top) }
                 }
-                .onChange(of: assistant.workspace?.action?.id) { _, id in
-                    if id != nil { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
+                .onChange(of: assistant.workspace?.allActions.map(\.id) ?? []) { _, ids in
+                    if !ids.isEmpty { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
                 }
                 #if BANANA_MODULE_FOOD
                 .onChange(of: assistant.surface?.draftID) { _, id in
@@ -213,15 +222,12 @@ struct AssistantView: View {
                 #endif
             }
             #if os(iOS)
-            // Inside the composer's inset, so an Undo toast sits above the input, never on it.
             .toastHost()
             #endif
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         }
     }
 
-    /// One input for asking, finding and adding. While Pi works its send button is Stop, in the
-    /// same place. On phones and tablets, the status also identifies the selected model location.
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             #if os(macOS) && BANANA_AI
@@ -242,12 +248,55 @@ struct AssistantView: View {
                 }
             }
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            if assistant.available && !assistant.isDiagnostic {
-                Text(assistant.modelLocation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if (assistant.available || assistant.isDesktopPaired) && !assistant.isDiagnostic {
+                if assistant.isDesktopPaired {
+                    Menu {
+                        if assistant.usesDesktopPeer {
+                            Button("Use this \(DeviceRole.current.name)") {
+                                Task { await assistant.setUseDesktopPeer(false) }
+                            }
+                            if let route = assistant.desktopRouteLabel {
+                                Text("Connected via \(route)")
+                            }
+                        } else if assistant.hasConnectedDesktopModel {
+                            let label = assistant.desktopModelName.map { "Use Mac (\($0))" } ?? "Use Mac"
+                            Button(label) {
+                                Task { await assistant.setUseDesktopPeer(true) }
+                            }
+                        } else {
+                            Button("Reconnect Mac") {
+                                Task { await assistant.reconnectDesktopLink(presentError: true) }
+                            }
+                            if let issue = assistant.desktopUnavailableReason {
+                                Button("Why Mac is unavailable…") {
+                                    assistant.error = issue
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: assistant.usesDesktopPeer ? "desktopcomputer" : DeviceRole.current == .pad ? "ipad" : "iphone")
+                            Text(assistant.modelPillLabel)
+                            if !assistant.usesDesktopPeer && !assistant.hasConnectedDesktopModel && assistant.desktopUnavailableReason != nil {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                            }
+                            Image(systemName: "chevron.up.chevron.down")
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .disabled(assistant.busy)
                     .accessibilityLabel("Assistant model. \(assistant.modelLocation)")
+                    .accessibilityHint(!assistant.usesDesktopPeer && !assistant.hasConnectedDesktopModel && assistant.desktopUnavailableReason != nil ? "Mac model unavailable. Open to reconnect or view details." : "")
                     .accessibilityIdentifier("assistant.model.location")
+                } else {
+                    Text(assistant.modelLocation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Assistant model. \(assistant.modelLocation)")
+                        .accessibilityIdentifier("assistant.model.location")
+                }
             }
             #endif
             #if DEBUG
@@ -263,7 +312,6 @@ struct AssistantView: View {
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.send)
                     .onSubmit(send)
-                    // Several lines tall, so Return would be a new line: it sends, as its key says.
                     .onChange(of: draft) { _, value in
                         guard value.hasSuffix("\n") else { return }
                         draft = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
@@ -294,14 +342,11 @@ struct AssistantView: View {
         .background(.bar)
     }
 
-    /// Starting points for each job, on the empty workspace. A suggestion that needs details
-    /// starts the sentence in the input; the protein view opens at once, with no model turn.
     private struct Starter: Identifiable {
         let title: String, symbol: String, prefill: String?
         var sendsImmediately: Bool = false
         var id: String { title }
     }
-    /// Only what this build can do: a build without Food, Notes or Workouts omits those starters.
     private var starters: [Starter] {
         var list = [
             Starter(title: "Plan my day", symbol: "calendar", prefill: "What’s on my schedule and reminders today?", sendsImmediately: true),
@@ -360,7 +405,6 @@ struct AssistantView: View {
         .padding(.top, 12)
     }
 
-    /// A tool step reads as done once anything follows it; only the step in flight is "-ing".
     static func settled(_ activity: String) -> String {
         activity.components(separatedBy: " · ").map { step in
             [
@@ -411,13 +455,10 @@ struct AssistantView: View {
 
     @ViewBuilder private var workspaceStack: some View {
         #if os(macOS)
-        // AppKit needs the complete height when changing from transcript to chart.
         VStack(alignment: .leading, spacing: 20) { workspaceContent }
             .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         #else
         if hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
-            // A wide screen shows the object and the words behind it side by side, instead of
-            // one narrow column with the conversation folded away.
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 20) { objectContent(showsRequest: false) }
                     .frame(maxWidth: 640, alignment: .leading)
@@ -430,8 +471,6 @@ struct AssistantView: View {
             }
             .padding(24).frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
         } else if hasObject {
-            // The bounded interactive canvas changes height while charts and drafts
-            // update. Lazy placement can cycle during a scroll through those updates.
             VStack(alignment: .leading, spacing: 20) { workspaceContent }
                 .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         } else {
@@ -441,7 +480,7 @@ struct AssistantView: View {
         #endif
     }
 
-    private var hasObject: Bool { assistant.hasSurface || assistant.workspace?.action != nil }
+    private var hasObject: Bool { assistant.hasSurface || !(assistant.workspace?.allActions.isEmpty ?? true) }
 
     @ViewBuilder private var workspaceContent: some View {
         if hasObject {
@@ -457,18 +496,20 @@ struct AssistantView: View {
         Color.clear.frame(height: 1).id("assistant.bottom")
     }
 
-    /// The object Pi put in the workspace: a draft, a saved record, results, or a nutrition view.
     @ViewBuilder private func objectContent(showsRequest: Bool = true) -> some View {
-        if let action = assistant.workspace?.action {
+        let actions = assistant.workspace?.allActions ?? []
+        if !actions.isEmpty {
             Color.clear.frame(height: 0).id("assistant.workspace.top")
-            // Beside the conversation column the request is already in view.
-            AssistantWorkspaceView(action: action, request: showsRequest ? action.sourceRequest : nil).id(action.id)
+            ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
+                if index > 0 { Divider() }
+                AssistantWorkspaceView(action: action, request: showsRequest && index == 0 ? action.sourceRequest : nil)
+                    .id(action.id)
+            }
         } else {
             nutritionContent
         }
     }
 
-    /// The nutrition view Pi put in the workspace. Only a build with Food has one.
     @ViewBuilder private var nutritionContent: some View {
         #if BANANA_MODULE_FOOD
         if let surface = assistant.surface {
@@ -478,8 +519,6 @@ struct AssistantView: View {
         #endif
     }
 
-
-    /// The words behind the object, folded below it: one place, the same on every object.
     @ViewBuilder private var conversationDisclosure: some View {
         let count = assistant.messages.filter { $0.role == "user" || $0.role == "assistant" }.count
         if count > 0 {
@@ -550,7 +589,6 @@ struct AssistantView: View {
         } else if message.role == "activity" {
             let inFlight = assistant.busy && message.id == assistant.messages.last?.id
             if !inFlight, message.text.contains("Saving a note"), let note = savedNote(for: message) {
-                // What Pi wrote, as the note it is: its words and the way to it.
                 SavedNoteRow(note: note)
             } else if inFlight {
                 HStack(spacing: 6) {
@@ -567,8 +605,6 @@ struct AssistantView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(message.role == "user" ? "You" : message.role == "error" ? "Couldn’t finish" : "Assistant")
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                // A model's reply can carry links written by whoever wrote what it read (an
-                // invitation's title): web and mail links only stay tappable.
                 Text(message.role == "assistant" ? (try? AttributedString(markdown: message.text,
                     options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(message.text) : AttributedString(message.text))
                     .textSelection(.enabled)
@@ -619,7 +655,6 @@ struct AssistantView: View {
     }
 }
 
-/// Isolated leaf row so streaming token updates never invalidate the outer transcript or composer.
 private struct StreamingAssistantRow: View {
     let conversationID: String?
     let hasInFlightActivity: Bool
@@ -627,6 +662,7 @@ private struct StreamingAssistantRow: View {
 
     var body: some View {
         let preview = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.text : ""
+        let status = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.status : nil
         if !preview.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
@@ -640,6 +676,10 @@ private struct StreamingAssistantRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("assistant.streaming")
+        } else if let status, !status.isEmpty {
+            Label { Text(status) } icon: { ProgressView().controlSize(.small) }
+                .font(.callout).foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.working")
         } else if !hasInFlightActivity {
             Label { Text("Working…") } icon: { ProgressView().controlSize(.small) }
                 .font(.callout).foregroundStyle(.secondary)
@@ -648,7 +688,6 @@ private struct StreamingAssistantRow: View {
     }
 }
 
-/// A note Pi saved, in the conversation where it happened.
 struct SavedNoteRow: View {
     let note: AssistantStore.SavedNote
 

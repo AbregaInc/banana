@@ -1,7 +1,6 @@
 import Foundation
 import XCTest
 
-/// Opt-in public corpus replay. Opens only a disposable projection built by trec_corpus.py.
 final class TRECMailTests: XCTestCase {
     private struct Topic: Decodable {
         let id, split, query, target: String

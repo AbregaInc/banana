@@ -1,40 +1,8 @@
 #if BANANA_MODULE_WORKOUTS
 import Foundation
 
-/// Pure, no-SwiftUI "technique consistency" measure for a page (lap, or 60 s window) of
-/// phase-resampled acceleration cycles — the real number behind `MotionSignatureCard`'s caption.
-///
-/// This exists to fix a real mistake made about the 3D acceleration signature chart: the original
-/// guidance was "a tight, overlapping cloud means consistent technique; a scattered one means
-/// inconsistent." The owner caught this himself: "wouldn't a diffuse cloud actually be correct
-/// assuming you move with a certain amount of force? The tightest cloud would be caused by
-/// extremely consistently LOW-G movement?" He is right — the cloud's overall SIZE is set by how
-/// forcefully he moved (and, since this is raw accelerometer signal with gravity still in it, by
-/// wrist orientation too, not force alone), which has nothing to do with whether the SHAPE repeats
-/// cycle to cycle. A gentle, perfectly even effort produces a small cloud that looks "tight" by
-/// raw size alone despite the eye having no real technique signal to go on; a hard, well-drilled
-/// effort can produce a big one. Absolute tightness conflates the two.
-///
-/// The fix: measure whether the cycles overlay ONE ANOTHER after removing each cycle's own
-/// rotation (a Procrustes/Kabsch alignment — the cycles are compared by shape, not by their raw
-/// orientation in accelerometer-axis space, which has no fixed meaning stroke to stroke), and
-/// report that residual spread as a FRACTION of the aligned loop's own size. Dividing by the
-/// loop's own size is what makes the number scale-invariant: multiply every cycle's acceleration
-/// by the same constant (a harder push, not a less consistent one) and both the spread and the
-/// size scale together, leaving the ratio unchanged — see `WorkoutMotionConsistencyTests` for the
-/// exact property this is built to satisfy.
-///
-/// Same method the reconstruction-spike quality check already validated
-/// (`scratchpad/truepath2/lib2.py`, `scratchpad/truepath/recon.py`): Generalized Procrustes
-/// Alignment (GPA) to a converging mean loop, then median pairwise RMSD across the aligned loops
-/// divided by the mean loop's own RMS-from-centroid size. Re-implemented here in pure Swift (no
-/// SciPy/NumPy) so it can run off the main actor inside `WorkoutMotionAnalysis.analyze`.
 enum WorkoutMotionConsistency {
 
-    /// One phase-resampled cycle's (x, y, z) trace as `N` points, matching
-    /// `WorkoutMotionAnalysis.Cycle.phaseX/phaseY/phaseZ`'s shape — kept decoupled from that type
-    /// so this file's pure alignment/dispersion math can be exercised directly against synthetic
-    /// point clouds without constructing a full `Cycle`.
     struct Point3: Sendable, Equatable {
         var x: Double
         var y: Double
@@ -45,11 +13,6 @@ enum WorkoutMotionConsistency {
         var points: [Point3]
     }
 
-    /// Scale-invariant consistency ratio for a set of same-length loops — lower means the cycles
-    /// overlay more tightly relative to their own size (more repeatable technique); higher means
-    /// they diverge more. `nil` when there's nothing to compare: fewer than two loops, loops of
-    /// mismatched or zero length, or a degenerate (near-zero-size) aligned mean loop, which would
-    /// otherwise blow the ratio up to a meaningless huge number instead of reporting nothing.
     static func consistencyRatio(loops loopsIn: [Loop], gpaIterations: Int = 6) -> Float? {
         let loops = loopsIn.compactMap(centered)
         guard loops.count >= 2 else { return nil }
@@ -68,8 +31,6 @@ enum WorkoutMotionConsistency {
         return Float(median / size)
     }
 
-    // MARK: - Centering
-
     private static func centered(_ loop: Loop) -> Loop? {
         guard !loop.points.isEmpty else { return nil }
         let n = Double(loop.points.count)
@@ -79,15 +40,6 @@ enum WorkoutMotionConsistency {
         return Loop(points: loop.points.map { Point3(x: $0.x - cx, y: $0.y - cy, z: $0.z - cz) })
     }
 
-    // MARK: - Kabsch rotation-only alignment via Horn's closed-form quaternion method
-
-    /// Rotates `loop` (already zero-mean) onto `reference` (already zero-mean) by the least-
-    /// squares-optimal PURE rotation — Horn's 1987 closed-form absolute-orientation solution: the
-    /// eigenvector of the largest eigenvalue of a 4×4 matrix built from the cross-covariance of
-    /// the two point sets is the optimal rotation quaternion. Chosen over the textbook SVD form of
-    /// Kabsch specifically because a unit quaternion cannot represent a reflection — the SVD
-    /// version needs an explicit determinant-sign correction to rule reflections out; this method
-    /// rules them out by construction.
     private static func align(_ loop: Loop, to reference: Loop) -> Loop {
         guard loop.points.count == reference.points.count, !loop.points.isEmpty else { return loop }
         var sxx = 0.0, sxy = 0.0, sxz = 0.0
@@ -107,7 +59,6 @@ enum WorkoutMotionConsistency {
         ]
         guard let q = dominantEigenvector(symmetric4x4: n) else { return loop }
         let (w, x, y, z) = (q[0], q[1], q[2], q[3])
-        // Standard unit-quaternion -> rotation-matrix conversion.
         let r00 = 1 - 2 * (y * y + z * z), r01 = 2 * (x * y - z * w), r02 = 2 * (x * z + y * w)
         let r10 = 2 * (x * y + z * w), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - x * w)
         let r20 = 2 * (x * z - y * w), r21 = 2 * (y * z + x * w), r22 = 1 - 2 * (x * x + y * y)
@@ -132,8 +83,6 @@ enum WorkoutMotionConsistency {
         return Loop(points: sum.map { Point3(x: $0.x / n, y: $0.y / n, z: $0.z / n) })
     }
 
-    /// RMS distance from centroid — `mean` is already zero-mean (average of zero-mean, rotated-
-    /// but-not-translated loops), so this is just its RMS magnitude.
     private static func loopSize(_ loop: Loop) -> Double {
         guard !loop.points.isEmpty else { return 0 }
         let sumSq = loop.points.reduce(0.0) { $0 + $1.x * $1.x + $1.y * $1.y + $1.z * $1.z }
@@ -166,17 +115,6 @@ enum WorkoutMotionConsistency {
         return distances[distances.count / 2]
     }
 
-    // MARK: - Symmetric 4×4 dominant eigenvector (cyclic Jacobi eigenvalue algorithm)
-
-    /// Classic cyclic Jacobi eigenvalue algorithm: repeatedly zeroes the largest off-diagonal
-    /// pairs via Givens rotations until the matrix converges to diagonal. Chosen over power
-    /// iteration because it converges reliably regardless of how close the top two eigenvalues
-    /// are — a near-symmetric point cloud (a real risk here: many strokes look similar by design)
-    /// can put them close together, which would make power iteration converge slowly or stall.
-    /// Returns the eigenvector for the LARGEST eigenvalue, normalized, as `[w, x, y, z]` — Horn's
-    /// closed-form absolute-orientation result. `nil` only when the input is degenerate enough
-    /// that no eigenvector has meaningful magnitude (never expected for a real cross-covariance
-    /// matrix built from actual motion, but guarded rather than assumed).
     private static func dominantEigenvector(symmetric4x4 input: [[Double]]) -> [Double]? {
         let n = 4
         var a = input

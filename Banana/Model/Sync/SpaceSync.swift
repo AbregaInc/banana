@@ -1,44 +1,19 @@
 import Foundation
 import os
 
-/// The sync engine for one space (docs/design/DATA-PLATFORM.md §3, §4, §6).
-///
-/// Stores report their edits (`changed`, `deleted`, `offered`); after two seconds of quiet, or on
-/// a push, the foreground or the minute's tick, one pass runs:
-/// 1. seeds waiting types (§3, "Seeding");
-/// 2. turns the stores' reported edits into waiting fields, each with a new clock;
-/// 3. hands its store again each record marked to be handed over (edited here when it arrived, or
-///    a write of this device's that lost);
-/// 4. sends what waits, at most 500 records and about 1.5 MB a request, each record's blobs first;
-///    then pulls after the cursor until the service says there's no more, handing what changed to
-///    the stores on the main actor, one batch per type.
-///
-/// Eager blobs come down on their own queue, with retries, after the pass. Records a store couldn't
-/// take yet are offered again only on `replay(types:)`, when a type their catalog entry lists in
-/// `after` arrives, and once after their adapter registers.
-///
-/// Passes never overlap. Everything a pass writes to the mirror goes through it, and what the
-/// stores report while their records are applied (the echo) is ignored.
 actor SpaceSync {
     struct Configuration: Sendable {
         var device: String
         var isHub: Bool
         var catalog: DataCatalog
         var space: String?
-        /// The quiet after a local change before a pass.
         var debounce: Duration = .seconds(2)
-        /// Records per request (the service takes at most 500).
         var batchSize = 500
-        /// Canonical bytes per request (the service takes a body of at most 2 MB).
         var batchBytes = 1_500_000
-        /// Seconds before a failed blob is tried again, doubling with each try up to 30 min.
         var blobRetryBase: Double = 5
         var now: @Sendable () -> Date = { Date() }
         var log: @Sendable (String) -> Void = { _ in }
-        /// Held for the length of every pass, so it can finish with the app in the background (on
-        /// iOS, a background task); what it returns lets go.
         var holdWhilePassing: (@Sendable (_ reason: String) async -> @Sendable () async -> Void)?
-        /// Blobs uploaded at once: a first seed has hundreds of photos and recordings.
         var uploadsAtOnce = 4
 
         init(device: String, isHub: Bool, catalog: DataCatalog, space: String? = nil) {
@@ -49,9 +24,6 @@ actor SpaceSync {
         }
     }
 
-    /// What the account says of its iPhone (§3 seeding rule 2), from `/v1/account`: a spoke seeds a
-    /// type once the iPhone has; with no iPhone active in 30 days it seeds on its own, phone-set
-    /// kinds as `edited`.
     enum HubPresence: Sendable, Equatable {
         case unknown
         case seeded(Set<String>)
@@ -68,9 +40,7 @@ actor SpaceSync {
         var healthConsent: Bool
         var offset: Int64
         var isSeeded: Bool
-        /// Records the service refused for good, kept here until their store reports them again.
         var refused: Int
-        /// Eager blobs still to fetch.
         var blobsWanted: Int
     }
 
@@ -83,11 +53,8 @@ actor SpaceSync {
     private nonisolated let intents = LocalIntents()
     private var hub: HubPresence = .unknown
     private(set) var healthConsent = false
-    /// When the consent was last withdrawn here or learned withdrawn, and when the withdrawal was
-    /// confirmed done: a `health: true` from an answer to a request sent before then is stale (§7).
     private var consentWithdrawnAt: Int64?
     private var withdrawalConfirmedAt: Int64?
-    /// Whether the mirror may hold T2 rows, so a `health: false` answer doesn't scan it each time.
     private var healthRows = false
     private var seeded: Set<String> = []
     private var wantSeed: Set<String> = []
@@ -102,17 +69,14 @@ actor SpaceSync {
     private var onHealthConsent: (@Sendable (Bool) async -> Void)?
     private var stopped = false
 
-    // Passes, one at a time.
     private var locked = false
     private var lockWaiters: [CheckedContinuation<Void, Never>] = []
     private var requested = 0
     private var completed = 0
     private var passAgain = false
     private var debounceTask: Task<Void, Never>?
-    /// Records per request in this pass: halved after a 413.
     private var batchLimit = 500
 
-    // Blobs.
     private var blobBackoff: [String: (attempts: Int, notBefore: Int64)] = [:]
     private var blobDrain: Task<Void, Never>?
     private var blobWake: Task<Void, Never>?
@@ -163,17 +127,11 @@ actor SpaceSync {
         static let awaitingPhoneSet = "awaitingPhoneSet", healthConsent = "healthConsent"
         static let consentWithdrawnAt = "consentWithdrawnAt", withdrawalConfirmedAt = "withdrawalConfirmedAt"
         static let seedAcknowledged = "seedAcknowledged"
-        /// Per phone-set type: ids the store reported while it waited for the phone's set, kept
-        /// across a relaunch so taking the set doesn't drop them.
         static let touchedAwaiting = "touchedAwaiting"
     }
 
     private var nowMs: Int64 { HLCClock.ms(config.now()) }
 
-    // MARK: - Adapters and inputs
-
-    /// An area's stores join. Records of its types that waited (they arrived first, or a store
-    /// couldn't take them) are offered to it once.
     func registerAdapter(_ adapter: any RecordAdapter) async {
         let ref = AdapterRef(adapter)
         let types = await MainActor.run { ref.adapter.types }
@@ -186,8 +144,6 @@ actor SpaceSync {
         await replay(types: joined)
     }
 
-    /// The engine stops for good: no more passes, retries or downloads (another account signed in,
-    /// or the account was deleted).
     func stop() {
         stopped = true
         debounceTask?.cancel()
@@ -195,8 +151,6 @@ actor SpaceSync {
         blobWake?.cancel()
     }
 
-    /// The Health consent as given or withdrawn on this device (§7). A withdrawal here stays until
-    /// `consentWithdrawalConfirmed()`: until then no answer brings the consent back.
     func setHealthConsent(_ granted: Bool) async {
         if granted {
             consentWithdrawnAt = nil
@@ -209,22 +163,18 @@ actor SpaceSync {
             healthConsent = true
             saveMeta { try $0.setMeta(Meta.healthConsent, true) }
         } else {
-            // Only a consent that was there can be withdrawn; never having said yes changes nothing.
             guard healthConsent || healthRows else { return }
             withdraw(confirmedAt: nil)
         }
         notifyConsent(granted)
     }
 
-    /// The service has the withdrawal (`DELETE /v2/consents/health` answered): answers to requests
-    /// sent from now on say the consent as it is.
     func consentWithdrawalConfirmed() {
         withdrawalConfirmedAt = nowMs
         saveMeta { try $0.setMeta(Meta.withdrawalConfirmedAt, self.withdrawalConfirmedAt) }
     }
 
     private func notifyConsent(_ granted: Bool) {
-        // Outside the pass that learned it: the handler may well call `seed(types:)`.
         if let handler = onHealthConsent { Task { await handler(granted) } }
     }
 
@@ -237,50 +187,37 @@ actor SpaceSync {
     func setSeedAcknowledgedHandler(_ handler: (@Sendable () async -> Void)?) { onSeedAcknowledged = handler }
     func setHealthConsentHandler(_ handler: (@Sendable (Bool) async -> Void)?) { onHealthConsent = handler }
 
-    /// An item edited on this device. Any thread; the pass after two seconds of quiet sends it.
-    /// Whether a store's report of this item, now, is the echo of the engine handing it a record
-    /// (`MoveOver` then leaves what it holds for the item alone).
     nonisolated func isApplying(type: String, id: String) -> Bool { intents.isSuppressed(type, id) }
 
     nonisolated func changed(type: String, ids: [String]) {
         if intents.note(type, ids, .changed) { Task { await self.scheduleDebounced() } }
     }
 
-    /// An item deleted on purpose on this device (never a cap's pruning: §3).
     nonisolated func deleted(type: String, ids: [String]) {
         if intents.note(type, ids, .deleted) { Task { await self.scheduleDebounced() } }
     }
 
-    /// Offered rather than edited (`ControlChangeReporter.offered`): written at clock 0, so any real
-    /// edit made anywhere beats it.
     nonisolated func offered(type: String, ids: [String]) {
         if intents.note(type, ids, .offered) { Task { await self.scheduleDebounced() } }
     }
 
-    /// Today's items of these types enter the mirror under the seeding rules (§3), at the next pass.
     func seed(types: [String]) async {
         wantSeed.formUnion(types)
         saveMeta { try $0.setMeta(Meta.wantSeed, self.wantSeed) }
         await syncNow(reason: "seed")
     }
 
-    /// Items the legacy drain brought in after the seed (§3 seeding rule 6): they enter with their
-    /// seed clocks, never a fresh one.
     func seedArrived(type: String, ids: [String]) async {
         arrivals[type, default: []].formUnion(ids)
         await syncNow(reason: "drain")
     }
 
-    /// Hands every waiting record of these types to its store again (§5): a show arrived, so the
-    /// settings held back for it can go in now.
     func replay(types: [String]) async {
         await acquire()
         defer { release() }
         for type in types.sorted() { await replayWaiting(type: type, only: nil) }
     }
 
-    /// Whether every record this device seeded came back in an answer, and none was refused: what
-    /// it reports as `seededAt` (§4).
     var isSeeded: Bool { computeIsSeeded() }
 
     func status() -> Status {
@@ -289,8 +226,6 @@ actor SpaceSync {
                       awaitingPhoneSet: awaitingPhoneSet, healthConsent: healthConsent, offset: clock.state.offset,
                       isSeeded: computeIsSeeded(), refused: counts.1, blobsWanted: counts.2)
     }
-
-    // MARK: - Passes
 
     private func scheduleDebounced() {
         guard !stopped else { return }
@@ -303,8 +238,6 @@ actor SpaceSync {
         }
     }
 
-    /// One pass, now (a push, the foreground, the minute's tick, or a test). Calls that arrive
-    /// while one runs share the next.
     func syncNow(reason: String) async {
         requested += 1
         let ticket = requested
@@ -380,7 +313,6 @@ actor SpaceSync {
                 return
             }
             for key in outcome.restamped where !restampedThisPass.contains(key) {
-                // Stamped again after a "clock" refusal: once more in this pass.
                 restampedThisPass.insert(key)
                 sentThisPass.remove(key)
             }
@@ -397,10 +329,6 @@ actor SpaceSync {
         kickBlobDrain()
     }
 
-    /// The next records to send, with their blobs uploaded first: at most `batchLimit` records
-    /// and `batchBytes` of canonical text. A blob the store can't hand over yet, or the service
-    /// refused for good, holds back only its own field; one whose upload fails holds back its
-    /// record, alone.
     private func nextBatch(excluding sent: inout Set<RecordKey>) async -> ([SyncRequest.Change], [RecordKey]) {
         let deletionsOnly = nowMs < historyRetryAfter
         guard let keys = read({ try $0.pendingKeys(deletionsOnly: deletionsOnly) }) else { return ([], []) }
@@ -428,7 +356,6 @@ actor SpaceSync {
         return (changes, included)
     }
 
-    /// A T2 blob the service refused for want of the consent: T2 stops, as for a refused record.
     private var blobConsentRefused = false
 
     private func prepare(_ pending: RecordMirror.Pending) async -> SyncRequest.Change? {
@@ -452,12 +379,8 @@ actor SpaceSync {
 
     private enum UploadOutcome { case ready, notYet, failed }
 
-    /// Blobs uploaded in the pass under way, for its log line.
     private var blobsSentThisPass = 0
 
-    /// The blobs of the next records, several at a time (`uploadsAtOnce`), before the records are
-    /// prepared one by one: each record still goes only once its own blobs are there (`prepare`),
-    /// and one that failed waits alone, as before.
     private func uploadAhead(_ keys: [RecordKey]) async {
         var jobs: [(ref: BlobReference, key: RecordKey, field: String)] = []
         var shas = Set<String>()
@@ -470,7 +393,7 @@ actor SpaceSync {
                 jobs.append((ref, key, field))
             }
         }
-        guard jobs.count > 1 else { return }   // one: `prepare` uploads it in turn
+        guard jobs.count > 1 else { return }
         let most = max(1, config.uploadsAtOnce)
         await withTaskGroup(of: Void.self) { group in
             var running = 0
@@ -485,8 +408,6 @@ actor SpaceSync {
         }
     }
 
-    /// Milliseconds before trying a blob again after its `attempts`-th failure: 5 s doubling, at
-    /// most 30 min.
     private func backoff(_ attempts: Int) -> Int64 {
         Int64(min(config.blobRetryBase * pow(2.0, Double(max(0, attempts - 1))), 1_800) * 1000)
     }
@@ -494,7 +415,6 @@ actor SpaceSync {
     private func upload(_ ref: BlobReference, key: RecordKey, field: String) async -> UploadOutcome {
         if read({ try $0.isUploaded(ref.sha256) }) == true { return .ready }
         if nowMs < blobRetryAfter { return .failed }
-        // The consent was refused for one health blob in this pass: the rest aren't tried.
         if blobConsentRefused, config.catalog[key.type]?.isHealth == true { return .failed }
         if read({ try $0.isBlobRefused(key, field: field, sha: ref.sha256) }) == true { return .notYet }
         if let wait = blobBackoff[ref.sha256], wait.notBefore > nowMs { return .failed }
@@ -519,8 +439,6 @@ actor SpaceSync {
             log("Cloud file storage is full. Uploads will retry in 15 minutes.")
             return .failed
         } catch let error as SyncTransportError where error.isPermanent {
-            // Refused for good: the field waits until the store reports the record again; the rest
-            // of the record goes.
             saveMeta { try $0.refuseBlob(key, field: field, sha: ref.sha256, reason: "\(error)", at: self.nowMs) }
             log("blob for \(key.type) \(key.id).\(field) refused: \(error); its field waits for the next change")
             return .notYet
@@ -550,12 +468,8 @@ actor SpaceSync {
         }
     }
 
-    // MARK: - Answers
-
     private struct Outcome {
-        /// Records stamped again after a "clock" refusal, to send again.
         var restamped: Set<RecordKey> = []
-        /// The space was started over: the pass ends, the next seeds and reads from the start.
         var restart = false
     }
 
@@ -590,16 +504,15 @@ actor SpaceSync {
                 self.log("\(rejected.type) \(rejected.id) refused: \(rejected.reason)")
                 switch rejected.reason {
                 case "blob_missing":
-                    // The service lost track of a blob: it goes up again, then the record.
                     for (field, entry) in try tx.pending(key)?.fields ?? [:] where catalog[key.type]?.blobFields[field] != nil {
                         if let sha = entry.value.blobReference?.sha256 { try tx.setUploaded(sha, false) }
                     }
                 case "storage_limit":
-                    self.historyRetryAfter = self.nowMs + 900_000   // keep the durable edit
+                    self.historyRetryAfter = self.nowMs + 900_000
                 case "consent":
-                    break   // the whole of T2 stops below
+                    break
                 case "clock":
-                    tooFast.append(key)   // stamped again below
+                    tooFast.append(key)
                 default:
                     try tx.dropPending(key)
                     try tx.rejectSeed(key)
@@ -618,15 +531,12 @@ actor SpaceSync {
                 try tx.save(RecordMirror.Stored(key: key, state: merged, seq: record.seq,
                                                localEncoding: current?.localEncoding, waiting: current?.waiting ?? .no))
                 if health.contains(record.type) { self.healthRows = true }
-                // A delete this device sent and the service now holds is done.
                 if let deleted = record.deleted { try tx.acknowledge(key, clocks: [:], deleted: deleted) }
                 if changed || current == nil || current?.waiting == .redeliver {
                     deliver[record.type, default: []].append(record.id)
                 }
             }
             if let head = answer.head, head < self.cursor {
-                // Same space, but behind this device's cursor: restored to an earlier point. The
-                // service read it from the start; what this device knows goes up again.
                 self.log("the space's head \(head) is behind this device's cursor \(self.cursor): restored; reading from the start and sending what this device holds")
                 self.cursor = 0
                 try tx.setMeta(Meta.cursor, Int64(0))
@@ -656,16 +566,13 @@ actor SpaceSync {
         return outcome
     }
 
-    /// The consent an answer carries (§7). `false` always stops T2 here. `true` counts only from
-    /// an answer to a request sent after this device's withdrawal was confirmed done, so a stale
-    /// answer never undoes a withdrawal.
     private func takeConsent(_ granted: Bool, sentAt: Date, receivedAt: Date) {
         if !granted {
             if healthConsent || healthRows {
                 withdraw(confirmedAt: HLCClock.ms(receivedAt))
                 notifyConsent(false)
             } else if consentWithdrawnAt != nil, withdrawalConfirmedAt == nil {
-                withdrawalConfirmedAt = HLCClock.ms(receivedAt)   // the service says it's gone: done
+                withdrawalConfirmedAt = HLCClock.ms(receivedAt)
                 saveMeta { try $0.setMeta(Meta.withdrawalConfirmedAt, self.withdrawalConfirmedAt) }
             }
             return
@@ -682,13 +589,10 @@ actor SpaceSync {
             try tx.setMeta(Meta.consentWithdrawnAt, Optional<Int64>.none)
             try tx.setMeta(Meta.withdrawalConfirmedAt, Optional<Int64>.none)
         }
-        passAgain = true   // the T2 types waiting to seed can now
+        passAgain = true
         notifyConsent(true)
     }
 
-    /// The service refused clocks as more than five minutes ahead (§3): every clock this device
-    /// made out of reach is stamped again at its physical time plus the offset known now, wherever
-    /// it waits; then the clock itself comes down.
     private func restampTooFast(serverNow: Int64, refused: Int) -> Set<RecordKey> {
         let most = serverNow + HLCClock.mostAhead
         let clock = self.clock
@@ -708,15 +612,11 @@ actor SpaceSync {
         return restamped
     }
 
-    /// A new epoch: the space was emptied (§4). Everything from the old one leaves the mirror, the
-    /// clock stays, and every store seeds again with its own times.
     private func startOver(epoch new: String) {
         log("the space was started over (epoch \(epoch ?? "?") → \(new)): seeding again from the stores")
         saveMeta { try $0.clearForNewEpoch() }
         epoch = new
         cursor = 0
-        // Only what was asked to seed before (a tier `MoveOver` has moved): seeding a type still
-        // waiting would apply the space's records into stores whose legacy sync still writes iCloud.
         wantSeed.formUnion(seeded.union(awaitingPhoneSet))
         seeded = []
         awaitingPhoneSet = []
@@ -734,8 +634,6 @@ actor SpaceSync {
         }
     }
 
-    /// After a restore: every record this device holds goes up again with the clocks it holds, so
-    /// the space gets back what it lost and nothing older wins.
     private func resendEverything() {
         let offset = clock.state.offset
         saveMeta { tx in
@@ -750,13 +648,6 @@ actor SpaceSync {
         passAgain = true
     }
 
-    // MARK: - Handing records to the stores
-
-    /// Hands the mirror's merged records to their store, on the main actor, in one batch, and
-    /// returns how many it took. A record waits instead when its store isn't registered or seeded
-    /// yet, when it was edited here and the edit hasn't been collected, or when the store can't
-    /// take it yet (`apply` said false). What the store reports while this runs is the echo, and
-    /// is ignored.
     @discardableResult
     private func deliverRecords(type: String, ids: [String]) async -> Int {
         guard !ids.isEmpty, !stopped else { return 0 }
@@ -774,7 +665,6 @@ actor SpaceSync {
         let visible = stored.filter(\.state.isVisible).map { (id: $0.key.id, fields: $0.state.fields) }
         let gone = stored.filter { !$0.state.isVisible }.map(\.key.id)
         let outcome = await MainActor.run { () -> DeliveryOutcome in
-            // Checked and applied in one go on the main actor: no store edit can come between.
             let editedHere = intents.pendingIDs(type)
             let applying = visible.filter { !editedHere.contains($0.id) }
             let removing = gone.filter { !editedHere.contains($0) }
@@ -793,8 +683,6 @@ actor SpaceSync {
         saveMeta { tx in
             for record in stored where outcome.taken.contains(record.key.id) {
                 try tx.setWaiting(record.key, .no)
-                // A store that kept its own copy is compared with what arrived, so its copy goes
-                // up as an edit.
                 try tx.setLocalEncoding(record.key, outcome.kept.contains(record.key.id)
                                         ? record.state.fields : encoded[record.key.id])
                 for field in eager {
@@ -831,15 +719,11 @@ actor SpaceSync {
         }
     }
 
-    // MARK: - Blobs down
-
-    /// Eager blobs come down on their own, after the pass, with retries: 5 s doubling to 30 min.
     private func kickBlobDrain() {
         guard blobDrain == nil, !stopped else { return }
         blobDrain = Task { [weak self] in await self?.drainBlobs() }
     }
 
-    /// Waits for the eager blobs due now to be fetched (or fail): for tests and the push.
     func blobsSettled() async {
         kickBlobDrain()
         await blobDrain?.value
@@ -868,7 +752,6 @@ actor SpaceSync {
     private func fetch(_ wanted: RecordMirror.WantedBlob) async {
         let key = wanted.key
         let current = read { tx in (try tx.record(key)?.state.fields[wanted.field]?.blobReference?.sha256, try tx.localBlob(key, field: wanted.field)) }
-        // The field names another blob now, or the store has this one: nothing to fetch.
         guard let current, current.0 == wanted.sha, current.1 != wanted.sha else {
             saveMeta { try $0.blobFetched(wanted) }
             return
@@ -893,8 +776,6 @@ actor SpaceSync {
         }
     }
 
-    /// A lazy blob (§3: workout samples on spokes, transcripts), fetched on first use. True once
-    /// the store has the file.
     func ensureBlob(type: String, id: String, field: String) async -> Bool {
         let key = RecordKey(type: type, id: id)
         guard let record = read({ try $0.record(key) }) ?? nil, let ref = record.state.fields[field]?.blobReference else { return false }
@@ -914,8 +795,6 @@ actor SpaceSync {
         }
     }
 
-    // MARK: - Local edits
-
     private func mayWrite(_ type: String) -> Bool {
         guard let entry = config.catalog[type] else { return false }
         if entry.isHealth && !healthConsent { return false }
@@ -923,7 +802,6 @@ actor SpaceSync {
         return true
     }
 
-    /// Encodes an item, logging any number written as `null` for not being finite.
     private func encode(_ item: any Encodable & Sendable, _ key: RecordKey) -> [String: JSONValue]? {
         do {
             let (fields, nonFinite) = try CanonicalJSON.fieldsReporting(of: item)
@@ -937,12 +815,6 @@ actor SpaceSync {
         }
     }
 
-    /// What the stores reported, as waiting fields: each changed key gets a new clock (an offer
-    /// gets clock 0), a cleared key goes as `null`, a delete as a tombstone. Edits of a type not
-    /// seeded yet are kept until it is: its seed reads the store as it is then, and what the
-    /// store reported meanwhile is still this device's (a delete becomes a tombstone once the
-    /// record is here; a spoke keeps what it added while it waited for the phone's set). A batch
-    /// the mirror couldn't write is reported again, for the next pass.
     private func collectLocalEdits() async {
         let writable = Set(adapters.keys.filter { seeded.contains($0) && mayWrite($0) })
         let unseeded = Set(adapters.keys.filter { !seeded.contains($0) })
@@ -953,7 +825,7 @@ actor SpaceSync {
             var touched: [String: Set<String>] = [:]
             let work = intents.takeAll().sorted { $0.key < $1.key }.compactMap { type, byID -> (type: String, intents: [String: LocalIntents.Intent], items: [String: any Encodable & Sendable])? in
                 guard writable.contains(type), let adapter = adapters[type] else {
-                    if unseeded.contains(type) { intents.restore(type, byID) }   // until the type seeds
+                    if unseeded.contains(type) { intents.restore(type, byID) }
                     if awaiting.contains(type) { touched[type, default: []].formUnion(byID.keys) }
                     return nil
                 }
@@ -964,7 +836,6 @@ actor SpaceSync {
         }
         let work = taken.work
         if !taken.touched.isEmpty {
-            // Kept for taking the phone's set, also after a relaunch.
             saveMeta { tx in
                 var kept = try tx.meta(Meta.touchedAwaiting, as: [String: Set<String>].self) ?? [:]
                 for (type, ids) in taken.touched { kept[type, default: []].formUnion(ids) }
@@ -999,12 +870,10 @@ actor SpaceSync {
     private func collect(_ key: RecordKey, intent: LocalIntents.Intent, encoding: [String: JSONValue]?,
                          kind: RecordMerge.Kind, tx: MirrorTransaction) throws {
         let stored = try tx.record(key)
-        // The store reported the record again: what the service refused may go once more, whole.
         let wasRefused = try tx.isRefused(key)
         try tx.clearRefusals(key)
         switch intent {
         case .deleted:
-            // Nothing to delete if it never left, or is already gone (an echo).
             guard let stored, stored.state.isVisible else { return }
             let d = clock.issue(now: config.now()).text
             let (state, _) = RecordMerge.apply(RecordChange(delete: d), to: stored.state, kind: kind)
@@ -1019,9 +888,6 @@ actor SpaceSync {
         }
     }
 
-    /// What a new encoding is compared with: the last one this app made, or, for an item made again
-    /// over a tombstone, the record's last fields that weren't null, so every field the new item
-    /// lacks goes up as null and the record comes back exactly as the store has it.
     private func previous(_ stored: RecordMirror.Stored?) -> [String: JSONValue]? {
         guard let stored else { return nil }
         if let encoding = stored.localEncoding { return encoding }
@@ -1029,8 +895,6 @@ actor SpaceSync {
         return stored.state.fields.filter { !$0.value.isNull }
     }
 
-    /// Fields this device writes at `clock`: merged into its own copy and queued to go up. When
-    /// the copy already holds something newer for one of them, the store is handed the copy again.
     private func write(_ key: RecordKey, fields: [String: JSONValue], clock at: String, encoding: [String: JSONValue],
                        over stored: RecordMirror.Stored?, kind: RecordMerge.Kind, tx: MirrorTransaction,
                        seed: Bool = false) throws {
@@ -1048,15 +912,13 @@ actor SpaceSync {
         }
     }
 
-    // MARK: - Seeding (§3)
-
     private func seedWaitingTypes() async {
         for type in wantSeed.sorted() {
             guard let entry = config.catalog[type] else { wantSeed.remove(type); continue }
             guard let adapter = adapters[type] else { continue }
             if entry.isHealth && !healthConsent { continue }
             if entry.writers == .hub && !config.isHub {
-                finishSeeding(type)   // nothing of its own to seed: a spoke only takes the hub's
+                finishSeeding(type)
                 continue
             }
             var mode = entry.seed
@@ -1066,7 +928,6 @@ actor SpaceSync {
                 case .seeded(let types) where !types.contains(type): continue
                 case .seeded:
                     if mode == .phoneSet {
-                        // Seeds nothing yet: takes the phone's set on its first full pull that has one.
                         wantSeed.remove(type)
                         awaitingPhoneSet.insert(type)
                         saveMeta { tx in
@@ -1127,7 +988,6 @@ actor SpaceSync {
         }
     }
 
-    /// Encoded, diffed and written off the main actor, 500 at a time (§3 seeding rule 8).
     private func seedItems(type: String, snapshot: SeedSnapshot, mode: DataCatalog.Seed, trackAcknowledgement: Bool) {
         let kind = config.catalog[type]?.merge ?? .field
         let lowClock = HLC.fixed(config.isHub ? 1 : 0, device: config.device).text
@@ -1145,7 +1005,6 @@ actor SpaceSync {
                     var fields = FieldDiff.changes(from: self.previous(stored), to: encoding).fields
                     let at: String
                     if mode == .default {
-                        // Only what differs from the compiled default; the hub at 1, a spoke at 0.
                         if let defaults = snapshot.defaults {
                             fields = fields.filter { field, value in
                                 defaults[field].map { CanonicalJSON.string($0) != CanonicalJSON.string(value) } ?? true
@@ -1174,11 +1033,6 @@ actor SpaceSync {
         }
     }
 
-    /// A spoke's phone-set kinds (§3 seeding rule 4), after a complete pull: once the service holds
-    /// any item of the kind, the items only this device has are dropped and the phone's set comes
-    /// in. If the iPhone has seeded the kind and the service holds none, the phone's set is empty,
-    /// and this device's own items seed as `edited`.
-    /// Every seeded type's store hears that the pull is whole (`RecordAdapter.pullCompleted`).
     private func tellPullCompleted() async {
         let refs = adapters.filter { seeded.contains($0.key) }
         guard !refs.isEmpty else { return }
@@ -1209,8 +1063,6 @@ actor SpaceSync {
             let intents = self.intents
             let keptTouched = (read({ try $0.meta(Meta.touchedAwaiting, as: [String: Set<String>].self) }) ?? nil)?[type] ?? []
             let (drop, touched) = await MainActor.run { () -> ([String], Set<String>) in
-                // Today's `ControlMerge.localOnly`: what only this device has goes, except what
-                // was touched here since syncing began (reported while it waited for this set).
                 let touched = intents.pendingIDs(type).union(keptTouched)
                 let drop = Set(adapter.adapter.snapshot(type).keys).subtracting(serverIDs).subtracting(touched).sorted()
                 intents.suppress(type, Set(drop))
@@ -1224,7 +1076,6 @@ actor SpaceSync {
                 kept[type] = nil
                 try tx.setMeta(Meta.touchedAwaiting, kept)
             }
-            // What was touched here goes up as this device's, at its own edit time.
             let kept = touched.subtracting(serverIDs)
             if !kept.isEmpty {
                 let snapshot = await takeSeedSnapshot(type: type, adapter: adapter, ids: kept)
@@ -1257,11 +1108,6 @@ actor SpaceSync {
         if let handler = onSeedAcknowledged { Task { await handler() } }
     }
 
-    // MARK: - Health consent (§7)
-
-    /// The consent is gone: T2 stops leaving this device, and its rows leave the mirror (the stores
-    /// keep theirs). Its types seed again when the consent comes back. `confirmedAt`: the service
-    /// already has the withdrawal (it said so); nil when it was withdrawn here and is on its way.
     private func withdraw(confirmedAt: Int64?) {
         let health = config.catalog.healthTypes
         healthConsent = false
@@ -1281,8 +1127,6 @@ actor SpaceSync {
         log("no Health consent: health records stay on this device")
     }
 
-    // MARK: - Plumbing
-
     private func saveMeta(_ body: (MirrorTransaction) throws -> Void) {
         do { try mirror.write(body) } catch { log("mirror write failed: \(error)") }
     }
@@ -1300,16 +1144,11 @@ actor SpaceSync {
     }
 }
 
-/// An adapter held off the main actor; only ever called on it.
 struct AdapterRef: @unchecked Sendable {
     let adapter: any RecordAdapter
     init(_ adapter: any RecordAdapter) { self.adapter = adapter }
 }
 
-/// The edits stores have reported and the next pass hasn't collected, by type and id. Written from
-/// any thread; read on the main actor while records are applied, so an item edited here is never
-/// overwritten before its edit is collected. What a store reports about the very records being
-/// applied to it (its echo) is not noted.
 final class LocalIntents: @unchecked Sendable {
     enum Intent: Sendable { case changed, deleted, offered }
 
@@ -1317,7 +1156,6 @@ final class LocalIntents: @unchecked Sendable {
     private var byType: [String: [String: Intent]] = [:]
     private var suppressed: (type: String, ids: Set<String>)?
 
-    /// Notes an edit; false when nothing was noted (all of it was the echo of an apply).
     @discardableResult
     func note(_ type: String, _ ids: [String], _ intent: Intent) -> Bool {
         lock.lock()
@@ -1325,7 +1163,6 @@ final class LocalIntents: @unchecked Sendable {
         var noted = false
         for id in ids {
             if let suppressed, suppressed.type == type, suppressed.ids.contains(id) { continue }
-            // An offer never takes the place of a real edit or delete waiting for the same item.
             if intent == .offered, let current = byType[type]?[id], current != .offered { continue }
             byType[type, default: [:]][id] = intent
             noted = true
@@ -1333,7 +1170,6 @@ final class LocalIntents: @unchecked Sendable {
         return noted
     }
 
-    /// While records of `type` are applied: their own reports are the echo. Empty ends it.
     func isSuppressed(_ type: String, _ id: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -1347,7 +1183,6 @@ final class LocalIntents: @unchecked Sendable {
         suppressed = ids.isEmpty ? nil : (type, ids)
     }
 
-    /// Edits taken but not written: back, unless a newer one for the same item came meanwhile.
     func restore(_ type: String, _ intents: [String: Intent]) {
         lock.lock()
         defer { lock.unlock() }

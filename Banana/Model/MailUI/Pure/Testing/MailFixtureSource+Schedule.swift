@@ -2,33 +2,16 @@
 #if DEBUG || MAIL_FIXTURES
 import Foundation
 
-/// What writing mail needs beyond a draft and a send, in memory, for the sample mailbox: who he can
-/// send as and what each signs with, the Drafts and Scheduled places, and **send later**.
-///
-/// **A scheduled message is a message in its conversation** (`delivery: .scheduled(at)`, and its
-/// `draft` while it can be reopened), as the contract says, so the conversation shows it and a row
-/// says so. It is held like a send inside its hold, until a time he chose and not for ten seconds:
-/// at that time, while the app is running, it is "sent" and looks like any sent sample message
-/// (`wakeClock` is what it waits on, so a test moves time by hand). If it wakes more than
-/// `lateAfter` after its time, or the app is opened after its time has passed, it is **late**: it
-/// asks, in the contract's own words (`delivery: .asking(…, .sendLate)`), and is never sent unasked.
-///
-/// Scheduled messages are kept in `defaults` so that a relaunch can find one late; everything else
-/// in the sample mailbox is gone when Banana relaunches.
 extension MailFixtureSource {
 
-    /// How long after its time a woken scheduled message is still sent, rather than asked about.
     nonisolated static let lateAfter: TimeInterval = 300
     nonisolated static let scheduleKey = "mailSampleScheduled"
-
-    // MARK: - Who he can send as
 
     nonisolated static let identities: [MailIdentity] = [
         MailIdentity(account: MailFixtureConversations.account, address: MailFixtureConversations.account,
                      name: "Noor", isDefault: true, hasSignature: true),
         MailIdentity(account: MailFixtureConversations.account, address: MailFixtureConversations.alias,
                      name: "Noor at work", isDefault: false, hasSignature: true),
-        // Nothing signs this one, to show a draft with no signature.
         MailIdentity(account: MailFixtureConversations.secondAccount,
                      address: MailFixtureConversations.secondAccount,
                      name: "Noor", isDefault: true, hasSignature: false),
@@ -38,7 +21,6 @@ extension MailFixtureSource {
         identities.first { $0.address.lowercased() == address.lowercased() }
     }
 
-    /// Plain text, as a person's signature is.
     nonisolated static let signatures: [String: [String]] = [
         MailFixtureConversations.account: ["Noor", "Abrega Inc. \u{00B7} plan.example"],
         MailFixtureConversations.alias: ["Noor at work", "hello@plan.example", "I read this address every morning."],
@@ -52,8 +34,6 @@ extension MailFixtureSource {
                              body: .text(MailText(blocks: blocks), quoteStartsAt: nil, notices: []))
     }
 
-    /// From and the signature are replaced together; the text, the people and the quote are not
-    /// touched (MAIL-ENGINE 7: `changeIdentity`).
     func changeIdentity(of id: MailDraftID, to address: String) async -> MailDraft? {
         guard var draft = drafts[id], held[id] == nil, let identity = Self.identity(address: address) else {
             return nil
@@ -64,9 +44,6 @@ extension MailFixtureSource {
         return draft
     }
 
-    // MARK: - Drafts and Scheduled, as places
-
-    /// A draft is a row of the Drafts place once something has been written into it.
     func draftRows() -> [MailRow] {
         drafts.values.filter { kept.contains($0.id) && held[$0.id] == nil }
             .map(draftRow).sorted { $0.key > $1.key }
@@ -84,9 +61,7 @@ extension MailFixtureSource {
             hasPendingChange: false, fromGmailSearch: false, labels: [], reason: .draft(firstLine: first))
     }
 
-    /// The soonest first: the key is the time, reversed (a list is in descending key order).
     func scheduledRows() -> [MailRow] {
-        // One row for each conversation, whichever of its scheduled messages goes first.
         var seen = Set<MailConversationID>()
         return held.values.filter(\.isScheduled).sorted { $0.until < $1.until }
             .filter { seen.insert($0.target).inserted }
@@ -107,15 +82,12 @@ extension MailFixtureSource {
             reason: .scheduled(sent.until, onThisDevice: true, isLate: sent.isLate))
     }
 
-    /// A conversation as it is read: a stored one, or the one a new message's draft is the only
-    /// message of, so choosing it in Drafts has something to open.
     func conversationValue(_ id: MailConversationID) -> MailConversation? {
         if let stored = threads[id] {
             var value = stored.conversation
             if mirrorsProviderDraftCopies, let draft = drafts.values.first(where: {
                 $0.conversation == id && kept.contains($0.id) && held[$0.id] == nil
             }), var copy = draftConversation(draft).messages.first {
-                // A provider copy can arrive before its editable local id has been linked.
                 copy.draft = nil
                 copy.isUnsentDraft = true
                 value.messages.append(copy)
@@ -153,23 +125,17 @@ extension MailFixtureSource {
         return .text(draft.body, quoteStartsAt: nil, notices: [])
     }
 
-    /// A conversation of his own that holds nothing but what he has not sent: it belongs to no
-    /// triage place until it has gone.
     static func isUnsent(_ stored: Stored) -> Bool {
         stored.conversation.id.thread.hasPrefix("local:")
             && stored.conversation.messages.allSatisfy { $0.draft != nil }
     }
 
-    /// What a Drafts row says, to be told only when it changes: a save that changes nothing it says
-    /// tells no list anything, so typing does not move a list that is on screen.
     func publishDraftsIfChanged(_ draft: MailDraft, alreadyTold: Bool) {
         let line = draft.to.map(\.address) + [draft.subject, MailPlainText.firstLine(MailPlainText.string(draft.body))]
         guard draftLines[draft.id] != line else { return }
         draftLines[draft.id] = line
         if !alreadyTold { publish() }
     }
-
-    // MARK: - Scheduling
 
     @discardableResult
     func schedule(_ id: MailDraftID, at: Date, restored: Bool = false) -> MailReceipt {
@@ -196,7 +162,6 @@ extension MailFixtureSource {
             stored.row.reason = reason
             threads[target] = stored
             if var original = touched {
-                // A forward is written where the original is; the draft leaves it.
                 original.conversation.draft = nil
                 if case .draft? = original.row.reason { original.row.reason = nil }
                 threads[draft.conversation] = original
@@ -230,7 +195,6 @@ extension MailFixtureSource {
         late ? .asking(MailQuestion.ID(raw: "late-" + id.raw), .sendLate(id, since: at)) : .scheduled(at)
     }
 
-    /// Sleeps until its time on the wake clock, then sends it, or says it is late.
     private func wake(_ id: MailDraftID, at: Date) {
         wakers[id]?.cancel()
         let clock = wakeClock
@@ -240,7 +204,6 @@ extension MailFixtureSource {
         }
     }
 
-    /// Finishes when the wake-up of a scheduled message has been dealt with. For tests.
     func settleWake(of id: MailDraftID) async {
         await wakers[id]?.value
     }
@@ -254,7 +217,6 @@ extension MailFixtureSource {
         }
     }
 
-    /// The time passed and nobody was there: it asks, and waits to be told.
     func markLate(_ id: MailDraftID) {
         guard var sent = held[id], sent.isScheduled else { return }
         sent.isLate = true
@@ -267,7 +229,6 @@ extension MailFixtureSource {
         publish()
     }
 
-    /// Its time has come, and the app was running: it is sent, and nothing is left to take back.
     func releaseScheduled(_ id: MailDraftID) {
         guard let sent = held.removeValue(forKey: id), sent.isScheduled else { return }
         wakers[id]?.cancel()
@@ -278,8 +239,6 @@ extension MailFixtureSource {
         publish()
     }
 
-    /// Back to a draft, with the time he had chosen still on it: before its time, or late. True; false
-    /// when its time had come and it has gone.
     func cancelScheduled(_ id: MailDraftID) -> Bool {
         guard let sent = held[id], sent.isScheduled else { return false }
         if !sent.isLate, clock() >= sent.until {
@@ -310,8 +269,6 @@ extension MailFixtureSource {
         return true
     }
 
-    /// The scheduled message as it stands in its conversation: what it says of its delivery, and
-    /// whether it can still be reopened. The row's reason follows only while it is a scheduled one.
     private func update(_ sent: HeldSend, delivery: MailDelivery?, reopenable: Bool = true,
                         reason: MailRowReason?) {
         guard var stored = threads[sent.target] else { return }
@@ -323,8 +280,6 @@ extension MailFixtureSource {
         if case .scheduled? = stored.row.reason { stored.row.reason = reason }
         threads[sent.target] = stored
     }
-
-    // MARK: - Kept across a relaunch
 
     private struct StoredSchedule: Codable {
         var draft: String
@@ -354,7 +309,6 @@ extension MailFixtureSource {
         defaults.set(try? JSONEncoder().encode(list), forKey: Self.scheduleKey)
     }
 
-    /// A launch: what was scheduled is back, and what was due while the app was not running is late.
     func restoreSchedules() {
         guard let defaults, let data = defaults.data(forKey: Self.scheduleKey),
               let list = try? JSONDecoder().decode([StoredSchedule].self, from: data) else { return }

@@ -3,14 +3,6 @@ import Foundation
 import UIKit
 #endif
 
-/// Where problem reports are made and sent from (docs/design/PROBLEM-REPORTS.md).
-///
-/// Automatic reports (a storm, high CPU, a power or memory spike, a hang, a MetricKit diagnostic)
-/// go only while Share usage is on, at most `ProblemReportAllowance.perDay` of a kind a day. A
-/// person's own report (Report a problem, 👎 on an answer) goes because they pressed Send.
-///
-/// What fires calls in on the main actor and returns at once: the log is read, scrubbed and
-/// written to the outbox on the outbox's own actor, and sent from there.
 @MainActor
 final class ProblemReporter {
     static let shared = ProblemReporter()
@@ -18,8 +10,7 @@ final class ProblemReporter {
     let outbox = ProblemReportOutbox(folder: AppSupport.directory.appendingPathComponent("problem-reports", isDirectory: true))
     private var started = false
 
-    /// Whether automatic reports go: Share usage is on in the official app.
-    var automatic: Bool { Telemetry.shared.enabled }
+    var automatic: Bool { !ProblemReportOutbox.isAutomatedTestProcess() && Telemetry.shared.enabled }
 
     static func start() {
         let reporter = shared
@@ -33,9 +24,6 @@ final class ProblemReporter {
         reporter.flush()
     }
 
-    // MARK: - Automatic
-
-    /// A detector fired. `numbers` are its readings; `signature` what groups like spikes.
     func spike(_ detector: ProblemReport.Detector, signature: String?, numbers: [String: ProblemReport.Value],
                stack: String? = nil, extra: [ProblemReport.Attachment] = []) {
         guard automatic else { return }
@@ -58,8 +46,6 @@ final class ProblemReporter {
               numbers: ["seconds": .number((seconds * 10).rounded() / 10)], stack: stack)
     }
 
-    /// MetricKit delivered diagnostics (a day late, or at the launch after a crash): each with
-    /// the log as it stands, which then holds the run that ended.
     func metricKit(_ reports: [DiagnosticReports.Report]) {
         for report in reports {
             let detector: ProblemReport.Detector
@@ -76,10 +62,8 @@ final class ProblemReporter {
         }
     }
 
-    // MARK: - The person's own
-
-    /// Report a problem: sent because they pressed Send, whatever Share usage says.
     func send(_ report: ProblemReport) {
+        guard !ProblemReportOutbox.isAutomatedTestProcess() else { return }
         let device = Self.device
         let outbox = outbox
         Task.detached(priority: .userInitiated) {
@@ -92,12 +76,10 @@ final class ProblemReporter {
         }
     }
 
-    /// 👍 or 👎 on an answer, as a count: nothing of the conversation goes with it.
     func rate(_ rating: ProblemReport.Rating) {
         rate(ProblemReport(kind: .rating, rating: rating, page: AppSection.assistant.rawValue))
     }
 
-    /// A rating made elsewhere (a mail draft's 👍): its page and facts, never text.
     func rate(_ report: ProblemReport) {
         guard automatic, report.kind == .rating, report.note == nil, report.attachments.isEmpty else { return }
         let device = Self.device
@@ -108,10 +90,8 @@ final class ProblemReporter {
         }
     }
 
-    // MARK: - Sending
-
-    /// Sends what waits. On launch, on coming forward and after each new report.
     func flush() {
+        guard !ProblemReportOutbox.isAutomatedTestProcess() else { return }
         guard let host = BananaService.host else { return }
         let automatic = automatic
         let outbox = outbox
@@ -120,7 +100,6 @@ final class ProblemReporter {
         }
     }
 
-    /// Share usage turned off: the automatic reports waiting are thrown away.
     func turnedOff() {
         let outbox = outbox
         Task.detached(priority: .utility) { await outbox.discard(automaticOnly: true) }
@@ -131,14 +110,11 @@ final class ProblemReporter {
         return (response as? HTTPURLResponse)?.statusCode
     }
 
-    // MARK: - What a report says about the copy
-
     nonisolated static func scrubbedLog() async -> ProblemReport.Attachment? {
         let lines = ReportScrubber.scrub(lines: await PlaybackDiagnostics.shared.tail(200))
         return ProblemReport.Attachment.text(.log, lines.joined(separator: "\n"))
     }
 
-    /// The section in front.
     static var page: String {
         #if os(macOS)
         MacNavigator.shared.section.rawValue

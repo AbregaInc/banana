@@ -2,19 +2,9 @@
 import Foundation
 import GRDB
 
-/// The body half of local search (MAIL-ENGINE 4.6): each prepared message's own text in
-/// `search.sqlite`, contentless, beside the header index that `index.sqlite` keeps by trigger
-/// (`MailLocalSearchSchema`). The text stays in `blobs.sqlite`; this file holds only the index.
-///
-/// **The row id is the date.** `internal_date << 20 | (msg_pk & 0xFFFFF)`, so FTS5 hands matches
-/// back newest first without sorting and a search stops after a short scan whatever the number
-/// of hits; `body_doc` maps it back to the message. A match counts only while its message says
-/// it is indexed (`fts_state = 2`), so a removed message, or a reused `msg_pk`, never matches
-/// text that is not its own.
 enum MailBodySearchSchema {
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v1-body-search") { db in
-            // contentless_delete needs SQLite 3.43; an older one keeps its own copy of the text.
             let version = try String.fetchOne(db, sql: "SELECT sqlite_version()") ?? "0"
             let parts = version.split(separator: ".").compactMap { Int($0) }
             let contentless = (parts.first ?? 0, parts.dropFirst().first ?? 0) >= (3, 43)
@@ -30,7 +20,6 @@ enum MailBodySearchSchema {
 
     static func registerIndex(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v15-body-search-queue") { db in
-            // The indexer's queue: prepared bodies not yet in search.sqlite, newest first.
             try db.execute(sql: "CREATE INDEX message_body_fts_queue ON message(internal_date DESC) WHERE prep_state = 2 AND fts_state < 2")
         }
     }
@@ -40,11 +29,6 @@ enum MailBodySearchSchema {
     }
 }
 
-/// Indexes prepared bodies in batches, newest first, off the main thread: a read of the queue,
-/// one `search.sqlite` transaction, then the writer marks them indexed. A crash between the two
-/// leaves them queued, and indexing one again replaces its entry. It keeps up with bodies
-/// arriving in bulk by draining while there is work and yielding between batches; nothing it does
-/// touches the main actor, and the mark it writes changes no list.
 actor MailSearchIndexer {
     private let stores: MailStores
     private let markIndexed: @Sendable ([Int64]) async throws -> Void
@@ -76,7 +60,6 @@ actor MailSearchIndexer {
         task = nil
     }
 
-    /// One batch. Returns how many messages it took off the queue.
     @discardableResult
     func indexBatch(limit: Int = MailKnobs.indexerBatchMessages) async throws -> Int {
         let queued = try await stores.index.read { db in
@@ -109,7 +92,6 @@ actor MailSearchIndexer {
                 try db.execute(sql: "DELETE FROM body_doc WHERE msg_pk=?", arguments: [message.pk])
                 guard let text = texts[message.pk], !text.isEmpty else { continue }
                 let rowID = MailBodySearchSchema.rowID(date: message.date, message: message.pk)
-                // Another message at the same millisecond with the same low bits: the newer write wins.
                 try db.execute(sql: "DELETE FROM msg_fts WHERE rowid=?", arguments: [rowID])
                 try db.execute(sql: "INSERT OR REPLACE INTO body_doc(rowid,msg_pk) VALUES (?,?)", arguments: [rowID, message.pk])
                 try db.execute(sql: "INSERT INTO msg_fts(rowid,body) VALUES (?,?)", arguments: [rowID, text])
@@ -119,7 +101,6 @@ actor MailSearchIndexer {
         return queued.count
     }
 
-    /// The writer's half: marks these messages indexed, if their body is still the prepared one.
     static func mark(_ messages: [Int64], in db: Database) throws -> MailStoreChange {
         guard !messages.isEmpty else { return MailStoreChange() }
         try db.execute(sql: "UPDATE message SET fts_state=2,fts_dirty=0 WHERE prep_state=2 AND msg_pk IN ("
@@ -129,9 +110,7 @@ actor MailSearchIndexer {
     }
 }
 
-/// The device's answer to a search: header matches and body matches, one conversation once.
 enum MailLocalSearch {
-    /// Messages a body search reads before it says there may be more.
     static let bodyScan = 400
 
     static func rows(_ query: MailLocalSearchQuery, stores: MailStores) async throws -> (rows: [IndexRow], more: Bool) {
@@ -158,8 +137,6 @@ enum MailLocalSearch {
         return (Array(all.prefix(query.limit)), more)
     }
 
-    /// A full ranked page only needs to know whether a literal continuation exists.
-    /// Stop at the first authorized thread outside the ranked set, without sorting all header hits.
     static func hasContinuation(_ query: MailLocalSearchQuery, stores: MailStores) async throws -> Bool {
         guard let match = query.match, query.before == nil else {
             return try await !rows(query, stores: stores).rows.isEmpty
@@ -179,8 +156,6 @@ enum MailLocalSearch {
         }
     }
 
-    /// Conversations whose messages' bodies match, newest message first, at most `query.limit`.
-    /// Runs on the search reader: `search.sqlite` with `index.sqlite` attached as `idx`.
     static func bodyThreads(_ query: MailLocalSearchQuery, in db: Database) throws -> (threads: [Int64], more: Bool) {
         guard let match = query.bodyMatch else { return ([], false) }
         var predicates = ["msg_fts MATCH ?", "t.last_date > 0"]
@@ -194,7 +169,6 @@ enum MailLocalSearch {
             arguments.append(sender)
         }
         if let before = query.before {
-            // A message is never newer than its conversation's newest.
             predicates.append("f.rowid < ?"); arguments.append(MailBodySearchSchema.rowID(date: before.sortKey + 1, message: 0))
             predicates.append("(t.last_date,t.tie) < (?,?)"); arguments += [before.sortKey, before.tie]
         }

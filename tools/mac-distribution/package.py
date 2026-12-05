@@ -127,15 +127,12 @@ def main():
         stage = Path(tmp) / 'stage'
         stage.mkdir()
         app = stage / source.name
-        # No extended attributes or resource forks: macOS tags built files (provenance, Finder
-        # info), and `codesign --verify --strict` refuses an app that carries them.
         run('ditto', '--norsrc', '--noextattr', '--noqtn', source, app)
         if args.test_version:
             p = app / 'Contents/Info.plist'
             d = plistlib.loads(p.read_bytes())
             d['CFBundleVersion'] = version
             p.write_bytes(plistlib.dumps(d))
-            # No nested code was modified; re-sign only the outer test bundle.
             run('codesign', '--force', '--sign', '-', '--options', 'runtime',
                 '--entitlements', ROOT / 'BananaMac/InstallerTest.entitlements', app)
         if args.notarize_test:
@@ -155,7 +152,6 @@ def main():
                 '--timestamp', '--entitlements', entitlements_file, app)
             run('codesign', '--verify', '--deep', '--strict', app)
         if notarize:
-            # Staple the app before putting it inside the disk image.
             archive = Path(tmp) / 'Banana.zip'
             run('ditto', '-c', '-k', '--keepParent', app, archive)
             run('xcrun', 'notarytool', 'submit', archive, *notary_auth, '--wait')
@@ -172,7 +168,6 @@ def main():
             run('hdiutil', 'create', '-volname', 'Banana Installer Test',
                 '-srcfolder', stage, '-format', 'UDZO', dmg)
         else:
-            # Writes Finder metadata directly; no AppleScript or desktop interaction.
             run('uv', 'tool', 'run', '--from', 'dmgbuild==1.6.7', 'dmgbuild',
                 '-s', ROOT / 'tools/mac-distribution/dmg-settings.py',
                 '-D', 'app=' + str(app),

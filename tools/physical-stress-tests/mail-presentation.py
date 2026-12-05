@@ -14,7 +14,6 @@ from presentation_clock import align, capture, timeline, transition_bounds
 
 
 def has_opening_paragraph(words):
-    # A list snippet or two section numbers alone cannot establish that the sentence is readable.
     return re.search(r"\bsection\s+1\b[.\s]+the\s+team\s+reviewed\s+the\s+calendar\s+and\s+travel\s+arrangements\b",
                      words, re.IGNORECASE) is not None
 
@@ -46,8 +45,6 @@ def readable_frames(movie, rotation, start, end, window=None, rect=None, paragra
             raise ValueError("Could not align sampled frames with their timestamps")
         previous_image = None
         for timestamp, path in zip(times, files):
-            # Sparse recordings can repeat the same pixels in a fixed reader region.
-            # Reuse only the previous transcription and still emit every timestamp.
             image = path.read_bytes()
             if image != previous_image:
                 words = capture(["tesseract", path, "stdout", "--psm", "6"], stderr=subprocess.DEVNULL,
@@ -87,8 +84,6 @@ def disk_to_paragraph(audit, observed, offset, bounds, common):
     upper = observed - bounds[0] - available
     if upper < 0:
         return {"status": "unmeasured", "reason": "Confirmed frame precedes the body read"}
-    # Failure to recognize the sentence in an earlier frame cannot prove it was
-    # invisible. The disk result is the earliest possible appearance of this body.
     ms = lambda seconds: round(seconds * 1000, 2)
     result = {"status": "bounded", "preparedHit": read["preparedHit"], "blocks": read["blocks"],
               "liftToSelectionMS": ms(audit["selected"] - audit["up"]),
@@ -175,8 +170,6 @@ def measure(folder):
         raise ValueError("The previous unreadable frame is missing from the opening interval")
     with movie.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
-    # The inbox preview can cross the final paragraph's coordinates during navigation.
-    # Confirm the complete sentence in its own row with a second body section in the same frame.
     paragraph_frames = readable_frames(movie, rotation, max(0, start - .001), lift + 2, window=audit["window"],
                                        rect=audit["firstParagraphRect"], paragraph_only=True, through=first) if "firstParagraphRect" in audit else []
     paragraph_index = next((i for i, frame in enumerate(paragraph_frames)
@@ -190,8 +183,6 @@ def measure(folder):
             body_frames = readable_frames(movie, rotation, observed - .0001, observed + .0001,
                                           window=audit["window"], rect=audit.get("readerRect"))
             confirmed = any(frame["readable"] and frame["recordingSeconds"] == observed for frame in body_frames)
-        # The probe records this message's first publication immediately before
-        # assigning its opening/full body. Neither can appear before that write.
         published = audit.get("bodyPublished")
         lower_source = "native body availability"
         earliest_paragraph = body_available

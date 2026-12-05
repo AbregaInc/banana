@@ -1,8 +1,5 @@
 import XCTest
 
-/// The rows Send later offers (MAIL-UX 6.5.1), the picker's own state, and the words around a
-/// scheduled message (`MailScheduleCopy`). Pure: the calendar is one the test makes, and "now" is a
-/// moment the test picks.
 @MainActor
 final class MailTimePresetsTests: XCTestCase {
 
@@ -15,12 +12,10 @@ final class MailTimePresetsTests: XCTestCase {
 
     private let locale = Locale(identifier: "en_US")
 
-    /// The system puts a narrow no-break space before AM and PM; a test reads a plain one.
     private func plain(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{202F}", with: " ")
     }
 
-    /// Wednesday 7 October 2026.
     private func at(_ day: Int, _ hour: Int, _ minute: Int = 0, month: Int = 10) -> Date {
         calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
     }
@@ -63,8 +58,6 @@ final class MailTimePresetsTests: XCTestCase {
                        "tomorrow morning is Monday morning")
     }
 
-    // MARK: The picker
-
     func testNothingTypedOffersTheRowsAndTheFirstIsHighlighted() {
         let now = at(7, 10, 10)
         let picker = MailTimePickerModel(now: { now }, holder: .thisDevice(name: "Mac"), calendar: calendar, locale: locale)
@@ -81,8 +74,6 @@ final class MailTimePresetsTests: XCTestCase {
     }
 
     func testATypedTimeIsTheFirstRowAndWhatReturnChooses() throws {
-        // A morning of the test's own: with the real clock, "Later today" is gone after 6 PM and
-        // the picker offers three rows to take instead of four.
         let now = at(7, 10, 10)
         let picker = MailTimePickerModel(now: { now }, holder: .thisDevice(name: "Mac"), calendar: calendar, locale: locale)
         picker.text = "in 2 hours"

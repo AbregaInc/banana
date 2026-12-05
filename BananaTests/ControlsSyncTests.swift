@@ -1,6 +1,5 @@
 import XCTest
 
-/// Routines, alarms, wake sounds and show settings sync as one record each (CloudControlsSync).
 final class ControlKindTests: XCTestCase {
     func testRecordNamesRoundTrip() {
         let id = UUID().uuidString
@@ -14,7 +13,7 @@ final class ControlKindTests: XCTestCase {
 
     func testUnknownRecordsAreNotMistakenForAKind() {
         XCTAssertNil(ControlKind.parse("meal-123"))
-        XCTAssertNil(ControlKind.parse("routine"))   // no separator, no id
+        XCTAssertNil(ControlKind.parse("routine"))
         XCTAssertNil(ControlKind.parse(""))
     }
 
@@ -22,8 +21,7 @@ final class ControlKindTests: XCTestCase {
         XCTAssertTrue(ControlKind.routine.adoptsPhoneSet)
         XCTAssertTrue(ControlKind.alarm.adoptsPhoneSet)
         XCTAssertTrue(ControlKind.wake.adoptsPhoneSet)
-        XCTAssertFalse(ControlKind.podcast.adoptsPhoneSet)   // a show's settings are only ever updated
-        // The library and history merge: nothing a device has is dropped for being missing elsewhere.
+        XCTAssertFalse(ControlKind.podcast.adoptsPhoneSet)
         XCTAssertFalse(ControlKind.show.adoptsPhoneSet)
         XCTAssertFalse(ControlKind.listen.adoptsPhoneSet)
     }
@@ -31,11 +29,10 @@ final class ControlKindTests: XCTestCase {
     func testAnEpisodeURLGetsAStableHashedName() {
         let episode = "https://feeds.example.com/episodes/123?utm_source=rss&x=é"
         let name = ControlKind.skipPlan.recordName(episode)
-        XCTAssertEqual(name, ControlKind.skipPlan.recordName(episode))   // stable
+        XCTAssertEqual(name, ControlKind.skipPlan.recordName(episode))
         XCTAssertTrue(name.hasPrefix("skipPlan-~"))
         XCTAssertLessThanOrEqual(name.count, 255)
         XCTAssertEqual(ControlKind.parse(name)?.kind, .skipPlan)
-        // A plain id stays readable.
         XCTAssertEqual(ControlKind.show.recordName("ABC-123"), "show-ABC-123")
     }
 
@@ -64,8 +61,6 @@ final class ControlMergeTests: XCTestCase {
     }
 
     func testTheSeedLosesToAnyRealEdit() {
-        // The phone's first sync is stamped `unedited`; a routine changed on the Mac before the
-        // phone got there must survive it.
         XCTAssertFalse(ControlMerge.remoteWins(remote: ControlEnvelope.unedited, local: earlier))
     }
 
@@ -171,7 +166,6 @@ final class PodcastSettingsTests: XCTestCase {
         there.watchAudioQuality = .low
         there.skipsAdsAutomatically = false
         there.mutedNarrators = ["Thomas"]
-        // Progress on the sending device must never reach this one through settings.
         there.positions = [:]
         there.completed = []
 
@@ -195,11 +189,9 @@ final class PodcastSettingsTests: XCTestCase {
         let data = try JSONEncoder().encode(PodcastSubscription(original))
         let subscription = try JSONDecoder().decode(PodcastSubscription.self, from: data)
         let here = subscription.podcast(id: original.id)
-        // Same id everywhere, so its progress and settings find it.
         XCTAssertEqual(here.id, original.id)
         XCTAssertEqual(here.feedURL, original.feedURL)
         XCTAssertEqual(here.title, original.title)
-        // No episodes and no progress travel with it — those come from the feed and progress sync.
         XCTAssertTrue(here.episodes.isEmpty)
         XCTAssertTrue(here.positions.isEmpty)
     }
@@ -213,8 +205,6 @@ final class PodcastSettingsTests: XCTestCase {
     }
 }
 
-/// A blocker just added stays on the Day grid: the grid's cached window takes the fresher read
-/// for the days it covered, and keeps its own copy elsewhere.
 final class PlanningWindowSliceTests: XCTestCase {
     private struct Item: Equatable {
         var name: String
@@ -242,7 +232,6 @@ final class PlanningWindowSliceTests: XCTestCase {
     }
 
     func testDaysTheReadDidNotCoverAreKept() {
-        // The Day view's window starts yesterday; the timeline's read starts today.
         let yesterday = Item(name: "yesterday", start: at(-10), end: at(-9))
         let stale = Item(name: "stale", start: at(10), end: at(11))
         XCTAssertEqual(replace([yesterday, stale], [], from: 0, to: 24), ["yesterday"])
@@ -261,9 +250,6 @@ final class PlanningWindowSliceTests: XCTestCase {
     }
 }
 
-/// A read that couldn't reach every calendar leaves what's shown from the ones it missed: an
-/// iPad whose sign-in stalled for two accounts had their events on its timeline and gone from
-/// its calendar ("Lunch", 6 October 2026).
 final class PlanningWindowIncompleteReadTests: XCTestCase {
     private struct Event: Equatable {
         var id: String?
@@ -285,23 +271,19 @@ final class PlanningWindowIncompleteReadTests: XCTestCase {
     private var lunch: Event { Event(id: "lunch", calendar: "work", start: at(12), end: at(13)) }
 
     func testAnUnreachedCalendarsEventsStay() {
-        // "work" couldn't be read; the window had its lunch.
         XCTAssertEqual(kept([standup], known: [standup, lunch], complete: false, covered: ["home"]),
                        ["lunch", "standup"])
     }
 
     func testTheyComeFromTheTimelineWhenTheWindowNeverHadThem() {
-        // `known` is the window as it was plus the timeline: here only the timeline has lunch.
         XCTAssertEqual(kept([standup], known: [lunch], complete: false, covered: ["home"]), ["lunch", "standup"])
     }
 
     func testACompleteReadIsTheWholeAnswer() {
-        // Lunch was cancelled: a read that reached every calendar and didn't return it means it's gone.
         XCTAssertEqual(kept([standup], known: [standup, lunch], complete: true, covered: ["home", "work"]), ["standup"])
     }
 
     func testAReachedCalendarsMissingEventGoesEvenFromAnIncompleteRead() {
-        // "work" was read and has no lunch any more; it's "school" that failed.
         XCTAssertEqual(kept([standup], known: [standup, lunch], complete: false, covered: ["home", "work"]), ["standup"])
     }
 
@@ -312,10 +294,8 @@ final class PlanningWindowIncompleteReadTests: XCTestCase {
     }
 }
 
-/// Short events stay end to end at every zoom (a 3:30–3:45 blocker before a 3:45 swim).
 final class CalendarBlockHeightTests: XCTestCase {
     func testAShortEventBeforeAnotherKeepsItsOwnMinutes() {
-        // Zoomed out: 15 min is 11 pt, the swim starts 11 pt below.
         XCTAssertEqual(CalendarBlockHeight.height(natural: 11, minimum: 24, roomBelow: 11), 11)
     }
 
@@ -337,7 +317,6 @@ final class CalendarBlockHeightTests: XCTestCase {
     }
 }
 
-/// A pinch that starts on an event doesn't open it (or, on a task, tick it off).
 final class ZoomTapGateTests: XCTestCase {
     private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private func at(_ seconds: Double) -> Date { t0.addingTimeInterval(seconds) }
@@ -353,7 +332,6 @@ final class ZoomTapGateTests: XCTestCase {
     }
 
     func testTheLingeringFingerStillBelongsToThePinch() {
-        // The pinch ends when one finger lifts; the other lifts over an event a second later.
         var gate = ZoomTapGate()
         gate.pinchChanged(at: at(0))
         XCTAssertFalse(gate.allowsTap(at: at(1.0)))
@@ -375,8 +353,6 @@ final class ZoomTapGateTests: XCTestCase {
     }
 }
 
-/// A build lists, and asks about, only the data its modules have: the calendar-only App Store
-/// app shows no Workouts, Meals or Listening sync and no Health consent.
 final class ModuleSyncScopeTests: XCTestCase {
     func testTheHealthConsentBelongsToBuildsWithHealthOrFood() {
         XCTAssertFalse(AppModule.healthConsentApplies([]))
@@ -476,7 +452,6 @@ final class CueTimeTextTests: XCTestCase {
                                           date: wake, plan: plan, calendar: calendar), "7:00 AM · weekdays")
     }
 
-    /// A skip says what was skipped and when, so it's plain it worked.
     func testASkipSaysWhatAndWhen() {
         let now = calendar.date(from: DateComponents(year: 2026, month: 10, day: 1, hour: 22))!
         let wake = calendar.date(from: DateComponents(year: 2026, month: 10, day: 2, hour: 7, minute: 10))!
@@ -489,7 +464,6 @@ final class CueTimeTextTests: XCTestCase {
     }
 }
 
-/// What the badges count: only what's waiting on the person.
 final class ActionItemsTests: XCTestCase {
     func testScheduledRoutineIsDueOnlyAfterItsTimeUntilCompletedOrSkipped() {
         let now = Date(timeIntervalSince1970: 1_792_598_400)
@@ -546,8 +520,6 @@ final class ActionItemsTests: XCTestCase {
     }
 }
 
-/// A repeating reminder is overdue until its next instance's day begins — then that one's
-/// outstanding and the earlier ones were missed. One rule for every repeat.
 final class ReminderRolloverTests: XCTestCase {
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; return c }
     private func at(_ day: Int, _ hour: Int, _ minute: Int = 0, month: Int = 10) -> Date {
@@ -619,7 +591,6 @@ final class ReminderMissedTests: XCTestCase {
     }
 }
 
-/// What was missed before a reminder Banana moved on, kept beside it.
 @MainActor
 final class MissedRepeatsLedgerTests: XCTestCase {
     private typealias Ledger = MissedRepeats.Ledger

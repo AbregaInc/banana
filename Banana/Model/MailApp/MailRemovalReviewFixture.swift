@@ -3,8 +3,6 @@
 import Foundation
 import GRDB
 
-/// Explicit, network-disabled Simulator UI fixture. It never opens the normal
-/// BananaMail directory or changes account consent. Normal builds do not select it.
 enum MailRemovalReviewFixture {
     static var enabled: Bool {
         let arguments = ProcessInfo.processInfo.arguments

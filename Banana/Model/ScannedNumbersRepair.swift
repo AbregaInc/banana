@@ -1,22 +1,6 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// Keeps what you've scanned true to its source: **a scanned food's numbers are what scanning
-/// its barcode gives now.**
-///
-/// Until 5 Oct 2026 a product Open Food Facts found had its per-100 g nutrition stored as one
-/// serving's, so each of those foods was off by 100 ÷ its serving's grams (a 50 g egg at
-/// 140 kcal, 100 g of potatoes at 368), every meal logged from one with it — and a package's
-/// size could be taken for a serving (a 72 g pack of seaweed).
-///
-/// Each barcode food is looked up again and brought into line (`MyFoods.reconciled`), and the
-/// meals and waiting estimates logged from it follow at the weight they were logged at, unless
-/// their numbers were changed by hand. Because it compares with the source instead of
-/// multiplying, it gives the same answer however often it runs and whatever state a food
-/// arrives in — the first version multiplied wherever a synced revision field read "not yet",
-/// and a device on an older build saved corrected foods back without that field. What has been
-/// checked is remembered on this device only (`checkedKey`), by the numbers it was checked at: a
-/// copy that arrives different is checked again.
 @MainActor
 enum ScannedNumbersRepair {
     private static let checkedKey = "scannedFoodsChecked.3"
@@ -59,9 +43,9 @@ enum ScannedNumbersRepair {
                     checked.insert(MyFoods.fingerprint(food))
                 }
             case .notFound:
-                checked.insert(MyFoods.fingerprint(food))   // nothing to check it against
+                checked.insert(MyFoods.fingerprint(food))
             case .networkError, .rateLimited:
-                break   // another time
+                break
             }
         }
         UserDefaults.standard.set(Array(checked).sorted(), forKey: checkedKey)
@@ -74,7 +58,6 @@ enum ScannedNumbersRepair {
             meals += 1
         }
         var estimates = 0
-        // Only what's waiting for review: editing a proposal puts it back there.
         for item in inbox.items where item.state == .proposed {
             guard let proposal = item.proposal, let items = repaired(proposal.items, with: changed) else { continue }
             inbox.editProposal(item.id, items: items, name: proposal.name)
@@ -86,7 +69,6 @@ enum ScannedNumbersRepair {
             "brought into line with their source: \(names.joined(separator: "; ")) \u{2014} \(meals) meal(s), \(estimates) waiting")
     }
 
-    /// A meal's items with any that came from a changed food put right; nil when none did.
     static func repaired(_ items: [MealItem], with pairs: [(old: MyFood, new: MyFood)]) -> [MealItem]? {
         var any = false
         let fixed = items.map { item -> MealItem in

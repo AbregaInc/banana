@@ -30,7 +30,6 @@ export function nights(data,window) {
     .filter(n=>n.wake>n.bedtime&&inPeriod(n.wake,window)).sort((a,b)=>b.wake-a.wake);
 }
 export const awakeMinutes=n=>Math.max(0,(n.wake-n.bedtime)/60000-n.asleepMinutes);
-// Descriptive range, not a clinical score. The shortest clock arc handles midnight.
 export function clockSpread(values) {
   if(values.length<2)return null;
   const minutes=values.map(v=>{const d=new Date(v);return d.getHours()*60+d.getMinutes();}).sort((a,b)=>a-b);
@@ -49,7 +48,6 @@ export function refreshKind(previous,next) {
 }
 
 export function doseInPeriod(fields,window) {
-  // Match native SupplementLog.day: travel must not move a dose to another day.
   const day=typeof fields.day==='string'&&/^\d{8}$/.test(fields.day)?`${fields.day.slice(0,4)}-${fields.day.slice(4,6)}-${fields.day.slice(6,8)}`:null;
   return day?window.days.includes(day):inPeriod(fields.date,window);
 }
@@ -64,8 +62,6 @@ export function displayMetric(key,unit,imperial) {
 export const STATUS_INTERVAL_MS=5*60_000;
 export const shouldCheckStatus=(now,last,hidden)=>!hidden&&now-last>=STATUS_INTERVAL_MS;
 
-// The snapshot stores daily summaries. Keep the latest day (including today)
-// separate from completed-day trend averages; never invent an intraday sample.
 export function latestReading(data,key,factor=1,now=Date.now()) {
   let latest=null;
   for(const point of data?.trends?.[key]??[]) {

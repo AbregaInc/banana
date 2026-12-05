@@ -1,10 +1,5 @@
-// deps.blobs on Workers: an R2 bucket (binding BLOBS). Bodies stream; nothing is held in memory.
-// The same calls as adapters/blobs-fs.js.
-
-/** @param {any} bucket the R2 binding (env.BLOBS) */
 export function r2Blobs(bucket) {
   return {
-    /** Streams the body in; R2 checks the hash. false when it didn't match. */
     async put(key, body, { sha256, length }) {
       const transfer = new AbortController();
       try {
@@ -30,7 +25,6 @@ export function r2Blobs(bucket) {
       const object = await bucket.head(key);
       return object && { size: object.size };
     },
-    /** R2 has no rename: a copy, then the delete. Nothing there is nothing to move. */
     async move(from, to) {
       const object = await bucket.get(from);
       if (!object) return;

@@ -1,19 +1,12 @@
 import SwiftUI
 import Charts
 
-/// Looking back: everything about the past, in one place (`PageChromeRules.swift`).
-///
-/// The tabs are for doing: today and what's next. They used to carry their own history as well
-/// (Workouts had a period switch and trends, Sleep and Trends were pages inside it, the Library
-/// kept listening history, the iPad's Nutrition kept a month of logs), each with its own way of
-/// choosing a span. All of that is here, under the app's one span switch.
 struct ReviewView: View {
-    /// The tab the chart button was on: its subject leads.
     var from: AppSection = .plan
-    /// Shown as a sheet (a phone), so it needs a way out.
     var showsDoneButton = false
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.bottomBarShell) private var bottomBarShell
     #if BANANA_MODULE_WORKOUTS
     @EnvironmentObject private var fitness: FitnessStore
     @EnvironmentObject private var health: HealthKitStore
@@ -26,7 +19,6 @@ struct ReviewView: View {
     #endif
     @EnvironmentObject private var smart: SmartScheduleStore
     @AppStorage("reviewSpan") private var span: ReviewSpan = .week
-    /// How many periods back from now. Not kept: Review opens on now.
     @State private var offset = 0
     @State private var showingAnswer = false
     @ObservedObject private var modules = ModuleStore.shared
@@ -42,7 +34,6 @@ struct ReviewView: View {
                     AgentRecentQuestions { showingAnswer = true }
                 }
                 #endif
-                // One group, as the system's own lists of places to go are.
                 Section {
                     ForEach(ReviewSubject.ordered(for: from, with: modules.effectiveChoice)) { subject in
                         NavigationLink(value: subject) { row(subject) }
@@ -50,9 +41,8 @@ struct ReviewView: View {
                     }
                 }
             }
-            // A column in the middle of an iPad or a wide window, not rows stretched across it.
+            .shellBottomBarClearance()
             .readableColumn()
-            // A small gap under the date line, not the grouped list's full top band.
             .contentMargins(.top, DS.Space.s, for: .scrollContent)
             .safeAreaInset(edge: .top, spacing: 0) { dateLine }
             .pageNavigationTitle("Review", presented: showsDoneButton)
@@ -87,6 +77,7 @@ struct ReviewView: View {
             }
             .navigationDestination(for: ReviewSubject.self) { page($0) }
         }
+        .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
 
     private var spanSelection: Binding<ReviewSpan> {
@@ -99,12 +90,8 @@ struct ReviewView: View {
                  isCurrent: offset == 0, canGoForward: period.canGoForward, unit: span.rawValue,
                  home: "Now", titleIdentifier: "review.period",
                  step: { offset = min(0, offset + $0) }, toCurrent: { offset = 0 })
-            // On the page, as Food's and Taken's are: a drawn bar under the system's read as a
-            // second toolbar.
             .background(DS.Palette.page)
     }
-
-    // MARK: - One line per subject
 
     private func row(_ subject: ReviewSubject) -> some View {
         HStack(spacing: DS.Space.m) {
@@ -165,10 +152,7 @@ struct ReviewView: View {
         }
     }
 
-    // MARK: - Pages
-
     @ViewBuilder private func page(_ subject: ReviewSubject) -> some View {
-        // A page left open while its module is switched off goes blank rather than show it.
         if modules.includes(subject.module) { subjectPage(subject) }
     }
 
@@ -193,11 +177,7 @@ struct ReviewView: View {
     }
 }
 
-// MARK: - Fitness
-
 #if BANANA_MODULE_WORKOUTS
-/// The measures Workouts used to list under its period switch: each against the period before,
-/// opening its own page.
 private struct ReviewFitnessPage: View {
     let period: RhythmPeriod
     @EnvironmentObject private var health: HealthKitStore
@@ -232,6 +212,7 @@ private struct ReviewFitnessPage: View {
                 }
             }
         }
+        .shellBottomBarClearance()
         .readableColumn()
         .navigationTitle("Fitness")
         #if os(iOS)
@@ -242,14 +223,9 @@ private struct ReviewFitnessPage: View {
 }
 #endif
 
-// MARK: - Food
-
 #if BANANA_MODULE_FOOD
-/// What was logged over the period: a bar a day (a bar a month over a year), the average of the
-/// days that were logged, and the logs against the weight trend.
 private struct ReviewFoodPage: View {
     let period: RhythmPeriod
-    /// Closes Review when a day is opened in Nutrition (a sheet has to get out of the way).
     var onOpenDay: (() -> Void)?
     @EnvironmentObject private var wellness: WellnessStore
     @ObservedObject private var shell = ShellNavigation.shared
@@ -259,7 +235,6 @@ private struct ReviewFoodPage: View {
         let days = ReviewMath.perDay(wellness.meals.map { ($0.date, $0.totals.calories) }, from: start, to: end)
             .filter { $0.day <= Date() }
         let average = ReviewMath.averageOfLoggedDays(days.map(\.value))
-        // Over a year, a bar a month: that month's average logged day.
         let bars = period.granularity == .year ? ReviewMath.monthlyAverages(days) : days
         List {
             if average == nil {
@@ -302,6 +277,7 @@ private struct ReviewFoodPage: View {
                 }
             }
         }
+        .shellBottomBarClearance()
         .readableColumn()
         .navigationTitle("Food")
         #if os(iOS)
@@ -309,7 +285,6 @@ private struct ReviewFoodPage: View {
         #endif
     }
 
-    /// The day, in Nutrition, where it can be changed.
     private func open(_ day: Date) {
         shell.state.nutritionDay = Calendar.current.isDateInToday(day) ? nil : day
         #if os(macOS)

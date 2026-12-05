@@ -1,9 +1,6 @@
 import XCTest
 import GRDB
 
-/// The composer's suggestions from the live index (`MailCorrespondents`, `MailLiveSource.people`):
-/// counted once per message as its headers arrive, his own addresses never offered, people he
-/// writes to before people who only wrote to him, a keystroke well under ten milliseconds.
 final class MailCorrespondentsTests: XCTestCase {
     private let me = "noor@plan.example"
 
@@ -97,9 +94,6 @@ final class MailCorrespondentsTests: XCTestCase {
                                               fromMe: true, date: Int64(n), mine: [], in: db)
             }
         }
-        // The first keystroke opens the reader and prepares the statement; the ones after it are
-        // what a person waits on while typing. Timed twice: the search in the database (the work a
-        // keystroke adds), and the whole call, which also waits its turn on the index's reader.
         _ = try await search("q", stores)
         let typed = ["p", "pe", "person1", "name", "example7"]
         let me = self.me

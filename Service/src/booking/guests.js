@@ -1,34 +1,27 @@
-// Guests are accounts (docs/design/BOOKING.md §12 "Guests are accounts"). A browser that booked is
-// remembered by a __Host- cookie (a guest session, stored hashed): its form is filled with what it
-// typed, nothing more. A guest who proved their email (Google, or a 6-digit code) is verified: their
-// upcoming times, Forget me, and their free/busy. The API never takes a guest session.
-//
-// Never logged: emails, names, phone numbers, codes, tokens.
-
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { constantTimeEqual, newId, newSessionToken, sha256Hex } from "../crypto.js";
 
 export const COOKIE = "__Host-bk";
 export const CONNECT_COOKIE = "__Host-bkc";
-const YEAR = 365 * 24 * 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
+export const GUEST_SESSION_MAX = 180 * DAY;
 const CODE_TTL = 10 * 60 * 1000;
 const CODE_WINDOW = 15 * 60 * 1000;
 const CODES_PER_WINDOW = 3;
 const CODE_TRIES = 5;
 
-const cookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "Lax" };
+export const cookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "Lax" };
 
-/** The guest session the browser carries, or null: {hash, accountId, profile, verifiedAt, guest}. */
+export const GUEST_SESSION_SQL = `SELECT s.account_id, s.profile, s.verified_at, s.last_used_at, s.google_sub, g.email, g.name, g.phone, g.zone, g.person_account_id, g.verified_at AS guest_verified_at
+     FROM sessions s LEFT JOIN guests g ON g.account_id = s.account_id WHERE s.token_hash = ? AND s.kind = 'guest' AND s.created_at > ?`;
+
 export async function guestOf(deps, c) {
   const token = getCookie(c, COOKIE);
   if (!token || !/^[A-Za-z0-9_-]{20,200}$/.test(token)) return null;
   const hash = await sha256Hex(token);
-  const row = await deps.db.first(
-    `SELECT s.account_id, s.profile, s.verified_at, s.last_used_at, s.google_sub, g.email, g.name, g.phone, g.zone, g.person_account_id, g.verified_at AS guest_verified_at
-     FROM sessions s LEFT JOIN guests g ON g.account_id = s.account_id WHERE s.token_hash = ? AND s.kind = 'guest'`, hash);
-  if (!row) return null;
   const t = deps.now();
+  const row = await deps.db.first(GUEST_SESSION_SQL, hash, t - GUEST_SESSION_MAX);
+  if (!row) return null;
   if (t - Number(row.last_used_at) >= DAY) {
     deps.defer(deps.db.batch([
       { sql: "UPDATE sessions SET last_used_at = ? WHERE token_hash = ?", params: [t, hash] },
@@ -36,17 +29,14 @@ export async function guestOf(deps, c) {
     ]));
   }
   let profile = {};
-  try { profile = JSON.parse(row.profile ?? "{}") ?? {}; } catch { /* none */ }
+  try { profile = JSON.parse(row.profile ?? "{}") ?? {}; } catch { }
   return {
     hash, accountId: row.account_id, profile, verifiedAt: row.verified_at == null ? null : Number(row.verified_at),
-    // The Google account this browser proved (the connect), or null: an emailed code proves the
-    // address, not who it is at Google, so it opens nothing that came from Google.
     sub: row.google_sub ?? null,
     guest: row.email ? { email: row.email, name: row.name, phone: row.phone, zone: row.zone, personAccountId: row.person_account_id } : null,
   };
 }
 
-/** The guest account for an email, made when there is none. Returns its account id. */
 export async function guestAccount(deps, email, { name = null, phone = null, zone = null, verified = false, update = true } = {}) {
   const { db, now } = deps;
   const t = now();
@@ -57,12 +47,9 @@ export async function guestAccount(deps, email, { name = null, phone = null, zon
   }
   if (existing) {
     if (existing.verified_at == null && verified) {
-      // The first proof of the email: whatever a browser typed before (anyone can type an address)
-      // is dropped, the proven owner's own details take its place.
       await db.run("UPDATE guests SET last_seen_at = ?, verified_at = ?, name = ?, phone = ?, zone = ? WHERE account_id = ?",
         t, t, name, phone, zone, existing.account_id);
     } else if (existing.verified_at != null && !verified) {
-      // A verified guest's details (name, phone, zone) change only from a verified browser.
       await db.run("UPDATE guests SET last_seen_at = ? WHERE account_id = ?", t, existing.account_id);
     } else {
       await db.run(
@@ -80,7 +67,6 @@ export async function guestAccount(deps, email, { name = null, phone = null, zon
   return id;
 }
 
-/** A new guest session for the browser, replacing the one it had. */
 export async function startSession(deps, c, accountId, { profile, verified, sub = null, token = newSessionToken(deps.random) }) {
   const t = deps.now();
   const old = getCookie(c, COOKIE);
@@ -90,20 +76,17 @@ export async function startSession(deps, c, accountId, { profile, verified, sub 
   }];
   if (old && /^[A-Za-z0-9_-]{20,200}$/.test(old)) statements.push({ sql: "DELETE FROM sessions WHERE token_hash = ? AND kind = 'guest'", params: [await sha256Hex(old)] });
   await deps.db.batch(statements);
-  setCookie(c, COOKIE, token, { ...cookieOptions, maxAge: YEAR / 1000 });
+  setCookie(c, COOKIE, token, { ...cookieOptions, maxAge: GUEST_SESSION_MAX / 1000 });
   return await sha256Hex(token);
 }
 
-/** What this browser typed, kept on its session (the next form is filled with it). */
+export const knownFor = (guest, email) => Boolean(guest && (guest.profile?.email === email || (guest.verifiedAt && guest.guest?.email === email)));
+
 export const rememberProfile = (deps, hash, profile) =>
   deps.db.run("UPDATE sessions SET profile = ?, last_used_at = ? WHERE token_hash = ? AND kind = 'guest'", JSON.stringify(profile), deps.now(), hash);
 
 export const endSession = (c) => deleteCookie(c, COOKIE, cookieOptions);
 
-/**
- * The guest as the pages show it (CONTRACT.md): remembered shows what this browser typed;
- * verified shows the guest's own details and their upcoming times.
- */
 export async function guestView(deps, session, { upcoming = [] } = {}) {
   if (!session) return { state: "none", name: null, email: null, phone: null, zone: null, upcoming: [] };
   if (session.verifiedAt && session.guest) {
@@ -114,9 +97,6 @@ export async function guestView(deps, session, { upcoming = [] } = {}) {
     phone: session.profile.phone ?? null, zone: session.profile.zone ?? null, upcoming: [] };
 }
 
-// ---- the 6-digit code ----
-
-/** Makes and stores a code for the email, or null when too many were sent lately. */
 export async function newCode(deps, signer, email) {
   const { db, now } = deps;
   const t = now();
@@ -133,32 +113,24 @@ export async function newCode(deps, signer, email) {
   return code;
 }
 
-/** Whether the code is the email's: single use, ten minutes, five tries. */
 export async function checkCode(deps, signer, email, code) {
   const { db, now } = deps;
   if (!/^\d{6}$/.test(String(code ?? ""))) return false;
   const t = now();
-  // A try is spent first, and only while tries remain: guesses sent together cannot share the five.
   const spent = await db.run("UPDATE email_codes SET attempts = attempts + 1 WHERE email = ? AND expires_at > ? AND attempts < ?", email, t, CODE_TRIES);
   if (!spent.changes) return false;
   const row = await db.first("SELECT code_hash FROM email_codes WHERE email = ?", email);
   if (!row || !constantTimeEqual(await signer.code(email, code), row.code_hash)) return false;
-  // Single use, also when two right guesses race: only the one that ends the code wins.
   const used = await db.run("UPDATE email_codes SET expires_at = 0 WHERE email = ? AND expires_at > ?", email, t);
   return used.changes > 0;
 }
 
-/**
- * Forget me: the grant revoked at Google, the booking rows anonymised until their events end (their
- * reminders stop), and the guest account gone with its sessions. The hosts' calendars keep their
- * events.
- */
 export async function forgetGuest(deps, vault, accountId) {
   const { db } = deps;
   const grants = await db.all("SELECT sub, refresh_token FROM guest_grants WHERE account_id = ?", accountId);
   for (const g of grants) {
     if (!g.refresh_token) continue;
-    try { await deps.google.revoke(await vault.open(`guest:${g.sub}`, g.refresh_token)); } catch { /* gone already */ }
+    try { await deps.google.revoke(await vault.open(`guest:${g.sub}`, g.refresh_token)); } catch { }
   }
   const guest = await db.first("SELECT email FROM guests WHERE account_id = ?", accountId);
   await db.batch([

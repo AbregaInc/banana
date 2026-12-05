@@ -20,7 +20,6 @@ class HostMonitorTests(unittest.TestCase):
                 self.assertEqual(ps.call_args.args[0][-1], 'pid=,comm=')
 
     def test_workload_descendants_are_retained_separately_from_competitors(self):
-        # Deliberately list grandchildren before parents; process snapshots are unordered.
         processes = '103 102 /Xcode Beta/usr/bin/xctest\n102 101 helper\n101 90 swift-test\n104 90 xctest\n105 1 swift-frontend\n'
         external, workload = host.classify_developer_processes(processes, 101)
         self.assertEqual([p['pid'] for p in workload], [103])

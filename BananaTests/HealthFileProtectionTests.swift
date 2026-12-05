@@ -53,7 +53,7 @@ final class HealthFileProtectionTests: XCTestCase {
     func testPreferencesDirectoryStaysExcludedAcrossSystemStyleAtomicReplacements() throws {
         let library = try root()
         try HealthFileProtection.protectPreferences(in: library)
-        try HealthFileProtection.protectPreferences(in: library) // Existing preferences are the normal launch path.
+        try HealthFileProtection.protectPreferences(in: library)
         let directory = library.appendingPathComponent("Preferences")
         let file = directory.appendingPathComponent("example.plist")
         for value in ["old", "new"] {

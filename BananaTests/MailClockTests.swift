@@ -1,27 +1,14 @@
 import XCTest
 
-/// The two clocks: the system's, and the one a test moves by hand.
-///
-/// The manual clock is what every later test of anything that waits stands on — a send held for
-/// undo, a snooze that comes due, a pause for quota — so what matters here is that it can be
-/// trusted to wake exactly what it should and nothing else, in the order real time would have.
-/// None of it takes any time: a test says an hour passes and an hour passes.
-///
-/// A task that has been started has not necessarily reached its `sleep`, so a test that moves
-/// the clock first waits for the clock to say how many are asleep (`untilSleeping`) rather than
-/// for a while.
 final class MailClockTests: XCTestCase {
 
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
     private struct Woken: Equatable { let name: String }
 
-    /// A sleeper that is woken by a deadline, and what happened to it.
     private func sleeper(_ clock: ManualMailClock, until deadline: Date) -> Task<Void, Error> {
         Task { try await clock.sleep(until: deadline) }
     }
-
-    // MARK: - The manual clock
 
     func testTheManualClockStandsWhereItIsPutAndMovesOnlyWhenAdvanced() {
         let clock = ManualMailClock(start: start)
@@ -35,7 +22,6 @@ final class MailClockTests: XCTestCase {
 
     func testAManualClockWakesSleepersInDeadlineOrderAndReportsWhatIsPending() async throws {
         let clock = ManualMailClock(start: start)
-        // Begun in no particular order of deadline.
         let late = sleeper(clock, until: start.addingTimeInterval(300))
         let early = sleeper(clock, until: start.addingTimeInterval(60))
         let middle = sleeper(clock, until: start.addingTimeInterval(120))
@@ -47,7 +33,6 @@ final class MailClockTests: XCTestCase {
         clock.advance(by: 59)
         XCTAssertEqual(clock.pendingSleeps.count, 3, "nothing is due yet")
 
-        // One moment is reached: that sleeper wakes, the other two do not.
         let first = clock.advance(by: 1)
         XCTAssertEqual(first, [start.addingTimeInterval(60)])
         try await early.value
@@ -91,8 +76,8 @@ final class MailClockTests: XCTestCase {
 
     func testASleepWhoseMomentHasAlreadyComeReturnsAtOnce() async throws {
         let clock = ManualMailClock(start: start)
-        try await clock.sleep(until: start)                                  // now
-        try await clock.sleep(until: start.addingTimeInterval(-3_600))       // in the past
+        try await clock.sleep(until: start)
+        try await clock.sleep(until: start.addingTimeInterval(-3_600))
         XCTAssertEqual(clock.pendingSleeps, [])
     }
 
@@ -110,15 +95,11 @@ final class MailClockTests: XCTestCase {
         }
         XCTAssertEqual(clock.pendingSleeps, [start.addingTimeInterval(100)])
 
-        // The one that stayed is unaffected, and the one that left is not woken twice.
         XCTAssertEqual(clock.advance(by: 100), [start.addingTimeInterval(100)])
         try await staying.value
     }
 
     func testOneJumpWakesALoopingSleeperOnceAndNotOncePerMomentItPassed() async throws {
-        // What one `advance` gives, as the doc comment says: the time moves once, so a sleeper that
-        // sleeps again for a minute, again and again, is woken once by an hour — and asks for its
-        // next minute from the time after the jump.
         let clock = ManualMailClock(start: start)
         let wokenAt = MailTestList<Date>()
         let looping = Task {
@@ -130,7 +111,7 @@ final class MailClockTests: XCTestCase {
         await clock.untilSleeping(atLeast: 1)
         XCTAssertEqual(clock.advance(by: 3_600).count, 1)
 
-        await clock.untilSleeping(atLeast: 1)       // it has woken, read the time, and slept again
+        await clock.untilSleeping(atLeast: 1)
         XCTAssertEqual(wokenAt.all, [start.addingTimeInterval(3_600)], "once, at the time after the jump")
         XCTAssertEqual(clock.pendingSleeps, [start.addingTimeInterval(3_660)], "its next minute is from there")
 
@@ -142,7 +123,6 @@ final class MailClockTests: XCTestCase {
     func testASleeperCancelledBeforeItBeganNeverSleeps() async throws {
         let clock = ManualMailClock(start: start)
         let task = Task { () -> Bool in
-            // Cancelled before it begins, or while it is beginning: the answer is the same.
             do {
                 try await clock.sleep(until: self.start.addingTimeInterval(10))
                 return false
@@ -180,15 +160,12 @@ final class MailClockTests: XCTestCase {
     }
 
     func testSleepersOnTheManualClockNeverWaitForRealTime() async throws {
-        // An hour on the clock, no time at all in the test.
         let clock = ManualMailClock(start: start)
         let hour = sleeper(clock, until: start.addingTimeInterval(3_600))
         await clock.untilSleeping(atLeast: 1)
         clock.advance(by: 3_600)
         try await hour.value
     }
-
-    // MARK: - The system clock
 
     func testTheSystemClockSaysTheDeviceTime() {
         let clock = SystemMailClock()
@@ -205,8 +182,6 @@ final class MailClockTests: XCTestCase {
     }
 
     func testASystemSleepToAMomentAheadReturnsAtOrAfterIt() async throws {
-        // The real path, once: a sleep to a moment twenty milliseconds ahead. Only the order is
-        // asserted — it returns at or after the moment — never how long it took.
         let clock = SystemMailClock()
         let deadline = clock.now.addingTimeInterval(0.02)
         try await clock.sleep(until: deadline)

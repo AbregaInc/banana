@@ -13,7 +13,6 @@ from pathlib import Path
 
 import numpy as np
 
-# Each duration is either directly timed or the sum of separately measured serial stages.
 STAGES = {
     "chronological": ["chronologicalMS"],
     "previous": ["oldMS"],
@@ -73,7 +72,6 @@ def corpus(path):
 
 
 def paired(rows, split):
-    # Resample whole searches so that five results for one question stay together.
     methods = rows["methods"]
     n = rows["count"]
     draws = np.random.default_rng(4517).integers(n, size=(10000, n))

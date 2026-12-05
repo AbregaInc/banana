@@ -1,13 +1,47 @@
 import Foundation
+import CryptoKit
 
-/// Pure calendar window resolution, keyword filtering, deduplication, and cursor pagination
-/// shared by `list_calendar_events` and `list_notes`. No UI or provider store imports so the
-/// rules run unchanged in unit tests and CLI checks.
 enum AssistantCalendarQuery {
     enum Source: String, Equatable {
         case localHorizon = "local-horizon"
         case googleLive = "google-live"
         case localAndGoogle = "local+google"
+    }
+
+    struct AttendeeRecord: Equatable, Codable, Sendable {
+        let name: String?
+        let email: String
+        let status: String?
+        let isOrganizer: Bool
+        let isCurrentUser: Bool
+
+        init(
+            name: String? = nil,
+            email: String,
+            status: String? = nil,
+            isOrganizer: Bool = false,
+            isCurrentUser: Bool = false
+        ) {
+            self.name = name
+            self.email = email
+            self.status = status
+            self.isOrganizer = isOrganizer
+            self.isCurrentUser = isCurrentUser
+        }
+
+        var dictionary: [String: Any] {
+            var dict: [String: Any] = ["email": email]
+            if let name, !name.isEmpty { dict["name"] = name }
+            if let status, !status.isEmpty { dict["status"] = status }
+            if isOrganizer { dict["organizer"] = true }
+            if isCurrentUser { dict["self"] = true }
+            return dict
+        }
+    }
+
+    static func eventKey(for id: String) -> String {
+        let digest = SHA256.hash(data: Data(id.utf8))
+        return "ev_" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     struct EventRecord: Equatable {
@@ -27,6 +61,7 @@ enum AssistantCalendarQuery {
         let showsAsFree: Bool
         let joinURL: String?
         let alsoOnCalendars: [String]
+        let attendees: [AttendeeRecord]
 
         init(
             id: String? = nil,
@@ -44,7 +79,8 @@ enum AssistantCalendarQuery {
             othersAllDeclined: Bool = false,
             showsAsFree: Bool = false,
             joinURL: String? = nil,
-            alsoOnCalendars: [String] = []
+            alsoOnCalendars: [String] = [],
+            attendees: [AttendeeRecord] = []
         ) {
             self.id = id
             self.title = title
@@ -62,6 +98,7 @@ enum AssistantCalendarQuery {
             self.showsAsFree = showsAsFree
             self.joinURL = joinURL
             self.alsoOnCalendars = alsoOnCalendars
+            self.attendees = attendees
         }
     }
 
@@ -257,6 +294,7 @@ enum AssistantCalendarQuery {
     }
 
     struct FormattedItem: Equatable {
+        let eventKey: String?
         let title: String
         let date: String
         let weekday: String
@@ -275,6 +313,51 @@ enum AssistantCalendarQuery {
         let showsAsFree: Bool
         let joinURL: String?
         let alsoOnCalendars: [String]
+        let attendees: [AttendeeRecord]
+
+        init(
+            eventKey: String? = nil,
+            title: String,
+            date: String,
+            weekday: String,
+            isAllDay: Bool,
+            start: String?,
+            end: String?,
+            time: String?,
+            endDate: String?,
+            calendar: String?,
+            location: String?,
+            skipped: Bool,
+            syncState: String?,
+            isRecurring: Bool,
+            myResponse: String?,
+            othersAllDeclined: Bool,
+            showsAsFree: Bool,
+            joinURL: String?,
+            alsoOnCalendars: [String],
+            attendees: [AttendeeRecord] = []
+        ) {
+            self.eventKey = eventKey
+            self.title = title
+            self.date = date
+            self.weekday = weekday
+            self.isAllDay = isAllDay
+            self.start = start
+            self.end = end
+            self.time = time
+            self.endDate = endDate
+            self.calendar = calendar
+            self.location = location
+            self.skipped = skipped
+            self.syncState = syncState
+            self.isRecurring = isRecurring
+            self.myResponse = myResponse
+            self.othersAllDeclined = othersAllDeclined
+            self.showsAsFree = showsAsFree
+            self.joinURL = joinURL
+            self.alsoOnCalendars = alsoOnCalendars
+            self.attendees = attendees
+        }
 
         var dictionary: [String: Any] {
             var dict: [String: Any] = [
@@ -283,6 +366,7 @@ enum AssistantCalendarQuery {
                 "weekday": weekday,
                 "isAllDay": isAllDay,
             ]
+            if let eventKey, !eventKey.isEmpty { dict["eventKey"] = eventKey }
             if let start { dict["start"] = start }
             if let end { dict["end"] = end }
             if let time { dict["time"] = time }
@@ -297,6 +381,7 @@ enum AssistantCalendarQuery {
             if showsAsFree { dict["showsAsFree"] = true }
             if let joinURL, !joinURL.isEmpty { dict["joinURL"] = joinURL }
             if !alsoOnCalendars.isEmpty { dict["alsoOnCalendars"] = alsoOnCalendars }
+            if !attendees.isEmpty { dict["attendees"] = attendees.map(\.dictionary) }
             return dict
         }
     }
@@ -368,11 +453,106 @@ enum AssistantCalendarQuery {
         let contentTokens = rawTokens.filter { !stopwords.contains($0) }
         let wanted = contentTokens.isEmpty ? rawTokens : contentTokens
 
-        let haystackTokens = ([event.title, event.location, event.details, event.calendarTitle].compactMap { $0 } + event.alsoOnCalendars)
+        let haystackTokens = ([event.title, event.location, event.details, event.calendarTitle].compactMap { $0 }
+            + event.alsoOnCalendars
+            + event.attendees.flatMap { [$0.name, $0.email].compactMap { $0 } })
             .flatMap { foldedTokens($0) }
         return wanted.allSatisfy { token in
             haystackTokens.contains { $0.hasPrefix(token) }
         }
+    }
+
+    enum TargetMatch: Equatable {
+        case unique(EventRecord)
+        case ambiguous([EventRecord])
+        case notFound
+    }
+
+    static func resolveCalendar(
+        named query: String,
+        in calendars: [(id: String, title: String)]
+    ) -> (id: String, title: String)? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let foldedQuery = foldedTokens(trimmed)
+        let exact = calendars.filter {
+            $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                == trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        }
+        if exact.count == 1 { return exact[0] }
+        guard !foldedQuery.isEmpty else { return nil }
+        let tokenMatches = calendars.filter { cal in
+            let calTokens = foldedTokens(cal.title)
+            return foldedQuery.allSatisfy { q in calTokens.contains { $0.hasPrefix(q) } }
+        }
+        return tokenMatches.count == 1 ? tokenMatches[0] : nil
+    }
+
+    static func resolveEventTarget(
+        eventKey: String?,
+        eventTitle: String?,
+        eventDay: String?,
+        in events: [EventRecord],
+        now: Date = Date(),
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> TargetMatch {
+        var seen = Set<DedupKey>()
+        var deduped: [EventRecord] = []
+        for event in events {
+            let key: DedupKey
+            if let id = event.id?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+                key = .id(id)
+            } else {
+                key = .fallback(FallbackDedupKey(
+                    title: event.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
+                    startSeconds: Int(event.start.timeIntervalSince1970),
+                    endSeconds: Int((event.end ?? event.start).timeIntervalSince1970),
+                    isAllDay: event.isAllDay,
+                    calendarTitle: (event.calendarTitle ?? "").lowercased()
+                ))
+            }
+            if seen.insert(key).inserted { deduped.append(event) }
+        }
+
+        if let rawKey = eventKey?.trimmingCharacters(in: .whitespacesAndNewlines), !rawKey.isEmpty {
+            let matches = deduped.filter { event in
+                guard let id = event.id?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { return false }
+                return AssistantCalendarQuery.eventKey(for: id) == rawKey
+            }.sorted(by: compareEvents)
+            if matches.count == 1 { return .unique(matches[0]) }
+            if matches.count > 1 { return .ambiguous(matches) }
+            return .notFound
+        }
+
+        var candidates = deduped
+        if let rawDay = eventDay?.trimmingCharacters(in: .whitespacesAndNewlines), !rawDay.isEmpty {
+            let key = AssistantLocalDay.key(rawDay, now: now, calendar: calendar)
+            guard let dayStart = try? parseDay(key, calendar: calendar),
+                  let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else {
+                return .notFound
+            }
+            candidates = candidates.filter { event in
+                let effectiveEnd = (event.end.flatMap { $0 > event.start ? $0 : nil }) ?? event.start.addingTimeInterval(1)
+                return event.start < dayEnd && effectiveEnd > dayStart
+            }
+        }
+
+        guard let rawTitle = eventTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTitle.isEmpty else {
+            return .notFound
+        }
+        let foldedTarget = rawTitle.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let exact = candidates.filter {
+            $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) == foldedTarget
+        }.sorted(by: compareEvents)
+        if exact.count == 1 { return .unique(exact[0]) }
+        if exact.count > 1 { return .ambiguous(exact) }
+
+        let tokenMatches = candidates.filter { matchesQuery($0, query: rawTitle) }.sorted(by: compareEvents)
+        if tokenMatches.count == 1 { return .unique(tokenMatches[0]) }
+        if tokenMatches.count > 1 { return .ambiguous(tokenMatches) }
+        return .notFound
     }
 
     static func matchesCalendar(_ event: EventRecord, calendar calendarFilter: String) -> Bool {
@@ -503,8 +683,6 @@ enum AssistantCalendarQuery {
         displayTimeFormatter.timeZone = calendar.timeZone
         displayTimeFormatter.dateFormat = "h:mm a"
 
-        // Evaluate overlaps across all busy timed events in the window so filtered views
-        // (query/calendar) still surface conflicts between matched events and other events.
         let windowBusyTimed = windowDeduped.filter { entry in
             let event = entry.event
             guard !event.isAllDay, !event.showsAsFree, !event.skipped,
@@ -542,6 +720,9 @@ enum AssistantCalendarQuery {
         let formattedItems = slice.map { event -> FormattedItem in
             let dateKey = dayKey(event.start, calendar: calendar)
             let weekday = weekdayFormatter.string(from: event.start)
+            let opaqueKey: String? = event.id
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { $0.isEmpty ? nil : AssistantCalendarQuery.eventKey(for: $0) }
             if event.isAllDay {
                 var endDateKey: String?
                 if let end = event.end,
@@ -552,6 +733,7 @@ enum AssistantCalendarQuery {
                     }
                 }
                 return FormattedItem(
+                    eventKey: opaqueKey,
                     title: event.title,
                     date: dateKey,
                     weekday: weekday,
@@ -569,7 +751,8 @@ enum AssistantCalendarQuery {
                     othersAllDeclined: event.othersAllDeclined,
                     showsAsFree: event.showsAsFree,
                     joinURL: event.joinURL,
-                    alsoOnCalendars: event.alsoOnCalendars
+                    alsoOnCalendars: event.alsoOnCalendars,
+                    attendees: event.attendees
                 )
             } else {
                 let startClock = timeFormatter.string(from: event.start)
@@ -584,6 +767,7 @@ enum AssistantCalendarQuery {
                     endDateKey = nil
                 }
                 return FormattedItem(
+                    eventKey: opaqueKey,
                     title: event.title,
                     date: dateKey,
                     weekday: weekday,
@@ -601,7 +785,8 @@ enum AssistantCalendarQuery {
                     othersAllDeclined: event.othersAllDeclined,
                     showsAsFree: event.showsAsFree,
                     joinURL: event.joinURL,
-                    alsoOnCalendars: event.alsoOnCalendars
+                    alsoOnCalendars: event.alsoOnCalendars,
+                    attendees: event.attendees
                 )
             }
         }

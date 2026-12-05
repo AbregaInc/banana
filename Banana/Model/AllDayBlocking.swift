@@ -1,9 +1,5 @@
 import Foundation
 
-/// "Block this day": your copy of an all-day event marked Busy — or Free again — so the day is
-/// blocked here, in what Calendly and anyone else sees of your calendars, and on your other
-/// calendars (write-back copies a Busy all-day event; docs/design/ALL-DAY-EVENTS.md). Shown at
-/// once, written to Google, put back if Google says no; Undo after.
 @MainActor
 enum AllDayBlocking {
     static func set(_ meeting: MeetingInfo, busy: Bool) {
@@ -29,7 +25,6 @@ enum AllDayBlocking {
         }
     }
 
-    /// "Saturday blocked for Sam & Ana Fun Day Trip" / "… no longer blocks Saturday".
     static func message(_ meeting: MeetingInfo, busy: Bool, calendar: Calendar = .current) -> String {
         let days = AllDayEvents.days(from: meeting.start, to: meeting.end ?? meeting.start.addingTimeInterval(86_400),
                                      calendar: calendar)
@@ -42,9 +37,6 @@ enum AllDayBlocking {
     }
 }
 
-/// "Hide in Banana": an all-day event off Banana's calendar by title — so a birthday stays hidden
-/// every year. Google won't let an app delete a birthday (they come from Google Contacts), so
-/// hiding is how one goes. Synced; Settings › All-day events lists what's hidden. Undo after.
 @MainActor
 enum AllDayHiding {
     static func hide(_ meeting: MeetingInfo) {

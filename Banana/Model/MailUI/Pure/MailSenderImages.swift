@@ -2,26 +2,11 @@
 import Foundation
 import ImageIO
 
-/// A sender's picture, as Banana Cloud found it (MAIL-UX "Sender images"): the face's monogram is
-/// drawn at once and stays when there is none; a picture, when one comes, is laid over it.
-///
-/// The device never asks Gravatar, a brand or Google: it asks the service which picture each
-/// address has (`lookup`, many at once) and fetches the bytes of an id it does not hold yet
-/// (`bytes`). An id is the hash of the bytes, so a file once held is right for good.
-///
-/// - Many rows asking at once make one request: asks within `gather` of each other go together,
-///   at most 50 addresses, and two asks for one address share one answer.
-/// - What the service said is kept, so the next launch asks nothing it already knows: a picture
-///   for `knownFor`, "none" for `noneFor`. A "still looking" is asked again shortly, twice at most.
-/// - Bytes are kept on disk, the least recently shown first to go past `diskLimit`; decoded
-///   pictures are kept by `MailPictureLoader` (memory) and in `memory` for a row's first frame.
 actor MailSenderImages {
     enum Answer: Equatable, Sendable { case image(String), none, pending }
 
     struct Service: Sendable {
-        /// The service's answer for these addresses (lower-cased), one per address it knew.
         var lookup: @Sendable ([String]) async throws -> [String: Answer]
-        /// The bytes of an image id; nil when the service has none.
         var bytes: @Sendable (String) async throws -> Data?
     }
 
@@ -53,8 +38,6 @@ actor MailSenderImages {
     private var downloads: [String: Task<Data?, Never>] = [:]
     private var saveScheduled = false
 
-    /// Decoded pictures by "address#px", read synchronously by a row for its first frame, so a row
-    /// scrolled back into view shows its picture without a monogram flash. Thread-safe (NSCache).
     nonisolated static let memory: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
         cache.totalCostLimit = 8 * 1024 * 1024
@@ -74,12 +57,10 @@ actor MailSenderImages {
         address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// The picture already decoded for this address at this size, without waiting.
     nonisolated static func cached(_ address: String, px: Int) -> CGImage? {
         memory.object(forKey: "\(key(address))#\(px)" as NSString)
     }
 
-    /// The picture for an address, at most `px` on its long side; nil to keep the monogram.
     func image(for address: String, px: Int) async -> CGImage? {
         let address = Self.key(address)
         guard address.contains("@") else { return nil }
@@ -87,16 +68,12 @@ actor MailSenderImages {
         let generation = permissionGeneration
         guard let id = await imageID(for: address), !Task.isCancelled,
               let bytes = await data(for: id), !Task.isCancelled else { return nil }
-        // The bytes are in hand before the decoder's two slots are taken: a download never holds one.
         let image = await MailPictureLoader.shared.image(key: "sender-\(id)", maxPixel: px) { bytes }
         guard generation == permissionGeneration else { return nil }
         if let image { Self.memory.setObject(image, forKey: "\(address)#\(px)" as NSString, cost: image.bytesPerRow * image.height) }
         return image
     }
 
-    // MARK: - Which picture
-
-    /// The image id the service gave this address, asking it when what is kept is stale.
     func imageID(for address: String) async -> String? {
         loadIfNeeded()
         if let entry = known[address], fresh(entry) { return entry.image }
@@ -119,7 +96,6 @@ actor MailSenderImages {
         Task { await flush() }
     }
 
-    /// Sends what was queued, `mostPerAsk` at a time, until nothing is.
     private func flush() async {
         try? await Task.sleep(for: Self.gather)
         while !queued.isEmpty {
@@ -155,7 +131,6 @@ actor MailSenderImages {
             for address in pending { failedAt[address] = now(); settle(address, known[address]?.image) }
             return
         }
-        // Still being found: asked again shortly, without holding up the next batch.
         Task {
             try? await Task.sleep(for: self.pendingDelay)
             await self.ask(pending, retriesLeft: retriesLeft - 1)
@@ -166,8 +141,6 @@ actor MailSenderImages {
         for continuation in waiting.removeValue(forKey: address) ?? [] { continuation.resume(returning: id) }
     }
 
-    // MARK: - The bytes, on disk
-
     func data(for id: String) async -> Data? {
         guard id.count == 64, id.allSatisfy(\.isHexDigit) else { return nil }
         let file = directory.appendingPathComponent(id)
@@ -177,19 +150,19 @@ actor MailSenderImages {
         }
         if let running = downloads[id] { return await running.value }
         let service = self.service
-        let task = Task<Data?, Never> { try? await service.bytes(id) }
-        downloads[id] = task
-        let data = await task.value
-        downloads[id] = nil
-        if let data {
+        let directory = self.directory
+        let task = Task<Data?, Never> {
+            defer { self.downloads[id] = nil }
+            guard let data = try? await service.bytes(id) else { return nil }
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try? data.write(to: file, options: .atomic)
-            trimDisk()
+            self.trimDisk()
+            return data
         }
-        return data
+        downloads[id] = task
+        return await task.value
     }
 
-    /// Keeps the folder under `diskLimit`, removing the files shown longest ago.
     func trimDisk() {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
@@ -205,8 +178,6 @@ actor MailSenderImages {
             total -= size
         }
     }
-
-    // MARK: - What the service said, kept
 
     private var indexFile: URL { directory.appendingPathComponent("index.json") }
 
@@ -229,15 +200,12 @@ actor MailSenderImages {
 
     func save() {
         saveScheduled = false
-        // What has gone stale is dropped rather than kept.
         let kept = known.filter { fresh($0.value) }
         guard let data = try? JSONEncoder().encode(kept) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: indexFile, options: .atomic)
     }
 
-    /// An explicit consent change invalidates positive/negative address resolutions.
-    /// Immutable image bytes stay reusable; old in-flight answers cannot restore stale decisions.
     func permissionsDidChange() {
         loadIfNeeded()
         permissionGeneration &+= 1
@@ -246,7 +214,6 @@ actor MailSenderImages {
         save()
     }
 
-    /// For tests: what is kept for an address.
     func knownEntry(_ address: String) -> Known? { loadIfNeeded(); return known[Self.key(address)] }
 }
 

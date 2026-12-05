@@ -1,12 +1,7 @@
 import CoreGraphics
 import XCTest
 
-/// A photographed Nutrition Facts panel, put back into its rows before it's parsed
-/// (`TextRows`, `NutritionLabelReader.label`). Text recognition hands back "Calories" and its big
-/// "210" as two pieces, the number first because its top is higher — and the same for "Serving
-/// size" and its bold "1 cup (140g)" — so no photographed label was ever read (15 Oct 2026).
 final class LabelRowsTests: XCTestCase {
-    /// Pieces as Mac Vision returned them off a drawn label: left, top, right, bottom, 0–1, top down.
     private let label: [(String, CGRect)] = [
         ("Nutrition Facts", CGRect(x: 0.05, y: 0.03, width: 0.75, height: 0.06)),
         ("About 3 servings per container", CGRect(x: 0.05, y: 0.11, width: 0.5, height: 0.025)),
@@ -21,8 +16,6 @@ final class LabelRowsTests: XCTestCase {
         ("Protein 5g", CGRect(x: 0.05, y: 0.47, width: 0.22, height: 0.024)),
     ]
 
-    /// The pieces as Vision reports them: corners, turned `degrees` about the middle of an image
-    /// `aspect` wide for each unit tall.
     private func pieces(turned degrees: Double = 0, aspect: Double = 0.6) -> [TextRows.Piece] {
         let a = degrees * .pi / 180
         func turn(_ x: Double, _ y: Double) -> CGPoint {
@@ -60,7 +53,6 @@ final class LabelRowsTests: XCTestCase {
         XCTAssertTrue(rows.contains("About 3 servings per container"), "\(rows)")
     }
 
-    /// Read piece by piece, as before: the number before its name is found too.
     func testTheParserFindsANumberPrintedBeforeItsName() throws {
         let parsed = try XCTUnwrap(NutritionLabelParser.parse(label.map(\.0)))
         XCTAssertEqual(parsed.servingLabel, "1 cup")
@@ -69,7 +61,6 @@ final class LabelRowsTests: XCTestCase {
     }
 }
 
-/// Choosing between the parser's reading of a panel and the model's (`LabelCheck`).
 final class LabelCheckTests: XCTestCase {
     private let printed = """
         Nutrition Facts
@@ -88,42 +79,40 @@ final class LabelCheckTests: XCTestCase {
     }
 
     func testTheParsersReadingWinsWhenItHoldsUp() {
-        let model = label(kcal: 200)   // misread, but it adds up too
+        let model = label(kcal: 200)
         XCTAssertEqual(LabelCheck.choose(parsed: label(), read: model, printed: printed), label())
     }
 
     func testWhatTheParserMissedIsTakenFromTheModelWhenPrinted() {
-        let parsed = label(protein: 0, servings: nil)   // the protein line and the servings line weren't read
+        let parsed = label(protein: 0, servings: nil)
         XCTAssertEqual(LabelCheck.choose(parsed: parsed, read: label(), printed: printed), label())
     }
 
     func testANumberThatIsntPrintedIsntTaken() {
         let parsed = label(protein: 0)
-        let model = label(protein: 6)   // "6" is nowhere on the label
+        let model = label(protein: 6)
         XCTAssertEqual(LabelCheck.choose(parsed: parsed, read: model, printed: printed)?.perServing.proteinGrams, 0)
     }
 
     func testTheModelsReadingIsUsedWhenTheParsersDoesntAddUp() {
-        let misread = label(kcal: 2_10)   // fine
+        let misread = label(kcal: 2_10)
         XCTAssertEqual(LabelCheck.choose(parsed: misread, read: nil, printed: printed), misread)
-        // The parser took the % Daily Value for the fat: 4 g of fat, 15 g carbs — 210 kcal doesn't add up.
         let wrong = label(fat: 4, carbs: 15)
         XCTAssertFalse(LabelCheck.holds(wrong, numbers: LabelCheck.printedNumbers(printed)))
         XCTAssertEqual(LabelCheck.choose(parsed: wrong, read: label(), printed: printed), label())
     }
 
     func testANumberTheModelMadeUpIsntBelieved() {
-        let invented = label(grams: 150)   // no "150" on the label
+        let invented = label(grams: 150)
         XCTAssertNil(LabelCheck.choose(parsed: nil, read: invented, printed: printed))
     }
 
     func testWithoutAModelTheParsersReadingIsUsedAsItIs() {
-        let odd = label(kcal: 90)   // doesn't add up, but it's all there is
+        let odd = label(kcal: 90)
         XCTAssertEqual(LabelCheck.choose(parsed: odd, read: nil, printed: printed), odd)
     }
 
     func testCaloriesWithTheirMacrosMissingDontAddUp() {
-        // Peas: 60 kcal, 0 g fat, 11 g carbs, 4 g protein.
         XCTAssertTrue(LabelCheck.addsUp(NutritionMacros(calories: 60, proteinGrams: 4, carbohydrateGrams: 11, fatGrams: 0)))
         XCTAssertFalse(LabelCheck.addsUp(NutritionMacros(calories: 210)), "calories and nothing else, as a half-read label")
         XCTAssertTrue(LabelCheck.addsUp(NutritionMacros(calories: 10)), "a few calories needn't come with macros")
@@ -135,7 +124,6 @@ final class LabelCheckTests: XCTestCase {
         XCTAssertFalse(LabelCheck.settled(label(fat: 4, carbs: 15), printed: printed), "doesn't add up")
     }
 
-    /// A small package's one-paragraph label.
     func testTheOneParagraphLabel() throws {
         let parsed = try XCTUnwrap(NutritionLabelParser.parse([
             "Nutrition Facts",

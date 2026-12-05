@@ -9,8 +9,6 @@ struct GoogleConsentResult: Sendable {
 }
 enum GoogleConsentError: Error { case noWindow, cancelled, notConfigured, failed }
 
-/// Credentials and consent are independent of Calendar. The app adapter supplies only
-/// connected identities, client configuration, and Google's existing consent presenter.
 @MainActor
 final class MailGoogleAccess: MailAccountAccess {
     nonisolated final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {

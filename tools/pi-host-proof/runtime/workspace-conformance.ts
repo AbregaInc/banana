@@ -25,14 +25,14 @@ export async function runWorkspaceConformance() {
       ...(fields.sourceRequest ? { sourceRequest: fields.sourceRequest } : {}),
     };
   };
-  const extension = workspaceExtension(native, () => 'a3a38a30-85ce-4bdb-8740-205576446310', (api, context) => workspaceRequestText(harness, api, context));
+  const extension = workspaceExtension(native, () => 'a3a38a30-85ce-4bdb-8740-205576446310', (api, context) => workspaceRequestText(harness, api, context), true);
   registry.install(extension);
   const open = async () => Harness.open(await SqliteStorage.open(new NativeDatabase()), { models, registry }, ctx);
   let harness = await open();
   try {
     check(
       (extension.tools ?? []).every((t) => (JSON.parse(nativeModelValidateSchema(JSON.stringify(t.parameters))) as { ok: boolean }).ok),
-      'All workspace tool schemas translate for Apple models',
+      'All 13 workspace tool schemas translate cleanly for Apple models',
     );
     const root = await harness.root(ctx);
     const id = root.id;
@@ -119,6 +119,41 @@ export async function runWorkspaceConformance() {
     await harness.close(ctx);
     harness = await open();
     check(((await harness.snapshot(WorkspaceDoc, id, ctx))?.action as WorkspaceAction | null)?.sourceRequest === 'Find breakfast', 'Draft provenance survives cold reopen');
+
+    await updateWorkspace(harness, id, { revision: 3, kind: 'event', title: 'Sync', batchId: 'b1', batchIndex: 1 }, 'batch-1', native, ctx);
+    await updateWorkspace(harness, id, { revision: 3, kind: 'mailDraft', title: 'Email Sam', batchId: 'b1', batchIndex: 0 }, 'batch-0', native, ctx);
+    const batched = await harness.snapshot(WorkspaceDoc, id, ctx);
+    check(
+      batched?.revision === 5 &&
+        batched.actions?.length === 2 &&
+        (batched.actions[0] as WorkspaceAction).id === 'batch-0' &&
+        (batched.actions[1] as WorkspaceAction).id === 'batch-1' &&
+        (batched.action as WorkspaceAction | null)?.id === 'batch-0',
+      'Batched multi-draft commits deterministically in batchIndex order regardless of arrival order',
+    );
+
+    await updateWorkspace(harness, id, { revision: 5, kind: 'dismiss', actionId: 'batch-0' }, 'dismiss-one', native, ctx);
+    const afterPartialDismiss = await harness.snapshot(WorkspaceDoc, id, ctx);
+    check(
+      afterPartialDismiss?.revision === 6 &&
+        afterPartialDismiss.actions?.length === 1 &&
+        (afterPartialDismiss.actions[0] as WorkspaceAction).id === 'batch-1' &&
+        (afterPartialDismiss.action as WorkspaceAction | null)?.id === 'batch-1',
+      'Per-card dismiss removes only that action and advances primary action',
+    );
+
+    let lateBatchRejected = false;
+    try {
+      await updateWorkspace(harness, id, { revision: 3, kind: 'note', title: 'Stale', batchId: 'b1', batchIndex: 2 }, 'batch-stale', native, ctx);
+    } catch {
+      lateBatchRejected = true;
+    }
+    check(lateBatchRejected, 'Stale batch call fails after dismiss clears the batch');
+
+    await updateWorkspace(harness, id, { revision: 6, kind: 'dismiss' }, 'dismiss-all', native, ctx);
+    const cleared = await harness.snapshot(WorkspaceDoc, id, ctx);
+    check(cleared?.revision === 7 && cleared.action === null && (cleared.actions?.length ?? 0) === 0, 'Full dismiss clears all queued actions');
+
     return { passed: true, total: results.length, results };
   } finally {
     await harness.close(ctx);

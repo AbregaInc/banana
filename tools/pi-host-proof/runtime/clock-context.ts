@@ -5,7 +5,6 @@ export interface NativeClockSnapshot {
   utcOffsetSeconds: number;
 }
 
-// A new clock snapshot belongs to each submitted turn, never to conversation creation.
 export function clockInstructions(clock: NativeClockSnapshot): string {
   return '<current-clock>' + JSON.stringify(clock) + '</current-clock>\nResolve today/tomorrow/yesterday against this turn’s device date and timezone, even if the conversation began on an earlier day. Prior agenda dates are historical results. Preserve relative day names for native tools; do not calculate an ISO date.';
 }

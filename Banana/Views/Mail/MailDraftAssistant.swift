@@ -7,8 +7,6 @@ enum MailDraftAssistant {
 
     static var isAvailable: Bool { ShellAssistant.isAvailable }
 
-    /// Keep the backend fixed for this request, including evidence continuations. Only
-    /// same-device providers receive composer mail. A paired chat grant is not a mail grant.
     @MainActor
     static func write(instruction: String, context: MailComposerModel.AssistantDraftContext,
                       body: String, source: MailLiveSource? = nil, thinking: MailAIThinking = .off,
@@ -24,8 +22,6 @@ enum MailDraftAssistant {
         }
     }
 
-    /// Drafts come from Banana's Pi with the banana-mail tools. A picker outcome carries the owner's
-    /// questions for the composer. Manual drafts think off; the overnight pass passes .low.
     @MainActor
     static func reply(instruction: String, context: MailComposerModel.AssistantDraftContext,
                       body: String, source: MailLiveSource? = nil, thinking: MailAIThinking = .off,
@@ -35,7 +31,6 @@ enum MailDraftAssistant {
                            thinking: thinking, model: model, generate: selectedProvider).outcome
     }
 
-    /// `reply` with how the outcome was made: the model, the thinking level and the tools that ran.
     @MainActor
     static func replyRun(instruction: String, context: MailComposerModel.AssistantDraftContext,
                          body: String, source: MailLiveSource? = nil, thinking: MailAIThinking = .off,
@@ -98,8 +93,6 @@ enum MailDraftAssistant {
                               [.reply, .replyAll].contains(envelope.mode) else {
                             throw NeedsInput(message: "Name the earlier email you want to use in your instructions.")
                         }
-                        // An earlier one-to-one exchange with this sender can contain
-                        // details that a new Cc recipient in this thread has never seen.
                         let ownAddresses = source.accounts.first(where: { $0.id == conversation.account })?
                             .identities.map { $0.address.lowercased() } ?? []
                         let priorAudience = Set(ownAddresses + [conversation.account.lowercased(), message.from.address.lowercased()])
@@ -126,8 +119,6 @@ enum MailDraftAssistant {
                             case (.attachments, "attachment"):
                                 return item.threadID == conversation.thread && item.messageID == selected.message
                             case (.thread, "selectedMessage"):
-                                // The automatic history read may also carry earlier mail with the same
-                                // correspondent from other threads; it is marked for independent verification.
                                 if item.threadID != conversation.thread { return precedingOnly && item.recoveredThreadMessage }
                                 return !precedingOnly || item.messageID != selected.message
                             default: return false

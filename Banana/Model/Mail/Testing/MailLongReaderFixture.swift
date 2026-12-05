@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC && (STRESS_DEVICE_AUDIT || MAIL_ENGINE_HARNESS)
 import Foundation
 
-/// Input shared by the physical reader test and the host disk replay.
 enum MailLongReaderFixture {
     static let paragraphs = 1200
     static let messageID = "long-reader~1"

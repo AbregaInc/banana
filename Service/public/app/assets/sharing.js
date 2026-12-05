@@ -1,5 +1,4 @@
 import { shareFeedControls } from './share-feeds.js';
-// Owner controls only. Preview opens the normal viewer against the server's guest projection.
 const sections = {
   personalPlan: ['Routines & reminders', 'Your own routines, alarms and day plans.'],
   workouts: ['Workouts', 'Recorded sessions, Apple Health workout history and workout plans.'],

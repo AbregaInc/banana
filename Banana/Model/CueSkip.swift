@@ -1,9 +1,5 @@
 import Foundation
 
-/// Skipping one routine moment, or bringing it back, from any menu or sheet. The calendar shows it
-/// at once — struck through and faded — and a toast says what happened, with Undo; the timeline
-/// catches up behind. Before, nothing on screen changed until the recompute landed a few seconds
-/// later, so a skip looked as if it hadn't worked.
 @MainActor
 enum CueSkip {
     static func skip(_ occurrence: Occurrence) { set(occurrence, skipped: true) }

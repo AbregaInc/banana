@@ -11,7 +11,7 @@
 #   tools/preflight.sh --skip ios-stable,unit   # leave steps out (names as in the summary)
 #   tools/preflight.sh --dry-run                # print the steps and commands only
 #
-# Steps (Beta): clean tree, xcodegen, iOS Beta Release build, the Stable iOS archive (Email off,
+# Steps (Beta): clean tree, xcodegen, the repo-rule and tool tests (tools/tests), iOS Beta Release build, the Stable iOS archive (Email off,
 # then the strict tools/check-release.sh), the Mac Beta direct archive and export (with its check),
 # unit tests in Debug and optimized (`unit`, `unit-optimized`), and the Service tests when
 # Service/ changed since the last release tag. Stable swaps the iOS Beta build for the Mac
@@ -48,11 +48,6 @@ build=${build:-$(next_build)}
 version=${version:-$(last_release_version)}
 version=${version:-$(project_setting MARKETING_VERSION)}
 export BANANA_TESTFLIGHT_VERSION="$version"
-# The default unit set: the whole BananaTests target on the phone simulator (4,000-odd tests),
-# run twice. `unit` is Debug: its build is the cached one ui-tests.sh shares, and only Debug stops
-# at the main-thread and other Debug-only traps. `unit-optimized` is the Release BananaModelTests
-# scheme: the component cost budgets are set for optimized code, so they are enforced there and
-# report "not measured in an unoptimized build" in Debug (BananaTests/CostBudget.swift).
 [ ${#tests[@]} -gt 0 ] || tests=(BananaTests)
 
 OUT=${PREFLIGHT_OUT:-.build/preflight}
@@ -76,6 +71,7 @@ clean_tree() {
 }
 check clean-tree clean_tree
 check xcodegen run xcodegen generate
+check tools-tests run python3 -m unittest discover -s tools/tests
 
 if [ "$channel" = appstore ]; then
   check ios-appstore run tools/testflight.sh ios "$build" check appstore
@@ -114,7 +110,6 @@ unit_tests() {  # unit_tests CONFIGURATION SCHEME
     -derivedDataPath .build/sim -resultBundlePath "$result" -collect-test-diagnostics never "${only[@]}" \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300
   local rc=$?
-  # A simulator this run booted goes down again; one that was already up stays for its owner.
   [ "$booted" = 1 ] || [ "$DRY_RUN" = 1 ] || xcrun simctl shutdown "$BANANA_SIM_PHONE" 2>/dev/null
   if [ "$DRY_RUN" != 1 ] && [ -d "$result" ]; then
     xcrun xcresulttool get test-results summary --path "$result" 2>/dev/null | python3 -c '
@@ -137,7 +132,6 @@ service_tests() {
     return 0
   fi
   say "  Service/ changed since ${tag:-the first release}"
-  # npm runs inside Service/ so a version manager (Volta) picks the Node it pins there.
   [ -d Service/node_modules ] || (cd Service && run npm ci) || return 1
   (cd Service && run npm test)
 }

@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Bounded keyset reads from writer-prepared membership. Retained history stays on disk;
-/// the caller supplies the last key to continue without OFFSET or retaining prior pages.
 struct MailIndexReader: Sendable {
     let stores: MailStores
     enum Failure: Error { case invalidLimit, unsupportedGroup, corruptSummary }
@@ -21,8 +19,6 @@ struct MailIndexReader: Sendable {
         try readPage(request, in: db, includingBoundary: includingBoundary, lookAhead: false).rows
     }
 
-    /// The visible rows, loading count and continuation come from one database snapshot.
-    /// A row beyond the boundary only establishes that another page exists.
     func listWindow(_ request: PageRequest) async throws -> (rows: [IndexRow], total: MailCount, stillLoading: Int, hasMore: Bool) {
         try await stores.index.read { db in
             let page = try Self.readPage(request, in: db, includingBoundary: false, lookAhead: true)
@@ -81,7 +77,6 @@ struct MailIndexReader: Sendable {
         let base = "\(scope.from) WHERE \(predicates.joined(separator: " AND "))"
         let values = StatementArguments([viewPK] + arguments)
         if scope.fromThreads {
-            // Every row of a small scope is read once, so one pass counts all three.
             let unread = includeUnread ? "count(*) FILTER (WHERE v.unread=1 AND v.sort_key > 0)" : "0"
             let row = try Row.fetchOne(db, sql: """
                 SELECT count(*) FILTER (WHERE v.sort_key > 0), \(unread),
@@ -91,23 +86,13 @@ struct MailIndexReader: Sendable {
             return ViewCounts(unread: row?[1] ?? 0, total: MailCount(value: min(10000, total), isAtLeast: total > 10000), stillLoading: row?[2] ?? 0)
         }
         let total = try Int.fetchOne(db, sql: "SELECT count(*) FROM (SELECT 1 \(base) AND v.sort_key > 0 LIMIT 10001)", arguments: values) ?? 0
-        // Unread counts what the list shows: a conversation known only by id (a stub, key <= 0)
-        // is not listed, so it is not counted either. The badge and the Inbox number read this.
         let unread = includeUnread ? try Int.fetchOne(db, sql: "SELECT count(*) \(base) AND v.unread=1 AND v.sort_key > 0", arguments: values) ?? 0 : 0
         let loading = try Int.fetchOne(db, sql: "SELECT count(*) \(base) AND v.sort_key <= 0", arguments: values) ?? 0
         return ViewCounts(unread: unread, total: MailCount(value: min(10000, total), isAtLeast: total > 10000), stillLoading: loading)
     }
 
-    /// The accounts a read may show, applied before paging and counting, never by filtering an
-    /// already limited result. Which side the read starts from follows the scope's size: a view
-    /// is walked in its order and stops at the page's last row, which costs a few rows when the
-    /// scope fills the view and every row of the view when the scope is a small part of it, at the
-    /// far end. So a scope of at most `threadSideBound` conversations is read from its own threads
-    /// (the account's index, then each one's place in the view, sorted), and anything larger from
-    /// the view. Both give the same rows in the same order.
     struct Scope {
         static let threadSideBound = 10_000
-        /// nil: every account. Empty: none.
         let accounts: [Int64]?
         let fromThreads: Bool
         var isEmpty: Bool { accounts?.isEmpty == true }
@@ -127,7 +112,6 @@ struct MailIndexReader: Sendable {
             fromThreads = size <= Self.threadSideBound
         }
 
-        /// The view's key is the first parameter of `from` and `view` together, in either shape.
         var view: String { fromThreads ? "1" : "v.view_pk = ?" }
         var from: String {
             fromThreads
@@ -154,8 +138,6 @@ struct MailIndexReader: Sendable {
         }
     }
 
-    /// Apply account scope before paging/counting, never by filtering an already
-    /// limited result. An explicit empty set means no accounts, not all accounts.
     static func constrainAccounts(_ accounts: Set<String>?, predicates: inout [String],
                                   arguments: inout [(any DatabaseValueConvertible)?]) {
         guard let accounts else { return }

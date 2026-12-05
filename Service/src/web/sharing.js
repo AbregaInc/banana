@@ -2,15 +2,14 @@ import { readText, TOO_LARGE } from "../body.js";
 import { sharingFeeds } from "./sharing-feeds.js";
 import { contentVersion } from "./status.js";
 import { CATALOG } from '../catalog.js';
-import { hmacHex, newId } from '../crypto.js';
+import { newId } from '../crypto.js';
+import { derivedKey, purposeHmac } from '../derived-keys.js';
 import { personalSpace } from '../sync-routes.js';
 import { canRead } from '../booking/busy.js';
 import { calendarSettings } from './calendar.js';
 import { GoogleRefused } from '../google.js';
 import { lzfseDecompress } from '../../public/app/assets/vendor/lzfse.js';
-const MOST_SNAPSHOT_BYTES = 8 * 1024 * 1024;   // a packed Health snapshot the Worker decodes
-// What it may decode to. Its buffer starts at four times the packed size and grows only as far as
-// the bytes really need, so a small snapshot never takes this much.
+const MOST_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MOST_SNAPSHOT_DECODED = 24 * 1024 * 1024;
 import { allowedTypes, allowedViews, feedAccess, calendarKey, normalizePolicy, policyExpired, projectHealthSnapshot, sharedCalendar } from './sharing-policy.js';
 
@@ -47,8 +46,6 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
     if (policy.calendars.length) {
       const choices = await calendarChoices(c);
       const available = new Set(choices.accounts.flatMap(a => a.calendars.map(cal => calendarKey(a.sub, cal.id))));
-      // Provider outages must not prevent unrelated edits or force removal of an existing grant.
-      // Only an already-published permission (or a reduction of it) may survive an unavailable list.
       const previous = new Map((retained?.calendars ?? []).map(cal => [calendarKey(cal.sub, cal.id), cal.access]));
       if (policy.calendars.some(cal => !available.has(calendarKey(cal.sub, cal.id))
         && !(previous.has(calendarKey(cal.sub, cal.id)) && (previous.get(calendarKey(cal.sub, cal.id)) === 'details' || cal.access === 'busy'))))
@@ -136,7 +133,6 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
           html: `<h1>${esc(name)} invited you to Banana</h1><p>See the calendars and data they chose to share with you.</p><p><a href="${esc(url)}">Open your invitation</a></p><p>Sign in with Google using ${esc(row.email)}. Your access is read-only.</p>` });
         await db.run("UPDATE web_shares SET send_status = 'sent' WHERE id = ? AND last_sent_at = ? AND status <> 'revoked'", row.id, sentAt);
       } catch (error) {
-        // Provider codes diagnose delivery without logging guest addresses or invitation URLs.
         const code = /^E_[A-Z_]+$/.test(String(error?.code)) ? error.code : 'UNKNOWN';
         console.warn(`web-invitation delivery failed: ${code}`);
         await db.run("UPDATE web_shares SET send_status = 'failed' WHERE id = ? AND last_sent_at = ? AND status <> 'revoked'", row.id, sentAt);
@@ -184,7 +180,6 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
   const shared = async (c, next) => {
     const grant = await access(c);
     if (!grant) return error(c, 'access_unavailable', 403);
-    // The owner's Google quota and space sit behind these reads: a share gets so many a minute.
     if (!(await deps.limit('share', grant.row.id))) return error(c, 'rate', 429);
     c.set('share', grant);
     return next();
@@ -240,7 +235,7 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
       const message = reason === 'reconnect' ? 'The owner needs to reconnect this Google account in Banana.'
         : reason === 'unavailable' ? 'Google no longer provides access to this calendar. The owner must restore access or remove it from the share.'
         : 'Google could not read this calendar. Retry later.';
-      const calendarRef = await hmacHex(deps.config.tokenKey, JSON.stringify(['calendar-issue', row.id, cal.sub, cal.id]));
+      const calendarRef = await purposeHmac(deps.config.tokenKey, 'shared calendar issue', JSON.stringify(['calendar-issue', row.id, cal.sub, cal.id]));
       unavailable.push({email:'Shared calendars',calendar,calendarIndex:index,calendarRef,reason,message,
         ...(c.get('share').preview ? {ownerCalendarID:cal.id,ownerAccount:link?.email??null} : {})});
     }
@@ -253,8 +248,6 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
       try {
         const { accessToken } = await deps.google.refresh(await vault.open(link.sub, link.refresh_token));
         const list = await deps.google.calendarList(accessToken);
-        // Hidden/subscription state is not access control. Verify explicitly granted calendars
-        // against their events endpoint, including ones no longer in the account's sidebar.
         for (let i = 0; i < selected.length; i += 4) {
           const group = await Promise.all(selected.slice(i, i + 4).map(async cal => {
             const known = list.find(c=>c.id===cal.id);
@@ -271,7 +264,7 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
       } catch (error) { for(const cal of selected)await problem(cal,reason(error),link); }
     }
     const settings = await spaceFor(row.owner_id).read('core.smartSettings', 'smart-settings');
-    return c.json({ events: await sharedCalendar(fetched, policy, { secret: deps.config.tokenKey, shareID: row.id, settings }), unavailable: unavailable.sort((a, b) => a.calendarIndex - b.calendarIndex),
+    return c.json({ events: await sharedCalendar(fetched, policy, { secret: await derivedKey(deps.config.tokenKey, 'shared busy id'), shareID: row.id, settings }), unavailable: unavailable.sort((a, b) => a.calendarIndex - b.calendarIndex),
       weekStartWeekday: calendarSettings(settings).weekStartWeekday });
   }
   app.get('/app/api/shared/:id/calendar', signedIn, shared, calendarResponse);
@@ -284,8 +277,6 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
     const found = await deps.blobs.get(`s/${personalSpace(row.owner_id)}/${ref.$blob}`);
     if (!found) return error(c, 'not_found', 404);
     if (type === 'health.snapshot') {
-      // The original combined snapshot must never be downloadable through a narrower grant. A real
-      // snapshot is about a megabyte packed; anything far larger is not decoded in the Worker.
       if (Number(found.size) > MOST_SNAPSHOT_BYTES) return error(c, 'not_found', 404);
       try {
         let bytes = new Uint8Array(await new Response(found.body).arrayBuffer());

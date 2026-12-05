@@ -1,9 +1,6 @@
 import Foundation
 import WatchConnectivity
 
-/// Mirrors the iPhone's now-playing state and sends transport commands back, so the
-/// Watch can control audio that's playing ON THE PHONE (e.g. during a run) — kept in
-/// sync via applicationContext (state) + sendMessage (commands).
 @MainActor
 final class WatchPhoneRemote: ObservableObject {
     static let shared = WatchPhoneRemote()
@@ -12,19 +9,14 @@ final class WatchPhoneRemote: ObservableObject {
     @Published private(set) var title = ""
     @Published private(set) var podcast = ""
     @Published private(set) var isPlaying = false
-    /// The speed the phone is playing at.
     @Published private(set) var speed: Double = 1
-    @Published private(set) var isRecordingNote = false   // a note being recorded ON THE PHONE
+    @Published private(set) var isRecordingNote = false
 
-    /// Apply the phone's latest state from an applicationContext push.
     func update(from context: [String: Any]) {
-        // Guarded on change, like WatchEpisodeStore's fields in the same apply(context:) —
-        // every phone play/pause/episode-switch/settings/plan/calendar push otherwise
-        // republishes objectWillChange to the now-playing remote UI for no actual change.
         if let rec = context["noteRecording"] as? Bool, rec != isRecordingNote {
-            isRecordingNote = rec   // may arrive alone
+            isRecordingNote = rec
         }
-        guard let active = context["npActive"] as? Bool else { return }   // ignore workout-only pushes
+        guard let active = context["npActive"] as? Bool else { return }
         if active != isActive { isActive = active }
         let newTitle = context["npTitle"] as? String ?? ""
         if newTitle != title { title = newTitle }
@@ -36,8 +28,6 @@ final class WatchPhoneRemote: ObservableObject {
         if newSpeed != speed { speed = newSpeed }
     }
 
-    /// The next speed up for what the phone is playing (every speed the phone offers: it is
-    /// the phone that plays). Shown at once; the phone's next push confirms it.
     func cycleSpeed() {
         let next = PlaybackSpeeds.next(after: speed)
         guard WCSession.default.isReachable else { return }
@@ -54,7 +44,6 @@ final class WatchPhoneRemote: ObservableObject {
     }
     #endif
 
-    /// Send a transport command to the phone (immediate; needs the phone reachable).
     @discardableResult
     func send(_ command: String, parent: DiagnosticTraceContext? = nil) -> Bool {
         guard WCSession.default.isReachable else { return false }

@@ -1,20 +1,4 @@
 #!/bin/zsh
-# Text that must not go public. Every line of ~/.config/banana/public-export.deny (one extended
-# regex per line: the team id, device ids, private addresses and names) is searched for in text
-# files, after the public literals of ~/.config/banana/public-export.allow (one per line, such as
-# the support address) are taken out of each line.
-#
-#   tools/private-text-check.sh <folder>          the text files under a folder (an export)
-#   tools/private-text-check.sh --commit <rev>    the files of a commit, as git holds them
-#   tools/private-text-check.sh --changes <rev>   only the files that commit adds, changes or renames
-#                                                 against its first parent (all of them for a root)
-#
-# Prints path:line:text for each hit (the first 200) and exits 1; exits 0 when nothing was found;
-# exits 2 when the deny list is missing, so that a caller never takes "unchecked" for "clean".
-#
-# The hits are collected whole, then shown: a `head` inside a condition made grep die of SIGPIPE
-# past 200 hits, pipefail turned that into "no hits", and 262 files of private text went into an
-# export (30 Oct 2026).
 set -uo pipefail
 fail() { echo "Private-text check could not complete: $1" >&2; exit 2; }
 DENY="${BANANA_EXPORT_DENY:-$HOME/.config/banana/public-export.deny}"
@@ -54,7 +38,6 @@ else
     search() { LC_ALL=C grep -rIEn --exclude-dir=.git -f "$scratch/patterns" .; }
     rematch() { LC_ALL=C grep -E -f "$scratch/patterns"; }
 fi
-# Search backends use 1 for zero matches. No other failure can authorize publication.
 (cd "$DIR" || exit 2; search) > "$scratch/candidates" 2>/dev/null
 rc=$?
 (( rc == 1 )) && exit 0

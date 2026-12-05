@@ -1,6 +1,5 @@
 import Foundation
 
-/// A typed, read-only Calendar request. Never forwards a host, arbitrary path, or write method.
 struct CloudCalendarRequest: Codable, Equatable, Sendable {
     struct Query: Codable, Equatable, Sendable { let name: String; let value: String }
     let resource: String

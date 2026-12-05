@@ -1,22 +1,7 @@
 import XCTest
 import GRDB
 
-/// The one writer's queue: group commit, what happens to a piece that fails, what the sink is
-/// told, and when the log is checkpointed.
-///
-/// The risks it guards are quiet ones. A burst of changes that commits once each instead of once
-/// for what arrived (the full fsync is paid per commit, not per change). A failed intent step
-/// that still writes the index, so that a change shows and survives a relaunch without ever
-/// having been durable. A sink told of a transaction that rolled back. A log that is never
-/// checkpointed because "idle" never comes, or one checkpointed after every piece because its
-/// file never shrinks.
-///
-/// Nothing here depends on how long anything takes. Where a test needs the writer to be in the
-/// middle of a commit it makes the commit wait for it (`MailTestGate`), and where it needs the
-/// writer to have finished it sends a piece of work through and waits for that.
 final class MailWriterTests: MailStoreTestCase {
-
-    // MARK: - The test's end of the writer
 
     private final class EventLog: @unchecked Sendable {
         private let lock = NSLock()
@@ -26,13 +11,11 @@ final class MailWriterTests: MailStoreTestCase {
         func clear() { lock.lock(); events = []; lock.unlock() }
     }
 
-    /// A piece of work whose every step is the test's to script.
     private final class Piece: MailWriterWork, @unchecked Sendable {
         let name: String
         let log: EventLog?
         private let lock = NSLock()
 
-        /// Whether this piece folds the next one into itself.
         var absorbsNext = false
         var intentStep: (() throws -> Void)?
         var indexStep: ((Database) throws -> MailStoreChange)?
@@ -83,7 +66,6 @@ final class MailWriterTests: MailStoreTestCase {
         }
     }
 
-    /// A log the writer is asked to look after, which records when it is asked.
     private final class KeptLog: MailWriterLog, @unchecked Sendable {
         let name: String
         let log: EventLog
@@ -117,7 +99,6 @@ final class MailWriterTests: MailStoreTestCase {
 
     private struct Boom: Error, Equatable { let n: Int }
 
-    /// A migrator with a table `t(id)` and a table `big(x)`.
     private func migrations() -> MailMigrations {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
@@ -132,9 +113,6 @@ final class MailWriterTests: MailStoreTestCase {
         return (stores, MailWriter(stores: stores, sink: sink))
     }
 
-    /// Returns once the writer has run everything submitted before this call. Fails the test, and
-    /// returns, if it has not in thirty seconds, so that a writer that has forgotten the wake-up
-    /// for this very call fails a test instead of hanging it.
     private func settle(_ writer: MailWriter) async throws {
         let done = MailTestGate("the writer to run everything submitted before the test settled", limit: 30)
         writer.submit(task: { done.open() })
@@ -145,9 +123,6 @@ final class MailWriterTests: MailStoreTestCase {
         ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.intValue ?? 0
     }
 
-    // MARK: - Group commit
-
-    /// Submits a piece that is in the middle of its commit, and returns the gate that lets it go.
     private func holdTheWriter(_ writer: MailWriter) async -> (Piece, release: MailTestGate) {
         let started = MailTestGate("the slow piece to begin"), release = MailTestGate("the test to let it go")
         let slow = Piece("slow")
@@ -235,13 +210,10 @@ final class MailWriterTests: MailStoreTestCase {
         ], "work runs in the order it was handed over, and a task ends a run of pieces that could have been one")
     }
 
-    // MARK: - A piece that fails
-
     func testAPieceWhoseIntentStepThrowsRunsNoIndexStepIsToldFailedAndTheNextPieceRuns() async throws {
         let (stores, writer) = try await makeWriter()
         let bad = Piece("bad"), good = Piece("good")
         bad.intentStep = { throw Boom(n: 1) }
-        // If the index step ran it would leave this row behind.
         bad.indexStep = { db in try db.execute(sql: "INSERT INTO t VALUES (100)"); return MailStoreChange() }
         good.indexStep = { db in try db.execute(sql: "INSERT INTO t VALUES (200)"); return MailStoreChange() }
 
@@ -278,15 +250,12 @@ final class MailWriterTests: MailStoreTestCase {
         XCTAssertEqual(sink.changes, [MailStoreChange(through: 7)], "a rolled-back transaction never announces itself")
     }
 
-    // MARK: - What the sink is told
-
     func testTheSinkIsToldOnceAfterEachCommitOnTheWritersQueueAndMayReadWhatWasWritten() async throws {
         let sink = Sink()
         let (stores, writer) = try await makeWriter(sink: sink)
         let conversation = MailConversationID(account: "me@example.com", thread: "t1")
         let readByTheSink = MailTestList<[Int]>()
         sink.onCommitted = { _ in
-            // After the commit: a read finds the row, and it does not deadlock the writer.
             let ids = (try? stores.index.read { try Int.fetchAll($0, sql: "SELECT id FROM t ORDER BY id") }) ?? []
             readByTheSink.add(ids)
         }
@@ -312,8 +281,6 @@ final class MailWriterTests: MailStoreTestCase {
     }
 
     func testAPieceThatWritesNothingStillAnnouncesTheSequenceItCarried() async throws {
-        // A change to a message already in that state touches no row, and the list that is
-        // waiting to drop its optimistic copy needs to hear that it was seen (6.2).
         let sink = Sink()
         let (_, writer) = try await makeWriter(sink: sink)
         let piece = Piece("nothing")
@@ -338,9 +305,6 @@ final class MailWriterTests: MailStoreTestCase {
     func testSubmitReturnsAtOnceEvenWhileACommitIsInProgress() async throws {
         let (_, writer) = try await makeWriter()
         let (slow, release) = await holdTheWriter(writer)
-        // The writer is inside a commit that cannot finish until the gate is opened. These
-        // return all the same: if either waited for the commit, this test could not get past
-        // them to open it.
         let waiting = Piece("waiting")
         writer.submit(waiting)
         XCTAssertEqual(slow.indexCalls, 0)
@@ -362,7 +326,6 @@ final class MailWriterTests: MailStoreTestCase {
         } catch {
             XCTAssertEqual(error as? Boom, Boom(n: 3))
         }
-        // And the writer is still there afterwards.
         let after = try await writer.perform { 1 }
         XCTAssertEqual(after, 1)
     }
@@ -380,8 +343,6 @@ final class MailWriterTests: MailStoreTestCase {
         XCTAssertEqual(change.through, 5, "the highest sequence carried")
         XCTAssertEqual(MailStoreChange(), MailStoreChange(viewKeys: [], conversations: [], labelsChanged: false, through: 0))
     }
-
-    // MARK: - Checkpoints
 
     private func heavyPiece(megabytes: Int) -> Piece {
         let piece = Piece("heavy\(megabytes)")
@@ -402,7 +363,7 @@ final class MailWriterTests: MailStoreTestCase {
         XCTAssertEqual(run, 0, "four megabytes of log is not over eight")
         XCTAssertLessThan(fileSize(database), 1_000_000, "auto-checkpoint is off: nothing has been copied back")
 
-        writer.submit(heavyPiece(megabytes: 6))      // ten in the log now
+        writer.submit(heavyPiece(megabytes: 6))
         try await settle(writer)
         run = try await writer.perform { writer.passiveCheckpointsRun }
         XCTAssertEqual(run, 1)
@@ -410,10 +371,6 @@ final class MailWriterTests: MailStoreTestCase {
     }
 
     func testAfterACheckpointTheLogIsNotCheckpointedAgainUntilItOutgrowsItself() async throws {
-        // A PASSIVE checkpoint copies the log back and does not shorten the file; it is cut to
-        // 8 MiB when the log next restarts (`journal_size_limit`). In between, and after, small
-        // commits are not a reason to checkpoint — two fsyncs each — and a log is due again only
-        // when it holds more than 8 MiB again.
         let (_, writer) = try await makeWriter()
         writer.submit(heavyPiece(megabytes: 9))
         try await settle(writer)
@@ -429,17 +386,12 @@ final class MailWriterTests: MailStoreTestCase {
         run = try await writer.perform { writer.passiveCheckpointsRun }
         XCTAssertEqual(run, 1, "twenty-five small commits are not a reason to checkpoint")
 
-        writer.submit(heavyPiece(megabytes: 14))     // the log holds more than 8 MiB again
+        writer.submit(heavyPiece(megabytes: 14))
         try await settle(writer)
         run = try await writer.perform { writer.passiveCheckpointsRun }
         XCTAssertEqual(run, 2)
     }
 
-    /// MEASURED here, on this host's SQLite — whichever the Simulator is running — because the
-    /// rule of 4.2 stands on a behaviour the SQLite documentation promises and nothing here had
-    /// seen: that with `journal_size_limit` set, a log that has been checkpointed and is then
-    /// written to once more is cut back to that length. If this fails the rule needs another
-    /// measure, and that is a design question, not an adjustment.
     func testALogGrownToTwelveMegabytesAndCheckpointedIsCutToEightMebibytesByTheNextWrite() async throws {
         let (stores, writer) = try await makeWriter()
         let log = URL(fileURLWithPath: stores.directories.indexDatabase.path + "-wal")
@@ -461,7 +413,6 @@ final class MailWriterTests: MailStoreTestCase {
         run = try await writer.perform { writer.passiveCheckpointsRun }
         XCTAssertEqual(run, 1, "and a log of exactly 8 MiB is not over it: no further checkpoint")
 
-        // Until it holds more than that again.
         writer.submit(heavyPiece(megabytes: 9))
         try await settle(writer)
         run = try await writer.perform { writer.passiveCheckpointsRun }
@@ -475,7 +426,6 @@ final class MailWriterTests: MailStoreTestCase {
                        "the file was cut to 8 MiB: the mark comes down to it")
         XCTAssertEqual(MailCheckpointRule.clamped(standing: 5, logBytes: limit), 5, "never raised")
         XCTAssertEqual(MailCheckpointRule.clamped(standing: 0, logBytes: twelve), 0)
-        // So after the cut, a log that grows to just over the limit is due, as it must be.
         let standing = MailCheckpointRule.clamped(standing: twelve, logBytes: limit)
         XCTAssertTrue(MailCheckpointRule.isDue(logBytes: limit + 4096, standing: standing))
         XCTAssertFalse(MailCheckpointRule.isDue(logBytes: limit, standing: standing))
@@ -508,13 +458,9 @@ final class MailWriterTests: MailStoreTestCase {
         XCTAssertEqual(rows, 3 * 1_048_576, "and nothing was lost")
     }
 
-    // MARK: - A checkpoint a reader holds up
-
     func testACheckpointThatAReaderHeldUpLeavesTheLogDueUntilTheReaderLetsGo() async throws {
         let (stores, writer) = try await makeWriter()
 
-        // A reader that has seen the database and then stays — its snapshot stops the log from
-        // being copied back past what it can see.
         let readerHolds = MailTestGate("the reader to hold its snapshot")
         let letReaderGo = MailTestGate("the test to let the reader go")
         let reader = Task {
@@ -539,7 +485,6 @@ final class MailWriterTests: MailStoreTestCase {
         let afterHeavy = try await checkpoints()
         XCTAssertEqual(afterHeavy, 1, "the log held more than 8 MiB")
 
-        // The checkpoint could not copy it all: the reader still needs what it has not.
         writer.submit(small(1)); try await settle(writer)
         let whileHeld = try await checkpoints()
         XCTAssertEqual(whileHeld, 2, "the log is still due, and is tried again")
@@ -555,8 +500,6 @@ final class MailWriterTests: MailStoreTestCase {
         XCTAssertEqual(afterwards, 3, "and it is not due again")
     }
 
-    // MARK: - Logs the writer keeps
-
     func testAKeptLogIsAskedAfterEachPieceOnTheWritersQueueNeverBetweenItsTwoSteps() async throws {
         let (_, writer) = try await makeWriter()
         let events = EventLog()
@@ -571,8 +514,6 @@ final class MailWriterTests: MailStoreTestCase {
     }
 
     func testAKeptLogIsAskedAfterAPieceThatFailedToo() async throws {
-        // A piece whose index step failed has still written intent; an index that keeps refusing
-        // (a full disk) must not leave the intent log growing with nobody looking.
         let (_, writer) = try await makeWriter()
         let events = EventLog()
         let kept = KeptLog(log: events)
@@ -621,7 +562,6 @@ final class MailWriterTests: MailStoreTestCase {
         }
         for id in 1...200 { writer.submit(Piece("p\(id)")) }
         try await keeping.value
-        // A piece after every log has been kept is asked of every one of them.
         writer.submit(Piece("last"))
         try await settle(writer)
         for log in logs {
@@ -629,8 +569,6 @@ final class MailWriterTests: MailStoreTestCase {
             XCTAssertTrue(log.askedOnWriterQueue.allSatisfy { $0 })
         }
     }
-
-    // MARK: - The hand-off, from many threads
 
     func testPiecesSubmittedFromEightThreadsAllRunOnceAndEachThreadsRunInItsOwnOrder() async throws {
         let (_, writer) = try await makeWriter()
@@ -650,8 +588,6 @@ final class MailWriterTests: MailStoreTestCase {
                 for piece in pieces[thread] { writer.submit(piece) }
             }
         }
-        // Wait for the pieces themselves — not for a submission of the test's own, which would
-        // wake a queue that had forgotten work and hide the fault this test is for.
         await allHaveRun.waitAsync()
         try await settle(writer)
 
@@ -666,7 +602,6 @@ final class MailWriterTests: MailStoreTestCase {
     func testPiecesFromEightThreadsThatAbsorbEachOtherAreAccountedForExactlyOnce() async throws {
         let (_, writer) = try await makeWriter()
         let threads = 8, each = 250, total = threads * each
-        // A piece is accounted for when it has run (a head) or been folded into one that will.
         let accounted = MailTestCounter()
         let allAccounted = MailTestGate("all \(total) pieces to be run or folded in", limit: 30)
         let account = { if accounted.increment() == total { allAccounted.open() } }
@@ -695,8 +630,6 @@ final class MailWriterTests: MailStoreTestCase {
         XCTAssertEqual(Set(foldedIn), Set(absorbed.map(\.name)), "a piece was folded into one that did not carry it, or twice")
         XCTAssertEqual(foldedIn.count, absorbed.count)
     }
-
-    // MARK: - Work submitted from inside the writer
 
     func testASinkThatSubmitsWorkInReplyDoesNotDeadlockTheWriterAndItsWorkRuns() async throws {
         let sink = Sink()

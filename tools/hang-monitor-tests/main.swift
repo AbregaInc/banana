@@ -2,8 +2,6 @@ import CoreFoundation
 import Foundation
 import os
 
-// Compile this driver with the production MainRunLoopHangMonitor. It uses a real
-// main run loop, including a nested mode which does not deliver common-mode observers.
 let scenario = CommandLine.arguments[1]
 let phase = OSAllocatedUnfairLock(initialState: "idle")
 let reports = OSAllocatedUnfairLock(initialState: [(String, Double)]())
@@ -69,7 +67,6 @@ let start = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: false) { _ in
         stall("before stop")
         MainActor.assumeIsolated { watch.stop() }
     case "stop-after-recovery":
-        // The person leaves the app: the run loop turns once after the stall, then stop() runs.
         stall("left app")
         DispatchQueue.main.async { MainActor.assumeIsolated { watch.stop() } }
     case "two-stalls":

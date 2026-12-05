@@ -1,9 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Shared summary policy for the index writer and fixture source (MAIL-ENGINE 4.5).
-/// Facts already contain the effective labels and the single validated sender.
-/// This does no parsing, I/O, observation, or mutation of provider state.
 enum ThreadSummaryRules {
     static func summarise(_ messages: [MessageFacts], myAddresses: Set<String>) -> ThreadSummary {
         let confirmed = messages.filter { $0.vis != 3 }
@@ -35,11 +32,9 @@ enum ThreadSummaryRules {
             if message.bananaLabels.contains("Banana/Muted") { flags.insert(.muted) }
             if message.vis == 4 { flags.insert(.keptAfterRemoval) }
         }
-        if let latest = fetched.last, !latest.fromAddress.isEmpty,
+        if let latest = fetched.last, !latest.fromAddress.isEmpty, !latest.isSenderUnverified,
            latest.isFromMe || myAddresses.contains(latest.fromAddress) { flags.insert(.lastIsMine) }
 
-        // Retention must see claims even on a message not chosen for the display summary.
-        // An unconfirmed cache row may still carry a durable intent that must not be lost.
         var claims: MailClaims = []
         for message in messages {
             if message.hasRefusedIntent { pending = 2 }
@@ -50,7 +45,6 @@ enum ThreadSummaryRules {
             if message.hasUndeliveredIntent || message.hasRefusedIntent { claims.insert(.pendingChange) }
             if message.vis == 4 { claims.insert(.keptAfterRemoval) }
         }
-        // Section 8: when it comes back, or came back, read off Banana's labels.
         let banana = BananaLabelRules.state(messages)
         return ThreadSummary(lastDate: fetched.last?.internalDate ?? 0,
             messageCount: visible.count, fetchedCount: fetched.count, unreadCount: unread,

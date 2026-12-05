@@ -1,12 +1,6 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
-// Guided plans: the saved plans, the builder, a plan's exercises and its coach. They were in the
-// phone's Nutrition file and compiled for iOS alone, so the Mac's Workouts page had no way to
-// them; nothing in them is the phone's.
-
-/// Guided plans: pushed from the "Guided plans" row of the Workouts list, on the phone, the iPad's
-/// wide page and the Mac's.
 struct WorkoutPlansView: View {
     @EnvironmentObject private var wellness: WellnessStore
     @State private var showBuilder = false
@@ -22,7 +16,6 @@ struct WorkoutPlansView: View {
                 }
                 .accessibilityIdentifier("wellness.buildWorkout")
                 #if os(macOS)
-                // A Mac list gives a section's footer one line and cuts it off: a row instead.
                 Text(Self.builderNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -46,7 +39,6 @@ struct WorkoutPlansView: View {
                             }
                         }
                         .swipeActions { Button("Delete", role: .destructive) { DeleteUndo.workoutPlan(plan.id, in: wellness) } }
-                        // And by a right-click or a long press: a swipe isn't how a Mac deletes.
                         .contextMenu {
                             Button(role: .destructive) { DeleteUndo.workoutPlan(plan.id, in: wellness) } label: {
                                 Label("Delete", systemImage: "trash")
@@ -125,7 +117,6 @@ struct WorkoutBuilderView: View {
             }
         }
         #if os(macOS)
-        // A sheet on the Mac is as big as it's told to be.
         .frame(minWidth: 480, minHeight: 560)
         #endif
     }
@@ -218,17 +209,13 @@ struct WorkoutPlanDetailView: View {
 struct WorkoutCoachView: View {
     @EnvironmentObject private var wellness: WellnessStore
     @Environment(\.dismiss) private var dismiss
-    /// Progress lives in the store, not here: the screen is rebuilt after every trip to the
-    /// background, and a guided workout is exactly when the phone gets locked between sets.
     @ObservedObject private var sessions = GuidedSessionStore.shared
     let plan: WorkoutPlan
     @State private var showEnd = false
 
-    /// Until `onAppear` starts or resumes the stored session, show the one it would start.
     private var session: GuidedSession { sessions.session(for: plan.id) ?? GuidedSession(plan: plan, now: Date()) }
     private var item: ExercisePrescription { session.item(in: plan) }
     private var exercise: ExerciseDefinition { ExerciseCatalog.exercise(item.exerciseID)! }
-    /// A new wait whenever the phase or its deadline changes.
     private var phaseKey: String {
         "\(session.index)-\(session.setNumber)-\(session.resting)-\(session.paused)-\(session.phaseEndsAt?.timeIntervalSince1970 ?? 0)"
     }
@@ -273,7 +260,7 @@ struct WorkoutCoachView: View {
             }.padding(20)
         }
         .navigationTitle(plan.title).navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)   // leaving goes through End, so a session is never half-abandoned
+        .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: Self.pausePlacement) {
                 Button { sessions.update { $0.togglePause(at: Date()) } } label: {
@@ -286,13 +273,10 @@ struct WorkoutCoachView: View {
         .interactiveDismissDisabled()
         .onAppear {
             sessions.begin(plan)
-            advance()   // catch up on whatever ran out while the screen was gone
+            advance()
         }
-        // Sleep until the running phase's deadline, then let the session move on.
         .task(id: phaseKey) {
             guard !session.paused, let end = session.phaseEndsAt else { return }
-            // Re-check against the wall clock after each sleep: the sleep runs on a monotonic
-            // clock, and a clock change would otherwise leave the countdown sitting at 0.
             while !Task.isCancelled, end.timeIntervalSinceNow > 0 {
                 try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
             }
@@ -314,7 +298,6 @@ struct WorkoutCoachView: View {
     private static let endPlacement = ToolbarItemPlacement.cancellationAction
     #endif
 
-    /// Seconds left in the running phase, redrawn once a second from the wall clock.
     private func countdown<V: View>(@ViewBuilder _ content: @escaping (Int) -> V) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             content(session.remaining(at: context.date))

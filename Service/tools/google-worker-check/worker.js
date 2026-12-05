@@ -1,4 +1,3 @@
-// Exercises the real Workers Request constructor, without credentials or network calls.
 import {createGoogle} from '../../src/google.js';
 export default {async fetch() {
   const results = [];

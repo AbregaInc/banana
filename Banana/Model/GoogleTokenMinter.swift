@@ -1,37 +1,16 @@
 import Foundation
 
-/// Mints Google access tokens from a stored refresh token.
-///
-/// `GIDSignIn` will happily refresh the ONE account it considers current, which is precisely the
-/// limitation being removed here. A refresh token is not device-bound — it is bound to the OAuth
-/// client — so any device holding one can mint access tokens for that account. That is what lets
-/// a second Google account work at all, and what lets a synced credential work on the iPhone
-/// without signing in there.
-///
-/// Installed-app OAuth clients (iOS and macOS) have no client secret, so the refresh grant is just
-/// the client id and the token.
 enum GoogleTokenMinter {
     private static let endpoint = URL(string: "https://oauth2.googleapis.com/token")!
 
     struct MintedToken: Equatable, Sendable {
         var accessToken: String
         var expiresAt: Date
-        /// Google's signed statement of who the account is, when the grant includes `openid`
-        /// (Google Sign-In's always does). It lets the Banana service know the person without a
-        /// sign-in sheet (`BananaAccount`).
         var idToken: String? = nil
         var scopes: Set<String>? = nil
     }
 
     enum MintError: LocalizedError {
-        /// Google rejected the refresh token outright — revoked, or the account's access was
-        /// removed. Distinct from a transient failure because the only cure is signing in again,
-        /// and retrying forever would just look like the account silently not working.
-        ///
-        /// `reason` is Google's own words (`invalid_grant: Token has been expired or revoked.`).
-        /// Kept because the cause decides the cure: a consumer account on an OAuth app still in
-        /// "Testing" loses its token every seven days; a Workspace domain with session control
-        /// expires it on the admin's schedule; neither is fixed by anything in Banana.
         case credentialRejected(reason: String?)
         case transport(String)
 
@@ -79,7 +58,6 @@ enum GoogleTokenMinter {
     }
 
     static func refreshBody(refreshToken: String, clientID: String) -> Data {
-        // Form values are opaque credentials: +, &, = and % must never become delimiters.
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
         func encode(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: allowed)! }
         return Data("client_id=\(encode(clientID))&refresh_token=\(encode(refreshToken))&grant_type=refresh_token".utf8)
@@ -90,19 +68,12 @@ enum GoogleTokenMinter {
               !decoded.access_token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               decoded.expires_in > 0 else { return nil }
         let values = decoded.scope?.split(whereSeparator: \.isWhitespace).map(String.init) ?? []
-        // Expire a minute early so a token is never used in the last moments of its life.
         return MintedToken(
             accessToken: decoded.access_token,
             expiresAt: now.addingTimeInterval(TimeInterval(max(0, decoded.expires_in - 60))),
             idToken: decoded.id_token, scopes: values.isEmpty ? nil : Set(values))
     }
 
-    /// Whether a failed refresh means this credential can no longer be used, as opposed to
-    /// something worth retrying.
-    ///
-    /// Only an OAuth error Google defines as "this grant or client is not accepted" counts. A bare
-    /// 400 used to be enough, which let any malformed-request or rate-limit answer mark a working
-    /// account as signed out.
     static func isCredentialRejection(status: Int, error: String?) -> Bool {
         switch error {
         case "invalid_grant", "unauthorized_client", "invalid_client":
@@ -110,8 +81,6 @@ enum GoogleTokenMinter {
         case .some:
             return false
         case nil:
-            // No parseable body: fall back to the status alone, but only the one that means
-            // unauthenticated.
             return status == 401
         }
     }

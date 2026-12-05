@@ -1,7 +1,5 @@
 import Foundation
 
-/// The filesystem remains authoritative across launches. All index updates and atomic file
-/// writes share one lock; eviction sorts only when the disk reaches its high-water mark.
 final class ArtworkDisk: @unchecked Sendable {
     private struct Entry { var bytes: Int; var used: Date }
     private let directory: URL

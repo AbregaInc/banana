@@ -1,6 +1,5 @@
 import Foundation
 
-/// Provider-independent search scope. Recurrence expansion is bounded by the visible date range.
 struct CalendarSearchQuery: Hashable, Sendable {
     var text: String
     var start: Date
@@ -27,7 +26,6 @@ struct CalendarSearchQuery: Hashable, Sendable {
         ]
         if !terms.isEmpty { url.queryItems?.append(URLQueryItem(name: "q", value: terms)) }
         if let pageToken { url.queryItems?.append(URLQueryItem(name: "pageToken", value: pageToken)) }
-        // A calendar id is one path segment, including ids containing a slash.
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/%?#"))
         guard let encoded = calendarID.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
         url.percentEncodedPath = "/calendar/v3/calendars/" + encoded + "/events"

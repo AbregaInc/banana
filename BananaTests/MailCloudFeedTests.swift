@@ -1,15 +1,13 @@
 import XCTest
 import GRDB
 
-/// Banana Cloud's shared mailbox feed on the device (MAIL-CLOUD-SYNC §4, §8): fakes only.
 final class MailCloudFeedTests: XCTestCase {
     typealias Entry = MailCloudFeedPage.Entry
     static let account = "noor@plan.example"
 
-    /// A feed the test writes page by page; it records what was asked.
     actor Feed: MailCloudFeedSource {
         var epoch = "epoch-1"
-        var entries: [Entry] = []          // the whole feed, in order; a cursor is an index
+        var entries: [Entry] = []
         var complete = true
         var unavailable = false
         var expiredOnce = false
@@ -36,7 +34,6 @@ final class MailCloudFeedTests: XCTestCase {
         func check(account: String, ids: [String]) async throws { checks.append(ids) }
     }
 
-    /// A Gmail that records any request: the feed path must make none.
     actor Gmail: GmailAPI {
         var operations: [String] = []
         func profile(token: String) async throws -> GmailProfile { operations.append("profile"); return GmailProfile(emailAddress: MailCloudFeedTests.account, historyId: 10) }
@@ -108,7 +105,6 @@ final class MailCloudFeedTests: XCTestCase {
         XCTAssertEqual(known, 620, "a feed entry's label set is exact")
         let stubs = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message WHERE fetch_state=0") }
         XCTAssertEqual(stubs, 620, "bodies come through the fill, not the feed")
-        // From the cursor: only what changed.
         await feed.append([entry("m2", ["INBOX"], history: 150), entry("m621", ["INBOX", "UNREAD"], history: 151)])
         _ = try await pass(sync, at: 2)
         let read = try await labels(stores, "m2"); XCTAssertEqual(read, ["INBOX"])
@@ -135,13 +131,11 @@ final class MailCloudFeedTests: XCTestCase {
         let ids = (1...30).map { "m\($0)" }
         await feed.set(ids.map { entry($0, ["INBOX"]) })
         _ = try await pass(sync)
-        // Two deletions: applied, with tombstones.
         await feed.append([deleted("m1"), deleted("m2")])
         _ = try await pass(sync, at: 2)
         let m1 = try await labels(stores, "m1"); XCTAssertNil(m1)
         let tombstones = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM tombstone") }
         XCTAssertEqual(tombstones, 2)
-        // Twenty more, more than a third of what is held: held for the person, nothing deleted.
         await feed.append((3...22).map { deleted("m\($0)") })
         _ = try await pass(sync, at: 3)
         let held = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM held_removal WHERE kept=0") }
@@ -165,7 +159,6 @@ final class MailCloudFeedTests: XCTestCase {
         XCTAssertEqual(progress.enumerationComplete, true)
         checks = await feed.checks
         XCTAssertEqual(checks, [["old-1", "old-2"]])
-        // The cloud's answers arrive through the feed: one still in Gmail, one deleted.
         await feed.append([entry("old-1", ["Label_1"], history: 400), deleted("old-2", history: 401)])
         _ = try await pass(sync, at: 3)
         let old1 = try await labels(stores, "old-1"); XCTAssertEqual(old1, ["Label_1"])
@@ -184,7 +177,6 @@ final class MailCloudFeedTests: XCTestCase {
         _ = try await pass(sync, at: 2)
         var asked = await feed.asked
         XCTAssertEqual(asked.suffix(2), ["2", nil])
-        // Mail turned off and on again in the cloud: a new epoch, a new sequence.
         await feed.configure(epoch: "epoch-2")
         await feed.set([entry("a", ["INBOX", "STARRED"], history: 500)])
         _ = try await pass(sync, at: 3)
@@ -200,7 +192,6 @@ final class MailCloudFeedTests: XCTestCase {
         _ = try await pass(sync)
         let operations = await gmail.operations
         XCTAssertTrue(operations.contains("list"), "the existing reconcile runs")
-        // Asked again only after ten minutes.
         _ = try await pass(sync, at: 1_000)
         var asked = await feed.asked
         XCTAssertEqual(asked.count, 1)

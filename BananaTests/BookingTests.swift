@@ -1,13 +1,6 @@
 import UserNotifications
 import XCTest
 
-// Booking on the app's side (docs/design/BOOKING.md §12, Stage E): the handle's rules and
-// suggestions (the service's own, `Service/src/booking/types.js`), the booking type as the record
-// the service reads, the store's default-type rule, the adapter between two devices through the
-// in-memory service, and the booking calls' shapes (`Service/src/booking/api.js`).
-
-// MARK: - The handle
-
 final class BookingHandleTests: XCTestCase {
     func testAHandleIsThreeToThirtyLowerCaseLettersDigitsOrSingleDashesAndNotReserved() {
         XCTAssertNil(BookingHandle.problem("noor"))
@@ -28,7 +21,6 @@ final class BookingHandleTests: XCTestCase {
         XCTAssertEqual(BookingHandle.normalised("  Noor Haddad "), "noor-haddad")
     }
 
-    /// The same answers as the service's `handleIdeas` (run with node, 20 Oct 2026).
     func testSuggestionsMatchTheServicesFromTheNameThenTheEmail() {
         XCTAssertEqual(BookingHandle.ideas(name: "Noor Haddad", email: "noor@plan.example"),
                        ["noor", "noor-haddad", "noorhaddad", "noorh"])
@@ -45,11 +37,7 @@ final class BookingHandleTests: XCTestCase {
     }
 }
 
-// MARK: - The type as a record
-
 final class BookingTypeRecordTests: XCTestCase {
-    /// The service's `defaultType("America/New_York")` is `normaliseType` of exactly these fields
-    /// (checked with node): the app's default is the service's default.
     func testTheDefaultTypesFieldsAreTheServicesDefault() throws {
         let fields = try CanonicalJSON.fields(of: BookingType.standard(zone: "America/New_York"))
         let expected = try JSONDecoder().decode([String: JSONValue].self, from: Data("""
@@ -64,8 +52,6 @@ final class BookingTypeRecordTests: XCTestCase {
         XCTAssertNil(fields["calendar"], "the primary calendar of the oldest link")
     }
 
-    /// The hours follow travel unless switched off; a record from before the switch (no field)
-    /// is on, as the service reads it (`followsTravel !== false`).
     func testFollowsTravelIsOnWhenAbsentAndOffSurvivesTheRoundTrip() throws {
         let old = try SyncShape.fields.decode(BookingType.self, from: ["title": .string("Intro"), "slug": .string("intro")])
         XCTAssertTrue(old.followsTravel)
@@ -132,8 +118,6 @@ final class BookingTypeRecordTests: XCTestCase {
         XCTAssertEqual(BookingType.deviceZone(TimeZone(secondsFromGMT: 3_600)!), "UTC", "an offset isn't a zone")
     }
 }
-
-// MARK: - The store
 
 @MainActor
 final class BookingTypeStoreTests: XCTestCase {
@@ -286,8 +270,6 @@ final class BookingTypeStoreTests: XCTestCase {
     }
 }
 
-// MARK: - Between devices
-
 @MainActor
 final class BookingTypeAdapterTests: XCTestCase {
     private var catalog: DataCatalog!
@@ -314,7 +296,7 @@ final class BookingTypeAdapterTests: XCTestCase {
 
     private func engine(_ device: String, hub: Bool, _ store: BookingTypeStore) async throws -> SpaceSync {
         var config = SpaceSync.Configuration(device: device, isHub: hub, catalog: catalog)
-        config.debounce = .seconds(3_600)   // the tests run passes themselves
+        config.debounce = .seconds(3_600)
         let engine = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: device), config: config)
         await engine.registerAdapter(BookingTypeAdapter.adapter(store))
         store.report = { changed, deleted in
@@ -388,12 +370,11 @@ final class BookingTypeAdapterTests: XCTestCase {
         let phone = try store(), mac = try store()
         let p = try await engine("phone", hub: true, phone)
         await p.seed(types: [BookingTypeAdapter.type])
-        await p.syncNow(reason: "test")   // the phone has pulled: its change goes at once
+        await p.syncNow(reason: "test")
         phone.openedBooking(zone: "UTC")
         phone.update(BookingTypeStore.defaultID) { $0.minutes = 60 }
         await p.syncNow(reason: "test")
 
-        // The Mac opens Booking before anything has arrived: its own default shows, unsent.
         mac.openedBooking(zone: "UTC")
         let m = try await engine("mac", hub: false, mac)
         await m.setHubPresence(.seeded([BookingTypeAdapter.type]))
@@ -403,8 +384,6 @@ final class BookingTypeAdapterTests: XCTestCase {
         XCTAssertEqual(server.record(BookingTypeAdapter.type, BookingTypeStore.defaultID)?.fields["minutes"], .int(60))
     }
 
-    /// Fable's case: the Mac changes the default before the phone's has reached it. Only what the
-    /// Mac changed goes up, at the Mac's clock; the phone's own changes stand.
     func testTheDefaultEditedBeforeTheAccountsArrivedOnlySendsWhatChanged() async throws {
         let phone = try store(), mac = try store()
         let p = try await engine("phone", hub: true, phone)
@@ -418,7 +397,7 @@ final class BookingTypeAdapterTests: XCTestCase {
         await p.syncNow(reason: "test")
 
         mac.openedBooking(zone: "UTC")
-        mac.update(BookingTypeStore.defaultID) { $0.title = "Chat" }   // before its first pull: held
+        mac.update(BookingTypeStore.defaultID) { $0.title = "Chat" }
         let m = try await engine("mac", hub: false, mac)
         await m.setHubPresence(.seeded([BookingTypeAdapter.type]))
         await m.seed(types: [BookingTypeAdapter.type])
@@ -437,8 +416,6 @@ final class BookingTypeAdapterTests: XCTestCase {
         XCTAssertTrue(record.clocks["minutes"]?.hasSuffix("phone") == true, "still the phone's: \(record.clocks["minutes"] ?? "")")
     }
 }
-
-// MARK: - The booking calls
 
 final class BookingServiceTests: XCTestCase {
     private func json(_ request: URLRequest) throws -> [String: Any] {
@@ -479,7 +456,6 @@ final class BookingServiceTests: XCTestCase {
         XCTAssertEqual(some.handle, "noor")
         XCTAssertEqual(some.site, "https://beta-book.bananatheapp.com")
         XCTAssertEqual(some.types.first?.slug, "meeting")
-        // Kept and read back as it was.
         XCTAssertEqual(try JSONDecoder().decode(BananaService.BookingState.self, from: JSONEncoder().encode(some)), some)
     }
 
@@ -536,11 +512,6 @@ final class BookingServiceTests: XCTestCase {
     }
 }
 
-// MARK: - Notifications (the rule both delegates follow)
-
-/// The iPhone's `MealPhotoNotificationDelegate` and the Mac's `MacNotificationDelegate` both act on
-/// `NotificationRoute`: a Taken reminder shows over the app and "Taken" marks it on every device
-/// (Fable's review: a second Mac delegate had replaced the one that did).
 final class NotificationRouteTests: XCTestCase {
     private func route(_ id: String, category: String = "", _ userInfo: [AnyHashable: Any] = [:]) -> NotificationRoute {
         NotificationRoute.of(identifier: id, category: category, userInfo: userInfo)
@@ -584,10 +555,6 @@ final class NotificationRouteTests: XCTestCase {
     }
 }
 
-// MARK: - What a push asks the Plan to open
-
-/// `$pending` publishes in `willSet`: a Plan must take the value it was handed, and only one Plan
-/// may open it (Fable: reading `pending` in the handler opened nothing, then the previous booking).
 @MainActor
 final class PlanOpenRequestsTests: XCTestCase {
     private let a = BananaService.BookingPushTarget(calendarID: "c", eventID: "a", start: nil, cancelled: false)
@@ -597,7 +564,6 @@ final class PlanOpenRequestsTests: XCTestCase {
         let requests = PlanOpenRequests()
         var opened: [String] = []
         var watches: [Any] = []
-        // Two Plans listening, as the views do: the handed value, taken on the main actor.
         for _ in 0..<2 {
             watches.append(requests.$pending.sink { pending in
                 guard let pending else { return }

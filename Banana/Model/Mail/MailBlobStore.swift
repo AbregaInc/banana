@@ -10,8 +10,6 @@ struct MailStoredContent: Sendable {
     var plain: String?
 }
 
-/// One derived write at a time per open store. A busy writer leaves the durable
-/// original available for the next read without retaining a queue of formatted bodies.
 actor MailDisplayCacheWriter {
     private var busy = false
 
@@ -25,7 +23,6 @@ actor MailDisplayCacheWriter {
     }
 }
 
-/// Original provider content. Preparation and index promotion happen only after this commit.
 struct MailBlobStore: Sendable {
     let stores: MailStores
     enum Failure: Error { case incomplete, invalidIdentity, corrupt, removed }
@@ -44,13 +41,6 @@ struct MailBlobStore: Sendable {
         let plain = try extraction.plain.map { try MailBlobCodec.encode(Data($0.utf8)) }
         let bytes = headerData.count + structureData.count + (html?.count ?? 0) + (plain?.count ?? 0)
         try await stores.blobs.write { db in
-            // Keep this check inside the serialized blob write. If index deletion
-            // happens after the check, its following cleanup waits for this write;
-            // if cleanup already ran, the retained tombstone rejects this late body.
-            // Use the existing serialized index connection for this tiny read.
-            // Acquiring a pooled reader here can block behind unrelated list
-            // snapshots while holding the blob writer. No extra connection/cache
-            // is needed. Index writers must never synchronously wait on blobs.
             let removed = try stores.index.writeWithoutTransaction { index in
                 try Bool.fetchOne(index, sql: "SELECT EXISTS(SELECT 1 FROM tombstone t JOIN account a ON a.account_pk=t.account_pk WHERE a.email=? AND t.gmail_id=?)",
                     arguments: [account, id]) == true
@@ -71,14 +61,21 @@ struct MailBlobStore: Sendable {
         }
     }
 
-    /// Recover a missing indexed identity from the original headers without decoding the body.
-    func sender(account: String, messageID: String) async throws -> MailAddress? {
+    func parsedSender(account: String, messageID: String) async throws -> (address: MailAddress, authenticated: Bool)? {
         try await stores.blobs.read { db in
             guard let data = try Data.fetchOne(db, sql: "SELECT headers FROM content WHERE account=? AND gmail_id=? AND level=2",
                                                arguments: [account.lowercased(), messageID]) else { return nil }
             let headers = try JSONDecoder().decode([GmailHeader].self, from: MailBlobCodec.decode(data))
-            return MessageHeaders(payload: GmailPart(headers: headers)).sender
+            let parsed = MessageHeaders(payload: GmailPart(headers: headers))
+            guard let address = parsed.parsedSender else { return nil }
+            return (address, parsed.isSenderAuthenticated)
         }
+    }
+
+    func sender(account: String, messageID: String) async throws -> MailAddress? {
+        guard let recovered = try await parsedSender(account: account, messageID: messageID),
+              recovered.authenticated else { return nil }
+        return recovered.address
     }
 
     func content(account: String, messageID: String) async throws -> MailStoredContent? {
@@ -98,7 +95,6 @@ struct MailBlobStore: Sendable {
         }
     }
 
-    /// Nonisolated async work stays off the main actor. Reading never invokes HTML parsing.
     func prepare(account: String, messageID: String, at: Int64) async throws -> MailPreparedBody? {
         guard let content = try await content(account: account, messageID: messageID) else { return nil }
         try Task.checkCancellation()
@@ -107,8 +103,6 @@ struct MailBlobStore: Sendable {
         return try await savePrepared(value, sourceRevision: content.revision, account: account, messageID: messageID, at: at) ? value : nil
     }
 
-    /// An on-screen reader can use a verified original as soon as formatting finishes.
-    /// Sync and index promotion still use prepare(), which waits for durable storage.
     func forDisplay(account: String, messageID: String, at: Int64,
                     onOpening: MailBodyOpening? = nil, onStoreReturn: (@Sendable () -> Void)? = nil) async throws
         -> (value: MailPreparedBody, hit: Bool, write: Task<Bool, Error>?)? {
@@ -167,9 +161,6 @@ struct MailBlobStore: Sendable {
     }
 }
 
-/// Decode the first readable portion and the rest from the same revision-checked
-/// prepared row. The prefix covers verification-code extraction as well as the
-/// reader's styling and local-time lookahead.
 private struct MailProgressiveDecode: Decodable {
     let body: MailPreparedBody
     private enum Keys: String, CodingKey { case version, text, blocks, shownAsText, quoteStartsAt, prefersOriginal }
@@ -214,8 +205,6 @@ private struct MailProgressiveDecode: Decodable {
         for _ in 0..<limit { value.text.blocks.append(try list.decode(MailTextBlock.self)) }
         try Task.checkCancellation()
         callback(value)
-        // The sent prefix owns at most 'limit' blocks. Grow the complete array
-        // separately; the displayed prefix never points at an unfinished tail.
         while !list.isAtEnd {
             if list.currentIndex.isMultiple(of: limit) { try Task.checkCancellation() }
             value.text.blocks.append(try list.decode(MailTextBlock.self))

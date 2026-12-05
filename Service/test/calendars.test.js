@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { setup, device, pushToken, DAY, HOUR } from "./helpers.js";
 import { runJob } from "../src/job.js";
 
-/** The job's watch results; the daily link check has tests of its own. */
 const job = async (deps) => { const { checked, ...rest } = await runJob(deps); return rest; };
 
 async function signedIn(s) {
@@ -38,7 +37,6 @@ test("calendars: watches made for new ids, stopped for ids no longer listed", as
   assert.equal(s.google.calls.stop[0].id, s.google.calls.watch[1].id);
   assert.deepEqual((await s.db.all("SELECT calendar_id FROM watches ORDER BY calendar_id")).map((w) => w.calendar_id), ["primary", "work"]);
 
-  // Same list again: nothing asked of Google.
   await calendars(s, session, ["work", "primary"]);
   await s.settle();
   assert.equal(s.google.calls.watch.length, 3);
@@ -58,7 +56,7 @@ test("a watch Google refuses is remembered and retried by the job", async () => 
   assert.deepEqual([failed.status, failed.failures, failed.retry_at], ["failed", 1, s.now() + 15 * 60 * 1000]);
   assert.ok((await s.db.all("SELECT action FROM audit")).some((a) => a.action === "watch_failed"));
   s.google.failWatch = false;
-  assert.deepEqual(await job(s.deps), { renewed: 0, retried: 0, failed: 0, refused: 0 }); // not yet: backoff
+  assert.deepEqual(await job(s.deps), { renewed: 0, retried: 0, failed: 0, refused: 0 });
   s.advance(16 * 60 * 1000);
   assert.deepEqual(await job(s.deps), { renewed: 0, retried: 1, failed: 0, refused: 0 });
   assert.deepEqual((await s.db.all("SELECT status FROM watches")).map((w) => w.status), ["live"]);
@@ -96,7 +94,7 @@ test("notify: two notices within 3 s push once, a third after 3 s pushes again",
   s.advance(1000);
   await notify(s, b.channel_id, b.secret);
   await s.settle();
-  assert.equal(s.apns.sends.length, 2); // two devices, once
+  assert.equal(s.apns.sends.length, 2);
   s.advance(2500);
   await notify(s, a.channel_id, a.secret);
   await s.settle();
@@ -115,7 +113,6 @@ test("APNs says the token is gone: the device's push token is cleared", async ()
   await s.settle();
   assert.deepEqual((await s.db.all("SELECT id, push_token FROM devices ORDER BY id")).map((d) => [d.id, d.push_token]),
     [["ipad-0001", null], ["mac-00000001", null], ["phone-0001", null]]);
-  // Other failures leave the token alone.
   await s.call("PUT", "/v1/devices/phone-0001", { body: { platform: "iphone", push: pushToken(1), pushEnv: "production", bundle: "app.banana.Banana" }, session });
   s.apns.answers.set(pushToken(1), { status: 429, reason: "TooManyRequests" });
   s.advance(5000);
@@ -134,7 +131,7 @@ test("the job renews a watch that ends within a day and leaves a fresh one alone
   await s.settle();
   const before = await s.db.all("SELECT * FROM watches ORDER BY calendar_id");
   assert.equal(before.length, 2);
-  s.advance(3.5 * DAY); // "old" ends in 12 h, "fresh" in 3.5 days
+  s.advance(3.5 * DAY);
 
   const result = await job(s.deps);
   assert.deepEqual(result, { renewed: 1, retried: 0, failed: 0, refused: 0 });
@@ -146,11 +143,8 @@ test("the job renews a watch that ends within a day and leaves a fresh one alone
   assert.equal(oldAfter.expires_at, s.now() + 7 * DAY);
   assert.deepEqual(after.find((w) => w.calendar_id === "fresh"), before.find((w) => w.calendar_id === "fresh"));
   assert.deepEqual(s.google.calls.stop.map((c) => c.id), [oldBefore.channel_id]);
-  // The new channel was opened before the old one stopped.
   assert.equal(s.google.calls.watch.at(-1).calendarId, "old");
-  // Run again: nothing due.
   assert.deepEqual(await job(s.deps), { renewed: 0, retried: 0, failed: 0, refused: 0 });
-  // Its notices now come on the new channel; the old one is unknown.
   await notify(s, oldBefore.channel_id, oldBefore.secret);
   await s.settle();
   assert.equal(s.apns.sends.length, 0);
@@ -165,10 +159,9 @@ test("a refused refresh marks the link refused, and the job stops trying until i
   s.advance(6.5 * DAY);
   assert.deepEqual(await job(s.deps), { renewed: 0, retried: 0, failed: 0, refused: 1 });
   const link = await s.db.first("SELECT status, refresh_token FROM google_links");
-  assert.deepEqual([link.status, link.refresh_token], ["refused", null]);   // the token no longer works: forgotten
+  assert.deepEqual([link.status, link.refresh_token], ["refused", null]);
   assert.equal(await s.count("watches"), 0);
   assert.deepEqual((await s.db.all("SELECT action FROM audit WHERE action = 'google_refused'")).length, 1);
-  // It was the account's only working link, so its sessions ended; the account stays.
   assert.equal((await s.call("GET", "/v1/account", { session })).status, 401);
   assert.equal(await s.count("sessions"), 0);
   assert.equal(await s.count("accounts"), 1);
@@ -178,8 +171,6 @@ test("a refused refresh marks the link refused, and the job stops trying until i
   assert.deepEqual(await job(s.deps), { renewed: 0, retried: 0, failed: 0, refused: 0 });
   assert.equal(s.google.calls.refresh.length, refreshes);
 
-  // Connecting again (the old session is dead, so as a signed-out device) finds the same account,
-  // with a new session; the app sends its calendars again and they are watched with the new token.
   const before = (await s.db.first("SELECT account_id FROM google_links")).account_id;
   s.google.person("again", "sub-1", "ann@example.com", "refresh-sub-1-new");
   const r = await s.signIn("again", device("phone-0001", { push: pushToken(1) }), session);
@@ -198,17 +189,15 @@ test("once a day the job asks Google about each working link; a refusal of one o
   const { session } = (await s.signIn("c1", device("phone-0001"))).json;
   await s.signIn("c2", device("phone-0001"), session);
   assert.equal((await runJob(s.deps)).checked, 2);
-  assert.equal((await runJob(s.deps)).checked, 0);          // checked within the day
+  assert.equal((await runJob(s.deps)).checked, 0);
   s.advance(DAY + HOUR);
   s.google.refused.add("refresh-sub-2");
   const result = await runJob(s.deps);
   assert.deepEqual([result.checked, result.refused], [1, 1]);
   assert.deepEqual((await s.db.all("SELECT sub, status FROM google_links ORDER BY sub")).map((l) => l.status), ["ok", "refused"]);
-  // Ann still has a working link, so she stays signed in.
   assert.equal((await s.call("GET", "/v1/account", { session })).status, 200);
   assert.equal(await s.count("sessions"), 1);
 
-  // The last working link refused too: the sessions end, nothing else is deleted.
   s.advance(DAY + HOUR);
   s.google.refused.add("refresh-sub-1");
   assert.equal((await runJob(s.deps)).refused, 1);
@@ -227,16 +216,13 @@ test("a device signs in by its Google identity token, with nothing for the perso
   assert.equal(r.status, 200);
   assert.ok(r.json.session);
   assert.deepEqual(r.json.account.google, [{ email: "ann@example.com", status: "ok", watching: 0, access: false, capabilities: { calendarRead: false, calendarWrite: false, calendarList: false, mailRead: false, mailModify: false, mailSend: false }, permissionScopes: {calendar: [], mail: []} }], "no Google access of the service's own yet");
-  // Her second Google account links to the same account from the signed-in device.
   const second = await identity(s, "t-work", device("phone-0001"), r.json.session);
   assert.deepEqual(second.json.account.google.map((g) => g.email), ["ann@example.com", "ann@work.example"]);
-  // The Mac, signed out, finds the same account by the same Google account.
   const mac = await identity(s, "t-ann", device("mac-00000001", { platform: "mac" }));
   assert.equal(mac.json.account.id, r.json.account.id);
   assert.equal(s.google.calls.exchange, 0);
   assert.deepEqual((await identity(s, "forged", device("phone-0002"))).json, { error: "google_refused" });
 
-  // No Google permission of the service's own: the daily check leaves the links alone.
   s.advance(2 * DAY);
   await runJob(s.deps);
   assert.deepEqual((await s.db.all("SELECT status FROM google_links")).map((l) => l.status), ["ok", "ok"]);
@@ -252,19 +238,16 @@ test("devices open, renew and close their own calendar watches; notices push as 
   assert.equal(open.json.address, "https://service.test/v1/google/notify");
   assert.equal(open.json.ttlSeconds, 604800);
   const { id, token } = open.json;
-  // Not live until the device reports Google's answer.
   assert.equal((await s.call("PUT", `/v1/google/channels/${id}`, { body: { resourceId: "r1", expiration: s.now() - 1 }, session })).status, 400);
   assert.equal((await s.call("PUT", `/v1/google/channels/${id}`, { body: { resourceId: "r1", expiration: s.now() + 7 * DAY }, session })).status, 204);
   const listed = (await s.call("GET", "/v1/google/channels", { session })).json.channels;
   assert.deepEqual(listed.map((c) => [c.email, c.calendarId, c.status, c.resourceId]), [["ann@example.com", "primary", "live", "r1"]]);
 
-  // Google's notice is checked against the secret and pushed.
   await s.call("POST", "/v1/google/notify", { headers: { "x-goog-channel-id": id, "x-goog-channel-token": token, "x-goog-resource-state": "exists" } });
   await s.settle();
   assert.equal(s.apns.sends.length, 1);
   assert.equal((await s.call("POST", "/v1/google/notify", { headers: { "x-goog-channel-id": id, "x-goog-channel-token": "wrong", "x-goog-resource-state": "exists" } })).status, 200);
 
-  // Unknown Google accounts can't get channels; other accounts can't touch them.
   assert.equal((await s.call("POST", "/v1/google/channels", { body: { email: "bob@example.com", calendarId: "x" }, session })).status, 404);
   s.google.identity("t-bob", "sub-9", "bob@example.com");
   const bob = (await identity(s, "t-bob", device("phone-0009"))).json.session;
@@ -272,7 +255,6 @@ test("devices open, renew and close their own calendar watches; notices push as 
   await s.call("DELETE", `/v1/google/channels/${id}`, { session: bob });
   assert.equal(await s.count("watches"), 1);
 
-  // An ended channel and an unconfirmed one are forgotten by the job; closing removes one at once.
   const stale = (await s.call("POST", "/v1/google/channels", { body: { email: "ann@example.com", calendarId: "family" }, session })).json.id;
   s.advance(8 * DAY);
   await runJob(s.deps);
@@ -294,7 +276,7 @@ test("each push is recorded on the device: when, and what APNs said", async () =
   const rows = await s.db.all("SELECT id, pushed_at, push_status, push_token FROM devices ORDER BY id");
   assert.deepEqual(rows.map((d) => [d.id, d.pushed_at, d.push_status, d.push_token]), [
     ["ipad-0001", s.now(), "410 Unregistered", null],
-    ["mac-00000001", null, null, null],               // no token: nothing sent, nothing recorded
+    ["mac-00000001", null, null, null],
     ["phone-0001", s.now(), "200", pushToken(1)],
   ]);
 });
@@ -302,11 +284,9 @@ test("each push is recorded on the device: when, and what APNs said", async () =
 test("the job forgets a device without a push token after a month, never one that has one", async () => {
   const s = setup();
   const { session } = await signedIn(s);
-  // mac-00000001 has no push token; the phone and iPad do.
   s.advance(31 * DAY);
   await job(s.deps);
   assert.deepEqual((await s.db.all("SELECT id FROM devices ORDER BY id")).map((d) => d.id), ["ipad-0001", "phone-0001"]);
-  // A device seen within the month stays, token or not.
   await s.call("PUT", "/v1/devices/mac-00000001", { body: { platform: "mac", push: null, pushEnv: "production", bundle: "app.banana.Banana" }, session });
   s.advance(29 * DAY);
   await job(s.deps);
@@ -318,16 +298,13 @@ test("a device's channels: at most a week ahead, at most a hundred open, and a b
   s.google.person("c1", "sub-1", "ann@example.com");
   const { session } = (await s.signIn("c1", device("phone-0001", { push: pushToken(1) }))).json;
   const open = (await s.call("POST", "/v1/google/channels", { body: { email: "ann@example.com", calendarId: "ann@example.com" }, session })).json;
-  // Not Google's answer: a channel that never ends.
   assert.equal((await s.call("PUT", `/v1/google/channels/${open.id}`, { body: { resourceId: "r", expiration: s.now() + 365 * DAY }, session })).status, 400);
   assert.equal((await s.call("PUT", `/v1/google/channels/${open.id}`, { body: { resourceId: "r", expiration: s.now() + 6 * DAY }, session })).status, 204);
-  // A hundred channels, then no more.
   let last;
   for (let i = 0; i < 100; i++) last = await s.call("POST", "/v1/google/channels", { body: { email: "ann@example.com", calendarId: `cal-${i}` }, session });
   assert.equal(last.status, 409);
   assert.equal(last.json.error, "too_many_channels");
   assert.equal(await s.count("watches", "managed_by = 'device'"), 100);
-  // A burst of notices: the first thirty in a minute read; the rest mark the calendar, which the dispatcher reads.
   s.google.events.set("ann@example.com", []);
   const { dispatchAlerts } = await import("../src/events.js");
   for (let i = 0; i < 35; i++) await notify(s, open.id, open.token);
@@ -343,25 +320,21 @@ test("a device's channels: at most a week ahead, at most a hundred open, and a b
 test("calendar lists: so many changes a minute, one service watch per calendar when two changes race, and the job renews so many a run (audit run-1)", async () => {
   const s = setup();
   const { session } = await signedIn(s);
-  // Two changes announce the same new calendar before either reconcile has run: one channel stays.
   const [a, b] = await Promise.all([calendars(s, session, ["primary"]), calendars(s, session, ["primary"])]);
   assert.deepEqual([a.status, b.status], [202, 202]);
   await s.settle();
   assert.equal(await s.count("watches", "calendar_id = 'primary'"), 1);
   assert.equal(s.google.calls.watch.length - s.google.calls.stop.length, 1, "the losing channel is closed at Google");
-  // The sixth change in a minute is the last; the seventh waits.
   let last;
   for (let i = 0; i < 5; i++) last = await calendars(s, session, ["primary", `cal-${i}`]);
   assert.equal(last.status, 429);
   await s.settle();
-  // Renewal keeps the one-row-per-calendar rule: the new channel replaces the old row.
   s.advance(6 * DAY + 2 * HOUR);
   const before = (await s.db.first("SELECT channel_id FROM watches WHERE calendar_id = 'primary'")).channel_id;
   await runJob(s.deps);
   const after = await s.db.all("SELECT channel_id FROM watches WHERE calendar_id = 'primary'");
   assert.equal(after.length, 1);
   assert.notEqual(after[0].channel_id, before);
-  // A pile of failed rows is retried two hundred at a time.
   const t = s.now();
   await s.db.run(`INSERT INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, failures, retry_at, created_at)
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 250)
@@ -385,7 +358,6 @@ test("refused calendars: a flood of unreadable ids leaves one audit row an hour,
   s.advance(2 * HOUR);
   await runJob(s.deps);
   assert.equal(await s.count("audit", "action = 'watch_failed'"), 2);
-  // Two weeks of daily refusals: the rows go, and the job has nothing left to try.
   for (let day = 0; day < 16; day++) { s.advance(DAY + HOUR); await runJob(s.deps); }
   assert.equal(await s.count("watches"), 0);
   const before = s.google.calls.watch.length;

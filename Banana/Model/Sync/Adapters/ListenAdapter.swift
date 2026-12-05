@@ -1,27 +1,16 @@
 #if BANANA_MODULE_PODCASTS
 import Foundation
 
-/// What the listen adapter needs of the listening history (`ListenHistoryStore`).
 @MainActor
 protocol ListenSyncSource: AnyObject {
-    /// Every listen, without route points (those live in their own files).
     var syncListens: [ListenEvent] { get }
-    /// The listen's route file, once the listen has ended and has points; nil before.
     func syncRouteFile(_ event: ListenEvent) -> URL?
-    /// Another device's version of a listen, through the store's usual path.
     func applySyncedListen(_ event: ListenEvent)
-    /// Another device's route for a listen: the file's bytes.
     func storeSyncedRoute(_ id: UUID, data: Data)
-    /// Deleted elsewhere: the listen and its route leave this device.
     func removeSyncedListens(_ ids: [UUID])
-    /// The listen's last edit as the Controls sync knows it, for its seed clock.
     func syncEditedAt(_ id: UUID) -> Date?
 }
 
-/// `podcast.listen`: one record per listening session, the store's `ListenEvent` without its
-/// points, plus the route as the blob field `route` (§3 "Blobs"). The route is handed over only
-/// once the listen has ended, so a route that grows leaves no blob per update: until then the
-/// field isn't there and the record's other fields go up meanwhile.
 enum ListenAdapter {
     static let type = "podcast.listen"
     static let routeField = "route"
@@ -34,7 +23,6 @@ enum ListenAdapter {
     @MainActor
     static func binding(_ source: ListenSyncSource) -> SyncBinding {
         weak var weakSource = source
-        // Each listen's own time, from the last list handed over: a seed asks for every one.
         var times: [String: Date] = [:]
         func items(_ events: [ListenEvent]) -> [String: any Encodable & Sendable] {
             guard let source = weakSource else { return [:] }
@@ -80,7 +68,6 @@ enum ListenAdapter {
         return binding
     }
 
-    /// A listen's record: its fields without points, and its route once ended.
     static func item(_ event: ListenEvent, route: URL?) -> PreparedItem {
         var metadata = event
         metadata.route = []
@@ -97,7 +84,6 @@ enum ListenAdapter {
         }
     }
 
-    /// A record's fields as a listen: the route is the store's own file, not points.
     static func decode(_ fields: [String: JSONValue]) throws -> ListenEvent {
         var plain = fields
         plain[routeField] = nil

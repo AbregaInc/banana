@@ -1,6 +1,5 @@
 import XCTest
 
-/// Every Google consent asks for the whole submitted set, never more.
 final class GoogleScopesTests: XCTestCase {
     func testEveryConsentAsksForExactlyTheVerifiedSet() {
         XCTAssertEqual(GoogleScopes.all, [
@@ -19,14 +18,12 @@ final class GoogleScopesTests: XCTestCase {
     }
 }
 
-/// A consent that comes back without a permission is explained and asked again.
 final class GoogleScopesMissingTests: XCTestCase {
     func testEveryPermissionIsCoveredByTheRequestAndTheRequestByThem() {
         XCTAssertEqual(Set(GoogleScopes.permissions.flatMap(\.scopes)), Set(GoogleScopes.all))
         XCTAssertEqual(GoogleScopes.permissions, [.calendar, .gmail, .contacts])
     }
     func testTheConnectButtonNamesEverythingTheConsentAsksFor() {
-        // This build asks for Calendar, Gmail and Contacts on one screen: the button can't say "Calendar".
         XCTAssertEqual(GoogleScopes.connectTitle, "Connect Google")
     }
     func testAFullGrantMissesNothing() {
@@ -42,7 +39,6 @@ final class GoogleScopesMissingTests: XCTestCase {
     }
 }
 
-/// Disconnecting a grant the service already revoked is a success, not an error.
 final class GoogleRevokeTests: XCTestCase {
     func testAnAlreadyRevokedGrantIsGone() {
         XCTAssertTrue(GoogleScopes.revokeFoundGrantGone(NSError(domain: "com.google.HTTPStatus", code: 400)))

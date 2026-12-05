@@ -2,7 +2,6 @@ import SwiftUI
 import MapKit
 import CoreLocation
 
-/// Wraps `MKLocalSearchCompleter` to power address autocomplete.
 @MainActor
 final class LocationSearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
     @Published var query = "" {
@@ -46,7 +45,6 @@ final class LocationSearchModel: NSObject, ObservableObject, MKLocalSearchComple
         }
     }
 
-    /// Resolve a completion to coordinates + a short label.
     func resolve(_ completion: MKLocalSearchCompletion) async -> (CLLocationCoordinate2D, String)? {
         guard let item = await resolveItem(completion) else { return nil }
         return (item.location.coordinate, completion.title)
@@ -97,16 +95,10 @@ final class EventLocationRecents: ObservableObject {
     }
 }
 
-/// Inline, local-first event location authoring. Recent chosen places appear without network;
-/// MapKit joins only after a short typing debounce, and a chosen completion retains coordinates.
 struct EventLocationField: View {
     @Binding var location: String
     @Binding var structuredLocation: CalendarEventLocation?
-    /// A place filled in from words ("…at Taco Bell") rather than picked: it opens searching, so
-    /// the Maps places it could be are there to tap, instead of sitting as bare text.
     var searchesGivenText = false
-    /// One field for where, whatever it is: a link typed or pasted ("meet.google.com/…") is the
-    /// event's video call, handed here, and the field clears for a place (`EventWhere.link`).
     var onLink: ((String) -> Void)? = nil
     @StateObject private var model = LocationSearchModel()
     @ObservedObject private var recents = EventLocationRecents.shared
@@ -174,7 +166,6 @@ struct EventLocationField: View {
                 }
             }
             #if DEBUG
-            // `--location-query <text>`: show the suggestions for a typed place in a snapshot.
             let args = ProcessInfo.processInfo.arguments
             if let flag = args.firstIndex(of: "--location-query"), args.indices.contains(flag + 1) {
                 model.query = args[flag + 1]
@@ -190,8 +181,6 @@ struct EventLocationField: View {
                 structuredLocation = nil
             }
         }
-        // A value set from outside (an event that finished loading after the field appeared)
-        // shows in the field, without opening suggestions for text nobody just typed.
         .onChange(of: location) {
             if location != model.query { model.finish(with: location) }
         }
@@ -233,10 +222,8 @@ struct EventLocationField: View {
     }
 }
 
-/// Which saved place a picker edits.
 enum LocationKind { case home, work }
 
-/// Sheet to pick a home or work location by search or current location.
 struct HomeLocationPicker: View {
     var kind: LocationKind = .home
     @EnvironmentObject var smart: SmartScheduleStore
@@ -257,8 +244,6 @@ struct HomeLocationPicker: View {
                             lookupError = nil
                             let ok = await smart.useCurrentLocation(for: kind)
                             working = false
-                            // Only leave on success — a silent dismiss on failure looked
-                            // like the sheet ate the tap.
                             if ok {
                                 dismiss()
                             } else {

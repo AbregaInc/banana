@@ -16,10 +16,6 @@ struct NutritionMacros: Codable, Hashable, Sendable {
         self.fatGrams = fatGrams
     }
 
-    /// Hand-written so a future field added here can't throw `keyNotFound` and take the whole
-    /// enclosing meal — and, upstream, the whole `wellness.json` snapshot — down with it (see
-    /// `WellnessSnapshotLoader`). No field here is "the point of the record" the way
-    /// `MealItem.name` is, so everything just defaults to 0 rather than staying required.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         calories = try container.decodeIfPresent(Double.self, forKey: .calories) ?? 0
@@ -45,17 +41,11 @@ struct NutritionMacros: Codable, Hashable, Sendable {
     }
 }
 
-/// The database food an item's numbers come from, per 100 g, so the portion can be changed and
-/// everything scales with it. From Banana's bundled USDA data (`FoodDatabase`).
 struct FoodReference: Codable, Hashable, Sendable {
-    /// "fndds:<fdc id>", "sr:<fdc id>", "foundation:<fdc id>", "branded:<barcode>", "myfood:<uuid>"
-    /// or "off:<barcode>" (an Open Food Facts product found by searching).
     var id: String
-    /// The database's own name for it, e.g. "Chicken curry".
     var name: String
     var per100g: NutritionMacros
 
-    /// Where the numbers come from, for a row's badge.
     var sourceName: String {
         switch id.split(separator: ":").first {
         case "fndds": "USDA survey foods"
@@ -68,7 +58,6 @@ struct FoodReference: Codable, Hashable, Sendable {
         }
     }
 
-    /// The nutrition in `grams` of it.
     func macros(grams: Double) -> NutritionMacros {
         let factor = max(0, grams) / 100
         return NutritionMacros(calories: per100g.calories * factor,
@@ -83,11 +72,8 @@ struct MealItem: Codable, Hashable, Identifiable, Sendable {
     var name: String
     var serving = ""
     var macros = NutritionMacros()
-    /// 0…1 confidence in the food label, never in the serving size. The person confirms both.
     var confidence: Double?
-    /// The portion's weight, when known — what a database-backed item scales by.
     var grams: Double?
-    /// The database food behind the numbers; nil for a label, a barcode serving or a typed row.
     var reference: FoodReference?
 
     private enum CodingKeys: String, CodingKey { case id, name, serving, macros, confidence, grams, reference }
@@ -103,8 +89,6 @@ struct MealItem: Codable, Hashable, Identifiable, Sendable {
         self.reference = reference
     }
 
-    /// The same food at a different weight: a database-backed item's numbers follow from its
-    /// reference; any other item's scale in proportion to the weight it had.
     func withGrams(_ newGrams: Double) -> MealItem {
         var copy = self
         let newGrams = max(0, newGrams)
@@ -121,12 +105,6 @@ struct MealItem: Codable, Hashable, Identifiable, Sendable {
         return copy
     }
 
-    /// Hand-written for the same reason `MealEntry` carries one — a synthesized `Decodable`
-    /// throws `keyNotFound` for an absent key even when the property has a default value, so a
-    /// future field added here would silently discard the whole `wellness.json` snapshot on the
-    /// very next save (see `WellnessSnapshotLoader`). `name` alone stays required: a food item
-    /// with no name isn't a recoverable record, the same reasoning `MealEntry.items` uses for
-    /// keeping itself required.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -145,20 +123,10 @@ struct MealEntry: Codable, Hashable, Identifiable, Sendable {
     var items: [MealItem]
     var note = ""
     var source: Source = .manual
-    /// Optional label the person gives the whole meal ("Lunch", "Post-gym") — additive field,
-    /// defaults empty so naming a meal costs zero taps unless he wants one. Deliberately separate
-    /// from `note`: for `.text`-sourced entries `note` already archives the original typed
-    /// phrase, which naming would otherwise silently overwrite. The Today list (`WellnessView`)
-    /// prefers this over the comma-joined item names whenever it's non-empty.
     var name = ""
-    /// Photos of the meal (`MealPhotoStore`), when it came from the backlog.
     var photoIDs: [UUID] = []
-    /// What Banana first estimated, kept so it can see how far the logged meal moved from it
-    /// (`EstimateLedger`). Nil for a meal entered by hand, or logged before this was kept.
     var estimate: MealEstimate?
 
-    /// `.text` is natural-language entry — see `FoodTextExtractor`. `note` carries the original
-    /// typed/dictated phrase for that source, which is otherwise a dead field.
     enum Source: String, Codable, Hashable, Sendable { case manual, photo, barcode, text }
 
     init(id: UUID = UUID(), date: Date = Date(), items: [MealItem], note: String = "",
@@ -175,15 +143,6 @@ struct MealEntry: Codable, Hashable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case id, date, items, note, source, name, photoIDs, estimate }
 
-    /// A hand-written decoder — not the synthesized one a default-valued property normally gets
-    /// — because a default value on a stored property does NOT make Swift's synthesized
-    /// `Decodable` tolerate an absent key; it still throws `keyNotFound`. `name` is additive
-    /// (absent from any wellness.json written before meal naming shipped), and `WellnessStore`
-    /// decodes its whole snapshot — meals included — behind one blanket `try?`, so one meal
-    /// missing this key would have silently discarded the person's entire saved history on next
-    /// launch. `note`/`source` get the same defensive `decodeIfPresent` treatment for the same
-    /// reason, even though they predate this fix. `items` alone stays a hard requirement — a
-    /// "meal" with no food to default to isn't a recoverable case.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -200,25 +159,12 @@ struct MealEntry: Codable, Hashable, Identifiable, Sendable {
         items.reduce(.init()) { $0 + $1.macros.sanitized }
     }
 
-    /// True once every item is at least as confident as the review sheet's own cutoff for a
-    /// plain (non-amber) row — see `ResolvedFoodItem.isConfident` in `FoodTextExtractor.swift`,
-    /// which uses the same 0.9 threshold. A total assembled from even one row below that bar is
-    /// itself only an estimate, never a confident-looking sum built out of a guess. A `nil`
-    /// per-item confidence (barcode/photo/manual entries never set one) counts as confident: it
-    /// isn't a model guess, it's a value the person entered or a lookup returned directly. An
-    /// empty item list also counts as confident — there is no guess in it to disclaim.
     static func isConfident(_ items: [MealItem]) -> Bool {
         items.allSatisfy { ($0.confidence ?? 1) >= 0.9 }
     }
 
     var isConfident: Bool { Self.isConfident(items) }
 
-    /// Sanitizes one item exactly as `WellnessStore.addMeal`/`updateMeal` require: trimmed,
-    /// length-capped name/serving with a sensible fallback when empty, macros clamped to
-    /// finite/non-negative, confidence clamped to 0...1. Pulled out as a pure function — rather
-    /// than left inline in `WellnessStore` — so it, and everything built on it below, is testable
-    /// without that store's persistence and sync dependencies (the same reasoning
-    /// `FoodCorrectionBook` was split out for).
     static func sanitizedItem(_ item: MealItem) -> MealItem {
         var item = item
         item.name = String(item.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
@@ -231,8 +177,6 @@ struct MealEntry: Codable, Hashable, Identifiable, Sendable {
         return item
     }
 
-    /// Edits the same meal, preserving its photos, estimate and source. Omitted dates keep the
-    /// original timestamp; an explicit correction can move it to another day.
     func updating(items: [MealItem], name: String, date: Date? = nil) -> MealEntry {
         var updated = self
         updated.items = items.map(Self.sanitizedItem)
@@ -241,11 +185,6 @@ struct MealEntry: Codable, Hashable, Identifiable, Sendable {
         return updated
     }
 
-    /// Finds the meal with `id` in `meals` and replaces it via `updating(items:name:)`; leaves
-    /// `meals` byte-for-byte unchanged if no meal has that id. Pure array transform — rather than
-    /// a `WellnessStore` method with a find-and-mutate body — so "editing a meal that was deleted
-    /// elsewhere is a no-op, not a crash or a resurrected entry" is directly testable.
-    /// `WellnessStore.updateMeal` is a thin wrapper around this.
     static func applyingUpdate(id: UUID, items: [MealItem], name: String, date: Date? = nil, to meals: [MealEntry]) -> [MealEntry] {
         guard let index = meals.firstIndex(where: { $0.id == id }) else { return meals }
         var updated = meals
@@ -254,29 +193,19 @@ struct MealEntry: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// What Banana first estimated for a meal, before anyone changed it — kept with the proposal and
-/// then with the logged meal, never edited, so the estimate can be compared with what was really
-/// eaten (`EstimateLedger`, docs/design/MEAL-LEARNING.md).
 struct MealEstimate: Codable, Hashable, Sendable {
     enum From: String, Codable, Sendable {
         case photo, words, photoAndWords
-        /// The same words as a meal logged before: its items, copied.
         case repeatedWords
-        /// A photo like one of a meal logged before: its items, copied.
         case repeatedPhoto
-        /// Typed in "Describe what you ate".
         case typed
     }
 
-    /// `GroundedFoodEstimate.version` at the time.
     var estimator: Int?
     var from: From
-    /// The photos' depth was measured and told to the model (`MealPhotoDepth`).
     var measured = false
     var foods: [EstimatedFood]
     var madeAt = Date()
-    /// Foods whose amount the person gave when asked (`PortionQuestion`) — the one thing added
-    /// after the estimate is made: an answer that agrees with the guess still says it was right.
     var confirmed: [UUID] = []
 
     init(estimator: Int?, from: From, measured: Bool = false, foods: [EstimatedFood], madeAt: Date = Date(),
@@ -291,7 +220,6 @@ struct MealEstimate: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case estimator, from, measured, foods, madeAt, confirmed }
 
-    /// Tolerant, like every meal record: a value a newer build writes can't cost the meal.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         estimator = try? c.decodeIfPresent(Int.self, forKey: .estimator)
@@ -303,33 +231,22 @@ struct MealEstimate: Codable, Hashable, Sendable {
     }
 }
 
-/// One food as the estimate first had it.
 struct EstimatedFood: Codable, Hashable, Sendable {
-    /// Where its amount came from: what decides whether it can teach (`LearnedPortions`).
     enum Amount: String, Codable, Sendable {
-        /// The person said how much ("1/2 cup").
         case words
-        /// Their usual: a food of theirs, or a food they've corrected.
         case usual
-        /// The model's guess, scaled by what Banana has learned about this food (`factor`).
         case learned
-        /// The model's guess.
         case guess
-        /// Copied from a meal logged before.
         case repeated
-        /// Typed in "Describe what you ate".
         case typed
     }
 
-    /// The meal item it was proposed as. Ids survive editing, and a scan that replaces an item.
     var itemID: UUID
     var name: String
     var grams: Double?
     var calories: Double
-    /// The database food behind its numbers (`FoodReference.id`).
     var referenceID: String?
     var amount: Amount
-    /// For `.learned`: the factor applied to the model's grams.
     var factor: Double?
 
     init(itemID: UUID, name: String, grams: Double?, calories: Double, referenceID: String?,
@@ -362,17 +279,10 @@ struct EstimatedFood: Codable, Hashable, Sendable {
     }
 }
 
-/// A confirmed correction to a food's macros/serving, learned only after the same food has been
-/// corrected the same way at least twice (see `FoodCorrectionBook`). Outranks even the bundled
-/// generic-food catalog in `FoodTextExtractor.resolve(_:)` — it is the person's own confirmed
-/// number, not a generic USDA average or an AI guess.
 struct FoodCorrection: Codable, Hashable, Sendable {
     var macros: NutritionMacros
     var serving = ""
-    /// 1 after the first edit; promoted to "learned" (see `FoodCorrectionBook.lookup`) at 2+.
     var observedCount = 1
-    /// The weight the numbers are for, when the item had one: what makes the correction a food's
-    /// numbers per gram rather than one fixed amount (`GroundedFoodEstimate.resolved`).
     var grams: Double?
 
     private enum CodingKeys: String, CodingKey { case macros, serving, observedCount, grams }
@@ -384,13 +294,6 @@ struct FoodCorrection: Codable, Hashable, Sendable {
         self.grams = grams
     }
 
-    /// `macros` stays required: the corrected numbers ARE the correction. Defaulting them on a
-    /// future-field decode failure wouldn't just drop a record — via `LossyDictionary` — it would
-    /// actively teach `FoodTextExtractor.resolve` a wrong (zero-calorie) number for that food,
-    /// which is worse than dropping it. `serving` and `observedCount` are safe to default: an
-    /// empty serving string is just missing descriptive text, and `observedCount` defaulting to 1
-    /// (below `FoodCorrectionBook.promotionThreshold`) conservatively treats a possibly-corrupt
-    /// record as "not yet learned" rather than risking a bad correction outranking the catalog.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         macros = try container.decode(NutritionMacros.self, forKey: .macros)
@@ -400,25 +303,14 @@ struct FoodCorrection: Codable, Hashable, Sendable {
     }
 }
 
-/// Pure decision logic behind "the app remembers, but only after the second matching
-/// correction" (natural-language food entry, §5). Kept separate from `WellnessStore` — which
-/// owns the actual `[String: FoodCorrection]` dictionary and its on-disk persistence — so this
-/// logic is testable without `WellnessStore`'s persistence and sync dependencies, the same
-/// reasoning `DistanceUnit`/`HealthWorkout` were split out of their heavier owners for.
 enum FoodCorrectionBook {
-    /// A correction counts as "learned" — i.e. it outranks the catalog — only once the same food
-    /// has been corrected to roughly the same numbers this many times.
     static let promotionThreshold = 2
-    /// How far a new correction's calorie value may drift from the stored one and still count as
-    /// "the same correction" rather than the start of a fresh series.
     static let toleranceFraction = 0.15
 
     static func normalize(_ name: String) -> String {
         name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Only returns a correction once it has been observed at least `promotionThreshold` times —
-    /// a single edit is "just today," never generalized into a standing override.
     static func lookup(_ name: String, in corrections: [String: FoodCorrection]) -> FoodCorrection? {
         guard let correction = corrections[normalize(name)], correction.observedCount >= promotionThreshold else {
             return nil
@@ -426,12 +318,6 @@ enum FoodCorrectionBook {
         return correction
     }
 
-    /// Records one edit. No existing entry for this food → starts a series at count 1. An
-    /// existing entry within `toleranceFraction` of the new calorie value → the same repeatable
-    /// fact, so bump the count and keep the latest numbers. Outside tolerance → a real change in
-    /// what he eats, so reset to a fresh series rather than getting stuck on stale numbers.
-    /// With `grams`, "the same correction" means the same calories per gram — a bigger bowl of
-    /// the same rice repeats it rather than starting over.
     static func recordEdit(name: String, macros: NutritionMacros, serving: String, grams: Double? = nil,
                             into corrections: inout [String: FoodCorrection]) {
         let key = normalize(name)
@@ -463,20 +349,14 @@ enum FoodCorrectionBook {
 }
 
 extension SupplementSchedule {
-    /// What a Taken reminder's notification id starts with ("banana.supplement.<id>[.<day>]").
     static let notificationPrefix = "banana.supplement."
 
-    /// Whether a notification is a Taken reminder: those show over the app too — ticking
-    /// "Workout" in Banana makes Creatine due right then, while the app is in front.
     static func isReminder(notificationID: String) -> Bool { notificationID.hasPrefix(notificationPrefix) }
 
-    /// The id of an item's reminder on one day: each day's is its own notification.
     static func reminderID(_ id: UUID, on day: Date, calendar: Calendar = .current) -> String {
         notificationPrefix + "\(id.uuidString).\(Int(calendar.startOfDay(for: day).timeIntervalSince1970))"
     }
 
-    /// Every id an item's reminders may be pending under: the days ahead, and the one that
-    /// repeated daily before reminders were per day.
     static func reminderIDs(_ id: UUID, from day: Date, daysAhead: Int = 7, calendar: Calendar = .current) -> [String] {
         (0...daysAhead).compactMap { calendar.date(byAdding: .day, value: $0, to: day) }
             .map { reminderID(id, on: $0, calendar: calendar) } + [notificationPrefix + id.uuidString]
@@ -484,15 +364,7 @@ extension SupplementSchedule {
 }
 
 struct SupplementSchedule: Codable, Hashable, Identifiable, Sendable {
-    /// Supplement or prescription. Both are "a thing you take at a time each day", which is why
-    /// they share one schedule, one log, one reminder and one editor rather than growing a
-    /// parallel set — but the distinction is load-bearing everywhere the app has an opinion. A
-    /// supplement's time is yours to move; a prescription's was chosen by someone with your blood
-    /// results in front of them, so the app reports a timing clash against it and proposes moving
-    /// the supplement, never the drug (see `SupplementInteractions.TimedIntake.isMovable`).
     enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
-        // Medications first everywhere `allCases` drives an ordering: higher stakes, and the
-        // shorter list, so it does not push the prescriptions below a screenful of vitamins.
         case medication, supplement
 
         var label: String { self == .medication ? "Medication" : "Supplement" }
@@ -508,17 +380,7 @@ struct SupplementSchedule: Codable, Hashable, Identifiable, Sendable {
     var minute = 0
     var enabled = true
     var note = ""
-    /// Active ingredients, as NIH's DSLD normalises them, when a barcode scan found this product
-    /// there. Empty for anything typed or photographed.
-    ///
-    /// Exists so `SupplementInteractions` can see inside a bottle whose name hides its contents:
-    /// "Men's Daily Multivitamin" contains iron and calcium and announces neither. Matching on
-    /// the name alone would never flag it against a calcium tablet — a warning system that misses
-    /// the commonest bottle in the cupboard is worse than none.
     var ingredients: [String] = []
-    /// Due around something rather than at a time — "after your workout", "30 min before
-    /// breakfast" (docs/design/ANCHORED-TIMING.md). `hour`/`minute` stay its time when that
-    /// doesn't happen.
     var anchor: TimingAnchor?
 
     var safeHour: Int { min(23, max(0, hour)) }
@@ -541,16 +403,10 @@ struct SupplementSchedule: Codable, Hashable, Identifiable, Sendable {
         self.ingredients = ingredients
     }
 
-    /// `name` stays required — a supplement schedule with no name is meaningless, the same
-    /// reasoning `MealItem.name` uses. `hour`/`minute` default to 8:00am, matching the time
-    /// `WellnessView` itself defaults a new supplement to; `safeHour`/`safeMinute` already clamp
-    /// any nonsense value, so a defaulted time is no less trustworthy than a hand-typed one.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         name = try container.decode(String.self, forKey: .name)
-        // Everything already on disk predates the distinction and was, by definition, a
-        // supplement — the app had nowhere to record a medication.
         kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .supplement
         dose = try container.decodeIfPresent(String.self, forKey: .dose) ?? ""
         hour = try container.decodeIfPresent(Int.self, forKey: .hour) ?? 8
@@ -558,7 +414,6 @@ struct SupplementSchedule: Codable, Hashable, Identifiable, Sendable {
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         note = try container.decodeIfPresent(String.self, forKey: .note) ?? ""
         ingredients = try container.decodeIfPresent([String].self, forKey: .ingredients) ?? []
-        // A moment a newer build knows and this one doesn't: its own time, as before.
         anchor = try? container.decodeIfPresent(TimingAnchor.self, forKey: .anchor)
     }
 }
@@ -570,9 +425,6 @@ struct SupplementLog: Codable, Hashable, Identifiable, Sendable {
     var supplementID: UUID
     var date = Date()
     var status: Status
-    /// The day this dose counts for, "yyyyMMdd", fixed where it was logged. Sync files the dose
-    /// under it, so a trip across time zones (or a Mac in another one) can't move a dose into the
-    /// neighbouring day. nil for logs from before it existed; filled in when sync starts.
     var day: String?
 
     private enum CodingKeys: String, CodingKey { case id, supplementID, date, status, day }
@@ -585,10 +437,6 @@ struct SupplementLog: Codable, Hashable, Identifiable, Sendable {
         self.day = day
     }
 
-    /// `supplementID` stays required — a log with no supplement reference is orphaned, nothing to
-    /// show it against. `status` stays required too: there's no neutral third value between
-    /// "taken" and "skipped", so guessing one would misrepresent the owner's actual history,
-    /// which is worse than dropping the entry.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -697,10 +545,6 @@ struct WorkoutPlan: Codable, Hashable, Identifiable, Sendable {
         self.rationale = rationale
     }
 
-    /// `exercises` is the one required field — a plan with no exercises isn't a workout, the same
-    /// "the record's whole point" reasoning `MealEntry.items` and `MealItem.name` use. Everything
-    /// else (including `focus`/`targetMinutes`, which are just descriptive metadata once
-    /// `exercises` has loaded) defaults, so a future field can't take the plan down with it.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -730,10 +574,6 @@ struct WorkoutCompletion: Codable, Hashable, Identifiable, Sendable {
         self.completedExerciseIDs = completedExerciseIDs
     }
 
-    /// `planID`/`startedAt`/`endedAt` stay required: a completion with no plan reference is
-    /// orphaned (nothing to show it against), and defaulting either timestamp would fabricate a
-    /// workout duration that never happened — worse than dropping the record. Only the completed-
-    /// exercise checklist, purely descriptive once the session itself is known, defaults to empty.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -931,24 +771,6 @@ enum DeterministicWorkoutBuilder {
     }
 }
 
-// MARK: - Wellness snapshot persistence (decode-and-quarantine)
-//
-// `WellnessStore.decodeAndSort(from:)` used to do `try? JSONDecoder().decode(Snapshot.self,
-// from: data)` and treat any failure — including one corrupt meal buried in 1,500 otherwise-good
-// ones — as "nothing here." The store would then start empty, and the next mutation (adding a
-// meal, logging a supplement, anything) would `save()` that empty state right over
-// `wellness.json`, permanently. This was the first store this was found and fixed in; the fix
-// itself — `LossyArray`/`LossyDictionary` so one bad record doesn't sink the whole file, and
-// quarantining a file that fails to parse at all before anything can overwrite it — now lives in
-// `Shared/SnapshotPersistence.swift`, generic over any store's snapshot type, so the sweep to
-// `ListenHistoryStore`/`PodcastLibrary`/`VoiceNoteStore`/`RoutineStore`/`CalendarWriteBack`/
-// `ExceptionStore` didn't have to duplicate it six more times. `WellnessSnapshotLoader` below is
-// now a thin, type-specific wrapper around `SnapshotLoader`, kept so `WellnessStore` (and its
-// tests) don't need to change. Still free of `WellnessStore`'s `AppSupport`/
-// CloudKit dependency chain — same reasoning `FoodCorrectionBook` and `MealEntry.applyingUpdate`
-// were split out for — so it can be exercised in tests against a throwaway temp file.
-
-/// The full on-disk shape of `wellness.json`.
 struct WellnessSnapshot: Sendable {
     var version = 1
     var meals: [MealEntry] = []
@@ -957,9 +779,6 @@ struct WellnessSnapshot: Sendable {
     var workoutPlans: [WorkoutPlan] = []
     var workoutCompletions: [WorkoutCompletion] = []
     var foodCorrections: [String: FoodCorrection] = [:]
-    /// How many individual records — across every collection above — failed to decode and were
-    /// dropped while everything else loaded fine. A derived signal, not part of the file format:
-    /// deliberately excluded from `CodingKeys` below so it is never written to `wellness.json`.
     var droppedRecordCount = 0
 
     init() {}
@@ -970,11 +789,6 @@ extension WellnessSnapshot: Codable {
         case version, meals, supplements, supplementLogs, workoutPlans, workoutCompletions, foodCorrections
     }
 
-    /// Decodes each collection element-by-element via `LossyArray`/`LossyDictionary` — one
-    /// unparseable meal, supplement, log, plan, completion, or food correction is dropped and
-    /// tallied into `droppedRecordCount`, rather than sinking the entire snapshot the way
-    /// synthesized `Decodable` on `[MealEntry]` etc. would (one throwing element fails the whole
-    /// array). `version` keeps the plain `decodeIfPresent` default it always had.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
@@ -999,9 +813,6 @@ extension WellnessSnapshot: Codable {
         droppedRecordCount = dropped
     }
 
-    /// Written explicitly (rather than relying on synthesis alongside the hand-written
-    /// `init(from:)` above) so there is no ambiguity about `droppedRecordCount` — a derived,
-    /// in-memory-only signal — ever being written to disk.
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(version, forKey: .version)
@@ -1014,16 +825,8 @@ extension WellnessSnapshot: Codable {
     }
 }
 
-/// Outcome of attempting to load a `wellness.json`-shaped file. A type-specific alias over the
-/// generic `SnapshotLoadResult` (`Shared/SnapshotPersistence.swift`) so `WellnessStore` and its
-/// tests keep referring to `WellnessSnapshotLoadResult`/`.empty`/`.loaded`/`.corrupt` unchanged.
 typealias WellnessSnapshotLoadResult = SnapshotLoadResult<WellnessSnapshot>
 
-/// Reads and decodes a `wellness.json`-shaped file without ever risking the original — see
-/// `SnapshotLoader` for the mechanics (decode-or-quarantine, never mutating `url` itself). A
-/// thin, type-specific wrapper: all the actual logic is generic and shared with the rest of the
-/// sweep this fixed (`ListenHistoryStore`, `PodcastLibrary`, `VoiceNoteStore`, `RoutineStore`,
-/// `CalendarWriteBack`, `ExceptionStore`).
 enum WellnessSnapshotLoader {
     static func load(from url: URL, now: Date = Date()) -> WellnessSnapshotLoadResult {
         SnapshotLoader.load(from: url, as: WellnessSnapshot.self, now: now)

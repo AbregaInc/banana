@@ -34,10 +34,6 @@ enum PerformanceScenarioRunnerError: LocalizedError {
     }
 }
 
-/// Minimal screen used only by Release+PERFORMANCE_TESTING builds. It keeps the normal production
-/// service graph and playback implementation, but removes unrelated foreground rendering from a
-/// locked-phone playback measurement. Scene transitions still drive the same visibility/player
-/// cadence that RootView uses in the shipping app.
 struct PerformanceScenarioView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var player: PlayerController
@@ -320,8 +316,6 @@ enum PerformanceScenarioRunner {
                 wallTime: workloadStartWall,
                 monotonicNanoseconds: workloadStartMonotonic)
 
-            // Reproduce the planner's real read/materialization graph, but never mutate the
-            // person's calendars/reminders or schedule alarms from a performance experiment.
             smart.health = health
             occurrences.routines = routines
             occurrences.smart = smart
@@ -497,8 +491,6 @@ enum PerformanceScenarioRunner {
             final: finalConditions,
             request: request)
         let elapsed = Double(endMonotonic - measurementStartMonotonic) / 1_000_000_000
-        // Silent locked scenarios are expected to suspend. Their sleep resumes on unlock after
-        // the monotonic deadline; only background playback is required to finish on schedule.
         if request.scenarioID == "playback.local",
            abs(elapsed - request.durationSeconds) > max(5, request.durationSeconds * 0.02) {
             invalidReasons.append(
@@ -560,15 +552,12 @@ enum PerformanceScenarioRunner {
         var encodedBytes: Int
     }
 
-    /// A fixed, executive-scale planner fixture for CPU/allocation regression testing. The real
-    /// planner scenario remains the authority for EventKit I/O; this one holds content constant so
-    /// a sparse personal calendar cannot make a materialization regression look inexpensive.
     private static func densePlannerFixture() throws -> DensePlannerFixtureResult {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = Locale(identifier: "en_US_POSIX")
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let startDay = calendar.startOfDay(
-            for: Date(timeIntervalSince1970: 1_767_571_200)) // 2026-01-05 UTC
+            for: Date(timeIntervalSince1970: 1_767_571_200))
         let now = startDay.addingTimeInterval(6 * 60 * 60)
 
         var meetings: [MeetingInfo] = []

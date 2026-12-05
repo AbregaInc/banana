@@ -1,7 +1,6 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// Versioned native catalog entry. Pi persists the query, never model-invented chart values.
 struct AssistantNutritionSurface: Codable, Equatable {
     var revision: Int
     var metric: Metric
@@ -60,7 +59,6 @@ enum AssistantNutrition {
         return value
     }
 
-    /// Native validation is also applied to direct UI edits before Pi commits a descriptor.
     static func validate(_ value: AssistantNutritionSurface, calendar: Calendar = calendar()) throws {
         let start = try date(value.start, calendar: calendar)
         let end = try date(value.end, calendar: calendar)
@@ -99,7 +97,6 @@ enum AssistantNutrition {
             let entries = (groups[day] ?? []).sorted { $0.date < $1.date }
             let earlier = calendar.date(byAdding: .day, value: -count, to: day)!
             let previous = surface.weekdaysOnly && calendar.isDateInWeekend(earlier) ? [] : groups[earlier] ?? []
-            // An unlogged day is missing, not a measured zero intake.
             return Day(id: key(day, calendar: calendar), date: day,
                        value: entries.isEmpty ? nil : entries.reduce(0) { $0 + surface.metric.value($1.totals) },
                        previous: previous.isEmpty ? nil : previous.reduce(0) { $0 + surface.metric.value($1.totals) }, meals: entries)

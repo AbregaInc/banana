@@ -1,4 +1,3 @@
-// Portable native settings: keep these IDs and defaults aligned with SmartScheduleSettings.
 export const calendarInfoID = id => 'google-calendar:' + btoa(String.fromCharCode(...new TextEncoder().encode(id)));
 export function calendarSettings(record){
   const value=record?.v??record??{},settings=value.settings??{};
@@ -11,9 +10,6 @@ export function calendarNotifies(record, calendarID) {
     && !(settings.excludedCalendarIDs ?? []).some(id => id === calendarID || id === calendarInfoID(calendarID));
 }
 
-// The account's own calendar: its primary, or one whose Google data owner is the account. The owner
-// role alone is not ownership (manage-sharing access grants it, group calendars have no data owner).
-// Mirrors GoogleCalendar.isOwnedByAccount.
 export function isAccountOwnedCalendar(calendar, accountEmail) {
   if (calendar?.primary === true) return true;
   const viewer = String(accountEmail ?? '').trim().toLowerCase();

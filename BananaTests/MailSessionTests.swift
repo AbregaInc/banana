@@ -2,11 +2,6 @@
 import XCTest
 import Combine
 
-/// The first Mail screen, without the screen: the session around the real triage model and the
-/// in-memory source, driven by the keys and taps a person makes. What it asks of the model, and
-/// what the model decides, is `MailListModelTests`'; what these hold is that the loop carries it
-/// out — the row leaves at once, the cursor moves by the model's rules, the toast says what the
-/// table says, and Undo puts it back where it was.
 @MainActor
 final class MailSessionTests: XCTestCase {
 
@@ -114,7 +109,6 @@ final class MailSessionTests: XCTestCase {
         defer { observation.cancel() }
         h.session.changeSenderBlock(true, message: message)
         await fulfillment(of: [saved], timeout: 3)
-        // T36 restores the failed change without rewinding the person's reading position.
         XCTAssertEqual(h.session.openConversation, next)
         XCTAssertTrue(h.model.rows.contains { $0.id == first })
         XCTAssertTrue(h.session.undoStack.isEmpty)
@@ -166,7 +160,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertFalse(applied)
     }
 
-    /// A session on its own source, with timers that wait to be fired and a toast that is recorded.
     @MainActor
     private final class Harness {
         let source = MailFixtureSource()
@@ -202,7 +195,6 @@ final class MailSessionTests: XCTestCase {
             session.handle(.character(key), shift: shift, isRepeat: repeating)
         }
 
-        /// Fires the oldest timer waiting with this delay, as the clock would.
         func fire(after delay: TimeInterval) {
             guard let index = timers.firstIndex(where: { $0.delay == delay && !$0.cancelled }) else { return }
             timers[index].cancelled = true
@@ -239,7 +231,6 @@ final class MailSessionTests: XCTestCase {
         let before = first.isStarred
         session.act(.toggleStar, on: first.id)
         XCTAssertEqual(session.model.rows.first { $0.id == first.id }?.isStarred, !before)
-        // Snooze reaches Gmail now (MAIL-ENGINE 8): the row leaves the inbox at once.
         session.act(.snooze(until: source.now.addingTimeInterval(3600), ifNoReply: false), on: first.id)
         XCTAssertNil(session.model.rows.first { $0.id == first.id })
         let rows = session.model.rows
@@ -274,7 +265,6 @@ final class MailSessionTests: XCTestCase {
         session.leave()
     }
 
-    // Loading another page must travel through the session, not only emit a model effect.
     func testScrollingToLoadedBoundaryRequestsAndReceivesMoreRows() throws {
         let source = MailFixtureSource(samples: MailFixtureConversations.stress(days: 1), defaults: nil)
         let session = MailSession(source: source, now: source.now, deviceName: "Test",
@@ -296,8 +286,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(session.model.viewport?.offset, 7)
     }
 
-    /// Scrolls the way the host reports it while flinging: the screen a dozen rows from the end
-    /// of what is loaded, until the place's oldest conversation is in. Returns every row seen.
     private func scrollThrough(_ session: MailSession, window: Int,
                                file: StaticString = #filePath, line: UInt = #line) -> [MailConversationID] {
         var seen: [MailConversationID] = []
@@ -331,7 +319,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(session.feed.shown.paging, .end)
         XCTAssertNil(session.scope.before, "the place is the same place; only its window moved")
 
-        // Back up to the newest by scrolling.
         for _ in 0..<2_000 where session.model.windowBefore != nil {
             let rows = session.model.rows
             let at = min(10, rows.count - 1)
@@ -340,7 +327,6 @@ final class MailSessionTests: XCTestCase {
         }
         XCTAssertNil(session.model.windowBefore)
         XCTAssertEqual(session.model.rows.first?.id, newest.id)
-        // Leaving and coming back keeps the model, its cursor and its window.
         weak var model = session.model
         session.show(.inbox); session.show(.all)
         XCTAssertTrue(model === session.model)
@@ -365,7 +351,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(session.model.rows.first?.id, first.id)
     }
 
-    /// A place the device holds part of: the rest comes from the edge, a page per ask.
     @MainActor
     private final class EdgeSource: MailSource {
         let scope = MailScope(place: .mailbox(.inbox))
@@ -384,7 +369,6 @@ final class MailSessionTests: XCTestCase {
             let token = UUID()
             observers[token] = (limit, scope, onChange)
             onChange(snapshot(scope, limit: limit))
-            // Let go at once, as the in-memory source does: no reading of an old limit follows.
             return MailObservation { [weak self] in
                 MainActor.assumeIsolated { self?.observers[token] = nil }
             }
@@ -453,7 +437,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(session.feed.shown.paging, .end)
     }
 
-    /// Holds replacement delivery so the observation handoff is tested asynchronously.
     @MainActor
     private final class DelayedListSource: MailSource {
         let fixture = MailFixtureSource(samples: MailFixtureConversations.stress(days: 1), defaults: nil)
@@ -515,8 +498,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(session.model.rows.count, 100)
     }
 
-    // MARK: Entering
-
     func testEnteringShowsTheWholeInboxWithTheCursorOnTheFirstRow() {
         let h = Harness()
         XCTAssertEqual(h.shown.count, 40)
@@ -533,8 +514,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertTrue(h.session.undoStack.isEmpty)
         XCTAssertEqual(h.session.now, MailFixtureConversations.now)
     }
-
-    // MARK: Moving
 
     func testJAndKMoveTheCursorAndStopAtTheEnds() {
         let h = Harness()
@@ -600,8 +579,6 @@ final class MailSessionTests: XCTestCase {
         staleButton?()
         XCTAssertEqual(h.session.undoStack.top?.receipt, original)
     }
-
-    // MARK: Done
 
     func testSynchronousFailureWaitsForReceiptBeforeRestoring() {
         let h = Harness()
@@ -698,12 +675,10 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(h.session.undoStack.count, 40)
     }
 
-    // MARK: Undo
-
     func testUndoPutsTheRowBackWithTheCursorWhereItWas() {
         let h = Harness()
-        _ = h.press("j")                       // the cursor is on the second row
-        _ = h.press("j")                       // and the third
+        _ = h.press("j")
+        _ = h.press("j")
         let third = h.cursor
         _ = h.press("e")
         XCTAssertNotEqual(h.cursor, third)
@@ -746,8 +721,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertTrue(h.toasts.isEmpty)
     }
 
-    // MARK: Star and unread
-
     func testStarMarksTheRowInPlaceWithNoToastAndIsAnUndoStep() {
         let h = Harness()
         _ = h.press("j")
@@ -766,15 +739,13 @@ final class MailSessionTests: XCTestCase {
     func testUMarksTheCursorRowUnreadAndReadByToggling() {
         let h = Harness()
         _ = h.press("j")
-        _ = h.press("j")                       // "receipt"? whichever it is, read it first
+        _ = h.press("j")
         let reading = h.model.rows[2].isUnread
         _ = h.press("u")
         XCTAssertEqual(h.model.rows[2].isUnread, !reading)
         _ = h.press("u")
         XCTAssertEqual(h.model.rows[2].isUnread, reading)
     }
-
-    // MARK: Opening
 
     func testReturnOpensTheCursorsConversationAndEscapeClosesIt() {
         let h = Harness()
@@ -866,8 +837,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertFalse(reader.isLoading, "the source said it holds none")
     }
 
-    // MARK: A swipe
-
     func testASwipeActsOnItsRowAndTheCursorStaysWhereItIs() {
         let h = Harness()
         _ = h.press("j")
@@ -890,8 +859,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(h.open, opened, "a star leaves it open")
     }
 
-    // MARK: Rest, keys that are not Mail's, leaving
-
     func testTheListRestsThreeSecondsAfterTheLastInput() {
         let h = Harness()
         _ = h.press("j")
@@ -911,7 +878,6 @@ final class MailSessionTests: XCTestCase {
 
     func testAKeyThatIsNotMailsIsNotTaken() {
         let h = Harness()
-        // (C is Mail's now: it opens a new message, which MailComposerTests holds.)
         for key in ["t", "d", "w", "n", "b", "1", "?"] {
             XCTAssertFalse(h.press(Character(key)), key)
         }
@@ -932,7 +898,7 @@ final class MailSessionTests: XCTestCase {
 
         h.session.open(h.model.rows[3].id)
         let open = h.open
-        h.session.leave()                      // the iOS tree is thrown away in the background
+        h.session.leave()
         XCTAssertEqual(h.open, open, "it lives in the session, not in the view tree")
         h.session.enter()
         XCTAssertEqual(h.open, open)
@@ -968,8 +934,6 @@ final class MailSessionTests: XCTestCase {
         try XCTUnwrap(source.pending.first)()
         XCTAssertEqual(session.openConversation, target)
     }
-
-    // MARK: The reading pane
 
     func testThePaneShowsTheCursorsConversationAtOnceWhenItComesOnScreen() {
         let h = Harness()
@@ -1072,14 +1036,12 @@ final class MailSessionTests: XCTestCase {
 
     func testAConversationPassedThroughIsNotRead() {
         let h = Harness()
-        h.session.setPaneVisible(true)                       // q3, unread
-        _ = h.press("j")                                     // gone again before the delay
-        h.fire(after: MailPaneModel.rest)                    // the pane moves on: its dwell on q3 is dropped
+        h.session.setPaneVisible(true)
+        _ = h.press("j")
+        h.fire(after: MailPaneModel.rest)
         let q3 = h.model.rows[0]
         XCTAssertTrue(q3.isUnread, "he did not stay on it")
     }
-
-    // MARK: Places
 
     func testChoosingAPlaceShowsItsList() {
         let h = Harness()
@@ -1151,8 +1113,6 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(h.session.places.total(of: .inbox), 39)
     }
 
-    // MARK: The columns' keys
-
     func testBackslashTogglesThePaneAndTheBracketTheDetails() {
         let h = Harness()
         XCTAssertTrue(h.session.navigation.showsPane)
@@ -1182,6 +1142,28 @@ final class MailSessionTests: XCTestCase {
         let text = h.session.openConversation?.text
         XCTAssertEqual(text, "noor@plan.example|q3")
         XCTAssertEqual(text.flatMap(MailConversationID.init(text:)), id("q3"))
+    }
+
+    func testOpenFromPushOpensImmediatelyRequestsLoadAndSupportsBack() {
+        let h = Harness()
+        let external = id("unlisted-push-thread")
+        var requested: [(MailConversationID, String?)] = []
+        h.session.onRequestConversationLoad = { conv, hint, reader in
+            XCTAssertEqual(reader.id, conv)
+            requested.append((conv, hint))
+        }
+
+        h.session.openFromPush(external, hintMessageID: "msg-99")
+        XCTAssertEqual(h.session.scope, MailSession.inbox)
+        XCTAssertEqual(h.session.openConversation, external)
+        XCTAssertEqual(h.session.navigation.reader?.id, external)
+        XCTAssertEqual(requested.count, 1)
+        XCTAssertEqual(requested.first?.0, external)
+        XCTAssertEqual(requested.first?.1, "msg-99")
+
+        h.session.close()
+        XCTAssertNil(h.session.openConversation)
+        XCTAssertNil(h.session.navigation.reader)
     }
 }
 #endif

@@ -2,7 +2,6 @@
 #if DEBUG && BANANA_MODULE_NOTES
 import Foundation
 
-/// Isolated, file-backed tools for deterministic app UI tests; never reaches user stores.
 @MainActor
 enum AssistantFixtureTools {
     static func execute(_ raw: String, directory: URL) throws -> String {

@@ -13,7 +13,6 @@ struct RasterChecks {
         }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let date = Date(timeIntervalSince1970: 0)
-        // An asymmetric interval catches vertically flipped images; a full-day fill cannot.
         let events = [Fixture(id: "one", start: date.addingTimeInterval(3600), end: date.addingTimeInterval(7200))]
         let days = [DayGeometry(date: date, calendar: calendar, events: events)]
         let black = CGColor(gray: 0, alpha: 1)
@@ -47,7 +46,6 @@ struct RasterChecks {
             let small = RasterCache(byteLimit: page.bytes - 1)
             small.put(page, for: keys[0]); check(small.bytes == 0 && small.count == 0, "oversized raster entered bounded cache")
         }
-        // Offscreen AppKit objects only: no application activation or window is created.
         let document = TimelineDocument(frame: CGRect(x: 0, y: 0, width: 200, height: 1920))
         let surface = CalendarSurface(frame: document.bounds)
         document.addSubview(surface)

@@ -56,7 +56,7 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(manifest['Move'], ['${ApplicationSupport}/' + n for n in migration.roots()]
                          + ['${Library}/Preferences/${BundleId}.plist'])
         self.assertNotIn('${ApplicationSupport}', manifest['Move'])
-        self.assertNotIn('notes.json', migration.roots())  # lives inside VoiceNotes, not the shared root
+        self.assertNotIn('notes.json', migration.roots())
 
     def test_changes_during_copy_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

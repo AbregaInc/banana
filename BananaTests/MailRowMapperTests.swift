@@ -87,4 +87,21 @@ final class MailRowMapperTests: XCTestCase {
         value.threadPK = 999_999; value.labelPKs = [4, 8, 15]
         XCTAssertEqual(row(value), before)
     }
+
+    func testSuppressProviderDraftClearsDraftBadgeWhileKeepingSnooze() {
+        var value = stored()
+        value.pending = 0
+        value.flags.insert(.hasDraft)
+        let normal = MailRowMapper.row(value, labels: [], reason: nil, in: MailScope(place: .mailbox(.inbox)))
+        XCTAssertEqual(normal.reason, .draft(firstLine: ""))
+        let suppressed = MailRowMapper.row(value, labels: [], reason: nil, in: MailScope(place: .mailbox(.inbox)),
+                                           suppressProviderDraft: true)
+        XCTAssertNil(suppressed.reason)
+
+        value.returnedAt = 1_700_000_000_000
+        value.flags.insert(.inInbox)
+        let snoozed = MailRowMapper.row(value, labels: [], reason: nil, in: MailScope(place: .mailbox(.inbox)),
+                                        suppressProviderDraft: true)
+        XCTAssertEqual(snoozed.reason, .backFromSnooze(due: Date(timeIntervalSince1970: 1_700_000_000), wasIfNoReply: false))
+    }
 }

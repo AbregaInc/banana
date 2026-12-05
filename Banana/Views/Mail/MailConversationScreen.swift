@@ -1,13 +1,9 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The open conversation, full width over the columns: a header with Back and the actions, then
-/// the conversation. Everything it says it has been given by `MailReaderModel`; everything it
-/// does it asks the session to do.
 struct MailConversationScreen: View {
     let session: MailSession
     @ObservedObject var reader: MailReaderModel
-    /// A reply is written above the newest message; false at a phone's width, where it is a sheet.
     let inlineComposer: Bool
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
@@ -23,10 +19,8 @@ struct MailConversationScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             MailConversationHeader(session: session)
-            // The shells' top row floats on glass with no rule under it (the approved images).
             if !bottomBarShell && !wideShell { MailDivider(axis: .horizontal) }
             if wideShell, let composer = navigation.composer, composer.answers == reader.id {
-                // The box at the foot of the conversation (direction A), or over it at full height.
                 if navigation.dock?.mode != .full {
                     MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
                 }
@@ -44,8 +38,6 @@ struct MailConversationScreen: View {
                 MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
             }
         }
-        // A container of its own, so that its identifier is its own: set on a bare stack it is
-        // handed down to every control in it, and Back, Done and the rest lose theirs.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.conversation)
     }
@@ -93,26 +85,20 @@ private struct MailUnsubscribeButton: View {
     }
 }
 
-/// The subject and each message, newest first (`MailReadingOrder`), scrolling: what the
-/// full-width screen and the reading pane both show. It is made again for each conversation
-/// (`.id`), so a new one opens at its top, on the newest message.
 struct MailConversationContent: View {
     @StateObject private var htmlSlots = MailHTMLSlots()
-    /// Where a reply is written: under the subject, above the newest message it answers.
     private static let replySlot = "mail.conversation.replySlot"
 
     let session: MailSession
     @ObservedObject var reader: MailReaderModel
     let inlineComposer: Bool
-    /// "…" beside the subject, in place of the pane's row of icons (an upright iPad's reader).
     var titleMenu = false
     @State private var position: ScrollPosition
-    /// Where the thread was when his finger went down on it, while it is down.
     @State private var pullStart: CGFloat?
-    /// He moved the thread himself while the box was open: it stays where he put it.
     @State private var movedWhileAnswering = false
-    /// In the bar's shells, pulling the thread down to read folds the composer's box into the field.
+    @State private var focusedMessageIndex = 0
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.toastBottomInset) private var shellInset
 
     init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false) {
         self.session = session
@@ -125,11 +111,17 @@ struct MailConversationContent: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if reader.conversation != nil {
+                if reader.isWaitingForContent {
+                    ProgressView("Loading message…")
+                        .frame(maxWidth: .infinity)
+                        .padding(DS.Space.xl)
+                        .accessibilityIdentifier("mail.conversation.loading")
+                } else if reader.conversation != nil {
                     VStack(alignment: .leading, spacing: DS.Space.m) {
                         HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
                             Text(reader.title)
                                 .font(.title3.weight(.semibold))
+                                .textSelection(.enabled)
                                 .accessibilityIdentifier(MailID.conversationTitle)
                             Spacer(minLength: 0)
                             if case .oneClick(let url) = reader.conversation?.unsubscribe, let host = url.host {
@@ -152,12 +144,11 @@ struct MailConversationContent: View {
                         if let code = reader.verificationCode {
                             MailVerificationCodeCard(code: code)
                         }
-                        if let invite = reader.conversation?.invite, invite.method == .request {
+                        if let invite = reader.conversation?.invite,
+                           invite.method == .request || invite.method == .counter || (invite.method == .reply && invite.proposedStart != nil) {
                             MailInviteCard(account: reader.id.account, invite: invite,
                                            calendar: session.isSample ? .sample : .live)
                         }
-                        // A reply (or the draft left here) above the newest message, which it
-                        // answers and which is read first.
                         MailReplySlot(session: session, navigation: session.navigation,
                                       conversation: reader.id, draft: reader.conversation?.draft,
                                       inline: inlineComposer) {
@@ -175,9 +166,17 @@ struct MailConversationContent: View {
                             }
                         }
                     }
-                    // Message text fills the pane, as in Apple Mail and Gmail: no reading-measure cap.
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DS.Space.l)
+                } else if reader.remoteLoadState == .failed {
+                    VStack(spacing: DS.Space.s) {
+                        Text("Couldn’t load this conversation.")
+                            .foregroundStyle(.secondary)
+                        Button("Retry") { reader.retryRemote() }
+                            .accessibilityIdentifier("mail.conversation.retry")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(DS.Space.xl)
                 } else if !reader.isLoading {
                     Text("This conversation is no longer here.")
                         .foregroundStyle(.secondary)
@@ -191,9 +190,6 @@ struct MailConversationContent: View {
             } action: { _, offset in
                 reader.scrollOffset = offset
             }
-            // The box answering this conversation takes the foot of the pane (and the keyboard
-            // more of it): the thread is inset by both, and the message answered — the newest, at
-            // the top — is brought up to show as much of itself as fits above the box, its top first.
             .onScrollGeometryChange(for: CGFloat.self) {
                 ($0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom).rounded()
             } action: { _, _ in
@@ -209,21 +205,20 @@ struct MailConversationContent: View {
             #if os(iOS)
             .scrollDismissesKeyboard(bottomBarShell ? .interactively : .automatic)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
-                // His finger pulled the thread down (towards its top, or past it): the box folds.
-                // Reading on, up the thread, leaves it where it is.
                 guard bottomBarShell, let start = pullStart, start - y > 24 else { return }
                 pullStart = nil
                 session.dock(.threadDraggedDown)
             }
             #endif
+            .shellBottomBarClearance()
+            .overlay(alignment: .bottomTrailing) { threadStepper(proxy: proxy) }
         }
+        .onChange(of: reader.id) { _, _ in focusedMessageIndex = 0 }
         .environmentObject(htmlSlots)
         .modifier(MailAttachmentPreviewHost(opener: reader.opener))
         .modifier(ProvidesMailReport(reader: reader, source: session.source))
     }
 
-    /// Whether the composer's box is open, not folded, on an answer to this conversation. Read when
-    /// the room changes, not observed: the thread does not redraw for the composer.
     private var answering: Bool {
         let navigation = session.navigation
         guard let dock = navigation.dock, !dock.isFolded, let composer = navigation.composer else { return false }
@@ -238,10 +233,63 @@ struct MailConversationContent: View {
         guard !movedWhileAnswering, let newest = reader.messages.first?.id else { return }
         withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
     }
+
+    @ViewBuilder
+    private func threadStepper(proxy: ScrollViewProxy) -> some View {
+        if reader.messages.count > 1 {
+            let count = reader.messages.count
+            let current = min(max(focusedMessageIndex, 0), count - 1)
+            HStack(spacing: 2) {
+                Button {
+                    stepMessage(to: max(0, current - 1), proxy: proxy)
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .disabled(current <= 0)
+                .accessibilityLabel("Previous message")
+                .accessibilityIdentifier("mail.thread.newer")
+
+                Text("\(current + 1)/\(count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DS.Space.hair)
+
+                Button {
+                    stepMessage(to: min(count - 1, current + 1), proxy: proxy)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .disabled(current >= count - 1)
+                .accessibilityLabel("Next message")
+                .accessibilityIdentifier("mail.thread.older")
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, DS.Space.xs)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.trailing, DS.Space.m)
+            .padding(.bottom, (bottomBarShell ? shellInset : 0) + DS.Space.m)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("mail.thread.stepper")
+        }
+    }
+
+    private func stepMessage(to index: Int, proxy: ScrollViewProxy) {
+        guard reader.messages.indices.contains(index) else { return }
+        focusedMessageIndex = index
+        let target = reader.messages[index].id
+        reader.revealBody(target)
+        withAnimation(.snappy(duration: 0.2)) {
+            proxy.scrollTo(target, anchor: .top)
+        }
+    }
 }
 
-/// Reply, reply to all and forward: the same three the keys open, from a menu, for a hand that has
-/// no keyboard. They answer the conversation open, or the one the pane shows.
 struct MailReplyMenu: View {
     let session: MailSession
 
@@ -265,19 +313,14 @@ struct MailReplyMenu: View {
     }
 }
 
-/// Back, and what can be done to the conversation: older and newer, Done, star, unread. They are
-/// the same actions the keys and the swipes ask for, with the open conversation as the target
-/// (T15).
 private struct MailConversationHeader: View {
     let session: MailSession
-    /// The bottom-bar shell: Back, and the rest under one "…"; Archive and Reply are on the bar.
     @Environment(\.bottomBarShell) private var bottomBarShell
 
     var body: some View {
         if bottomBarShell { shellRow } else { classicRow }
     }
 
-    /// Back with the place's name, and "…": older and newer, reply, star, unread, archive.
     private var shellRow: some View {
         HStack(spacing: 0) {
             Button { session.close() } label: {
@@ -343,9 +386,6 @@ private struct MailConversationHeader: View {
     }
 
     private var classicRow: some View {
-        // No spacing of its own: each action is already a 44-point target, and at a phone's width
-        // the six of them with gaps between left Back no room for the place's name, which wrapped
-        // to "In-/…". The name is one line, and truncates before it wraps.
         HStack(spacing: 0) {
             Button { session.close() } label: {
                 Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
@@ -384,11 +424,9 @@ private struct MailConversationHeader: View {
     }
 }
 
-/// One message: who, to whom, when, its attachments by name, and its text.
 struct MailMessageCard: View {
 
     let message: MailMessageDisplay
-    /// Nil until the body has arrived.
     let text: MailBody?
     var styled: [AttributedString?]? = nil
     var timeNotes: [Int: [MailReaderTime.Note]] = [:]
@@ -450,17 +488,26 @@ struct MailMessageCard: View {
         }
     }
 
-    /// Who and when, then to whom and Original: two lines beside the face.
     private var header: some View {
         HStack(spacing: DS.Space.xs) {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline) {
-                    // The sender opens the conversation's Details, as "…" › Details does.
                     Button { session?.askForDetails(toggles: false) } label: {
-                        Text(message.sender)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                        HStack(spacing: DS.Space.xs) {
+                            Text(message.sender)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if message.isSenderUnverified {
+                                Text("Unverified")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(DS.Palette.warning)
+                                    .padding(.horizontal, DS.Space.s)
+                                    .padding(.vertical, DS.Space.hair)
+                                    .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
+                                    .accessibilityIdentifier("mail.sender.unverified." + message.id.message)
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                     .disabled(session == nil)
@@ -475,10 +522,12 @@ struct MailMessageCard: View {
                     Text(message.date)
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         .lineLimit(1)
+                        .textSelection(.enabled)
                 }
                 HStack {
                     Text(message.recipients)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .textSelection(.enabled)
                     Spacer()
                     if hasOriginal {
                         Button("Original") { showsOriginal = true }
@@ -505,7 +554,6 @@ struct MailMessageCard: View {
         }
     }
 
-    /// A picture that is a part of this message loads from the stored parts.
     private var pictureContext: MailPictureContext {
         let source = session?.source, id = message.id
         return MailPictureContext(account: id.account) { part in
@@ -535,7 +583,6 @@ struct MailMessageCard: View {
                 }
             } else { MailTextView(text: plain, styled: styled, timeNotes: timeNotes) }
         case .notOnDevice?, nil:
-            // Never a spinner: what the row said, until the body is here.
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 Text(message.firstLine).font(.body).foregroundStyle(.secondary)
                 Button("Retry loading", action: load)
@@ -545,8 +592,6 @@ struct MailMessageCard: View {
     }
 }
 
-/// Email links in the reader use the same clipboard as the composer. Other links keep their
-/// existing URL action, and Compose forwards the original mailto including its subject.
 private struct MailReaderAddressActions: ViewModifier {
     private struct AddressLink {
         let address: String

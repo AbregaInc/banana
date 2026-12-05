@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Disk-to-contract projection. Message bodies are read separately from the prepared
-/// cache; opening a conversation never decompresses its HTML or runs text preparation.
 struct MailConversationReader: Sendable {
     let stores: MailStores
 
@@ -40,11 +38,10 @@ struct MailConversationReader: Sendable {
                     listName: fact.listID, date: Date(timeIntervalSince1970: Double(fact.internalDate) / 1000),
                     isUnread: fact.labels.contains("UNREAD"), isMine: fact.isFromMe, firstLine: MailSnippet.display(fact.snippet),
                     body: preparation == 1 ? .preparing : .notOnDevice,
-                    attachments: [], delivery: nil, draft: nil, isUnsentDraft: fact.labels.contains("DRAFT"))
+                    attachments: [], delivery: nil, draft: nil, isUnsentDraft: fact.labels.contains("DRAFT"),
+                    isSenderUnverified: fact.isSenderUnverified)
             }
             let refs = try Self.userLabels(labels, accountPK: thread["account_pk"], in: db)
-            // Snoozed until: only while it is away. A conversation back from its snooze keeps the time
-            // in `wake_at` for its row ("Back from snooze") and is not snoozed.
             let returned: Int64? = thread["returned_at"]
             let wake: Int64? = returned == nil && !flags.contains(.inInbox) ? thread["wake_at"] : nil
             return MailConversation(id: MailConversationID(account: account, thread: id.thread), subject: thread["subject"] ?? "",
@@ -57,7 +54,6 @@ struct MailConversationReader: Sendable {
                 newestIsMine: flags.contains(.lastIsMine), appliedThrough: 0)
         }
         guard var value = indexed else { return nil }
-        // Primary-key batches avoid an account-wide blob scan and do not read body columns.
         let ids = value.messages.map(\.id.message)
         let newest = value.messages.filter { !$0.isUnsentDraft }.max { $0.date < $1.date }?.id
         for offset in stride(from: 0, to: ids.count, by: 50) {
@@ -65,8 +61,6 @@ struct MailConversationReader: Sendable {
             let batch = Array(ids[offset..<min(offset + 50, ids.count)])
             let metadata = try await stores.blobs.read { db -> [String: Metadata] in
                 let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
-                // Bound compressed rows and declared expanded bytes before a background job
-                // materializes MIME metadata. Missing latest metadata makes eligibility unknown.
                 let sizeFilter = maximumMessages == nil ? "" : """
                     AND length(c.headers)<=131072 AND length(c.structure)<=131072
                     AND hex(substr(c.headers,5,4))<='00040000' AND hex(substr(c.structure,5,4))<='00040000'
@@ -116,7 +110,14 @@ struct MailConversationReader: Sendable {
                         isInline: $0.isInline, isExecutable: MailAttachmentKind.of(name: $0.name, mimeType: $0.mimeType).isProgram)
                 }
                 if let invite = stored.structure.invite, let uid = invite.uid, !uid.isEmpty {
-                    value.invite = MailInvite(method: MailInvite.Method(rawValue: invite.method?.lowercased() ?? "other") ?? .other, uid: uid)
+                    value.invite = MailInvite(
+                        method: MailInvite.Method(rawValue: invite.method?.lowercased() ?? "other") ?? .other,
+                        uid: uid,
+                        proposedStart: invite.proposedStart,
+                        proposedEnd: invite.proposedEnd,
+                        summary: invite.summary,
+                        comment: invite.comment
+                    )
                 }
             }
         }
@@ -127,13 +128,9 @@ struct MailConversationReader: Sendable {
         var headers: MessageHeaders
         var structure: MIMEStructure
         var ready: Bool
-        /// Part id to the relative path of the file kept for it.
         var files: [String: String]
     }
 
-    /// The effective message labels already include pending edits. Read just their current
-    /// catalog metadata, using the unique account / provider-id index. Binding the IDs as one
-    /// JSON array keeps the statement fixed even for threads with thousands of distinct labels.
     private static func userLabels(_ ids: Set<String>, accountPK: Int64, in db: Database) throws -> [MailLabelRef] {
         guard !ids.isEmpty else { return [] }
         let encoded = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
@@ -146,7 +143,6 @@ struct MailConversationReader: Sendable {
         }.sorted { $0.id < $1.id }
     }
 
-    /// An attachment kept on this device: only if the file is still there and its path stays in the attachment directory.
     private func localFile(_ path: String) -> URL? {
         guard MailInlinePictures.isSafe(path) else { return nil }
         let url = stores.directories.attachments.appendingPathComponent(path)

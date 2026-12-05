@@ -154,13 +154,26 @@ export interface WorkspaceSearchResult {
 
 export interface WorkspaceAction {
   id?: string;
-  kind: 'meal' | 'event' | 'note' | 'search' | 'navigation' | string;
+  kind:
+    | 'meal'
+    | 'event'
+    | 'eventUpdate'
+    | 'eventCancel'
+    | 'eventRsvp'
+    | 'mailDraft'
+    | 'mailTriage'
+    | 'task'
+    | 'note'
+    | 'search'
+    | 'navigation'
+    | string;
   title?: string;
   section?: string;
   query?: string;
   results?: WorkspaceSearchResult[];
   hasMoreResults?: boolean | null;
   nextCursor?: string | null;
+  searchedRemote?: boolean | null;
   sourceRequest?: string;
   [key: string]: any;
 }

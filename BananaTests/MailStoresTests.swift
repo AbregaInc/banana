@@ -2,12 +2,6 @@ import XCTest
 import GRDB
 import CryptoKit
 
-// MARK: - What the three store-facing test classes share
-
-/// A latch for the test's side of a handshake with a closure running on a GRDB queue: one
-/// opens it, one waits for it. Nothing here is a sleep. The wait has an upper bound only so that
-/// a test that has gone wrong stops instead of hanging — and **a wait that reaches it fails the
-/// test**, with the name of what it was waiting for: a hang must never read as a pass.
 final class MailTestGate: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     private let limit: TimeInterval
@@ -17,8 +11,6 @@ final class MailTestGate: @unchecked Sendable {
 
     func open() { semaphore.signal() }
 
-    /// For a closure that already has a thread of its own (a GRDB queue's). Fails the test if
-    /// the gate is not opened in time, and says so by returning false too.
     @discardableResult
     func waitBlocking(file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let opened = semaphore.wait(timeout: .now() + limit) == .success
@@ -26,7 +18,6 @@ final class MailTestGate: @unchecked Sendable {
         return opened
     }
 
-    /// For a test, which must not hold a thread of the cooperative pool.
     @discardableResult
     func waitAsync(file: StaticString = #filePath, line: UInt = #line) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -35,7 +26,6 @@ final class MailTestGate: @unchecked Sendable {
     }
 }
 
-/// A list that several threads may add to, read after they are done.
 final class MailTestList<Element>: @unchecked Sendable {
     private let lock = NSLock()
     private var elements: [Element] = []
@@ -43,7 +33,6 @@ final class MailTestList<Element>: @unchecked Sendable {
     var all: [Element] { lock.lock(); defer { lock.unlock() }; return elements }
 }
 
-/// A count that several threads may add to; `increment` says what it has become.
 final class MailTestCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
@@ -52,7 +41,6 @@ final class MailTestCounter: @unchecked Sendable {
     var current: Int { lock.lock(); defer { lock.unlock() }; return value }
 }
 
-/// Runs its action the first time `run()` is called, and never again.
 final class MailTestOnce: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
@@ -67,9 +55,6 @@ final class MailTestOnce: @unchecked Sendable {
     }
 }
 
-/// N threads that each wait for the others to have arrived, so that "two reads are running at
-/// once" is something the test makes true rather than hopes for. If they do not all arrive in a
-/// minute the test fails: with one reader, two reads can never meet.
 final class MailTestRendezvous: @unchecked Sendable {
     private let condition = NSCondition()
     private let parties: Int
@@ -77,7 +62,6 @@ final class MailTestRendezvous: @unchecked Sendable {
 
     init(parties: Int) { self.parties = parties }
 
-    /// Blocks until all parties have arrived. Fails the test, and returns false, if they do not.
     @discardableResult
     func arriveAndWait(file: StaticString = #filePath, line: UInt = #line) -> Bool {
         condition.lock()
@@ -92,21 +76,15 @@ final class MailTestRendezvous: @unchecked Sendable {
     }
 }
 
-/// Records the calls mail makes to put attributes on files, in order, and can say what the
-/// filesystem looked like at each one. The Simulator does not enforce protection classes, so
-/// the order of the calls is what a test can know.
 final class MailAttributeRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [String] = []
     private var offMainChecks: [Bool] = []
 
-    /// Called with each event as it happens, on the calling thread, before it is recorded.
     var onEvent: (@Sendable (String) -> Void)?
-    /// Makes calls of this kind throw: "protect", "backup", "quarantine", "sync".
     var failing: Set<String> = []
 
     var events: [String] { lock.lock(); defer { lock.unlock() }; return recorded }
-    /// For each time something asked whether it was off the main thread, whether it was on it.
     var offMainCheckedOnMain: [Bool] { lock.lock(); defer { lock.unlock() }; return offMainChecks }
 
     struct Failure: Error {}
@@ -145,11 +123,8 @@ final class MailAttributeRecorder: @unchecked Sendable {
     }
 }
 
-/// A base for tests that need a directory of their own, which is cleaned up afterwards. Never
-/// under the real application-support path.
 class MailStoreTestCase: XCTestCase {
 
-    /// A new empty directory under the temporary folder.
     func makeRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("mail-test-\(UUID().uuidString)", isDirectory: true)
@@ -158,15 +133,12 @@ class MailStoreTestCase: XCTestCase {
         return root
     }
 
-    /// Runs `body` on a global queue — not the main queue, which opening a store forbids, and
-    /// not the cooperative pool, which blocking file work should not hold.
     func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async { continuation.resume(with: Result { try body() }) }
         }
     }
 
-    /// The stores of a throwaway tree, opened as the engine opens them.
     func openStores(root: URL? = nil,
                     migrations: MailMigrations = MailMigrations(),
                     attributes: MailFileAttributes? = nil) async throws -> MailStores {
@@ -178,7 +150,6 @@ class MailStoreTestCase: XCTestCase {
         }
     }
 
-    /// A migrator with one step, `v1`, that makes a table `t(id)`.
     func tableMigrator(_ table: String = "t") -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
@@ -188,19 +159,7 @@ class MailStoreTestCase: XCTestCase {
     }
 }
 
-// MARK: - The stores
-
-/// The four stores, opened as 4.2 says, and what each setting actually reads back as.
-///
-/// The failures these exist for are the silent ones. A durability setting that is not what it
-/// claims: GRDB puts `synchronous` back to NORMAL after `prepareDatabase` has run, so a store
-/// configured for FULL in the obvious place is NORMAL, and every commit "with a full fsync" is
-/// not. A reader that holds a transaction: the log it pins grew to 486 MB in five seconds when
-/// one did. So almost nothing here trusts the configuration that was passed in: it asks the open
-/// connection (`PRAGMA`), on every connection there is.
 final class MailStoresTests: MailStoreTestCase {
-
-    // MARK: - SQLite itself
 
     func testTheSystemSQLiteIsAtLeastVersion3_43() async throws {
         let version = try await DatabaseQueue().read { try String.fetchOne($0, sql: "SELECT sqlite_version()") }
@@ -214,7 +173,6 @@ final class MailStoresTests: MailStoreTestCase {
 
     func testFTS5WithContentlessDeleteCreatesReplacesAndDeletes() async throws {
         let stores = try await openStores()
-        // 4.6, as written there.
         try await stores.searchWriter.write { db in
             try db.execute(sql: """
                 CREATE VIRTUAL TABLE msg_fts USING fts5(
@@ -237,7 +195,6 @@ final class MailStoresTests: MailStoreTestCase {
         let created = try await matches("alpha")
         XCTAssertEqual(created, [10])
 
-        // Replace: the old terms are gone and the new ones found.
         try await stores.searchWriter.write { db in
             try db.execute(sql: "INSERT OR REPLACE INTO msg_fts(rowid, subject, body) VALUES (10, 'beta', 'first body')")
         }
@@ -246,23 +203,18 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertEqual(afterReplaceOld, [], "a replaced row must not keep answering to its old words")
         XCTAssertEqual(afterReplaceNew, [10])
 
-        // Delete.
         try await stores.searchWriter.write { db in
             try db.execute(sql: "DELETE FROM msg_fts WHERE rowid = 20")
         }
         let afterDelete = try await matches("gamma")
         XCTAssertEqual(afterDelete, [])
 
-        // And what the writer did is what the search reader sees.
         let seen = try await stores.searchReader.read {
             try Int64.fetchAll($0, sql: "SELECT rowid FROM msg_fts WHERE msg_fts MATCH 'beta'")
         }
         XCTAssertEqual(seen, [10])
     }
 
-    // MARK: - The settings, read back from every connection
-
-    /// What a connection says its settings are.
     private struct ReadBack: Sendable {
         var journalMode: String
         var values: [String: Int]
@@ -283,7 +235,6 @@ final class MailStoresTests: MailStoreTestCase {
         return ReadBack(journalMode: journal, values: values)
     }
 
-    /// Both reader connections of a pool, read at the same moment, which is what makes them two.
     private func readers(of pool: DatabasePool) async throws -> [ReadBack] {
         let together = MailTestRendezvous(parties: 2)
         let first = Task { try await pool.read { db -> ReadBack in together.arriveAndWait(); return try Self.readBack(db) } }
@@ -309,7 +260,6 @@ final class MailStoresTests: MailStoreTestCase {
         let stores = try await openStores()
         let common = ["temp_store": 2, "foreign_keys": 0, "busy_timeout": 2000]
 
-        // index.sqlite — one writer, two readers, 4 MB each. The writer is at GRDB's NORMAL.
         check(try await writer(of: stores.index),
               common.merging(["synchronous": 1, "fullfsync": 0, "cache_size": -4096,
                               "wal_autocheckpoint": 0, "auto_vacuum": 0,
@@ -320,7 +270,6 @@ final class MailStoresTests: MailStoreTestCase {
                   "index reader \(n + 1)")
         }
 
-        // blobs.sqlite — one writer, two readers, 2 MB each, incremental auto-vacuum (2).
         check(try await writer(of: stores.blobs),
               common.merging(["synchronous": 1, "fullfsync": 0, "cache_size": -2048,
                               "wal_autocheckpoint": 2048, "auto_vacuum": 2,
@@ -331,8 +280,6 @@ final class MailStoresTests: MailStoreTestCase {
                   "blobs reader \(n + 1)")
         }
 
-        // search.sqlite — its writer 4 MB, its read-only reader 8 MB for the three files it holds
-        // open: its own and the two attached (read back by name, below).
         check(try await stores.searchWriter.writeWithoutTransaction { try Self.readBack($0) },
               common.merging(["synchronous": 1, "fullfsync": 0, "cache_size": -4096,
                               "wal_autocheckpoint": 2048,
@@ -342,8 +289,6 @@ final class MailStoresTests: MailStoreTestCase {
               common.merging(["cache_size": -4096]) { $1 },
               "search reader")
 
-        // intent.sqlite — one connection, 1 MB, FULL with the full fsync, which GRDB would have
-        // put back to NORMAL had they been set only where it looks.
         let intent = try await offMain { try stores.openIntent() }
         check(try await intent.writeWithoutTransaction { try Self.readBack($0) },
               common.merging(["synchronous": 2, "fullfsync": 1, "cache_size": -1024,
@@ -351,8 +296,6 @@ final class MailStoresTests: MailStoreTestCase {
               "intent")
     }
 
-    /// The search and blob stores have no `MailLogCheckpointer`: SQLite checkpoints them at the
-    /// same limit, and a log an older version left long is emptied once Mail has started.
     func testSearchLogStaysNearTheLimitAndAnOversizedLogIsEmptied() async throws {
         let stores = try await openStores()
         let log = stores.directories.searchDatabase.path + "-wal"
@@ -361,7 +304,6 @@ final class MailStoresTests: MailStoreTestCase {
         }
         let megabyte = Data(repeating: 7, count: 1_048_576)
         try await stores.searchWriter.write { try $0.execute(sql: "CREATE TABLE filler(x BLOB)") }
-        // An older version: nothing checkpointed the log.
         try await stores.searchWriter.writeWithoutTransaction { try $0.execute(sql: "PRAGMA wal_autocheckpoint = 0") }
         for _ in 0..<20 {
             try await stores.searchWriter.write { try $0.execute(sql: "INSERT INTO filler VALUES (?)", arguments: [megabyte]) }
@@ -369,7 +311,6 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertGreaterThan(logBytes(), 16 * 1_048_576)
         try await offMain { stores.checkpointOversizedLogs() }
         XCTAssertEqual(logBytes(), 0, "The oversized log is emptied")
-        // This version: SQLite checkpoints after a commit once the log passes 8 MiB.
         try await stores.searchWriter.writeWithoutTransaction { try $0.execute(sql: "PRAGMA wal_autocheckpoint = 2048") }
         var largest: Int64 = 0
         for _ in 0..<30 {
@@ -380,8 +321,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testTheReadersOfAPoolStillHaveTheirPragmasAfterTheMemoryIsReleased() async throws {
-        // Releasing memory closes a pool's readers; the next read opens new ones, which must be
-        // set up the same way — the settings belong to a connection, not to the file.
         let stores = try await openStores()
         stores.index.releaseMemory()
         stores.blobs.releaseMemory()
@@ -411,12 +350,10 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertEqual(afterRelease.values["fullfsync"], 1)
     }
 
-    /// The fact the intent store's own handling exists because of (4.2; reuse review B-1).
     func testAPlainGRDBOpenOfAWALStoreReadsBackSynchronousNormalWhateverTheConfigurationSaid() async throws {
         let path = try makeRoot().appendingPathComponent("plain.sqlite").path
         var configuration = Configuration()
         configuration.journalMode = .wal
-        // The obvious place to ask for it.
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA synchronous = FULL")
             try db.execute(sql: "PRAGMA fullfsync = ON")
@@ -426,21 +363,15 @@ final class MailStoresTests: MailStoreTestCase {
         let synchronous = try await queue.writeWithoutTransaction { try Int.fetchOne($0, sql: "PRAGMA synchronous") }
         XCTAssertEqual(synchronous, 1,
                        "if this is 2, GRDB has stopped resetting it and the second setting in openIntent is now redundant — good, but update 4.2")
-        // GRDB resets `synchronous` and nothing else: what it does to `fullfsync` is reported, not
-        // asserted (4.2 says it reads back 0; the reuse review's run read it back as 1).
         let fullfsync = try await queue.writeWithoutTransaction { try Int.fetchOne($0, sql: "PRAGMA fullfsync") }
         print("mail-pragmas plain GRDB WAL queue, fullfsync set in prepareDatabase: synchronous=\(synchronous ?? -1) fullfsync=\(fullfsync ?? -1)")
 
-        // Set after opening, outside a transaction, it holds.
         try await queue.writeWithoutTransaction { try $0.execute(sql: "PRAGMA synchronous = FULL") }
         let after = try await queue.writeWithoutTransaction { try Int.fetchOne($0, sql: "PRAGMA synchronous") }
         XCTAssertEqual(after, 2)
     }
 
     func testSettingSynchronousInsideATransactionIsRefusedAndChangesNothing() async throws {
-        // The second way to get it wrong: after opening, but through `write`, which wraps the
-        // statement in a transaction. SQLite refuses ("Safety level may not be changed inside a
-        // transaction"), so this one is loud; `openIntentQueue` uses `writeWithoutTransaction`.
         let path = try makeRoot().appendingPathComponent("in-transaction.sqlite").path
         var configuration = Configuration()
         configuration.journalMode = .wal
@@ -457,8 +388,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testBlobsIsCreatedWithIncrementalAutoVacuumAndTheOthersAreNot() async throws {
-        // auto_vacuum is fixed by the first page written, and switching on WAL writes it, so the
-        // setting has to come first. Read back from a store that did not exist a moment ago.
         let stores = try await openStores()
         let blobs = try await writer(of: stores.blobs)
         let index = try await writer(of: stores.index)
@@ -483,12 +412,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testThePageCacheOfAllTheConnectionsIsTheThirtyOneMegabytesOf4_2() async throws {
-        // Counted from what the open connections say, not from what was asked for: the most page
-        // cache that can be in use at once is three connections of 4 MB (the index's writer and
-        // two readers), three of 2 (blobs), one of 1 (intent), one of 4 (the search writer) and
-        // one of 8 — which is the search reader's *three* files, `search.sqlite` and the two
-        // attached ones, each of which has a cache of its own that a bare `cache_size` pragma
-        // does not reach.
         let stores = try await openStores()
         let intent = try await offMain { try stores.openIntent() }
         func kib(_ read: ReadBack) -> Int { -(read.values["cache_size"] ?? 0) }
@@ -511,8 +434,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testTwoReadsOnAPoolReallyRunAtTheSameTime() async throws {
-        // Two readers is a claim about concurrency, so it is tested as one: each read waits in
-        // its closure until the other has arrived. With one reader this never finishes.
         let stores = try await openStores()
         let results = try await readers(of: stores.index)
         XCTAssertEqual(results.count, 2)
@@ -531,7 +452,6 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertEqual(joined.0, 7)
         XCTAssertEqual(joined.1, 9)
 
-        // Nothing can be written through it: not to its own file, and not to what is attached.
         for sql in ["CREATE TABLE nope(id)",
                     "INSERT INTO \(MailStores.attachedIndexName).indexed VALUES (8)",
                     "INSERT INTO \(MailStores.attachedBlobsName).kept VALUES (8)"] {
@@ -543,8 +463,6 @@ final class MailStoresTests: MailStoreTestCase {
             }
         }
     }
-
-    // MARK: - Concurrency the design depends on
 
     func testAReaderSeesTheLastCommitWhileAWriteIsOpen() async throws {
         let stores = try await openStores(migrations: MailMigrations(index: tableMigrator()))
@@ -572,7 +490,6 @@ final class MailStoresTests: MailStoreTestCase {
     func testInterruptingTheSearchReaderEndsALongSearchAndLeavesAnIndexReadAlone() async throws {
         let stores = try await openStores()
 
-        // A read on the index pool, held open while the search is interrupted.
         let indexReadStarted = MailTestGate(), letIndexReadFinish = MailTestGate()
         let indexRead = Task {
             try await stores.index.read { db -> Int in
@@ -583,8 +500,6 @@ final class MailStoresTests: MailStoreTestCase {
         }
         await indexReadStarted.waitAsync()
 
-        // A search that would never end, which says when it has begun — from inside the
-        // statement, because an interrupt that arrives before one is running is lost.
         let searchRunning = MailTestGate()
         let announce = MailTestOnce { searchRunning.open() }
         let search = Task { () -> Error? in
@@ -616,9 +531,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testNoReaderKeepsATransactionOpenAfterItsReadReturns() async throws {
-        // Invariant 11, from the other side: a reader that holds a snapshot stops the log from
-        // being checkpointed, and a log nothing can checkpoint is the 486 MB. After reads have
-        // returned — the async ones, as the engine makes them — a checkpoint copies everything.
         let stores = try await openStores(migrations: MailMigrations(index: tableMigrator()))
         for id in 1...50 {
             try await stores.index.write { try $0.execute(sql: "INSERT INTO t VALUES (?)", arguments: [id]) }
@@ -633,8 +545,6 @@ final class MailStoresTests: MailStoreTestCase {
                        "a reader is still pinning part of the log after its read returned")
     }
 
-    // MARK: - Migrations
-
     func testAStoreNewerThanTheMigrationsItIsOpenedWithIsRefused() async throws {
         for file in [MailStoreFile.index, .blobs, .search] {
             let root = try makeRoot()
@@ -645,7 +555,6 @@ final class MailStoresTests: MailStoreTestCase {
             case .search: newer.search = tableMigrator()
             case .intent: break
             }
-            // Opened by a build that knows the step, then by one that does not.
             _ = try await openStores(root: root, migrations: newer)
 
             do {
@@ -672,8 +581,6 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertNotNil(count)
     }
 
-    /// The one snapshot that may hold a read transaction across suspension points ends with the
-    /// work that asked for it, whether that work returns or throws (invariant 11).
     func testAnIndexSnapshotIsClosedWhenItsWorkEnds() async throws {
         struct Stop: Error {}
         let stores = try await openStores(migrations: MailSlices.migrations())
@@ -704,8 +611,6 @@ final class MailStoresTests: MailStoreTestCase {
         } catch {}
     }
 
-    /// The code of a source file with its line comments taken off, so that a sentence that says
-    /// what is not done does not count as doing it.
     private func code(of file: URL) throws -> String {
         try String(contentsOf: file, encoding: .utf8)
             .split(separator: "\n", omittingEmptySubsequences: false)
@@ -730,10 +635,6 @@ final class MailStoresTests: MailStoreTestCase {
                            "\(name): shows the values bound to a statement (invariant 21)")
             XCTAssertFalse(text.contains("publicStatementArguments = true"),
                            "\(name): would put bound values in every error (invariant 21)")
-            // Ways to keep a read transaction open after the closure that made it has returned,
-            // which compile (invariant 11): an observation, a cursor that outlives its read, a
-            // transaction left open on purpose, and a snapshot — which only
-            // `MailStores.withIndexSnapshot` makes, and closes when its work ends.
             for token in ["ValueObservation", "allowsUnsafeTransactions"] {
                 XCTAssertFalse(text.contains(token), "\(name): \(token) can hold a transaction open (invariant 11)")
             }
@@ -741,16 +642,10 @@ final class MailStoresTests: MailStoreTestCase {
                 XCTAssertFalse(text.contains("makeSnapshot"),
                                "\(name): a snapshot made outside MailStores.withIndexSnapshot can hold a transaction open (invariant 11)")
             }
-            // `erase` of a database, and `vacuum(into:)`, are what the intent store has no method for.
             XCTAssertFalse(text.contains(".erase("), "\(name): erases a database (invariant 5)")
-            // Every connection that can exist is made by `MailStores`, so that every one has the
-            // settings of 4.2 and the guard of invariant 10; and the intent store's durability is
-            // set where `openIntentQueue` can see it was.
             if name != "MailStores.swift" {
                 XCTAssertFalse(text.contains("DatabasePool(") || text.contains("DatabaseQueue("),
                                "\(name): opens a connection that MailStores did not make")
-                // SQLite keeps one trace per connection: a second would silently replace the guard
-                // of invariant 10 that `MailStores` sets on every connection.
                 XCTAssertFalse(text.contains(".trace("),
                                "\(name): a trace replaces the main-thread guard on the connection it is set on")
             }
@@ -758,12 +653,7 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertGreaterThan(looked, 5)
     }
 
-    // MARK: - Damaged files, and what an error says
-
     func testAFileThatIsNotADatabaseIsRefusedByNameAndLeftAsItWas() async throws {
-        // 4.10 does a different thing for each file — the intent store is never reset, the
-        // index is renamed and rebuilt, search is deleted and re-indexed, blobs is renamed and
-        // fetched again — and `open` opens all four, so the error says which.
         let garbage = Data("this is not a database, and it is not mail's to delete".utf8)
         for file in [MailStoreFile.index, .blobs, .search] {
             let root = try makeRoot()
@@ -787,7 +677,6 @@ final class MailStoresTests: MailStoreTestCase {
                            "opening must not rewrite, rename or delete what it cannot read")
         }
 
-        // `intent.sqlite` above all (invariant 5).
         let root = try makeRoot()
         let directories = try await offMain { try MailDirectories(root: root, attributes: MailAttributeRecorder().attributes) }
         try garbage.write(to: directories.intentDatabase)
@@ -801,7 +690,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testAStoreThatCannotBeCreatedIsRefusedByNameToo() async throws {
-        // Not a damaged file but one that cannot be made: its place is taken by a directory.
         for file in [MailStoreFile.index, .blobs, .search] {
             let root = try makeRoot()
             let directories = try await offMain { try MailDirectories(root: root, attributes: MailAttributeRecorder().attributes) }
@@ -824,10 +712,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testErrorDescriptionsCarryNoBoundValues() async throws {
-        // Invariant 21: nothing mail writes to a log carries content, and an error's description
-        // is the thing most likely to be written. A value bound to a statement must not be in it.
-        // (GRDB's `expandedDescription` and `arguments` do show them, by design, for a developer
-        // who asks; the next test is that no mail file does.)
         let marker = "SECRET-SUBJECT-4f1a9c"
         let stores = try await openStores(migrations: MailMigrations(index: tableMigrator(),
                                                                       blobs: tableMigrator(),
@@ -881,9 +765,6 @@ final class MailStoresTests: MailStoreTestCase {
         }
     }
 
-    // MARK: - Invariant 10: the main thread does no SQLite
-
-    /// What the guard was asked, and whether the thread that asked was the main one.
     private final class GuardLog: @unchecked Sendable {
         private let list = MailTestList<String>()
         func record(_ what: StaticString) { list.add("\(what) \(Thread.isMainThread ? "on main" : "off main")") }
@@ -899,38 +780,24 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testOpeningAStoreChecksThatItIsNotOnTheMainQueue() async throws {
-        // A trap cannot be asserted on, so the check is replaced by one that records, and what is
-        // proved is that each way of opening reaches it, on whatever thread opens. The real one is
-        // `dispatchPrecondition(condition: .notOnQueue(.main))` and a check of the thread, and
-        // every other test in this class runs with it in place and opens from a background queue.
         let root = try makeRoot()
         let directories = try await offMain { try MailDirectories(root: root, attributes: MailAttributeRecorder().attributes) }
         let log = watchTheGuard()
 
-        // From the main thread, as the test runs: both ways in reach the check, and see the main thread.
         let stores = try await MainActor.run { try MailStores.open(directories, migrations: MailMigrations()) }
         XCTAssertTrue(log.onMain.contains("MailStores.open on main"), "\(log.all)")
         _ = try await MainActor.run { try stores.openIntent() }
         XCTAssertTrue(log.onMain.contains("MailStores.openIntentQueue on main"), "\(log.all)")
-        // And from a background queue it is asked and finds it is not: nothing reaches the handler,
-        // which is only for a call that has already failed the thread check.
         let before = log.all.count
         _ = try await offMain { try MailStores.openIntentQueue(at: directories.intentDatabase) }
         XCTAssertEqual(log.all.count, before, "\(log.all)")
     }
 
     func testABlockingReadOrWriteFromTheMainThreadReachesTheGuardOnEveryStore() async throws {
-        // The hole that opening alone leaves: GRDB's `read` and `write` have a blocking form and an
-        // `async` one under the same name, and in a synchronous function on the main actor the
-        // blocking one is chosen and compiles. A statement run on any connection is guarded, so
-        // each store's handle is tried the blocking way from the main thread, as a synchronous
-        // main-actor function would, and the guard must see it. (`MainActor.run`'s closure is
-        // synchronous.)
         let stores = try await openStores(migrations: MailMigrations(index: tableMigrator(),
                                                                       blobs: tableMigrator(),
                                                                       search: tableMigrator()))
         let intent = try await offMain { try stores.openIntent() }
-        // Readers a pool makes later are connections too: let go of the ones it has.
         stores.index.releaseMemory()
         stores.blobs.releaseMemory()
         let log = watchTheGuard()
@@ -953,10 +820,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testTheAsyncFormsOfReadAndWriteNeverReachTheGuardsHandler() async throws {
-        // The other half: what the engine does — `await`, so the closure runs on the connection's
-        // own queue — passes the thread check and never reaches the handler, which is only for a
-        // violation. A control at the end shows the guard was live throughout: the same handle,
-        // read the blocking way from the main thread, does reach it.
         let stores = try await openStores(migrations: MailMigrations(index: tableMigrator()))
         let log = watchTheGuard()
         for id in 1...20 {
@@ -970,7 +833,6 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertFalse(log.onMain.isEmpty, "the control: the guard was not live, so the empty log above proves nothing")
     }
 
-    /// A journal that keeps what it is told, as text that can be searched.
     private final class RecordingJournal: @unchecked Sendable {
         private let list = MailTestList<[String]>()
         var journal: MailJournal {
@@ -1000,15 +862,11 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testInReleaseAViolationIsRecordedOncePerCallSiteAndStoreAndTheWorkGoesOn() async throws {
-        // Driven through the policy seam, not a Release build: choose what a Release build does,
-        // and run SQLite on the main thread the blocking way.
         let stores = try await openStores(migrations: MailMigrations(index: tableMigrator(), blobs: tableMigrator()))
         let recorder = RecordingJournal()
         MailMainQueueGuard.setPolicyForTesting(.reportAndContinue, journal: recorder.journal)
         addTeardownBlock { MailMainQueueGuard.resetForTesting() }
 
-        // The work is not stopped: three reads of the index and two of blobs run on the main thread
-        // and answer — one of them with a statement that carries something he wrote.
         let secret = "SECRET-SUBJECT-9d3e"
         let answers = try await MainActor.run { () -> [Int] in
             var all: [Int] = []
@@ -1019,7 +877,6 @@ final class MailStoresTests: MailStoreTestCase {
         }
         XCTAssertEqual(answers, [1, 1, 1, 2, 2, secret.count])
 
-        // One line for each (call site, store): the index's statements and the blobs'.
         let lines = recorder.lines
         XCTAssertEqual(lines.count, 2, "\(lines)")
         XCTAssertEqual(Set(lines.map { $0.joined(separator: " ") }), [
@@ -1029,7 +886,6 @@ final class MailStoresTests: MailStoreTestCase {
         for line in lines {
             XCTAssertFalse(line.contains { $0.contains(secret) || $0.contains("SELECT") }, "SQL reached the journal: \(line)")
         }
-        // Counted every time, reported once.
         XCTAssertGreaterThanOrEqual(MailMainQueueGuard.violationCount("a statement", store: .index), 4)
         XCTAssertGreaterThanOrEqual(MailMainQueueGuard.violationCount("a statement", store: .blobs), 2)
         XCTAssertEqual(MailMainQueueGuard.violationCount("a statement", store: .search), 0)
@@ -1042,7 +898,6 @@ final class MailStoresTests: MailStoreTestCase {
         MailMainQueueGuard.setPolicyForTesting(.reportAndContinue, journal: recorder.journal)
         addTeardownBlock { MailMainQueueGuard.resetForTesting() }
 
-        // Opened on the main thread, which it must not be — and it is.
         let stores = try await MainActor.run { try MailStores.open(directories, migrations: MailMigrations()) }
         let intent = try await MainActor.run { try stores.openIntent() }
         XCTAssertNotNil(intent)
@@ -1054,29 +909,20 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertTrue(said.contains { $0.contains("flag MailStores.open=true") && !$0.contains("code file=") }, "\(said)")
         XCTAssertTrue(said.contains { $0.contains("flag MailStores.openIntentQueue=true") && $0.contains("code file=intent") }, "\(said)")
         XCTAssertTrue(said.contains { $0.contains("flag MailDiskWatch.state=true") }, "\(said)")
-        // Each of those, once.
         XCTAssertEqual(said.filter { $0.contains("flag MailStores.open=true") }.count, 1)
     }
 
     func testTheFirstPagePathIsPathArithmeticOnTheMainThreadWithNoFileWorkAndNoStore() async throws {
-        // 4.11: the first frame reads `first-page.json` on the main thread, before anything else of
-        // mail's has started. The path to it must not need the tree: this is called on the main
-        // thread with the real guards live (a trap would end the run), for a root that does not
-        // exist, and it makes nothing.
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("mail-never-made-\(UUID().uuidString)", isDirectory: true)
         let path = await MainActor.run { MailDirectories.firstPage(under: root) }
         XCTAssertEqual(path.path, root.appendingPathComponent("Cache").appendingPathComponent("first-page.json").path)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "asking for the path made a directory")
 
-        // It is the tree's own path, so the two cannot drift.
         let real = try makeRoot()
         let directories = try await offMain { try MailDirectories(root: real, attributes: MailAttributeRecorder().attributes) }
         XCTAssertEqual(directories.firstPage.path, MailDirectories.firstPage(under: real).path)
 
-        // And what 4.11 does with it, on the main thread — read one small file, and nothing else —
-        // works with nothing opened: the file is written the way mail writes it, off the main
-        // thread, and read back here.
         let snapshot = Data("{\"rows\": []}".utf8)
         try await offMain {
             try MailFiles.install(snapshot, at: MailDirectories.firstPage(under: real), protection: .complete,
@@ -1084,13 +930,10 @@ final class MailStoresTests: MailStoreTestCase {
         }
         let read = try await MainActor.run { try Data(contentsOf: MailDirectories.firstPage(under: real)) }
         XCTAssertEqual(read, snapshot)
-        // Reading it opened no store and made no connection.
         XCTAssertFalse(FileManager.default.fileExists(atPath: directories.indexDatabase.path))
     }
 
     func testAPoolsReaderCannotWrite() async throws {
-        // K7's argument — a reader commits nothing, so it can never run a checkpoint inside an
-        // action — rests on this.
         let stores = try await openStores()
         for pool in [stores.index, stores.blobs] {
             do {
@@ -1101,8 +944,6 @@ final class MailStoresTests: MailStoreTestCase {
             }
         }
     }
-
-    // MARK: - Directories: backup, and the order of the protection calls
 
     func testBothDirectoriesAreExcludedFromBackup() async throws {
         let root = try makeRoot()
@@ -1132,8 +973,6 @@ final class MailStoresTests: MailStoreTestCase {
     func testEachDirectorysClassIsSetBeforeTheFirstStoreIsOpened() async throws {
         let root = try makeRoot()
         let recorder = MailAttributeRecorder()
-        // At every call, the filesystem must have no database in it yet: classes are set while
-        // the directories are still empty, which is what lets `-wal` and `-shm` be born with them.
         let early = MailTestList<String>()
         recorder.onEvent = { event in
             let found = (FileManager.default.enumerator(atPath: root.path)?.allObjects as? [String] ?? [])
@@ -1145,7 +984,6 @@ final class MailStoresTests: MailStoreTestCase {
         let beforeOpening = recorder.events
         XCTAssertEqual(early.all, [])
 
-        // What was set, and to what.
         XCTAssertTrue(beforeOpening.contains("protect Intent completeUntilFirstUserAuthentication"))
         XCTAssertTrue(beforeOpening.contains("protect Attachments completeUntilFirstUserAuthentication"),
                       "Intent/Attachments")
@@ -1155,8 +993,6 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertTrue(beforeOpening.contains("backup Intent"))
         XCTAssertTrue(beforeOpening.contains("backup Cache"))
 
-        // Then the stores open, and nothing more is set: the log files are born into directories
-        // that already have their class.
         let stores = try await offMain { try MailStores.open(directories, migrations: MailMigrations()) }
         _ = try await offMain { try stores.openIntent() }
         XCTAssertTrue(FileManager.default.fileExists(atPath: directories.indexDatabase.path + "-wal"),
@@ -1165,8 +1001,6 @@ final class MailStoresTests: MailStoreTestCase {
     }
 
     func testReportsWhatThisHostSaysAboutProtectionClassesWithoutAssertingAny() async throws {
-        // The Simulator does not enforce classes and may not report them (18.4), so nothing is
-        // asserted. What the host says is printed, for the person reading the test log.
         let root = try makeRoot()
         let directories = try await offMain { try MailDirectories(root: root, attributes: .live) }
         let stores = try await offMain { try MailStores.open(directories, migrations: MailMigrations()) }
@@ -1184,11 +1018,7 @@ final class MailStoresTests: MailStoreTestCase {
         print("mail-protection host reports: " + lines.joined(separator: ", "))
     }
 
-    // MARK: - What a store costs (logged, never asserted)
-
     func testLogsTheCommitRateOfTheIndexAndTheCostOfAFullFsyncCommit() async throws {
-        // 4.12: "none asserted. The commit rate of index.sqlite and the cost of a full-fsync commit
-        // are logged." The only assertions are that the work was done.
         let stores = try await openStores(migrations: MailMigrations(index: tableMigrator()))
         let intent = try await offMain { try stores.openIntent() }
         try await intent.write { try $0.execute(sql: "CREATE TABLE a(id INTEGER)") }
@@ -1217,8 +1047,6 @@ final class MailStoresTests: MailStoreTestCase {
         XCTAssertEqual(rows, commits)
         XCTAssertEqual(intentRows, commits)
     }
-
-    // MARK: - The journal's shape
 
     func testAJournalIDIsTenHexDigitsAndIsTheSameForTheSameInputs() {
         let salt = Data([1, 2, 3, 4])

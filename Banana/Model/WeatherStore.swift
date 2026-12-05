@@ -4,28 +4,21 @@ import WeatherKit
 import CoreLocation
 import MapKit
 
-/// One hour of forecast. The stripe only needs `hour`/`tempF`/`precip`; the rest is what the
-/// detail page shows when you tap through to an hour.
 struct HourlyWeather: Identifiable, Hashable, Codable, Sendable {
     let date: Date
-    let hour: Int          // hour-of-day, local
+    let hour: Int
     let tempF: Double
     let feelsF: Double
-    let precip: Double     // chance of precipitation, 0…1
+    let precip: Double
     let windMph: Double
-    let humidity: Double   // 0…1
-    let symbol: String     // SF Symbol name
-    let condition: String  // human-readable
+    let humidity: Double
+    let symbol: String
+    let condition: String
     var id: Date { date }
 }
 
-/// A day's forecast: its hours plus the summary the detail page leads with.
-///
-/// `timeZone` is the *forecast location's*, which is what the hours are stamped in. Normally it
-/// matches the device's, but formatting in the device's zone regardless would mislabel every
-/// time the moment they differ — 9am becomes "9 PM", and sunrise reads as an evening.
 struct DayForecast: Identifiable, Hashable, Sendable {
-    let date: Date         // start of day, in `timeZone`
+    let date: Date
     let hours: [HourlyWeather]
     let highF: Double
     let lowF: Double
@@ -42,15 +35,12 @@ struct DayForecast: Identifiable, Hashable, Sendable {
         return cal
     }
 
-    /// The hour bucket containing `date` — what a tap on the stripe resolves to.
     func hour(at date: Date) -> HourlyWeather? {
         let target = calendar.component(.hour, from: date)
         return hours.first { $0.hour == target } ?? hours.first
     }
 }
 
-/// Codable for the first-paint snapshot. TimeZone round-trips as identifier + GMT offset
-/// (identifier preferred; the offset covers a zone that has no identifier).
 extension DayForecast: Codable {
     private enum CodingKeys: String, CodingKey {
         case date, hours, highF, lowF, sunrise, sunset, symbol, condition, tzIdentifier, tzSeconds
@@ -89,10 +79,6 @@ extension DayForecast: Codable {
     }
 }
 
-/// Fetches the week's forecast for the current location.
-///
-/// Apple Weather (WeatherKit) is the one source. It never answers in the Simulator, so there the
-/// forecast is the preview's sample or nothing.
 @MainActor
 final class WeatherStore: NSObject, ObservableObject {
     static let shared = WeatherStore()
@@ -100,8 +86,6 @@ final class WeatherStore: NSObject, ObservableObject {
     @Published private(set) var days: [DayForecast] = []
     @Published private(set) var placeName: String?
     @Published private(set) var source: String = ""
-    /// Apple Weather's mark and legal page, which Apple requires wherever its forecast shows
-    /// (developer.apple.com/weatherkit/get-started). Asked for once, after a forecast arrives.
     @Published private(set) var attribution: Attribution?
 
     struct Attribution: Equatable {
@@ -111,25 +95,14 @@ final class WeatherStore: NSObject, ObservableObject {
         let serviceName: String
     }
     @Published private(set) var lastError: String?
-    // Diagnostics do not change the forecast displayed by subscribers.
     private(set) var debugStatus: String = "not run"
 
-    /// Today's hours — what the Today stripe draws.
     var hourly: [HourlyWeather] { forecast(for: Date())?.hours ?? [] }
 
     func forecast(for day: Date) -> DayForecast? {
         days.first { Calendar.current.isDate($0.date, inSameDayAs: day) }
     }
 
-    // MARK: - Travel-aware, per-location cache
-    //
-    // `days`/`hourly`/`forecast(for:)` above stay the CURRENT-location forecast (Week + detail
-    // read them, unchanged). On top, a cache keyed by a coarse grid cell holds a forecast per
-    // place you'll be that week, so the Today stripe can show NYC weather this morning and Miami
-    // weather this afternoon on the day you fly. A whole metro collapses to one cell → one fetch;
-    // the no-travel day is exactly one cell, identical cost to before.
-
-    /// ~0.25° cell (≈20–28 km) — dedups a metro to one fetch, keeps distinct cities apart.
     struct GridKey: Hashable, Sendable {
         let lat: Int, lon: Int
         init(_ c: CLLocationCoordinate2D) { lat = Int((c.latitude * 4).rounded()); lon = Int((c.longitude * 4).rounded()) }
@@ -140,8 +113,6 @@ final class WeatherStore: NSObject, ObservableObject {
         var placeName: String?
         var lat: Double
         var lon: Double
-        /// O(1) absolute-time lookup for the stripe. The old path flattened and linearly searched
-        /// every hour in the multi-day forecast for every displayed hour on every body pass.
         var hoursByEpochHour: [Int64: HourlyWeather]
 
         init(days: [DayForecast], fetchedAt: Date, placeName: String?, lat: Double, lon: Double) {
@@ -151,23 +122,17 @@ final class WeatherStore: NSObject, ObservableObject {
             self.lat = lat
             self.lon = lon
             hoursByEpochHour = days.flatMap(\.hours).reduce(into: [:]) { index, hour in
-                // A provider can overlap the final/first hour of adjacent daily forecasts.
-                // Last value wins rather than letting Dictionary(uniqueKeys...) trap the process.
                 index[Int64((hour.date.timeIntervalSince1970 / 3600).rounded())] = hour
             }
         }
     }
-    /// Internal cache mutations must not publish one invalidation per fetched city.
     private var cache: [GridKey: Cell] = [:]
     private static let maxCells = 8
 
-    weak var smart: SmartScheduleStore?   // source of the excluded-calendar set (same as OccurrenceStore)
+    weak var smart: SmartScheduleStore?
     private var travelEvents: [TravelEvent] = []
-    private var travelEventsLoaded = false   // not persisted → a fresh launch must load them once
+    private var travelEventsLoaded = false
 
-    /// The day's location segments (calendar-derived). Empty when there's no travel signal.
-    /// Memoised per day: the flight parse (regex per event) must NOT re-run on every scroll frame —
-    /// the stripe reads this from `body`. The memo clears whenever the travel events change.
     private struct SegKey: Hashable { let day: Date; let startHour: Int; let endHour: Int }
     private var segmentMemo: [SegKey: [LocationSegment]] = [:]
     func segments(for day: Date, startHour: Int = 6, endHour: Int = 22) -> [LocationSegment] {
@@ -179,10 +144,6 @@ final class WeatherStore: NSObject, ObservableObject {
         return segs
     }
 
-    /// Sample a cell's forecast at an absolute instant — tz-agnostic by design: each HourlyWeather
-    /// carries an absolute date, so "nearest hour to this instant" is correct across time zones
-    /// without any hour-of-day arithmetic. nil if that cell isn't cached or the instant is off the
-    /// end of its forecast.
     private func sample(_ coord: CLLocationCoordinate2D, at instant: Date) -> HourlyWeather? {
         guard let cell = cache[GridKey(coord)] else { return nil }
         let hour = Int64((instant.timeIntervalSince1970 / 3600).rounded())
@@ -193,9 +154,6 @@ final class WeatherStore: NSObject, ObservableObject {
         return abs(nearest.date.timeIntervalSince(instant)) < 5400 ? nearest : nil
     }
 
-    /// The forecast set + place name for the location you're in at `instant` (travel-aware). The
-    /// detail sheet uses this so tapping the post-landing stretch of the stripe opens Miami's
-    /// forecast, not home's. Falls back to the home forecast when there's no travel (or mid-transit).
     func located(at instant: Date) -> (days: [DayForecast], placeName: String?) {
         let day = Calendar.current.startOfDay(for: instant)
         if let seg = segments(for: day).first(where: { instant >= $0.start && instant < $0.end }),
@@ -205,8 +163,6 @@ final class WeatherStore: NSObject, ObservableObject {
         return (days, placeName)
     }
 
-    /// Temperature (°F, rounded) at a coordinate and instant — for "88° on landing". nil if that
-    /// cell isn't cached or the instant is off the end of the forecast.
     func tempF(lat: Double, lon: Double, at instant: Date) -> Int? {
         sample(CLLocationCoordinate2D(latitude: lat, longitude: lon), at: instant).map { Int($0.tempF.rounded()) }
     }
@@ -218,19 +174,12 @@ final class WeatherStore: NSObject, ObservableObject {
     }
     #endif
 
-    /// The first meaningful wet hour in a window, at the current-location forecast.
-    ///
-    /// This exists for the departure nudge, where the useful fact is not "it is raining now" but
-    /// "it will rain before you're back, so take the coat with you". Reports the first hour over
-    /// the threshold plus the window's peak, because the peak is what decides coat vs umbrella.
     struct RainOutlook: Equatable {
         let startsAt: Date
-        let peakChance: Int      // percent, 0…100
-        let condition: String    // the provider's own wording for the wettest hour
+        let peakChance: Int
+        let condition: String
     }
 
-    /// 40% is the point where a forecast is worth acting on; below it the nudge would cry wolf
-    /// daily in any maritime climate and get ignored — including on the day it mattered.
     func rainOutlook(from start: Date, to end: Date, minimumChance: Double = 0.4) -> RainOutlook? {
         guard end > start else { return nil }
         let wet = hourly.filter { $0.date >= start && $0.date <= end && $0.precip >= minimumChance }
@@ -262,23 +211,12 @@ final class WeatherStore: NSObject, ObservableObject {
     private var locationWatch: AnyCancellable?
     private var lastStanding: LocationUse.Standing = .unknown
 
-    /// Location has just been allowed (the setup list, Settings): fetch the forecast the plan has
-    /// been going without. Hearing "allowed" for the first time in a launch is not that: the
-    /// ordinary refresh, which honours the snapshot's age, covers it.
     private func locationStanding(became standing: LocationUse.Standing) {
         let before = lastStanding
         lastStanding = standing
         guard standing == .allowed, before == .notAsked || before == .refused else { return }
         Task { await refresh() }
     }
-
-    // MARK: - First-paint snapshot (stale-while-revalidate)
-    //
-    // The forecast used to start empty every launch: a location fix + a network fetch (1–3 s)
-    // before the stripe appeared — and when it did, the whole Today timeline reflowed around it.
-    // The last forecast persists in Caches and paints instantly; `refreshIfStale` still refreshes
-    // on its own TTL (the restored lastFetch honors it, so a relaunch within 15 min costs zero
-    // network — and a stale one updates in place with no layout shift).
 
     private struct CellSnap: Codable { var lat: Double; var lon: Double; var days: [DayForecast]; var fetchedAt: Date; var placeName: String? }
     private struct Snapshot: Codable {
@@ -288,8 +226,6 @@ final class WeatherStore: NSObject, ObservableObject {
         var placeName: String?
         var fetchedAt: Date
     }
-    /// The old single-location snapshot shape — decoded once so the first launch after this update
-    /// still paints home weather instead of popping in.
     private struct LegacySnapshot: Codable {
         var days: [DayForecast]; var fetchedAt: Date; var latitude: Double?; var longitude: Double?; var placeName: String?
     }
@@ -300,9 +236,6 @@ final class WeatherStore: NSObject, ObservableObject {
     }()
 
     private func loadSnapshot() {
-        // Synchronous, like the occurrence snapshot: a few cells of hourly forecast is low hundreds
-        // of KB, and having it in place for the FIRST body means the stripe never pops in and
-        // reflows the timeline around itself.
         guard days.isEmpty, let data = try? Data(contentsOf: Self.snapshotURL) else { return }
         if let snap = try? JSONDecoder().decode(Snapshot.self, from: data) {
             for c in snap.cells.sorted(by: { $0.fetchedAt > $1.fetchedAt }).prefix(Self.maxCells) {
@@ -341,18 +274,12 @@ final class WeatherStore: NSObject, ObservableObject {
         }
     }
 
-    /// A forecast is good for a while. refresh() is called from Today's and Week's `.task`, and
-    /// PlannerTab swaps view identity on the Day/Week toggle — so without this, every flick of that
-    /// segmented control cost a location fix plus a network forecast fetch.
     private var lastFetch: Date?
     private var lastCoordinate: CLLocationCoordinate2D?
     private static let ttl: TimeInterval = 15 * 60
     private var refreshTask: Task<Void, Never>?
 
     func refreshIfStale() async {
-        // Also refresh when the travel events haven't loaded THIS session: segments (and the travel
-        // stripe on future days) depend on them, and they aren't in the snapshot. Without this, a
-        // fresh launch with an in-TTL snapshot skipped refresh and the travel stripe never appeared.
         if let lastFetch, !days.isEmpty, travelEventsLoaded, Date().timeIntervalSince(lastFetch) < Self.ttl {
             return
         }
@@ -361,8 +288,6 @@ final class WeatherStore: NSObject, ObservableObject {
 
     func refresh() async {
         #if DEBUG
-        // The sample (`injectSampleForPreview`) is the whole forecast for its route: a real fetch
-        // would put this machine's place and weather into a capture.
         if source == "Preview" { return }
         #endif
         if let refreshTask {
@@ -371,25 +296,21 @@ final class WeatherStore: NSObject, ObservableObject {
         }
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.refreshTask = nil }
             await self.performRefresh()
         }
         refreshTask = task
         await task.value
-        refreshTask = nil
     }
 
     private func performRefresh() async {
         guard let location = await currentLocation() else { return }
         coordinate = location.coordinate
         lastFetch = Date()
-        // Gates the snapshot rewrite in saveSnapshot() below: a refresh where every needed cell is
-        // still fresh, nothing was pruned, the place name was already resolved, and the home grid
-        // cell didn't move writes back content identical to what's already on disk — skip it.
         var changed = false
         let previousHomeKey = lastCoordinate.map(GridKey.init)
         lastCoordinate = location.coordinate
 
-        // Travel events for the week window. This is what tells us which OTHER places to forecast.
         let excluded = smart?.settings.excludedCalendarIDs ?? []
         let cal = Calendar.current
         let winStart = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: Date())) ?? Date()
@@ -397,18 +318,13 @@ final class WeatherStore: NSObject, ObservableObject {
         travelEvents = await GoogleCalendarService.shared.windowFetch(
             from: winStart, to: winEnd, excluding: excluded).window.travelEvents
         travelEventsLoaded = true
-        segmentMemo.removeAll()   // itinerary may have changed → recompute segments on next read
+        segmentMemo.removeAll()
 
-        // Places to forecast: current location + every distinct segment place over the next few
-        // days. Deduped by cell, capped so a wild itinerary can't fan out to dozens of fetches.
         let homeKey = GridKey(location.coordinate)
-        // A live-location move into a different (already-cached-and-fresh) cell wouldn't otherwise
-        // trip any of the triggers below, leaving the persisted homeLat/homeLon stale relative to
-        // what's actually being shown.
         if homeKey != previousHomeKey { changed = true }
         var needed: [(key: GridKey, coord: CLLocationCoordinate2D, zone: TimeZone, name: String?)] =
             [(homeKey, location.coordinate, .current, placeName)]
-        for offset in 0..<8 {   // the visible week, so every Week-view day's places get a cell
+        for offset in 0..<8 {
             guard let day = cal.date(byAdding: .day, value: offset, to: Date()) else { continue }
             for seg in segments(for: day) {
                 guard let p = seg.place else { continue }
@@ -421,9 +337,6 @@ final class WeatherStore: NSObject, ObservableObject {
             needed = Array(needed.prefix(Self.maxCells))
         }
 
-        // Home first (the common case), then travel cells in a bounded parallel pool; skip cells
-        // still within TTL. Sequentially trying WeatherKit and then its fallback for up to eight
-        // cities made one refresh take the SUM of every network timeout.
         var resolvedSource = source
         var resolvedError: String?
         let missing = needed.filter {
@@ -457,7 +370,6 @@ final class WeatherStore: NSObject, ObservableObject {
         }
         if pruneCache(preferred: Set(needed.map(\.key))) { changed = true }
 
-        // Back-compat: `days` mirrors the home cell so Week + detail are unchanged.
         if let home = cache[homeKey] {
             if days != home.days { days = home.days }
         }
@@ -469,9 +381,6 @@ final class WeatherStore: NSObject, ObservableObject {
         if changed { saveSnapshot() }
     }
 
-    /// Fetch one location's week from Apple Weather, stamped with the location's OWN zone —
-    /// `.current` mislabels every remote cell by the tz delta (sampling is by absolute instant so
-    /// it's unaffected, but the detail view isn't).
     private func fetchCell(_ coord: CLLocationCoordinate2D, zone: TimeZone, name: String?)
         async -> (cell: Cell?, source: String?, error: String?) {
         #if targetEnvironment(simulator)
@@ -488,8 +397,6 @@ final class WeatherStore: NSObject, ObservableObject {
         #endif
     }
 
-    /// Returns whether any cell was actually evicted — the caller uses this to gate the snapshot
-    /// rewrite, since a call that doesn't touch the cache shouldn't dirty the persisted state.
     @discardableResult
     private func pruneCache(preferred: Set<GridKey>) -> Bool {
         guard cache.count > Self.maxCells else { return false }
@@ -501,8 +408,6 @@ final class WeatherStore: NSObject, ObservableObject {
         for key in victims.prefix(cache.count - Self.maxCells) { cache[key] = nil }
         return true
     }
-
-    // MARK: - WeatherKit
 
     private func weatherKitForecast(for location: CLLocation, zone: TimeZone) async throws -> [DayForecast] {
         let weather = try await service.weather(for: location)
@@ -540,13 +445,10 @@ final class WeatherStore: NSObject, ObservableObject {
                                sunset: day.sun.sunset,
                                symbol: day.symbolName,
                                condition: day.condition.description,
-                               timeZone: zone)   // the cell's own zone (see fetchCell), not .current
+                               timeZone: zone)
         }
     }
 
-    // MARK: - Place name
-
-    /// Reverse-geocode once per location so the detail page can name where it's forecasting for.
     private func resolvePlaceName(_ location: CLLocation) async {
         guard placeName == nil else { return }
         guard let request = MKReverseGeocodingRequest(location: location),
@@ -554,12 +456,7 @@ final class WeatherStore: NSObject, ObservableObject {
         if placeName != item.name { placeName = item.name }
     }
 
-    // MARK: - Location (one-shot)
-
     private func currentLocation() async -> CLLocation? {
-        // A forecast is something Banana fetches by itself, so it never shows the system's
-        // location question (`LocationUse`): not asked yet means no weather yet. Asked through
-        // `LocationAccess`, which hears the standing from the system instead of reading it here.
         guard LocationUse.unprompted(await LocationAccess.shared.settled()) == .fetch else { return nil }
         if let cached = locationManager.location { return cached }
         return await withCheckedContinuation { cont in
@@ -574,10 +471,7 @@ final class WeatherStore: NSObject, ObservableObject {
     }
 
     #if DEBUG
-    /// Stable, permission-free weather for visual verification routes (`WeatherSample`).
     func injectSampleForPreview() {
-        // Nothing of a real forecast left to win over it: `located(at:)` prefers a cached place's
-        // cell, and a snapshot from earlier use (or this machine's location) would be one.
         cache = [:]
         segmentMemo = [:]
         travelEvents = []

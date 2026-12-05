@@ -1,14 +1,5 @@
 import XCTest
 
-/// Covers the generic decode-and-quarantine loader (`Shared/SnapshotPersistence.swift`) against
-/// the two highest-value stores in the data-safety sweep — `ListenHistoryStore` (unbounded,
-/// GPS-tagged listen history) and `PodcastLibrary` (subscriptions + the catalog that
-/// `saveProgress()` derives from). Both stores themselves pull in CloudKit/
-/// `FitnessStore`/`ImageCache`/`TranscriptStore` dependency chain via their own `save()` methods,
-/// which would touch the owner's real Application Support directory on first singleton touch —
-/// so these exercise the pure model types (`ListenEvent.swift`, `Podcast.swift`) and the shared
-/// `SnapshotLoader`/`LossyArray` directly, entirely against throwaway temp files. Never touches
-/// the real `listen_history.json` or `podcasts.json`.
 final class SnapshotPersistenceTests: XCTestCase {
     private func makeTempDirectory(_ label: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -17,15 +8,10 @@ final class SnapshotPersistenceTests: XCTestCase {
         return dir
     }
 
-    // MARK: - ListenHistoryStore (listen_history.json)
-
     func testListenHistory_oneCorruptEventAmongSeveralLoadsTheGoodOnesAndReportsDroppedCount() throws {
         let dir = try makeTempDirectory("ListenHistory")
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("listen_history.json")
-        // The middle event's "lat" is a string where a Double is expected — a type mismatch
-        // (key present, wrong shape), which fails exactly like a corrupted on-disk value would,
-        // as opposed to a missing key (which every field here already tolerates).
         let json = """
         [
             {"id":"11111111-1111-1111-1111-111111111111","podcastTitle":"Acquired"},
@@ -60,9 +46,6 @@ final class SnapshotPersistenceTests: XCTestCase {
     }
 
     func testListenHistory_eventMissingANewlyAddedKeyStillLoads() throws {
-        // Only "id" present — every other field, including routePointCount (added after the
-        // route-sidecar migration, per its doc comment), absent entirely, as a listen recorded
-        // before those fields existed would be.
         let json = """
         [{"id":"11111111-1111-1111-1111-111111111111"}]
         """
@@ -85,14 +68,10 @@ final class SnapshotPersistenceTests: XCTestCase {
         }
     }
 
-    // MARK: - PodcastLibrary (podcasts.json)
-
     func testPodcastLibrary_oneCorruptPodcastAmongSeveralLoadsTheGoodOnesAndReportsDroppedCount() throws {
         let dir = try makeTempDirectory("PodcastLibrary")
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("podcasts.json")
-        // "feedURL" is Podcast's one required field (see its init(from:) doc comment in
-        // Podcast.swift) — a podcast missing it looks exactly like a corrupt record.
         let json = """
         [
             {"id":"11111111-1111-1111-1111-111111111111","feedURL":"https://example.com/a.xml","title":"Acquired"},
@@ -127,9 +106,6 @@ final class SnapshotPersistenceTests: XCTestCase {
     }
 
     func testPodcastLibrary_podcastMissingANewlyAddedKeyStillLoads() throws {
-        // watchAudioQuality ("nil = use the global default", per its doc comment) added after
-        // initial release; a podcast subscribed to before it existed has no such key at all —
-        // same for every other field besides the three below.
         let json = """
         [{"id":"11111111-1111-1111-1111-111111111111","feedURL":"https://example.com/a.xml","title":"Acquired"}]
         """

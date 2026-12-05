@@ -84,7 +84,7 @@ import AppKit
         var changed = basic; changed.title = "A different meeting"
         let second = try render(changed)
         check(bytes(first) != bytes(second), "Title update kept stale pixels")
-        _ = try render() // touch A, so adding C must evict B.
+        _ = try render()
         var third = basic; third.tint = .red; third.ribbons = [.red, .green, .purple]
         _ = try render(third)
         check(cache.count == 2 && cache.statistics.evictions == 1, "Entry bound/LRU")
@@ -167,8 +167,6 @@ import AppKit
             check(cache.retainedBytes <= cache.byteLimit && cache.count <= cache.entryLimit, "Cache exceeded bound")
         }
 
-        // Agenda uses a compact 24-point text policy inside duration-sized canvases.
-        // Keep the frozen reference's independent height and frame; never retune it to match.
         let agendaCache = CalendarArtworkRasterCache(rendering: rendering)
         for desktop in [false, true] {
             for canvasHeight: CGFloat in [21, 40, 90] {
@@ -232,8 +230,6 @@ import AppKit
               "Maximum dropped a retained preparation sample")
         check(uncached.statistics.renderSamplesMS.isEmpty, "Disabled instrumentation captured timings")
 
-        // Interleaved cold/warm/eviction component ablation. Same real artwork inputs; this
-        // deliberately measures cache behavior, not the app's fixture distribution or UI speed.
         let hot = CalendarArtworkRasterCache(rendering: rendering)
         let evicted = CalendarArtworkRasterCache(rendering: rendering)
         _ = try render(using: hot)

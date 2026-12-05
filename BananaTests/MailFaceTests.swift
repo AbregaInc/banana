@@ -1,6 +1,5 @@
 import XCTest
 
-/// A person's face in the list and on a message (MailFace): their initial and a colour of their own.
 final class MailFaceTests: XCTestCase {
     private func person(_ name: String?, _ address: String, me: Bool = false) -> MailPerson {
         MailPerson(name: name, address: address, isMe: me, isKnown: false, fromTheirMail: false)
@@ -19,7 +18,6 @@ final class MailFaceTests: XCTestCase {
         let a = MailFace(person("Ann", "Ann@Example.com")), b = MailFace(person("Annie", "ann@example.com"))
         XCTAssertEqual(a.hue, b.hue)
         XCTAssertTrue((0..<MailFace.hueCount).contains(a.hue))
-        // Spread: forty addresses use more than half the colours.
         let hues = Set((0..<40).map { MailFace.hue("person\($0)@example.com") })
         XCTAssertGreaterThan(hues.count, MailFace.hueCount / 2)
     }

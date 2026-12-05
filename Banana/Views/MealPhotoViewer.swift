@@ -5,12 +5,6 @@ import SwiftUI
 import UIKit
 #endif
 
-// Meal photos full size: tap any meal photo in Nutrition — a logged meal's, one waiting to be
-// logged, one being reviewed. On the iPhone and iPad it fills the screen: swipe between the
-// meal's photos, pinch or double-tap to zoom, pull down or tap ✕ to close. On the Mac it's a
-// sheet, with the arrow keys between photos.
-
-/// Which photos to show, and which one first.
 struct MealPhotoViewing: Identifiable {
     let ids: [UUID]
     let start: Int
@@ -18,8 +12,6 @@ struct MealPhotoViewing: Identifiable {
 }
 
 extension View {
-    /// Tapping this shows `ids` full size, starting at `start`. The tap is the photo's, not the
-    /// row's it sits in (which opens the meal to edit).
     func opensMealPhotos(_ ids: [UUID], at start: Int = 0) -> some View {
         modifier(OpensMealPhotos(ids: ids, start: start))
     }
@@ -69,7 +61,6 @@ struct MealPhotoViewer: View {
             pages
         }
         .overlay(alignment: .top) { topBar }
-        // Photos sit on black whatever the system look: the glass Done reads light-on-dark.
         .environment(\.colorScheme, .dark)
         #if os(macOS)
         .frame(minWidth: 560, idealWidth: 900, minHeight: 440, idealHeight: 700)
@@ -148,8 +139,6 @@ struct MealPhotoViewer: View {
     #endif
 }
 
-/// One photo, decoded off the main thread; a placeholder while it's still on its way from
-/// another device, filled in when it lands (`MealPhotoStore.version`).
 private struct MealPhotoPage: View {
     let id: UUID
     var onPullDown: () -> Void = {}
@@ -194,9 +183,6 @@ private struct MealPhotoPage: View {
 }
 
 #if os(iOS)
-/// Pinch and double-tap zoom, the way Photos does it: a scroll view zooming the photo, kept
-/// centred, and a pull down (at normal size) closes the viewer. UIKit rather than SwiftUI
-/// gestures, which fight the page swipe between photos.
 private struct ZoomablePhoto: UIViewRepresentable {
     let image: UIImage
     let onPullDown: () -> Void
@@ -228,7 +214,7 @@ final class ZoomingPhotoView: UIScrollView, UIScrollViewDelegate {
         showsHorizontalScrollIndicator = false
         contentInsetAdjustmentBehavior = .never
         decelerationRate = .fast
-        alwaysBounceVertical = true   // so it can be pulled down to close
+        alwaysBounceVertical = true
         backgroundColor = .clear
         imageView.contentMode = .scaleAspectFit
         imageView.accessibilityIgnoresInvertColors = true
@@ -260,7 +246,6 @@ final class ZoomingPhotoView: UIScrollView, UIScrollViewDelegate {
         centre()
     }
 
-    /// Letterboxed while it's smaller than the screen, edge to edge once it's bigger.
     private func centre() {
         let x = max(0, (bounds.width - contentSize.width) / 2)
         let y = max(0, (bounds.height - contentSize.height) / 2)

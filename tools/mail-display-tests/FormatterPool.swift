@@ -1,6 +1,5 @@
 import Foundation
 
-/// Experiment: bounded reuse of immutable native formatters. Not yet shipping.
 final class MailDateFormatterPool: @unchecked Sendable {
     static let shared = MailDateFormatterPool()
     private struct Key: Hashable {
@@ -43,8 +42,6 @@ final class MailDateFormatterPool: @unchecked Sendable {
             entries[key] = made
             return made
         }
-        // No settings mutate after insertion. Native formatting is thread-safe on supported
-        // iOS/macOS; the bookkeeping lock is not held while a string is generated.
         return formatter.string(from: date)
     }
 }

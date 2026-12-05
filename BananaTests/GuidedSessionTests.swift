@@ -1,17 +1,10 @@
 import XCTest
 
-/// A guided workout keeps running when the phone is locked between sets.
-///
-/// The coach used to hold its progress in view state and count down one second at a time while
-/// on screen. Locking the phone stopped the countdown, and a few seconds later the background
-/// blank threw the screen — and the session — away. These pin the replacement: wall-clock
-/// phases that catch up, and a store that outlives the screen.
 @MainActor
 final class GuidedSessionTests: XCTestCase {
 
     private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
 
-    /// 2 × 10 push-ups (30 s rest), then 2 × 40 s plank (20 s rest).
     private let plan = WorkoutPlan(title: "Test", focus: .mixed, targetMinutes: 10, exercises: [
         ExercisePrescription(exerciseID: "pushup", sets: 2, reps: 10, durationSeconds: nil, restSeconds: 30),
         ExercisePrescription(exerciseID: "plank", sets: 2, reps: nil, durationSeconds: 40, restSeconds: 20),
@@ -22,14 +15,12 @@ final class GuidedSessionTests: XCTestCase {
         s.completeSet(in: plan, at: t0)
         XCTAssertTrue(s.resting)
         XCTAssertEqual(s.remaining(at: t0), 30)
-        // Phone locked for 12 s: the rest has 18 s left, not 30.
         XCTAssertEqual(s.remaining(at: t0.addingTimeInterval(12)), 18)
     }
 
     func testCatchUpStopsAtTheNextRepBasedSet() {
         var s = GuidedSession(plan: plan, now: t0)
         s.completeSet(in: plan, at: t0)
-        // Away for five minutes: the rest ended long ago, and set 2 of push-ups waits for a tap.
         XCTAssertEqual(s.tick(in: plan, now: t0.addingTimeInterval(300)), .running)
         XCTAssertFalse(s.resting)
         XCTAssertEqual(s.index, 0)
@@ -41,8 +32,7 @@ final class GuidedSessionTests: XCTestCase {
         var s = GuidedSession(plan: plan, now: t0)
         s.completeSet(in: plan, at: t0)
         s.tick(in: plan, now: t0.addingTimeInterval(30))
-        s.completeSet(in: plan, at: t0.addingTimeInterval(40))   // push-ups done → 30 s rest
-        // Rest ends at 70; plank 1 runs 70–110; rest 110–130; plank 2 runs from 130.
+        s.completeSet(in: plan, at: t0.addingTimeInterval(40))
         XCTAssertEqual(s.tick(in: plan, now: t0.addingTimeInterval(125)), .running)
         XCTAssertTrue(s.resting)
         XCTAssertEqual(s.remaining(at: t0.addingTimeInterval(125)), 5)
@@ -50,7 +40,6 @@ final class GuidedSessionTests: XCTestCase {
         XCTAssertEqual(s.index, 1)
         XCTAssertEqual(s.setNumber, 2)
         XCTAssertEqual(s.remaining(at: t0.addingTimeInterval(150)), 20)
-        // Plank 2 ends at 170: that's the whole workout.
         XCTAssertEqual(s.tick(in: plan, now: t0.addingTimeInterval(200)), .finished)
         XCTAssertEqual(s.completed, ["pushup", "plank"])
     }
@@ -94,8 +83,6 @@ final class GuidedSessionTests: XCTestCase {
         let back = try JSONDecoder().decode(ShellState.self, from: data)
         XCTAssertEqual(back.workouts, stack)
     }
-
-    // MARK: Switched off (`Features.guidedPlans`)
 
     func testAPlaceSavedInsideGuidedPlansOpensOnWhatWasUnderIt() {
         typealias Route = ShellState.WorkoutsRoute

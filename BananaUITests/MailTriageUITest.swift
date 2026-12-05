@@ -1,8 +1,5 @@
 import XCTest
 
-/// Triage through the touch interface: Done by a full swipe, with its toast and Undo; star and
-/// unstar; read and unread; opening and scrolling; Done from inside a conversation, and where he
-/// lands. Each is checked against MAIL-UX section 3's rules and its worked cases.
 final class MailTriageUITest: MailUITestCase {
 
     func testTenDonesInARowUndoingTheThird() {
@@ -17,10 +14,8 @@ final class MailTriageUITest: MailUITestCase {
             let keys = visibleRowKeys()
             guard let top = keys.first else { XCTFail("no rows left at step \(step)"); break }
             fullSwipeDone(row(top))
-            // A full swipe is Done in one motion (T40): the row leaves, and the toast names it.
             let left = waitGone(row(top), timeout: 3)
             if !left {
-                // A short swipe reveals Done without committing: a second tap would be a bug (6.1.6).
                 snap("\(step)-row-stayed")
                 let doneButton = app.buttons["Done"].firstMatch
                 note("Step \(step): the full swipe did not take \(top) off; Done button showing: \(doneButton.exists)")
@@ -49,8 +44,6 @@ final class MailTriageUITest: MailUITestCase {
         show(place: "Done")
         if let first = done.first { XCTAssertTrue(row(first).waitForExistence(timeout: 3)) }
         snap("11-done-place")
-        // Nine completed rows need not fit in the viewport. Verify every record by
-        // reaching it in Done, rather than treating offscreen rows as missing data.
         for key in done { XCTAssertTrue(scrollToRow(key), "\(key) must be reachable in Done") }
     }
 
@@ -68,9 +61,6 @@ final class MailTriageUITest: MailUITestCase {
         XCTAssertTrue(waitGone(row(last), timeout: 3), "the last row left")
         snap("01-after-done")
         XCTAssertTrue(waitForToast(containing: "Done"))
-        // Found: the list jumped to the top, the cursor having stayed on the first row (T16 settles
-        // the cursor, and the view follows it). On touch the swiped row is the cursor (T2), so
-        // the successor is the row above, and nothing moves away from the thumb (case 3).
         if let above { XCTAssertTrue(row(above).exists, "the row above it is still on screen: the list did not jump") }
         XCTAssertFalse(row("q3").exists, "the list did not jump to the top")
         XCTAssertEqual(headerCount(), 39)
@@ -83,14 +73,12 @@ final class MailTriageUITest: MailUITestCase {
         var keys = visibleRowKeys()
         XCTAssertEqual(Set(keys), ["q3", "flight"], "Starred holds the two starred samples: \(keys)")
         snap("00-starred")
-        // Done on a starred conversation: it leaves the inbox and stays here (T16 step 1).
         fullSwipeDone(row("q3"), staysInPlace: true)
         XCTAssertTrue(waitForToast(containing: "Done", timeout: 3), "Done was taken")
         Thread.sleep(forTimeInterval: 0.6)
         keys = visibleRowKeys()
         XCTAssertTrue(keys.contains("q3"), "a Done conversation that is starred stays in Starred: \(keys)")
         snap("01-after-done-in-starred")
-        // Unstar q3, then flight: the place empties.
         shortSwipeLeading(row("q3"))
         let unstar = app.buttons["Unstar"].firstMatch
         XCTAssertTrue(unstar.waitForExistence(timeout: 3), "the leading swipe offers Unstar\n\(app.debugDescription)")
@@ -107,7 +95,6 @@ final class MailTriageUITest: MailUITestCase {
             Thread.sleep(forTimeInterval: 0.6)
         }
         snap("03-starred-after-unstarring-both")
-        // Leaving and coming back drops the kept rows (T17).
         show(place: "Inbox")
         Thread.sleep(forTimeInterval: 0.4)
         show(place: "Starred")
@@ -116,7 +103,6 @@ final class MailTriageUITest: MailUITestCase {
         XCTAssertTrue(app.staticTexts["Nothing in Starred"].waitForExistence(timeout: 3), "the empty state (7.8)")
         snap("04-starred-empty")
         XCTAssertEqual(headerCount(), 0)
-        // The inbox lost q3 and nothing else.
         show(place: "Inbox")
         Thread.sleep(forTimeInterval: 0.4)
         XCTAssertEqual(headerCount(), 39)
@@ -171,7 +157,6 @@ final class MailTriageUITest: MailUITestCase {
 
     func testMarkUnreadByTheSwipeAndFromInside() {
         launch()
-        // me-newest is read: the leading swipe offers Unread, then Read.
         shortSwipeLeading(row("me-newest"))
         let unread = app.buttons["Unread"].firstMatch
         XCTAssertTrue(unread.waitForExistence(timeout: 3), "a read row offers Unread\n\(app.debugDescription)")
@@ -184,7 +169,6 @@ final class MailTriageUITest: MailUITestCase {
         read.tap()
         Thread.sleep(forTimeInterval: 0.5)
 
-        // Inside: q3 is unread; opening reads it after 400 ms; U leaves it unread and goes back (T17).
         openConversation("q3")
         Thread.sleep(forTimeInterval: 1)
         let button = element(MailID.unread)
@@ -240,7 +224,6 @@ final class MailTriageUITest: MailUITestCase {
         Thread.sleep(forTimeInterval: 0.8)
         snap("00-after-done-inside")
         XCTAssertTrue(waitForToast(containing: "Done"))
-        // T16 step 4, worked case 7: the next conversation (older) opens in its place.
         let next = conversationShows("Northwind kickoff", timeout: 3)
         let still = element(MailID.conversation).exists
         note("After Done inside invite: conversation open=\(still), next (Northwind kickoff) showing=\(next)")
@@ -258,20 +241,16 @@ final class MailTriageUITest: MailUITestCase {
         element(MailID.done).tap()
         Thread.sleep(forTimeInterval: 0.8)
         snap("00-after-done-on-last")
-        // Worked case 8: J open, E: the list, cursor on I.
         XCTAssertTrue(waitGone(element(MailID.conversation), timeout: 3), "at the end of the run the view returns to the list (case 8)")
         XCTAssertFalse(row("intro").exists)
         XCTAssertTrue(row("hiring").exists, "the row above is on screen: \(visibleRowKeys())")
     }
 
-    /// Found on the phone: six fixed 44-point actions and the gaps between them left Back no
-    /// room, and "Inbox" wrapped to "In-" over "…".
     func testTheHeaderNamesThePlaceOnOneLine() {
         for place in ["Inbox", "Starred", "Scheduled"] {
             launch(open: place == "Inbox" ? "q3" : nil, place: place.lowercased())
             if place != "Inbox" {
                 if place == "Scheduled" {
-                    // Nothing is scheduled in a fresh launch: the header is checked on the place's list instead.
                     snap("00-\(place.lowercased())-list")
                     continue
                 }
@@ -288,7 +267,6 @@ final class MailTriageUITest: MailUITestCase {
         }
     }
 
-    /// `DS.Mail.header`: the tests compile no design tokens, so the one they check is named here.
     private let DS_headerHeight: CGFloat = 44
 
     func testOlderAndNewerButtonsInsideAConversation() {

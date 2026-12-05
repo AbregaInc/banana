@@ -47,8 +47,6 @@ def draft_score(c, result):
     return "review", "draft_contract_pass_semantic_review"
 
 
-# Reviewed search contracts list all and only the optional filters the user supplied.
-# A false unread flag filters for read mail in the native store.
 MAIL_SEARCH_CONTRACTS = {
     "mail-001": ({"venue", "deposit"}, {"sender": "noor"}),
     "mail-008": ({"invoice"}, {}),

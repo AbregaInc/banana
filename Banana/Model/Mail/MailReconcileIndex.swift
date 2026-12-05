@@ -2,18 +2,15 @@
 import Foundation
 import GRDB
 
-/// Durable enumeration state. Listings may add knowledge, but absence only queues
-/// a per-message read. Every page and its continuation share one index transaction.
 enum MailReconcileIndex {
     enum Failure: Error { case transactionRequired, invalidPage, invalidState, wrongAccount }
     struct State: Codable, Equatable, Sendable {
         var generation: Int64
         var labels: [String]
-        var listing = 0 // labels.count is the final, unfiltered listing
+        var listing = 0
         var pageToken: String?
         var maxPKAtStart: Int64
         var startedAt: UInt64
-        // Optional fields decode older saved scans without restarting them.
         var inboxCloseAfterPK: Int64?
         var inboxClosed: Bool?
         var closeAfterPK: Int64 = 0
@@ -31,9 +28,6 @@ enum MailReconcileIndex {
         return try JSONDecoder().decode(State.self, from: Data(text.utf8))
     }
 
-    /// The initial version enumerates everything, matching the current live source.
-    /// Dated retention/claim listings must extend this state before a limited sync
-    /// setting is exposed; a partial listing must never masquerade as a full one.
     static func begin(profile: GmailProfile, labels: [GmailLabel], account: String, in db: Database) throws -> State {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
         guard MailAddressRules.isValid(account), account == account.lowercased(),
@@ -76,8 +70,6 @@ enum MailReconcileIndex {
             guard let value = try Int64.fetchOne(db, sql: "SELECT label_pk FROM label WHERE account_pk=? AND gmail_id=?", arguments: [pk, id]) else { throw Failure.invalidState }
             return value
         } ?? 0
-        // Fixed SQL strings keep the connection-owned cache bounded. The uncached
-        // policy is retained for same-workload performance/correctness comparisons.
         func statement(_ sql: String) throws -> Statement {
             try reuseStatements ? db.cachedStatement(sql: sql) : db.makeStatement(sql: sql)
         }
@@ -99,9 +91,6 @@ enum MailReconcileIndex {
             }
             guard visibility != 4 else { continue }
             if labelPK != 0 {
-                // A continuation belongs to the scan's original observation, not
-                // the checkpoint advanced by intervening history polls. Otherwise
-                // a stale INBOX page can undo a newer archive at that checkpoint.
                 if (version.flatMap(GmailNumber.unsigned) ?? 0) > expected.startedAt {
                     try queue(message, generation: expected.generation, nowMS: nowMS, in: db)
                 } else {
@@ -124,8 +113,6 @@ enum MailReconcileIndex {
         return (next, change)
     }
 
-    /// Finish Inbox membership before scanning older labels. Absence only schedules
-    /// a provider read; it never removes a local label or a message by itself.
     static func closeInboxBatch(account: String, expected: State, nowMS: Int64,
                                 in db: Database) throws -> State {
         let pk = try owner(account: account, expected: expected, in: db)
@@ -151,8 +138,6 @@ enum MailReconcileIndex {
         return next
     }
 
-    /// A rejected continuation restarts only its listing. Already observed marks
-    /// remain positive evidence; restarting must never manufacture absence.
     static func restartListing(account: String, expected: State, in db: Database) throws -> State {
         _ = try owner(account: account, expected: expected, in: db)
         guard expected.phase == .listing, expected.pageToken != nil else { throw Failure.invalidState }
@@ -162,8 +147,6 @@ enum MailReconcileIndex {
         return next
     }
 
-    /// A bounded close scan, including its bookmark. Newer history wins, and no
-    /// absence can directly change visibility, labels, bodies or durable intent.
     static func closeBatch(account: String, expected: State, nowMS: Int64, in db: Database) throws -> State {
         let pk = try owner(account: account, expected: expected, in: db)
         guard expected.phase == .closing, nowMS >= 0 else { throw Failure.invalidState }

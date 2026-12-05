@@ -1,7 +1,5 @@
 import XCTest
 
-/// Who a reply goes to and what it is called (MAIL-UX 6.3.3, MAIL-ENGINE 7.2): to the sender, or to
-/// everyone but him; "Re:" once; and his own address never among the people.
 final class MailReplyRulesTests: XCTestCase {
 
     private let me = MailPerson(name: "Noor", address: "noor@plan.example", isMe: true, isKnown: true,
@@ -31,8 +29,6 @@ final class MailReplyRulesTests: XCTestCase {
 
     private func addresses(_ people: [MailPerson]) -> [String] { people.map(\.address) }
 
-    // MARK: Who it goes to
-
     func testAReplyGoesToTheSenderAlone() {
         let original = message(from: sam, to: [me, jane], cc: [ana])
         let result = recipients(.reply(to: anyMessage), original)
@@ -61,7 +57,6 @@ final class MailReplyRulesTests: XCTestCase {
     }
 
     func testHisOwnAddressIsLeftOutHoweverItIsWritten() {
-        // Another of his addresses, in another case, on a person who is not marked as him.
         let other = MailPerson(name: nil, address: "Noor@Work.example", isMe: false, isKnown: false,
                                fromTheirMail: false)
         let original = message(from: sam, to: [other, jane])
@@ -100,8 +95,6 @@ final class MailReplyRulesTests: XCTestCase {
         XCTAssertEqual(recipients(.new(account: nil), original), MailReplyRules.Recipients(to: [], cc: []))
     }
 
-    // MARK: What it is called
-
     func testTheSubjectHasReOnceAndNeverStacked() {
         let reply = MailDraftKind.reply(to: anyMessage)
         XCTAssertEqual(MailReplyRules.subject(for: reply, original: "Q3 numbers"), "Re: Q3 numbers")
@@ -139,8 +132,6 @@ final class MailReplyRulesTests: XCTestCase {
         XCTAssertEqual(MailReplyRules.subject(for: .toAddress(["a@b.example"], subject: nil),
                                               original: "ignored"), "")
     }
-
-    // MARK: What it answers
 
     func testAReplyAnswersTheNewestMessage() {
         let first = message(from: sam, to: [me])

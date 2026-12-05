@@ -25,7 +25,6 @@ def statements(sql):
     sql = re.sub(r"--[^\n]*", "", sql)
     sql = re.sub(r"/\*.*?\*/", "", sql, flags=re.S)
     depth, current, out = 0, [], []
-    # Triggers contain semicolons inside BEGIN ... END; keep them as one statement.
     for part in re.split(r"(;)", sql):
         current.append(part)
         text = "".join(current)

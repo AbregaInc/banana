@@ -1,4 +1,3 @@
-// Read-side ports of WorkoutEntry.merge, WorkoutSourcePreference, WorkoutPauses and WorkoutSplits.
 export const swiftMillis=v=>typeof v==='number'?(v+978307200)*1000:v;
 export const pausedSeconds=f=>(f.pauses??[]).reduce((n,p)=>n+Math.max(0,p.end-p.start),0);
 export const activeSeconds=f=>Math.max(0,((f.end??f.start)-f.start)/1000-pausedSeconds(f));
@@ -47,8 +46,6 @@ export function distanceSplits(series=[],interval=1000){
   return rows;
 }
 const KINDS=['heartRate','energy','distance','accel','gyro','location','altitude','cadence','power','strideLength','verticalOscillation','groundContactTime','strokeCount','speed','orientation','stepCount','physicalEffort','effortScore','perfusionIndex','underwaterDepth','waterTemperature','barometricAltitude','strokeStyle'];
-// The exact 33-byte little-endian wire format in Shared/FitnessModels.swift. Keep bounded chart
-// samples per signal; an hour's 100 Hz motion stream must not create a million DOM points.
 export function decodeRecording(buffer){
   if(buffer.byteLength%33!==0)throw new Error('This recording is incomplete. Try syncing it again from Banana.');
   const data=new DataView(buffer),counts={},series={},route=[];

@@ -1,15 +1,21 @@
-// A room is scoped to the authenticated account and an unguessable pairing name.
-// The worker only routes bounded ciphertext. Device secrets never reach the service.
 export const maxDesktopFrame = 4 * 1024 * 1024 + 64;
+export const maxRelayChunks = 4096;
 export const desktopLinkName = /^Banana-[a-f0-9]{24}$/;
 export const desktopNonce = /^[a-f0-9]{32}$/;
 const hostLease = 15 * 60 * 1000;
 const idDecoder = new TextDecoder();
 
-function frameID(message) {
-  if (!(message instanceof ArrayBuffer) || message.byteLength < 60 || message.byteLength > maxDesktopFrame) return null;
-  const id = idDecoder.decode(new Uint8Array(message, 0, 32));
-  return desktopNonce.test(id) ? id : null;
+function parseFrame(message) {
+  if (!(message instanceof ArrayBuffer) || message.byteLength > maxDesktopFrame) return null;
+  if (message.byteLength >= 61 && new Uint8Array(message, 0, 1)[0] === 0x2b) {
+    const id = idDecoder.decode(new Uint8Array(message, 1, 32));
+    return desktopNonce.test(id) ? { id, partial: true } : null;
+  }
+  if (message.byteLength >= 60) {
+    const id = idDecoder.decode(new Uint8Array(message, 0, 32));
+    return desktopNonce.test(id) ? { id, partial: false } : null;
+  }
+  return null;
 }
 
 export class DesktopRelayRoom {
@@ -42,26 +48,38 @@ export class DesktopRelayRoom {
   }
 
   webSocketMessage(socket, message) {
-    const id = frameID(message);
+    const parsed = parseFrame(message);
     const attachment = socket.deserializeAttachment();
-    if (!id || !attachment || attachment.expiresAt <= Date.now()) {
+    if (!parsed || !attachment || attachment.expiresAt <= Date.now()) {
       socket.close(1008, "Invalid or expired relay frame");
       return;
     }
+    const { id, partial } = parsed;
     const clients = this.state.getWebSockets("client");
     const pending = clients.find((client) => client.deserializeAttachment()?.id === id);
     if (attachment.role === "host") {
-      if (!pending || pending.deserializeAttachment().nonce !== attachment.nonce) return;
+      const pendingAttachment = pending?.deserializeAttachment();
+      if (!pending || pendingAttachment.nonce !== attachment.nonce) return;
+      if (partial) {
+        const chunks = (pendingAttachment.chunks ?? 0) + 1;
+        if (chunks > maxRelayChunks) {
+          pending.close(1008, "Too many relay chunks");
+          return;
+        }
+        pending.serializeAttachment({ ...pendingAttachment, chunks });
+        pending.send(message);
+        return;
+      }
       pending.send(message);
-      pending.serializeAttachment({ ...pending.deserializeAttachment(), id: null });
+      pending.serializeAttachment({ ...pendingAttachment, id: null, chunks: 0 });
       pending.close(1000, "Reply delivered");
     } else {
       const host = this.state.getWebSockets("host")[0];
-      if (attachment.id || pending || !host || host.deserializeAttachment()?.nonce !== attachment.nonce) {
+      if (partial || attachment.id || pending || !host || host.deserializeAttachment()?.nonce !== attachment.nonce) {
         socket.close(1008, "Relay unavailable");
         return;
       }
-      socket.serializeAttachment({ ...attachment, id });
+      socket.serializeAttachment({ ...attachment, id, chunks: 0 });
       host.send(message);
     }
   }

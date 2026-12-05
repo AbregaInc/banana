@@ -1,106 +1,44 @@
 #if BANANA_MODULE_WORKOUTS
 import Foundation
 
-/// Pure, no-SwiftUI construction of a "hand path" — one pool-swim lap's stroke rotation rendered
-/// as a stroke-locked helix instead of an untrustworthy dead-reckoned trajectory. Runs off the
-/// main actor exactly like `WorkoutMotionAnalysis`; the renderer (`HandPathScene`/`HandPathView`,
-/// a separate package) consumes `Analysis`/`Lap`/`Point` and never recomputes anything from raw
-/// samples.
-///
-/// This file exists because a read-only prototype (`scratchpad/handpath/`, numbers in
-/// `scratchpad/handpath/run_output.txt`) validated against the owner's real swim data that the
-/// obvious approach — integrate the wrist's rotation angle and dead-reckon a path — does NOT
-/// work on this sensor:
-///
-/// - Raw unwrapped rotation totals only 0.88 turns/stroke on median (IQR 0.57–0.99), and the
-///   **sign** of the rotation flips depending on band-pass parameters (47% sign agreement between
-///   two reasonable filter choices on the same lap). Never integrate it, never derive winding
-///   direction from it.
-/// - Peak-picking the stroke rate alone over- or under-counts against the lap's own recorded
-///   stroke count (one real lap gave 24 candidate peaks against 11 known strokes). The known
-///   count is authoritative; peaks are reconciled against it, never trusted alone.
-/// - Radius is not recoverable from a wrist accelerometer (estimated radius has the wrong sign
-///   77% of the time). A constant default is used and reported as an assumption, never a measurement.
-///
-/// So the model built here allocates **exactly one 2π turn per known stroke**, with the angle
-/// advancing linearly with elapsed time inside each stroke (no integration, no sign ambiguity),
-/// while axial position advances linearly with real elapsed time across the whole lap — so a
-/// stroke that took longer in real time naturally covers more axial distance. That is the
-/// coaching signal this view exists to show: pitch of the helix is distance per stroke.
 enum WorkoutHandPath {
 
-    // MARK: - Shared type contract (also depended on by the renderer package)
-
     struct Point: Sendable, Equatable, Codable {
-        var t: Float        // seconds since the start of this lap
-        var angle: Float    // radians; 0 at lap start, +2*pi per stroke, always increasing
-        var axial: Float    // metres from the wall this lap started at
-        var effort: Float   // 0...1, normalised dynamic |accel| with gravity removed
+        var t: Float
+        var angle: Float
+        var axial: Float
+        var effort: Float
     }
 
     struct Lap: Sendable, Identifiable, Codable {
-        var id: Int                     // 0-based lap index within the workout
+        var id: Int
         var lengthMeters: Double
-        var startT: TimeInterval        // seconds since workout start
+        var startT: TimeInterval
         var duration: TimeInterval
         var strokeCount: Int
         var distancePerStroke: Double
-        var points: [Point]             // ~24 per turn, ordered by t
-        var strokeBoundaries: [Float]   // seconds since lap start; count == strokeCount + 1
+        var points: [Point]
+        var strokeBoundaries: [Float]
         var syntheticBoundaryCount: Int
-        var planarity: Float            // second/third singular value ratio; confidence signal
+        var planarity: Float
         var warnings: [String]
     }
 
-    /// `Codable` so `WorkoutMotionDiskCache` (`WorkoutMotionCache.swift`) can persist it — see
-    /// that cache's doc comment.
     struct Analysis: Sendable, Codable {
         var laps: [Lap]
         var radiusMeters: Double
         var warnings: [String]
     }
 
-    // MARK: - Tunables
-
-    /// Not recoverable from a wrist accelerometer (see the file doc comment) — a fixed assumed
-    /// shoulder-to-wrist length. The renderer shows this number on screen so it reads as an
-    /// assumption, not a measurement.
     static let defaultRadiusMeters: Double = 0.60
 
     private static let targetHz: Double = 25
     private static let pointsPerTurn = 24
-    /// Search band for the per-lap autocorrelation fundamental, in Hz — matches the prototype's
-    /// `estimate_stroke_freq_autocorr` default (`fmin=0.25, fmax=2.2`), wider than
-    /// `WorkoutMotionAnalysis.ActivityHint.swim`'s 0.4...1.2 search band because this runs once
-    /// per lap (a few dozen strokes) rather than in a 10 s sliding window, so it can afford to
-    /// look further before committing to a rate.
     private static let fundamentalSearchBandHz: ClosedRange<Double> = 0.25...2.2
-    /// `.distance` and `.strokeCount` are stamped at the same lap-turn instant, so a merge within
-    /// this tolerance treats them as one turn instead of two nearby marks.
     private static let markMergeTolerance: TimeInterval = 0.25
-    /// How close a `.strokeCount` sample's timestamp must be to a lap-turn mark to be trusted as
-    /// that turn's cumulative count, rather than treated as missing for that lap.
     private static let strokeMatchTolerance: TimeInterval = 0.5
-    /// A gap between consecutive raw accel samples wider than this, inside a single lap's window,
-    /// is flagged rather than silently smoothed over by `resampleUniform`'s linear interpolation.
-    /// `WorkoutMotionAnalysis.gapThreshold` (0.2 s) splits the whole-workout stream into separate
-    /// chunks at this kind of hole; a single lap is too short a window to split into chunks the
-    /// same way, but a hole this wide (a real BLE dropout or lost wrist contact) still means the
-    /// interpolated stretch is fabricated, not measured, so it must not pass as silent as every
-    /// other stretch of the lap.
     private static let gapWarningThreshold: TimeInterval = 0.75
 
-    // MARK: - Lap marks (also used by `WorkoutMotionCache.lapBoundaries`)
-
-    /// Lap-turn timestamps (seconds since workout start), read from the raw sample stream. The
-    /// watch stamps one `.distance` sample and one `.strokeCount` sample — both cumulative-since-
-    /// start — at every lap turn, so their timestamps are the real, measured turn times. This is
-    /// deliberately NOT derived from summing `FitnessLap.duration`: that field is computed
-    /// independently on-device and drifts roughly 50 s over a long swim (see
-    /// `scratchpad/handpath/run_output.txt`), while these sample timestamps are the actual events.
-    ///
-    /// `.distance` and `.strokeCount` fire together at each turn, so their timestamps are merged
-    /// (de-duplicated) within `markMergeTolerance` rather than double-counted as two turns.
     static func lapMarks(from samples: [FitnessSample], tolerance: TimeInterval = markMergeTolerance) -> [TimeInterval] {
         let marks = samples.compactMap { sample -> TimeInterval? in
             (sample.kind == .distance || sample.kind == .strokeCount) ? sample.t : nil
@@ -114,13 +52,6 @@ enum WorkoutHandPath {
         return merged
     }
 
-    // MARK: - Entry point
-
-    /// Builds the full hand-path model for a workout, or `nil` when the inputs don't support it:
-    /// no pool length (not a pool swim, or an unmeasured one), no lap-turn marks at all, or not a
-    /// single lap with a resolvable stroke count. This is the "gate on the inputs, not on how the
-    /// output looks" rule from the prototype report — a swim missing this data would otherwise
-    /// silently render a plausible-looking helix built from nothing real.
     static func analyze(samples: [FitnessSample], poolLengthMeters: Double?,
                          radiusMeters: Double = defaultRadiusMeters) -> Analysis? {
         guard let poolLengthMeters, poolLengthMeters > 0 else { return nil }
@@ -152,12 +83,6 @@ enum WorkoutHandPath {
         return Analysis(laps: laps, radiusMeters: radiusMeters, warnings: warnings)
     }
 
-    // MARK: - Per-lap stroke counts (from the SAME turn marks lapMarks derives boundaries from)
-
-    /// `strokeCounts[i]` is the number of strokes in the lap spanning `edges[i]..<edges[i+1]`, or
-    /// `nil` when no `.strokeCount` sample lands near `edges[i+1]` (that lap's turn was recorded
-    /// by `.distance` alone, or not recorded at all). The cumulative count at `edges[0]` (the
-    /// workout start) is always taken as 0.
     private static func perLapStrokeCounts(samples: [FitnessSample], edges: [TimeInterval]) -> [Int?] {
         let strokeSamples = samples.filter { $0.kind == .strokeCount }.sorted { $0.t < $1.t }
         var cumulative: [Double?] = [0.0]
@@ -177,8 +102,6 @@ enum WorkoutHandPath {
         return deltas
     }
 
-    // MARK: - Per-lap builder
-
     private static func buildLap(index: Int, t0: TimeInterval, t1: TimeInterval, lengthMeters: Double,
                                   strokeCount: Int, accel: [FitnessSample]) -> Lap? {
         guard t1 > t0 else { return nil }
@@ -190,9 +113,6 @@ enum WorkoutHandPath {
 
         let rawMagnitude = zip(zip(x, y), z).map { xy, zz in (xy.0 * xy.0 + xy.1 * xy.1 + zz * zz).squareRoot() }
 
-        // Per-lap autocorrelation fundamental, falling back to the recorded rate (strokes / real
-        // duration) when the signal isn't periodic enough for autocorrelation to find a peak —
-        // e.g. a short or noisy lap. Never fabricated as zero.
         let f0: Float
         if let periodSamples = WorkoutMotionAnalysis.dominantPeriodSamples(rawMagnitude[...], hz: targetHz,
                                                                             band: fundamentalSearchBandHz),
@@ -238,14 +158,6 @@ enum WorkoutHandPath {
                    planarity: planarity, warnings: warnings)
     }
 
-    // MARK: - Resample (lap-scoped; times returned relative to lapStart)
-
-    /// Linear-interpolates one lap's accel samples onto a uniform `fs` grid, with `t` measured
-    /// from `lapStart` (so `t[0] ≈ 0`). A lap-scoped sibling of
-    /// `WorkoutMotionAnalysis.resampleRun` — that one is keyed to workout-wide chunk boundaries
-    /// and gap-splitting, which don't apply to a single short lap window; instead this reports the
-    /// widest gap it interpolated across so the caller can flag a lap that hid a real data hole
-    /// behind a smooth-looking interpolated stretch.
     private static func resampleUniform(_ samples: [FitnessSample], lapStart: TimeInterval,
                                          fs: Double) -> (t: [Float], x: [Float], y: [Float], z: [Float], maxGap: TimeInterval) {
         guard let first = samples.first, let last = samples.last, last.t > first.t else { return ([], [], [], [], 0) }
@@ -274,15 +186,6 @@ enum WorkoutHandPath {
         return (t, x, y, z, maxGap)
     }
 
-    // MARK: - Stroke-boundary peak detection (prominence-ranked, so reconciliation has something
-    // principled to drop or keep)
-
-    /// Local maxima of `magnitude`, each carrying a topographic prominence (height above the
-    /// higher of its two nearest bounding troughs — the same notion scipy's `find_peaks` uses),
-    /// filtered to a minimum prominence and thinned to a minimum spacing derived from `f0` by
-    /// greedy non-max suppression (accept the tallest remaining candidate, then discard any other
-    /// candidate within `minDistance` samples of it — repeat). Returns times and prominences for
-    /// the SURVIVING peaks only, both in `magnitude`'s index order.
     private static func detectPeaks(t: [Float], magnitude: [Float], fs: Double,
                                       f0: Float) -> (times: [Float], prominences: [Float]) {
         guard magnitude.count > 4 else { return ([], []) }
@@ -328,21 +231,6 @@ enum WorkoutHandPath {
         return (kept.map { t[$0.index] }, kept.map { $0.prominence })
     }
 
-    // MARK: - Reconciliation against the authoritative stroke count
-
-    /// Forces the drawn boundary count to match `targetStrokes` exactly, using real detected
-    /// timing wherever it exists:
-    /// - Over-counting (`detected + 1 > target`): drop the least-prominent detected peaks first.
-    /// - Under-counting: repeatedly bisect the single largest remaining gap (starting from the
-    ///   full `[lapStart, times..., lapEnd]` span) to synthesise an evenly-placed boundary.
-    ///
-    /// Returns the INTERIOR boundaries only (excluding `lapStart`/`lapEnd`) and how many of them
-    /// are synthetic — 0 means every boundary drawn came from an actual detected peak. The
-    /// returned count is always exactly `targetStrokes - 1`, so a caller building
-    /// `[lapStart] + boundaries + [lapEnd]` always gets exactly `targetStrokes + 1` marks — a
-    /// single-stroke lap (`targetStrokes == 1`) always returns no interior boundaries, even if
-    /// stray peaks were detected, rather than the prototype's literal edge behavior of leaving
-    /// them in (which would silently violate that invariant).
     static func reconcileBoundaryCount(times: [Float], prominences: [Float], lapStart: Float, lapEnd: Float,
                                          targetStrokes: Int) -> (boundaries: [Float], syntheticCount: Int) {
         guard targetStrokes > 1 else { return ([], 0) }
@@ -367,13 +255,6 @@ enum WorkoutHandPath {
         return (Array(bounds.dropFirst().dropLast()), add)
     }
 
-    // MARK: - Points
-
-    /// One `2*pi` turn per boundary-to-boundary segment, `pointsPerTurn` points each (angle
-    /// advances linearly with elapsed time inside the segment — never integrated from the accel
-    /// signal), plus one closing point at the lap end. Axial position advances linearly with real
-    /// elapsed time across the WHOLE lap span, so a stroke that took longer in real time naturally
-    /// stretches the pitch for exactly that turn.
     private static func buildPoints(boundaries: [Float], duration: TimeInterval, lengthMeters: Double,
                                       effortTimes: [Float], effortMagnitude: [Float]) -> [Point] {
         guard boundaries.count >= 2, duration > 0 else { return [] }
@@ -422,13 +303,6 @@ enum WorkoutHandPath {
         return points
     }
 
-    // MARK: - Planarity (largest/smallest non-dominant singular value ratio)
-
-    /// `S2/S3` of the band-passed 3×N signal, computed as the square roots of the 2nd and 3rd
-    /// eigenvalues of its 3×3 covariance matrix — equivalent to (but far cheaper than) a full SVD
-    /// for a 3-column matrix, using a closed-form symmetric-3×3 eigenvalue solution rather than an
-    /// iterative solver. Low values (near 1) mean the rotation isn't confined to one plane, so the
-    /// helix's phase is less trustworthy that lap.
     private static func planarityRatio(bx: [Float], by: [Float], bz: [Float]) -> Float {
         guard bx.count > 2 else { return 0 }
         let n = Double(bx.count)
@@ -449,9 +323,6 @@ enum WorkoutHandPath {
         return Float(s2 / s3)
     }
 
-    /// Closed-form eigenvalues of a real symmetric 3×3 matrix (the standard trigonometric
-    /// solution — see e.g. Smith, "Eigenvalues of a symmetric 3×3 matrix", 1961), returned in no
-    /// particular order. Exact for this size, so a full LAPACK/Accelerate eigensolver isn't needed.
     private static func symmetricEigenvalues3x3(a11: Double, a22: Double, a33: Double,
                                                   a12: Double, a13: Double, a23: Double) -> (Double, Double, Double) {
         let offDiagonalSq = a12 * a12 + a13 * a13 + a23 * a23
@@ -471,15 +342,6 @@ enum WorkoutHandPath {
         return (eig1, eig2, eig3)
     }
 }
-
-// MARK: - `Lap` custom `Codable`
-//
-// Same reasoning and technique as `WorkoutMotionAnalysis.Cycle`'s custom `Codable` (see its doc
-// comment in `WorkoutMotionAnalysis.swift`): `points` is the one field here large enough to matter
-// (~24 samples/turn × strokes/lap; ~337 on average for a real swim, ~97,000 combined across all 72
-// laps) — each `Point` is flattened to 4 floats (`t`, `angle`, `axial`, `effort`) and packed as one
-// `Data` blob via `[Float].packedData` rather than coded as 337 individually-keyed structs.
-// `strokeBoundaries` stays a plain `[Float]` — a few dozen entries per lap, cheap either way.
 
 extension WorkoutHandPath.Lap {
     private enum CodingKeys: String, CodingKey {

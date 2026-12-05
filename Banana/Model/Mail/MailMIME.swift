@@ -11,17 +11,12 @@ struct MIMEExtraction: Sendable {
     var structure: MIMEStructure
     var html: String?
     var plain: String?
-    /// Body data can be absent because Gmail requires attachments.get. Do not call that empty mail.
     var missingBodyPartIDs: [String]
     var bodyTooLarge: Bool
     var malformedBody: Bool
 }
 
-/// Gmail supplies the parsed MIME tree; this is body selection, not an RFC message parser.
-/// Decoding uses Foundation and the same charset policy as message headers.
 extension MIMEStructure {
-    /// Keep the original MIME parts for fetching; only the chip projection collapses
-    /// byte-identical calendar representations. Distinct events with the same name stay.
     var displayAttachments: [Attachment] {
         var seen = Set<String>()
         return attachments.filter { attachment in
@@ -39,20 +34,135 @@ extension MIMEStructure {
 
     static func calendarInvitation(_ data: Data, partID: String) -> Invite? {
         guard data.count <= 256 * 1024, let calendar = String(data: data, encoding: .utf8) else { return nil }
-        let unfolded = calendar.replacingOccurrences(of: "\r\n ", with: "").replacingOccurrences(of: "\r\n\t", with: "")
+        let unfolded = calendar
+            .replacingOccurrences(of: "\r\n ", with: "")
+            .replacingOccurrences(of: "\r\n\t", with: "")
+            .replacingOccurrences(of: "\n ", with: "")
+            .replacingOccurrences(of: "\n\t", with: "")
         var item = Invite(partID: partID)
-        var inEvent = false
-        for line in unfolded.split(whereSeparator: \.isNewline) {
+        var components: [String] = []
+        var proposedStart: Date?
+        var proposedEnd: Date?
+
+        for rawLine in unfolded.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
             let upper = line.uppercased()
-            if upper == "BEGIN:VEVENT" { inEvent = true }
-            if upper == "END:VEVENT" { inEvent = false }
-            if !inEvent, upper.hasPrefix("METHOD:") { item.method = String(upper.dropFirst(7)) }
-            if inEvent, upper.hasPrefix("UID:"), item.uid == nil {
-                let uid = line.dropFirst(4).trimmingCharacters(in: .whitespaces)
-                if !uid.isEmpty { item.uid = uid }
+            if upper.hasPrefix("BEGIN:") {
+                components.append(String(upper.dropFirst(6)))
+                continue
+            }
+            if upper.hasPrefix("END:") {
+                _ = components.popLast()
+                continue
+            }
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let propSpec = line[..<colon]
+            let rawValue = String(line[line.index(after: colon)...])
+            let propParts = propSpec.split(separator: ";", maxSplits: 1)
+            let propName = (propParts.first ?? "").uppercased()
+            let params = propParts.count > 1 ? String(propParts[1]) : ""
+
+            if components == ["VCALENDAR"] || components.isEmpty {
+                if propName == "METHOD" {
+                    let method = rawValue.trimmingCharacters(in: .whitespaces).uppercased()
+                    if !method.isEmpty { item.method = method }
+                }
+            } else if components.last == "VEVENT" {
+                switch propName {
+                case "UID":
+                    if item.uid == nil {
+                        let uid = rawValue.trimmingCharacters(in: .whitespaces)
+                        if !uid.isEmpty { item.uid = uid }
+                    }
+                case "SUMMARY":
+                    if item.summary == nil {
+                        let summary = unescapeICSText(rawValue)
+                        if !summary.isEmpty { item.summary = summary }
+                    }
+                case "COMMENT":
+                    if item.comment == nil {
+                        let comment = unescapeICSText(rawValue)
+                        if !comment.isEmpty { item.comment = comment }
+                    }
+                case "DTSTART":
+                    if proposedStart == nil { proposedStart = parseICSDate(rawValue, params: params) }
+                case "DTEND":
+                    if proposedEnd == nil { proposedEnd = parseICSDate(rawValue, params: params) }
+                default:
+                    break
+                }
             }
         }
+        if item.method?.uppercased() == "COUNTER" {
+            item.proposedStart = proposedStart
+            item.proposedEnd = proposedEnd
+        }
         return item.uid != nil && item.method != nil ? item : nil
+    }
+
+    private static let windowsTimeZoneAliases: [String: String] = [
+        "UTC": "UTC",
+        "GMT STANDARD TIME": "Europe/London",
+        "W. EUROPE STANDARD TIME": "Europe/Berlin",
+        "CENTRAL EUROPE STANDARD TIME": "Europe/Budapest",
+        "ISRAEL STANDARD TIME": "Asia/Jerusalem",
+        "EASTERN STANDARD TIME": "America/New_York",
+        "US EASTERN STANDARD TIME": "America/New_York",
+        "CENTRAL STANDARD TIME": "America/Chicago",
+        "MOUNTAIN STANDARD TIME": "America/Denver",
+        "PACIFIC STANDARD TIME": "America/Los_Angeles",
+        "ALASKAN STANDARD TIME": "America/Anchorage",
+        "HAWAIIAN STANDARD TIME": "Pacific/Honolulu",
+        "INDIA STANDARD TIME": "Asia/Kolkata",
+        "TOKYO STANDARD TIME": "Asia/Tokyo",
+        "AUS EASTERN STANDARD TIME": "Australia/Sydney",
+    ]
+
+    private static func parseICSDate(_ rawValue: String, params: String) -> Date? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var tzID: String?
+        for param in params.split(separator: ";") {
+            let kv = param.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).uppercased() == "TZID" {
+                tzID = kv[1].trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))
+                break
+            }
+        }
+        let tz: TimeZone = {
+            if trimmed.hasSuffix("Z") { return TimeZone(secondsFromGMT: 0)! }
+            if let tzID {
+                if let direct = TimeZone(identifier: tzID) { return direct }
+                if let mapped = windowsTimeZoneAliases[tzID.uppercased()], let resolved = TimeZone(identifier: mapped) {
+                    return resolved
+                }
+                if let abbr = TimeZone(abbreviation: tzID) { return abbr }
+            }
+            return .current
+        }()
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = tz
+        if trimmed.hasSuffix("Z") {
+            formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+            return formatter.date(from: trimmed)
+        }
+        if trimmed.count == 8 {
+            formatter.dateFormat = "yyyyMMdd"
+            return formatter.date(from: trimmed)
+        }
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss"
+        return formatter.date(from: trimmed)
+    }
+
+    private static func unescapeICSText(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "\\n", with: "\n")
+            .replacingOccurrences(of: "\\N", with: "\n")
+            .replacingOccurrences(of: "\\,", with: ",")
+            .replacingOccurrences(of: "\\;", with: ";")
+            .replacingOccurrences(of: "\\\\", with: "\\")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func calendarFingerprint(_ body: GmailPartBody?, expectedSize: Int?) -> String? {
@@ -143,7 +253,6 @@ extension MIMEStructure {
                 }
             }
             var selectedChildren: [MIMEBodySelection] = []
-            // Attached messages/documents must never replace the enclosing message's body.
             for (index, child) in children.enumerated() {
                 if cut != nil { break }
                 if remaining == 0 { cut = cut ?? .parts; break }
@@ -176,7 +285,6 @@ private struct MIMEBodySelection {
 
     static func combine(_ children: [Self], alternative: Bool) -> Self {
         if alternative {
-            // Later alternatives supersede earlier representations of the same type.
             let html = children.last { $0.html != nil }
             let plain = children.last { $0.plain != nil }
             return Self(html: html?.html, plain: plain?.plain, htmlID: html?.htmlID, plainID: plain?.plainID)

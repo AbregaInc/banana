@@ -1,6 +1,3 @@
-// A push about a feature goes only to devices whose build has it and whose person has it on
-// (src/device-features.js). Mail is the first such feature.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, pushToken } from "./helpers.js";
@@ -14,15 +11,10 @@ async function account() {
   const s = setup();
   s.google.person("noor", "sub-noor", "noor@plan.example");
   const devices = {
-    // A build with Mail and the module on.
     mailOn: device("device-mail-on", { push: pushToken(1), capabilities: ["mail"] }),
-    // A build with Mail, the module switched off: it reports no mail.
     mailOff: device("device-mail-off", { push: pushToken(2), bundle: "app.banana.Banana.beta", capabilities: [] }),
-    // A Stable build (no Mail compiled in), reporting.
     stable: device("device-stable", { push: pushToken(3), platform: "mac", capabilities: [] }),
-    // Stable from before capabilities: says nothing.
     oldStable: device("device-old-stable", { push: pushToken(4) }),
-    // A Beta from before capabilities (Mac Beta 112): says nothing, has Mail built in.
     oldBeta: device("device-old-beta", { push: pushToken(5), platform: "mac", bundle: "app.banana.Banana.beta" }),
   };
   let session;

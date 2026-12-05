@@ -36,7 +36,6 @@ def main():
         if main: buckets[int((t - t0) // a.window_ms)] += w
     print(f'recording {dur/1000:.1f} s, {len(samples)} samples, main-thread CPU {sum(buckets):.0f} ms; per {a.window_ms:.0f} ms bucket (ms):')
     print(' '.join(f'{int(b):3d}' for b in buckets))
-    # stall windows: contiguous buckets with >= 60% busy, total >= stall-ms
     windows, i = [], 0
     while i < nb:
         if buckets[i] >= 0.6 * a.window_ms:

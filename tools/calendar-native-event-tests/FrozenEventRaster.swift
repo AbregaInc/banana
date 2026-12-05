@@ -2,8 +2,6 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// Event artwork only: the collection cell retains hit testing, editing and accessibility.
-/// Resolve platform colors/fonts/symbol images before entering this worker-local renderer.
 enum FrozenEventRaster {
     struct Text {
         let value: NSAttributedString
@@ -68,7 +66,6 @@ enum FrozenEventRaster {
             else { context.addPath(CGPath(roundedRect: rect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)); context.fillPath() }
         }
         if request.redacted && request.textVisible {
-            // Fixed geometry: neither the text nor its length leaks through redacted images.
             let inset = 8 + CGFloat(max(0, request.ribbons.count - 1)) * 4
             let available = max(0, size.width - inset - 4)
             for (index, fraction) in [CGFloat(0.8), 0.6, 0.7].enumerated() {
@@ -118,7 +115,6 @@ enum FrozenEventRaster {
                 context.strokePath(); context.restoreGState()
             }
             y += title.height + 1
-            // Metadata uses the full content width, independently of title icon indentation.
             let metaX: CGFloat = request.rightToLeft ? 4 : inset
             let metaWidth = max(0, size.width - inset - 4)
             for (index, text) in [request.subtitle, request.location].enumerated() {

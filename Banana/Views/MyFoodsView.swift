@@ -2,8 +2,6 @@
 #if os(iOS) || os(macOS)
 import SwiftUI
 
-/// Your foods (`MyFoodsStore`): what you've scanned, most had first, with how often and when last.
-/// The same list on the iPhone, iPad and Mac — delete, and scan to add.
 struct MyFoodsView: View {
     @ObservedObject private var store = MyFoodsStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -28,7 +26,6 @@ struct MyFoodsView: View {
                 }
                 Section {
                     #if os(iOS)
-                    // After shopping: package after package, the camera staying open.
                     Button { scanningGroceries = true } label: { WellnessTileLabel("Scan groceries", systemImage: "cart.fill") }
                         .accessibilityIdentifier("myFoods.scan")
                     #else
@@ -47,7 +44,6 @@ struct MyFoodsView: View {
                 SheetClose { dismiss() }
             }
             .sheet(isPresented: $adding) {
-                // No meal to correct: a scan only adds the food.
                 ScanCorrectionSheet(items: [], photos: [], onApply: { ToastCenter.shared.notify("Added \($0.food.name)") })
             }
             #if os(iOS)
@@ -84,8 +80,6 @@ extension MyFoodsStore {
     static let previewFoodID = UUID(uuidString: "00000000-0000-4000-8000-00000000f00d")!
     static let previewMealID = UUID(uuidString: "00000000-0000-4000-8000-00000000f00e")!
 
-    /// `--scan-correct-preview`: Trader Joe's Pumpkin Gnocchi as if its label had been scanned, and
-    /// a meal whose estimate called it "Gnocchi" — for correcting without a camera.
     @discardableResult
     func injectPreview() -> MealEntry {
         if food(Self.previewFoodID) == nil {

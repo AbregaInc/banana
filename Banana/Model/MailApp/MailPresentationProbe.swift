@@ -2,8 +2,6 @@
 import UIKit
 import os
 
-/// Matches the physical XCTest recording to UIKit's touch clock in the isolated app.
-/// The colored squares stop changing before the measured input.
 @MainActor
 final class StressPresentationClock: UIView {
     enum Surface: String {
@@ -34,8 +32,6 @@ final class StressPresentationClock: UIView {
 
     static func attach(to list: UICollectionView, surface: Surface) {
         guard surface.requested, let window = list.window else { return }
-        // The reminder checkbox sits above the collection. Observe its real contact
-        // in the same window and on the same UIKit clock as the recorded grid.
         let measuresReminder = surface == .calendar
             && ProcessInfo.processInfo.arguments.contains("--stress-calendar-manual-tick")
         let touchView: UIView = measuresReminder ? window : list
@@ -104,7 +100,6 @@ final class StressPresentationClock: UIView {
         guard let probe = installed, probe.surface == .mail, probe.bodyPublished != nil, probe.readerAppeared == nil,
               let opening, opening == MailDiskReaderFixture.openingBlock else { return }
         probe.readerAppeared = CACurrentMediaTime()
-        // Passive observer. Keep the app's normal refresh rate and commit schedule.
         let observer = UIUpdateLink(view: probe)
         observer.addAction(to: .afterCATransactionCommit) { [weak probe] link, _ in
             probe?.afterCommit = CACurrentMediaTime()
@@ -120,10 +115,6 @@ final class StressPresentationClock: UIView {
         guard let window else { link.invalidate(); self.link = nil; return }
         guard !bounds.isEmpty, window.isKeyWindow else { return }
         if let previous = pulses.last, target - previous[1] < 0.16 {
-            // A static screen can leave an entire 160 ms gap in the XCTest movie.
-            // Vary the brightness of the magenta marker between codes so there is
-            // a recorded frame just before the next transition. The eighth code
-            // still stops the clock before the row can be tapped.
             if surface == .mail {
                 let level = CGFloat(1 - 0.45 * max(0, target - previous[1]) / 0.16)
                 CATransaction.begin()
@@ -212,8 +203,6 @@ private final class StressPresentationTouch: UIGestureRecognizer {
     }
 }
 
-/// The synthetic inbox and row run the normal UI. This opt-in fixture serves the selected
-/// message through the same compressed SQLite representation as a downloaded conversation.
 @MainActor
 enum MailDiskReaderFixture {
     fileprivate static let holdsTail = ProcessInfo.processInfo.arguments.contains("--stress-mail-hold-tail")
@@ -229,8 +218,6 @@ enum MailDiskReaderFixture {
     private(set) static var openingBlock: MailTextBlock?
     private(set) static var reads: [[String: Double]] = []
 
-    /// Time a real reader command and its disk work when hardware touch automation is unavailable.
-    /// The paired host independently checks the displayed paragraphs.
     static func measureOpen(in session: MailSession, directory: URL) async {
         guard let run = ProcessInfo.processInfo.environment["STRESS_MAIL_RUN"].flatMap(UUID.init(uuidString:)) else { return }
         if ProcessInfo.processInfo.arguments.contains("--stress-mail-await-trace") {
@@ -240,8 +227,6 @@ enum MailDiskReaderFixture {
             do {
                 try Data(run.uuidString.utf8).write(to: ready, options: .atomic)
                 defer { try? FileManager.default.removeItem(at: ready) }
-                // The host can verify a different open conversation, return to the
-                // inbox, then start the same cold read from a previously used reader.
                 let back = prefix.appendingPathExtension("back")
                 let token = Data(run.uuidString.utf8)
                 defer { try? FileManager.default.removeItem(at: back) }
@@ -286,8 +271,6 @@ enum MailDiskReaderFixture {
             }
             return (try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()), message.snippet ?? "")
         }.value
-        // The inbox preview and loading card must not contain the sentence that
-        // the recording uses to verify the actual disk-backed paragraph.
         let threadID = MailConversationID(account: id.account, thread: MailLongReaderFixture.threadID)
         guard var thread = source.threads[threadID],
               let index = thread.conversation.messages.firstIndex(where: { $0.id == id }) else {

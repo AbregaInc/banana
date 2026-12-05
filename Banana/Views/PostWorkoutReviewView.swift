@@ -3,10 +3,6 @@ import SwiftUI
 import Charts
 import MapKit
 
-/// The workout payoff: shown the first time you come back to the app after a workout. The
-/// numbers that matter, how they compare with your last 90 days of the same activity, the
-/// heart-rate curve and the route — and a way into the full analysis. Same shape as the morning
-/// briefing, on purpose: you open the app, it tells you how it went.
 struct PostWorkoutReviewView: View {
     let subject: WorkoutReviewSubject
 
@@ -33,10 +29,6 @@ struct PostWorkoutReviewView: View {
                             }
                         }
                         if let summary = subject.summary, isPoolSwim, !summary.laps.isEmpty {
-                            // Pool swim with recorded laps: SWOLF, not distance splits — a pool
-                            // swim's `distanceSplits` is usually empty anyway (no GPS to derive
-                            // 1 km/1 mi checkpoints from), but the lap check comes first so a
-                            // pool swim never falls through to the GPS-shaped table below.
                             swolfCard(WorkoutSplits.swolfRows(laps: summary.laps, strokeSeries: summary.strokeSeries))
                         } else if let summary = subject.summary,
                                   case let splits = WorkoutSplits.distanceSplits(for: summary, unit: settings.distanceUnit),
@@ -47,21 +39,18 @@ struct PostWorkoutReviewView: View {
                             .id("end")
                     }
                     .padding(DS.Space.l)
-                    // A column on a wide screen, as the briefing is.
                     .frame(maxWidth: 640)
                     .frame(maxWidth: .infinity)
                 }
                 .groupedPage()
                 .onAppear {
                     #if DEBUG
-                    // Layout verification of the lower half: `--workout-review-end` lands scrolled.
                     if ProcessInfo.processInfo.arguments.contains("--workout-review-end") {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo("end", anchor: .bottom) }
                     }
                     #endif
                 }
             }
-            // The title rides in the bar, so scrolled content never slides under Done.
             .navigationTitle(praise)
             .navigationSubtitle("\(subject.activity) · \(whenText)")
             .navigationBarTitleDisplayMode(.inline)
@@ -74,9 +63,6 @@ struct PostWorkoutReviewView: View {
         #endif
     }
 
-    // MARK: - Header
-
-    /// "Nice run" beats "Workout complete": it names what you did.
     private var praise: String {
         let a = subject.activity.lowercased()
         if a.contains("run") { return "Nice run" }
@@ -100,12 +86,9 @@ struct PostWorkoutReviewView: View {
         return "\(day) \(from)–\(to)"
     }
 
-    // MARK: - Stat rows
-
     private struct StatRow: Identifiable {
         let title: String
         let value: String
-        /// A secondary fact under the value (peak heart rate, average lap).
         var detail: String? = nil
         var id: String { title }
     }
@@ -126,7 +109,6 @@ struct PostWorkoutReviewView: View {
 
     private var statRows: [StatRow] {
         var rows: [StatRow] = []
-        // The workout detail's words and values (`WorkoutHeroHeader`): active time, pauses left out.
         rows.append(StatRow(title: "Time", value: durationText(subject.duration)))
         if let laps = lapCount, laps > 0, let summary = subject.summary {
             let avg = summary.laps.isEmpty ? summary.activeDuration / Double(laps)
@@ -143,7 +125,6 @@ struct PostWorkoutReviewView: View {
             }
         }
         if let hr = subject.avgHeartRate {
-            // The recorded series' peak first, as the detail's chart shows it; Health's max otherwise.
             let peak = subject.summary?.heartRateSeries.map(\.bpm).max().flatMap { $0 > 0 ? $0 : nil } ?? subject.maxHeartRate
             rows.append(StatRow(title: "Avg BPM", value: "\(Int(hr.rounded()))",
                                 detail: peak.map { "max \(Int($0.rounded()))" }))
@@ -157,8 +138,6 @@ struct PostWorkoutReviewView: View {
         return rows
     }
 
-    /// Three across, a line between rows, in one card: the same stat card as the workout
-    /// detail's top (`WorkoutHeroHeader`).
     private static let statColumns = 3
 
     private var statCard: some View {
@@ -186,21 +165,15 @@ struct PostWorkoutReviewView: View {
         .dsCard()
     }
 
-    // MARK: - Compared with the last 90 days
-
     private var peers: [WorkoutReviewSubject] {
         WorkoutReviewCoordinator.recentPeers(of: subject, summaries: fitness.summaries, healthWorkouts: health.workouts)
     }
 
-    /// Delegates to `WorkoutComparisons.compute` (`Banana/Model/WorkoutComparison.swift`) —
-    /// lifted out of this view so the Mac detail view's own "compared with your last 90 days"
-    /// card can reuse the exact same computation instead of re-deriving it.
     private var comparisons: [WorkoutComparison] {
         WorkoutComparisons.compute(subject: subject, peers: peers,
                                     distanceUnit: settings.distanceUnit, usesPace: usesPace)
     }
 
-    /// Nothing to compare with: no card, rather than a note saying so.
     @ViewBuilder private var comparisonCard: some View {
         let peers = self.peers
         if !peers.isEmpty {
@@ -230,8 +203,6 @@ struct PostWorkoutReviewView: View {
         }
     }
 
-    // MARK: - Heart rate
-
     private func heartRateCard(_ series: [HRPoint]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Heart rate").font(.headline)
@@ -254,8 +225,6 @@ struct PostWorkoutReviewView: View {
         .groupedCard()
     }
 
-    // MARK: - Route
-
     private func routeCard(_ route: [RoutePoint]) -> some View {
         let coords = route.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
         let lats = route.map(\.lat), lons = route.map(\.lon)
@@ -270,8 +239,6 @@ struct PostWorkoutReviewView: View {
         .frame(height: 220)
         .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
     }
-
-    // MARK: - Splits
 
     private func splitsCard(_ splits: [DistanceSplit], partial: (meters: Double, duration: TimeInterval)?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -301,10 +268,6 @@ struct PostWorkoutReviewView: View {
         }
         .groupedCard()
     }
-
-    // MARK: - Splits (pool swim: SWOLF, not distance — same `WorkoutSplits.swolfRows` pipeline
-    // `WorkoutSplitsSection` uses for the Mac/full-analysis detail view, so the numbers here are
-    // byte-identical to what the full analysis shows for the same workout)
 
     private func swolfCard(_ rows: [SWOLFRow]) -> some View {
         let fastest = WorkoutSplits.fastestIndex(rows, duration: \.duration)
@@ -340,8 +303,6 @@ struct PostWorkoutReviewView: View {
         .groupedCard()
     }
 
-    // MARK: - Full analysis
-
     @ViewBuilder private var fullAnalysisLink: some View {
         #if os(iOS)
         NavigationLink {
@@ -361,8 +322,6 @@ struct PostWorkoutReviewView: View {
         }
         #endif
     }
-
-    // MARK: - Formatting
 
     private func durationText(_ s: TimeInterval) -> String {
         let h = Int(s) / 3600, m = (Int(s) % 3600) / 60, sec = Int(s) % 60
@@ -388,8 +347,6 @@ struct PostWorkoutReviewView: View {
 }
 
 #if DEBUG
-/// `--workout-review` launch route: the review over a fixed sample session, for layout checks
-/// on the Simulator and the Mac without waiting for a real workout.
 struct PostWorkoutReviewDebugHost: View {
     @EnvironmentObject private var fitness: FitnessStore
 
@@ -401,8 +358,6 @@ struct PostWorkoutReviewDebugHost: View {
                 Text("no workout")
             }
         }
-        // The index decode lands asynchronously and sweeps the preview fixture out if it got
-        // in first; inject only once the store has settled.
         .task { await fitness.whenLoaded(); fitness.injectSampleForPreview() }
     }
 }
@@ -411,9 +366,6 @@ struct PostWorkoutReviewDebugHost: View {
 #if DEBUG && os(macOS)
 import AppKit
 
-/// `--snapshot-workout-review <path>`: the review as plain window content over the sample
-/// session, written from the window's backing store the way MacAppStoreSnapshotHarness does —
-/// a sheet lives in its own window, which that harness never captures.
 @MainActor
 struct MacWorkoutReviewSnapshotHarness: View {
     let outputURL: URL

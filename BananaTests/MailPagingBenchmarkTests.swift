@@ -1,12 +1,6 @@
 #if DEBUG || MAIL_FIXTURES
 import XCTest
 
-/// What appending a page of older mail costs on the main thread, through the session: the
-/// position the list reports, the model's decision, the in-memory source's read of the next
-/// window, the model taking the reading in and publishing it. The list host's UIKit/AppKit
-/// work and frame delivery are not in it (the host is not compiled into this bundle); the
-/// scrolling-hitch UI case measures those on screen. Samples are retained as an attachment
-/// (`mail-paging-append.json`) with their maximum, so a slow append is never averaged away.
 @MainActor
 final class MailPagingBenchmarkTests: XCTestCase {
 
@@ -42,8 +36,6 @@ final class MailPagingBenchmarkTests: XCTestCase {
         print("MAIL PAGING BENCH \(name): \(String(data: data, encoding: .utf8) ?? "")")
     }
 
-    /// Scrolls to the last loaded rows of a 4,000-conversation mailbox until the first browsing
-    /// window is full: every step is one page appended below the rows on screen.
     func testAppendingAPageBelowTheRowsOnScreen() throws {
         var samples: [Double] = []
         var counts: [Int] = []
@@ -73,9 +65,6 @@ final class MailPagingBenchmarkTests: XCTestCase {
             rowsAfter: counts))
     }
 
-    /// Past the cap: each step lets go of the rows far above the screen and fills the window
-    /// below (`MailPaging`), in a 6,000-conversation mailbox and a 2,000-row window. Not run
-    /// against the commit before continuous scrolling, which had no slide.
     func testSlidingTheWindowBelowTheRowsOnScreen() throws {
         var samples: [Double] = []
         var counts: [Int] = []

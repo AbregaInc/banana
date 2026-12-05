@@ -1,12 +1,7 @@
 import XCTest
 
-/// `SupplementCatalogSearch`'s pure parts: the URL it asks NIH for, and what it makes of the
-/// answer. Exercised against a captured live response, so a schema change shows up as a failing
-/// test rather than an empty picker.
 final class SupplementCatalogSearchTests: XCTestCase {
 
-    /// Trimmed from a real `search-filter?q=Nature Made Zinc&status=1` response, captured
-    /// 2026-09-15 — two hits, one of them a multivitamin whose title names none of its minerals.
     private let liveShape = """
     {"hits":[
       {"_index":"dsldnxt_labels","_type":"_doc","_id":"180249","_score":50.4,
@@ -42,8 +37,6 @@ final class SupplementCatalogSearchTests: XCTestCase {
         XCTAssertEqual(parsed()[1].ingredients, ["Vitamin C", "Zinc", "Iron"])
     }
 
-    /// The reason this screen exists at all: picking a product teaches the app what is in the
-    /// bottle, so a title that names no mineral still reaches the interaction check.
     func testAProductWhoseTitleNamesNoMineralStillYieldsItsMinerals() {
         let gummies = parsed()[1]
         XCTAssertTrue(SupplementInteractions.substances(in: gummies.product).isEmpty,

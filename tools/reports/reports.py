@@ -69,8 +69,6 @@ def quote(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-# ---- list / pull ----
-
 def cmd_list(a):
     where = "" if a.all else "WHERE pulled_at IS NULL"
     rows = query(a.env, f"""SELECT id, received_at, kind, detector, signature, rating, platform, variant, version, page,
@@ -110,8 +108,6 @@ def cmd_pull(a):
         print(f"{report}: {row['kind']} {row.get('detector') or ''} -> {folder.relative_to(ROOT)}")
 
 
-# ---- spikes ----
-
 def cmd_spikes(a):
     since = int((time.time() - a.days * 86400) * 1000)
     rows = query(a.env, f"""SELECT detector, COALESCE(signature, '') AS signature, COUNT(*) AS n,
@@ -131,8 +127,6 @@ def cmd_spikes(a):
             print(printable(f"  {r['n']:>4}  {r['signature'][:70]:<70}  {when(r['first'])} … {when(r['last'])}  "
                             f"{r['versions']}  {r['platforms']}  e.g. {r['example']}"))
 
-
-# ---- mail ----
 
 def pulled(report):
     folder = PULLED / report
@@ -211,8 +205,6 @@ def anonymise_text(text):
     return WORD.sub(lambda m: m.group(0) if m.group(0) in ("noor", "plan", "example", "https", "link") else stand_in(m.group(0)), text)
 
 
-# Class names the renderer reads (MailHTMLPreparer); every other class name becomes a stand-in, since a
-# sender's class names say who sent it ("brand_logo_small").
 MEANINGFUL_CLASSES = {"mcnpreviewtext", "gmail_attr", "gmail_quote", "moz-cite-prefix", "yahoo_quoted"}
 
 
@@ -225,7 +217,6 @@ def class_stand_in(name):
 def anonymise_css(css):
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     css = re.sub(r"url\([^)]*\)", "url(https://plan.example/picture.png)", css)
-    # Quoted strings (content: "...", a named font) and font families say who sent it.
     css = re.sub(r"font-family\s*:[^;}]*", "font-family: sans-serif", css, flags=re.I)
     css = re.sub(r'"[^"]*"|\'[^\']*\'', '"x"', css)
     return re.sub(r"\.(-?[A-Za-z_][\w-]*)", lambda m: "." + class_stand_in(m.group(1)), css)
@@ -237,12 +228,9 @@ def printable(value):
     return re.sub(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "\ufffd", str(value))
 
 
-# An attribute value from KEEP stays only when it is layout, never words: numbers, sizes and hex
-# colours, a language code, or one of a few layout keywords.
 LAYOUT_VALUE = re.compile(r"^(?:[#0-9A-Fa-f%.,\s-]{0,64}|[a-z]{2,3}(?:-[A-Za-z]{2,4})?|"
                           r"(?i:left|right|center|centre|top|middle|bottom|baseline|justify|ltr|rtl|auto|none|presentation|"
                           r"transparent|white|black|red|blue|green|gray|grey|silver|text/css|text/html|text/plain))$")
-# Tag names: HTML's and Office's own (o:p, v:shape); any other name becomes span.
 HTML_TAGS = set("""a abbr address b bdi bdo big blockquote body br caption center cite code col colgroup dd del div dl dt em
     font footer h1 h2 h3 h4 h5 h6 head header hr html i img ins kbd li link main meta nav ol p pre q s samp section small
     span strike strong style sub sup table tbody td tfoot th thead title tr tt u ul wbr script noscript button label
@@ -272,7 +260,6 @@ class Anonymiser(html.parser.HTMLParser):
         parts = []
         for key, value in attrs:
             if value is None:
-                # A bare attribute name can carry the sender's words too: only the kept ones stay.
                 if key in self.KEEP:
                     parts.append(key)
                 continue
@@ -280,8 +267,6 @@ class Anonymiser(html.parser.HTMLParser):
                 if value.startswith("mailto:"):
                     value = "mailto:noor@plan.example"
                 else:
-                    # The same page keeps one stand-in (with its variants apart), so a picture and the
-                    # words beside it that go to one place still do.
                     split = urllib.parse.urlsplit(value.strip())
                     page = (split.netloc.lower(), split.path)
                     if page not in self.pages:
@@ -291,7 +276,6 @@ class Anonymiser(html.parser.HTMLParser):
                     variant = variants.setdefault(value, len(variants))
                     value = f"https://plan.example/link-{number}" + (f"?v={variant}" if variant else "")
             elif key in ("src", "background"):
-                # One stand-in per picture, so a picture repeated stays repeated and two stay two.
                 number = self.pictures.setdefault(value, len(self.pictures) + 1)
                 value = f"cid:picture-{number}" if value.startswith("cid:") else f"https://plan.example/picture-{number}.png"
             elif key in ("alt", "title", "aria-label"):
@@ -325,7 +309,6 @@ class Anonymiser(html.parser.HTMLParser):
         self.out.append(f"</{tag}>")
 
     def handle_data(self, data):
-        # Style sheets stay (layout is the point), with any URL in them replaced; scripts go.
         if self.raw == "style":
             self.out.append(anonymise_css(data))
         elif self.raw == "script":
@@ -333,14 +316,12 @@ class Anonymiser(html.parser.HTMLParser):
         else:
             self.out.append(anonymise_text(data))
 
-    # A reference that stands for a letter or digit is the sender's text spelled another way: it
-    # becomes a stand-in letter. Spaces and punctuation (&nbsp;, &amp;) stay as they are.
     def reference(self, written):
         if self.raw == "script":
             return
         char = html.unescape(written)
         if char == written:
-            return   # not a reference HTML knows
+            return
         self.out.append("x" if any(c.isalnum() for c in char) else written)
 
     def handle_entityref(self, name):
@@ -387,8 +368,6 @@ def cmd_anonymise(a):
     print(f"{target.relative_to(ROOT)}: read it through before committing; MailRenderCorpusTests runs it.")
 
 
-# ---- AI ----
-
 def cmd_ai_case(a):
     folder, row = pulled(a.id)
     if not (folder / "ai.json").exists():
@@ -405,7 +384,6 @@ def cmd_ai_case(a):
         "reportedAnswer": answer.get("answer"),
         "reportedTools": [{"request": json.loads(t["request"]) if t["request"].startswith("{") else t["request"],
                            "result": t["result"][:2000]} for t in answer.get("tools", [])],
-        # What a right answer does: fill in before it gates anything.
         "expected": {"tool": None, "arguments": {}, "textIncludes": "", "textExcludes": []},
     }, indent=2, ensure_ascii=False) + "\n")
     print(f"{case.relative_to(ROOT)}: fill in `expected`, then add it to the eval run "

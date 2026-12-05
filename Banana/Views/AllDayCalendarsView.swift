@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Calendar inclusion is independent of whether the wake/bedtime planner is enabled.
 struct IndividualCalendarsView: View {
     @EnvironmentObject private var smart: SmartScheduleStore
     @ObservedObject private var google = GoogleCalendarService.shared
@@ -147,9 +146,6 @@ struct IndividualCalendarsView: View {
     }
 }
 
-/// Settings › Accounts & calendars › All-day events: whose all-day events show (`AllDayEvents`).
-/// All included calendars show these by default. Blocking is a separate calendar choice
-/// and also respects each event's Busy or Free value.
 struct AllDayCalendarsView: View {
     @EnvironmentObject private var smart: SmartScheduleStore
     @ObservedObject private var google = GoogleCalendarService.shared

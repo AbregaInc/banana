@@ -21,7 +21,6 @@ def _config(name):
             m = re.search(rf"^{name}\s*=\s*(\S+)", p.read_text(), re.M)
             if m: return m.group(1)
     raise SystemExit(f"{name} is not set in Config/")
-# The App Store Connect API key: ASC_KEY_ID and ASC_ISSUER_ID (tools/config.sh says where they live).
 def _release(name):
     if name in os.environ: return os.environ[name]
     p = pathlib.Path.home() / ".config/banana/release.env"
@@ -55,9 +54,6 @@ if __name__=="__main__":
             at=x["attributes"]; pid=(x.get("relationships",{}).get("preReleaseVersion",{}).get("data") or {}).get("id")
             p=pre.get(pid,{})
             print(f'  {p.get("platform","?"):8} {p.get("version","?")} ({at["version"]})  {at["uploadedDate"][:16]}  {at["processingState"]}  expired={at["expired"]}')
-        # What became of the latest uploads. An upload Apple turns away while processing never
-        # becomes a build: the reason is here (and in an email), not in xcodebuild's output,
-        # which has already said "Upload succeeded".
         u=get(f"/v1/apps/{a['id']}/buildUploads", limit="6")
         if "error" in u: print("  uploads:", u); continue
         print("  latest uploads:")

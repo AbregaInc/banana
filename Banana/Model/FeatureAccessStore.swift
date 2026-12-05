@@ -7,14 +7,11 @@ final class FeatureAccessStore: ObservableObject {
     static let shared = FeatureAccessStore()
     nonisolated static let network = FeatureAccessGate()
     @Published private(set) var emailAvailable = false
-    /// A module already offered to this session remains navigable during a failed refresh.
     @Published private(set) var emailOffered = false
-    /// A policy for this session has arrived, so `emailAvailable` is an answer, not a default.
     @Published private(set) var policyLoaded = false
     private let key = "featureAccess.sessionPolicy.v1"
     private let defaults: UserDefaults
     private let now: () -> Date
-    /// Content-free transitions are included in the app journal, so a report can explain hiding.
     var reportTransition: ((String) -> Void)?
     private var lastTransition: String?
 
@@ -40,7 +37,6 @@ final class FeatureAccessStore: ObservableObject {
     func receive(account: String, policy: FeatureAccessPolicy?, mailAccounts: [String]? = nil) {
         if let context {
             if let policy, cached?.accepts(account: account, policy: policy) == false { return }
-            // A response with no supported policy cannot grant live requests.
             let floor = cached?.policy.issuedAt ?? 0
             let policy = policy ?? FeatureAccessPolicy(version: 0, issuedAt: floor, expiresAt: floor, enabled: [])
             cached = FeatureAccessCache(context: context, account: account, policy: policy,
@@ -55,11 +51,9 @@ final class FeatureAccessStore: ObservableObject {
         cached?.allows(feature, context: context, now: now()) == true
     }
 
-    /// Opaque session/account binding for reads that may span several provider pages.
     var calendarReadContext: String? { featureContext("calendarCloud") }
     var mailContext: String? { featureContext("email") }
 
-    /// Saved membership is only for the local index; provider access still uses live grants.
     var cachedMailAccounts: [String]? {
         guard let cached, cached.offers("email", context: context, now: now()) else { return nil }
         return cached.mailAccounts
@@ -88,7 +82,6 @@ final class FeatureAccessStore: ObservableObject {
             reportTransition?(transition)
         }
         guard let cached else { return }
-        // Time-limited Mail checks and cached presentation still have deadlines.
         let authorizationEnd = cached.policy.hasPersistentMail
             ? nil : cached.receivedAt.addingTimeInterval(cached.policy.lifetime)
         let deadlines = [authorizationEnd, cached.visibilityDeadline("email", context: context)].compactMap { $0 }

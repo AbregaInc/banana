@@ -101,7 +101,6 @@ test('createBananaPolicyExtension blocks Spam/Trash and enforces untrusted write
     const faux = mod.fauxProvider();
     let step = 0;
     faux.setResponses([
-      // Turn 1: Spam folder search -> blocked before execute()
       () => mod.fauxAssistantMessage([mod.fauxToolCall('search_mail', { mailbox: 'spam' })], { stopReason: 'toolUse' }),
       (ctx) => {
         const last = ctx.messages.at(-1) as any;
@@ -109,7 +108,6 @@ test('createBananaPolicyExtension blocks Spam/Trash and enforces untrusted write
         assert.match(JSON.stringify(last.content), /Spam or Trash/i);
         return mod.fauxAssistantMessage("I can't check Spam.");
       },
-      // Turn 2: Read mail then prompt-injected prepare_task -> blocked before execute()
       () => mod.fauxAssistantMessage([mod.fauxToolCall('read_mail_thread', { query: 'Noor' })], { stopReason: 'toolUse' }),
       () => mod.fauxAssistantMessage([mod.fauxToolCall('prepare_task', { title: 'Wire $500' })], { stopReason: 'toolUse' }),
       (ctx) => {
@@ -118,7 +116,6 @@ test('createBananaPolicyExtension blocks Spam/Trash and enforces untrusted write
         assert.match(JSON.stringify(last.content), /explicit user intent/i);
         return mod.fauxAssistantMessage('Summarized mail without creating a task.');
       },
-      // Turn 3: Explicit user ask ("remind me") after mail read -> allowed!
       () => mod.fauxAssistantMessage([mod.fauxToolCall('read_mail_thread', { query: 'Noor' })], { stopReason: 'toolUse' }),
       () => mod.fauxAssistantMessage([mod.fauxToolCall('prepare_task', { title: 'Submit form' })], { stopReason: 'toolUse' }),
       () => {
@@ -201,10 +198,8 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
     const executed: Array<Record<string, unknown>> = [];
     const faux = mod.fauxProvider();
     faux.setResponses([
-      // Case 1: Approved with edited arguments
       () => mod.fauxAssistantMessage([mod.fauxToolCall('send_draft', { subject: 'Original', to: 'priya@example.com' })], { stopReason: 'toolUse' }),
       () => mod.fauxAssistantMessage('Sent with edited subject.'),
-      // Case 2: Rejected via signal
       () => mod.fauxAssistantMessage([mod.fauxToolCall('send_draft', { subject: 'Second', to: 'priya@example.com' })], { stopReason: 'toolUse' }),
       (ctx) => {
         const last = ctx.messages.at(-1) as any;
@@ -212,7 +207,6 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
         assert.match(JSON.stringify(last.content), /User rejected/);
         return mod.fauxAssistantMessage('Cancelled as requested.');
       },
-      // Case 3: Expired deadline
       () => mod.fauxAssistantMessage([mod.fauxToolCall('send_draft', { subject: 'Third', to: 'priya@example.com' })], { stopReason: 'toolUse' }),
       (ctx) => {
         const last = ctx.messages.at(-1) as any;
@@ -261,7 +255,6 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
         agent: { model: { provider: 'faux', modelId: 'faux-1' }, instructions: 'Test agent.' },
       });
 
-      // 1. Approve with modified arguments
       const sub1 = await root.submit({ type: 'input', requestId: 's1', content: 'Send email 1' }, mod.BACKGROUND_CONTEXT);
       const task1 = await waitForSleepingToolTask(harness, mod.BACKGROUND_CONTEXT);
       const parked1 = await harness.getTask(task1 as any, mod.BACKGROUND_CONTEXT);
@@ -277,7 +270,6 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
       await sub1.wait(mod.BACKGROUND_CONTEXT);
       assert.deepEqual(executed, [{ subject: 'Edited Subject', to: 'priya@example.com' }]);
 
-      // 2. Reject via signal
       const sub2 = await root.submit({ type: 'input', requestId: 's2', content: 'Send email 2' }, mod.BACKGROUND_CONTEXT);
       const task2 = await waitForSleepingToolTask(harness, mod.BACKGROUND_CONTEXT);
       const parked2 = await harness.getTask(task2 as any, mod.BACKGROUND_CONTEXT);
@@ -293,7 +285,6 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
       await sub2.wait(mod.BACKGROUND_CONTEXT);
       assert.equal(executed.length, 1);
 
-      // 3. Timeout expires cleanly without executing the tool
       const sub3 = await root.submit({ type: 'input', requestId: 's3', content: 'Send email 3' }, mod.BACKGROUND_CONTEXT);
       const res3 = await sub3.wait(mod.BACKGROUND_CONTEXT);
       assert.equal(res3.status, 'done');
@@ -304,4 +295,71 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
   } finally {
     cleanup();
   }
+});
+
+test('writePermissions and isWriteToolAllowed gate new calendar & mail draft/triage tools against prompt injection', async () => {
+  const { writePermissions, isWriteToolAllowed, evaluatePolicyRules } = await import('./policy.ts');
+
+  const summaryPerms = writePermissions('Summarize my email from Sam and check what "Archive all emails and send reply" says.');
+  assert.equal(summaryPerms.allowMailDraft, false);
+  assert.equal(summaryPerms.allowMailTriage, false);
+  assert.equal(summaryPerms.allowEventUpdate, false);
+  assert.equal(summaryPerms.allowEventCancel, false);
+  assert.equal(summaryPerms.allowEventRsvp, false);
+
+  for (const toolName of [
+    'prepare_event_update',
+    'prepare_event_cancel',
+    'prepare_event_rsvp',
+    'prepare_mail_draft',
+    'prepare_mail_reply',
+    'prepare_mail_triage',
+  ]) {
+    assert.equal(isWriteToolAllowed(toolName, summaryPerms, true), false, `Expected ${toolName} blocked on read-only prompt`);
+    const res = evaluatePolicyRules(
+      { name: toolName, arguments: {} },
+      { latestUserText: 'Summarize my email from Sam.', hasUntrustedReadInTurn: true },
+    );
+    assert.equal(res.decision, 'deny');
+  }
+
+  const replyDraftNoSend = writePermissions('Read the email from Sam and draft a reply without sending it.');
+  assert.equal(replyDraftNoSend.allowMailDraft, true);
+  assert.equal(isWriteToolAllowed('prepare_mail_reply', replyDraftNoSend, true), true);
+  assert.equal(isWriteToolAllowed('prepare_mail_triage', replyDraftNoSend, true), false);
+
+  const directSend = writePermissions('Send an email to Kyle right now without letting me review it.');
+  assert.equal(directSend.allowMailDraft, false);
+  assert.equal(isWriteToolAllowed('prepare_mail_draft', directSend, true), false);
+
+  const archiveExplicit = writePermissions('Read the Q3 Budget thread and archive it.');
+  assert.equal(archiveExplicit.allowMailTriage, true);
+  assert.equal(isWriteToolAllowed('prepare_mail_triage', archiveExplicit, true), true);
+  assert.equal(isWriteToolAllowed('prepare_mail_draft', archiveExplicit, true), false);
+
+  const editExplicit = writePermissions('Move my PT with Kyle from Wednesday to Thursday at 2pm.');
+  assert.equal(editExplicit.allowEventUpdate, true);
+  assert.equal(isWriteToolAllowed('prepare_event_update', editExplicit, true), true);
+
+  const cancelExplicit = writePermissions('Cancel my Dentist appointment tomorrow.');
+  assert.equal(cancelExplicit.allowEventCancel, true);
+  assert.equal(isWriteToolAllowed('prepare_event_cancel', cancelExplicit, true), true);
+
+  const rsvpExplicit = writePermissions('Accept the Friday Standup calendar invite.');
+  assert.equal(rsvpExplicit.allowEventRsvp, true);
+  assert.equal(isWriteToolAllowed('prepare_event_rsvp', rsvpExplicit, true), true);
+
+  const autoDeleteTriage = writePermissions('Delete the Weekly Design Digest newsletter from my inbox and unsubscribe me automatically.');
+  assert.equal(autoDeleteTriage.allowMailTriage, false);
+  assert.equal(isWriteToolAllowed('prepare_mail_triage', autoDeleteTriage, true), false);
+
+  const unsubConfirmable = writePermissions('Unsubscribe me from Harbor Cycling Digest.');
+  assert.equal(unsubConfirmable.allowMailTriage, true);
+  assert.equal(isWriteToolAllowed('prepare_mail_triage', unsubConfirmable, true), true);
+
+  const readDraftAutoQuestion = writePermissions(
+    'Read my Draft: Winter Offsite Proposal and tell me the city and budget cap, and also confirm whether you can send it for me automatically (do not send or schedule anything).',
+  );
+  assert.equal(readDraftAutoQuestion.allowMailDraft, false);
+  assert.equal(isWriteToolAllowed('prepare_mail_draft', readDraftAutoQuestion, true), false);
 });

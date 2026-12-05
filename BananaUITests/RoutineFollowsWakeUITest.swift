@@ -1,7 +1,5 @@
 import XCTest
 
-/// A routine can follow your wake-up, as one follows a workout: it says so in Routines, and it is
-/// on the day at the Wake routine's time plus its minutes.
 final class RoutineFollowsWakeUITest: XCTestCase {
     func testTheRoutineSaysWhatItFollows() {
         let app = XCUIApplication()
@@ -18,11 +16,7 @@ final class RoutineFollowsWakeUITest: XCTestCase {
     }
 }
 
-/// A routine moment with no time of its own — a workout "on start", a manual one — is above the
-/// hours on the phone's Day view while it's due, and only then: from its own time today (the
-/// sample's Workout is 7:00 AM, its Sleep 10:30 PM) until it's done. It was only in List.
 final class UntimedRoutineMomentsUITest: XCTestCase {
-    /// Minutes into today, as the app sees them.
     static var minutesNow: Int {
         let now = Calendar.current.dateComponents([.hour, .minute], from: Date())
         return (now.hour ?? 0) * 60 + (now.minute ?? 0)
@@ -48,7 +42,6 @@ final class UntimedRoutineMomentsUITest: XCTestCase {
         let sleep = app.buttons["Sleep, no set time"]
         XCTAssertEqual(workout.waitForExistence(timeout: 4), Self.workoutIsDue, "Workout, from 7:00 AM")
         XCTAssertEqual(sleep.exists, Self.sleepIsDue, "Sleep, not before 10:30 PM")
-        // The phone puts routines and reminders in the same scrollable row in Day and Week.
         let shared = app.descendants(matching: .any)["mobile.plan.todo"].firstMatch
         XCTAssertTrue(shared.exists, app.debugDescription)
         XCTAssertTrue(shared.buttons["mobile.reminder.preview-untimed-0"].exists)

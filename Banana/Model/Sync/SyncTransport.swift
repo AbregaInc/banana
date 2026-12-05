@@ -1,6 +1,5 @@
 import Foundation
 
-/// `POST /v2/sync` (docs/design/DATA-PLATFORM.md §4): what this device sends.
 struct SyncRequest: Encodable, Sendable, Equatable {
     struct Change: Encodable, Sendable, Equatable {
         var type: String
@@ -23,17 +22,14 @@ struct SyncRequest: Encodable, Sendable, Equatable {
         }
     }
 
-    /// Nil: the account's own space.
     var space: String?
     var device: String
     var since: Int64
     var changes: [Change]
 
-    /// The body, in the canonical encoding.
     func body() throws -> Data { CanonicalJSON.data(try CanonicalJSON.value(of: self)) }
 }
 
-/// The service's answer.
 struct SyncAnswer: Decodable, Sendable, Equatable {
     struct Applied: Codable, Sendable, Equatable {
         var type: String
@@ -61,12 +57,9 @@ struct SyncAnswer: Decodable, Sendable, Equatable {
         var health: Bool?
     }
 
-    /// The service's time, in milliseconds.
     var now: Int64
-    /// This life of the space: a new one after a wipe (§4).
     var epoch: String?
     var head: Int64?
-    /// The `seq` of the last record in `changes`: the cursor moves only this far.
     var next: Int64?
     var more: Bool
     var applied: [Applied]
@@ -103,50 +96,34 @@ struct SyncAnswer: Decodable, Sendable, Equatable {
     }
 }
 
-/// How `SpaceSync` reaches the service: the real one over HTTP, or a stand-in in tests.
 protocol SyncTransport: Sendable {
     func sync(_ request: SyncRequest) async throws -> SyncAnswer
-    /// Puts a blob from a file, streamed, saying which type's record names it (the service refuses
-    /// a T2 blob without the Health consent: `consent`). Already there is fine.
     func putBlob(sha256: String, file: URL, type: String) async throws
-    /// Fetches a blob into a temporary file the caller owns.
     func getBlob(sha256: String) async throws -> URL
     func hasBlob(sha256: String) async throws -> Bool
-    /// `PUT /v2/devices/:id/sync-state` (§4): when this device's seed was acknowledged, and when
-    /// it stopped writing iCloud.
     func reportSyncState(device: String, seededAt: Date?, flippedAt: Date?, seeded: [String]?) async throws
 }
 
 enum SyncTransportError: Error, Equatable {
-    /// No session: signed out, or not yet signed in.
     case noSession
     case status(Int, String?)
     case malformed
 
-    /// The service refused for want of the Health consent.
     var isConsent: Bool { self == .status(403, "consent") }
 
-    /// The request was too big (413): the next batch is smaller.
     var isTooLarge: Bool { if case .status(413, _) = self { true } else { false } }
 
-    /// A refusal that trying again won't change (a 4xx other than timeouts, throttling and auth).
     var isPermanent: Bool {
         guard case .status(let code, _) = self else { return false }
         return (400..<500).contains(code) && ![401, 403, 408, 409, 425, 429].contains(code)
     }
 }
 
-/// The Banana service over HTTPS, with the account's session as `BananaAccount` sends it, bound to
-/// the account it was made for: a session for any other account (a sign-in elsewhere, synced by
-/// the keychain) never reaches this mirror's space.
 struct HTTPSyncTransport: SyncTransport {
     let host: String
-    /// The account this transport (and its mirror) belongs to.
     let account: String
-    /// The session and the signed-in account's id, read where they live (`BananaAccount`).
     let credentials: @Sendable () async -> (session: String?, account: String?)
     var urlSession: URLSession = .shared
-    /// The idle time a sync or a blob may take: longer than the 20 s of an ordinary call.
     var timeout: TimeInterval = 60
 
     private func request(_ call: BananaService.Call) async throws -> URLRequest {

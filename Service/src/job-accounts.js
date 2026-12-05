@@ -1,4 +1,3 @@
-/** Rotate before limiting work within any one account. The persisted cursor also rotates across process restarts. */
 export async function jobAccounts(db, name, limit, accountsAfter) {
   const cursor = await db.first("SELECT account_id FROM job_cursors WHERE name = ?", name);
   const after = cursor?.account_id ?? "";

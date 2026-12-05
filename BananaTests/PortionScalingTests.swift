@@ -1,6 +1,5 @@
 import XCTest
 
-/// "I had two of those" without retyping four numbers.
 final class PortionScalingTests: XCTestCase {
     private let toast = NutritionMacros(calories: 120, proteinGrams: 4, carbohydrateGrams: 22, fatGrams: 1.5)
 
@@ -26,7 +25,6 @@ final class PortionScalingTests: XCTestCase {
     }
 
     func testTheMacroLine() {
-        // Protein, carbs, fat, each held together so a wrapped line never splits "F" from its grams.
         XCTAssertEqual(NutritionText.macroLine(toast), "P\u{00A0}4\u{00A0}g · C\u{00A0}22\u{00A0}g · F\u{00A0}2\u{00A0}g")
         XCTAssertEqual(NutritionText.kcal(toast), "120\u{00A0}kcal")
         XCTAssertEqual(NutritionText.kcal(2_028), "2,028\u{00A0}kcal")

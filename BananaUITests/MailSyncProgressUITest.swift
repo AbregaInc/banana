@@ -82,7 +82,6 @@ final class MailSyncProgressUITest: MailUITestCase {
         let action = app.buttons[isPad ? "mail.more" : MailID.compose].firstMatch
         XCTAssertTrue(action.exists, app.debugDescription)
         XCTAssertTrue(action.isHittable)
-        // Accessibility coordinate conversion can return 43.999999999999986 for a 44pt target.
         XCTAssertGreaterThanOrEqual(action.frame.width + 0.001, 44)
         XCTAssertGreaterThanOrEqual(action.frame.height + 0.001, 44)
         XCTAssertGreaterThan(progress.frame.width, 24)
@@ -99,7 +98,6 @@ final class MailSyncProgressUITest: MailUITestCase {
             action.tap()
             let newMessage = app.buttons["New message"].firstMatch
             XCTAssertTrue(newMessage.waitForExistence(timeout: 5))
-            // Native menus scroll at large text sizes; tap scrolls the item into view.
             newMessage.tap()
             XCTAssertTrue(app.descendants(matching: .any)[MailID.composerBody].firstMatch.waitForExistence(timeout: 10),
                           app.debugDescription)

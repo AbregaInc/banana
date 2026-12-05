@@ -1,7 +1,5 @@
 import Foundation
 
-/// A complete or partial service read, not permission to clear a native cache or start a writer.
-/// Provider models stay shared with the existing Calendar normalization path.
 struct CloudCalendarSnapshot: Decodable {
     struct Source: Decodable {
         let email: String
@@ -22,7 +20,6 @@ struct CloudCalendarSnapshot: Decodable {
     }
     enum Failure: LocalizedError {
         case invalidWindow, unsupportedResponse, unavailable, contextChanged
-        /// This device isn't signed in to Banana, and the account's calendars are read only through it.
         case signedOut
 
         var errorDescription: String? {
@@ -41,7 +38,6 @@ struct CloudCalendarSnapshot: Decodable {
     let unavailable: [Unavailable]
 
     var isComplete: Bool { unavailable.isEmpty }
-    /// Empty successful calendars are covered. Failed calendars are never covered.
     var coveredCalendarIDs: Set<String> { Set(sources.map { $0.calendar.id }) }
 
     static func bounds(from: Date, to: Date) throws -> (from: Int64, to: Int64) {
@@ -58,8 +54,6 @@ struct CloudCalendarSnapshot: Decodable {
     static func decode(_ data: Data, from: Int64, to: Int64) throws -> Self {
         let value = try JSONDecoder().decode(Self.self, from: data)
         guard value.version == 1, value.from == from, value.to == to else { throw Failure.unsupportedResponse }
-        // A provider may return the same calendar through different linked accounts. A failed
-        // source must not authorize clearing that calendar even if another account read it.
         let failed = Set(value.unavailable.compactMap(\.calendarID))
         guard value.sources.allSatisfy({ !$0.calendar.id.isEmpty && !$0.email.isEmpty }),
               value.coveredCalendarIDs.isDisjoint(with: failed) else { throw Failure.unsupportedResponse }

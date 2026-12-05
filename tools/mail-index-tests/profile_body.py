@@ -106,8 +106,6 @@ def trace_scope(toc, xml, replay):
     start = datetime.fromisoformat(run.findtext('info/summary/start-date')).timestamp()
     duration_ns = round(float(run.findtext('info/summary/duration')) * 1e9)
     first, last = replay['startClock'], replay['endClock']
-    # The trace TOC rounds wall time to milliseconds. Reject wall-clock steps; keep this
-    # alignment uncertainty explicit when attributing samples near an action boundary.
     drift = abs(round((last['unixSeconds'] - first['unixSeconds']) * 1e9) - (last['uptimeNS'] - first['uptimeNS']))
     uncertainty = 1_000_000 + drift + max(first['uncertaintyNS'], last['uncertaintyNS'])
     if uncertainty > 2_000_000:
@@ -118,7 +116,6 @@ def trace_scope(toc, xml, replay):
         begin, end = row['startUptimeNS'] + offset, row['endUptimeNS'] + offset
         if begin < 0 or end > duration_ns:
             raise ValueError('Capture did not cover every timed read')
-        # Discard ambiguous boundary samples, including setup and correctness checks.
         if begin + uncertainty >= end - uncertainty:
             raise ValueError('Action too short to isolate with this trace clock')
         phases.setdefault(row['state'], []).append([begin + uncertainty, end - uncertainty])
@@ -191,7 +188,6 @@ def profile(suite, out, cycles, renderer, compare):
                 try:
                     run_logged(record + ['--launch', '--'] + test, log, dict(os.environ, TMPDIR=temp + '/'))
                 finally:
-                    # The Instruments service can use its own temp location despite the child's TMPDIR.
                     write(out / 'recording-temp.json', remove_recording_temps(system_temp, recording_start,
                                                                             existing=existing_temps))
         else:

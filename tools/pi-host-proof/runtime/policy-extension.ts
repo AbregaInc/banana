@@ -77,11 +77,6 @@ async function readActiveTurnPolicyContext(api: HookApi, ctx: Context): Promise<
   return { latestUserText, hasUntrustedReadInTurn };
 }
 
-/**
- * Pluggable Pi Durable policy extension (`beforeTool` hook on `ToolTask`):
- * enforces declarative `allow` / `ask` / `deny` rules and supports durable
- * signal-based parking for owner confirmation without modifying harness core.
- */
 export function createBananaPolicyExtension(options: BananaPolicyExtensionOptions = {}) {
   const rules: ReadonlyArray<PolicyRule> = [
     ...(options.extraRules ?? []),

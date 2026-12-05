@@ -21,8 +21,6 @@ def action_windows(report, phases, trace_start, duration_ns, presentation=None, 
     offsets = [row['wallTime'] - row['began'] for row in rows]
     if not all(math.isfinite(value) for value in offsets):
         raise ValueError('Invalid stationary wall or monotonic clock')
-    # The TOC wall time has millisecond precision. Account for observed drift between
-    # the probe’s wall and monotonic clocks, and exclude both uncertain edges.
     margin = 1_000_000 + math.ceil((max(offsets) - min(offsets)) * 1e9)
     if margin > 2_000_000:
         raise ValueError('Stationary trace clock uncertainty exceeds 2 ms')
@@ -101,7 +99,6 @@ def scope(directory, report_path, phases, pid, minimum_ms, presentation_path=Non
     if minimum_ms is not None:
         if not math.isfinite(minimum_ms) or minimum_ms <= 0:
             raise ValueError('Update duration threshold must be finite and positive')
-        # Reuse the Animation Hitches reader, including its nested process-ID references.
         read_table = run_path(str(Path(__file__).resolve().parents[1] / 'calendar-library-benchmark/report-hitches.py'))['table']
         path = directory / 'hitches-updates.xml'
         updates = []

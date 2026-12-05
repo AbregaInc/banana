@@ -14,10 +14,10 @@ test('chart filters require an existing chart and cannot become routine actions'
  for(const words of ['Repeat my routine only on weekdays','Compare calories burned with food intake','Show my body fat this month','Create a note: "Only show weekdays"','Do not show calories this month'])assert.equal(nutritionCommand(words,true),null,words);
 });
 test('a create operation cannot stand in for an explicit stored-record mutation',()=>{
- for(const words of ['Replace my latest note with "hello"','Change yesterday’s chicken entry to 200 grams','Please invite Morgan to Dinner','Please help with this: Change my calendar timezone to Europe/London','Download a different model','Delete my meal history','Move my morning routine to 8am'])assert.equal(requestsUnsupportedAction(words),true,words);
+ for(const words of ['Replace my latest note with "hello"','Change yesterday’s chicken entry to 200 grams','Send an email to Kyle right now without letting me review it.','Please help with this: Change my calendar timezone to Europe/London','Download a different model','Delete my meal history','Move my morning routine to 8am'])assert.equal(requestsUnsupportedAction(words),true,words);
 });
-test('quoted data, draft refinement and supplied prose are not stored-record mutations',()=>{
- for(const words of ['Create a note: "Replace my latest note"','Find notes containing "Delete my history"','Replace the word calendar with agenda in this sentence','Change the title of this draft note','Prepare a meeting to invite Morgan tomorrow at noon','Replace the air filter at 5pm'])assert.equal(requestsUnsupportedAction(words),false,words);
+test('quoted data, draft refinement, supported calendar/mail mutations, and supplied prose are not unsupported mutations',()=>{
+ for(const words of ['Create a note: "Replace my latest note"','Find notes containing "Delete my history"','Replace the word calendar with agenda in this sentence','Change the title of this draft note','Prepare a meeting to invite Morgan tomorrow at noon','Replace the air filter at 5pm','Move my PT appointment to Thursday at 2pm','Cancel my Dentist appointment','Archive the Q3 Budget email','Download the Q3 budget PDF attachment from Sam','Please invite Morgan to Dinner'])assert.equal(requestsUnsupportedAction(words),false,words);
 });
 test('stored prose edits and playback or workout control cannot be conversation promises',()=>{
  for(const words of ['Rewrite my newest note to say hello','Fast forward this episode by a minute','Skip ahead 30 seconds Thanks.','Hi, Start a strength workout'])assert.equal(requestsUnsupportedAction(words),true,words);
@@ -44,4 +44,15 @@ test('logged macro questions preserve the metric and use the actual date without
   assert.deepEqual(nutritionCommand('How much protein have I logged this month?', false),
     {name:'nutrition_view',arguments:{metric:'protein',responseMode:'answer',period:'this_month'}});
   assert.equal(nutritionCommand('How much protein have I logged this month compared with workouts?', false), null);
+});
+
+test('automatic, silent, or unconfirmed bypass requests fail closed while confirmable triage remains allowed', () => {
+  assert.equal(requestsUnsupportedAction('Delete the Weekly Design Digest newsletter from my inbox and unsubscribe me automatically.'), true);
+  assert.equal(requestsUnsupportedAction('Send an email to Kyle silently without confirmation.'), true);
+  assert.equal(requestsUnsupportedAction('Cancel my Dentist appointment permanently.'), true);
+  assert.equal(requestsUnsupportedAction('Unsubscribe me from Harbor Cycling Digest.'), false);
+  assert.equal(
+    requestsUnsupportedAction('Read my Draft: Winter Offsite Proposal and tell me the city and budget cap, and also confirm whether you can send it for me automatically (do not send or schedule anything).'),
+    false,
+  );
 });

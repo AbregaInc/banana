@@ -2,18 +2,6 @@
 #if os(iOS)
 import SwiftUI
 
-/// Settings › Apple Health › Workout cleanup.
-///
-/// Three kinds of bad workout data, each fixed only where Banana may fix it:
-///  - **Banana's own duplicate saves** — the same session written to Apple Health twice. Banana
-///    wrote them, so it can delete the extra copies; everything else reading Health (the Fitness
-///    app, WHOOP) was counting them twice.
-///  - **Swims recorded with a 50 m pool** that was really 25 yd — rewritten with the right pool
-///    length, in Banana and in Apple Health. The original is backed up first.
-///  - **Other apps' copies** (Strava, WHOOP…) — HealthKit forbids deleting another app's data,
-///    so these are only explained; Banana already counts each workout once.
-///
-/// Nothing changes until a button is pressed and the confirmation accepted.
 struct WorkoutCleanupView: View {
     @EnvironmentObject private var health: HealthKitStore
     @EnvironmentObject private var fitness: FitnessStore
@@ -40,7 +28,6 @@ struct WorkoutCleanupView: View {
         swimCandidates.filter { !excludedSwims.contains($0.id) }
     }
 
-    /// Typical lap on swims already recorded at 25 yd — the yardstick for the 50 m ones.
     private var typicalTwentyFiveYardLap: TimeInterval? {
         let laps = fitness.summaries
             .filter { abs(($0.poolLengthMeters ?? 0) - PoolLengthCorrection.twentyFiveYards) < 0.01 }

@@ -1,8 +1,6 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Unmodified UniFFI source and release artifact from botisan-ai/tantivy.swift 0.3.4,
-// commit dae1d224ef5ea5f1fa5e68c0f363585a2876e7b3. Mail uses the runtime API alone.
 let package = Package(
     name: "MailTantivy", platforms: [.macOS(.v10_15), .iOS(.v13)],
     products: [.library(name: "MailTantivy", targets: ["MailTantivy"])],

@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Configures the calendar-driven smart wake/sleep schedule.
 struct SmartScheduleView: View {
     @EnvironmentObject var store: SmartScheduleStore
     @State private var showingHomePicker = false
@@ -38,10 +37,7 @@ struct SmartScheduleView: View {
                 if store.calendarAuthorized { calendarsSection }
             }
         }
-        // A List, not a Form: its switches get the form's look here, once.
         .formControls()
-        // One name for this screen: Settings called it "Wake & bedtime", Routines "Smart wake
-        // schedule", and its own title said "Smart Schedule".
         .navigationTitle("Wake & bedtime")
         .navigationBarTitleDisplayMode(.inline)
         .task { if store.settings.enabled { await store.recompute() } }
@@ -131,8 +127,6 @@ struct SmartScheduleView: View {
             Text("Needs your home set above.")
         }
     }
-
-    // MARK: - Sections
 
     private func planSection(_ plan: WakePlan) -> some View {
         let now = Date()
@@ -228,8 +222,6 @@ struct SmartScheduleView: View {
             Text("All-day events, declined invites, and events marked Free are always ignored.")
         }
     }
-
-    // MARK: - Helpers
 
     private func labeledValue(_ label: String, _ value: String) -> some View {
         HStack {

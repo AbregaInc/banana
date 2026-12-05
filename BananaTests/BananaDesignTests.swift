@@ -70,7 +70,6 @@ final class CalendarColorTests: XCTestCase {
     }
 
     func testEveryCalendarLandsInOneBandAndKeepsItsHue() {
-        // Google's own spread: pastel lavender, neon banana, dark graphite-ish blue, tomato.
         for hex in ["#7986CB", "#F6BF26", "#3F51B5", "#D50000", "#33B679"] {
             let source = CalendarColor.hsb(hex: hex)!
             for dark in [true, false] {
@@ -99,15 +98,12 @@ final class ClockOnlyTests: XCTestCase {
     }
 }
 
-/// A missing number must read as missing, not as a measured zero.
 final class PlaceholderTests: XCTestCase {
     func testPlaceholderIsADashNotZero() {
         XCTAssertEqual(DS.placeholder, "\u{2014}")
         XCTAssertNotEqual(DS.placeholder, "0")
     }
 
-    /// The accent is the system's (a Mac's chosen accent, the system blue on a phone), so no
-    /// app or Mac asset catalog may carry an AccentColor that would override it.
     func testTheAccentIsTheSystems() {
         XCTAssertEqual(DS.Palette.accent, Color.accentColor)
         let root = SourceTree.root
@@ -123,7 +119,6 @@ final class PlaceholderTests: XCTestCase {
     }
 }
 
-/// Formatters already append their unit; the stat splits it off to draw it smaller.
 final class StatValueSplitTests: XCTestCase {
     func testTheTrailingWordIsTheUnit() {
         XCTAssertTrue(StatValue.split("150 W") == ("150", "W"))
@@ -143,7 +138,6 @@ final class StatValueSplitTests: XCTestCase {
     }
 }
 
-/// The player takes its colour from the show's artwork.
 final class ImageAverageTests: XCTestCase {
     private func image(_ pixels: [(UInt8, UInt8, UInt8)]) -> CGImage {
         var bytes: [UInt8] = pixels.flatMap { [$0.0, $0.1, $0.2, 255] }
@@ -159,7 +153,6 @@ final class ImageAverageTests: XCTestCase {
 
     func testTwoColoursAverage() {
         let hex = ImageAverage.hex(of: image([(0, 0, 0), (255, 255, 255)]))
-        // Somewhere in the middle grey, whatever the resampler's rounding.
         let value = Int(hex!.dropFirst().prefix(2), radix: 16)!
         XCTAssertTrue((100...155).contains(value), "got \(hex!)")
     }

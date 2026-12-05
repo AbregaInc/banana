@@ -64,7 +64,7 @@ def main():
                   'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGN_STYLE=Automatic', 'DEVELOPMENT_TEAM=' + a.team]
     if not a.skip_build:
         if not call('generate', ['xcodegen', 'generate', '--spec', str(project.parent / 'project.yml')]): return 1
-        if not call('build', ['xcodebuild', 'build-for-testing', *build_args], timeout=600): return 1
+        if not call('build', [str(Path(__file__).resolve().parents[2] / 'tools/agents/xcode-lock.sh'), '-l', 'build', 'xcodebuild', 'build-for-testing', *build_args], timeout=600): return 1
     app = dd / 'Build/Products/Release-iphoneos/CalendarLibraryBenchmark.app'
     info = plistlib.loads((app / 'Info.plist').read_bytes())
     if info.get('CFBundleIdentifier') != bundle: raise ValueError('Refusing non-benchmark bundle')

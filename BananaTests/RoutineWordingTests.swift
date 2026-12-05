@@ -1,10 +1,7 @@
 import XCTest
 
-/// The words for what a routine does (`RoutineWording`): they say what the app does, and no more.
 final class RoutineWordingTests: XCTestCase {
     func testNothingPromisesANotificationThatIsNotSent() {
-        // "Nudge sends a one-tap notification" was on the Routines screen; no such notification
-        // has ever existed.
         let all = [RoutineWording.Level.auto, .nudge, .manual].flatMap {
             [RoutineWording.label($0), RoutineWording.sentence($0)]
         }
@@ -32,7 +29,6 @@ final class RoutineWordingTests: XCTestCase {
     }
 
     func testARoutineThatCameWithTheAppSaysSo() {
-        // A new plan held Wake, Commute, Focus and Wind down, and tapping one said "Not set".
         let starter = RoutineWording.sheetFooter(sourceLabel: "Not set")
         XCTAssertTrue(starter.contains("starter routine"))
         XCTAssertTrue(starter.contains("Routines"), "it has to say where to change it")

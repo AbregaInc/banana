@@ -1,10 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The details column: plain facts about the conversation in the pane — who is in it, when, how
-/// many messages, what was attached. A heading and tidy rows, because this is where enrichment
-/// (the calendar, a contact's history, a plan) will go; what it draws now it is handed, prepared
-/// (`MailConversationFacts`).
 struct MailDetailsColumn: View {
     @ObservedObject var pane: MailPaneModel
 
@@ -28,8 +24,6 @@ struct MailDetailsColumn: View {
     }
 }
 
-/// Details as a sheet: the bottom-bar layout's, and over a conversation open full width
-/// (`MailArrangement.detailsPlacement`). Half height to start, pulled to full.
 struct MailDetailsSheet: View {
     @ObservedObject var reader: MailReaderModel
     @Environment(\.dismiss) private var dismiss
@@ -94,7 +88,6 @@ struct MailDetailsContent: View {
     }
 }
 
-/// One group of facts under a small tracked heading, as the app's other panels head theirs.
 private struct MailDetailSection<Content: View>: View {
     let title: String
     let content: Content
@@ -121,15 +114,27 @@ private struct MailParticipantRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.hair) {
-            Text(person.isMe ? "Me" : (person.name ?? person.address))
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-            if person.isMe || person.name != nil {
+            HStack(spacing: DS.Space.xs) {
+                Text(person.isMe ? "Me" : (person.name ?? (person.address.isEmpty ? "Unknown sender" : person.address)))
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+                if person.isUnverified {
+                    Text("Unverified")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DS.Palette.warning)
+                        .padding(.horizontal, DS.Space.s)
+                        .padding(.vertical, DS.Space.hair)
+                        .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
+                }
+            }
+            if !person.address.isEmpty, person.isMe || person.name != nil {
                 Text(person.address)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .textSelection(.enabled)
             }
             if person.wrote > 0 {
                 Text(person.wrote == 1 ? "Wrote 1 message" : "Wrote \(person.wrote) messages")
@@ -153,7 +158,7 @@ private struct MailFactRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.hair) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.subheadline).monospacedDigit()
+            Text(value).font(.subheadline).monospacedDigit().textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

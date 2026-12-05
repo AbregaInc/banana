@@ -1,26 +1,19 @@
 #if BANANA_MODULE_WORKOUTS
 #if os(iOS)
-// Fitness is recorded on the Watch and lives on the phone.
-
 import SwiftUI
 import Charts
 import UIKit
 import MapKit
 
-/// The Workouts tab: the workout just done (with its review) and this week's sessions from the
-/// Watch and Apple Health. For doing, like every tab: its period switch, its trends and the
-/// Sleep row were looking back, and are in Review (the chart button) now.
 struct FitnessView: View {
     @EnvironmentObject var fitness: FitnessStore
     @EnvironmentObject var health: HealthKitStore
     @EnvironmentObject var settings: AppSettings
 
-    /// This week. Earlier weeks, and how they compare, are Review's.
     private let period: RhythmPeriod
     @State private var showAllWorkouts = false
     @State private var filter = LiveFilter(scope: "workouts")
     @State private var prepared: [WorkoutEntry]?
-    /// A workout deleted a moment ago stays hidden until its Undo window closes.
     @ObservedObject private var toasts = ToastCenter.shared
 
     init(period: RhythmPeriod = .current) {
@@ -41,11 +34,10 @@ struct FitnessView: View {
                 if Features.guidedPlans { plansSection }
                 if health.hasData { healthAccessSection }
             }
+            .shellBottomBarClearance()
         }
         .safeAreaInset(edge: .top) { LiveFilterSearch(scope: "workouts", filter: $filter).padding(.horizontal).padding(.vertical, 8).background(.background) }
         .pageNavigationTitle("Workouts")
-        // Value-based, so the stack is stored in ShellNavigation and survives the background
-        // rebuild — including a guided workout left running while the phone was locked.
         .navigationDestination(for: ShellState.WorkoutsRoute.self) { destination($0) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -53,7 +45,6 @@ struct FitnessView: View {
             ToolbarItem(placement: .automatic) { MoreMenu() }
         }
         .bodySwitch()
-        // Nothing of its own to add; on a phone the + opens the list of everything.
         .addListButton(identifier: "workouts.add")
         .refreshable { await health.refresh() }
         .task(id: key) {
@@ -98,9 +89,6 @@ struct FitnessView: View {
         }
     }
 
-    /// HealthKit lets an app read back its OWN written data even without read access. So if
-    /// Workouts read access is off but Banana has been writing workouts, only Banana-logged
-    /// sessions appear and every other app's workout is invisible. This makes the fix findable.
     private var healthAccessSection: some View {
         Section {
             Button {
@@ -124,15 +112,10 @@ struct FitnessView: View {
         }
     }
 
-    /// Each metric's last N finished days against the N before (or a past period against the
-    /// one before it) — see `MetricTrends`. Totals compare per day, so a week that's under way
-    /// no longer reads as everything falling.
-    /// Watch summaries and Apple Health workouts, one row per session, newest first.
     private func destination(_ route: ShellState.WorkoutsRoute) -> some View {
         WorkoutsRouteScreen(route: route)
     }
 
-    /// Workouts scoped to the current period, unless the user asked to see everything.
     private func periodEntries(from all: [WorkoutEntry]) -> [WorkoutEntry] {
         if !filter.isEmpty { let match = filter.predicate(); return all.filter { match($0.start, $0.activity, $0.activity, $0.duration) } }
         guard !showAllWorkouts else { return all }
@@ -140,8 +123,6 @@ struct FitnessView: View {
         return all.filter { $0.start >= start && $0.start < end }
     }
 
-    /// Workouts · active time · distance for the period — the tiles the Rhythm screen used to
-    /// lead with, above the list they summarize.
     private func summaryStrip(_ list: [WorkoutEntry]) -> some View {
         VStack(spacing: DS.Space.xs) {
             HStack(spacing: 0) {
@@ -192,14 +173,9 @@ struct FitnessView: View {
                         .swipeActions {
                             if entry.summary != nil {
                                 Button(role: .destructive) {
-                                    // Gone at once, with Undo; removed for real — and its Apple
-                                    // Health half with it — when the Undo closes (`WorkoutRemoval`).
                                     WorkoutRemoval.remove(entry, fitness: fitness, health: health)
                                 } label: { Label("Delete", systemImage: "trash") }
                             } else if let hw = entry.health {
-                                // Health-only row: delete when Banana wrote it, otherwise this is
-                                // someone else's Health record — hide it instead (see
-                                // `canDeleteFromHealth`).
                                 if health.canDeleteFromHealth(hw) {
                                     Button(role: .destructive) {
                                         Task { await health.remove(workoutID: hw.id) }
@@ -224,7 +200,6 @@ struct FitnessView: View {
         }
     }
 
-    /// The guided plans (the former Wellness "Coach" segment) belong with workouts, not meals.
     private var plansSection: some View {
         Section {
             NavigationLink(value: ShellState.WorkoutsRoute.guidedPlans) {
@@ -235,14 +210,10 @@ struct FitnessView: View {
     }
 }
 
-// MARK: - Workout rows
-
 private struct WorkoutRow: View {
     @EnvironmentObject var settings: AppSettings
     let entry: WorkoutEntry
 
-    /// Its route (or its symbol), what and when, its numbers, the chevron. Where it came from
-    /// isn't said: a "Banana" tag on every row was noise.
     var body: some View {
         let h = entry.health, s = entry.summary
         let hr = h?.avgHeartRate ?? s?.avgHeartRate
@@ -271,7 +242,6 @@ private struct WorkoutRow: View {
     }
 
     private func stat(_ text: String, _ icon: String) -> some View {
-        // Icon and number held close; a List's Label would space them like a row's icon.
         HStack(spacing: DS.Space.xs) {
             Image(systemName: icon)
             Text(text)
@@ -281,7 +251,6 @@ private struct WorkoutRow: View {
 }
 
 #if DEBUG
-/// Debug harness: jump straight to the first workout's detail (podcast-colored route).
 struct FitnessDebugDetail: View {
     @EnvironmentObject var fitness: FitnessStore
     @EnvironmentObject var history: ListenHistoryStore
@@ -290,8 +259,6 @@ struct FitnessDebugDetail: View {
             if let summary = fitness.summaries.first { WorkoutDetailScreen(entry: WorkoutEntry(health: nil, summary: summary)) }
             else { Text("no workout") }
         }
-        // After the store's own load, which would otherwise replace the sample with the
-        // (empty) index on disk.
         .task {
             await fitness.whenLoaded()
             fitness.injectSampleForPreview()
@@ -300,14 +267,6 @@ struct FitnessDebugDetail: View {
     }
 }
 
-/// `--workout-detail <summaryID>`: opens the Workouts tab with that summary's detail already
-/// pushed, for auditing `WorkoutDetailScreen` against a real recorded workout instead of the
-/// synthetic `--workout` fixture. Unlike `--workout`/`FitnessDebugDetail`, this route never
-/// injects a fixture — it waits out `fitness.whenLoaded()` and resolves against whatever the
-/// on-disk index actually holds, since a fabricated ride wouldn't answer a real summary id or
-/// "which is the latest pool swim" anyway. `<summaryID>` matches loosely, the same
-/// case-insensitive substring rule `WideWorkoutsView`'s `--mac-workout-id` uses; the literal value
-/// `latest-swim` instead picks the most recently started pool swim in the store.
 struct WorkoutDetailDebugHost: View {
     @EnvironmentObject var fitness: FitnessStore
     @State private var target: WorkoutEntry?
@@ -319,8 +278,6 @@ struct WorkoutDetailDebugHost: View {
         }
         .task {
             await fitness.whenLoaded()
-            // The sample sessions are put back just after the index loads (`BananaApp`): give
-            // them a moment rather than racing them.
             for _ in 0..<20 {
                 if let found = Self.resolve(ProcessInfo.processInfo.arguments, in: fitness.summaries) {
                     target = found
@@ -346,8 +303,6 @@ struct WorkoutDetailDebugHost: View {
     }
 }
 #endif
-
-// MARK: - Flow layout (wraps stat chips to new lines as needed)
 
 private struct FlowLayout: Layout {
     var spacing: CGFloat = 8
@@ -381,8 +336,6 @@ private struct FlowLayout: Layout {
         }
     }
 }
-
-// MARK: - Formatter
 
 private func clock(_ seconds: TimeInterval) -> String {
     let total = Int(seconds)

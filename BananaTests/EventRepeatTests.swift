@@ -1,7 +1,5 @@
 import XCTest
 
-/// The repeat rule an edit writes to a real calendar: built, read back, described — weekly on
-/// several days above all ("every week on Mon, Wed and Fri").
 final class EventRepeatTests: XCTestCase {
     private var calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -15,14 +13,11 @@ final class EventRepeatTests: XCTestCase {
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
     }
 
-    /// Tuesday 6 Oct 2026, 10:00 New York.
     private var tuesday: Date { date(2026, 10, 6) }
 
     private func rule(_ value: EventRepeat, allDay: Bool = false) -> String {
         value.rule(isAllDay: allDay, calendar: calendar)
     }
-
-    // MARK: - Building
 
     func testDailyAndYearlyAreJustTheirFrequency() {
         XCTAssertEqual(rule(EventRepeat(frequency: .daily)), "RRULE:FREQ=DAILY")
@@ -63,13 +58,11 @@ final class EventRepeatTests: XCTestCase {
 
     func testAnEndDateIncludesThatWholeDay() {
         let value = EventRepeat(frequency: .weekly, weekdays: [.tuesday], end: .onDate(date(2026, 10, 25, 0)))
-        // 23:59:59 on the 25th in New York (EDT, UTC-4).
         XCTAssertEqual(rule(value), "RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261026T035959Z")
     }
 
     func testAnEndDateAcrossTheClockChangeUsesThatDaysOffset() {
         let value = EventRepeat(frequency: .daily, end: .onDate(date(2026, 11, 2, 0)))
-        // US clocks go back on 1 Nov: the 2nd ends at 23:59:59 EST (UTC-5).
         XCTAssertEqual(rule(value), "RRULE:FREQ=DAILY;UNTIL=20261103T045959Z")
     }
 
@@ -77,8 +70,6 @@ final class EventRepeatTests: XCTestCase {
         let value = EventRepeat(frequency: .daily, end: .onDate(date(2026, 10, 25, 0)))
         XCTAssertEqual(rule(value, allDay: true), "RRULE:FREQ=DAILY;UNTIL=20261025")
     }
-
-    // MARK: - Reading
 
     func testEveryRuleReadsBackAsItself() {
         let values: [EventRepeat] = [
@@ -133,8 +124,6 @@ final class EventRepeatTests: XCTestCase {
                        ["RRULE:FREQ=WEEKLY;BYDAY=TU,TH", "EXDATE:20261013T140000Z", "RDATE:20261015T140000Z"])
     }
 
-    // MARK: - Picker
-
     func testWhichPickerRowARuleReadsAs() {
         XCTAssertEqual(EventRepeat.preset(of: .none), .never)
         XCTAssertEqual(EventRepeat.preset(of: .rule(EventRepeat(frequency: .weekly, weekdays: [.tuesday]))), .weekly)
@@ -162,8 +151,6 @@ final class EventRepeatTests: XCTestCase {
         XCTAssertEqual(EventRepeat.Weekday.ordered(for: calendar).first, .monday)
         XCTAssertEqual(EventRepeat.Weekday.ordered(for: calendar).count, 7)
     }
-
-    // MARK: - Words
 
     func testSummaries() {
         func summary(_ value: EventRepeat, _ calendar: Calendar? = nil) -> String {

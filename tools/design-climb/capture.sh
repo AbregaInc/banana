@@ -1,11 +1,4 @@
 #!/bin/zsh
-# Photograph every Pi workspace state on the repo's simulators, for the design climb.
-#
-#   tools/design-climb/capture.sh <label> [phone|pad|both]     # default both
-#
-# Pictures land in design-climb/runs/<label>/<device>-<NN-state>.png (gitignored). The walk is
-# PiDesignTourUITest: fixture model, fixed words, so two runs differ only where the UI did.
-# Builds .build/sim when sources are newer (tools/ui-tests.sh), one simulator at a time.
 set -u
 cd "$(dirname "$0")/../.."
 label="${1:?usage: $0 <label> [phone|pad|both]}"

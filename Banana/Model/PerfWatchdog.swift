@@ -5,17 +5,6 @@ import Combine
 import UIKit
 #endif
 
-/// Catches the app burning CPU — and names the view that's doing it.
-///
-/// iOS killed the app mid-walk for using 100% CPU over 48 seconds (a background audio app gets 80%
-/// over 60). The sampled stack was SwiftUI re-evaluating view bodies with the screen off, but a
-/// stackshot can't say *which* view, and the loop doesn't reproduce in the simulator with a copy of
-/// the library — it needs the real calendar, the real weather, the real watch. So rather than guess
-/// a third time: measure our own CPU from inside the process, and when it goes somewhere it has no
-/// business being, print a league table of which view bodies ran and how often.
-///
-/// `RenderStats.note(_:)` is called at the top of the suspect view bodies. It's a dictionary
-/// increment — nothing next to a SwiftUI body evaluation.
 enum RenderStats {
     nonisolated(unsafe) private static var counts: [String: Int] = [:]
     nonisolated(unsafe) private static var lifetimeCounts: [String: Int] = [:]
@@ -43,7 +32,6 @@ enum RenderStats {
         return lifetimeCounts
     }
 
-    /// Counts since the last call, highest first, and reset.
     static func drain() -> [(view: String, count: Int)] {
         lock.lock()
         let snapshot = counts
@@ -53,11 +41,6 @@ enum RenderStats {
     }
 }
 
-/// Names expensive work for the minute-level power rollup.
-///
-/// Tokens are refcount-free and safe across suspension: an operation remains listed as active
-/// until its matching `end`. Completed durations are drained into the next rollup. Signpost wraps
-/// this automatically, so Instruments intervals and the persistent journal share the same names.
 enum PowerTrace {
     struct Token {
         fileprivate let id: UUID
@@ -88,7 +71,6 @@ enum PowerTrace {
         lock.unlock()
     }
 
-    /// Active work plus work completed since the previous minute rollup.
     static func drainSummary() -> String {
         lock.lock()
         let now = Date()
@@ -110,18 +92,7 @@ enum PowerTrace {
 }
 
 enum PerfWatchdog {
-    /// iOS kills a background audio app at 80% over 60s. Complain well before that, while there's
-    /// still something to see.
     private static let alarmingCPU = 25.0
-    /// A source publishing faster than this is a bug, not activity.
-    ///
-    /// Verified: nothing puts a periodic timer on the four counted stores, and the only burst
-    /// source (EventKit change coalescing on a calendar sync) fires a few events and stops. So the
-    /// legitimate *sustained* rate is effectively zero, with rare bursts under ~1.5/s. 15/s was
-    /// timid — it sat far above the runaway's neighbours and would have sailed past a "mild" 3–5/s
-    /// storm that still burns real CPU over a long ride. The cost of catching a legitimate burst is
-    /// one log line (which prints its own rate, so 2/s and 100/s are never confused); the cost of
-    /// missing a slow storm is another dead ride. That asymmetry says: trip just above legitimate.
     private static let stormRate = 2.0
 
     nonisolated(unsafe) private static var timer: Timer?
@@ -136,9 +107,12 @@ enum PerfWatchdog {
     nonisolated(unsafe) private static var powerSampleCount = 0
     nonisolated(unsafe) private static var lastPowerRollupAt = Date()
     nonisolated(unsafe) private static var lastKernel = kernelCounters()
+    private static let memoryPressureQueue = DispatchQueue(
+        label: "com.boris.banana.memory-pressure", qos: .userInitiated)
+    nonisolated(unsafe) private static var memoryPressureSource: DispatchSourceMemoryPressure?
+    nonisolated(unsafe) private static var lastMemoryPressureLogAt: Date = .distantPast
+    nonisolated(unsafe) private static var lastMemoryPressureWasCritical = false
 
-    /// Most recent process sample for the playback heartbeat. Reading this does no
-    /// measurement work; the watchdog timer has already paid for the sample.
     static func latestSample() -> (cpuPercent: Double, activity: String) {
         (latestCPUPercent, latestActivity)
     }
@@ -146,53 +120,30 @@ enum PerfWatchdog {
     @MainActor
     static func start() {
         guard timer == nil else { return }
+        MainThreadSampler.remember()
 
-        // TodayView re-rendered 154×/second on a bike ride and iOS killed the app for it. Three
-        // things can invalidate TodayView without touching RootView — which is exactly the
-        // signature in the log — and a body count alone can't tell them apart:
-        //   • its own `timeAnchors` @State (the weather-stripe preference loop),
-        //   • the WeatherStore republishing,
-        //   • the OccurrenceStore republishing.
-        // Count all three. Whichever is running at ~150/s IS the loop; no more theorising.
         var s: [AnyCancellable] = [
             OccurrenceStore.shared.objectWillChange.sink { _ in RenderStats.note("occurrences↻") },
             WeatherStore.shared.objectWillChange.sink { _ in RenderStats.note("weather↻") },
             RoutineStore.shared.objectWillChange.sink { _ in RenderStats.note("routines↻") },
         ]
         #if BANANA_MODULE_WORKOUTS
-        // 09-02 00:22: RootView stormed at 6/s for two minutes after launch with none of the
-        // counters above moving; the source was the FitnessStore series backfill publishing
-        // per field. Count it so the next fitness-driven storm names itself.
         s.append(FitnessStore.shared.objectWillChange.sink { _ in RenderStats.note("fitness↻") })
         #endif
         #if os(iOS)
         UIDevice.current.isBatteryMonitoringEnabled = true
-        // A live Watch workout was running when it died — the one condition a test rig with no
-        // paired Watch can never have. If the Watch link is what's spinning the phone, this counter
-        // says so, and no more theorising is required.
         #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
         s.append(PhoneConnectivity.shared.objectWillChange.sink { _ in RenderStats.note("watch↻") })
         #endif
-        // 07-16 00:49: RootView stormed at 5/s with NONE of the counters above moving — the
-        // republisher wasn't instrumented, so the log named the symptom but not the cause.
-        // Count everything RootView itself observes; the next storm names its source.
         #if BANANA_MODULE_PODCASTS
         s.append(WakeCoordinator.shared.library.objectWillChange.sink { _ in RenderStats.note("library↻") })
         s.append(WakeCoordinator.shared.music.objectWillChange.sink { _ in RenderStats.note("music↻") })
         s.append(WakeCoordinator.shared.downloads.objectWillChange.sink { _ in RenderStats.note("downloads↻") })
         #endif
         #endif
-        // On both platforms: MacRootView observes the player and the backup too, and without these
-        // a Mac storm was logged as the view and not the store publishing into it. The player is
-        // already built by `BananaApp`'s own properties by now; the backup's init is a few defaults.
         #if BANANA_MODULE_PODCASTS
         s.append(WakeCoordinator.shared.player.objectWillChange.sink { _ in RenderStats.note("player↻") })
         #endif
-        // What the Nutrition and shell views observe, none of which had a sink: a storm through
-        // one of them was logged as the view, not the store publishing into it. All four exist by
-        // now — `ActionBadges.start()` has just run, and building it touched WellnessStore,
-        // MealInboxStore and OccurrenceStore, whose init builds ToastCenter — so naming them
-        // constructs nothing earlier than it already is.
         s.append(ActionBadges.shared.objectWillChange.sink { _ in RenderStats.note("badges↻") })
         #if BANANA_MODULE_FOOD
         s.append(WellnessStore.shared.objectWillChange.sink { _ in RenderStats.note("wellness↻") })
@@ -213,44 +164,24 @@ enum PerfWatchdog {
         lastCPU = processCPUSeconds()
         let now = Date()
         lastWall = now
-        // Static stored properties are initialized lazily. Seed the power baseline here so the
-        // first rollup covers the same real minute as its CPU samples instead of initializing
-        // these counters only when that first rollup is emitted.
         powerCPUSum = 0
         powerCPUMax = 0
         powerSampleCount = 0
         lastPowerRollupAt = now
         lastKernel = kernelCounters()
         scheduleNextSample()
+        installMemoryPressureMonitor()
     }
 
-    /// AlarmStore, SmartScheduleStore, OnboardingStore and AppSettings are not singletons — unlike
-    /// the WakeCoordinator.shared spokes (library/player/music/downloads), they exist only as
-    /// `@StateObject`s owned by `BananaApp`. `start()` runs from `App.init()`, a static context
-    /// with no access to those instance properties, so it cannot wire their sinks up front.
-    ///
-    /// NOT YET CALLED. The intended call site is `BananaApp.wireUp()` — by then all four are
-    /// constructed (StateObject default values are assigned before `init()`'s body runs) — but
-    /// that file is outside this pass's scope, so this hook exists without a caller for now.
-    /// Wiring it (one line: `PerfWatchdog.registerLateSinks(alarms: store, smart: smart,
-    /// onboarding: onboarding, settings: settings)` near the top of `wireUp()`) closes the blind
-    /// spot that let AlarmStore's same-value `isAlerting` republishes (09-01 WeekView storm) go
-    /// uncounted.
     @MainActor
     static func registerLateSinks(alarms: AlarmStore, smart: SmartScheduleStore,
                                    onboarding: OnboardingStore, settings: AppSettings) {
-        // `wireUp()` runs from each root view's `.task`: a window reopened on the Mac would count
-        // every publish of these twice, and the storm threshold would halve.
         guard !lateSinksRegistered else { return }
         lateSinksRegistered = true
         sinks.append(alarms.objectWillChange.sink { _ in RenderStats.note("alarms↻") })
         sinks.append(smart.objectWillChange.sink { _ in RenderStats.note("smart↻") })
         sinks.append(onboarding.objectWillChange.sink { _ in RenderStats.note("onboarding↻") })
         sinks.append(settings.objectWillChange.sink { _ in RenderStats.note("settings↻") })
-        // The two that nothing builds before first use, so `start()` could not name them without
-        // building them. By here the iOS shell holds ShellNavigation (RootView observes it from
-        // its first render; the Mac never builds it until a section that uses it opens, so it is
-        // left alone there).
         #if os(iOS)
         sinks.append(ShellNavigation.shared.objectWillChange.sink { _ in RenderStats.note("shell↻") })
         #endif
@@ -279,8 +210,6 @@ enum PerfWatchdog {
         powerCPUMax = max(powerCPUMax, percent)
         powerSampleCount += 1
         if now.timeIntervalSince(lastPowerRollupAt) >= 60 {
-            // `tick` is driven by a main-run-loop Timer (see start), so this is already executing
-            // on the main actor; make that fact explicit for the subsystem snapshots below.
             MainActor.assumeIsolated { logPowerRollup(now: now) }
         }
 
@@ -292,20 +221,9 @@ enum PerfWatchdog {
                                            "over \(Int(elapsed))s — \(all.isEmpty ? "no bodies" : all)")
         }
 
-        // A STORM is a source firing far faster than anything legitimate — the bike-ride runaway was
-        // ~154/second; a normal window is a handful. Crucially this is detected from the source's
-        // OWN publish rate, not from CPU or renders: gating the off-screen UI stopped the storm from
-        // rendering (and so from burning a core), which also stopped it from tripping a CPU alarm.
-        // If we only watched CPU we'd have blinded ourselves to the very thing we're hunting. The
-        // store `objectWillChange` sinks fire whether or not any view draws, so this catches the
-        // publisher in the act even while the timeline is gated and the screen is off.
         let perSecond = { (n: Int) in Double(n) / max(elapsed, 0.001) }
         let storming = counts.filter { perSecond($0.count) >= stormRate }
         if !storming.isEmpty {
-            // Name the CAUSE, not the symptom. A runaway store republish (↻) and the view it
-            // re-renders both cross the threshold together, and the view often edges ahead by a
-            // few counts — but the view is downstream. Prefer a publisher source so the log points
-            // at the root; fall back to the fastest thing if only views are storming.
             let isSource = { (name: String) in name.hasSuffix("↻") || name == "anchorWrite" }
             let storm = storming.first(where: { isSource($0.view) }) ?? storming[0]
             let rate = Int(perSecond(storm.count))
@@ -347,7 +265,6 @@ enum PerfWatchdog {
         ])
     }
 
-    /// Whether the app is in front, as far as the watchdog cares.
     @MainActor private static var isForeground: Bool {
         #if os(iOS)
         AppVisibility.shared.isActive
@@ -356,9 +273,6 @@ enum PerfWatchdog {
         #endif
     }
 
-    /// The footprint past which a report goes: a quarter of the device's memory on iOS (jetsam
-    /// ends a foreground app near half), 4 GB on the Mac. Once over, it reports again only after
-    /// falling back under 80% of it.
     private static let memoryAlarmMB: Double = {
         #if os(iOS)
         max(1200, Double(ProcessInfo.processInfo.physicalMemory) / 1_048_576 / 4)
@@ -385,9 +299,92 @@ enum PerfWatchdog {
         ])
     }
 
-    /// Diagnostics must not become the battery problem they are diagnosing. A five-second
-    /// forever-timer wakes a background audio app 720 times/hour even when the screen is off and
-    /// nothing is wrong. Sample quickly only when explicitly tracing, otherwise adapt to context.
+    private static func installMemoryPressureMonitor() {
+        guard memoryPressureSource == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical], queue: memoryPressureQueue)
+        source.setEventHandler { [weak source] in
+            guard let source else { return }
+            handleMemoryPressure(source.data)
+        }
+        memoryPressureSource = source
+        source.resume()
+    }
+
+    private static func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        let critical = event.contains(.critical)
+        let level = critical ? "critical" : "warning"
+        let now = Date()
+        let cooldown: TimeInterval = critical ? 5 : 10
+        let escalating = critical && !lastMemoryPressureWasCritical
+        guard escalating || now.timeIntervalSince(lastMemoryPressureLogAt) >= cooldown else {
+            return
+        }
+        lastMemoryPressureLogAt = now
+        lastMemoryPressureWasCritical = critical
+
+        ImageCache.shared.clearMemory()
+
+        let footprint = MemoryLog.footprintMB()
+        let available = MemoryLog.availableMB()
+        let stack = MainThreadSampler.sample(most: 32)
+        let signature = stack.flatMap(MainThreadSampler.signature(of:))
+        let topFrames = compactFrames(from: stack, limit: 6)
+        let imageSlide = appImageSlide(from: stack)
+        let availText = available.map { " avail=\(Int($0.rounded()))MB" } ?? ""
+        let imageText = imageSlide.map { " image=\($0)" } ?? ""
+        let framesText = topFrames.isEmpty ? "" : " frames=\(topFrames)"
+
+        PlaybackDiagnostics.shared.logImmediately(
+            "🧠 MEMORY PRESSURE \(level)",
+            "footprint=\(Int(footprint.rounded()))MB\(availText) sig=\(signature ?? "unknown")\(imageText)\(framesText)")
+
+        if critical || footprint >= memoryAlarmMB {
+            Task { @MainActor in
+                var numbers: [String: ProblemReport.Value] = [
+                    "footprintMB": .number(footprint.rounded()),
+                    "alarmMB": .number(memoryAlarmMB.rounded()),
+                    "physicalMB": .number((Double(ProcessInfo.processInfo.physicalMemory) / 1_048_576).rounded()),
+                    "critical": .flag(critical),
+                    "foreground": .flag(isForeground),
+                ]
+                if let available { numbers["availableMB"] = .number(available.rounded()) }
+                ProblemReporter.shared.spike(
+                    .memory,
+                    signature: signature ?? latestActivity,
+                    numbers: numbers,
+                    stack: stack)
+            }
+        }
+    }
+
+    private static func compactFrames(from stack: String?, limit: Int) -> String {
+        guard let stack else { return "" }
+        let frames = stack
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .prefix(while: { !$0.isEmpty && !$0.hasPrefix("Binary images:") })
+            .prefix(limit)
+            .map { line -> String in
+                let parts = line.split(separator: "\t")
+                guard parts.count >= 3 else { return String(line) }
+                return "\(parts[0]):\(parts[1]) \(parts[2])"
+            }
+        return frames.joined(separator: " | ")
+    }
+
+    private static func appImageSlide(from stack: String?) -> String? {
+        guard let stack,
+              let executable = Bundle.main.executableURL?.lastPathComponent,
+              let marker = stack.range(of: "\nBinary images:\n") else { return nil }
+        for line in stack[marker.upperBound...].split(separator: "\n") {
+            let parts = line.split(separator: "\t")
+            if parts.count >= 3, parts[0] == executable[...] {
+                return "\(parts[0])@\(parts[2])(\(parts[1]))"
+            }
+        }
+        return nil
+    }
+
     @MainActor
     private static func scheduleNextSample() {
         let interval: TimeInterval
@@ -459,7 +456,6 @@ enum PerfWatchdog {
         current >= previous ? current - previous : 0
     }
 
-    /// Whether podcast audio is playing (a build without Podcasts plays none).
     @MainActor private static var isPlaying: Bool {
         #if BANANA_MODULE_PODCASTS
         WakeCoordinator.shared.player.isPlaying
@@ -551,8 +547,6 @@ enum PerfWatchdog {
                    context, PowerTrace.drainSummary(), latestActivity))
 
         let foreground = isForeground
-        // A minute that burns the battery: a core's worth sustained in front, or a tenth of one
-        // in a pocket, or the device running hot.
         let alarming = average >= (foreground ? 30 : 10)
             || [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
         if alarming {
@@ -573,7 +567,6 @@ enum PerfWatchdog {
         lastKernel = kernel
     }
 
-    /// Total CPU seconds this process has used (user + system), across all threads.
     private static func processCPUSeconds() -> TimeInterval {
         var info = task_thread_times_info()
         var count = mach_msg_type_number_t(MemoryLayout<task_thread_times_info>.size / MemoryLayout<natural_t>.size)
@@ -586,8 +579,6 @@ enum PerfWatchdog {
         let user = TimeInterval(info.user_time.seconds) + TimeInterval(info.user_time.microseconds) / 1_000_000
         let sys = TimeInterval(info.system_time.seconds) + TimeInterval(info.system_time.microseconds) / 1_000_000
 
-        // task_thread_times_info only counts *live* threads. Add the terminated ones so a thread
-        // that spun and exited still shows up in the total.
         var basic = task_basic_info()
         var bcount = mach_msg_type_number_t(MemoryLayout<task_basic_info>.size / MemoryLayout<natural_t>.size)
         let berr = withUnsafeMutablePointer(to: &basic) {

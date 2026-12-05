@@ -4,19 +4,14 @@ import Foundation
 import FoundationModels
 #endif
 
-/// For a repeating reminder whose name no list knows — "AG1", "Morning stack", "Evening pills" —
-/// the on-device model's guess at whether it's something taken (`ReminderToTaken`). Asked once
-/// per name, on the device, and remembered; a guess only ever leads to an offer, never a move.
 @MainActor
 enum TakenGuess {
     private static let key = "takenGuess.v1"
 
-    /// The model's answer for this name, when it has been asked.
     static func known(_ title: String) -> Bool? {
         answers[normalized(title)]
     }
 
-    /// Asks about the names not yet asked about. True when any answer was new.
     static func ask(_ titles: [String]) async -> Bool {
         let asking = Array(Set(titles.map(normalized))).filter { !$0.isEmpty && answers[$0] == nil }.prefix(8)
         guard !asking.isEmpty else { return false }

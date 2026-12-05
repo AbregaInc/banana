@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Derived rows are written inside MailWriter's index transaction, after durable intent.
-/// Callers supply the complete effective facts for this thread, not a partial network page.
 enum MailIndexWriter {
     enum Failure: Error { case transactionRequired, missingThread }
 
@@ -32,7 +30,6 @@ enum MailIndexWriter {
         var labelPKs: [Int64] = []
         var labelsChanged = false
         for id in summary.labels.sorted() {
-            // Listing labels can arrive before labels.list. Keep existing names/colors intact.
             let kind = SystemLabel(rawValue: id) == nil ? 1 : 0
             try statement("INSERT OR IGNORE INTO label(account_pk,gmail_id,name,kind) VALUES (?,?,?,?)").execute(
                            arguments: [accountPK, id, id, kind])
@@ -44,8 +41,6 @@ enum MailIndexWriter {
         let people = String(decoding: try encoder.encode(summary.people), as: UTF8.self)
         let recipients = String(decoding: try encoder.encode(summary.recipients), as: UTF8.self)
         let labels = labelPKs.sorted().map(String.init).joined(separator: ",")
-        // Attention is independently owned; summarising mail must not erase it. The snooze times
-        // are the labels' (section 8), so they are summarised with everything else.
         try statement("""
             UPDATE thread SET last_date=?,message_count=?,fetched_count=?,unread_count=?,flags=?,
               subject=?,snippet=?,people=?,people_total=?,recipients=?,recipients_total=?,labels=?,pending=?,
@@ -75,6 +70,27 @@ enum MailIndexWriter {
         }
         return MailStoreChange(viewKeys: changedViews,
             conversations: [MailConversationID(account: account, thread: gmailID)], labelsChanged: labelsChanged)
+    }
+
+    static func pruneConsumedDraftMessage(account: String, gmailID: String, myAddresses: Set<String>,
+                                          in db: Database) throws -> MailStoreChange {
+        guard let row = try Row.fetchOne(db, sql: """
+            SELECT m.msg_pk, m.thread_pk FROM message m
+            JOIN account a ON a.account_pk=m.account_pk
+            WHERE a.email=? AND m.gmail_id=?
+              AND EXISTS (
+                  SELECT 1 FROM message_label ml JOIN label l ON l.label_pk=ml.label_pk
+                  WHERE ml.msg_pk=m.msg_pk AND l.gmail_id='DRAFT'
+              )
+            """, arguments: [account.lowercased(), gmailID]) else { return MailStoreChange() }
+        let msgPK: Int64 = row[0], threadPK: Int64 = row[1]
+        for table in ["message_label", "overlay", "verify_queue", "enum_mark", "held_removal"] {
+            try db.execute(sql: "DELETE FROM \(table) WHERE msg_pk=?", arguments: [msgPK])
+        }
+        try db.execute(sql: "DELETE FROM message WHERE msg_pk=?", arguments: [msgPK])
+        return try rebuildThread(threadPK,
+            facts: MailMessageImporter.facts(threadPK: threadPK, in: db),
+            myAddresses: myAddresses, in: db)
     }
 }
 

@@ -1,9 +1,5 @@
 import XCTest
 
-// MARK: - Fake stores (the real ones need CloudKit and HealthKit, which this target leaves out)
-
-/// `WellnessStore`'s lists and mutators: full retained meal history, and a supplement's
-/// delete that takes its doses and reports each.
 @MainActor
 final class FakeWellness: WellnessSyncPort {
     var meals: [MealEntry] = []
@@ -38,7 +34,6 @@ final class FakeWellness: WellnessSyncPort {
         reports?.changed(WellnessSpace.dose, [WellnessSpace.doseID(log)])
     }
 
-    /// As `WellnessStore.deleteSupplement`: its doses go too, and their deletes are sent.
     func deleteSupplement(_ id: UUID) {
         let doses = WellnessSpace.doseIDs(of: id, in: supplementLogs)
         supplements.removeAll { $0.id == id }
@@ -48,7 +43,6 @@ final class FakeWellness: WellnessSyncPort {
     }
 }
 
-/// A store syncing through `CloudControlSource` (workout plans, the meal backlog…), as bytes.
 @MainActor
 final class FakeControlSource: CloudControlSource {
     var items: [ControlKind: [String: Data]] = [:]
@@ -127,12 +121,10 @@ final class FakeSnapshot: HealthSnapshotPort {
     func adoptSnapshot(file: URL) throws { adopted.append(try Data(contentsOf: file)) }
 }
 
-/// A requests inbox: the asker writes requests, the carrier marks what it did.
 @MainActor
 final class FakeRequests<R: Codable & Sendable & Identifiable>: HealthRequestPort where R.ID == UUID {
     var requests: [R] = []
     var outcomes: [UUID: String] = [:]
-    /// Set on the device that carries requests out: it does so as they arrive.
     var carry: ((R) -> Void)?
     let asked: (R) -> Date
 
@@ -148,17 +140,12 @@ final class FakeRequests<R: Codable & Sendable & Identifiable>: HealthRequestPor
     func askedAt(_ request: R) -> Date { asked(request) }
 }
 
-// MARK: - The tests
-
-/// Stage C's adapters (docs/design/DATA-PLATFORM.md §3, §5–§7): every health and food type round-
-/// trips its store's items unchanged, seeds at the item's own time, and moves between two devices
-/// through the in-memory service.
 @MainActor
 final class HealthFoodAdapterTests: XCTestCase {
     private var catalog: DataCatalog!
     private var server: MemorySyncServer!
     private var logs: SpaceSyncTests.LogBox!
-    private let t0 = Date(timeIntervalSince1970: 1_760_000_000)   // 9 Oct 2025, whole seconds
+    private let t0 = Date(timeIntervalSince1970: 1_760_000_000)
     private var hashes: HealthFood.BlobHashes!
 
     override func setUp() async throws {
@@ -200,7 +187,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         try items.mapValues { try CanonicalJSON.fields(of: $0) }
     }
 
-    /// Encode everything `a` holds, hand it to `b`, encode what `b` holds: the same.
     @discardableResult
     private func roundTrip(_ type: String, from a: any RecordAdapter, to b: any RecordAdapter,
                            blobs: [String] = [], file: StaticString = #filePath, line: UInt = #line) throws -> [String: [String: JSONValue]] {
@@ -222,13 +208,9 @@ final class HealthFoodAdapterTests: XCTestCase {
         return sent
     }
 
-    // MARK: - Coverage
-
     func testEveryHealthAndFoodTypeHasOneAdapter() throws {
         let adapters = allAdapters(isHub: true)
         let types = adapters.flatMap(\.types)
-        // The list `SyncAdapters.healthAndFood` is checked against: the catalog's health and food
-        // types. (Other T2 types, such as the wake plan worked out from sleep, are Stage D's.)
         let catalogued = Set(catalog.types.map(\.type).filter { $0.hasPrefix("health.") || $0.hasPrefix("food.") })
         XCTAssertEqual(Set(HealthFood.types), catalogued)
         XCTAssertEqual(HealthFood.types.count, catalogued.count)
@@ -261,8 +243,6 @@ final class HealthFoodAdapterTests: XCTestCase {
             HealthRequestsAdapter(type: "health.workoutRevert", port: FakeRequests<WorkoutRevertRequest> { $0.askedAt }),
         ]
     }
-
-    // MARK: - Round trips
 
     func testMealsSupplementsAndDosesRoundTripUnchanged() throws {
         let phone = FakeWellness(), mac = FakeWellness()
@@ -380,10 +360,8 @@ final class HealthFoodAdapterTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("w-\(UUID().uuidString)")
         let a = WorkoutAdapter(port: phone, isHub: true, directory: dir.appendingPathComponent("a"), hashes: hashes)
         let b = WorkoutAdapter(port: mac, isHub: false, directory: dir.appendingPathComponent("b"), hashes: hashes)
-        let sent = try roundTrip(WorkoutAdapter.type, from: a, to: b)   // no blob fetched: lazy
+        let sent = try roundTrip(WorkoutAdapter.type, from: a, to: b)
         XCTAssertNil(mac.samplesFile(workout.id))
-        // A spoke that never fetched the recording encodes the reference it last saw, never null:
-        // it can't clear the recording for everyone.
         let again = WorkoutAdapter(port: mac, isHub: false, directory: dir.appendingPathComponent("b"), hashes: hashes)
         XCTAssertEqual(try encoded(again.snapshot(WorkoutAdapter.type))[workout.id.uuidString]?["samples"],
                        sent[workout.id.uuidString]?["samples"], "kept across launches")
@@ -423,8 +401,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         XCTAssertEqual(other.requests, [revert])
     }
 
-    // MARK: - Seed clocks (§3 seeding rule 3)
-
     func testSeedsAtEachItemsOwnTime() async throws {
         let wellness = FakeWellness()
         let edited = meal("Edited", at: t0), unknown = meal("Logged", at: t0.addingTimeInterval(120))
@@ -461,8 +437,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         XCTAssertEqual(clock(WorkoutAdapter.type, workout.id.uuidString, "samples"), HLCClock.ms(workout.end!))
         XCTAssertEqual(clock("health.removalRequest", request.id.uuidString, "request"), HLCClock.ms(request.askedAt))
     }
-
-    // MARK: - Between two devices
 
     func testAMealLoggedOnThePhoneAppearsOnTheMac() async throws {
         let phoneStore = FakeWellness(), macStore = FakeWellness()
@@ -514,8 +488,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         XCTAssertTrue(macStore.supplements.isEmpty)
         XCTAssertTrue(macStore.supplementLogs.isEmpty, "by their own tombstones")
 
-        // A supplement removed alone (another device's delete arriving first) leaves its doses:
-        // they go only by their own deletes.
         let other = FakeWellness()
         other.supplements = [magnesium]
         other.supplementLogs = [SupplementLog(supplementID: magnesium.id, date: t0, status: .taken, day: "20251009")]
@@ -540,7 +512,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         XCTAssertEqual(server.visible(type: WellnessSpace.meal).count, 1_501, "the space retains the complete history")
         XCTAssertNil(server.record(WellnessSpace.meal, oldest.id.uuidString)?.deleted, "no tombstone for a cap")
 
-        // A receiving device also keeps all 1,501 meals.
         let macStore = FakeWellness()
         let mac = try await engine("mac", hub: false, [WellnessAdapter(port: macStore)])
         macStore.reports = .engine(mac)
@@ -566,7 +537,7 @@ final class HealthFoodAdapterTests: XCTestCase {
         await mac.blobsSettled()
         XCTAssertEqual(macPort.adopted, [phonePort.packed], "eager on the spoke")
 
-        spokeAdapter.snapshotChanged(urgent: true)   // a hide on the Mac: never its snapshot to send
+        spokeAdapter.snapshotChanged(urgent: true)
         mac.changed(type: HealthSnapshotAdapter.type, ids: [HealthSnapshotAdapter.id])
         await mac.syncNow(reason: "test")
         XCTAssertFalse(server.requests.contains { $0.device == "mac" && $0.changes.contains { $0.type == HealthSnapshotAdapter.type } })
@@ -621,7 +592,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         let phone = try await engine("phone", hub: true, [HealthRequestsAdapter(type: type, port: phonePort)])
         let mac = try await engine("mac", hub: false, [HealthRequestsAdapter(type: type, port: macPort)])
         phonePort.carry = { request in
-            // Carried out after the record is in, as `HealthRemovalInbox.settle` does.
             Task { @MainActor in
                 phonePort.outcomes[request.id] = "handled"
                 phone.changed(type: type, ids: [request.id.uuidString])
@@ -634,9 +604,9 @@ final class HealthFoodAdapterTests: XCTestCase {
         macPort.requests.append(request)
         mac.changed(type: type, ids: [request.id.uuidString])
         await mac.syncNow(reason: "test")
-        await phone.syncNow(reason: "test")   // takes it, carries it out
+        await phone.syncNow(reason: "test")
         try await Task.sleep(for: .milliseconds(50))
-        await phone.syncNow(reason: "test")   // sends the outcome
+        await phone.syncNow(reason: "test")
         await mac.syncNow(reason: "test")
 
         let record = try XCTUnwrap(server.record(type, request.id.uuidString))
@@ -693,7 +663,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         macStore.summaries = [workout]
         try Data(repeating: 1, count: 1_000).write(to: macStore.url(workout.id))
 
-        // Trimmed on the Mac: a shorter recording.
         var trimmed = try summary(workout.id, start: t0.addingTimeInterval(60), samples: 80)
         trimmed.edit = SessionEdit(original: workout, at: t0.addingTimeInterval(7_200))
         macStore.summaries = [trimmed]
@@ -725,7 +694,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         let fetched = await mac.ensureBlob(type: WorkoutAdapter.type, id: workout.id.uuidString, field: WorkoutAdapter.samples)
         XCTAssertTrue(fetched)
 
-        // The pool length corrected on the Mac: an edit, the same recording.
         var corrected = workout
         corrected.poolLengthMeters = 25
         macStore.summaries = [corrected]
@@ -762,8 +730,6 @@ final class HealthFoodAdapterTests: XCTestCase {
                        "nothing health leaves the device")
     }
 
-    // MARK: - The move (`MoveOver`): deletes made before the update
-
     func testADeleteMadeBeforeTheUpdateIsNotBroughtBack() async throws {
         let store = FakeWellness()
         let kept = meal("Oats", at: t0), deletedOnMac = meal("Deleted on the Mac", at: t0.addingTimeInterval(60))
@@ -788,8 +754,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         XCTAssertNil(server.record(WellnessSpace.meal, deletedOnMac.id.uuidString), "not seeded, and no tombstone")
         XCTAssertEqual(move.state.health.phase, .flipped)
     }
-
-    // MARK: - Review fixes
 
     func testWorkoutsFromTheSpaceGoIntoAnOpenICloudBatch() throws {
         let a = try summary(start: t0), b = try summary(start: t0.addingTimeInterval(3_600))
@@ -846,7 +810,7 @@ final class HealthFoodAdapterTests: XCTestCase {
         adapter.retryBase = 0.05
         adapter.hooks = HealthFood.EngineHooks(ensureBlob: { _, id, _ in
             calls.add(id)
-            guard calls.all.count >= 3 else { return false }   // the network fails twice
+            guard calls.all.count >= 3 else { return false }
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("rec-\(UUID().uuidString)")
             try? recording.write(to: file)
             await MainActor.run { _ = store.installSpaceSamples(workout.id, from: file) }
@@ -880,7 +844,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         first.snapshotChanged(urgent: false)
         XCTAssertEqual(published, 1)
         scheduled = []
-        // Quit, and back after the hour.
         now = t0.addingTimeInterval(SnapshotPace.interval + 300)
         let second = HealthSnapshotAdapter(port: FakeSnapshot(), isHub: true, directory: dir, reports: reports, defaults: defaults,
                                            now: { now }, schedule: { scheduled.append(($0, $1)) })
@@ -892,12 +855,6 @@ final class HealthFoodAdapterTests: XCTestCase {
         XCTAssertNil(second.pace.due)
     }
 
-    // MARK: - Performance (house rule)
-
-    /// About 2,000 meals and 300 workouts with recordings, as a seed meets them: what the main
-    /// actor does (the snapshot and every item's own time, `takeSeedSnapshot`), the encoding off
-    /// it (with every recording hashed for the first time), the seed into the mirror (offline,
-    /// so nothing is sent), then sending it all to the (in-memory) service.
     func testSeedingCostForAYearOfMealsAndWorkouts() async throws {
         let wellness = FakeWellness()
         wellness.meals = (0..<2_000).map { meal("Meal \($0)", at: t0.addingTimeInterval(Double(-$0) * 3_600)) }

@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// A reader annotation derived from a dated time with an explicit zone in the message itself.
 enum MailReaderTime {
     struct Note: Equatable, Sendable {
         var end: Int
@@ -18,8 +17,6 @@ enum MailReaderTime {
     private static let zones = ["ET":"America/New_York","CT":"America/Chicago","MT":"America/Denver","PT":"America/Los_Angeles"]
     private static let recurrence = try? NSRegularExpression(pattern: #"\b(?:every|weekly|daily|recurring|each)\b"#, options: .caseInsensitive)
 
-    // Both a day and an hour must occur in separate digit runs. Preserve
-    // Foundation's Unicode matching for paragraphs outside the ASCII fast path.
     private static func mayContainDatedTime(_ text: String) -> Bool {
         var sawDigits = false
         var inDigits = false

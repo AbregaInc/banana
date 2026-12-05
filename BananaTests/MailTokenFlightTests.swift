@@ -1,20 +1,5 @@
 import XCTest
 
-/// One mint in the air per account, and what is remembered afterwards.
-///
-/// The failure these exist for is a burst: when a token expires, every task that wants one finds
-/// the cache empty at the same moment, and without a single flight each asks Google for its own.
-/// So the headline test starts ten callers and holds the mint open until all ten are really
-/// waiting on it — and then counts mints. It does that without a sleep or a guess about timing:
-/// the flight says how many callers are waiting on it (`waitingCallers`), and the test waits for
-/// that number, not for a time.
-///
-/// The harder half is what happens when the credential or the callers change while a mint is in
-/// the air: a caller cancelled, a `drop` landing, mail leaving the foreground, a credential
-/// replaced so that two mints — the old one's and the new one's — are in the air together. Each
-/// of those has a way to go wrong that no test of a single mint can see, so every mint here has
-/// a gate of its own (`release(call:)`): a test can let the old one answer before, after or
-/// without the new one.
 final class MailTokenFlightTests: XCTestCase {
 
     private let account = "me@example.com"
@@ -22,9 +7,6 @@ final class MailTokenFlightTests: XCTestCase {
     private let third = "third@example.com"
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
-    // MARK: - The test's end of the flight
-
-    /// A clock that stands where the test puts it. The flight never sleeps, so a sleep is a bug.
     private final class StillClock: MailClock, @unchecked Sendable {
         private let lock = NSLock()
         private var current: Date
@@ -38,30 +20,17 @@ final class MailTokenFlightTests: XCTestCase {
         }
     }
 
-    /// What one call to the minting closure does.
     private enum Outcome {
-        /// A token whose value is `token`, good until `lasting` seconds after the clock's time
-        /// when the mint was called.
         case token(String, lasting: TimeInterval = 3_600, scopes: Set<String>? = nil)
-        /// A token named for the account it was minted for, so a test can tell whose is whose.
         case tokenNamedForAccount
         case fail(MailAccessError)
     }
 
-    /// What a gated closure does when its own task is cancelled while it waits.
     private enum OnCancel {
-        /// Carries on waiting for its gate, as a closure that ignored cancellation would.
         case ignore
-        /// Ends at once, throwing this: `CancellationError` from a plain closure, `.transport`
-        /// from the app's.
         case end(throwing: Error)
     }
 
-    /// The minting closure, as the test controls it. It counts its calls and the accounts they
-    /// were for, answers from a script by call number (the last outcome repeats), and — if gated
-    /// — makes **each call wait for its own gate**: `release(call: n)` lets call *n* answer, and
-    /// `release()` lets every call, now and later, answer. It also records, for each call,
-    /// whether its task was cancelled while it waited and whether it still was when it ended.
     private final class Mints: @unchecked Sendable {
         private let lock = NSLock()
         private let clock: StillClock
@@ -85,22 +54,16 @@ final class MailTokenFlightTests: XCTestCase {
         var calls: Int { lock.lock(); defer { lock.unlock() }; return accounts.count }
         var accountsMinted: [String] { lock.lock(); defer { lock.unlock() }; return accounts }
 
-        /// Whether call `n`'s task was cancelled while it waited for its gate (only a closure
-        /// that ends on cancellation can see this while it waits).
         func sawCancellationWhileWaiting(call n: Int) -> Bool {
             lock.lock(); defer { lock.unlock() }
             return cancelledWhileWaiting.contains(n)
         }
 
-        /// Whether call `n`'s task was cancelled at the moment its wait ended; nil if it has
-        /// not ended its wait.
         func wasCancelledWhenItEnded(call n: Int) -> Bool? {
             lock.lock(); defer { lock.unlock() }
             return cancelledAtEnd[n]
         }
 
-        /// Whether call `n` is parked at its gate right now — which, for a closure that ends on
-        /// cancellation, means its cancellation handler is installed too.
         func isParked(call n: Int) -> Bool {
             lock.lock(); defer { lock.unlock() }
             return held[n] != nil
@@ -133,7 +96,6 @@ final class MailTokenFlightTests: XCTestCase {
             }
         }
 
-        /// Records the call and returns its number, from 1.
         private func enter(_ account: String) -> Int {
             lock.lock(); defer { lock.unlock() }
             accounts.append(account)
@@ -165,7 +127,6 @@ final class MailTokenFlightTests: XCTestCase {
             }
         }
 
-        /// Lets call `n` answer — now if it is waiting, or the moment it arrives.
         func release(call n: Int) {
             lock.lock()
             released.insert(n)
@@ -174,7 +135,6 @@ final class MailTokenFlightTests: XCTestCase {
             waiting?.resume()
         }
 
-        /// Lets every call that is waiting, and every later one, answer.
         func release() {
             lock.lock()
             releasedAll = true
@@ -185,7 +145,6 @@ final class MailTokenFlightTests: XCTestCase {
         }
     }
 
-    /// What a caller of `token(for:)` was told, in the terms the tests care about.
     private enum Answer: Equatable {
         case token(String)
         case rejected
@@ -198,7 +157,6 @@ final class MailTokenFlightTests: XCTestCase {
         MailTokenFlight(clock: clock, mint: mints.closure)
     }
 
-    /// Starts one caller and returns what it will be told.
     private func ask(_ flight: MailTokenFlight, _ account: String? = nil) -> Task<Answer, Never> {
         let account = account ?? self.account
         return Task {
@@ -218,9 +176,6 @@ final class MailTokenFlightTests: XCTestCase {
         }
     }
 
-    /// Waits, without a timer, until the flight says `count` callers are suspended on the
-    /// account's mints. Each turn asks the flight and then yields; nothing here depends on how
-    /// long anything takes, and a count that never arrives fails the test instead of hanging it.
     private func waitForCallers(_ count: Int, on flight: MailTokenFlight, account: String? = nil,
                                 file: StaticString = #filePath, line: UInt = #line) async {
         let account = account ?? self.account
@@ -232,7 +187,6 @@ final class MailTokenFlightTests: XCTestCase {
                 file: file, line: line)
     }
 
-    /// The same, for the minting closure having been called `count` times in all.
     private func waitForCalls(_ count: Int, on mints: Mints,
                               file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<500_000 {
@@ -242,9 +196,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTFail("the mint was called \(mints.calls) times, not \(count)", file: file, line: line)
     }
 
-    /// The same, for call `n` of the closure having reached its gate and parked there. A test
-    /// that is about to cancel must wait for this, not just for the call: before it, the
-    /// closure has not yet installed the handler that sees the cancellation.
     private func waitForGate(_ call: Int, on mints: Mints,
                              file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<500_000 {
@@ -253,8 +204,6 @@ final class MailTokenFlightTests: XCTestCase {
         }
         XCTFail("call \(call) never reached its gate", file: file, line: line)
     }
-
-    // MARK: - One mint for many callers
 
     func testTenCallersAtOnceCauseOneMint() async throws {
         let clock = StillClock(start)
@@ -350,10 +299,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(mints.calls, 2)
     }
 
-    // MARK: - Cancelled callers
-
-    /// The mint is not the caller's to cancel and the others share it. A caller that is
-    /// cancelled while it waits stays, and is handed the token — not `CancellationError`.
     func testACancelledWaiterStaysAndIsGivenTheToken() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, gated: true, [.token("t1")])
@@ -395,10 +340,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(mints.wasCancelledWhenItEnded(call: 1), false)
     }
 
-    // MARK: - Mail leaving the foreground
-
-    /// Leaving the foreground must stop a token request, not wait for it: the closure, while it
-    /// waits, is told to end — and ends at once. The test never releases it.
     func testCancelMintCancelsTheMintInTheAir() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, gated: true, onCancel: .end(throwing: CancellationError()),
@@ -412,7 +353,7 @@ final class MailTokenFlightTests: XCTestCase {
 
         XCTAssertTrue(mints.sawCancellationWhileWaiting(call: 1),
                       "cancelMint must cancel the task the mint is running in")
-        mints.release()    // a safety net only: with the cancellation delivered this changes nothing
+        mints.release()
         let answer = await caller.value
         XCTAssertEqual(answer, .cancelled)
     }
@@ -454,12 +395,12 @@ final class MailTokenFlightTests: XCTestCase {
         await waitForCallers(1, on: flight)
         await flight.cancelMint(account: account)
         XCTAssertTrue(mints.sawCancellationWhileWaiting(call: 1))
-        mints.release(call: 1)    // a safety net only: with the cancellation delivered this changes nothing
+        mints.release(call: 1)
         let firstAnswer = await cancelled.value
         XCTAssertEqual(firstAnswer, .cancelled)
 
         mints.release(call: 2)
-        mints.release(call: 3)    // never reached when the cache holds call 2's token; a fail-not-hang net
+        mints.release(call: 3)
         let next = try await flight.token(for: account)
         XCTAssertEqual(next.value, "t2", "being cancelled is not a verdict on the account")
         XCTAssertEqual(mints.calls, 2)
@@ -476,7 +417,7 @@ final class MailTokenFlightTests: XCTestCase {
         let flight = makeFlight(clock: clock, mints)
 
         mints.release(call: 1)
-        mints.release(call: 3)    // never reached unless cancelMint wrongly emptied the cache: then it must fail, not hang
+        mints.release(call: 3)
         let cached = try await flight.token(for: account)
         let others = ask(flight, other)
         await waitForGate(2, on: mints)
@@ -494,8 +435,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(othersAnswer, .token("t2"))
     }
 
-    /// A closure that ignores the cancellation finishes in its own time limit and its token is
-    /// cached as usual: cancelling asks, it does not take anything away.
     func testAMintThatIgnoresCancellationIsCachedAsUsual() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, gated: true, onCancel: .ignore, [.token("t1"), .token("t2")])
@@ -515,8 +454,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(next, .token("t1"), "and its token is cached, so the next call is served from the cache")
         XCTAssertEqual(mints.calls, 1)
     }
-
-    // MARK: - Expiry
 
     func testATokenWithMoreThanAMinuteLeftIsStillUsed() async throws {
         let clock = StillClock(start)
@@ -544,8 +481,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(mints.calls, 2)
     }
 
-    /// The edge is a choice: with exactly a minute left the token is already renewed, so a
-    /// token is never used with a minute or less to run.
     func testATokenWithExactlyAMinuteLeftIsMintedAgain() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, [.token("t1", lasting: 3_600), .token("t2")])
@@ -570,8 +505,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(again.value, "t2")
     }
 
-    /// With the minter's own minute taken off already, a short-lived token can arrive inside
-    /// the margin. Its caller is given it; it is never served again.
     func testATokenMintedInsideTheMarginIsHandedOutAndMintedAgainNextTime() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, [.token("short", lasting: 30), .token("long", lasting: 3_600)])
@@ -588,8 +521,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(third, second)
         XCTAssertEqual(mints.calls, 2, "a token with time to run is cached as usual")
     }
-
-    // MARK: - Dropping
 
     func testADroppedTokenIsMintedAgainOnTheNextCall() async throws {
         let clock = StillClock(start)
@@ -618,8 +549,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(mints.calls, 2)
     }
 
-    /// Several requests get a 401 together and each drops: the one mint they start between them
-    /// is shared, not repeated.
     func testADropWhileAMintIsInTheAirDoesNotStartASecondMint() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, gated: true, [.token("t1", lasting: 3_600), .token("t2")])
@@ -635,7 +564,7 @@ final class MailTokenFlightTests: XCTestCase {
         await flight.drop(account: account)
         let second = ask(flight)
         await waitForCallers(2, on: flight)
-        mints.release()    // every call: were a second mint started, it must answer, not hang the test
+        mints.release()
 
         let answers = [await first.value, await second.value]
         XCTAssertEqual(answers, [.token("t2"), .token("t2")],
@@ -647,9 +576,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(mints.calls, 2, "the shared mint's token is cached")
     }
 
-    /// `drop` cannot know which token got the 401, so a late one throws a newer token away.
-    /// Accepted (3.3, rule 8): it costs one mint and is never a wrong answer. This pins it, so
-    /// that changing it is a decision.
     func testALateDropDiscardsANewerTokenAtTheCostOfOneMint() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, [.token("t1"), .token("t2"), .token("t3")])
@@ -661,14 +587,12 @@ final class MailTokenFlightTests: XCTestCase {
         let newer = try await flight.token(for: account)
         XCTAssertEqual(newer.value, "t2")
 
-        await flight.drop(account: account)       // the second request's 401 for the same dead token
+        await flight.drop(account: account)
         let again = try await flight.token(for: account)
 
         XCTAssertEqual(again.value, "t3", "the late drop discarded t2, which was perfectly good")
         XCTAssertEqual(mints.calls, 3, "one extra mint, and no error")
     }
-
-    // MARK: - Rejection
 
     func testARejectionIsRememberedUntilForget() async throws {
         let clock = StillClock(start)
@@ -732,8 +656,6 @@ final class MailTokenFlightTests: XCTestCase {
         }
     }
 
-    // MARK: - Failures that are not remembered
-
     func testATransportFailureIsNotRememberedSoTheNextCallTriesAgain() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, [.fail(.transport), .token("t2")])
@@ -763,9 +685,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(second.value, "t2")
     }
 
-    // MARK: - Forgetting
-
-    /// Without a mint in the air: a deleted credential's token must not be served again.
     func testForgetDropsACachedToken() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, [.token("t1"), .token("t2")])
@@ -785,10 +704,10 @@ final class MailTokenFlightTests: XCTestCase {
         let mints = Mints(clock: clock, [.token("t1"), .fail(.rejected), .token("t3")])
         let flight = makeFlight(clock: clock, mints)
 
-        let cachedForOther = try await flight.token(for: other)          // call 1: t1
-        do { _ = try await flight.token(for: third); XCTFail("refused") } // call 2: rejected
+        let cachedForOther = try await flight.token(for: other)
+        do { _ = try await flight.token(for: third); XCTFail("refused") }
         catch { XCTAssertEqual(error as? MailAccessError, .rejected) }
-        _ = try await flight.token(for: account)                          // call 3: t3
+        _ = try await flight.token(for: account)
 
         await flight.forget(account: account)
 
@@ -814,9 +733,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(token.value, "t1")
     }
 
-    // MARK: - Forgetting while a mint is in the air
-
-    /// The mint that was asked of the old credential must not decide what the new one is.
     func testARejectionThatArrivesAfterForgetBelongsToTheOldCredential() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, gated: true, [.fail(.rejected), .token("t2")])
@@ -850,13 +766,6 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(new.value, "new", "a forgotten credential's token is not served again")
     }
 
-    // MARK: - Two mints in the air together
-
-    /// After a credential is replaced during a mint the old mint and the new one are in the air
-    /// together. Each is told apart by its own number, not by whether the account has a mint at
-    /// all: the old one's answer must not clear the new one's claim or speak for the new
-    /// credential, and the new one's answer must not be overwritten by the old one's.
-
     func testAnOldMintRefusedAfterForgetDoesNotRefuseTheNewCredential() async throws {
         let clock = StillClock(start)
         let mints = Mints(clock: clock, gated: true, [.fail(.rejected), .token("t2")])
@@ -874,10 +783,8 @@ final class MailTokenFlightTests: XCTestCase {
         let oldAnswer = await oldWaiter.value
         XCTAssertEqual(oldAnswer, .rejected, "the old mint's waiter is told what the old mint was told")
 
-        // The new mint is still in the air. Nothing was remembered, and its claim is intact: a
-        // caller now joins it rather than being refused or starting a third mint.
         let joiner = ask(flight)
-        mints.release()    // the new mint answers (call 1 is done); were a third started, it must not hang the test
+        mints.release()
         let newAnswer = await newCaller.value
         let joinerAnswer = await joiner.value
         XCTAssertEqual(newAnswer, .token("t2"), "the new credential's caller is given its own token")
@@ -907,7 +814,7 @@ final class MailTokenFlightTests: XCTestCase {
         XCTAssertEqual(oldAnswer, .token("old"), "the old mint's waiter is given the old token")
 
         let joiner = ask(flight)
-        mints.release()    // the new mint answers (call 1 is done); were a third started, it must not hang the test
+        mints.release()
         let newAnswer = await newCaller.value
         let joinerAnswer = await joiner.value
         XCTAssertEqual(newAnswer, .token("new"))
@@ -928,7 +835,7 @@ final class MailTokenFlightTests: XCTestCase {
         for way in ways {
             let clock = StillClock(start)
             let mints = Mints(clock: clock, gated: true, [way.old, .token("new")])
-            mints.release(call: 3)    // never reached when the cache holds the new token; a fail-not-hang net
+            mints.release(call: 3)
             let flight = makeFlight(clock: clock, mints)
 
             let oldWaiter = ask(flight)

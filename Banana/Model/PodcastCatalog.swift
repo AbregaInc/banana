@@ -7,8 +7,6 @@ extension CodingUserInfoKey {
     static let podcastMetadataOnly = CodingUserInfoKey(rawValue: "podcastMetadataOnly")!
 }
 
-/// SQLite owns episode bodies; Podcast values carry only a small immutable snapshot handle.
-/// Reads are page-sized. Old handles remain valid across a feed refresh.
 final class PodcastCatalog: @unchecked Sendable {
     let url: URL
     private let database: DatabaseQueue
@@ -70,8 +68,6 @@ final class PodcastCatalog: @unchecked Sendable {
         return "\(values.contentModificationDate?.timeIntervalSince1970 ?? 0):\(values.fileSize ?? 0)"
     }
 
-    /// Original JSON stays untouched. A replaced JSON
-    /// is imported transactionally. A failed decode/import never replaces a working catalog.
     func load(legacyURL: URL, forceImport: Bool = false) throws -> [Podcast] {
         let stamp = try Self.stamp(legacyURL)
         let previous = try database.read { try String.fetchOne($0, sql: "SELECT value FROM catalogState WHERE key = 'legacyStamp'") }
@@ -102,8 +98,6 @@ final class PodcastCatalog: @unchecked Sendable {
         }
     }
 
-    /// One transaction commits metadata and newly arrived episodes. Unchanged feeds keep their
-    /// snapshots: changing playback settings never rewrites the rest of the episode catalog.
     func save(_ podcasts: [Podcast], legacyStamp: String? = nil) throws -> [Podcast] {
         let encoder = JSONEncoder()
         encoder.userInfo[.podcastMetadataOnly] = true
@@ -127,7 +121,6 @@ final class PodcastCatalog: @unchecked Sendable {
         return result
     }
 
-    /// Stage one arriving feed before the next is fetched, bounding refresh/fixture memory.
     func stage(_ value: Podcast) throws -> Podcast {
         try database.write { try stage(value, in: $0) }
     }
@@ -149,7 +142,6 @@ final class PodcastCatalog: @unchecked Sendable {
             for (index, episode) in rows.enumerated() {
                 let date = episode.pubDate ?? .distantPast
                 let payload = try episodeEncoder.encode(episode)
-                // Newest-first reverses feed order on a tie, oldest-first keeps it.
                 if first.map({ newest ? date >= $0.date : date < $0.date }) ?? true {
                     first = (episode, date, payload.count)
                 }
@@ -176,12 +168,8 @@ final class PodcastCatalog: @unchecked Sendable {
         return result
     }
 
-    /// Collect only superseded snapshots without a live model handle. Current rows are pinned
-    /// by the catalog table. Run after a commit; failure only leaves reclaimable disk space.
     func reclaimRetiredSnapshots() throws {
         try database.write { db in
-            // Capture leases on the same serialized queue as stage/load. Otherwise a stage
-            // between capturing this set and entering the transaction could be reclaimed.
             lock.lock()
             handles = handles.filter { $0.value.value != nil }
             let retained = Set(handles.keys)
@@ -201,7 +189,6 @@ final class PodcastCatalog: @unchecked Sendable {
         }
         if let head, let episode = cached(head) { return [episode] }
         let order = newest.map { "date \($0 ? "DESC" : "ASC"), ordinal \(reverseTies ? "DESC" : "ASC")" } ?? "ordinal ASC"
-        // A single SELECT captures one SQLite snapshot. Decode the copied blobs off the serialized connection.
         let payloads = try database.inDatabase { db in
             let request = SQLRequest<Data>(sql: "SELECT payload FROM episodes WHERE snapshot = ? ORDER BY \(order) LIMIT ? OFFSET ?",
                                            arguments: [id, limit, max(0, offset)], cached: true)
@@ -237,8 +224,6 @@ final class PodcastCatalog: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if episodeCache[key] == nil, cost <= 4 * 1024 * 1024 {
             while !cacheOrder.isEmpty && (cacheOrder.count >= 128 || cacheBytes + cost > 4 * 1024 * 1024) {
-                // A traversal larger than the cache should retain the heads it will
-                // reach later in this same pass. Feed refreshes can still replace them.
                 guard evicting else { return }
                 let oldest = cacheOrder.removeFirst()
                 cacheBytes -= episodeCache.removeValue(forKey: oldest)?.1 ?? 0
@@ -270,8 +255,6 @@ final class PodcastCatalog: @unchecked Sendable {
         try database.read { try Set(String.fetchAll($0, sql: "SELECT id FROM episodes WHERE snapshot = ?", arguments: [snapshot])) }
     }
 
-    /// Exclude listened episodes before applying LIMIT, so a long listened prefix never
-    /// consumes a browsing page. One JSON argument avoids SQLite's bind-variable limit.
     fileprivate func browseCount(_ snapshot: String, excludingJSON: String) throws -> Int {
         try database.read {
             try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM episodes WHERE snapshot = ? AND id NOT IN (SELECT value FROM json_each(?))",
@@ -295,7 +278,6 @@ final class PodcastCatalog: @unchecked Sendable {
             try String.fetchAll($0, sql: "SELECT id FROM episodes WHERE snapshot = ? ORDER BY date \(direction), ordinal \(direction)", arguments: [snapshot])
         }
     }
-
 
 }
 

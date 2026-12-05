@@ -1,8 +1,6 @@
 import Foundation
 import Combine
 
-/// Visible ownership of pending moves. Disk access belongs to the journal actor; provider
-/// work is injected so the commit/prepare/send/ack sequence can be tested without a calendar.
 @MainActor
 final class CalendarMoveRecoveryStore: ObservableObject {
     @Published private(set) var pending: [CalendarMoveIntent] = []
@@ -36,8 +34,6 @@ final class CalendarMoveRecoveryStore: ObservableObject {
         }
     }
 
-    /// Returns only after success or a retained failure, preserving the existing caller's
-    /// error/rollback presentation. The recovery list remains after that alert is dismissed.
     func perform(_ requested: CalendarMoveIntent,
                  prepare: (CalendarMoveIntent) async throws -> CalendarMoveIntent.PreparedMove,
                  apply: (CalendarMoveIntent.PreparedMove) async throws -> Void) async -> String? {
@@ -52,8 +48,6 @@ final class CalendarMoveRecoveryStore: ObservableObject {
             if pending.contains(where: { $0.eventID == intent.eventID && $0.id != intent.id }) {
                 return "Resolve the pending move for this event before moving it again."
             }
-            // Keep the in-memory draft on a local storage failure and label it unsaved.
-            // Never invoke the provider before the durable enqueue succeeds.
             if !pending.contains(where: { $0.id == intent.id }) { pending.append(intent) }
             unsaved.insert(intent.id)
             try await journal.enqueue(intent)

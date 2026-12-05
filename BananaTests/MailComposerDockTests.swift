@@ -1,12 +1,8 @@
 #if DEBUG || MAIL_FIXTURES
 import XCTest
 
-/// The composer's box (direction A): docked, full height, folded into the field, put away; and the
-/// switch at the start of a reply's To line (Reply all by default, Reply, Forward).
 @MainActor
 final class MailComposerDockTests: XCTestCase {
-
-    // MARK: The state machine
 
     func testAReplyOpensDockedAndANewMessageAtFullHeight() {
         XCTAssertEqual(MailComposerDock(new: false).mode, .docked)
@@ -70,8 +66,6 @@ final class MailComposerDockTests: XCTestCase {
         XCTAssertFalse(undo.isCurrent(AttributedString("Yes, Friday works. See you")))
     }
 
-    // MARK: In the session
-
     private func session() -> (MailFixtureSource, MailSession) {
         let source = MailFixtureSource()
         let session = MailSession(source: source, now: source.now, deviceName: "Test",
@@ -111,8 +105,6 @@ final class MailComposerDockTests: XCTestCase {
         XCTAssertEqual(session.navigation.dock?.mode, .full)
         XCTAssertEqual(composer.focusRequest?.field, .to)
     }
-
-    // MARK: Reply all, Reply, Forward
 
     private func reply(_ key: String, _ style: MailReplyStyle = .replyAll) async throws -> (MailSession, MailComposerModel) {
         let (_, session) = session()
@@ -158,7 +150,6 @@ final class MailComposerDockTests: XCTestCase {
         XCTAssertEqual(composer.subject, "Fwd: Q3 numbers before Thursday")
         XCTAssertEqual(composer.body, "See below.")
         XCTAssertTrue(composer.quote?.attribution.contains("Forwarded message") == true)
-        // What it carries is what a forward opened as one carries (the existing forward behaviour).
         let (_, direct) = try await reply("q3", .forward)
         XCTAssertEqual(composer.files.items.map(\.name), direct.files.items.map(\.name))
         XCTAssertEqual(composer.quote?.attribution, direct.quote?.attribution)

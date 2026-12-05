@@ -1,0 +1,9 @@
+{
+  "source": "synthetic",
+  "note": "Tracked card titles stay linked while separate-URL italic subtitles and long body blocks unlink; inline links remain.",
+  "contains": [
+    "Neighborhood Market Digest",
+    "This long description"
+  ],
+  "blocksAtMost": 4
+}

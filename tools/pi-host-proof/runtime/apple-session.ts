@@ -5,7 +5,6 @@ import { NativeDatabase } from './database.ts';
 
 type WakeValue = { active?: boolean; at?: number; [key: string]: unknown };
 
-/** Platform lifetime only. Pi retains all scheduling, checkpoint and recovery decisions. */
 export class ApplePiSession {
   options: Omit<HarnessOptions, 'now' | 'onWake' | 'setTimer'>;
   now: () => number;
@@ -42,11 +41,10 @@ export class ApplePiSession {
     clearTimeout(this.wakeTimer);
     this.wakeTimer = undefined;
     if (wake.at !== undefined && this.harness) {
-      // This timer only delivers Pi's next foreground wake. It owns no task state.
       this.wakeTimer = setTimeout(() => {
         this.wakeTimer = undefined;
         if (this.acceptingWake && this.harness) {
-          this.wake(this.harness.wake()); // Re-arm if an early/clamped timer fired.
+          this.wake(this.harness.wake());
           this.harness.resume();
         }
       }, Math.min(2147483647, Math.max(0, wake.at - this.now())));

@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Durable notes plus indexed browse pages. Search keeps Foundation's localized substring
-/// semantics, but runs on the database queue and decodes only the requested page.
 final class NoteRepository: @unchecked Sendable {
     private let database: DatabaseQueue
     struct Page: Sendable {
@@ -17,13 +15,10 @@ final class NoteRepository: @unchecked Sendable {
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA cache_size = -2048")
             db.add(function: DatabaseFunction("localizedContains", argumentCount: 2, pure: false) { values in
-                // Blob arguments preserve embedded NULs through SQLite/GRDB's C-string bridge.
                 guard let textData = Data.fromDatabaseValue(values[0]),
                       let queryData = Data.fromDatabaseValue(values[1]),
                       let text = String(data: textData, encoding: .utf8),
                       let query = String(data: queryData, encoding: .utf8) else { return false }
-                // Use Foundation's Boolean API directly. The Swift range bridge can
-                // trap on an ignored trailing character (for example "needle\0").
                 return (text as NSString).localizedCaseInsensitiveContains(query)
             })
         }
@@ -112,9 +107,6 @@ final class NoteRepository: @unchecked Sendable {
         }
     }
 
-    /// Local intent only: remote note imports never create reminders on this device.
-    // CROSS JOIN fixes the outer loop to the small outbox. A normal join scanned the
-    // entire retained note history before sorting, even with only one pending reminder.
     func pendingReminders(limit: Int = 32) throws -> [VoiceNote] {
         try database.read { db in
             try Data.fetchAll(db, sql: "SELECT notes.payload FROM noteReminderOutbox AS pending CROSS JOIN notes ON notes.id = pending.id ORDER BY pending.rowid LIMIT ?",
@@ -122,8 +114,6 @@ final class NoteRepository: @unchecked Sendable {
         }
     }
 
-    /// A newer edit made while EventKit was awaiting its fetch keeps its pending intent.
-    /// Updating the identifier and removing the intent are one transaction.
     func acknowledgeReminder(for expected: VoiceNote, identifier: String) throws -> VoiceNote? {
         try database.write { db in
             guard let data = try Data.fetchOne(db, sql: "SELECT payload FROM notes WHERE id = ?", arguments: [expected.id.uuidString]),
@@ -177,8 +167,6 @@ final class NoteRepository: @unchecked Sendable {
         }
     }
 
-    // Most notes have no podcast context. Skip absent fields before running a string
-    // function or crossing the SQLite-to-Foundation bridge; stored blobs may contain NULs.
     private static let searchFields = ["transcript", "episodeTitle", "podcastTitle", "excerpt"]
     private static let asciiCandidates = searchFields.map {
         "(\($0) IS NOT NULL AND instr(lower(\($0)), ?) > 0)"
@@ -199,9 +187,6 @@ final class NoteRepository: @unchecked Sendable {
         }
         let texts = filter.map { $0.terms.filter { $0.field == "text" }.map(\.value) } ?? (search.isEmpty ? [] : [search])
         for search in texts {
-            // For printable ASCII only, SQLite can reject obvious nonmatches without
-            // bridging every field through Foundation. Unicode/control-containing rows
-            // always reach the original localized predicate; this is only a prefilter.
             if Self.isPrintableASCII(search) {
                 clause += " AND (searchASCII = 0 OR " + asciiCandidates + ")"
                 let folded = search.lowercased()
@@ -217,7 +202,6 @@ final class NoteRepository: @unchecked Sendable {
         let rows = try Data.fetchAll(db, sql: "SELECT payload FROM notes WHERE \(clause) ORDER BY created DESC, id LIMIT ? OFFSET ?", arguments: pageArguments)
             .map { try JSONDecoder().decode(VoiceNote.self, from: $0) }
         guard countMatches else { return Page(rows: rows, total: rows.count) }
-        // A short, nonempty page identifies the end. An empty deep page can be past it.
         if rows.count < limit && (offset == 0 || !rows.isEmpty) {
             return Page(rows: rows, total: offset + rows.count)
         }
@@ -229,7 +213,6 @@ final class NoteRepository: @unchecked Sendable {
         text.utf8.allSatisfy { (32...126).contains($0) }
     }
 
-    /// For the existing cloud seed/export contract only, never used by a screen.
     func all() throws -> [VoiceNote] {
         try database.read { db in
             try Data.fetchAll(db, sql: "SELECT payload FROM notes ORDER BY created DESC, id")

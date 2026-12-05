@@ -1,8 +1,6 @@
 import Foundation
 import Security
 
-/// Small, read-only calendar projection shared by the Watch app and its complication. The phone
-/// sends it through WatchConnectivity; only the Watch writes the shared-Keychain snapshot.
 struct WatchCalendarItem: Codable, Hashable, Identifiable {
     let id: String
     let title: String
@@ -15,9 +13,6 @@ enum WatchCalendarSnapshotStore {
     static let widgetKind = "BananaLaunch.v9"
     private static let service = "com.boris.banana.watch.calendar"
     private static let account = "upcoming-events"
-    /// The keychain group shared with the Watch face's widget: the signing team's prefix, then a name of ours.
-    /// A build signed by no team (a simulator build with no Config/Local.xcconfig) has no shared
-    /// groups, and keeps the item in its own keychain.
     static func accessGroup(team: String?) -> [String: Any] {
         guard let team, !team.isEmpty else { return [:] }
         return [kSecAttrAccessGroup as String: "\(team).com.boris.banana.watch.calendar"]

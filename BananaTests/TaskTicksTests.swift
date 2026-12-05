@@ -1,7 +1,5 @@
 import XCTest
 
-/// A reminder ticked a moment ago stays ticked wherever it is drawn and whatever is read
-/// meanwhile, until a read made after the tick is in (`TaskTicks`).
 final class TaskTicksTests: XCTestCase {
     private struct Item: Equatable {
         var id: String
@@ -22,7 +20,6 @@ final class TaskTicksTests: XCTestCase {
     }
 
     func testAWindowReadBeforeTheTickShowsItTicked() {
-        // The calendar's cached window still has Reminders' older answer.
         let window = [Item(id: "task:plumber", reminder: "plumber"), Item(id: "event:standup")]
         let shown = applied(window, ["plumber": .init(completed: true, at: now)])
         XCTAssertEqual(shown[0], Item(id: "task:plumber", reminder: "plumber", completed: true, completedAt: now))
@@ -76,7 +73,6 @@ final class TaskTicksTests: XCTestCase {
     }
 
     func testWhatAReadStillDisagreesAboutIsWhatToGoBackTo() {
-        // Reminders refused the tick: the next read still says not done.
         let read = [Item(id: "task:plumber", reminder: "plumber"),
                     Item(id: "task:passport", reminder: "passport", completed: true, completedAt: now)]
         let ticks: [String: TaskTicks.Tick] = ["plumber": .init(completed: true, at: now), "passport": .init(completed: true, at: now)]
@@ -84,11 +80,7 @@ final class TaskTicksTests: XCTestCase {
         XCTAssertEqual(back, ["task:plumber": read[0]], "the one the read agrees about needs nothing")
     }
 
-    // MARK: Undo
-
     func testATickWhoseWriteIsStillWaitingIsNotRetiredByARead() {
-        // Ticked, and held for a few seconds so it can be undone: Reminders hasn't been told, so
-        // the next read says "not done". That must not un-tick it on screen.
         let ticks: [String: TaskTicks.Tick] = ["plumber": .init(completed: true, at: now), "passport": .init(completed: true, at: now)]
         let result = TaskTicks.retiring(ticks, waiting: ["plumber"])
         XCTAssertEqual(Array(result.keep.keys), ["plumber"])
@@ -105,9 +97,7 @@ final class TaskTicksTests: XCTestCase {
     }
 
     func testANarrowBlockOpensAsAWhole() {
-        // A phone's seven-day week: about 50 pt a column. No room for a circle and words both.
         XCTAssertFalse(TaskTicks.blockHasTickTarget(width: 50))
-        // The phone's Day, an iPad's week column, half a Day shared with another event.
         XCTAssertTrue(TaskTicks.blockHasTickTarget(width: 360))
         XCTAssertTrue(TaskTicks.blockHasTickTarget(width: 140))
         XCTAssertTrue(TaskTicks.blockHasTickTarget(width: 179))

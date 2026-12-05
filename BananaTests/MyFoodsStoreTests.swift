@@ -1,7 +1,6 @@
 import Combine
 import XCTest
 
-/// Your foods, kept and synced (`MyFoodsStore`).
 @MainActor
 final class MyFoodsStoreTests: XCTestCase {
     private var url: URL!
@@ -30,7 +29,6 @@ final class MyFoodsStoreTests: XCTestCase {
         XCTAssertEqual(again.id, first.id)
         XCTAssertEqual(store.foods.count, 1)
         XCTAssertEqual(again.bought, [monday, monday.addingTimeInterval(7 * 86_400)])
-        // A scan to correct a meal keeps them.
         XCTAssertEqual(store.save(food("Greek Yogurt", barcode: "00772914")).bought.count, 2)
     }
 

@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The same one-click action above the newest message, in the phone, pane and Mac reader.
 struct MailVerificationCodeCard: View {
     let code: MailVerificationCode
     @State private var copied = false

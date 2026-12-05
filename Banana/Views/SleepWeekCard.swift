@@ -2,12 +2,8 @@
 import SwiftUI
 import Charts
 
-/// Sleep per night as a bar chart with its average drawn in, and one line only when weekends
-/// are repaying a weekday debt. Lifted out of the
-/// retired Rhythm screen so the morning briefing and the post-workout review can share it.
 struct SleepWeekCard: View {
     let sleep: [MetricPoint]
-    /// Bar width: `.day` for a week of nights, `.weekOfYear` / `.month` for longer ranges.
     var bucket: Calendar.Component = .day
 
     var body: some View {
@@ -18,11 +14,9 @@ struct SleepWeekCard: View {
                         x: .value("When", point.date, unit: bucket),
                         y: .value("Hours", point.value)
                     )
-                    // One colour for every night: a second one for weekends had no key.
                     .foregroundStyle(DS.Palette.Feature.wake)
                     .cornerRadius(4)
                 }
-                // The average is a dashed line across the bars, labelled where it ends.
                 if let avg = average {
                     RuleMark(y: .value("Average", avg))
                         .foregroundStyle(Color.secondary)
@@ -35,7 +29,6 @@ struct SleepWeekCard: View {
                 }
             }
             .chartYAxis {
-                // Two labels, trailing: nothing and the longest night, on light lines.
                 AxisMarks(position: .trailing, values: [0, yTop]) { value in
                     AxisGridLine().foregroundStyle(Color.secondary.opacity(DS.Tint.fill))
                     AxisValueLabel { if let h = value.as(Double.self) { Text("\(Int(h))h") } }
@@ -67,12 +60,10 @@ struct SleepWeekCard: View {
         return v.reduce(0, +) / Double(v.count)
     }
 
-    /// The top of the scale: the longest night, rounded up to a whole hour.
     private var yTop: Double {
         max(1, (sleep.map(\.value).max() ?? 8).rounded(.up))
     }
 
-    /// Only meaningful when each bar is a night; over weeks or months the split says nothing.
     var weekendVsWeekday: String {
         guard bucket == .day else { return "" }
         let wknd = sleep.filter { isWeekend($0.date) }.map(\.value)
@@ -80,7 +71,6 @@ struct SleepWeekCard: View {
         guard !wknd.isEmpty, !week.isEmpty else { return "" }
         let diff = (wknd.reduce(0, +) / Double(wknd.count)) - (week.reduce(0, +) / Double(week.count))
         let mins = Int(abs(diff) * 60)
-        // Said only when there's a real difference; a steady week needs no sentence.
         if mins < 20 { return "" }
         let amount = DS.duration(minutes: Double(mins))
         return diff > 0 ? "~\(amount) more on weekends — weekday debt."

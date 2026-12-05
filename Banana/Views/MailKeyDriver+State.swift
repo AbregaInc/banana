@@ -2,9 +2,6 @@
 import AppKit
 import CoreGraphics
 
-// What the driver writes down after each step: the app's own account of itself (which section is
-// in front, where Mail's cursor is, what is open, what the composer holds, the toast's words, the
-// counts in the control column), the first responder, and the accessibility tree's identifiers.
 extension MailKeyDriver {
 
     struct AXNode {
@@ -18,8 +15,6 @@ extension MailKeyDriver {
         var selected = false
     }
 
-    // MARK: The accessibility tree, from inside
-
     func accessibilityNodes() -> [AXNode] {
         guard let content = window?.contentView else { return [] }
         var found: [AXNode] = []
@@ -28,8 +23,6 @@ extension MailKeyDriver {
             guard depth < 60, visited < 6000 else { return }
             visited += 1
             var children: [Any] = []
-            // Everything is asked by selector, as `Any`: a table's rows are `NSOutlineRow`s that the
-            // typed API would trap on.
             if let element = object as? NSObject {
                 func ask(_ name: String) -> Any? {
                     element.responds(to: Selector((name))) ? element.value(forKey: name) : nil
@@ -48,7 +41,6 @@ extension MailKeyDriver {
                 if let view = element as? NSView, !(element is NSTableView), children.isEmpty {
                     children = view.subviews.filter { !($0 is NSScroller) }
                 }
-                // A table's rows are proxies that say nothing by selector: go to the cells it has drawn.
                 if let table = element as? NSTableView {
                     for row in 0..<table.numberOfRows {
                         if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) { children.append(cell) }
@@ -61,7 +53,6 @@ extension MailKeyDriver {
         return found
     }
 
-    /// Every node, indented by depth: `dumpax` writes this beside the step's picture.
     func dumpAccessibility(to url: URL) {
         let lines = accessibilityNodes().map { node in
             String(repeating: "  ", count: node.depth) + "\(node.kind) role=\(node.role) id=\(node.id) label='\(node.label.prefix(60))' frame=\(NSStringFromRect(node.frame))"
@@ -69,7 +60,6 @@ extension MailKeyDriver {
         try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// The Mail identifiers on screen, and the rows of the list top to bottom.
     func identifiers() -> (ids: [String], rows: [String]) {
         let nodes = accessibilityNodes()
         let ids = Set(nodes.map(\.id).filter { !$0.isEmpty })
@@ -80,8 +70,6 @@ extension MailKeyDriver {
         var seenRows = Set<String>()
         return (ids.sorted(), rows.filter { seenRows.insert($0).inserted })
     }
-
-    // MARK: State
 
     func state() -> [String: Any] {
         var state: [String: Any] = [:]
@@ -162,7 +150,6 @@ extension MailKeyDriver {
         guard let responder = window?.firstResponder else { return "(none)" }
         var text = String(describing: Swift.type(of: responder))
         var view = responder as? NSView
-        // A field's editor is a text view the field made: name the field.
         if let editor = responder as? NSTextView, let field = editor.delegate as? NSView { view = field }
         var depth = 0
         while let current = view, depth < 8 {
@@ -191,7 +178,6 @@ extension MailKeyDriver {
         let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
         info["onScreenWindowsOfThisProcess"] = onScreen.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid }.count
         info["accessibilityNodesAtStart"] = accessibilityNodes().count
-        // The main menu, one line per item with a key equivalent: whether Edit and Format are there.
         var menuLines: [String] = []
         func walk(_ menu: NSMenu, _ path: String) {
             for item in menu.items where !item.isSeparatorItem {
@@ -206,8 +192,6 @@ extension MailKeyDriver {
         info["mainMenu"] = menuLines
         return info
     }
-
-    // MARK: Flattening, for `expect`
 
     static func flatten(_ value: Any, prefix: String = "") -> [String: String] {
         var result: [String: String] = [:]

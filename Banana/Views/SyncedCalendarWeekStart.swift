@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Keep the environment Calendar stable through unrelated Smart Schedule publications. Creating
-/// a fresh Foundation Calendar in App.body invalidated the entire clock grid on every status tick.
 struct SyncedCalendarWeekStart: ViewModifier {
     let store: SmartScheduleStore
     @State private var calendar: Calendar

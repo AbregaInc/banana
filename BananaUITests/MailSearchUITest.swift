@@ -1,11 +1,8 @@
 import XCTest
 
-/// A search answers from the device at once and then gains what Gmail found (MAIL-ENGINE 9.4),
-/// on the sample mailbox and its sample Gmail (`--mail-gmail-delay`).
 final class MailSearchUITest: MailUITestCase {
 
     func testGmailsMatchesJoinBelowTheDevicesOwnWithoutMovingThem() {
-        // Long enough that the device's answer is on screen well before Gmail's, on a busy Mac.
         launch(extra: ["--mail-gmail-delay", "8", "--mail-search", "invoice"])
         let local = row("reply-to")
         XCTAssertTrue(local.waitForExistence(timeout: 10), "the device's own match is shown at once\n\(app.debugDescription)")

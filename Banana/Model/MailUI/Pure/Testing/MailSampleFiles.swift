@@ -6,22 +6,8 @@ import CoreText
 import ImageIO
 import UniformTypeIdentifiers
 
-/// The sample mailbox's files: small stand-ins for the attachments its conversations list, made in
-/// code and plainly marked as samples (a one-page PDF, a small PNG, a short CSV, a spreadsheet, a
-/// zip, a text file), and the place they are kept.
-///
-/// **Where they live.** In a folder of their own under the system's temporary directory, one
-/// folder for each launch, and never under the app's real data directory. A launch sweeps every
-/// other launch's folder (`sweepPreviousLaunches`), so a relaunch starts clean.
-///
-/// **How they are written.** Everything through `MailFiles`, the engine's one door for writing
-/// files: a temporary file beside the destination and an atomic move; a file from someone else is
-/// written with its quarantine, and under the engine's safe name (`MailFileName`). All of it off
-/// the main thread: `MailFiles` stops a Debug build that does it on the main thread, and a file
-/// may be megabytes.
 enum MailSampleFiles {
 
-    /// A different value in every process.
     nonisolated static let launchID = UUID().uuidString
 
     nonisolated static var root: URL {
@@ -32,17 +18,14 @@ enum MailSampleFiles {
         root.appendingPathComponent(launchID, isDirectory: true)
     }
 
-    /// Where the files of one draft are kept.
     nonisolated static func folder(forDraft draft: MailDraftID) -> URL {
         launchFolder.appendingPathComponent("draft-" + draft.raw, isDirectory: true)
     }
 
-    /// Where the files of one received message are kept.
     nonisolated static func folder(forMessage message: MailMessageID) -> URL {
         launchFolder.appendingPathComponent("message-" + message.message, isDirectory: true)
     }
 
-    /// Removes what every earlier launch left. This launch's own folder stays.
     nonisolated static func sweepPreviousLaunches() async {
         await Task.detached {
             let keep = launchID
@@ -53,11 +36,6 @@ enum MailSampleFiles {
         }.value
     }
 
-    // MARK: - What a message's attachment is
-
-    /// The contract's facts about a sample attachment: the type of what its bytes are, and whether
-    /// that is not what its name says. `actually` is the extension of the bytes, for a sample that
-    /// is not what it says.
     nonisolated static func attachment(id: MailAttachmentID, name: String, bytes: Int,
                                        actually: String?) -> MailAttachment {
         let real = actually.flatMap { UTType(filenameExtension: $0) } ?? MailAttachmentKind.type(ofName: name)
@@ -66,10 +44,6 @@ enum MailSampleFiles {
                               isInline: false, isExecutable: false)
     }
 
-    // MARK: - Making a stand-in
-
-    /// The bytes of a stand-in, and the type they are. The type is the name's, unless `actually`
-    /// says the bytes are of another.
     nonisolated static func standIn(named name: String, actually: String? = nil) -> (data: Data, type: UTType) {
         let ext = (actually ?? (name as NSString).pathExtension).lowercased()
         let title = MailFileName.safe(name)
@@ -92,9 +66,6 @@ enum MailSampleFiles {
     private nonisolated static let csv =
         "Sample,Amount\nSample row A,120\nSample row B,85\nSample row C,40\n"
 
-    // MARK: PDF, and a picture
-
-    /// One page, marked SAMPLE, with the name under it.
     private nonisolated static func pdf(title: String) -> Data {
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
@@ -114,7 +85,6 @@ enum MailSampleFiles {
         return data as Data
     }
 
-    /// A small picture, marked SAMPLE.
     private nonisolated static func bitmap(title: String, type: UTType) -> Data {
         let width = 320, height = 200
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -144,9 +114,6 @@ enum MailSampleFiles {
         CTLineDraw(CTLineCreateWithAttributedString(attributed), context)
     }
 
-    // MARK: A spreadsheet, and a zip
-
-    /// A workbook of one sheet, as the office formats write one: a zip of four small XML parts.
     private nonisolated static func spreadsheet() -> Data {
         let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
         let relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -176,14 +143,11 @@ enum MailSampleFiles {
         return zip(parts.map { ($0.0, Data($0.1.utf8)) })
     }
 
-    /// A zip of stored (uncompressed) entries: the format is a header and the bytes for each, a
-    /// directory of them, and a last record that says where the directory is. Small, fixed
-    /// timestamps, so the same input is the same file.
     nonisolated static func zip(_ entries: [(name: String, data: Data)]) -> Data {
         var out = Data()
         var directory = Data()
-        let dosTime: UInt16 = 9 << 11 | 41 << 5            // 9:41
-        let dosDate: UInt16 = (2026 - 1980) << 9 | 10 << 5 | 5  // 5 October 2026
+        let dosTime: UInt16 = 9 << 11 | 41 << 5
+        let dosDate: UInt16 = (2026 - 1980) << 9 | 10 << 5 | 5
         func put<T: FixedWidthInteger>(_ value: T, into data: inout Data) {
             var little = value.littleEndian
             withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
@@ -228,12 +192,6 @@ enum MailSampleFiles {
         return value
     }
 
-    // MARK: - Keeping a file
-
-    /// Writes a stand-in as a file received from someone else: under its safe name, with the
-    /// quarantine on the Mac, by the engine's own door. Where `type` is not what the name's
-    /// extension says (a file that is not what it says), the name takes the type's extension, so
-    /// that Quick Look opens what the bytes are. Nil if it could not be written.
     nonisolated static func stage(_ data: Data, named name: String, type: UTType, in folder: URL,
                                   from sender: String?) async -> URL? {
         await Task.detached { () -> URL? in
@@ -252,13 +210,10 @@ enum MailSampleFiles {
         }.value
     }
 
-    /// Copies a file he chose into the draft's folder, a megabyte at a time, and returns where it
-    /// is, what it is called and how big it is. His own file: no quarantine.
     nonisolated static func stage(copyOf source: URL, in folder: URL) async -> (url: URL, name: String, bytes: Int)? {
         await Task.detached { try? MailIntake.copy(source, into: folder) }.value
     }
 
-    /// The name, with the extension of `type` when the name's own is of another kind.
     nonisolated static func corrected(_ name: String, for type: UTType) -> String {
         if let byName = MailAttachmentKind.type(ofName: name), byName.conforms(to: type) || type.conforms(to: byName) {
             return name

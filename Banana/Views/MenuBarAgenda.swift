@@ -4,10 +4,6 @@ import Carbon.HIToolbox
 import Combine
 import SwiftUI
 
-/// The menu bar item: plain AppKit, not SwiftUI's `MenuBarExtra`, which hung the app at launch.
-///
-/// Its text is refreshed on a 30 s timer and whenever today's agenda changes; clicking opens a
-/// popover with `MenuBarAgendaPanel`. Shown unless "Next meeting in the menu bar" is turned off.
 @MainActor
 final class MenuBarAgendaItem: NSObject {
     static let shared = MenuBarAgendaItem()
@@ -31,7 +27,7 @@ final class MenuBarAgendaItem: NSObject {
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
-        timer?.tolerance = 3   // 10 %, so the system can coalesce this wakeup with others
+        timer?.tolerance = 3
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -80,11 +76,8 @@ final class MenuBarAgendaItem: NSObject {
     }
 }
 
-/// The dropdown: what's on now, what's next with Join, and the rest of today. Most days this is
-/// the whole reason to look at a calendar, so it should not require opening the app.
 struct MenuBarAgendaPanel: View {
     @ObservedObject var smart: SmartScheduleStore
-    /// False for the screenshot preview, whose sample day a real refresh would replace.
     var refreshesOnOpen = true
     @Environment(\.openURL) private var openURL
     @Environment(\.openWindow) private var openWindow
@@ -108,7 +101,6 @@ struct MenuBarAgendaPanel: View {
                     Text("Later today")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    // Free time between meetings, named — the answer to "can I fit this in?".
                     let shown = Array(later.prefix(8))
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, meeting in
                         let previousEnd = index == 0
@@ -123,9 +115,11 @@ struct MenuBarAgendaPanel: View {
                     }
                 }
                 Divider()
-                // The booking link, copied from wherever the Mac is (⇧⌘L in the app).
                 CopyBookingLinkButton(confirm: false)
                     .buttonStyle(.inline)
+                #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                DesktopLinkMenuStatusRow()
+                #endif
                 HStack {
                     Button("Open Banana") { activateMainWindow() }
                     Spacer()
@@ -149,7 +143,6 @@ struct MenuBarAgendaPanel: View {
                  : "Next \u{00B7} in \(MenuBarAgendaState.duration(moment.minutes))")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(moment.kind == .now ? DS.Palette.accent : .secondary)
-            // The trip, when there is one: "Leave in 12 min", in travel blue with its mode.
             if moment.kind == .next,
                let leg = smart.commuteLegs.first(where: { abs($0.start.timeIntervalSince(meeting.start)) < 60 }),
                let lead = TodayText.upNextLead(start: meeting.start, leaveBy: leg.leaveBy) {
@@ -216,10 +209,27 @@ struct MenuBarAgendaPanel: View {
     }
 }
 
-/// ⌃⌘J from any app: join the meeting in progress, or the next one within the hour.
-///
-/// A Carbon hot key rather than an event monitor: it needs no Accessibility permission and
-/// fires only for this exact combination.
+#if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+private struct DesktopLinkMenuStatusRow: View {
+    @ObservedObject private var link = DesktopAssistantLink.shared
+
+    var body: some View {
+        if link.isPaired {
+            let summary: String = {
+                if link.activePeerRequests > 0 { return "Desktop Link · Serving" }
+                if link.cloudEnabled {
+                    return link.cloudConnected ? "Desktop Link · Ready · Cloud" : "Desktop Link · Ready"
+                }
+                return link.hosting ? "Desktop Link · Ready" : "Desktop Link · Starting"
+            }()
+            Label(summary, systemImage: link.activePeerRequests > 0 ? "bolt.horizontal.fill" : "desktopcomputer")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+#endif
+
 @MainActor
 final class JoinMeetingHotKey {
     static let shared = JoinMeetingHotKey()
@@ -234,7 +244,7 @@ final class JoinMeetingHotKey {
             Task { @MainActor in JoinMeetingHotKey.joinNext() }
             return noErr
         }, 1, &spec, nil, &handlerRef)
-        let id = EventHotKeyID(signature: OSType(0x424E_4A4E), id: 1)   // "BNJN"
+        let id = EventHotKeyID(signature: OSType(0x424E_4A4E), id: 1)
         RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(controlKey | cmdKey), id,
                             GetApplicationEventTarget(), 0, &hotKeyRef)
     }
@@ -250,8 +260,6 @@ final class JoinMeetingHotKey {
     }
 }
 #if DEBUG
-/// `--menu-bar-preview`: the menu bar label and panel in an ordinary window, with sample
-/// meetings, so both can be screenshotted — the real item can sit behind the notch.
 struct MenuBarAgendaPreview: View {
     @ObservedObject var smart: SmartScheduleStore
 

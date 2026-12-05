@@ -1,33 +1,11 @@
 import XCTest
 
-/// Every reader of text a stranger wrote answers for every input, and does it in time
-/// proportional to the input's length (MAIL-ENGINE 17.5, invariants 1 and 21).
-///
-/// A message's headers and addresses are written by whoever sent it. A reader that took a
-/// quadratic path on some input — a quote that is never closed, a comment nested to the depth of
-/// the whole header, ten thousand encoded words — would hang the sync on one message, and a
-/// message that hangs the sync is a message that is never read.
-///
-/// **How the time is judged.** No test here asserts a number of seconds; a shared Simulator's
-/// clock proves nothing. Each input family is built at two sizes, one eight times the other, and
-/// each reader runs on both. What is asserted is the *ratio* of the two times, which for
-/// linear work is about 8 and for quadratic work about 64, against a limit of 24: three times
-/// the linear figure, well short of the quadratic one. Each time is the fastest of several
-/// runs, and the smaller is not allowed to be less than a fifth of a millisecond, so that work
-/// too small to time is not compared against noise. A round over the limit is measured again
-/// (up to three rounds, the least ratio counts), so that a busy machine does not fail what
-/// is linear while what is quadratic fails every round. The ratios are printed (`hostile-ratio`).
-///
-/// Each family also asserts that what came back is *defined*: every mailbox is a valid address
-/// with a clean name, nothing is longer than its limit, and nothing is a line break.
 final class MailHostileInputTests: XCTestCase {
 
     private static let small = 8_000
-    private static let large = 64_000                  // eight times
+    private static let large = 64_000
     private static let allowedRatio = 24.0
-    private static let floor = 0.0002                  // seconds
-
-    // MARK: - The measuring
+    private static let floor = 0.0002
 
     private func fastest(_ repeats: Int = 5, _ body: () -> Void) -> Double {
         var best = Double.infinity
@@ -39,13 +17,10 @@ final class MailHostileInputTests: XCTestCase {
         return max(best, Self.floor)
     }
 
-    /// Builds `make` at both sizes and times `run` on each. A round whose ratio is over the limit
-    /// is measured again, up to three times, and the least ratio counts: a machine that was busy
-    /// for one round does not fail the test, and work that is quadratic fails every round.
     private func measure(make: (Int) -> String, run: (String) -> Void) -> (ratio: Double, small: Double, large: Double, rounds: Int) {
         let smallInput = make(Self.small)
         let largeInput = make(Self.large)
-        run(smallInput)                                   // statics, caches
+        run(smallInput)
         var ratios: [Double] = []
         var small = 0.0
         var large = 0.0
@@ -68,13 +43,8 @@ final class MailHostileInputTests: XCTestCase {
                           file: file, line: line)
     }
 
-    /// Where the quadratic work leaves its result, so an optimized build cannot drop the work.
     private static var sink = 0
 
-    /// The measure has to be able to fail. Work that is quadratic — here, every byte compared with
-    /// every other — shows a ratio far over the limit in every round, and linear work does not.
-    /// Each step depends on the one before, so an optimizer can neither fold the loop away nor
-    /// spread it across vector lanes: in a Release build it is still n² steps.
     func testTheRatioTestCatchesQuadraticWorkAndPassesLinearWork() {
         let quadratic = measure(make: { String(repeating: "a", count: $0 / 16) }, run: { input in
             let bytes = Array(input.utf8)
@@ -90,8 +60,6 @@ final class MailHostileInputTests: XCTestCase {
         })
         XCTAssertLessThan(linear.ratio, Self.allowedRatio)
     }
-
-    // MARK: - What a reading must look like
 
     private func isClean(_ text: String) -> Bool {
         !text.unicodeScalars.contains { MailHiddenCharacters.isDirectionControl($0) || [0x200B, 0x2060, 0xFEFF].contains($0.value)
@@ -121,8 +89,6 @@ final class MailHostileInputTests: XCTestCase {
     private func repeated(_ unit: String, to size: Int) -> String {
         String(repeating: unit, count: max(1, size / unit.count))
     }
-
-    // MARK: - The address reader
 
     private var addressFamilies: [(String, (Int) -> String)] {
         [
@@ -186,8 +152,6 @@ final class MailHostileInputTests: XCTestCase {
         }
     }
 
-    // MARK: - What the readers answer, for a few of them
-
     func testAHundredThousandCharacterHeaderAnswersWithinTheLimits() {
         let value = String(repeating: "a", count: 100_000)
         let headers = MessageHeaders([("To", value), ("Subject", value), ("From", "Bob <bob@example.com>")])
@@ -217,8 +181,6 @@ final class MailHostileInputTests: XCTestCase {
         XCTAssertFalse(to.isComplete, "so a missing recipient is not one who was not there")
         XCTAssertTrue(wellFormed(to))
     }
-
-    // MARK: - The text readers
 
     func testTheTextReadersAreLinear() {
         let families: [(String, (Int) -> String)] = [
@@ -271,8 +233,6 @@ final class MailHostileInputTests: XCTestCase {
         }
     }
 
-    // MARK: - Headers
-
     func testTheHeaderLimitsAreLinear() {
         let families: [(String, (Int) -> [(String, String)])] = [
             ("many short headers", { n in (0..<(n / 10)).map { ("H\($0)", "v") } }),
@@ -289,7 +249,6 @@ final class MailHostileInputTests: XCTestCase {
         for (name, make) in families {
             assertLinear("headers: \(name)", make: { String(repeating: "x", count: $0) }, run: { input in
                 let headers = MessageHeaders(make(input.count))
-                // The limits, and the named headers found past them (at most twenty, 16 KB each).
                 XCTAssertLessThanOrEqual(headers.fields.count, MessageHeaders.maxLines + MessageHeaders.namedHeaders.count, name)
                 XCTAssertLessThanOrEqual(headers.fields.reduce(0) { $0 + $1.name.utf8.count + $1.value.utf8.count },
                                          MessageHeaders.maxBytes + MessageHeaders.namedHeaders.count * (MessageHeaders.maxValueBytes + 32), name)
@@ -299,8 +258,6 @@ final class MailHostileInputTests: XCTestCase {
             })
         }
     }
-
-    // MARK: - Authentication results
 
     func testTheAuthenticationReaderIsLinear() {
         let families: [(String, (Int) -> String)] = [
@@ -325,10 +282,6 @@ final class MailHostileInputTests: XCTestCase {
         }
     }
 
-    /// Gmail's header first, a thousand and more of other servers' and the sender's after it: only
-    /// the first is read, and the rest cost nothing to ignore. With another server's header
-    /// first, Gmail wrote none and nothing is authenticated, however many Google-sounding ones
-    /// follow.
     func testManyAuthenticationHeadersAreReadWithoutSlowingDown() {
         assertLinear("auth results: many headers", make: { String(repeating: "x", count: $0) }, run: { input in
             let others: [(String, String)] = (0..<(input.count / 40)).map {
@@ -340,8 +293,6 @@ final class MailHostileInputTests: XCTestCase {
             XCTAssertNil(MailAuthRules.authenticatedDomain(headers: others + [gmail], fromDomain: "example.com"))
         })
     }
-
-    // MARK: - File names
 
     func testTheFileNameRuleIsLinear() {
         let families: [(String, (Int) -> String)] = [
@@ -363,8 +314,6 @@ final class MailHostileInputTests: XCTestCase {
             })
         }
     }
-
-    // MARK: - The wire models
 
     func testAGmailMessageWithThousandsOfLabelsAndHeadersDecodesInLinearTime() {
         let families: [(String, (Int) -> String)] = [
@@ -402,8 +351,6 @@ final class MailHostileInputTests: XCTestCase {
             _ = try? JSONDecoder().decode(GmailMessage.self, from: Data(nested(input.count / 8).utf8))
         })
     }
-
-    // MARK: - A whole hostile message, end to end
 
     func testAMessageWithEveryHostileHeaderAtOnceIsReadWithoutIncident() throws {
         let big = String(repeating: "a", count: 100_000)

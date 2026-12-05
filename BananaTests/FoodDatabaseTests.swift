@@ -1,11 +1,6 @@
 import SQLite3
 import XCTest
 
-/// `FoodDatabase` against the fixture databases in BananaTests/Fixtures — written by
-/// `tools/build_food_database.py --fixture`, the same code that builds the bundled Foods.sqlite,
-/// over a couple of dozen foods chosen as look-alikes (banana vs banana pudding, rice cooked
-/// plain vs with oil, salmon vs salmon salad) plus a slice of the branded products table — and,
-/// in the last few tests, against the real bundled database.
 final class FoodDatabaseTests: XCTestCase {
     private var bundle: Bundle { Bundle(for: Self.self) }
 
@@ -26,9 +21,6 @@ final class FoodDatabaseTests: XCTestCase {
 
     private func ids(_ matches: [FoodMatch]) -> [String] { matches.map(\.reference.id) }
 
-    // MARK: - SQLite on this platform
-
-    /// The index is FTS5; this is the check that the OS's own SQLite (what the app links) has it.
     func testSystemSQLiteRunsFTS5Match() throws {
         XCTAssertEqual(sqlite3_compileoption_used("ENABLE_FTS5"), 1)
         let url = try fixtureURLs().foods
@@ -43,14 +35,12 @@ final class FoodDatabaseTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sqlite3_column_int(statement, 0), 5)
     }
 
-    // MARK: - Ranking
-
     func testShortQueryPrefersThePlainFood() throws {
         let results = ids(try search("banana"))
-        XCTAssertEqual(results.first, "fndds:2709224") // Banana, raw
-        let plainSR = try XCTUnwrap(results.firstIndex(of: "sr:173944")) // Bananas, raw
-        XCTAssertLessThan(plainSR, try XCTUnwrap(results.firstIndex(of: "fndds:2705697"))) // Banana pudding
-        XCTAssertLessThan(plainSR, try XCTUnwrap(results.firstIndex(of: "sr:174906"))) // Bread, banana, …
+        XCTAssertEqual(results.first, "fndds:2709224")
+        let plainSR = try XCTUnwrap(results.firstIndex(of: "sr:173944"))
+        XCTAssertLessThan(plainSR, try XCTUnwrap(results.firstIndex(of: "fndds:2705697")))
+        XCTAssertLessThan(plainSR, try XCTUnwrap(results.firstIndex(of: "sr:174906")))
     }
 
     func testDefaultVariantBeatsOnesWithAddedWords() throws {
@@ -62,15 +52,15 @@ final class FoodDatabaseTests: XCTestCase {
     }
 
     func testDishesFindTheDish() throws {
-        XCTAssertEqual(ids(try search("chicken curry")).first, "fndds:2706437") // Chicken curry
-        XCTAssertEqual(ids(try search("pad thai")).first, "fndds:2708804") // Pad Thai, NFS
-        XCTAssertEqual(ids(try search("big mac")).first, "fndds:2706916") // Big Mac (McDonalds)
+        XCTAssertEqual(ids(try search("chicken curry")).first, "fndds:2706437")
+        XCTAssertEqual(ids(try search("pad thai")).first, "fndds:2708804")
+        XCTAssertEqual(ids(try search("big mac")).first, "fndds:2706916")
     }
 
     func testAFoodNamedAsAModifierRanksBelowTheFoodItself() throws {
         let results = ids(try search("salmon"))
-        XCTAssertLessThan(try XCTUnwrap(results.firstIndex(of: "fndds:2706285")), // Fish, salmon, NFS
-                          try XCTUnwrap(results.firstIndex(of: "fndds:2706826"))) // Salmon salad
+        XCTAssertLessThan(try XCTUnwrap(results.firstIndex(of: "fndds:2706285")),
+                          try XCTUnwrap(results.firstIndex(of: "fndds:2706826")))
     }
 
     func testLimitIsRespected() throws {
@@ -92,11 +82,9 @@ final class FoodDatabaseTests: XCTestCase {
         XCTAssertEqual(rice, .init(extraWords: 0, modifiesAnotherNoun: false, hasDefaultSegment: true))
 
         let fries = FoodDatabase.nameShape("McDONALD'S, french fries", queryStems: ["mcdonald", "fry"])
-        XCTAssertEqual(fries.extraWords, 1) // "french"; the "s" of "'S" isn't a word
+        XCTAssertEqual(fries.extraWords, 1)
         XCTAssertFalse(fries.modifiesAnotherNoun)
     }
-
-    // MARK: - Query words
 
     func testQueryWordsFoldAndDropFillerAndOperators() {
         XCTAssertEqual(FoodDatabase.queryWords("The Banana's, with Crème fraîche!"), ["banana", "creme", "fraiche"])
@@ -125,8 +113,6 @@ final class FoodDatabaseTests: XCTestCase {
         XCTAssertEqual(FoodDatabase.stem("gas"), "gas")
     }
 
-    // MARK: - Branded products
-
     func testPlainFoodQueryGetsNoBrandedResults() throws {
         XCTAssertFalse(ids(try search("banana")).contains { $0.hasPrefix("branded:") })
         XCTAssertFalse(ids(try search("chicken curry")).contains { $0.hasPrefix("branded:") })
@@ -135,13 +121,13 @@ final class FoodDatabaseTests: XCTestCase {
     func testBrandQueryAddsBrandedProductsAfterGenericFoods() throws {
         let results = try search("chobani vanilla")
         let resultIDs = ids(results)
-        XCTAssertEqual(resultIDs.first, "sr:171296") // Yogurt, Greek, nonfat, vanilla, CHOBANI
+        XCTAssertEqual(resultIDs.first, "sr:171296")
         let firstBranded = try XCTUnwrap(resultIDs.firstIndex { $0.hasPrefix("branded:") })
         XCTAssertTrue(resultIDs[firstBranded...].allSatisfy { $0.hasPrefix("branded:") }, "\(resultIDs)")
         XCTAssertLessThanOrEqual(resultIDs.count - firstBranded, FoodDatabase.maxBrandedResults)
 
         let yogurt = try XCTUnwrap(results.first { $0.reference.id == "branded:0818290012791" })
-        XCTAssertEqual(yogurt.reference.per100g.calories, 110 / 1.5, accuracy: 0.01) // 110 kcal in 150 g
+        XCTAssertEqual(yogurt.reference.per100g.calories, 110 / 1.5, accuracy: 0.01)
         XCTAssertEqual(yogurt.reference.per100g.proteinGrams, 8, accuracy: 0.01)
         XCTAssertEqual(yogurt.portions, [FoodPortion(label: "1 container", grams: 150)])
         XCTAssertEqual(yogurt.category, "Branded product")
@@ -155,19 +141,15 @@ final class FoodDatabaseTests: XCTestCase {
     }
 
     func testBrandedSearchLoosensOnlyLongQueriesAndNeverDropsTheProduct() throws {
-        // Three words, no product has all three: dropping the ordinary food word "banana" (common
-        // among the fixture's generic foods) still finds the RXBARs.
         XCTAssertTrue(ids(try search("rxbar banana protein")).contains("branded:193908002813"))
-        // Two words are never loosened — "rxbar chocolate" isn't the orange bar.
         XCTAssertFalse(ids(try search("rxbar chocolate")).contains { $0.hasPrefix("branded:") })
-        // "rxbar" is never the word dropped: Chobani's vanilla Greek yogurt isn't an RXBAR.
         XCTAssertFalse(ids(try search("rxbar vanilla greek yogurt")).contains { $0.hasPrefix("branded:") })
     }
 
     func testProductsTheBuildLeavesOutAreNotFoodsEither() throws {
-        XCTAssertNil(try food("branded:0019622043487")) // serving "1/4 tsp": no weight
-        XCTAssertNil(try food("branded:00013562474066")) // all zeros, not a zero-calorie product
-        XCTAssertNil(try food("branded:0000000000000")) // not in the table
+        XCTAssertNil(try food("branded:0019622043487"))
+        XCTAssertNil(try food("branded:00013562474066"))
+        XCTAssertNil(try food("branded:0000000000000"))
     }
 
     func testBarcodeFromRowidKeepsLeadingZeros() {
@@ -199,8 +181,6 @@ final class FoodDatabaseTests: XCTestCase {
         XCTAssertEqual(FoodDatabase.servingLabel("28 (28 GRM)"), "1 serving")
     }
 
-    // MARK: - food(id:)
-
     func testFoodByID() throws {
         let banana = try XCTUnwrap(try food("fndds:2709224"))
         XCTAssertEqual(banana.reference.name, "Banana, raw")
@@ -210,7 +190,7 @@ final class FoodDatabaseTests: XCTestCase {
         XCTAssertEqual(banana.portions.last, FoodPortion(label: "typical portion", grams: 126))
 
         let bar = try XCTUnwrap(try food("branded:602652170065"))
-        XCTAssertEqual(bar.reference.per100g.calories, 525, accuracy: 0.01) // 210 kcal in 40 g
+        XCTAssertEqual(bar.reference.per100g.calories, 525, accuracy: 0.01)
         XCTAssertEqual(bar.portions, [FoodPortion(label: "1 bar", grams: 40)])
 
         XCTAssertNil(try food("fndds:1"))
@@ -224,9 +204,9 @@ final class FoodDatabaseTests: XCTestCase {
     }
 
     func testFoundationSupersedesOlderEntriesOfTheSameName() throws {
-        XCTAssertNotNil(try food("foundation:747447")) // Broccoli, raw — the newer analysis
-        XCTAssertNil(try food("foundation:321900")) // the older Foundation entry
-        XCTAssertNil(try food("sr:170379")) // SR Legacy's "Broccoli, raw"
+        XCTAssertNotNil(try food("foundation:747447"))
+        XCTAssertNil(try food("foundation:321900"))
+        XCTAssertNil(try food("sr:170379"))
     }
 
     func testSearchResultsMatchFoodByID() throws {
@@ -234,8 +214,6 @@ final class FoodDatabaseTests: XCTestCase {
             XCTAssertEqual(try food(match.reference.id), match)
         }
     }
-
-    // MARK: - Tool text
 
     func testToolTextFormat() {
         let rice = FoodMatch(
@@ -256,8 +234,6 @@ final class FoodDatabaseTests: XCTestCase {
         XCTAssertEqual(FoodDatabase.toolText([]), "No matching foods.")
     }
 
-    // MARK: - Threads
-
     func testConcurrentSearchesAgree() throws {
         let urls = try fixtureURLs()
         let expected = FoodDatabase.search("chobani vanilla", databaseURL: urls.foods, productsURL: urls.products)
@@ -270,8 +246,6 @@ final class FoodDatabaseTests: XCTestCase {
         XCTAssertEqual(results.count, 16)
         XCTAssertTrue(results.allSatisfy { $0 == expected })
     }
-
-    // MARK: - The bundled database
 
     private func bundledURLs() throws -> (foods: URL, products: URL) {
         (try XCTUnwrap(bundle.url(forResource: "Foods", withExtension: "sqlite")),
@@ -321,8 +295,6 @@ final class FoodDatabaseTests: XCTestCase {
         XCTAssertTrue(line.contains("1 banana = 126 g"), String(line))
     }
 
-    /// The look-ups the 1 Oct 2026 review found wrong, through the real database: what's chosen
-    /// for the model's sketch of each food (`GroundedFoodEstimate.parts(fromSketches:)`).
     func testBundledLookupsTheReviewFoundWrong() throws {
         let urls = try bundledURLs()
         func chosen(_ name: String, grams: Double, kcal: Double) -> FoodMatch? {

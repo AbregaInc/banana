@@ -1,14 +1,7 @@
-// The host's booking API, on the API host (Bearer session, person accounts only):
-//   GET /v1/booking            {handle, link, suggested, name, timeZone, types}
-//   PUT /v1/booking            {handle, name?, timeZone?} → {handle, link}; 400 {error: invalid|reserved|zone}, 409 {error: taken}
-//   GET /v1/booking/upcoming   {bookings: [...]}, for an in-app list
-// A changed handle's old links 404 (BOOKING.md §12 cut the 90-day redirect).
-
 import { canonicalZone } from "./slots.js";
 import { handleIdeas, handleProblem, typesFrom } from "./types.js";
 import { rebuildSnapshot } from "./busy.js";
 
-/** @param {import("hono").Hono} app */
 export function bookingApi(app, deps, { signedIn, readJson, vault }) {
   const { db, now } = deps;
   const link = (handle) => (handle ? `${deps.config.bookUrl}/${handle}` : null);
@@ -51,10 +44,7 @@ export function bookingApi(app, deps, { signedIn, readJson, vault }) {
     if (body?.timeZone != null && !zone) return c.json({ error: "zone" }, 400);
     const t = now();
     const current = await db.first("SELECT h.handle, h.time_zone, a.time_zone AS account_zone FROM accounts a LEFT JOIN booking_handles h ON h.account_id = a.id WHERE a.id = ?", account);
-    // The default type's zone is fixed when the handle is made: the app's, else the account's.
     const handleZone = current?.time_zone ?? zone ?? canonicalZone(current?.account_zone);
-    // The write is the check: a handle another account holds (or takes in the same moment) changes
-    // nothing here, and the loser hears 409.
     let changed;
     try {
       changed = current?.handle && current.handle !== handle
@@ -64,7 +54,7 @@ export function bookingApi(app, deps, { signedIn, readJson, vault }) {
            ON CONFLICT (handle) DO UPDATE SET updated_at = excluded.updated_at WHERE booking_handles.account_id = excluded.account_id`,
           handle, account, handleZone, t, t);
     } catch {
-      changed = { changes: 0 };   // the handle is another account's (its primary key)
+      changed = { changes: 0 };
     }
     if (!changed.changes) return c.json({ error: "taken" }, 409);
     const extra = [
@@ -88,7 +78,6 @@ export function bookingApi(app, deps, { signedIn, readJson, vault }) {
   });
 }
 
-/** Statements for DELETE /v1/account: everything booking holds about a host (before the account row). */
 export const forgetHost = (account) => [
   { sql: "DELETE FROM bookings WHERE account_id = ?", params: [account] },
   { sql: "DELETE FROM busy_snapshot WHERE account_id = ?", params: [account] },

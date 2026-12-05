@@ -6,8 +6,6 @@ import AppKit
 import UIKit
 #endif
 
-/// Main-actor boundary only. The resulting request contains resolved artwork inputs;
-/// the rasterizer never receives SwiftUI views, provider models or environment values.
 @MainActor
 enum CalendarNativeEventAdapter {
     static func request(paint: CalendarEventPaint, size: CGSize, paintHeight: CGFloat,
@@ -18,8 +16,6 @@ enum CalendarNativeEventAdapter {
             return CGColor(srgbRed: CGFloat(resolved.red), green: CGFloat(resolved.green),
                 blue: CGFloat(resolved.blue), alpha: CGFloat(resolved.opacity))
         }
-        // Words and glyphs: the calendar's colour made readable on its fill (`DS.Event.ink`).
-        // Sizes: the design system's grid roles at this Dynamic Type size (`DS.Typeface.Size`).
         let tint = color(paint.tint), ink = color(DS.Event.ink(paint.tint))
         let titleSize = DS.Typeface.Size.title(environment.dynamicTypeSize)
         let metaSize = DS.Typeface.Size.meta(environment.dynamicTypeSize)
@@ -73,7 +69,6 @@ enum CalendarNativeEventAdapter {
                 color: ink).value)
             title = .init(value: combined, maximumLines: 1)
         } else if !desktop && !twoLine && paint.isMoment && paint.hasScheduledTime {
-            // An instant has no second line. Keep its time visible before a long title truncates.
             let combined = NSMutableAttributedString(attributedString: text(paint.startText + "  ",
                 size: metaSize, digits: true, color: ink).value)
             combined.append(title.value)

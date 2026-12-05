@@ -1,42 +1,4 @@
 #!/bin/zsh
-# tools/perf-gate.sh — Banana whole-app Simulator performance gate (re-runnable, comparable).
-#
-#   tools/perf-gate.sh run     [--label NAME] [--runs N] [--warmup W] [--settle S] [--idle I]
-#                              [--launch-wait L] [--skip-build] [--only ROUTE,ROUTE] [--sequential]
-#                              [--src DIR] [--dd DIR] [--out DIR] [--routes-dir DIR | --routes-file FILE]
-#                              [--iphone UDID] [--ipad UDID] [--no-ipad] [--no-iphone] [--with-tests]
-#   tools/perf-gate.sh compare BASE.json NEW.json [--floor-launch-ms 40] [--floor-cpu 0.5]
-#                              [--floor-mem-mb 8] [--k 1.0]
-#   tools/perf-gate.sh routes  [--routes-dir DIR | --routes-file FILE]
-#
-# See tools/perf-gate.md for how to run it, how to read `compare`, the noise floor, and what it
-# cannot measure. docs/design/mail-working/perf/baseline.md is the first reference run (P0).
-#
-# What one `run` does (every number is written with the command that produced it):
-#   1. Builds Banana for the iOS Simulator in the RELEASE configuration (-O, whole-module), with
-#      the DEBUG compilation condition ADDED so the VisualAuditRoute launch flags exist. Pure
-#      Release has no audit routes (BananaApp.swift: `#if DEBUG && os(iOS)` around
-#      VisualAuditRoute), and a plain launch starts the production graph, which this gate must
-#      never do. Build wall time is recorded. Derived data defaults to <src>/.build/mail-perf-dd.
-#   2. For each simulator and each route: W warm-up + N cold launches (journal wiped before each;
-#      LaunchClock ⏱ marks read back from playback.log; a launch with no root.appear is sampled),
-#      then one idle run: launch, settle S s, measure process CPU over I s with `ps -o cputime`
-#      deltas, read RSS, take the app's own ⚡ POWER rollup (avg/max CPU, phys footprint, wakeups,
-#      busiest bodies), count 🌀 STORM / 🔥 HIGH CPU lines, `sample` the process for 2 s, screenshot
-#      the Simulator (simctl io screenshot — never the whole screen), and size the data container.
-#   3. Writes <out>/<timestamp>-<label>.json (machine-readable) and .tsv (flat), plus a folder per
-#      run with every journal, screenshot, sample, `idle-ps.txt`, `container-sizes.txt` and the
-#      exact launch command.
-#
-# Routes come from every *.routes file in --routes-dir (default tools/perf-routes.d): one file per
-# package, so no two packages edit one table. Line format: name|devices|launch arguments.
-#
-# Safety: launches ONLY through VisualAuditRoute flags + --disable-icloud + -onboardingCompleted
-# YES (audit routes skip wireUp(): no CloudKit, no Google sync, no write-back, no notifications).
-# Never touches a physical device. Boots the simulators headless (simctl), never Simulator.app.
-# Uses only the two dedicated simulators by default.
-#
-# Simulator numbers are for RELATIVE before/after comparison on the same Mac only.
 
 set -u
 setopt nullglob
@@ -60,7 +22,6 @@ load_routes() {   # routes_dir routes_file → prints the merged table (comments
   fi
 }
 
-# ---------------------------------------------------------------------------------------------
 cmd=${1:-}; [[ -n $cmd ]] || die "usage: perf-gate.sh run|compare|routes ..."
 shift
 
@@ -99,10 +60,6 @@ measure_device() {   # devname udid
   xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1
   xcrun simctl install "$udid" "$app" || die "install failed on $dev"
   xcrun simctl terminate "$udid" $BUNDLE >/dev/null 2>&1
-  # OnboardingStore.init (OnboardingStore.swift:35) does a SYNCHRONOUS XPC to locationd during the
-  # first render pass. A Simulator whose locationd is idle/wedged never answers and the app sits
-  # blank at `history.init` forever. Seeding a simulated location and the TCC grant made it answer.
-  # (The iPad simulator still shows the location prompt; it costs no measurable idle CPU.)
   xcrun simctl location "$udid" set 40.7484,-73.9857 >/dev/null 2>&1
   xcrun simctl privacy "$udid" grant location $BUNDLE >/dev/null 2>&1
   print -- "$routes" | while IFS='|' read -r name devices args; do
@@ -112,28 +69,23 @@ measure_device() {   # devname udid
     largs=(${=args} $COMMON_ARGS)
     print -- "xcrun simctl launch $udid $BUNDLE ${largs[*]}" > "$rdir/command.txt"
     load_line > "$rdir/load-before.txt"
-    # cold launches: warm-ups discarded, then N measured
     for (( i=1; i<=warmup+runs; i++ )); do
       if (( i<=warmup )); then tag=warm$i; else tag=run$((i-warmup)); fi
       pid=$(launch_once "$udid" "$rdir/launch-$tag.log" "$launch_wait" "${largs[@]}") || die "$dev/$name failed to launch"
-      # The TCC grant only sticks once locationd has seen the client: re-grant after the first launch.
       if (( i==1 )); then xcrun simctl privacy "$udid" grant location $BUNDLE >/dev/null 2>&1; fi
       if ! grep -q "root.appear" "$rdir/launch-$tag.log" 2>/dev/null; then
-        # No first frame within the wait: sample the main thread so a stall is evidence, not a gap.
         sample "$pid" 1 -file "$rdir/launch-$tag.stall-sample.txt" >/dev/null 2>&1
         print -- "STALL: no root.appear within ${launch_wait}s" >> "$rdir/launch-$tag.log"
       fi
       xcrun simctl terminate "$udid" $BUNDLE >/dev/null 2>&1
       sleep 1.5
     done
-    # idle run
     log "[$dev] $name idle ${settle}s+${idle}s"
     pid=$(launch_once "$udid" "$rdir/idle-launch.log" "$settle" "${largs[@]}") || die "$dev/$name idle launch failed"
     c0=$(cputime_s "$pid")
     sleep "$idle"
     c1=$(cputime_s "$pid")
     rss=$(ps -p "$pid" -o rss= 2>/dev/null | tr -d ' ')
-    # Evidence for any non-zero idle: a 2 s sample of the live process, after the CPU reading.
     sample "$pid" 2 -file "$rdir/idle-sample.txt" >/dev/null 2>&1
     print -- "pid=$pid cpu0=$c0 cpu1=$c1 idle_s=$idle rss_kb=${rss:-nan} alive=$(ps -p "$pid" >/dev/null 2>&1 && echo yes || echo no)" > "$rdir/idle-ps.txt"
     xcrun simctl io "$udid" screenshot "$rdir/idle.png" >/dev/null 2>&1 || die "$dev/$name has no screen capture"
@@ -148,8 +100,6 @@ measure_device() {   # devname udid
 }
 
 if [[ $cmd == measure-device ]]; then
-  # The parent already built the app and wrote the route list. Each worker runs
-  # under its simulator lock for the whole observation, including installation.
   [[ $# == 10 ]] || die "invalid measurement worker arguments"
   run_dir=$1; app=$2; only=$5; warmup=$6; runs=$7; launch_wait=$8; settle=$9; idle=${10}
   BUNDLE=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist") || die "built app has no bundle identifier"
@@ -287,7 +237,6 @@ fi
 
 [[ $cmd == run ]] || die "unknown command $cmd"
 
-# ---------------------------------------------------------------------------------------------
 label=run; runs=5; warmup=1; settle=15; idle=65; launch_wait=6; skip_build=0; only=""
 src=$ROOT; dd=""; out=$ROOT/.build/perf-results; routes_dir=$ROOT/tools/perf-routes.d; routes_file=""
 configured=("${(@f)$(cd "$ROOT" && source tools/config.sh && print -l -- "$BANANA_SIM_PHONE" "$BANANA_SIM_PAD")}")
@@ -328,7 +277,6 @@ dirty=$(git -C "$src" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 print -- "$(date)  src=$src commit=$commit dirty=$dirty  $(load_line)" > "$run_dir/meta.txt"
 print -- "xcode: $(xcodebuild -version | tr '\n' ' ')  macOS: $(sw_vers -productVersion)  host: $(sysctl -n hw.model)  dd=$dd" >> "$run_dir/meta.txt"
 
-# --- 1. build ---------------------------------------------------------------------------------
 app=$dd/Build/Products/Release-iphonesimulator/Banana.app
 build_seconds=null
 if (( ! skip_build )); then
@@ -352,7 +300,6 @@ exe_bytes=$(stat -f %z "$app/$executable") || die "built app executable is missi
 binary_hash=$(shasum -a 256 "$app/$executable" | cut -d ' ' -f1)
 print -- "app_kb=$app_bytes exe_bytes=$exe_bytes binary_sha256=$binary_hash arch=$(lipo -archs "$app/$executable" 2>/dev/null)" >> "$run_dir/meta.txt"
 
-# --- 2. routes --------------------------------------------------------------------------------
 routes=$(load_routes "$routes_dir" "$routes_file")
 [[ -n $routes ]] || die "no routes loaded"
 print -- "$routes" > "$run_dir/routes.txt"
@@ -403,7 +350,6 @@ else
   if (( use_ipad )); then run_device ipad "$ipad" || die "iPad collection failed"; fi
 fi
 
-# --- 3. unit tests (optional; Debug config per the scheme) ------------------------------------
 tests_seconds=null; tests_summary=""
 if (( with_tests )); then
   log "unit tests (BananaTests) on the iPhone simulator  [$(load_line)]"
@@ -416,7 +362,6 @@ if (( with_tests )); then
   print -- "tests_seconds=$tests_seconds  $tests_summary" >> "$run_dir/meta.txt"
 fi
 
-# --- 4. aggregate -----------------------------------------------------------------------------
 python3 - "$run_dir" "$label" "$commit" "$build_seconds" "$app_bytes" "$exe_bytes" "$tests_seconds" "$tests_summary" "$runs" "$settle" "$idle" "$only" "$use_iphone" "$use_ipad" "$warmup" "$launch_wait" <<'PY'
 import json, math, os, re, statistics, sys, datetime
 run_dir, label, commit, build_s, app_kb, exe_b, tests_s, tests_sum, runs, settle, idle = sys.argv[1:12]

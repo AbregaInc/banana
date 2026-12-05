@@ -21,7 +21,6 @@ export interface CurrentIntervalResolution {
   answer?: string;
 }
 
-// A manual time is eligible only as a complete reply to the host's time question.
 export function suppliedInterval(value: string): TimeInterval | null {
   const stamp = '(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2}))';
   const complete = value.trim().match(new RegExp('^(?:please use |use |from )?' + stamp + '\\s*(?:to|until|[–—])\\s*' + stamp + '[.!]?$', 'i'));
@@ -33,9 +32,7 @@ export function suppliedInterval(value: string): TimeInterval | null {
 }
 
 export function intervalCandidate(messages: MailThreadMessage[]): IntervalCandidateResult | null {
-  // Preserve explicit UTC offsets. Localizing an email with no time zone can shift it by hours.
   const stampPattern = /\b\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})(?![\d:])/g;
-  // Only an explicit range can become a calendar check. Two unrelated dates are not a range.
   const range = new RegExp('(' + stampPattern.source + ')\\s*(?:to|until|[–—])\\s*(' + stampPattern.source + ')', 'gi');
   const standardize = (value: string) => value.replace(' ', 'T').replace(/(T\d{2}:\d{2})(Z|[+-])/, '$1:00$2');
   for (const message of messages) {
@@ -43,7 +40,6 @@ export function intervalCandidate(messages: MailThreadMessage[]): IntervalCandid
     if (/\b(?:cancell?ed|cancellation|withdrawn|no longer|called off|postponed|disregard|superseded|obsolete|tentative|unconfirmed)\b/i.test(message.text)) return null;
     if (ranges.length > 1 || (message.text.match(stampPattern)?.length ?? 0) > 2) return null;
     if (ranges.length === 1) {
-      // For a change notice, accept only a clearly identified replacement range.
       if (/\b(?:changed|rescheduled|moved|original|previous|formerly|instead)\b/i.test(message.text) &&
           !/\b(?:rescheduled (?:for|to)|changed to|moved to|now confirmed for|new (?:time|schedule)(?: is)?)[: ,]*$/i.test(message.text.slice(0, ranges[0].index))) return null;
       const [start, end] = ranges[0].slice(1).map(standardize);
@@ -59,7 +55,6 @@ export function intervalCandidate(messages: MailThreadMessage[]): IntervalCandid
       return valid(start) && valid(end) && Date.parse(end) > Date.parse(start)
         ? { interval: { start, end }, message, raw: ranges[0][0] } : null;
     }
-    // A newer message mentioning a time may have changed an older proposal.
     if (/\b(?:changed|cancelled|canceled|rescheduled|no longer)\b/i.test(message.text) || message.text.match(stampPattern)?.length) {
       return null;
     }
@@ -82,8 +77,6 @@ const intervalReviewTool = {
   },
 };
 
-// Check the entire clause containing the range, even if the model quotes only
-// its affirmative half. A hypothesis or a conditional commitment needs review.
 function affirmativelyScheduled(message: string, raw: string, event: string, subject: string, sender = ''): boolean {
   const clauses = message.split(/[.!?\n]+/);
   const clause = clauses.find((part) => part.includes(raw))?.toLowerCase() ?? '';
@@ -98,8 +91,6 @@ function affirmativelyScheduled(message: string, raw: string, event: string, sub
   const named = significant(event);
   const refersTo = (term: string) => new RegExp('(?:^|[^\\p{L}\\p{N}])' + term + '(?:$|[^\\p{L}\\p{N}])', 'u').test(clause);
   if (!target.size || !named.length) return false;
-  // A definite subject can shorten the selected title ("the workshop" for
-  // "ceramics workshop"). A different named event must not borrow that title.
   const head = clause.match(/^\s*(?:the|your|our)\s+([\p{L}\p{N}-]+)\s+(?:will|is|has|starts|runs|takes)\b/u)?.[1];
   if (head && target.has(head) && named.some((word) => target.has(word))) return true;
   if (confirmed) {
@@ -138,8 +129,6 @@ export async function currentInterval(
     Boolean(named && named[1].toLowerCase().split(/\s+/).every((word) => title.includes(word)));
   if (simple && message === evidence.messages[0]) return { interval };
 
-  // Complex prose can contain service hours, superseded proposals and alternate
-  // times. The model interprets the evidence; it cannot invent either endpoint.
   const result = await generate({
     ...request,
     tools: [intervalReviewTool],

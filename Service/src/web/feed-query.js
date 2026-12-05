@@ -1,7 +1,6 @@
 const DAY = 86_400_000;
 const refused = (code, status = 400) => { throw Object.assign(new Error(code), { status }); };
 
-// Query values select within a grant. They are never used to construct or widen the grant.
 export function feedQuery(url, available, now, { preview = false } = {}) {
   const query = new URL(url).searchParams;
   const keys = new Set(['signature', 'types', 'format', 'limit', 'cursor', 'from', 'to', 'calendarDays']);

@@ -1,6 +1,5 @@
 import Foundation
 
-/// The task's own data delegate counts delivered chunks, including responses without a length.
 enum PublisherDownload {
     typealias Response = (Data, HTTPURLResponse)
 

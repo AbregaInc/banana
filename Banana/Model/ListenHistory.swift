@@ -7,14 +7,8 @@ import UIKit
 #endif
 import os
 
-/// A log of bounded podcast listening sessions, persisted on-device. Location is
-/// opt-in and sampled only while audio is actively playing.
-///
-/// `ListenEvent`/`ListenRoutePoint` (the storage-shaped model) live in `ListenEvent.swift`.
 @MainActor
 final class ListenHistoryStore: ObservableObject {
-    // `nonisolated` — `Logger` is inherently thread-safe, and this needs to be usable from both
-    // MainActor call sites and the background decode task below.
     private nonisolated static let log = Logger(subsystem: "com.boris.banana", category: "listenHistory")
     @Published private(set) var events: [ListenEvent] = []
     weak var settings: AppSettings?
@@ -30,24 +24,11 @@ final class ListenHistoryStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
-    /// Metadata snapshots and append-only route writes share one lane. This preserves ordering
-    /// without doing JSON encoding or file IO on the main actor.
     private nonisolated static let persistence = DispatchQueue(
         label: "com.boris.banana.listen-history",
         qos: .utility)
 
     init() {
-        // Decode off the main thread: this file holds every listen ever (unbounded by design —
-        // it feeds the Listen Map) and its init sat in the first-frame path. A listen recorded
-        // before the decode lands is merged, not clobbered.
-        //
-        // `try? JSONDecoder().decode([ListenEvent].self, ...) ?? []` used to treat ANY decode
-        // failure — one corrupt event among years of history, or a future field added without a
-        // migration — as "nothing here," and the very next save() would write that emptiness
-        // permanently over listen_history.json. `SnapshotLoader`/`LossyArray` (shared with the
-        // rest of this sweep — see `Shared/SnapshotPersistence.swift`) fix that: one bad event
-        // costs one event, and a wholly unparseable file is quarantined before anything can
-        // overwrite it.
         let url = fileURL
         let routes = routesDirectory
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -76,8 +57,6 @@ final class ListenHistoryStore: ObservableObject {
                     decoded[index].routePointCount = count
                     decoded[index].route = []
                 } else if !decoded[index].route.isEmpty {
-                    // Legacy history embedded every point in the JSON file. Preserve it and move
-                    // it into the append-only sidecar after the first successful load.
                     decoded[index].routePointCount = decoded[index].route.count
                     needsMigration = true
                 }
@@ -93,23 +72,14 @@ final class ListenHistoryStore: ObservableObject {
         LaunchClock.mark("history.init")
     }
 
-    /// True once the initial decode has landed; saves are gated on it (see save()).
     private var loaded = false
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// Await the initial decode — before offering history to other devices, which would otherwise
-    /// see only what was recorded in the first seconds of this launch.
     func whenLoaded() async {
         guard !loaded else { return }
         await withCheckedContinuation { loadWaiters.append($0) }
     }
     private var pendingSave = false
-    /// Set when `listen_history.json` failed to decode AND could not even be quarantined (copied
-    /// aside for safekeeping) — see `init()`/`load()`. In that situation there is no backup
-    /// anywhere, so `save()` refuses to run rather than risk being the thing that actually
-    /// destroys the owner's only copy of years of listening history. Stays true for the rest of
-    /// this launch; a relaunch (after the underlying problem — e.g. a full disk — is resolved by
-    /// hand) gets a fresh attempt.
     private var saveIsUnsafe = false
     private var activeSessionID: UUID?
     private var routesLoading: Set<UUID> = []
@@ -121,7 +91,6 @@ final class ListenHistoryStore: ObservableObject {
         if events.isEmpty {
             events = decoded
         } else if !decoded.isEmpty {
-            // Something recorded before the decode landed — keep it, append history behind it.
             let existing = Set(events.map(\.id))
             events.append(contentsOf: decoded.filter { !existing.contains($0.id) })
         }
@@ -145,8 +114,6 @@ final class ListenHistoryStore: ObservableObject {
         }
     }
 
-    /// Begin one continuous play interval. Pause, stop, episode switch, and finish
-    /// close it; resuming starts another session instead of silently inflating a counter.
     func beginSession(podcastID: UUID?, episodeID: String?, podcastTitle: String,
                       episodeTitle: String, artworkURL: URL?) {
         endSession()
@@ -175,7 +142,6 @@ final class ListenHistoryStore: ObservableObject {
         save()
         ControlChangeReporter.changed(.listen, id.uuidString)
         if events[idx].routePointCount > 0 {
-            // After the last point's write lands on the persistence lane.
             Self.persistence.async {
                 Task { @MainActor in ControlChangeReporter.changed(.listenRoute, id.uuidString) }
             }
@@ -185,7 +151,6 @@ final class ListenHistoryStore: ObservableObject {
     func clear() {
         routeRecorder.stop()
         activeSessionID = nil
-        // Cleared here, cleared everywhere.
         for event in events {
             ControlChangeReporter.deleted(.listen, event.id.uuidString)
             if event.routePointCount > 0 { ControlChangeReporter.deleted(.listenRoute, event.id.uuidString) }
@@ -214,8 +179,6 @@ final class ListenHistoryStore: ObservableObject {
         events[idx].lat = events[idx].lat ?? point.lat
         events[idx].lon = events[idx].lon ?? point.lon
         appendRoute(point, eventID: id)
-        // The first coordinate belongs in the small metadata index. Later points are sidecar-only:
-        // each point adds exactly 24 bytes instead of re-encoding every listen ever recorded.
         if events[idx].routePointCount == 1 { save() }
         if events[idx].place == nil && events[idx].routePointCount == 1 {
             Task { await nameFirstLocation(id, location: location) }
@@ -234,16 +197,8 @@ final class ListenHistoryStore: ObservableObject {
         ControlChangeReporter.changed(.listen, id.uuidString)
     }
 
-    /// Re-read from disk (an iCloud restore rewrites the file underneath us).
-
     private func save() {
-        // Never write before the initial decode lands: `events` would hold ONLY the pre-load
-        // additions and the atomic write would TRUNCATE the whole history on disk (a wake-intent
-        // play can record within the decode window). finishLoad merges, then flushes this.
         guard loaded else { pendingSave = true; return }
-        // See `init()`/`saveIsUnsafe`: only set when listen_history.json failed to decode AND
-        // couldn't be quarantined, i.e. there is no backup of the original anywhere. Writing here
-        // would risk being the actual data-loss event rather than just reflecting an earlier one.
         guard !saveIsUnsafe else {
             Self.log.fault("save() refused: no backup of a previously-corrupt listen_history.json exists yet, so writing now would risk destroying the only copy. Resolve by hand and relaunch.")
             return
@@ -260,8 +215,6 @@ final class ListenHistoryStore: ObservableObject {
         }
     }
 
-    /// Load only the route sidecars a visible map needs. Metadata, dates, places, and first
-    /// coordinates remain available for every event without retaining all historical GPS points.
     func loadRoutes(for ids: Set<UUID>) async {
         let targets = events.compactMap { event -> UUID? in
             guard ids.contains(event.id), event.route.isEmpty, event.routePointCount > 0,
@@ -290,8 +243,6 @@ final class ListenHistoryStore: ObservableObject {
         if !decoded.isEmpty { events = updated }
     }
 
-    /// Release route arrays when a map's time range changes. Original points stay untouched on
-    /// disk and can be loaded again; the current recording is never unloaded.
     func unloadRoutes(except retained: Set<UUID> = []) {
         var updated = events
         var changed = false
@@ -372,7 +323,6 @@ final class ListenHistoryStore: ObservableObject {
     }
 
     #if DEBUG
-    /// Seed a spread of located listens across a few shows/places for map verification.
     func injectSampleForPreview() {
         let now = Date()
         let places: [(name: String, lat: Double, lon: Double)] = [
@@ -390,8 +340,6 @@ final class ListenHistoryStore: ObservableObject {
         }
     }
 
-    /// Listens that switch shows partway through the debug workout, anchored to its
-    /// start, for verifying the podcast-colored route.
     func injectRunListens(around start: Date) {
         events = [("Acquired", 0.0), ("Complex Systems", 1200.0), ("Gamecraft", 2400.0)].map {
             ListenEvent(date: start.addingTimeInterval($0.1), podcastTitle: $0.0, episodeTitle: "\($0.0) episode")
@@ -400,16 +348,12 @@ final class ListenHistoryStore: ObservableObject {
     #endif
 }
 
-/// Low-frequency route sampling for the explicit "Record where I listen" opt-in.
-/// It exists only for the life of active playback and stops immediately on pause.
 @MainActor
 private final class ListenRouteRecorder: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let onLocation: (CLLocation) -> Void
     private var wantsUpdates = false
     #if os(iOS)
-    /// Keeps When-In-Use location effective after Banana leaves the screen and shows the blue
-    /// location pill; must be created while the app is on screen (the play tap).
     private var backgroundSession: CLBackgroundActivitySession?
     private var diagnosticsTask: Task<Void, Never>?
     #endif
@@ -421,8 +365,6 @@ private final class ListenRouteRecorder: NSObject, CLLocationManagerDelegate {
         manager.activityType = .otherNavigation
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
         manager.distanceFilter = 50
-        // iOS can't restart paused updates while Banana is in the background, so never let it
-        // pause; recording already ends when playback pauses.
         manager.pausesLocationUpdatesAutomatically = false
         #if os(iOS)
         manager.showsBackgroundLocationIndicator = true
@@ -450,7 +392,6 @@ private final class ListenRouteRecorder: NSObject, CLLocationManagerDelegate {
         if backgroundSession == nil {
             let session = CLBackgroundActivitySession()
             backgroundSession = session
-            // Says why iOS would suspend the session (e.g. "not sufficiently in use").
             diagnosticsTask = Task { @MainActor in
                 do {
                     for try await d in session.diagnostics {
@@ -522,8 +463,6 @@ private final class ListenRouteRecorder: NSObject, CLLocationManagerDelegate {
     }
 }
 
-// Every listening session is on every device (CloudControlsSync): the event (no route points — a
-// session's route is its own record, packed), so the Listen Map and history are the same anywhere.
 extension ListenHistoryStore: CloudControlSource {
     func cloudItemIDs(_ kind: ControlKind) -> [String] {
         switch kind {
@@ -561,10 +500,9 @@ extension ListenHistoryStore: CloudControlSource {
             }
             guard var event = try? JSONDecoder().decode(ListenEvent.self, from: item) else { return true }
             if let index = events.firstIndex(where: { $0.id == uuid }) {
-                event.route = events[index].route   // points already loaded here stay
+                event.route = events[index].route
                 events[index] = event
             } else {
-                // Newest first, as the list shows them.
                 let at = events.firstIndex { $0.date < event.date } ?? events.endIndex
                 events.insert(event, at: at)
             }
@@ -582,9 +520,6 @@ extension ListenHistoryStore: CloudControlSource {
     }
 }
 
-
-// The data platform (docs/design/DATA-PLATFORM.md): `ListenAdapter`, through the same paths as
-// the Controls sync above.
 extension ListenHistoryStore: ListenSyncSource {
     var syncListens: [ListenEvent] { events }
 

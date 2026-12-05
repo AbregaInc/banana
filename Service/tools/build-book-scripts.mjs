@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Minifies the booking pages' scripts with esbuild into src/booking/pages/scripts.gen.js.
-//
-//   node Service/tools/build-book-scripts.mjs
-//
-// Run it after changing pages/kit.js or pages/client.js; test/booking-pages.test.js fails while the
-// generated file is older than its sources. esbuild is the one wrangler bundles with, so nothing new
-// is installed: it is found in node_modules, then beside the wrangler on the PATH (ESBUILD_PATH
-// names another).
 
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -26,12 +18,11 @@ function findEsbuild() {
     let dir = dirname(realpathSync(bin));
     if (dir.includes("volta")) dir = join(process.env.HOME, ".volta/tools/image/packages/wrangler/lib/node_modules/wrangler");
     for (let d = dir, i = 0; i < 4; i++, d = dirname(d)) tries.push(join(d, "node_modules", "esbuild"), join(d, "lib/node_modules/wrangler/node_modules/esbuild"));
-  } catch { /* no wrangler on the PATH */ }
+  } catch { }
   for (const t of tries.filter(Boolean)) if (existsSync(join(t, "package.json"))) return createRequire(join(t, "package.json"))(t);
   throw new Error("esbuild not found: install wrangler, or set ESBUILD_PATH to an esbuild package folder");
 }
 
-/** The hash the tests compare: the sources as this Node prints them. */
 export const hashOf = (src) => createHash("sha256").update(JSON.stringify(src)).digest("hex");
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

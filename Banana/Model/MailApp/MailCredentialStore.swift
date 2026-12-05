@@ -15,8 +15,6 @@ protocol MailCredentialStorage: Sendable {
     func save(_ credentials: [MailCredential]) async throws
 }
 
-/// Separate from Calendar, non-synchronizing and scoped to the app variant by its caller.
-/// Keychain calls run on this actor rather than synchronously on the main actor.
 actor MailCredentialStore: MailCredentialStorage {
     private let service: String
     init(service: String) { self.service = service }

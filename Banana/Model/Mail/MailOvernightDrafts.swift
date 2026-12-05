@@ -3,7 +3,6 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// Bridges cancellation or account revocation into the final synchronous intent transaction.
 final class MailOvernightSavePermit: @unchecked Sendable {
     private let lock = NSLock()
     private var active = true
@@ -18,8 +17,6 @@ enum MailOvernightDrafts {
         return MailDraftID(raw: "overnight-" + digest)
     }
 
-    /// Authoritative index check shared by the scan and the atomic write. Treat unknown
-    /// mail, pending actions and a visible reply or provider draft as reasons to abstain.
     static func latestInbound(_ id: MailConversationID, rfcID: String? = nil, in db: Database) throws -> String? {
         let blocked: MailThreadFlags = [.hasDraft, .lastIsMine, .muted, .isList, .keptAfterRemoval]
         return try String.fetchOne(db, sql: """
@@ -36,7 +33,7 @@ enum MailOvernightDrafts {
             AND NOT EXISTS(SELECT 1 FROM message_label ml JOIN label l USING(label_pk)
                            WHERE ml.msg_pk=m.msg_pk AND l.gmail_id IN ('SENT','DRAFT','TRASH','SPAM'))
             """, arguments: [id.account,id.thread,MailThreadFlags.inInbox.rawValue,blocked.rawValue,
-                             MailMessageFlags.fromMe.rawValue,MailMessageFlags.labelsKnown.rawValue, rfcID, rfcID])
+                             MailMessageFlags([.fromMe, .unverifiedSender]).rawValue,MailMessageFlags.labelsKnown.rawValue, rfcID, rfcID])
     }
 }
 #endif

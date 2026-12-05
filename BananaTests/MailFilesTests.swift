@@ -1,20 +1,5 @@
 import XCTest
 
-/// The one door for files (MAIL-ENGINE 11.2): a temporary file, an atomic move, the protection
-/// class after the move, the quarantine before anything can reach the file — and, for the
-/// precious tier, the sync that makes the file survive a power cut.
-///
-/// What goes wrong here goes wrong silently: a stored attachment that was never given its class,
-/// or one that a program on the Mac can run without Gatekeeper's check, or one that is empty
-/// after a crash though a durably committed row names it, looks exactly like one that was done
-/// right. The Simulator does not enforce protection classes and may not report them, so the
-/// tests watch the *calls* (`MailFileAttributes`) and, at the moment of each, what the
-/// filesystem looked like — which is the one thing a class set too early or too late, or a sync
-/// that was made after the move instead of before it, could not hide. Reading the real classes
-/// off a device is the owner's first device run (D18).
-///
-/// File work is off the main thread (invariant 10), so every call here is made from a background
-/// queue, as the engine makes them.
 final class MailFilesTests: MailStoreTestCase {
 
     private func directory() throws -> URL {
@@ -34,8 +19,6 @@ final class MailFilesTests: MailStoreTestCase {
 
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
-    // MARK: - Installing
-
     func testAFileIsGivenItsProtectionClassAfterItsMoveNeverBefore() async throws {
         let folder = try directory()
         let destination = folder.appendingPathComponent("aa-1234.pdf")
@@ -43,7 +26,6 @@ final class MailFilesTests: MailStoreTestCase {
         let temporary = try await offMain { try MailFiles.createTemporary(beside: destination, attributes: recorder.attributes) }
         try Data("bytes".utf8).write(to: temporary)
 
-        // At the instant the class is set: the file is at its final name and the temporary one is gone.
         let seen = MailTestList<[Bool]>()
         recorder.onEvent = { event in
             guard event.hasPrefix("protect") else { return }
@@ -175,8 +157,6 @@ final class MailFilesTests: MailStoreTestCase {
     }
 
     func testWhenTheClassCannotBeSetOverAnExistingFileTheOldOneIsGoneToo() async throws {
-        // Said in the doc comment and pinned here, so that nobody installs over a file that
-        // matters and expects to keep it when this throws.
         let folder = try directory()
         let destination = folder.appendingPathComponent("first-page.json")
         try Data("the old one".utf8).write(to: destination)
@@ -193,7 +173,6 @@ final class MailFilesTests: MailStoreTestCase {
 
     func testWhenTheMoveFailsTheTemporaryFileIsRemovedAndTheErrorNamesTheStepOnly() async throws {
         let folder = try directory()
-        // The destination's directory does not exist, so the rename cannot happen.
         let destination = folder.appendingPathComponent("missing-directory/secret-name.pdf")
         let recorder = MailAttributeRecorder()
         let temporary = try await offMain {
@@ -227,30 +206,24 @@ final class MailFilesTests: MailStoreTestCase {
     }
 
     func testTheRealAttributeCallsWorkOnThisHostForAFileAndADirectory() async throws {
-        // The live closures, once, so that what the recorder stood in for is known to run: backup
-        // exclusion is read back; the class is whatever the host allows, and is not read back.
         let folder = try directory()
         let destination = folder.appendingPathComponent("aa-5.bin")
-        try await offMain { try MailFiles.install(Data("x".utf8), at: destination, protection: .complete, quarantine: nil, durability: .atomic) }   // live
+        try await offMain { try MailFiles.install(Data("x".utf8), at: destination, protection: .complete, quarantine: nil, durability: .atomic) }
         XCTAssertEqual(try contents(destination), "x")
 
         try await offMain { try MailFileAttributes.live.excludeFromBackup(folder) }
         XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
 
-        // On iOS the quarantine closure is a no-op and must not throw.
         #if !os(macOS)
         try await offMain { try MailFileAttributes.live.quarantine(destination, MailQuarantine()) }
         #endif
     }
-
-    // MARK: - Durability
 
     func testASyncedFileHasItsBytesSyncedBeforeTheMoveAndItsDirectoryAfterItAndThenItsClass() async throws {
         let folder = try directory()
         let destination = folder.appendingPathComponent("aa-6.pdf")
         let recorder = MailAttributeRecorder()
 
-        // What the filesystem looks like at each sync: the first before the move, the second after.
         let at = MailTestList<String>()
         recorder.onEvent = { event in
             guard event.hasPrefix("sync") else { return }
@@ -297,8 +270,6 @@ final class MailFilesTests: MailStoreTestCase {
     }
 
     func testAStreamedFileIsSyncedToo() async throws {
-        // A caller that streams into `createTemporary` and then installs gets the same: its own
-        // handle need not be synced, the door does it.
         let folder = try directory()
         let destination = folder.appendingPathComponent("aa-10.pdf")
         let recorder = MailAttributeRecorder()
@@ -314,7 +285,6 @@ final class MailFilesTests: MailStoreTestCase {
     }
 
     func testTheRealSyncWorksOnThisHostForAFileAndForADirectory() async throws {
-        // `F_FULLFSYNC` where it is allowed and `fsync` where it is not: neither may throw here.
         let folder = try directory()
         let destination = folder.appendingPathComponent("aa-11.pdf")
         try await offMain {
@@ -331,12 +301,7 @@ final class MailFilesTests: MailStoreTestCase {
         }
     }
 
-    // MARK: - Invariant 10: not on the main thread
-
     func testEveryDoorToFileWorkAsksWhetherItIsOnTheMainThreadFirst() async throws {
-        // A trap cannot be asserted on, so the recorder stands in for the real check
-        // (`dispatchPrecondition` and a look at the thread) and is shown to be asked, on the
-        // main thread, by each way in. Run from the main thread, as the test is.
         let folder = try directory()
         let destination = folder.appendingPathComponent("aa-12.bin")
         let recorder = MailAttributeRecorder()
@@ -358,7 +323,6 @@ final class MailFilesTests: MailStoreTestCase {
         XCTAssertGreaterThanOrEqual(recorder.offMainCheckedOnMain.count, 4, "install(_ data:)")
         XCTAssertTrue(recorder.offMainCheckedOnMain.allSatisfy { $0 })
 
-        // And from a background queue it is asked and is not on main.
         let before = recorder.offMainCheckedOnMain.count
         try await offMain {
             try MailFiles.install(Data("y".utf8), at: folder.appendingPathComponent("aa-14.bin"), protection: .complete, quarantine: nil, durability: .atomic, attributes: recorder.attributes)
@@ -366,8 +330,6 @@ final class MailFilesTests: MailStoreTestCase {
         XCTAssertTrue(recorder.offMainCheckedOnMain.dropFirst(before).allSatisfy { !$0 })
         XCTAssertGreaterThan(recorder.offMainCheckedOnMain.count, before)
     }
-
-    // MARK: - Errors
 
     func testAFileErrorSaysTheStepAndTheNumberAndNothingElse() {
         let error = MailFileError.failed(.protect, code: 513)

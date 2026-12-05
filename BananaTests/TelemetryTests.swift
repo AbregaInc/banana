@@ -1,6 +1,5 @@
 import XCTest
 
-/// Banana's own usage counts (`Telemetry`, docs/design/TELEMETRY.md).
 @MainActor
 final class TelemetryTests: XCTestCase {
     func testShareUsageIsOnUntilTurnedOff() {
@@ -16,7 +15,6 @@ final class TelemetryTests: XCTestCase {
         XCTAssertTrue(Telemetry.hasUsageConsent(in: defaults))
     }
 
-    /// Settings' switch reads the same default the collector does, so an untouched switch shows on.
     func testTheSwitchAndTheCollectorAgreeOnAnUntouchedInstall() {
         let name = "telemetry-switch-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -71,8 +69,6 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(Telemetry.Signal(key: Telemetry.Signal.active.key), .active)
     }
 
-    /// Every word the app can send is one the service takes (Service/src/usage.js), so nothing
-    /// counted on a phone is dropped on arrival.
     func testEveryWordTheAppSendsIsOnTheCollectorsList() throws {
         let source = SourceTree.root
             .appendingPathComponent("Service/src/usage.js")

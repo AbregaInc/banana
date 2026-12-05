@@ -1,7 +1,3 @@
-# A pull request stays open only when it closes an approved issue assigned to its author.
-# Maintainers (repository variable MAINTAINERS, space-separated logins) bypass.
-# pull_request_target gives the token write access on fork pull requests; the base
-# repository is checked out and nothing from the pull request is executed.
 name: Contribution gate
 on:
   pull_request_target:

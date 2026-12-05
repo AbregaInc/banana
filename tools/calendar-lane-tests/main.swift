@@ -6,8 +6,6 @@ let anchor = Date(timeIntervalSince1970: 0)
 func interval(_ id: String, _ start: Double, _ end: Double) -> Interval {
     Interval(id: id, start: anchor.addingTimeInterval(start), end: anchor.addingTimeInterval(end))
 }
-// Frozen production algorithm from WeekView.swift, before prepared-layout integration.
-// Deliberately keep its separate cluster/assignment arrays as the independent oracle.
 func reference(_ items: [Interval]) -> [Placement] {
     let sorted = items.indices.sorted {
         let a = items[$0], b = items[$1]
@@ -51,8 +49,6 @@ check(stretched.first { $0.index == 0 }?.laneSpan == 1, "all-day block cannot co
 let blocked = CalendarLanePlan.make([interval("long", 0, 86400), interval("a", 3600, 7200), interval("b", 3600, 7200), interval("c", 3600, 7200), interval("wide", 14400, 25200), interval("inside", 18000, 21600)])
 check(blocked.first { $0.index == 4 }?.laneSpan == 1, "expansion stops at an overlapping event")
 check(blocked.first { $0.index == 5 }?.laneSpan == 2, "an event farther right can still use its own empty neighbour")
-// UIKit's day clips descriptors to its column. Every lane, including the last
-// one in a crowded week, must retain a visible interval before clipping.
 for width: CGFloat in [7, 48, 96, 160, 187.214285714, 393, 1024] {
     for count in [1, 2, 7, 8, 13, 14, 100, 1000] {
         var previousEnd: CGFloat = 3
@@ -72,7 +68,6 @@ for width: CGFloat in [7, 48, 96, 160, 187.214285714, 393, 1024] {
 check(CalendarLanePlan.horizontalSpan(width: 160, inset: 3, lane: 0, lanes: 2, span: 1) == 3..<79, "sparse leading lane")
 check(CalendarLanePlan.horizontalSpan(width: 160, inset: 3, lane: 1, lanes: 2, span: 1) == 81..<157, "sparse trailing lane")
 check(CalendarLanePlan.horizontalSpan(width: 4, inset: 3, lane: 1, lanes: 2, span: 1) == 2..<2, "a collapsed column has no usable space")
-// Once a column is full, inserting a later lane keeps every existing lane in place.
 for width: CGFloat in [64, 117.666666667, 187.214285714, 353, 1024] {
     let capacity = CalendarLanePlan.visibleMobileLanes(width: width)
     check(capacity > 0, "each supported column has a visible lane")
@@ -113,8 +108,6 @@ func mobileItems(_ intervals: [Interval]) -> [CalendarLanePlan.MobileItem] {
     }
 }
 
-// A previous day's 24-hour meeting ends exactly as the reader's meeting begins. When
-// the provider moves it one hour later, the previously visible meeting must keep its lane.
 let tomorrow = Date(timeIntervalSince1970: 86400)
 let twoDays = (0..<200).map { i -> Interval in
     let start = Double(i / 100 * 86400 + i % 100 * 600)
@@ -181,7 +174,6 @@ for count in [0, 1, 2, 10, 100, 300, 1000, 4000] {
     for trial in 0..<30 {
         let items = (0..<count).map { i -> Interval in
             let start = Double(next() % 180000) - 86000
-            // Includes zero-length, negative, nested, overnight and sub-minute intervals.
             return interval("\(trial)-\(i)", start, start + Double(next() % 10000) - 100)
         }
         let actual = CalendarLanePlan.make(items)
@@ -208,8 +200,6 @@ if let path = CommandLine.arguments.dropFirst().first {
             ("prepared-warm", { prepared })
         ]
         var samples = Array(repeating: [Double](), count: variants.count)
-        // Interleave all policies, retain first/cold call and every tail. Eviction is a rebuild:
-        // there is no global cache; releasing the day releases its prepared value.
         for trial in 0..<201 {
             for offset in variants.indices {
                 let index = (trial + offset) % variants.count

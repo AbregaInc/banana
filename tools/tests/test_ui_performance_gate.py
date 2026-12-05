@@ -46,7 +46,7 @@ class UIPerformanceGateTests(unittest.TestCase):
             report['scenarios'][index]['samplesMS'] = [value]
             self.assertEqual(self.evaluate(report)['status'], 'fail')
         report = self.fixture()
-        report['scenarios'][0]['samplesMS'] = [10]  # Most direct responses must be under 10.
+        report['scenarios'][0]['samplesMS'] = [10]
         self.assertEqual(self.evaluate(report)['status'], 'fail')
 
     def testExactly100AllowedButTargetMissIsReported(self):

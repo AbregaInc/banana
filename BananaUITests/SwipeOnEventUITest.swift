@@ -1,11 +1,5 @@
 import XCTest
 
-/// Swiping to another day with the finger starting on a block must turn the page and nothing
-/// else. The Day view's sideways swipe never took the touch from the block under it, so the block
-/// still saw a tap on lift-off and opened (an event's preview, a cue's editor) while the day changed.
-///
-/// Uses the "Wind down" cue: the Simulator has no calendar, and every block on the grid — event
-/// or cue — is the same kind of button in the same scroll view, so the swipe treats them alike.
 final class SwipeOnEventUITest: XCTestCase {
 
     private func launch(_ mode: String) -> XCUIApplication {
@@ -14,7 +8,6 @@ final class SwipeOnEventUITest: XCTestCase {
         app.launchArguments += [mode == "Day" ? "--day" : "--week", "-planMode", mode.lowercased(), "--ui-audit", "--disable-icloud", "--reset-day-scroll-offset"]
         app.withoutSpaceSync()
         app.launch()
-        // The Day/Week choice persists across launches: select it rather than assume it.
         let button = app.buttons[mode]
         if button.waitForExistence(timeout: 25) { button.tap() }
         return app
@@ -32,10 +25,9 @@ final class SwipeOnEventUITest: XCTestCase {
         let app = launch("Day")
         var windDown = try revealCalendarButton("Wind down", in: app)
 
-        // Control: a plain tap does open it, so a pass below means something.
         windDown.tap()
         XCTAssertTrue(editorOpened(app, within: 5), "tapping the block didn't open it")
-        app.buttons["sheet.close"].tap()   // the routine's sheet closes with Close
+        app.buttons["sheet.close"].tap()
         windDown = try revealCalendarButton("Wind down", in: app)
 
         let title = app.descendants(matching: .any)["mobile.day.title"].firstMatch
@@ -48,8 +40,6 @@ final class SwipeOnEventUITest: XCTestCase {
         XCTAssertNotEqual(title.label, dayBefore, "the swipe didn't change the day")
     }
 
-    /// Week scrolls its day columns sideways instead of paging: a swipe starting on a block moves
-    /// the columns and must not open the block either.
     func testScrollingTheWeekFromABlockDoesNotOpenIt() throws {
         let app = launch("Week")
         let windDown = try revealCalendarButton("Wind down", in: app)

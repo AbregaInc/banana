@@ -31,8 +31,6 @@ for url,ua in requests:
         body=response.read()
         record={'url':url,'userAgent':ua,'status':response.status,'bytes':len(body),'sha256':hashlib.sha256(body).hexdigest(),'headers':{k.lower():v for k,v in response.headers.items() if k.lower() in ['content-type','cache-control','location','x-robots-tag','content-encoding','x-content-type-options','vary']}}
         if 'text/html' in response.headers.get('Content-Type',''):
-            # Provider-injected analytics is not part of our static content. Preserve the
-            # raw digest and flag it; normalize only this known script for parity checks.
             normalized = re.sub(rb'<script\b[^>]*src="https://static\.cloudflareinsights\.com/beacon\.min\.js/[^" ]+"[^>]*></script>\n?', b'', body)
             record['cloudflareBeaconInjected'] = normalized != body
             record['staticContentSha256'] = hashlib.sha256(normalized).hexdigest()

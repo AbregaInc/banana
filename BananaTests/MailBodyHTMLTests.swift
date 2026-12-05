@@ -1,13 +1,6 @@
 import XCTest
 
-/// What a message he wrote is, sent: the HTML and the plain text made from it. The serialiser is
-/// written by hand because nothing in the system makes mail-safe HTML, so these hold every
-/// construct, their nesting, what is escaped, a link whose scheme is not allowed, and a body with
-/// nothing in it. The allow-list is the point: only `p`, `br`, `b`, `i`, `u`, `a href`, `ul`, `ol`,
-/// `li` and `blockquote` are ever written.
 final class MailBodyHTMLTests: XCTestCase {
-
-    // MARK: Making a body
 
     private func run(_ text: String, _ style: MailTextStyle = [], link: String? = nil) -> MailTextRun {
         MailTextRun(text: text, style: style, link: link.flatMap { URL(string: $0) })
@@ -35,8 +28,6 @@ final class MailBodyHTMLTests: XCTestCase {
 
     private func html(_ blocks: MailTextBlock...) -> String { MailBodyHTML.html(MailText(blocks: blocks)) }
     private func plain(_ blocks: MailTextBlock...) -> String { MailBodyHTML.plain(MailText(blocks: blocks)) }
-
-    // MARK: Paragraphs
 
     func testAParagraphIsAParagraphInBothForms() {
         XCTAssertEqual(html(line("Hello")), "<p>Hello</p>")
@@ -69,8 +60,6 @@ final class MailBodyHTMLTests: XCTestCase {
                        "one space between two runs is one space")
     }
 
-    // MARK: Emptiness
-
     func testNothingAtAllIsTheEmptyStringInBothForms() {
         XCTAssertEqual(MailBodyHTML.html(MailText(blocks: [])), "")
         XCTAssertEqual(MailBodyHTML.plain(MailText(blocks: [])), "")
@@ -83,8 +72,6 @@ final class MailBodyHTMLTests: XCTestCase {
         XCTAssertEqual(MailBodyHTML.html(from: AttributedString("  \n \n")), "")
         XCTAssertEqual(MailBodyHTML.plain(from: AttributedString("  \n \n")), "")
     }
-
-    // MARK: Styles
 
     func testBoldItalicUnderlineAreTheirTags() {
         XCTAssertEqual(html(line(run("b", .bold))), "<p><b>b</b></p>")
@@ -100,15 +87,12 @@ final class MailBodyHTMLTests: XCTestCase {
     }
 
     func testWhatTheSetOfTagsHasNoPlaceForIsDropped() {
-        // Strikethrough and code are not in the allow-list.
         XCTAssertEqual(html(line(run("struck", .strikethrough), run(" "), run("code", .code))), "<p>struck code</p>")
     }
 
     func testStylesAreNotInThePlainText() {
         XCTAssertEqual(plain(line(run("bold", .bold), run(" and "), run("italic", .italic))), "bold and italic")
     }
-
-    // MARK: Links
 
     func testALinkIsAnAnchorWithItsAddressAndIsNotAlsoUnderlined() {
         XCTAssertEqual(html(line(run("here", link: "https://example.com/a"))),
@@ -158,8 +142,6 @@ final class MailBodyHTMLTests: XCTestCase {
                        "see this (http://x.example) now")
     }
 
-    // MARK: Escaping
-
     func testEverythingThatCouldBeMarkupIsEscaped() {
         XCTAssertEqual(html(line("<script>alert('x' & \"y\")</script>")),
                        "<p>&lt;script&gt;alert(&#39;x&#39; &amp; &quot;y&quot;)&lt;/script&gt;</p>")
@@ -174,8 +156,6 @@ final class MailBodyHTMLTests: XCTestCase {
     func testALineBreakInsideARunIsABreak() {
         XCTAssertEqual(html(line(run("a\nb"))), "<p>a<br>b</p>")
     }
-
-    // MARK: Lists
 
     func testBulletsAndNumbersAreListsAndItemsAreEscaped() {
         XCTAssertEqual(html(bullet("one"), bullet("two & three")), "<ul><li>one</li><li>two &amp; three</li></ul>")
@@ -210,8 +190,6 @@ final class MailBodyHTMLTests: XCTestCase {
                             bullet("b")), "<ul><li>a</li><li>b</li></ul>")
     }
 
-    // MARK: Quotes
-
     func testAQuoteIsABlockquoteAndItsLinesAreOneParagraph() {
         XCTAssertEqual(html(quote("a"), quote("b")), "<blockquote><p>a<br>b</p></blockquote>")
         XCTAssertEqual(plain(quote("a"), quote("b")), "> a\n> b")
@@ -239,8 +217,6 @@ final class MailBodyHTMLTests: XCTestCase {
         XCTAssertEqual(deep.components(separatedBy: "<blockquote>").count - 1, 5)
         XCTAssertEqual(deep.components(separatedBy: "</blockquote>").count - 1, 5)
     }
-
-    // MARK: Nothing outside the allow-list is ever written
 
     func testOnlyTheAllowedTagsAreEverWritten() throws {
         let blocks = [
@@ -272,8 +248,6 @@ final class MailBodyHTMLTests: XCTestCase {
         XCTAssertEqual(Set(names), ["href"])
     }
 
-    // MARK: A message: his words, his signature, the original
-
     private func part(_ html: String, _ blocks: MailTextBlock...) -> MailDraftPart {
         MailDraftPart(fragment: MailFragment(html: html),
                       body: .text(MailText(blocks: blocks), quoteStartsAt: nil, notices: []))
@@ -300,13 +274,10 @@ final class MailBodyHTMLTests: XCTestCase {
         XCTAssertEqual(MailBodyHTML.message(body: body, signature: nil, quote: original).html, "<p>Hi</p><blockquote>q</blockquote>")
         XCTAssertEqual(MailBodyHTML.message(body: body, signature: nil, quote: original).plain, "Hi\n\n> q")
         XCTAssertEqual(MailBodyHTML.message(body: body, signature: signature, quote: nil).plain, "Hi\n\n-- \nNoor")
-        // Nothing written under a signature and an original is those two, and nothing is made up.
         let silent = MailBodyHTML.message(body: MailText(blocks: []), signature: signature, quote: original)
         XCTAssertEqual(silent.html, "<div>Noor</div><blockquote>q</blockquote>")
         XCTAssertEqual(silent.plain, "-- \nNoor\n\n> q")
     }
-
-    // MARK: The attributed text, as the editor holds it
 
     func testTheEditedTextIsSerialisedThroughItsDraftForm() {
         var text = AttributedString("Hello ")

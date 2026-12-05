@@ -1,34 +1,39 @@
-#if BANANA_MODULE_PODCASTS
 import Foundation
 
-/// Show notes, which arrive as HTML, as text SwiftUI can draw: paragraphs and line breaks kept,
-/// list items as bullets, links still links, entities decoded, everything else dropped.
-///
-/// This replaced WebKit's HTML importer (`NSAttributedString` with `.documentType: .html`). That
-/// importer has to run on the main thread and spins a nested run loop while it loads; called from
-/// the Episode info sheet's body it ran on every render and froze the app. This is plain string
-/// work: fast, and safe off the main thread.
 enum ShowNotes {
+    private static let blockTags: Set<String> = [
+        "br", "p", "div", "blockquote", "section", "h1", "h2", "h3", "h4", "h5", "h6",
+        "table", "tr", "li", "ul", "ol", "hr", "pre",
+    ]
+
     static func attributed(_ html: String) -> AttributedString? {
         let source = html
             .replacing(/<!--[\s\S]*?-->/, with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty else { return nil }
         var builder = Builder()
-        let tag = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>/
+        let tag = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(?:(\s+[^>]*)|(\s*\/))?>/
         let matches = source.matches(of: tag)
         if matches.isEmpty {
-            // Plain text: its line breaks are real.
             builder.appendPlain(decodeEntities(source))
             return builder.result()
         }
+        let hasBlockMarkup = matches.contains { blockTags.contains($0.output.2.lowercased()) }
         var cursor = source.startIndex
-        var skipping: String?   // inside <script> or <style>
+        var skipping: String?
         for match in matches {
-            if skipping == nil { builder.appendHTMLText(decodeEntities(String(source[cursor..<match.range.lowerBound]))) }
+            if skipping == nil {
+                let text = decodeEntities(String(source[cursor..<match.range.lowerBound]))
+                if hasBlockMarkup {
+                    builder.appendHTMLText(text)
+                } else {
+                    builder.appendInlineHTMLText(text)
+                }
+            }
             cursor = match.range.upperBound
             let closing = match.output.1 == "/"
             let name = match.output.2.lowercased()
+            let attrs = match.output.3.map(String.init) ?? ""
             if let skipped = skipping {
                 if closing && name == skipped { skipping = nil }
                 continue
@@ -37,7 +42,9 @@ enum ShowNotes {
             case "script", "style":
                 if !closing { skipping = name }
             case "br":
-                builder.lineBreak()
+                if !closing { builder.lineBreak() }
+            case "hr":
+                if !closing { builder.paragraphBreak() }
             case "p", "div", "blockquote", "section", "h1", "h2", "h3", "h4", "h5", "h6", "table", "tr":
                 builder.paragraphBreak()
             case "li":
@@ -48,16 +55,26 @@ enum ShowNotes {
             case "ul", "ol":
                 builder.lineBreak()
             case "a":
-                builder.link = closing ? nil : href(in: String(match.output.3))
+                builder.link = closing ? nil : href(in: attrs)
+            case "b", "strong":
+                builder.boldDepth = closing ? max(0, builder.boldDepth - 1) : builder.boldDepth + 1
+            case "i", "em":
+                builder.italicDepth = closing ? max(0, builder.italicDepth - 1) : builder.italicDepth + 1
             default:
                 break
             }
         }
-        if skipping == nil { builder.appendHTMLText(decodeEntities(String(source[cursor...]))) }
+        if skipping == nil {
+            let tail = decodeEntities(String(source[cursor...]))
+            if hasBlockMarkup {
+                builder.appendHTMLText(tail)
+            } else {
+                builder.appendInlineHTMLText(tail)
+            }
+        }
         return builder.result()
     }
 
-    /// The link an `<a>` tag points at — web and mail links only.
     static func href(in attributes: String) -> URL? {
         guard let match = attributes.firstMatch(of: /(?i)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/) else { return nil }
         let raw = String(match.output.1 ?? match.output.2 ?? match.output.3 ?? "")
@@ -87,11 +104,18 @@ enum ShowNotes {
 
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    /// Runs of text, laid out the way a browser would: whitespace collapsed, and breaks between
-    /// blocks owed until the next text arrives, so a closing tag at the end adds nothing.
     private struct Builder {
-        var runs: [(text: String, link: URL?)] = []
+        struct Run {
+            var text: String
+            var link: URL?
+            var bold: Bool = false
+            var italic: Bool = false
+        }
+
+        var runs: [Run] = []
         var link: URL?
+        var boldDepth = 0
+        var italicDepth = 0
         private var owedBreaks = 0
         private var atStart = true
         private var endsWithSpace = true
@@ -103,19 +127,33 @@ enum ShowNotes {
             }
             guard !collapsed.isEmpty else { return }
             payBreaks()
-            runs.append((collapsed, link))
+            runs.append(Run(text: collapsed, link: link, bold: boldDepth > 0, italic: italicDepth > 0))
             atStart = false
             endsWithSpace = collapsed.hasSuffix(" ")
         }
 
+        mutating func appendInlineHTMLText(_ text: String) {
+            var normalized = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            if atStart {
+                normalized = String(normalized.drop(while: \.isWhitespace))
+            }
+            guard !normalized.isEmpty else { return }
+            payBreaks()
+            runs.append(Run(text: normalized, link: link, bold: boldDepth > 0, italic: italicDepth > 0))
+            atStart = false
+            endsWithSpace = normalized.last?.isWhitespace ?? false
+        }
+
         mutating func appendPlain(_ text: String) {
-            runs.append((text, nil))
+            runs.append(Run(text: text, link: nil))
             atStart = false
         }
 
         mutating func appendRaw(_ text: String) {
             payBreaks()
-            runs.append((text, nil))
+            runs.append(Run(text: text, link: nil, bold: boldDepth > 0, italic: italicDepth > 0))
             atStart = false
             endsWithSpace = text.hasSuffix(" ")
         }
@@ -128,7 +166,7 @@ enum ShowNotes {
             if let last = runs.indices.last, runs[last].text.hasSuffix(" ") {
                 runs[last].text.removeLast()
             }
-            runs.append((String(repeating: "\n", count: owedBreaks), nil))
+            runs.append(Run(text: String(repeating: "\n", count: owedBreaks), link: nil))
             owedBreaks = 0
             endsWithSpace = true
         }
@@ -138,14 +176,16 @@ enum ShowNotes {
             for run in runs {
                 var piece = AttributedString(run.text)
                 if let url = run.link { piece.link = url }
+                var intent: InlinePresentationIntent = []
+                if run.bold { intent.insert(.stronglyEmphasized) }
+                if run.italic { intent.insert(.emphasized) }
+                if !intent.isEmpty { piece.inlinePresentationIntent = intent }
                 out += piece
             }
-            // Drop trailing whitespace.
             while let last = out.characters.last, last.isWhitespace {
                 out.removeSubrange(out.index(beforeCharacter: out.endIndex)..<out.endIndex)
             }
             guard !out.characters.isEmpty else { return nil }
-            // Bare addresses in the text become links too.
             let plain = String(out.characters)
             if let detector = ShowNotes.linkDetector {
                 for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
@@ -160,4 +200,3 @@ enum ShowNotes {
         }
     }
 }
-#endif

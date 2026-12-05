@@ -2,11 +2,6 @@
 import Foundation
 import UserNotifications
 
-/// The Mac's one notification delegate (set by `DoseReminders.register`), as the iPhone's is
-/// `MealPhotoNotificationDelegate`; both follow `NotificationRoute`. Taken's reminders, event
-/// alerts and bookings show while Banana is in front; "Taken" marks the dose, a reminder's tap
-/// opens the Taken list, an event alert's answer clears it everywhere, and a booking's tap opens
-/// its event on the Plan.
 final class MacNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = MacNotificationDelegate()
 
@@ -18,7 +13,16 @@ final class MacNotificationDelegate: NSObject, UNUserNotificationCenterDelegate 
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler(Self.route(notification).showsInFront ? [.banner, .list, .sound] : [])
+        let route = Self.route(notification)
+        #if !BANANA_PUBLIC
+        if route == .mail {
+            Task { @MainActor in
+                completionHandler(MailPushes.shouldPresentInFront(notification) ? [.banner, .list, .sound] : [])
+            }
+            return
+        }
+        #endif
+        completionHandler(route.showsInFront ? [.banner, .list, .sound] : [])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -32,7 +36,11 @@ final class MacNotificationDelegate: NSObject, UNUserNotificationCenterDelegate 
                 await DoseReminders.handle(response)
                 #endif
             case .openBooking: BookingPushes.opened(response.notification)
-            case .mealPhoto, .nothing: break   // meal photos are the iPhone's
+            case .openMail, .markMailDone, .markMailRead, .dismissMail:
+                #if !BANANA_PUBLIC
+                await MailPushes.handle(response)
+                #endif
+            case .mealPhoto, .nothing: break
             }
             completionHandler()
         }

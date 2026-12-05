@@ -28,7 +28,6 @@ final class AssistantCalendarIdentityTests: XCTestCase {
     func testDayWordsResolveNatively() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
-        // Sunday 22 November 2026, 09:00 local.
         let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 11, day: 22, hour: 9)))
         XCTAssertEqual(AssistantLocalDay.key("tomorrow", now: now, calendar: calendar), "2026-11-23")
         XCTAssertEqual(AssistantLocalDay.key("Thursday", now: now, calendar: calendar), "2026-11-26")

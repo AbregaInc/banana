@@ -1,14 +1,5 @@
 import XCTest
 
-/// Who a message is from: `MessageHeaders.sender`, the one reading, and nothing else takes an
-/// address out of `From` (MAIL-ENGINE 10.8, L12).
-///
-/// A single mailbox or nothing. It answers a mailbox only when Gmail sent exactly one `From`,
-/// its value was not cut, it reads as exactly one mailbox with nothing left over and no group,
-/// the address is one an address may be, and Gmail's own `dmarc=` result, where there is one,
-/// agrees with the From domain. Otherwise there is the unreadable sender, one state however it came
-/// about. **In every shape with more than one mailbox the first is the one a forger chose to put
-/// there**, so no test here, and no code, takes the first of several.
 final class MailSenderTests: XCTestCase {
 
     func testBlockMenuOrdersPersonalProvidersBeforeDomainAndCustomDomainsAfter() {
@@ -31,8 +22,6 @@ final class MailSenderTests: XCTestCase {
         pairs += more
         return MessageHeaders(pairs).sender
     }
-
-    // MARK: - Exactly one mailbox
 
     func testOneMailboxIsTheSenderWithItsNameAsWritten() {
         XCTAssertEqual(sender("Bob Smith <bob@example.com>"), MailAddress(name: "Bob Smith", address: "bob@example.com"))
@@ -61,8 +50,6 @@ final class MailSenderTests: XCTestCase {
         }
     }
 
-    // MARK: - More than one is never the first
-
     func testTwoMailboxesInOneFromAreNoSender() {
         for value in ["Sam <sam@plan.example> <x@evil.example>", "<sam@plan.example>x@evil.example", "a@x.com, b@x.com",
                       "a@x.com; b@x.com", "Sam <sam@plan.example>, Mallory <x@evil.example>"] {
@@ -90,8 +77,6 @@ final class MailSenderTests: XCTestCase {
         XCTAssertNil(sender(#""ceo@victim.example": a@evil.example;"#))
     }
 
-    // MARK: - What is not an address, and what is in quotes
-
     func testAnAddressThatIsNotOneIsNoSender() {
         for value in ["Bob <bob@localhost>", "Bob <bob@>", "Bob <@example.com>", "Bob <bob example@example.com>",
                       "Sam <sam\u{200B}@plan.example>", "Sam <sam\u{FE00}@plan.example>", "Sam <sam\u{3164}@plan.example>",
@@ -101,7 +86,6 @@ final class MailSenderTests: XCTestCase {
         }
     }
 
-    /// Text that could not be read is never put where a sender goes: it may be `Noor <noor@plan.example`.
     func testWhatCouldNotBeReadIsNeverTheSender() {
         XCTAssertNil(sender("Noor <noor@plan.example"))
         XCTAssertNil(sender("Noor noor@z0"))
@@ -113,8 +97,6 @@ final class MailSenderTests: XCTestCase {
         XCTAssertNil(sender("ceo@victim.example a@evil.example"))
         XCTAssertEqual(sender(#""ceo@victim.example" attacker@evil.example"#)?.address, "attacker@evil.example")
     }
-
-    // MARK: - Cut
 
     func testAFromWhoseValueWasCutIsNoSenderEvenWhenItsFirstPartIsAnAddress() {
         let value = "Sam <sam@plan.example>" + String(repeating: " ", count: MessageHeaders.maxValueBytes) + "x"
@@ -128,8 +110,6 @@ final class MailSenderTests: XCTestCase {
         XCTAssertNil(h.sender)
         XCTAssertEqual(h.fromHeaderCount, 1)
     }
-
-    // MARK: - Gmail's own DMARC result
 
     private func gmail(_ results: String) -> String { "mx.google.com; " + results }
 
@@ -165,7 +145,6 @@ final class MailSenderTests: XCTestCase {
         XCTAssertEqual(sender("Sam <sam@plan.example>", auth: gmail("spf=pass smtp.mailfrom=sam@plan.example"))?.address, "sam@plan.example")
         XCTAssertEqual(sender("Sam <sam@plan.example>", auth: "mx.other.example; dmarc=pass header.from=evil.example")?.address,
                        "sam@plan.example", "another server's header is not what Gmail read")
-        // And only the first header: a second, whatever it says, is not consulted.
         XCTAssertEqual(sender("Sam <sam@plan.example>", auth: gmail("spf=pass"),
                               more: [("Authentication-Results", gmail("dmarc=pass header.from=evil.example"))])?.address,
                        "sam@plan.example")
@@ -176,8 +155,6 @@ final class MailSenderTests: XCTestCase {
         XCTAssertNil(sender("Sam <sam@plan.example>", auth: long), "what Gmail said about whose it is cannot be read")
     }
 
-    // MARK: - Past the cut
-
     func testASenderPastTheLineLimitIsStillTheSenderAndAnAuthenticationHeaderPastItIsNotRead() {
         let padding = (0..<MessageHeaders.maxLines).map { ("Received", "hop \($0)") }
         let h = MessageHeaders(padding + [("From", "Sam <sam@plan.example>"),
@@ -186,10 +163,6 @@ final class MailSenderTests: XCTestCase {
         XCTAssertNil(h.field("Authentication-Results"))
     }
 
-    // MARK: - Not the first of anything
-
-    /// The mailboxes of a `From` list stay readable for what they are, a list; but the reading
-    /// that is the sender is a different thing, and it is nil wherever the list is not one.
     func testTheListAndTheSenderAreDifferentReadings() {
         let h = MessageHeaders([("From", "Sam <sam@plan.example> <x@evil.example>")])
         XCTAssertEqual(h.addresses("From").mailboxes.map(\.address), ["sam@plan.example", "x@evil.example"])

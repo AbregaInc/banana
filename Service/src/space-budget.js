@@ -1,4 +1,3 @@
-// Account-owned SQLite storage. Both adapters install the same counters in the space transaction.
 export function spaceLimits(env = {}) {
   function limit(name, fallback) {
     if (env[name] == null || env[name] === "") return fallback;
@@ -58,8 +57,6 @@ export function prepareBudget(port) {
     port.exec(`CREATE TRIGGER IF NOT EXISTS upload_budget_${op} AFTER ${op} ON blob_uploads
       WHEN NOT EXISTS (SELECT 1 FROM recycled_files WHERE sha=${row}.sha) BEGIN
       UPDATE upload_usage SET files=files${sign}1,bytes=bytes${sign}${row}.size WHERE singleton=1; END`);
-    // A restore already paid for the bytes while they were in the recycle bin. If the
-    // retention period ends first, move the charge to its still-live reservation.
     port.exec(`CREATE TRIGGER IF NOT EXISTS recycled_upload_${op} AFTER ${op} ON recycled_files
       WHEN EXISTS (SELECT 1 FROM blob_uploads WHERE sha=${row}.sha) BEGIN
       UPDATE upload_usage SET files=files${opposite}1,
@@ -67,8 +64,6 @@ export function prepareBudget(port) {
   }
 }
 
-// Called inside the space transaction. Existing large histories remain readable during migration.
-// A withdrawal can remove rows on either side of a watermark. The triggers count only its finished side.
 export function advanceBudget(port) {
   const cursor = port.exec("SELECT * FROM space_usage_backfill WHERE singleton=1")[0];
   if (!cursor) return true;

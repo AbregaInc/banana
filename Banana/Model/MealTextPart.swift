@@ -1,8 +1,5 @@
 import Foundation
 
-/// A meal's part of the day. The Plan's own: reminders and Taken items can be due after one
-/// (`TimingAnchor.Moment.meal`), with or without the Food module. The meals people name, and when
-/// each usually happens.
 enum MealTextPart: String, CaseIterable, Codable, Sendable {
     case breakfast, brunch, lunch, snack, dinner, dessert, lateNight
 
@@ -18,7 +15,6 @@ enum MealTextPart: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    /// The time a meal of this kind is filed at when nothing says otherwise.
     var clock: (hour: Int, minute: Int) {
         switch self {
         case .breakfast: (8, 0)
@@ -31,7 +27,6 @@ enum MealTextPart: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    /// The words that name it, longest first so "late night" wins over "night".
     var words: [String] {
         switch self {
         case .breakfast: ["breakfast", "brekkie"]

@@ -1,7 +1,5 @@
 name: Performance contract
 on:
-  # Paused at the owner's request: not ready for GitHub execution yet.
-  # The workflow is also disabled in GitHub Actions. Re-enable explicitly when ready.
   workflow_dispatch:
 permissions:
   contents: read

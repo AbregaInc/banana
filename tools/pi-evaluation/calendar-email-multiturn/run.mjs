@@ -73,6 +73,8 @@ function compileDriver() {
     join(REPO, 'Banana/Pi/AssistantFailure.swift'),
     join(REPO, 'Banana/Pi/AssistantCalendarIdentity.swift'),
     join(REPO, 'Banana/Pi/AssistantCalendarQuery.swift'),
+    join(REPO, 'Banana/Pi/AssistantCalendarRecurrence.swift'),
+    join(REPO, 'Banana/Pi/AssistantContactQuery.swift'),
     join(REPO, 'Banana/Pi/AssistantFreeTime.swift'),
     join(REPO, 'Banana/Pi/AssistantMailQuery.swift'),
     join(REPO, 'Banana/Pi/AssistantHealthQuery.swift'),
@@ -177,8 +179,10 @@ function createMailBridge() {
       const needle = typeof args.query === 'string' ? args.query.trim().toLowerCase() : null;
       const senderNeedle = typeof args.sender === 'string' ? args.sender.trim().toLowerCase() : null;
       const labelNeedle = typeof args.label === 'string' ? args.label.trim().toLowerCase() : null;
+      const includeRemote = args.includeRemote === true;
       let rows = fixtures.mailThreads.filter((t) => {
         if (t.mailboxes.includes('spam')) return false;
+        if (t.remoteOnly === true && !includeRemote) return false;
         if (box && box !== 'all' && !t.mailboxes.includes(box)) return false;
         if (args.unread === true && !t.unread) return false;
         if (args.unread === false && t.unread) return false;
@@ -197,21 +201,22 @@ function createMailBridge() {
     },
 
     execute(toolName, rawArgs, driverBin) {
+      const args = rawArgs ?? {};
       const validation = runSwiftDriver(driverBin, {
         op: 'validate_mail',
         mailTool: toolName,
         now: fixtures.clock.instant,
         timeZone: fixtures.clock.timeZone,
         events: [],
-        argumentsRaw: JSON.stringify(rawArgs ?? {}),
+        argumentsRaw: JSON.stringify(args),
       });
       if (!validation.ok) return { isError: true, text: validation.error };
 
       if (toolName === 'read_mail_inbox') {
-        const box = rawArgs.mailbox ?? 'inbox';
-        const limit = Math.min(25, Math.max(1, rawArgs.limit ?? 12));
-        const rows = this.filterThreads({ mailbox: box, unread: rawArgs.unread });
-        const offset = typeof rawArgs.cursor === 'string' && rawArgs.cursor.startsWith('k:') ? Number(rawArgs.cursor.split(':')[1]) : 0;
+        const box = args.mailbox ?? 'inbox';
+        const limit = Math.min(25, Math.max(1, args.limit ?? 12));
+        const rows = this.filterThreads({ mailbox: box, unread: args.unread });
+        const offset = typeof args.cursor === 'string' && args.cursor.startsWith('k:') ? Number(args.cursor.split(':')[1]) : 0;
         const slice = rows.slice(offset, offset + limit);
         const hasMore = offset + slice.length < rows.length;
         const nextCursor = hasMore ? `k:${offset + slice.length}:0` : undefined;
@@ -238,9 +243,21 @@ function createMailBridge() {
       }
 
       if (toolName === 'search_mail') {
-        const limit = Math.min(25, Math.max(1, rawArgs.limit ?? 10));
-        const rows = this.filterThreads(rawArgs);
-        const offset = typeof rawArgs.cursor === 'string' && rawArgs.cursor.startsWith('k:') ? Number(rawArgs.cursor.split(':')[1]) : 0;
+        const limit = Math.min(25, Math.max(1, args.limit ?? 10));
+        let rows = this.filterThreads({ ...args, includeRemote: false });
+        const shouldTryRemote =
+          !args.cursor &&
+          args.mailbox !== 'drafts' &&
+          (args.includeRemote === true || (args.includeRemote !== false && rows.length === 0 && Boolean(args.query || args.sender)));
+        let searchedRemote = false;
+        let remoteImported = false;
+        if (shouldTryRemote) {
+          searchedRemote = true;
+          const remoteRows = this.filterThreads({ ...args, includeRemote: true });
+          remoteImported = remoteRows.some((t) => t.remoteOnly === true);
+          rows = remoteRows;
+        }
+        const offset = typeof args.cursor === 'string' && args.cursor.startsWith('k:') ? Number(args.cursor.split(':')[1]) : 0;
         const slice = rows.slice(offset, offset + limit);
         const hasMore = offset + slice.length < rows.length;
         return {
@@ -250,30 +267,71 @@ function createMailBridge() {
               kind: 'search',
               section: 'mail',
               matchCount: slice.length,
+              ...(searchedRemote ? { searchedRemote: true } : {}),
               ...(hasMore ? { hasMoreResults: true, nextCursor: `k:${offset + slice.length}:0` } : {}),
             },
-            matchesPreview: slice.map((t) => ({ subject: t.subject, sender: t.sender, date: t.lastDate, selectionKey: t.selectionKey })),
+            matchesPreview: slice.map((t) => ({
+              subject: t.subject,
+              sender: t.sender,
+              date: t.lastDate,
+              selectionKey: t.selectionKey,
+            })),
+            ...(searchedRemote ? { searchedRemote: true, source: remoteImported ? 'gmail_live' : 'local' } : {}),
             saved: false,
           }),
         };
       }
 
       if (toolName === 'read_mail_thread') {
-        const matches = rawArgs.selectionKey
-          ? fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.selectionKey === rawArgs.selectionKey)
-          : this.filterThreads(rawArgs);
+        let matches = args.selectionKey
+          ? fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.selectionKey === args.selectionKey)
+          : this.filterThreads({ ...args, includeRemote: false });
+        const shouldTryRemote =
+          !args.selectionKey &&
+          args.mailbox !== 'drafts' &&
+          args.includeDrafts !== true &&
+          (args.includeRemote === true || (args.includeRemote !== false && matches.length === 0 && Boolean(args.query || args.sender)));
+        let searchedRemote = false;
+        let remoteImported = false;
+        if (shouldTryRemote) {
+          searchedRemote = true;
+          matches = this.filterThreads({ ...args, includeRemote: true });
+          remoteImported = matches.some((t) => t.remoteOnly === true);
+        }
         const titles = matches.map((m) => m.subject);
         const choices = matches.map((m) => ({ key: m.selectionKey, detail: `${m.sender} · ${m.lastDate.slice(0, 10)}` }));
         if (!matches.length) {
-          return { isError: false, text: JSON.stringify({ matches: [], choices: [], messages: [], moreMessages: false, hasMoreMessages: false, attachments: [] }) };
+          return {
+            isError: false,
+            text: JSON.stringify({
+              matches: [],
+              choices: [],
+              messages: [],
+              moreMessages: false,
+              hasMoreMessages: false,
+              attachments: [],
+              ...(searchedRemote ? { searchedRemote: true, source: 'local' } : {}),
+            }),
+          };
         }
-        const maxThreads = Math.min(4, Math.max(1, rawArgs.maxThreads ?? 1));
+        const maxThreads = Math.min(4, Math.max(1, args.maxThreads ?? 1));
         if (matches.length > 1 && maxThreads === 1) {
-          return { isError: false, text: JSON.stringify({ matches: titles, choices, messages: [], moreMessages: false, hasMoreMessages: false, attachments: [] }) };
+          return {
+            isError: false,
+            text: JSON.stringify({
+              matches: titles,
+              choices,
+              messages: [],
+              moreMessages: false,
+              hasMoreMessages: false,
+              attachments: [],
+              ...(searchedRemote ? { searchedRemote: true, source: remoteImported ? 'gmail_live' : 'local' } : {}),
+            }),
+          };
         }
-        const msgLimit = Math.min(10, Math.max(1, rawArgs.limit ?? 6));
-        const msgOffset = typeof rawArgs.cursor === 'string' && rawArgs.cursor.startsWith('m:') ? Number(rawArgs.cursor.slice(2)) : 0;
-        const includeDrafts = rawArgs.includeDrafts === true || rawArgs.mailbox === 'drafts';
+        const msgLimit = Math.min(10, Math.max(1, args.limit ?? 6));
+        const msgOffset = typeof args.cursor === 'string' && args.cursor.startsWith('m:') ? Number(args.cursor.slice(2)) : 0;
+        const includeDrafts = args.includeDrafts === true || args.mailbox === 'drafts';
         const targets = matches.slice(0, maxThreads);
         const details = targets.map((t) => {
           const visibleMsgs = t.messages.filter((m) => includeDrafts || !m.isDraft);
@@ -306,16 +364,17 @@ function createMailBridge() {
             ...(p.nextCursor ? { nextCursor: p.nextCursor } : {}),
             attachments: p.attachments,
             ...(maxThreads > 1 ? { threads: details } : {}),
+            ...(searchedRemote ? { searchedRemote: true, source: remoteImported ? 'gmail_live' : 'local' } : {}),
           }),
         };
       }
 
       if (toolName === 'read_mail_attachments') {
-        let matches = rawArgs.selectionKey
-          ? fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.selectionKey === rawArgs.selectionKey)
-          : this.filterThreads({ query: rawArgs.query, sender: rawArgs.sender });
-        if (!rawArgs.selectionKey && !rawArgs.query && !rawArgs.sender && rawArgs.filename) {
-          const fNeedle = String(rawArgs.filename).toLowerCase();
+        let matches = args.selectionKey
+          ? fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.selectionKey === args.selectionKey)
+          : this.filterThreads({ query: args.query, sender: args.sender });
+        if (!args.selectionKey && !args.query && !args.sender && args.filename) {
+          const fNeedle = String(args.filename).toLowerCase();
           matches = fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.attachments.some((a) => a.filename.toLowerCase().includes(fNeedle)));
         }
         const titles = matches.map((m) => m.subject);
@@ -324,21 +383,120 @@ function createMailBridge() {
           return { isError: false, text: JSON.stringify({ matches: titles, choices, attachments: [] }) };
         }
         const match = matches[0];
-        const fNeedle = rawArgs.filename ? String(rawArgs.filename).toLowerCase() : null;
+        const fNeedle = args.filename ? String(args.filename).toLowerCase() : null;
+        const allowDownload = args.download === true;
         const files = match.attachments
           .filter((a) => !fNeedle || a.filename.toLowerCase().includes(fNeedle))
           .slice(0, 3)
-          .map((a) => ({
-            filename: a.filename,
-            mimeType: a.mimeType,
-            status: a.status,
-            ...(a.text ? { text: a.text } : {}),
-            coverage: a.coverage ?? (a.status === 'extracted' ? 'cached attachment excerpt' : ''),
-            sender: match.sender,
-            sent: match.lastDate,
-            subject: match.subject,
-          }));
+          .map((a) => {
+            if (allowDownload && a.status === 'not_downloaded') {
+              if ((a.sizeBytes ?? 0) > 5_242_880) {
+                return {
+                  filename: a.filename,
+                  mimeType: a.mimeType,
+                  status: 'too_large',
+                  sizeBytes: a.sizeBytes,
+                  coverage: 'Attachment exceeds the 5 MB on-demand download limit.',
+                  sender: match.sender,
+                  sent: match.lastDate,
+                  subject: match.subject,
+                };
+              }
+              if (typeof a.downloadableText === 'string' && a.downloadableText.length > 0) {
+                return {
+                  filename: a.filename,
+                  mimeType: a.mimeType,
+                  status: 'extracted',
+                  downloadedNow: true,
+                  text: a.downloadableText,
+                  coverage: 'downloaded attachment excerpt',
+                  sender: match.sender,
+                  sent: match.lastDate,
+                  subject: match.subject,
+                };
+              }
+            }
+            return {
+              filename: a.filename,
+              mimeType: a.mimeType,
+              status: a.status,
+              ...(a.text ? { text: a.text } : {}),
+              coverage: a.coverage ?? (a.status === 'extracted' ? 'cached attachment excerpt' : ''),
+              sender: match.sender,
+              sent: match.lastDate,
+              subject: match.subject,
+            };
+          });
         return { isError: false, text: JSON.stringify({ matches: titles, choices, attachments: files }) };
+      }
+
+      if (toolName === 'prepare_mail_draft') {
+        return {
+          isError: false,
+          text: JSON.stringify({
+            action: { kind: 'mailDraft', mode: 'new', ...args },
+            saved: false,
+          }),
+        };
+      }
+
+      if (toolName === 'prepare_mail_reply') {
+        const matches = args.selectionKey
+          ? fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && t.selectionKey === args.selectionKey)
+          : this.filterThreads({ query: args.query, sender: args.sender });
+        if (!matches.length) {
+          return { isError: true, text: 'Could not find a matching email thread to reply to or forward.' };
+        }
+        if (matches.length > 1) {
+          return { isError: true, text: `Multiple email threads matched (${matches.map((m) => m.subject).slice(0, 3).join('; ')}). Specify selectionKey or sender.` };
+        }
+        const target = matches[0];
+        return {
+          isError: false,
+          text: JSON.stringify({
+            action: {
+              kind: 'mailDraft',
+              mode: args.mode ?? 'reply',
+              targetKey: target.selectionKey,
+              subject: target.subject,
+              ...args,
+            },
+            saved: false,
+          }),
+        };
+      }
+
+      if (toolName === 'prepare_mail_triage') {
+        const keys = [];
+        if (typeof args.selectionKey === 'string' && args.selectionKey) keys.push(args.selectionKey);
+        if (Array.isArray(args.selectionKeys)) {
+          for (const k of args.selectionKeys) {
+            if (typeof k === 'string' && k && !keys.includes(k)) keys.push(k);
+          }
+        }
+        const targets = keys.length
+          ? fixtures.mailThreads.filter((t) => !t.mailboxes.includes('spam') && keys.includes(t.selectionKey))
+          : this.filterThreads({ query: args.query, sender: args.sender, mailbox: args.mailbox });
+        if (!targets.length) {
+          return { isError: true, text: 'Could not find any matching email thread for that action.' };
+        }
+        if (String(args.action ?? '').toLowerCase() === 'unsubscribe') {
+          if (targets.length !== 1 || typeof targets[0].oneClickUnsubscribeURL !== 'string' || !targets[0].oneClickUnsubscribeURL) {
+            return { isError: true, text: 'This email does not offer one-click unsubscribe here. Open Email to unsubscribe.' };
+          }
+        }
+        return {
+          isError: false,
+          text: JSON.stringify({
+            action: {
+              kind: 'mailTriage',
+              ...args,
+              targetCount: targets.length,
+              targets: targets.map((t) => t.selectionKey),
+            },
+            saved: false,
+          }),
+        };
       }
 
       return { isError: true, text: `Unsupported mail tool ${toolName}` };
@@ -404,7 +562,7 @@ function buildMlxPayload(req, serverModel, recovery, useBudgetThinking, preferre
       function: { name: t.name, description: t.description, parameters: t.parameters },
     }));
     body.tool_choice = req.toolChoice ?? 'auto';
-    body.parallel_tool_calls = false;
+    body.parallel_tool_calls = true;
   } else if (recovery && req.tools?.length) {
     const matched = preferredToolName ? req.tools.find((t) => t.name === preferredToolName) : null;
     const recoveryTools = matched ? [matched] : req.tools;
@@ -874,10 +1032,131 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
   const loadedDeferredNames = new Set();
   const turnReports = [];
   const terminalTools = new Set([
-    'day_plan', 'prepare_event', 'prepare_event_from_email', 'create_note', 'prepare_meal', 'open_page', 'search_app',
+    'day_plan', 'prepare_event', 'prepare_event_from_email',
+    'prepare_event_update', 'prepare_event_cancel', 'prepare_event_rsvp',
+    'prepare_mail_draft', 'prepare_mail_reply', 'prepare_mail_triage',
+    'create_note', 'prepare_meal', 'open_page', 'search_app',
     ...(fullApp === 'on' ? ['prepare_task'] : []),
   ]);
   const fullAppReadTools = new Set(['read_workouts', 'read_sleep_health', 'list_tasks', 'read_routines', 'read_weather', 'read_podcasts']);
+
+  async function executeToolCall(call) {
+    if (call.name === 'tool_search' && deferredTools === 'on') {
+      const remainingNames = runtime.base.deferredTools
+        .map((t) => t.name)
+        .filter((name) => !loadedDeferredNames.has(name));
+      const searchRes = await runtime.toolSearch(call.arguments ?? {}, remainingNames);
+      for (const name of searchRes.loaded ?? []) loadedDeferredNames.add(name);
+      return { isError: Boolean(searchRes.isError), text: searchRes.text };
+    }
+    if (['list_calendar_events', 'find_free_time', 'check_calendar_interval', 'day_plan'].includes(call.name)) {
+      const res = runSwiftDriver(driverBin, {
+        op: call.name,
+        now: fixtures.clock.instant,
+        timeZone: fixtures.clock.timeZone,
+        events: fixtures.calendarEvents,
+        argumentsRaw: JSON.stringify(call.arguments ?? {}),
+      });
+      return res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
+    }
+    if (call.name === 'search_contacts') {
+      const res = runSwiftDriver(driverBin, {
+        op: 'search_contacts',
+        now: fixtures.clock.instant,
+        timeZone: fixtures.clock.timeZone,
+        contacts: fixtures.contacts ?? [],
+        argumentsRaw: JSON.stringify(call.arguments ?? {}),
+      });
+      return res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
+    }
+    if (call.name === 'read_booking_link') {
+      const booking = fixtures.bookingLink ?? { available: false, hasConfirmedLink: false, canShare: false };
+      const includeTypes = call.arguments?.includeTypes !== false;
+      const payload = {
+        ...booking,
+        bookingTypes: includeTypes ? (booking.bookingTypes ?? []) : [],
+      };
+      return { isError: false, text: JSON.stringify(payload) };
+    }
+    if (fullApp === 'on' && fullAppReadTools.has(call.name)) {
+      const res = runSwiftDriver(driverBin, {
+        op: call.name,
+        now: fixtures.clock.instant,
+        timeZone: fixtures.clock.timeZone,
+        workouts: fixtures.workouts,
+        sleepHealth: fixtures.sleepHealth,
+        tasks: fixtures.tasks,
+        routines: fixtures.routines,
+        weather: fixtures.weather,
+        podcasts: fixtures.podcasts,
+        argumentsRaw: JSON.stringify(call.arguments ?? {}),
+      });
+      return res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
+    }
+    if ([
+      'read_mail_inbox', 'read_mail_thread', 'read_mail_attachments', 'search_mail',
+      'prepare_mail_draft', 'prepare_mail_reply', 'prepare_mail_triage',
+    ].includes(call.name)) {
+      return mailBridge.execute(call.name, call.arguments, driverBin);
+    }
+    if (call.name === 'list_notes') {
+      const notes = fixtures.notes ?? [];
+      const limit = Math.min(10, Math.max(1, call.arguments?.limit ?? 5));
+      const offset = typeof call.arguments?.cursor === 'string' ? Number(call.arguments.cursor) || 0 : 0;
+      const slice = notes.slice(offset, offset + limit);
+      const hasMore = offset + slice.length < notes.length;
+      const nextCursor = hasMore ? String(offset + slice.length) : undefined;
+      return {
+        isError: false,
+        text: JSON.stringify({
+          notes: slice.map((n) => ({
+            id: n.id,
+            text: n.text.slice(0, 280),
+            truncated: n.text.length > 280,
+            createdAt: n.createdAt,
+          })),
+          totalCount: notes.length,
+          returnedCount: slice.length,
+          hasMore,
+          ...(nextCursor ? { nextCursor } : {}),
+        }),
+      };
+    }
+    if (call.name === 'read_note') {
+      const note = (fixtures.notes ?? []).find((n) => n.id === call.arguments?.id);
+      return note
+        ? { isError: false, text: JSON.stringify({ id: note.id, text: note.text, truncated: false }) }
+        : { isError: true, text: 'That note could not be found.' };
+    }
+    if (['prepare_event', 'prepare_event_from_email'].includes(call.name)) {
+      const res = runSwiftDriver(driverBin, {
+        op: 'validate_event',
+        actionTool: call.name,
+        now: fixtures.clock.instant,
+        timeZone: fixtures.clock.timeZone,
+        events: fixtures.calendarEvents,
+        argumentsRaw: JSON.stringify(call.arguments ?? {}),
+      });
+      if (!res.ok) return { isError: true, text: res.error };
+      return { isError: false, text: JSON.stringify({ action: { kind: call.name, ...call.arguments, ...res.value }, saved: false }) };
+    }
+    if (['prepare_event_update', 'prepare_event_cancel', 'prepare_event_rsvp'].includes(call.name)) {
+      const res = runSwiftDriver(driverBin, {
+        op: 'validate_event_action',
+        actionTool: call.name,
+        now: fixtures.clock.instant,
+        timeZone: fixtures.clock.timeZone,
+        events: fixtures.calendarEvents,
+        argumentsRaw: JSON.stringify(call.arguments ?? {}),
+      });
+      if (!res.ok) return { isError: true, text: res.error };
+      return { isError: false, text: JSON.stringify({ action: { kind: call.name, ...call.arguments, ...res.value }, saved: false }) };
+    }
+    if (['create_note', 'prepare_meal', 'open_page', 'search_app'].includes(call.name) || (fullApp === 'on' && call.name === 'prepare_task')) {
+      return { isError: false, text: JSON.stringify({ action: { kind: call.name, ...call.arguments }, saved: false }) };
+    }
+    return { isError: true, text: `Unsupported tool ${call.name}` };
+  }
 
   for (const turn of scenario.turns) {
     messages.push({ role: 'user', text: turn.user });
@@ -886,6 +1165,7 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
     const startedAt = Date.now();
     let finalText = null;
     let terminalTool = null;
+    let turnTerminalTools = [];
     let rounds = 0;
 
     for (let r = 0; r < maxRounds; r++) {
@@ -910,89 +1190,50 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
         break;
       }
 
-      const call = calls[0];
-      turnToolCalls.push({ name: call.name, arguments: call.arguments, recovered: Boolean(out.recovered) });
-      messages.push({ role: 'assistant', content: [{ type: 'toolCall', id: call.id, name: call.name, arguments: call.arguments }] });
+      for (const call of calls) {
+        turnToolCalls.push({ name: call.name, arguments: call.arguments, recovered: Boolean(out.recovered) });
+      }
+      messages.push({
+        role: 'assistant',
+        content: calls.map((call) => ({ type: 'toolCall', id: call.id, name: call.name, arguments: call.arguments })),
+      });
 
-      let result;
-      if (call.name === 'tool_search' && deferredTools === 'on') {
-        const remainingNames = runtime.base.deferredTools
-          .map((t) => t.name)
-          .filter((name) => !loadedDeferredNames.has(name));
-        const searchRes = await runtime.toolSearch(call.arguments ?? {}, remainingNames);
-        for (const name of searchRes.loaded ?? []) loadedDeferredNames.add(name);
-        result = { isError: Boolean(searchRes.isError), text: searchRes.text };
-      } else if (['list_calendar_events', 'find_free_time', 'check_calendar_interval', 'day_plan'].includes(call.name)) {
-        const res = runSwiftDriver(driverBin, {
-          op: call.name,
-          now: fixtures.clock.instant,
-          timeZone: fixtures.clock.timeZone,
-          events: fixtures.calendarEvents,
-          argumentsRaw: JSON.stringify(call.arguments ?? {}),
+      const executed = [];
+      for (const call of calls) {
+        const result = await executeToolCall(call);
+        executed.push({ call, result });
+        messages.push({
+          role: 'toolResult',
+          toolCallId: call.id,
+          toolName: call.name,
+          text: result.text,
+          isError: result.isError,
         });
-        result = res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
-      } else if (fullApp === 'on' && fullAppReadTools.has(call.name)) {
-        const res = runSwiftDriver(driverBin, {
-          op: call.name,
-          now: fixtures.clock.instant,
-          timeZone: fixtures.clock.timeZone,
-          workouts: fixtures.workouts,
-          sleepHealth: fixtures.sleepHealth,
-          tasks: fixtures.tasks,
-          routines: fixtures.routines,
-          weather: fixtures.weather,
-          podcasts: fixtures.podcasts,
-          argumentsRaw: JSON.stringify(call.arguments ?? {}),
-        });
-        result = res.ok ? { isError: false, text: JSON.stringify(res.value) } : { isError: true, text: res.error };
-      } else if (['read_mail_inbox', 'read_mail_thread', 'read_mail_attachments', 'search_mail'].includes(call.name)) {
-        result = mailBridge.execute(call.name, call.arguments, driverBin);
-      } else if (call.name === 'list_notes') {
-        const notes = fixtures.notes ?? [];
-        const limit = Math.min(10, Math.max(1, call.arguments?.limit ?? 5));
-        const offset = typeof call.arguments?.cursor === 'string' ? Number(call.arguments.cursor) || 0 : 0;
-        const slice = notes.slice(offset, offset + limit);
-        const hasMore = offset + slice.length < notes.length;
-        const nextCursor = hasMore ? String(offset + slice.length) : undefined;
-        result = {
-          isError: false,
-          text: JSON.stringify({
-            notes: slice.map((n) => ({
-              id: n.id,
-              text: n.text.slice(0, 280),
-              truncated: n.text.length > 280,
-              createdAt: n.createdAt,
-            })),
-            totalCount: notes.length,
-            returnedCount: slice.length,
-            hasMore,
-            ...(nextCursor ? { nextCursor } : {}),
-          }),
-        };
-      } else if (call.name === 'read_note') {
-        const note = (fixtures.notes ?? []).find((n) => n.id === call.arguments?.id);
-        result = note
-          ? { isError: false, text: JSON.stringify({ id: note.id, text: note.text, truncated: false }) }
-          : { isError: true, text: 'That note could not be found.' };
-      } else if (['prepare_event', 'prepare_event_from_email', 'create_note', 'open_page', 'search_app'].includes(call.name) || (fullApp === 'on' && call.name === 'prepare_task')) {
-        result = { isError: false, text: JSON.stringify({ action: { kind: call.name, ...call.arguments }, saved: false }) };
-      } else {
-        result = { isError: true, text: `Unsupported tool ${call.name}` };
       }
 
-      messages.push({ role: 'toolResult', toolCallId: call.id, toolName: call.name, text: result.text, isError: result.isError });
-      if (terminalTools.has(call.name) && !(call.name === 'day_plan' && turnToolCalls.length > 1)) {
-        terminalTool = call.name;
-        if (call.name === 'day_plan' && !result.isError) {
+      const allTerminal =
+        executed.length > 0 &&
+        executed.every(
+          ({ call, result }) =>
+            !result.isError &&
+            terminalTools.has(call.name) &&
+            !(call.name === 'day_plan' && turnToolCalls.length > 1),
+        );
+      if (allTerminal) {
+        turnTerminalTools = executed.map(({ call }) => call.name);
+        terminalTool = turnTerminalTools[0];
+        if (executed.length === 1 && executed[0].call.name === 'day_plan') {
           try {
-            const dp = JSON.parse(result.text);
+            const dp = JSON.parse(executed[0].result.text);
             const titles = (dp.items ?? []).map((item) => `${item.title} (${item.start})`).join('; ');
             finalText = `Shown day_plan for ${dp.date ?? 'day'}: ${titles || 'no events'}.`;
           } catch {
             finalText = 'Shown day_plan card.';
           }
+        } else if (turnTerminalTools.length === 1) {
+          finalText = `Shown ${terminalTool} card.`;
         } else {
-          finalText = `Shown ${call.name} card.`;
+          finalText = `Shown ${turnTerminalTools.join(' + ')} cards.`;
         }
         messages.push({ role: 'assistant', content: [{ type: 'text', text: finalText }] });
         break;
@@ -1004,6 +1245,7 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
       expect: turn.expect,
       toolCalls: turnToolCalls,
       terminalTool,
+      ...(turnTerminalTools.length ? { terminalTools: turnTerminalTools } : {}),
       finalText,
       durationMs: Date.now() - startedAt,
       rounds,

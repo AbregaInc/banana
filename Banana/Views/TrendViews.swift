@@ -2,10 +2,7 @@
 import SwiftUI
 import Charts
 
-// MARK: - Grouping and formatting
-
 extension MetricKind {
-    /// Where a metric sits on the Trends page.
     enum TrendGroup: String, CaseIterable, Identifiable {
         case activity = "Activity"
         case heart = "Heart & recovery"
@@ -22,7 +19,6 @@ extension MetricKind {
     }
 
     #if DEBUG
-    /// `--trend <trendID>`: open that metric's trend (layout harness, phone and Mac).
     static var launchArgument: MetricKind? {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "--trend"), i + 1 < args.count else { return nil }
@@ -30,12 +26,10 @@ extension MetricKind {
     }
     #endif
 
-    /// Height doesn't trend. Grouped as the Trends page shows them: activity first.
     static var trendKinds: [MetricKind] {
         TrendGroup.allCases.flatMap { group in allCases.filter { $0.trendGroup == group && $0 != .height } }
     }
 
-    /// A value split for `StatValue`, with "/day" on totals: ("20,899", "/day"), ("850", "kcal/day").
     func trendValue(_ value: Double?) -> (value: String?, unit: String?) {
         guard let value else { return (nil, nil) }
         let parts = StatValue.split(format(value))
@@ -53,7 +47,6 @@ extension MetricTrend {
         }
     }
 
-    /// "↑ 19%", "↓ 4%", "Flat" — nil when there's nothing to compare.
     var changeText: String? {
         guard let change, let direction else { return nil }
         switch direction {
@@ -64,7 +57,6 @@ extension MetricTrend {
     }
 }
 
-/// The trends shown for a period, from the synced daily series — the same on the phone and Mac.
 @MainActor enum TrendsData {
     static func trends(_ health: HealthKitStore, current: TrendSpan, previous: TrendSpan,
                        now: Date = Date()) -> [MetricTrend] {
@@ -78,9 +70,6 @@ extension MetricTrend {
     }
 }
 
-// MARK: - Pieces
-
-/// "↑ 19%" in the colour of good or bad news.
 struct TrendChangeBadge: View {
     let trend: MetricTrend
 
@@ -91,7 +80,6 @@ struct TrendChangeBadge: View {
     }
 }
 
-/// Two windows drawn over each other: this one in colour, the one before faded behind it.
 struct TrendSparkline: View {
     let current: [MetricTrends.ChartPoint]
     let previous: [MetricTrends.ChartPoint]
@@ -127,8 +115,6 @@ struct TrendSparkline: View {
     }
 }
 
-/// One metric in a list: this window's value, how it compares, and the two windows drawn over
-/// each other.
 struct TrendCard: View {
     let trend: MetricTrend
     let daily: [MetricPoint]
@@ -170,17 +156,12 @@ struct TrendCard: View {
 }
 
 extension MetricKind {
-    /// Flat text for a value with its per-day unit: "17,578/day".
     func trendText(_ value: Double) -> String {
         let parts = trendValue(value)
         return [parts.value, parts.unit].compactMap { $0 }.joined(separator: parts.unit?.hasPrefix("/") == true ? "" : " ")
     }
 }
 
-// MARK: - A metric in full
-
-/// One metric: the window you pick drawn against the one before it, what each came to, and
-/// every window side by side — this week's move next to this year's.
 struct TrendDetailView: View {
     @EnvironmentObject private var health: HealthKitStore
     let kind: MetricKind
@@ -195,8 +176,6 @@ struct TrendDetailView: View {
         let ladder = MetricTrends.ladder(kind, daily: daily, calendar: .app, now: now)
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.xl) {
-                // No span picker here: Review's switch is the app's one (`ReviewSpan`), and this
-                // opens on the span it was set to. "Every window" below still compares them all.
                 headline(trend)
                 chart(trend, daily: daily)
                     .frame(height: 220)
@@ -237,7 +216,6 @@ struct TrendDetailView: View {
         }
     }
 
-    /// The window in colour, the one before it dashed, on the same days of the axis.
     private func chart(_ trend: MetricTrend, daily: [MetricPoint]) -> some View {
         let points = MetricTrends.overlay(kind, daily: daily, current: trend.current, previous: trend.previous,
                                           bucketDays: window.chartBucketDays, calendar: .app)
@@ -269,7 +247,6 @@ struct TrendDetailView: View {
 
     private func stats(_ trend: MetricTrend) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: DS.Space.s)], spacing: DS.Space.s) {
-            // The averages and the change are the headline's; the tiles add only what it doesn't say.
             tile(kind.isCumulative ? "Days recorded" : "Readings", "\(trend.currentReadings) vs \(trend.previousReadings)")
             if let today = trend.today {
                 tile("Today so far", kind.format(today))
@@ -291,8 +268,6 @@ struct TrendDetailView: View {
                 ForEach(Array(TrendWindow.allCases.enumerated()), id: \.element) { index, w in
                     if index > 0 { Divider() }
                     if let t = ladder[w] {
-                        // One line per window; where the "vs" column doesn't fit (a phone),
-                        // it goes rather than wrapping every cell.
                         ViewThatFits(in: .horizontal) {
                             ladderRow(w, t, showsPrevious: true)
                             ladderRow(w, t, showsPrevious: false)
@@ -329,19 +304,11 @@ struct TrendDetailView: View {
     }
 }
 
-// MARK: - Every metric
-
-/// Every Health metric's trend. Narrow (a phone), a list of cards for the window you pick;
-/// wide (the Mac, a big phone), a table with every window side by side — short-term and
-/// long-term at a glance — and the two windows drawn over each other.
 struct TrendsView: View {
     @EnvironmentObject private var health: HealthKitStore
     @State var window: TrendWindow = .month
-    /// How a metric opens on the phone: a route in the Workouts stack, which is typed and kept
-    /// across launches. Nil (the Mac): this view's own destination.
     var link: ((MetricKind, TrendWindow) -> ShellState.WorkoutsRoute)? = nil
 
-    /// Wide enough for the table.
     private static let tableWidth: CGFloat = 720
 
     var body: some View {

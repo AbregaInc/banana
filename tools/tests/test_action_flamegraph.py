@@ -16,7 +16,6 @@ class ActionFlameGraphTests(unittest.TestCase):
         main = '<thread fmt="Main Thread (app)"/>'
         worker = '<thread fmt="Worker (app)"/>'
         trace = '<tagged-backtrace ref="stack"/>'
-        # The frame, stack, binary and PID definitions occur after their first references.
         def row(time, thread, pid, weight, stack=trace):
             return (f'<row><sample-time>{time}</sample-time>{thread}<process><pid ref="{pid}"/></process>'
                     f'<weight>{weight}</weight>{stack}</row>')

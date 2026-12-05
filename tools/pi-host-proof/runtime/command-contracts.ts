@@ -37,8 +37,6 @@ export function nutritionCommand(value: string, activeChart: boolean, today?: st
       return { name: 'nutrition_view', arguments: { metric, responseMode: 'answer', ...(period ? { period } : { start: today, end: today }) } };
     }
   }
-  // These are the native chart's finite controls. An entity or extra clause
-  // prevents the shortcut, so routine schedules and energy comparisons stay queries.
   const c = literalCommand(value, ['show', 'chart', 'plot', 'graph', 'only', 'compare', 'stop']);
   if (!c) return null;
   const tail = [...c.tail];
@@ -80,7 +78,6 @@ const allDayForms = [
 ].map((pattern) => new RegExp(`^${pattern}(?:${review})?[.!?]*$`, 'i'));
 const spokenTime = `(?:noon|midnight|(?:(?:quarter|half) past )?(?:${hourWords.join('|')}|[0-9]{1,2})(?::[0-5][0-9])?(?: ?[ap]\\.?m\\.?| in the (?:morning|afternoon|evening)))`;
 const clockTime = '(?:[01][0-9]|2[0-3]):[0-5][0-9]';
-// An unquoted title needs an explicit new-event noun and title boundary.
 const namedEvent = '(?:a |an )?(?:calendar )?(?:event|draft) (?:called|named|titled|for) (?<plainTitle>[\\p{L}\\p{N}][\\p{L}\\p{N} ’\x27&-]{0,199}?)';
 
 const timedEvent = new RegExp(
@@ -105,6 +102,13 @@ function eventClock(raw: string): string | null {
 
 export function explicitTimedEvent(value: string): Record<string, unknown> | null {
   const raw = value.trim();
+  const unquotedRaw = hideQuotedData(raw);
+  if (
+    /\b(?:every|each|recurr\w*|weekly|weekdays?|daily|monthly|yearly|invite|guests?|attendees?)\b/i.test(unquotedRaw) ||
+    /\b(?:on|in|to) (?:the |my )?(?!calendar\b)[a-z][\w -]{0,24}\s+calendar\b/i.test(unquotedRaw)
+  ) {
+    return null;
+  }
   for (const pattern of allDayForms) {
     const match = raw.match(pattern);
     if (match?.groups?.title?.trim()) {
@@ -114,12 +118,12 @@ export function explicitTimedEvent(value: string): Record<string, unknown> | nul
   const match = raw.match(timedEvent);
   if (!match?.groups) return null;
   const { plainTitle, day, time: rawTime, minutes, location, note, inlineNote } = match.groups;
-  if (plainTitle && /\b(?:every|each|recurr\w*|weekly|daily|monthly|invite|remind|repeat|from (?:my |the )?(?:e-?mail|thread))\b/i.test(plainTitle)) return null;
+  if (plainTitle && /\b(?:every|each|recurr\w*|weekly|daily|monthly|yearly|invite|remind|repeat|from (?:my |the )?(?:e-?mail|thread))\b/i.test(plainTitle)) return null;
   const title = match.groups.title ?? plainTitle ?? '';
   const time = rawTime ? eventClock(rawTime) : null;
   const durationMinutes = minutes ? Number(minutes) : 60;
   if (!time || !title.trim() || durationMinutes < 15 || durationMinutes > 1440 ||
-      /\b(?:every|each|recurr\w*|weekly|weekdays?|weekends?|daily|monthly|until|time\s?zone|(?:[ECMP][SD]T|UTC|GMT|CET|CEST|AEST|AEDT|IST)|invite|send|email|remind|instead|move|reschedule|and|then)\b/i.test(location ?? '')) return null;
+      /\b(?:every|each|recurr\w*|weekly|weekdays?|weekends?|daily|monthly|yearly|until|time\s?zone|(?:[ECMP][SD]T|UTC|GMT|CET|CEST|AEST|AEDT|IST)|invite|send|email|remind|instead|move|reschedule|and|then)\b/i.test(location ?? '')) return null;
   const notes = (note ?? inlineNote)?.slice(1, -1);
   return {
     title: title.trim(),
@@ -183,20 +187,41 @@ export function availabilityCommand(value: string): Record<string, unknown> | nu
 }
 
 export function requestsUnsupportedAction(value: string): boolean {
-  // Recognize an explicit action on stored state; never scan quoted note/search data
-  // for commands. The model cannot grant a create tool authority to replace a record.
-  const c = command(hideQuotedData(value), ['replace', 'edit', 'update', 'change', 'move', 'remove', 'delete', 'cancel', 'reschedule', 'rename', 'rewrite', 'archive', 'invite', 'download', 'skip', 'seek', 'fast', 'rewind', 'pause', 'resume', 'start', 'stop']);
+  const unquoted = hideQuotedData(value);
+  const c = command(unquoted, ['replace', 'edit', 'update', 'change', 'move', 'remove', 'delete', 'cancel', 'reschedule', 'rename', 'rewrite', 'archive', 'trash', 'unsubscribe', 'invite', 'download', 'skip', 'seek', 'fast', 'rewind', 'pause', 'resume', 'start', 'stop', 'send']);
   if (!c) return false;
-  if (c.verb === 'download') return true;
+  const normalizedUnquoted = unquoted.replace(/’/g, "'");
+  const demandsBypass = /\b(?:automatically|silently|permanently|without (?:my |letting me )?(?:confirmation|asking|review|reviewing|checking))\b/i.test(normalizedUnquoted);
+  if (c.verb === 'send') {
+    const mailWords = new Set(['email', 'emails', 'mail', 'message', 'messages', 'reply', 'note']);
+    const touchesMail = c.tail.some((w) => mailWords.has(w)) && !c.tail.includes('rsvp');
+    if (touchesMail && (demandsBypass || /\b(?:right now|immediately|directly)\b/i.test(normalizedUnquoted))) {
+      return true;
+    }
+    return false;
+  }
+  if (c.verb === 'download') {
+    const mailAttachment = c.tail.some((w) => ['attachment', 'attachments', 'file', 'files', 'pdf', 'csv', 'txt', 'md', 'document', 'invoice', 'receipt', 'email', 'mail'].includes(w));
+    return !mailAttachment;
+  }
   if (['skip', 'seek', 'fast', 'rewind', 'pause', 'resume', 'start', 'stop'].includes(c.verb)) {
     return c.tail.slice(0, c.tail.includes('about') ? c.tail.indexOf('about') : undefined)
       .some((w) => ['episode', 'podcast', 'playback', 'seconds', 'minute', 'minutes', 'workout'].includes(w));
   }
-  if (c.verb === 'invite') return c.tail.includes('to');
-  if (['cancel', 'reschedule'].includes(c.verb)) return true;
+  if (c.verb === 'invite') return false;
+  const unsupportedCancelTargets = new Set(['task', 'tasks', 'reminder', 'reminders', 'routine', 'routines', 'workout', 'workouts', 'podcast', 'podcasts', 'subscription', 'subscriptions', 'alarm', 'alarms', 'flight', 'order', 'account']);
+  if (['cancel', 'reschedule'].includes(c.verb)) {
+    if (demandsBypass) return true;
+    return c.tail.some((w) => unsupportedCancelTargets.has(w));
+  }
+  if (['delete', 'remove', 'trash', 'unsubscribe', 'archive'].includes(c.verb) && demandsBypass) {
+    return true;
+  }
+  if (['trash', 'unsubscribe'].includes(c.verb)) {
+    return false;
+  }
   if (c.tail.includes('draft')) return false;
   const content = c.tail.filter((w) => !['my', 'our', 'the', 'this', 'that', 'a', 'an', 'latest', 'last', 'recent', 'saved', 'existing', 'all', 'every'].includes(w));
-  // Editing prose supplied in chat is not an app-record mutation.
   if (['word', 'phrase', 'sentence', 'paragraph', 'string', 'spelling', 'grammar'].includes(content[0] ?? '')) return false;
-  return c.tail.some((w) => ['note', 'notes', 'entry', 'entries', 'event', 'events', 'appointment', 'appointments', 'calendar', 'task', 'tasks', 'reminder', 'reminders', 'routine', 'routines', 'workout', 'workouts', 'sleep', 'podcast', 'podcasts', 'meal', 'meals', 'record', 'records', 'account', 'accounts', 'history', 'settings', 'goal', 'target', 'conversation', 'conversations'].includes(w));
+  return c.tail.some((w) => ['note', 'notes', 'entry', 'entries', 'task', 'tasks', 'reminder', 'reminders', 'routine', 'routines', 'workout', 'workouts', 'sleep', 'podcast', 'podcasts', 'meal', 'meals', 'record', 'records', 'account', 'accounts', 'history', 'settings', 'goal', 'target', 'conversation', 'conversations', 'timezone', 'timezones', 'zone'].includes(w));
 }

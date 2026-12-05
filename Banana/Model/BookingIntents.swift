@@ -1,9 +1,6 @@
 import AppIntents
 import Foundation
 
-/// The booking link from Siri, Spotlight and Shortcuts (docs/design/BOOKING.md §12, "The host"), on
-/// iPhone, iPad and Mac. With no handle yet, the suggested one is taken as the link is handed over,
-/// as the calendar's Share button does.
 struct CopyBookingLinkIntent: AppIntent {
     static var title: LocalizedStringResource = "Copy My Booking Link"
     static var description = IntentDescription("Copies the link people use to book a time with you.")
@@ -18,7 +15,6 @@ struct CopyBookingLinkIntent: AppIntent {
     }
 }
 
-/// The link as a value, for a shortcut to hand to Share, Messages or Mail.
 struct ShareBookingLinkIntent: AppIntent {
     static var title: LocalizedStringResource = "Share My Booking Link"
     static var description = IntentDescription("Your booking link, to send to someone.")
@@ -37,7 +33,6 @@ enum BookingLinkIntentSupport {
         var localizedStringResource: LocalizedStringResource { "Connect Google Calendar in Banana first." }
     }
 
-    /// The link, asking the service first when this device has never heard it.
     @MainActor
     static func link() async throws -> URL {
         let center = BookingCenter.shared
@@ -48,7 +43,6 @@ enum BookingLinkIntentSupport {
 }
 
 #if os(macOS)
-/// The Mac's ready-made shortcuts (the iPhone's are `BananaPhoneShortcuts`).
 struct BananaMacShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(

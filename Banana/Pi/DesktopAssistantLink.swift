@@ -6,6 +6,7 @@ import Security
 @MainActor
 final class DesktopAssistantLink: ObservableObject {
     static let shared = DesktopAssistantLink()
+    static let didChangeNotification = Notification.Name("BananaDesktopAssistantLinkDidChange")
 
     struct Model: Codable, Equatable, Sendable {
         let modelId: String
@@ -14,6 +15,7 @@ final class DesktopAssistantLink: ObservableObject {
         let maxTokens: Int
         let thinkingLevel: String
         var directToolUse: Bool? = nil
+        var loaded: Bool? = nil
 
         var agent: [String: Any] {
             var dict: [String: Any] = [
@@ -34,11 +36,13 @@ final class DesktopAssistantLink: ObservableObject {
     private static let hello = "desktop.hello.v1"
     private static let describe = "assistant.model.v1"
     private static let infer = "assistant.generate.v1"
+    private static let inferStream = "assistant.generate.v2"
+    private static let sync = "assistant.sync.v1"
     private static let addressKey = "desktopLink.tailscaleAddress"
     private static let tailscalePreferenceKey = "desktopLink.allowTailscale"
     private static let pairingKey = "desktopLink.hasPairing"
+    private static let peerMailKey = "desktopLink.allowPeerMail"
 
-    /// Skip Keychain and network work at launch on devices that have never opted in.
     static var hasSavedPairing: Bool { UserDefaults.standard.bool(forKey: pairingKey) }
 
     @Published private(set) var isPaired = false
@@ -49,12 +53,21 @@ final class DesktopAssistantLink: ObservableObject {
     private init() {
         pairing = Self.loadPairing()
         isPaired = pairing != nil
+        if pairing != nil {
+            UserDefaults.standard.set(true, forKey: Self.pairingKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.pairingKey)
+        }
         #if os(iOS)
         restoreTailscaleSettings()
+        restorePeerMailSettings()
         #endif
     }
 
-    // The pairing is per installation. Never put the secret in synced preferences or logs.
+    private func postDidChange() {
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+    }
+
     private static var keychain: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: "desktop-peer-v1",
          kSecAttrService as String: Bundle.main.bundleIdentifier ?? "banana.beta",
@@ -102,6 +115,7 @@ final class DesktopAssistantLink: ObservableObject {
         #endif
         pairing = nil
         UserDefaults.standard.removeObject(forKey: Self.pairingKey)
+        postDidChange()
     }
 
     #if os(macOS)
@@ -109,12 +123,26 @@ final class DesktopAssistantLink: ObservableObject {
     @Published private(set) var hosting = false
     @Published private(set) var cloudEnabled = UserDefaults.standard.bool(forKey: "desktopLink.cloudEnabled")
     @Published private(set) var cloudConnected = false
+    @Published private(set) var activePeerRequests = 0
     private var cloudHost: Task<Void, Never>?
     private var listener: NWListener?
     private var connections: [UUID: NWConnection] = [:]
-    private var inferenceInProgress = false
+    private var hostActivity: NSObjectProtocol?
 
     var pairingCode: String? { pairing?.code }
+
+    private func updateHostActivity() {
+        let shouldHold = hosting || cloudEnabled
+        if shouldHold && hostActivity == nil {
+            hostActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .suddenTerminationDisabled],
+                reason: "Hosting Banana Desktop Link"
+            )
+        } else if !shouldHold, let activity = hostActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            hostActivity = nil
+        }
+    }
 
     func enableHosting() throws {
         if pairing == nil { try save(.init()) }
@@ -124,6 +152,7 @@ final class DesktopAssistantLink: ObservableObject {
     func startHosting() {
         guard let pairing else { return }
         startCloudHost(pairing)
+        updateHostActivity()
         guard listener == nil else { return }
         do {
             let next = try NWListener(using: pairing.parameters(), on: DesktopPeerLink.port)
@@ -132,7 +161,10 @@ final class DesktopAssistantLink: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, let next, self.listener === next else { return }
                     switch state {
-                    case .ready: self.hosting = true; self.status = "Ready to connect"
+                    case .ready:
+                        self.hosting = true
+                        self.status = "Ready to connect"
+                        self.updateHostActivity()
                     case .failed:
                         self.stopHosting()
                         self.status = "Couldn’t start the link. Check Local Network access and try again."
@@ -166,6 +198,7 @@ final class DesktopAssistantLink: ObservableObject {
             cloudHost = nil
             cloudConnected = false
         }
+        updateHostActivity()
     }
 
     private func startCloudHost(_ pairing: DesktopPeerLink.Pairing) {
@@ -221,9 +254,19 @@ final class DesktopAssistantLink: ObservableObject {
                         defer { jobs[id] = nil }
                         do {
                             let response: DesktopPeerLink.Response
-                            do { response = .init(payload: try await answer(value), error: nil) }
-                            catch is CancellationError { return }
-                            catch { response = .init(payload: nil, error: error.localizedDescription) }
+                            do {
+                                let payload = try await answer(value) { chunk in
+                                    let chunkFrame = try DesktopCloudRelay.sealChunk(chunk, id: id, challenge: challenge, pairing: pairing)
+                                    try await socket.task.send(.data(chunkFrame))
+                                }
+                                response = .init(payload: payload, error: nil, kind: value.operation == Self.inferStream ? "final" : nil)
+                            } catch is CancellationError {
+                                return
+                            } catch let error as DesktopPeerLink.Failure {
+                                response = .init(payload: nil, error: error.localizedDescription)
+                            } catch {
+                                response = .init(payload: nil, error: error.localizedDescription)
+                            }
                             try Task.checkCancellation()
                             let reply = try DesktopCloudRelay.seal(response, id: id, challenge: challenge,
                                                                   pairing: pairing, response: true)
@@ -242,6 +285,7 @@ final class DesktopAssistantLink: ObservableObject {
         for connection in connections.values { connection.cancel() }
         connections.removeAll()
         hosting = false
+        updateHostActivity()
     }
 
     private func accept(_ connection: NWConnection) {
@@ -256,38 +300,58 @@ final class DesktopAssistantLink: ObservableObject {
                     try await DesktopPeerLink.read(DesktopPeerLink.Request.self, from: connection)
                 }
                 guard connections[id] != nil else { return }
-                // The client's only legal write was the request. A close cancels in-flight inference.
-                let task = Task { try await answer(request) }
+                let task = Task {
+                    try await answer(request) { chunk in
+                        try await DesktopPeerLink.within(.seconds(8), connection: connection) {
+                            try await DesktopPeerLink.send(chunk, to: connection)
+                        }
+                    }
+                }
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in task.cancel() }
                 let response: DesktopPeerLink.Response
-                do { response = .init(payload: try await task.value, error: nil) }
-                catch is CancellationError { return }
-                catch let error as DesktopPeerLink.Failure { response = .init(payload: nil, error: error.localizedDescription) }
-                catch { response = .init(payload: nil, error: "The model on your Mac couldn’t finish this request.") }
+                do {
+                    let payload = try await task.value
+                    response = .init(payload: payload, error: nil, kind: request.operation == Self.inferStream ? "final" : nil)
+                } catch is CancellationError {
+                    return
+                } catch let error as DesktopPeerLink.Failure {
+                    response = .init(payload: nil, error: error.localizedDescription)
+                } catch {
+                    response = .init(payload: nil, error: error.localizedDescription)
+                }
                 try await DesktopPeerLink.within(.seconds(8), connection: connection) {
                     try await DesktopPeerLink.send(response, to: connection)
                 }
             } catch {
-                // Unauthenticated, malformed and interrupted connections are discarded.
             }
         }
     }
 
-    private func answer(_ request: DesktopPeerLink.Request) async throws -> String {
+    private func answer(
+        _ request: DesktopPeerLink.Request,
+        emitChunk: (@MainActor @Sendable (DesktopPeerLink.Response) async throws -> Void)? = nil
+    ) async throws -> String {
         guard request.version == 1 else { throw DesktopPeerLink.Failure.incompatible }
         if request.operation == Self.hello { return "ready" }
-        guard request.operation == Self.describe || request.operation == Self.infer else {
+        if request.operation == Self.sync {
+            return try await AssistantStore.shared.exchangePeerSync(request.payload ?? "{}")
+        }
+        guard request.operation == Self.describe || request.operation == Self.infer || request.operation == Self.inferStream else {
             throw DesktopPeerLink.Failure.incompatible
         }
         guard let config = MacLocalInference.shared.resolvedConfiguration() else {
             throw DesktopPeerLink.Failure.rejected("The model on your Mac is still getting ready.")
         }
-        guard MacLocalInference.shared.memoryAllows(config) else {
-            throw DesktopPeerLink.Failure.rejected(MacLocalInference.MemoryUnavailable().localizedDescription)
+        if let message = MacLocalInference.shared.memoryUnavailableMessage(config, remote: true) {
+            throw DesktopPeerLink.Failure.rejected(message)
         }
         if request.operation == Self.describe {
-            let model = Model(modelId: config.modelId, name: config.name, contextWindow: config.contextWindow,
-                              maxTokens: config.maxTokens, thinkingLevel: config.thinkingLevel, directToolUse: config.directToolUse)
+            MacLocalInference.shared.warmInBackground()
+            let model = Model(
+                modelId: config.modelId, name: config.name, contextWindow: config.contextWindow,
+                maxTokens: config.maxTokens, thinkingLevel: config.thinkingLevel, directToolUse: config.directToolUse,
+                loaded: MacLocalInference.shared.isProcessReady
+            )
             return String(decoding: try JSONEncoder().encode(model), as: UTF8.self)
         }
         guard let raw = request.payload,
@@ -295,15 +359,58 @@ final class DesktopAssistantLink: ObservableObject {
               input["backend"] as? String == "mac-local", input["modelId"] as? String == config.modelId else {
             throw DesktopPeerLink.Failure.invalidMessage
         }
-        guard !inferenceInProgress else { throw DesktopPeerLink.Failure.busy }
-        inferenceInProgress = true
-        defer { inferenceInProgress = false }
         try Task.checkCancellation()
-        return try await MacLocalInference.shared.generate(raw)
+        activePeerRequests += 1
+        defer { activePeerRequests -= 1 }
+
+        guard request.operation == Self.inferStream, let emitChunk else {
+            return try await MacLocalInference.shared.generate(raw)
+        }
+
+        let (stream, continuation) = AsyncStream<DesktopPeerLink.Response>.makeStream()
+        let senderTask = Task {
+            for await chunk in stream {
+                try Task.checkCancellation()
+                try await emitChunk(chunk)
+            }
+        }
+        var lastDeltaSent = ContinuousClock.now - .seconds(1)
+        var lastSentText = ""
+        let emitDelta: @MainActor (String) -> Void = { text in
+            guard text != lastSentText else { return }
+            let now = ContinuousClock.now
+            if !text.isEmpty && lastDeltaSent.duration(to: now) < .milliseconds(80) { return }
+            lastDeltaSent = now
+            lastSentText = text
+            continuation.yield(.init(payload: text, error: nil, kind: "delta"))
+        }
+        let emitStatus: @MainActor (String) -> Void = { status in
+            continuation.yield(.init(payload: status, error: nil, kind: "status"))
+        }
+        do {
+            let result = try await MacLocalInference.shared.generate(raw, onTextDelta: emitDelta, onStatus: emitStatus)
+            continuation.finish()
+            _ = try? await senderTask.value
+            return result
+        } catch {
+            continuation.finish()
+            senderTask.cancel()
+            throw error
+        }
     }
     #else
+    struct ConnectionCheckResult: Equatable, Sendable {
+        let route: DesktopPeerLink.Route
+        let model: Model?
+        let modelIssue: String?
+    }
+
     @Published private(set) var allowTailscale = false
     @Published private(set) var tailscaleAddress = ""
+    @Published private(set) var allowPeerMail = true
+    @Published private(set) var lastModelError: String?
+    @Published private(set) var lastConnectedRoute: DesktopPeerLink.Route?
+    @Published private(set) var lastConnectedModel: Model?
 
     private var tailscalePreference: Bool? {
         UserDefaults.standard.object(forKey: Self.tailscalePreferenceKey) as? Bool
@@ -315,12 +422,27 @@ final class DesktopAssistantLink: ObservableObject {
         allowTailscale = DesktopPeerLink.tailscaleFallback(address: tailscaleAddress, preference: tailscalePreference) != nil
     }
 
+    private func restorePeerMailSettings() {
+        if let stored = UserDefaults.standard.object(forKey: Self.peerMailKey) as? Bool {
+            allowPeerMail = stored
+        } else {
+            allowPeerMail = true
+        }
+    }
+
     private var awayAddress: String? { allowTailscale ? tailscaleAddress : nil }
 
     func setTailscaleAllowed(_ enabled: Bool) {
         guard !tailscaleAddress.isEmpty else { return }
         UserDefaults.standard.set(enabled, forKey: Self.tailscalePreferenceKey)
         restoreTailscaleSettings()
+        postDidChange()
+    }
+
+    func setPeerMailAllowed(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: Self.peerMailKey)
+        restorePeerMailSettings()
+        postDidChange()
     }
 
     private func validatedAddress(_ value: String) throws -> String {
@@ -335,6 +457,7 @@ final class DesktopAssistantLink: ObservableObject {
         let address = try validatedAddress(value)
         UserDefaults.standard.set(address, forKey: Self.addressKey)
         restoreTailscaleSettings()
+        postDidChange()
     }
 
     private func savePairing(_ candidate: DesktopPeerLink.Pairing, address: String?) throws {
@@ -342,6 +465,7 @@ final class DesktopAssistantLink: ObservableObject {
         try save(candidate)
         if !sameMac { UserDefaults.standard.removeObject(forKey: Self.tailscalePreferenceKey) }
         if !sameMac || address != nil { try setTailscaleAddress(address ?? "") }
+        postDidChange()
     }
 
     func pair(with code: String, tailscaleAddress: String) async throws -> DesktopPeerLink.Route {
@@ -355,16 +479,34 @@ final class DesktopAssistantLink: ObservableObject {
         return route
     }
 
-    /// QR setup authenticates the Mac on the LAN before saving its optional away address.
     func pair(_ qr: DesktopPeerLink.PairingQR) async throws -> DesktopPeerLink.Route {
         let route = try await authenticate(qr.pairing, tailscaleAddress: nil, allowCloud: false)
         try savePairing(qr.pairing, address: qr.tailscaleAddress)
         return route
     }
 
-    func checkConnection() async throws -> DesktopPeerLink.Route {
-        guard let pairing else { throw DesktopPeerLink.Failure.unavailable }
-        return try await authenticate(pairing, tailscaleAddress: awayAddress)
+    func checkConnection() async throws -> ConnectionCheckResult {
+        guard let pairing else {
+            lastModelError = DesktopPeerLink.Failure.unavailable.localizedDescription
+            lastConnectedRoute = nil
+            lastConnectedModel = nil
+            throw DesktopPeerLink.Failure.unavailable
+        }
+        let route = try await authenticate(pairing, tailscaleAddress: awayAddress)
+        do {
+            let (model, describeRoute) = try await describeModel(using: pairing)
+            lastConnectedRoute = describeRoute
+            lastConnectedModel = model
+            lastModelError = nil
+            postDidChange()
+            return ConnectionCheckResult(route: describeRoute, model: model, modelIssue: nil)
+        } catch {
+            lastConnectedRoute = route
+            lastConnectedModel = nil
+            lastModelError = error.localizedDescription
+            postDidChange()
+            return ConnectionCheckResult(route: route, model: nil, modelIssue: error.localizedDescription)
+        }
     }
 
     private func authenticate(_ pairing: DesktopPeerLink.Pairing, tailscaleAddress: String?,
@@ -376,11 +518,27 @@ final class DesktopAssistantLink: ObservableObject {
     }
 
     func model() async -> Model? {
-        guard let pairing else { return nil }
-        return try? await model(using: pairing)
+        guard let pairing else {
+            lastModelError = nil
+            lastConnectedRoute = nil
+            lastConnectedModel = nil
+            return nil
+        }
+        do {
+            let (value, route) = try await describeModel(using: pairing)
+            lastConnectedRoute = route
+            lastConnectedModel = value
+            lastModelError = nil
+            return value
+        } catch {
+            lastConnectedModel = nil
+            lastConnectedRoute = nil
+            lastModelError = error.localizedDescription
+            return nil
+        }
     }
 
-    private func model(using pairing: DesktopPeerLink.Pairing) async throws -> Model {
+    private func describeModel(using pairing: DesktopPeerLink.Pairing) async throws -> (Model, DesktopPeerLink.Route) {
         let reply = try await call(.init(Self.describe), pairing: pairing, tailscaleAddress: awayAddress, timeout: .seconds(8))
         let value = try JSONDecoder().decode(Model.self, from: Data(reply.payload.utf8))
         guard !value.modelId.isEmpty, (4096...1_048_576).contains(value.contextWindow),
@@ -388,17 +546,54 @@ final class DesktopAssistantLink: ObservableObject {
               ["off", "low", "medium", "high", "xhigh"].contains(value.thinkingLevel) else {
             throw DesktopPeerLink.Failure.invalidMessage
         }
-        return value
+        return (value, reply.route)
     }
 
-    func generate(_ raw: String) async throws -> String {
+    func generate(_ raw: String,
+                  onStatus: (@MainActor (String) -> Void)? = nil,
+                  onTextDelta: (@MainActor (String) -> Void)? = nil) async throws -> String {
         guard let pairing else { throw DesktopPeerLink.Failure.unavailable }
         let payload = try LocalInferenceTransport.pairedPayload(raw, recipient: pairing.serviceName)
-        return try await call(.init(Self.infer, payload: payload), pairing: pairing, tailscaleAddress: awayAddress, timeout: .seconds(180)).payload
+        do {
+            let result = try await callStream(
+                .init(Self.inferStream, payload: payload),
+                pairing: pairing,
+                tailscaleAddress: awayAddress,
+                timeout: .seconds(300)
+            ) { chunk in
+                if chunk.kind == "status" {
+                    onStatus?(chunk.payload ?? "")
+                } else if chunk.kind == "delta" {
+                    onTextDelta?(chunk.payload ?? "")
+                }
+            }
+            return result.payload
+        } catch {
+            if error.localizedDescription == DesktopPeerLink.Failure.incompatible.localizedDescription {
+                return try await call(
+                    .init(Self.infer, payload: payload),
+                    pairing: pairing,
+                    tailscaleAddress: awayAddress,
+                    timeout: .seconds(300)
+                ).payload
+            }
+            throw error
+        }
+    }
+
+    func syncConversations(_ payload: String) async throws -> String {
+        guard let pairing else { throw DesktopPeerLink.Failure.unavailable }
+        return try await call(.init(Self.sync, payload: payload), pairing: pairing, tailscaleAddress: awayAddress, timeout: .seconds(15)).payload
     }
 
     private func call(_ request: DesktopPeerLink.Request, pairing: DesktopPeerLink.Pairing,
                       tailscaleAddress: String?, timeout: Duration, allowCloud: Bool = true) async throws -> (payload: String, route: DesktopPeerLink.Route) {
+        try await callStream(request, pairing: pairing, tailscaleAddress: tailscaleAddress, timeout: timeout, allowCloud: allowCloud) { _ in }
+    }
+
+    private func callStream(_ request: DesktopPeerLink.Request, pairing: DesktopPeerLink.Pairing,
+                            tailscaleAddress: String?, timeout: Duration, allowCloud: Bool = true,
+                            onChunk: @escaping @MainActor @Sendable (DesktopPeerLink.Response) -> Void) async throws -> (payload: String, route: DesktopPeerLink.Route) {
         let relay = allowCloud ? BananaAccount.shared.desktopRelaySocket(link: pairing.serviceName) : nil
         let response: DesktopPeerLink.Response
         let path: DesktopPeerLink.Route
@@ -406,13 +601,26 @@ final class DesktopAssistantLink: ObservableObject {
             let (connection, route) = direct
             path = route
             defer { connection.cancel() }
-            response = try await DesktopPeerLink.within(timeout, connection: connection) {
+            try await DesktopPeerLink.within(.seconds(8), connection: connection) {
                 try await DesktopPeerLink.send(request, to: connection)
-                return try await DesktopPeerLink.read(DesktopPeerLink.Response.self, from: connection)
             }
+            var finalResponse: DesktopPeerLink.Response?
+            while finalResponse == nil {
+                let frame = try await DesktopPeerLink.within(timeout, connection: connection) {
+                    try await DesktopPeerLink.read(DesktopPeerLink.Response.self, from: connection)
+                }
+                if frame.isTerminal {
+                    finalResponse = frame
+                } else {
+                    await MainActor.run { onChunk(frame) }
+                }
+            }
+            response = finalResponse!
         } else if let relay {
             path = .cloud
-            response = try await DesktopCloudRelay.exchange(request, over: relay, pairing: pairing, timeout: timeout)
+            response = try await DesktopCloudRelay.exchangeStream(request, over: relay, pairing: pairing, timeout: timeout) { chunk in
+                await MainActor.run { onChunk(chunk) }
+            }
         } else {
             throw DesktopPeerLink.Failure.unavailable
         }
@@ -426,11 +634,9 @@ final class DesktopAssistantLink: ObservableObject {
 
 #if DEBUG && os(iOS)
 extension DesktopAssistantLink {
-    /// `--store-capture` with `--assistant-canned` or `--settings-desktop-link`: this device shows as
-    /// linked to a Mac. Nothing is stored and no connection is made.
     func injectStoreCapturePairing() {
         isPaired = true
-        tailscaleAddress = "100.101.102.103"   // a made-up Tailscale address, so "Use Tailscale" shows
+        tailscaleAddress = "100.101.102.103"
         allowTailscale = true
     }
 }

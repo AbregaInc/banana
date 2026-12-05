@@ -1,31 +1,30 @@
-// What stands in front of the booking routes: rate limits (the Workers rate-limiting binding, or a
-// counter in memory on Node), Turnstile, and the page cache (caches.default on Workers, memory on
-// Node) with a stale-while-revalidate of our own, as the Cache API doesn't do it.
-
-/** The limits, per key, per window: {limit, period seconds}. Workers' binding only takes 10 or 60 s. */
 export const LIMITS = {
-  slots: { limit: 120, period: 60 },   // page views and slot reads per address
-  book: { limit: 10, period: 60 },     // bookings, moves, cancels per address
-  code: { limit: 5, period: 60 },      // codes asked for, per address and per email
-  api: { limit: 60, period: 60 },      // anonymous API writes (usage, diagnostics) per address
-  notify: { limit: 30, period: 60 },   // Google change notices acted on, per channel
-  share: { limit: 60, period: 60 },    // a share's reads (the owner's Google quota behind them), per share
-  reconcile: { limit: 6, period: 60 }, // calendar-list changes acted on at Google, per Google account
-  senders: { limit: 60, period: 60 },  // Mail sender-image lookups (up to 50 addresses each), per account
+  slots: { limit: 120, period: 60 },
+  book: { limit: 10, period: 60 },
+  code: { limit: 5, period: 60 },
+  api: { limit: 60, period: 60 },
+  notify: { limit: 30, period: 60 },
+  share: { limit: 60, period: 60 },
+  reconcile: { limit: 6, period: 60 },
+  senders: { limit: 60, period: 60 },
 };
 
-/** deps.limit on Workers: one binding per limit (wrangler.toml [[ratelimits]]). */
-export function workersLimits(env) {
+export const FAIL_CLOSED = new Set(["code", "senders"]);
+
+export function workersLimits(env, { log = console.log } = {}) {
   const bindings = { slots: env.RL_SLOTS, book: env.RL_BOOK, code: env.RL_CODE, api: env.RL_API, notify: env.RL_NOTIFY, share: env.RL_SHARE, reconcile: env.RL_RECONCILE, senders: env.RL_SENDERS };
   const memory = memoryLimits();
+  const told = new Set();
   return async (name, key) => {
     const binding = bindings[name];
     if (!binding) return memory(name, key);
-    try { return (await binding.limit({ key: `${name}:${key}` })).success; } catch { return true; }
+    try { return (await binding.limit({ key: `${name}:${key}` })).success; } catch (error) {
+      if (!told.has(name)) { told.add(name); log(`limit: ${name} binding failed (${error?.name ?? "error"}), ${FAIL_CLOSED.has(name) ? "refusing" : "this isolate's window"}`); }
+      return FAIL_CLOSED.has(name) ? false : memory(name, key);
+    }
   };
 }
 
-/** deps.limit in memory: a fixed window per key. */
 export function memoryLimits(now = Date.now) {
   const windows = new Map();
   return async (name, key) => {
@@ -39,10 +38,6 @@ export function memoryLimits(now = Date.now) {
   };
 }
 
-/**
- * deps.turnstile: Cloudflare's siteverify. Without a secret the check fails closed where the booking
- * pages are deployed (`required`); only a local run that says TURNSTILE_SKIP=1 lets everything through.
- */
 export function createTurnstile(secret, fetch, { required = true } = {}) {
   if (!secret) {
     let told = false;
@@ -66,17 +61,15 @@ export function createTurnstile(secret, fetch, { required = true } = {}) {
   };
 }
 
-const FRESH = 30_000;       // served as is
-const STALE = 300_000;      // served, and rendered again after the answer
+const FRESH = 30_000;
+const STALE = 300_000;
 
-/** The page cache on Workers: keys are made-up URLs; each entry carries when it was rendered. */
 export function workersPageCache(cache) {
   const url = (key) => `https://book-cache.invalid/${encodeURIComponent(key)}`;
   return {
     async get(key) {
       const hit = await cache.match(url(key));
       if (!hit) return null;
-      // The page's own headers go back as they were; the cache's are ours alone.
       let headers = {};
       try { headers = JSON.parse(hit.headers.get("x-page-headers") ?? "{}"); } catch { headers = {}; }
       return { html: await hit.text(), status: hit.status, headers, at: Number(hit.headers.get("x-rendered-at")) };
@@ -90,7 +83,6 @@ export function workersPageCache(cache) {
   };
 }
 
-/** The page cache in memory (Node; tests). */
 export function memoryPageCache() {
   const entries = new Map();
   return {
@@ -101,13 +93,10 @@ export function memoryPageCache() {
   };
 }
 
-/** Fresh: serve. Stale: serve and render again. Older: render now. */
 export const cacheAge = (entry, now) => (!entry ? "miss" : now - entry.at < FRESH ? "fresh" : now - entry.at < FRESH + STALE ? "stale" : "miss");
 
-// The CSP nonce: a cached page keeps a placeholder, and every answer from the cache gets a fresh one.
 const PLACEHOLDER = "__BOOKING_NONCE__";
 
-/** A rendered page as the cache keeps it: its nonce (from the CSP header) replaced by the placeholder. */
 export function cacheable(out) {
   const csp = out.headers?.["content-security-policy"] ?? "";
   const nonce = /'nonce-([A-Za-z0-9+/=_-]{8,})'/.exec(csp)?.[1];
@@ -116,7 +105,6 @@ export function cacheable(out) {
   return { ...out, html: swap(out.html), headers: Object.fromEntries(Object.entries(out.headers).map(([k, v]) => [k, swap(v)])) };
 }
 
-/** A cached page with a fresh nonce in the HTML and the CSP header. */
 export function withFreshNonce(entry, random) {
   let nonce = "";
   for (const b of random(16)) nonce += String.fromCharCode(b);

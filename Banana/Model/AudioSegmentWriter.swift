@@ -1,8 +1,6 @@
 import AVFoundation
 
 enum AudioSegmentWriter {
-    /// Copy a time range into its own file, downmixed to 16k mono — what speech models want, and
-    /// far smaller than 44.1k stereo float.
     static func write(from source: URL, startSeconds: Double, seconds: Double, to url: URL) throws {
         try Task.checkCancellation()
         try? FileManager.default.removeItem(at: url)
@@ -19,9 +17,6 @@ enum AudioSegmentWriter {
         ]
         let output = try AVAudioFile(forWriting: url, settings: settings)
 
-        // Convert to the file's PROCESSING format, not its on-disk format. `write(from:)` demands
-        // Float32 non-interleaved buffers and encodes to 16-bit itself; handing it an Int16 buffer
-        // throws an ObjC exception and kills the process.
         let outFormat = output.processingFormat
         guard let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
             throw NSError(domain: "TranscriptionService", code: 1)

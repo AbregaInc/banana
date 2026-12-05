@@ -5,7 +5,6 @@ const SHA=/^[0-9a-f]{64}$/;
 const CHUNK=1024*1024, QUOTA=100*CHUNK, DAY=24*60*60*1000;
 const key=async(account,operation,hash)=>`mail-pending/${await sha256Hex(account)}/${operation}/${hash}`;
 
-/** Only one bounded part is held in memory. The existing blob adapter verifies its SHA-256. */
 export async function uploadMailPart(deps,account,email,operation,hash,body) {
  if(typeof email!=='string'||email.length>320||!UUID.test(operation)||!SHA.test(hash))return 400;
  if(!await mailWriteLink(deps,account,email))return 403;
@@ -18,7 +17,6 @@ export async function uploadMailPart(deps,account,email,operation,hash,body) {
    if(bytes>CHUNK){await reader.cancel();return 413;}parts.push(item.value);}
  } finally {reader.releaseLock();}
  const now=deps.now(), args=[account,operation,hash];
- // Reserve quota atomically before writing any object. Repeated parts never consume it twice.
  const inserted=await deps.db.run(`INSERT OR IGNORE INTO mail_uploads
  SELECT ?,?,?,?,'uploading',? WHERE COALESCE((SELECT SUM(bytes) FROM mail_uploads WHERE account_id=?),0)+?<=?`,
  ...args,bytes,now,account,bytes,QUOTA);

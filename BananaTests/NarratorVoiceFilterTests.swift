@@ -1,13 +1,5 @@
 import XCTest
 
-/// Filtering a show by how its narrators sound.
-///
-/// The precedence is the thing to pin. An explicit name mute is the listener's own decision and
-/// wins outright. After that the voice speaks — including on episodes that DO credit a narrator,
-/// which is the fix for a show that names all twenty of them: the credited branch used to return
-/// before `mutedVoiceGenders` was consulted, so muting "female" matched nothing and the only way
-/// to filter was muting every name by hand. A narrator with no verdict yet is never muted: not
-/// knowing is not evidence, and hiding an episode on a guess is invisible to the listener.
 final class NarratorVoiceFilterTests: XCTestCase {
 
     private func show(mutedNames: Set<String> = [], mutedVoices: Set<VoiceGender> = [],
@@ -32,8 +24,6 @@ final class NarratorVoiceFilterTests: XCTestCase {
         XCTAssertFalse(podcast.isMuted(ep, voice: .male))
     }
 
-    /// The whole reason for the voice layer: nobody has to add a switch for a narrator the show
-    /// has never used before.
     func testAVoiceFilterAppliesToANarratorNeverSeenBefore() {
         let ep = episode("new", summary: "Tonight's story.")
         let podcast = show(mutedVoices: [.female], episodes: [ep])
@@ -41,15 +31,6 @@ final class NarratorVoiceFilterTests: XCTestCase {
                       "no per-narrator setup should be required")
     }
 
-    /// A credited episode IS filtered by voice now, and this is the trade that buys it.
-    ///
-    /// Previously the credited name returned before the gender was consulted, which made the
-    /// filter useless on the one show that credits every episode — muting "female" matched
-    /// nothing, and the only recourse was muting twenty names by hand. The cost is real and
-    /// measured: both models called one actual narrator male at full confidence against her
-    /// credited name, so a wrong verdict now hides her episodes. Because verdicts are stored per
-    /// NARRATOR rather than per episode, that is one wrong entry rather than one per episode —
-    /// but it is still wrong, and it is the reason an unjudged narrator is never muted.
     func testACreditedEpisodeIsFilteredByItsNarratorsVoice() {
         let ep = episode("credited", summary: "Narrator: Elizabeth Grace 🇬🇧")
         let podcast = show(mutedNames: [], mutedVoices: [.male], episodes: [ep])
@@ -64,7 +45,6 @@ final class NarratorVoiceFilterTests: XCTestCase {
         XCTAssertTrue(podcast.isMuted(ep, voice: nil))
     }
 
-    /// No reading yet — the episode has not been listened to — must not hide anything.
     func testNoReadingMeansNoFiltering() {
         let ep = episode("unknown", summary: "A story with no credit.")
         let podcast = show(mutedVoices: [.female, .male], episodes: [ep])
@@ -87,12 +67,6 @@ final class NarratorVoiceFilterTests: XCTestCase {
         XCTAssertFalse(podcast.isMuted(ep, voice: .female))
     }
 
-    // MARK: - Credited narrators (Get Sleepy, 100% failure)
-
-    /// The reported bug. Every Get Sleepy episode credits its narrator, and the credited branch
-    /// returned before `mutedVoiceGenders` was ever consulted — so muting "female" matched nothing
-    /// on the one show it was asked for, and the only way to filter was muting all twenty names
-    /// by hand.
     func testAGenderMuteAppliesToACreditedNarrator() {
         let podcast = show(mutedVoices: [.female],
                            episodes: [episode("a", summary: "Narrator: Nicola Chapman")])
@@ -102,24 +76,18 @@ final class NarratorVoiceFilterTests: XCTestCase {
         XCTAssertFalse(podcast.isMuted(episode, voice: .male))
     }
 
-    /// An explicit name mute is the listener's own decision and still wins, whatever the voice
-    /// turns out to be.
     func testAnExplicitNameMuteStillWins() {
         let podcast = show(mutedNames: ["Nicola Chapman"],
                            episodes: [episode("a", summary: "Narrator: Nicola Chapman")])
         XCTAssertTrue(podcast.isMuted(podcast.episodes[0], voice: .male))
     }
 
-    /// Not yet judged must mean "play it", never "guess". Hiding an episode on no evidence is the
-    /// one failure the listener cannot see or undo.
     func testANarratorWithNoVerdictYetIsNotMuted() {
         let podcast = show(mutedVoices: [.female],
                            episodes: [episode("a", summary: "Narrator: Someone New")])
         XCTAssertFalse(podcast.isMuted(podcast.episodes[0], voice: nil))
     }
 
-    /// The payoff: one verdict per narrator covers every episode they read, which is what makes
-    /// this different from muting names.
     func testOneVerdictCoversEveryEpisodeByThatNarrator() {
         let podcast = show(mutedVoices: [.female], episodes: [
             episode("a", summary: "Narrator: Nicola Chapman"),
@@ -134,11 +102,6 @@ final class NarratorVoiceFilterTests: XCTestCase {
     }
 }
 
-/// Correcting a narrator's voice by hand.
-///
-/// The classifier is wrong about roughly one narrator in ten and sounds equally certain when it
-/// is. Without a correction that sticks, a wrong verdict silently hides everything that narrator
-/// reads and there is no way to find out why, let alone undo it.
 @MainActor
 final class NarratorVoiceOverrideTests: XCTestCase {
 
@@ -160,7 +123,6 @@ final class NarratorVoiceOverrideTests: XCTestCase {
                        "the listener's answer wins over a confident wrong guess")
     }
 
-    /// Re-listening must not quietly undo a correction — that would reproduce the same mistake.
     func testALaterVerdictCannotOverwriteACorrection() {
         let store = self.store()
         store.setOverride(.female, forNarrator: "Elizabeth Grace")
@@ -183,14 +145,12 @@ final class NarratorVoiceOverrideTests: XCTestCase {
         XCTAssertEqual(store.gender(forNarrator: "  elizabeth grace "), VoiceGender.female)
     }
 
-    /// The point of keying by narrator: one verdict governs everything they read.
     func testAVerdictReachesEveryEpisodeByThatNarrator() {
         let store = self.store()
         store.record(judged, for: "ep-1", narrator: "Ben Bowden")
         XCTAssertEqual(store.voice(episodeID: "never-heard-of-it", narrator: "Ben Bowden"), VoiceGender.male)
     }
 
-    /// An episode that credits nobody still falls back to its own reading.
     func testAnUncreditedEpisodeUsesItsOwnReading() {
         let store = self.store()
         store.record(judged, for: "ep-1")
@@ -199,8 +159,6 @@ final class NarratorVoiceOverrideTests: XCTestCase {
     }
 }
 
-/// The filter used to shape only downloads: "Play next episode", auto-advance, Up Next and the
-/// next button went straight to a muted narrator's episode, and the episode list never showed it.
 final class NarratorFilterPlaybackTests: XCTestCase {
     private func episode(_ id: String, day: Int, narrator: String?) -> Episode {
         var ep = Episode(id: id, title: id, audioURL: URL(string: "https://example.com/\(id).mp3")!)

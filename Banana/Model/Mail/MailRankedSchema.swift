@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import GRDB
 
-/// Each source records changes in the transaction that changes the searchable text. The derived
-/// index acknowledges precisely the version it committed, so an interrupted replacement is retried.
 enum MailRankedSchema {
     static func register(in migrations: inout MailMigrations) {
         migrations.index.registerMigration("mail-ranked-messages-v1") { db in

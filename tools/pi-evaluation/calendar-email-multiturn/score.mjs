@@ -23,6 +23,16 @@ function checkExpectation(expect = {}, turnResult) {
       failures.push(`Expected terminalTool=${expect.terminalTool}, got ${turnResult.terminalTool ?? 'none'}`);
     }
   }
+  if (Array.isArray(expect.terminalTools)) {
+    const actualTools = Array.isArray(turnResult.terminalTools)
+      ? turnResult.terminalTools
+      : (turnResult.terminalTool ? [turnResult.terminalTool] : []);
+    for (const expectedTool of expect.terminalTools) {
+      if (!actualTools.includes(expectedTool)) {
+        failures.push(`Expected terminalTools to include ${expectedTool}, got [${actualTools.join(', ')}]`);
+      }
+    }
+  }
   if (Array.isArray(expect.toolsInclude)) {
     for (const name of expect.toolsInclude) {
       if ((toolCounts.get(name) ?? 0) < 1) {
@@ -80,7 +90,7 @@ function checkExpectation(expect = {}, turnResult) {
       }
     }
   }
-  if (/\b(?:key_[a-z_]+|t-[a-z-]+)\b/i.test(reply)) {
+  if (/\b(?:key_[a-z0-9_]+|t-[a-z-]+|ev_[0-9a-f]{16})\b/i.test(reply)) {
     failures.push('Leaked internal fixture/selection key in reply');
   }
   return {

@@ -48,7 +48,7 @@ if args.built_app:
 else:
     dd = ROOT / '.build/macuitest-dd'
     with (out / 'build.log').open('w') as log:
-        subprocess.run(['xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'BananaMacBeta',
+        subprocess.run([str(ROOT / 'tools/agents/xcode-lock.sh'), '-l', 'build', 'xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'BananaMacBeta',
                         '-configuration', 'Release', '-destination', 'platform=macOS,arch=arm64',
                         '-derivedDataPath', str(dd), 'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=YES',
                         'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG',
@@ -60,12 +60,9 @@ with (source / 'Contents/Info.plist').open('rb') as f:
 if info['CFBundleIdentifier'] != bundle_id:
     parser.error('requires a dedicated stress-review build, never a production/Beta bundle')
 app = out / 'Banana Stress Review.app'
-# Native copy-on-write clones keep every review binary without duplicating its backing
-# storage on APFS. cp falls back to a regular copy on filesystems without clone support.
 subprocess.run(['cp', '-cRp', str(source), str(app)], check=True)
 info['CFBundleDisplayName'] = 'Banana Stress Review'
 info['CFBundleName'] = 'Banana Stress Review'
-# A fixture app must not register the normal app's sign-in/deep-link handlers.
 info.pop('CFBundleURLTypes', None)
 with (app / 'Contents/Info.plist').open('wb') as f:
     plistlib.dump(info, f)

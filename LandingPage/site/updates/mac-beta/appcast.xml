@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (205)</title>
-      <description>Upgraded Pi Assistant and Mail Composer, improved Mail/sign-in reliability, and fixed the Mac Report a Problem sheet.</description>
+      <title>Banana Beta 1.0.8 (210)</title>
+      <description>Podcast playback no longer crashes when the player reports from a background thread.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-205/Banana.dmg" length="387395647" type="application/octet-stream" sparkle:version="205" sparkle:shortVersionString="1.0.8" sparkle:edSignature="hgJ2LSvnyRyc1fHtjfmeNISqYOT1LvhSu17C6613OR1PhJWlt8CroBT6ZQPMm8IE4nof3oeIp0DkHV6B3ipvDw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-210/Banana.dmg" length="387645503" type="application/octet-stream" sparkle:version="210" sparkle:shortVersionString="1.0.8" sparkle:edSignature="MNm16/jrKvZVNv2eksboPMpDve8nBagHvuUbzV6EQQix2JREAhr65JVw674QkxblOX74o3tB5zD2ri5K59WpBg==" />
     </item>
   </channel>
 </rss>

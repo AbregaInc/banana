@@ -1,10 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// A durable native delivery journal. It never falls back to direct Google writes after dispatch.
 actor CloudProviderOperationJournal {
     struct Ticket: Codable, Sendable { let key: String; let body: Data }
-    /// Sign-in sessions rotate; an outstanding operation belongs to the durable account.
     nonisolated static func context(account: String, host: String) -> String {
         let fields = [host.lowercased(), account]
         return SHA256.hash(data: try! JSONEncoder().encode(fields)).map { String(format: "%02x", $0) }.joined()
@@ -84,7 +82,6 @@ actor CloudProviderOperationJournal {
         let key = SHA256.hash(data: Data(context.utf8) + canonical).map { String(format: "%02x", $0) }.joined()
         let file = directory.appendingPathComponent(key + ".json")
         if FileManager.default.fileExists(atPath: file.path) {
-            // Unreadable intent is an error, not permission to replace its operation identity.
             return Ticket(key: key, body: try Data(contentsOf: file))
         }
         envelope["operationID"] = UUID().uuidString.lowercased()
@@ -94,10 +91,8 @@ actor CloudProviderOperationJournal {
         return Ticket(key: key, body: encoded)
     }
 
-    /// Remove only an acknowledged delivery. The service keeps its durable receipt independently.
     func acknowledged(_ ticket: Ticket) throws {
         let file = directory.appendingPathComponent(ticket.key + ".json")
-        // Another call cannot erase a replacement operation with the same request fingerprint.
         guard try Data(contentsOf: file) == ticket.body else { return }
         try FileManager.default.removeItem(at: file)
     }

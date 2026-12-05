@@ -1,7 +1,5 @@
 import XCTest
 
-/// The estimates the review of 1 Oct 2026 found wrong, one case each: amounts left in food names,
-/// grams 2–20× off for a teaspoon, a cup or a bowl, and look-ups that matched another food.
 final class FoodPhraseTests: XCTestCase {
     private func split(_ text: String) -> (Double?, FoodQuantity.Unit?, String) {
         let (quantity, food) = FoodPhrase.split(text)
@@ -122,7 +120,6 @@ final class FoodMatchRuleTests: XCTestCase {
                         "the model put 35 kcal in 1 g: a leaner food than it thought is kept")
     }
 
-    /// The model guesses condiments high; rejecting the plain food picked a richer one after it.
     func testAPlainerFoodThanTheModelThoughtIsKept() {
         let mustard = food("fndds:4", "Mustard", kcal: 69)
         let oil = food("sr:5", "Oil, mustard", kcal: 884)
@@ -181,7 +178,6 @@ final class OutdatedEstimateTests: XCTestCase {
     }
 }
 
-/// Who estimates a meal: a Mac on power first, then the device it was readied on, then the iPhone.
 final class MealRoutingTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private func item(photos: Bool, readiedBy: String = "phone", secondsAgo: TimeInterval) -> MealInboxItem {
@@ -196,8 +192,6 @@ final class MealRoutingTests: XCTestCase {
         ["mac": .init(device: "Mac", canReadPhotos: photos, canReadText: true, onPower: onPower,
                       at: now.addingTimeInterval(-minutesAgo * 60))]
     }
-
-    // A meal waiting on another device has a way out: enter it by hand, or say it wasn't one.
 
     func testAPhotoMealOnADeviceThatCannotReadPhotosWaitsElsewhere() {
         let photo = item(photos: true, secondsAgo: 5)
@@ -245,8 +239,6 @@ final class MealRoutingTests: XCTestCase {
                       "on macOS 27, plugged in")
     }
 
-    /// What makes it safe for only the Mac to keep repeating its status: nothing reads another
-    /// device's. If routing ever starts to, this fails and `repeatsStatus` has to follow.
     func testOnlyAMacsStatusIsEverRead() {
         let photo = item(photos: true, secondsAgo: 10)
         for device in ["iPhone", "iPad"] {

@@ -39,8 +39,6 @@ def omission(path):
 
 
 def normalize_text(text):
-    # Display normalization only. Do not alter measurements, sample arrays,
-    # thresholds, hashes, fixture identities, failure states or library versions.
     text = re.sub(r'/Users/[^/\s"\x27]+/', '/Users/developer/', text)
     return re.sub(r'\b00008[0-9A-F]{3}-[0-9A-F]{16}\b', '<physical-device-id>', text)
 
@@ -81,8 +79,6 @@ def main():
         reason = omission(path)
         if reason:
             omitted.append({'path': path, 'sha256': hashlib.sha256(data).hexdigest(), 'reason': reason})
-            # Remove only a derived candidate copy whose private source still
-            # exists. The original workspace/history and raw evidence stay put.
             previous = out / path
             if args.refresh and previous.is_file():
                 previous.unlink()

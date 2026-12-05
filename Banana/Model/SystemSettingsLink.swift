@@ -4,7 +4,6 @@ import Foundation
 import UIKit
 #endif
 
-/// Where a permission can be changed after the system can no longer ask for it.
 enum SystemSettingsLink: Hashable, Sendable {
     case app, notifications, location, reminders, music, photos
 

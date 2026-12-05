@@ -1,19 +1,9 @@
 import CoreLocation
 import SwiftUI
 
-/// "Where is “Chelsea”?" — the one question that makes a vague calendar location timeable.
-///
-/// Calendar events often name a neighbourhood or a brand instead of an address, and only you
-/// know which one is meant. Banana asks once: the answer is remembered for every event with the
-/// same location text, synced to your other devices, and every trip is re-timed straight away.
-/// Businesses and landmarks near home come first, nearest first, with the distance shown so the
-/// right one is easy to spot.
 struct PlacePickerView: View {
-    /// The calendar's location text, exactly as the event has it.
     let locationText: String
-    /// What's being timed ("Lap Swim · 2:45 PM"), so the question has context.
     var context: String? = nil
-    /// The event's title, which hints what kind of place to search for ("Lap Swim" → pools).
     var eventTitle: String? = nil
 
     @ObservedObject private var smart = SmartScheduleStore.shared
@@ -22,7 +12,6 @@ struct PlacePickerView: View {
     @State private var results: [PlaceCandidate] = []
     @State private var searching = false
     @State private var searched = false
-    /// nil = automatic: walk if it's close, otherwise the default mode.
     @State private var mode: TransitMode?
     @State private var searchTask: Task<Void, Never>?
     @State private var settingHome = false
@@ -33,7 +22,6 @@ struct PlacePickerView: View {
         NavigationStack {
             List {
                 Section {
-                    // The question and what it's for. A paragraph explained the rule beneath it.
                     VStack(alignment: .leading, spacing: DS.Space.hair) {
                         Text("Which \u{201C}\(locationText)\u{201D}?")
                             .font(.headline)
@@ -47,8 +35,6 @@ struct PlacePickerView: View {
                 }
 
                 Section {
-                    // The places first, found near home or, with none set, near where you are.
-                    // With neither, nothing can be searched and Set home is the step.
                     if searching && results.isEmpty {
                         HStack(spacing: DS.Space.s) {
                             ProgressView()
@@ -63,8 +49,6 @@ struct PlacePickerView: View {
                             .accessibilityIdentifier("placePicker.result")
                     }
                     if smart.travelSearchCenter == nil {
-                        // Places are found near home, so with none set it is offered here, after
-                        // any results: it sent the person to Settings › Travel › Home in a sentence.
                         Button { settingHome = true } label: {
                             HStack(spacing: DS.Space.m) {
                                 IconTile(systemImage: "house.fill", tint: DS.Palette.travel, style: .soft)
@@ -85,7 +69,6 @@ struct PlacePickerView: View {
                 }
 
                 Section {
-                    // The rule Automatic follows was a footer sentence; the menu says the modes.
                     Picker("Getting there", selection: $mode) {
                         Text("Automatic").tag(TransitMode?.none)
                         ForEach(TransitMode.allCases) { mode in
@@ -112,7 +95,6 @@ struct PlacePickerView: View {
                 startSearch()
             }
             .onDisappear { searchTask?.cancel() }
-            // Home set, the same question is searched near it at once.
             .sheet(isPresented: $settingHome, onDismiss: { startSearch() }) {
                 HomeLocationPicker().environmentObject(smart)
             }
@@ -153,14 +135,10 @@ struct PlacePickerView: View {
         return abs(current.latitude - candidate.latitude) < 1e-5 && abs(current.longitude - candidate.longitude) < 1e-5
     }
 
-    /// Where places are searched around: home (or work), else the last place this device knew
-    /// it was, if Location is allowed. Reading `location` asks nothing.
     private var searchCenter: CLLocationCoordinate2D? {
         smart.travelSearchCenter ?? CLLocationManager().location?.coordinate
     }
 
-    /// Home's search, or the same search around where you are when no home is set: with no
-    /// home the sheet listed nothing to pick, only Set home.
     private func candidates(for text: String, eventTitle: String?, useModel: Bool) async -> [PlaceCandidate] {
         if smart.travelSearchCenter != nil {
             return await smart.placeCandidates(for: text, eventTitle: eventTitle, useModel: useModel)
@@ -170,16 +148,13 @@ struct PlacePickerView: View {
         return await service.candidates(for: text, eventTitle: eventTitle, useModel: useModel, near: here)
     }
 
-    /// One search at a time: a slow earlier search must not land over a newer one's results.
     private func startSearch() {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         searchTask?.cancel()
         searching = true
         searchTask = Task {
-            // The hint only helps the original question; a typed search is taken as it is.
             let title = text == locationText ? eventTitle : nil
-            // Keyword results at once, then Apple Intelligence's when it has read the event.
             let quick = await candidates(for: text, eventTitle: title, useModel: false)
             guard !Task.isCancelled else { return }
             results = quick
@@ -200,14 +175,9 @@ struct PlacePickerView: View {
     }
 }
 
-/// How a meeting's trip there is timed — mode, minutes, place, leave-by — with the two things
-/// you can change: which place it is, and how you get there. Shown in the event inspector
-/// (Mac) and the event sheet (iPhone).
 struct GettingThereView: View {
     enum Style {
-        /// A section of the Mac inspector: eyebrow header, icon rows.
         case inspector
-        /// A section of an iOS form.
         case form
     }
 
@@ -216,7 +186,6 @@ struct GettingThereView: View {
     @ObservedObject private var smart = SmartScheduleStore.shared
     @State private var picking = false
 
-    /// The trip there: the live leg, or the reserved block's detail if routing hasn't run yet.
     private var leg: (leaveBy: Date, detail: TravelLegDetail)? {
         if let leg = smart.commuteLegs.first(where: {
             abs($0.start.timeIntervalSince(meeting.start)) < 60 && $0.title == meeting.title
@@ -232,7 +201,6 @@ struct GettingThereView: View {
         return nil
     }
 
-    /// Nothing at all — not even a header — when there's no trip to show.
     var body: some View {
         if meeting.hasPhysicalLocation, meeting.start > Date(), let leg {
             switch style {
@@ -325,17 +293,12 @@ struct GettingThereView: View {
     }
 }
 
-/// The ask, where it pays off: the first upcoming trip timed to a guess gets a card on Today —
-/// "Where is “Chelsea”?" — with the nearest matches in its picker. Answering fixes every event
-/// with that location, on every device; nothing else ever interrupts to ask.
 struct PlaceQuestionCard: View {
     @ObservedObject private var smart = SmartScheduleStore.shared
     @State private var picking = false
 
-    /// Whether the card has anything to ask — so Today can show one prompt card at a time.
     static func hasQuestion(_ smart: SmartScheduleStore) -> Bool { question(in: smart) != nil }
 
-    /// The soonest trip whose place is a guess. One question at a time.
     private var question: (leg: NotificationService.CommuteLeg, detail: TravelLegDetail, query: String)? {
         Self.question(in: smart)
     }
@@ -356,7 +319,6 @@ struct PlaceQuestionCard: View {
 
     var body: some View {
         if let question {
-            // The plan's prompt shape: the picker lists the places near home, nearest first.
             PromptCard(symbol: "mappin.and.ellipse", tint: DS.Palette.travel,
                        title: "Where is \u{201C}\(question.query)\u{201D}?", id: "today.placeQuestion") {
                 if let coordinate = question.detail.coordinate {
@@ -381,7 +343,6 @@ struct PlaceQuestionCard: View {
     }
 }
 
-/// Settings › Places: every location you've confirmed, what it means, and how you get there.
 struct SavedPlacesView: View {
     @ObservedObject private var smart = SmartScheduleStore.shared
     @State private var editing: SavedPlace?

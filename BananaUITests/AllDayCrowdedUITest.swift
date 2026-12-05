@@ -1,8 +1,5 @@
 import XCTest
 
-/// A day with more all-day events than its row holds (`--all-day-crowded`: two Busy, four Free).
-/// The ones that block the day are the ones shown, and "+N more" opens the rest — it used to say
-/// how many and open nothing, with a Busy event among the ones it hid.
 final class AllDayCrowdedUITest: XCTestCase {
     private func launch(_ mode: String) -> XCUIApplication {
         let app = XCUIApplication()
@@ -17,7 +14,6 @@ final class AllDayCrowdedUITest: XCTestCase {
         let app = launch("--week")
         let more = app.buttons["allDay.more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 10), app.debugDescription)
-        // Only calendar events live here now. Routines share the reminders band instead.
         XCTAssertEqual(more.label, "4 more with no time")
         XCTAssertTrue(app.buttons["Out of office, all day, busy"].exists, "both Busy events are in the row")
         XCTAssertFalse(app.buttons["Bins out, all day, free"].exists)

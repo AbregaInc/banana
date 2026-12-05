@@ -1,17 +1,11 @@
 import XCTest
 import UIKit
 
-/// The body of a message on the real editor: the keys the standard text editor takes (⌘B, ⌘I, ⌘U),
-/// the format bar, lists that go on when Return is pressed, a link, and a paste that arrives with
-/// a page's colours and sizes. What the unit tests hold cannot say that the system's editor does
-/// its part; this does, on the sample mail.
 final class MailComposerRichUITest: XCTestCase {
     private var app: XCUIApplication!
 
     private func launch(_ state: String = "reply") {
         continueAfterFailure = false
-        // The iPad is in the arrangement the run asks for (`MailTurn`), not in whichever the last
-        // test left it.
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         if pad { MailTurn.ask(landscape: MailTurn.startsOnItsSide) }
         app = XCUIApplication()
@@ -28,8 +22,6 @@ final class MailComposerRichUITest: XCTestCase {
 
     private func button(_ identifier: String) -> XCUIElement { app.buttons[identifier] }
 
-    /// The editor has the caret and all its text is selected: by the editor's own menu, which
-    /// does not depend on a hardware key reaching it.
     private func selectAll() {
         XCTAssertTrue(body.waitForExistence(timeout: 15), app.debugDescription)
         body.tap()
@@ -46,7 +38,6 @@ final class MailComposerRichUITest: XCTestCase {
 
     private var text: String { (body.value as? String) ?? "" }
 
-    /// ⌘ and a letter, again if the Simulator's keyboard dropped it, until the button is on.
     private func press(_ key: String, until button: XCUIElement) {
         for _ in 0..<3 where !button.isSelected {
             app.typeKey(key, modifierFlags: .command)
@@ -149,7 +140,6 @@ final class MailComposerRichUITest: XCTestCase {
         let paste = app.buttons["Paste"].exists ? app.buttons["Paste"] : app.menuItems["Paste"]
         XCTAssertTrue(paste.waitForExistence(timeout: 5), app.debugDescription)
         paste.tap()
-        // A picture from another app asks once whether this one may read it.
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         let chip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", MailID.attachments + ".")).firstMatch

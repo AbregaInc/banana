@@ -1,6 +1,3 @@
-// Local workerd acceptance of the shared mailbox on a real Durable Object (SQLite storage,
-// transactionSync, alarms), local D1 with the production migrations and local R2. Gmail is the
-// in-memory fake from the service tests: no Google request, no credential, no real message.
 import { DurableObject } from "cloudflare:workers";
 import { createMailbox } from "../../src/mailbox.js";
 import { createVault, base64url } from "../../src/crypto.js";
@@ -52,8 +49,6 @@ export class CheckMailbox extends DurableObject {
     await this.mailbox.poke(); await this.mailbox.run();
     const m1 = (await this.mailbox.feed({ after: Number(feed.cursor), limit: 10 })).entries.find((e) => e.id === "m1");
     results.historyApplied = Boolean(m1) && !m1.labels.includes("UNREAD") && m1.history === String(this.gmail.messages.get("m1").hist);
-    // The content fill on real Durable Object SQLite (its expression index and keyset walk), then
-    // the bulk pull. The pace gap and the read slot are cleared between runs to finish quickly.
     const before = this.gmail.calls.length;
     for (let i = 0; i < 200; i++) {
       await db.prepare("UPDATE mail_read_pacing SET next_at = 0").run();

@@ -1,8 +1,5 @@
 import XCTest
 
-/// Deferred removal and applied-change undo, through the calendar's two uses and the generic
-/// calls every other feature will use. The property that matters most: nothing is removed until
-/// the undo window closes, and undo means nothing is ever sent.
 @MainActor
 final class ToastCenterTests: XCTestCase {
     private var deletes: [String] = []
@@ -88,8 +85,6 @@ final class ToastCenterTests: XCTestCase {
         XCTAssertEqual(center.toast?.canUndo, false)
     }
 
-    // MARK: Generic — what Notes, Nutrition and Library will call
-
     func testAGenericRemovalHidesItsIDAndCommitsOnce() async {
         let center = ToastCenter()
         var commits = 0
@@ -126,10 +121,6 @@ final class ToastCenterTests: XCTestCase {
         XCTAssertEqual(center.hiddenIDs, [])
     }
 
-    // MARK: Review fixes
-
-    /// Letting the window run out must commit in a task that isn't cancelled — a Google delete
-    /// checks for cancellation and failed every time.
     func testTheWindowRunningOutCommitsUncancelled() async throws {
         let saved = ToastCenter.window
         ToastCenter.window = .milliseconds(30)
@@ -145,8 +136,6 @@ final class ToastCenterTests: XCTestCase {
         XCTAssertEqual(center.hiddenIDs, [])
     }
 
-    /// A removal that arrives while the previous one's commit is still awaiting the network
-    /// keeps its own commit.
     func testOverlappingRemovalsEachCommit() async {
         let center = ToastCenter()
         var committed: [String] = []
@@ -166,8 +155,6 @@ final class ToastCenterTests: XCTestCase {
         XCTAssertEqual(Set(committed), ["a", "b", "c"])
         XCTAssertEqual(center.hiddenIDs, [])
     }
-
-    // MARK: A change held for Undo
 
     func testAHeldChangeIsWrittenWhenTheWindowCloses() async {
         let center = ToastCenter()

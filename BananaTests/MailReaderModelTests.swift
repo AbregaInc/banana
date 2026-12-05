@@ -157,7 +157,6 @@ import Combine
 
     func testDownloadedBodyReplacesCachedPlaceholderWithoutReopening() async {
         let source = Source()
-        // Keep one observed source for both notifications.
         let observed = MailReaderModel(id: id, source: source)
         source.onChange?(conversation(body: .notOnDevice))
         await observed.waitForBodies()
@@ -209,7 +208,6 @@ import Combine
         XCTAssertEqual(reader.messages.map(\.id), [messageID])
         XCTAssertEqual(reader.conversation?.draft, draftID, "Closing the composer still offers Continue")
         XCTAssertNil(reader.bodies[draftMessage]); XCTAssertEqual(source.reads, 1)
-        // Gmail may sync the remote copy before its local editable id is attached.
         draft.draft = nil; draft.isUnsentDraft = true; value.messages[1] = draft
         source.onChange?(value); await reader.waitForBodies()
         XCTAssertEqual(reader.messages.map(\.id), [messageID])
@@ -248,7 +246,6 @@ import Combine
             date: Date(timeIntervalSince1970: 1), isUnread: false, isMine: true,
             firstLine: "Reply", body: .text, attachments: [], delivery: nil,
             draft: .init(raw: "draft"))
-        // Provider draft status must win even before alias recognition or local linking.
         draft.draft = nil; draft.isUnsentDraft = true; draft.isMine = false
         value.messages.append(draft)
         source.onChange?(value); await reader.waitForBodies()
@@ -504,8 +501,6 @@ import Combine
         XCTAssertEqual(source.fetched, [messageID])
     }
 
-
-    /// Newest first, by date; two at the same moment keep the later-arrived one above.
     func testAConversationIsReadNewestFirst() {
         let person = MailPerson(name: "Sender", address: "sender@example.com", isMe: false, isKnown: false, fromTheirMail: false)
         func at(_ name: String, _ seconds: TimeInterval) -> MailMessage {
@@ -516,5 +511,48 @@ import Combine
         let order = MailReadingOrder.newestFirst([at("a", 10), at("b", 30), at("c", 20), at("d", 30)])
         XCTAssertEqual(order.map(\.id.message), ["d", "b", "c", "a"])
         XCTAssertTrue(MailReadingOrder.newestFirst([]).isEmpty)
+    }
+
+    func testRemoteLoadStateDrivesWaitingContentRetryAndNotFound() async {
+        let source = Source()
+        let reader = MailReaderModel(id: id, source: source)
+        XCTAssertFalse(reader.isWaitingForContent, "Normal local open does not flash remote loading spinner")
+
+        var retries = 0
+        reader.setRemoteLoadState(.loading) { retries += 1 }
+        XCTAssertTrue(reader.isWaitingForContent)
+        source.onChange?(nil)
+        XCTAssertFalse(reader.isLoading)
+        XCTAssertTrue(reader.isWaitingForContent, "Keep spinner while on-demand fetch is in flight")
+
+        let stubPerson = MailPerson(name: nil, address: "", isMe: false, isKnown: false, fromTheirMail: false)
+        let stubMessage = MailMessage(id: messageID, from: stubPerson, to: [], cc: [], bcc: [], replyTo: [], deliveredTo: nil,
+            listName: nil, date: Date(timeIntervalSince1970: 0), isUnread: true, isMine: false, firstLine: "",
+            body: .notOnDevice, attachments: [], delivery: nil, draft: nil)
+        let stub = MailConversation(id: id, subject: "", labels: [], inInbox: true, isStarred: false,
+            isImportant: false, isMuted: false, snoozedUntil: nil, system: nil, messages: [stubMessage],
+            invite: nil, unsubscribe: nil, draft: nil, newestIsMine: false, appliedThrough: 0)
+        source.onChange?(stub)
+        await reader.waitForBodies()
+        XCTAssertTrue(reader.isWaitingForContent, "Empty feed stub must wait for headers/body instead of flashing Unknown sender")
+
+        reader.setRemoteLoadState(.failed)
+        XCTAssertFalse(reader.isWaitingForContent)
+        XCTAssertEqual(reader.remoteLoadState, .failed)
+        reader.retryRemote()
+        XCTAssertEqual(retries, 1)
+
+        reader.setRemoteLoadState(.loading)
+        source.value = text
+        source.onChange?(conversation(body: .text))
+        await reader.waitForBodies()
+        XCTAssertEqual(reader.remoteLoadState, .idle)
+        XCTAssertFalse(reader.isWaitingForContent)
+
+        let missingReader = MailReaderModel(id: id, source: source)
+        missingReader.setRemoteLoadState(.notFound)
+        source.onChange?(nil)
+        XCTAssertEqual(missingReader.remoteLoadState, .notFound)
+        XCTAssertFalse(missingReader.isWaitingForContent)
     }
 }

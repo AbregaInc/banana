@@ -109,8 +109,6 @@ def native_response(report, phase, contact, target):
     changed = next((s for s in movements if s["time"] >= up), None)
     if changed is None:
         raise ValueError(f"{phase}: the native grid did not make the expected row change")
-    # A busy main thread can leave a long gap between display callbacks. Keep the last
-    # unchanged observation and the first changed one, including a change before lift.
     first = movements[0]
     previous = next((s for s in reversed(samples) if s["time"] < first["time"]
                      and direction * (grid_top(s) - start_top) <= 2), preceding[-1])
@@ -200,8 +198,6 @@ def recorded_response(movie, times, rotation, window, region, native, offset, bo
     changed = np.abs(new - base) >= 24
     if changed.sum() < 32:
         raise ValueError("Too little visible change inside the measured control region")
-    # A tap highlight can briefly differ from both states. Require two consecutive
-    # images distinctly closer to the settled correct state of the reminder.
     scores = []
     for i in range(before, len(images)):
         pixels = images[i][changed].astype(np.int16)
@@ -225,14 +221,11 @@ def ruler_position(images, timestamps):
     if (len(timestamps) < 3 or len(images) != len(timestamps)
             or any(later <= earlier for earlier, later in zip(timestamps, timestamps[1:]))):
         raise ValueError("The recording lacks three ruler frames spanning the action")
-    # The crop is decoded at one pixel per window point. Compare every recorded frame
-    # to the last settled one before contact so a jump followed by a return stays visible.
     samples = []
     reference_contrast = float(images[0].std())
     for timestamp, frame in zip(timestamps, images):
         shift, score, margin = translation(images[0].T, frame.T)
         contrast = float(frame.std())
-        # Compression noise on a nearly solid gutter can align perfectly with itself.
         reliable = min(reference_contrast, contrast) >= 4 and score >= .62 and margin >= .08
         samples.append({"moviePTS": timestamp, "verticalShiftPt": shift, "correlation": round(score, 4),
                         "margin": round(margin, 4), "contrast": round(contrast, 2), "reliable": reliable})
@@ -311,8 +304,6 @@ def measure(folder, native_file, ruler_region=None, match_workload=None):
     for phase, row in result["actions"].items():
         if "geometryError" in row:
             continue
-        # Keep the original reminder-region measurement for both actions. The Undo
-        # button is a separate region: its dismissal and the restored row can differ.
         regions = [("recording", "reminderFrame")]
         if phase == "reminder-undo":
             regions.append(("undoControlRecording", "undoFrame"))
@@ -328,9 +319,6 @@ def measure(folder, native_file, ruler_region=None, match_workload=None):
             except (ValueError, OSError, subprocess.SubprocessError) as error:
                 row[field + "Error"] = str(error)
                 result["status"] = "unmeasured"
-                # A sparse calibration transition may widen the full envelope enough
-                # to select a frame from before the Undo button appeared. Report the
-                # independent constant-offset estimate without passing the full gate.
                 if common:
                     estimate = field + "UnderConstantOffset"
                     try:

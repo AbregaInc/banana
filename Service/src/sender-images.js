@@ -1,20 +1,3 @@
-// Sender images for Mail (docs/design/MAIL-UX.md, "Sender images"). A device asks for the senders it
-// shows; the service finds each one's image, keeps it, and hands out an id the device fetches once.
-// No device ever asks Gravatar, a brand's site or Google for a picture: those would learn who writes
-// to the owner, and when he reads it.
-//
-// Two tiers:
-//   - shared, for every Banana user: from public sources only (BIMI, Gravatar, a site's icon, a
-//     person's own Google profile photo). The first person to show a sender pays for the fetch.
-//   - per user: a photo the owner set on one of his Google contacts. It is his, is served to him
-//     alone, and goes with the account (or with Mail, or the Google link).
-//
-// The order, for one address: his contact's photo → the person's profile photo → the brand's BIMI
-// logo → Gravatar → the site's icon (automated senders) → none, and the device keeps the monogram.
-// Mail-provider domains (gmail.com, outlook.com…) never get a brand logo or site icon.
-//
-// Never logged: an address, a hash of one, a URL.
-
 import { featureAllowed } from "./feature-access.js";
 import { mailLink } from "./mail-grant.js";
 import { GoogleRefused } from "./google.js";
@@ -25,15 +8,15 @@ import {
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 export const TTL = {
-  found: 14 * DAY,       // an image, kept and served this long before it is asked for again
-  none: 3 * DAY,         // the source has nothing
-  failed: HOUR,          // the source could not be asked: soon again
-  contacts: DAY,         // his contacts are read again after this
+  found: 14 * DAY,
+  none: 3 * DAY,
+  failed: HOUR,
+  contacts: DAY,
 };
 export const MOST_ADDRESSES = 50;
-const MOST_CONTACT_ROWS = 10_000;     // per Google account
-const MOST_CONTACT_PAGES = 5;         // per kind, 1000 people each
-const ANSWER_WITHIN = 2_500;          // what is not found by then keeps going, and is "pending"
+const MOST_CONTACT_ROWS = 10_000;
+const MOST_CONTACT_PAGES = 5;
+const ANSWER_WITHIN = 2_500;
 const AT_ONCE = 6;
 const CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.readonly";
 const OTHER_CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.other.readonly";
@@ -47,7 +30,6 @@ const currentGrant = `EXISTS (SELECT 1 FROM google_links g JOIN feature_access f
 const liveContact = `EXISTS (SELECT 1 FROM google_links g WHERE g.account_id=sender_contacts.account_id
   AND g.sub=sender_contacts.google_sub AND g.contact_epoch=sender_contacts.grant_epoch AND g.status='ok' AND g.refresh_token IS NOT NULL AND ${hasContactsScope})`;
 
-/** The request's addresses, distinct, at most MOST_ADDRESSES; null when it is not one. */
 export function parseSenders(body) {
   if (!body || typeof body !== "object" || !Array.isArray(body.addresses)) return null;
   if (body.addresses.length === 0 || body.addresses.length > MOST_ADDRESSES) return null;
@@ -59,10 +41,8 @@ export function parseSenders(body) {
   return out;
 }
 
-/** Work started for one shared key, so two requests in one isolate fetch it once. */
 const flights = new Map();
 
-/** @param {import("./app.js").Deps & {outbound?: typeof fetch, rasterSvg?: Function}} deps */
 export function senderImages(deps, vault) {
   const { db, blobs, now } = deps;
   const sources = { fetch: deps.outbound ?? ((...a) => fetch(...a)), rasterSvg: deps.rasterSvg ?? null };
@@ -102,13 +82,10 @@ export function senderImages(deps, vault) {
     return image;
   }
 
-  /**
-   * A shared source's image id, or null: from the row while it is fresh, else asked of the source
-   * (once per isolate at a time). `ask` returns a source answer.
-   */
-  async function shared(rows, key, ask) {
+  async function shared(rows, key, ask, mayAsk) {
     const row = rows.get(key);
     if (row && Number(row.expires_at) > now()) return row.image ?? null;
+    if (!mayAsk) return row?.image ?? null;
     let flight = flights.get(key);
     if (!flight) {
       flight = (async () => writeShared(key, await ask()))().finally(() => flights.delete(key));
@@ -118,8 +95,6 @@ export function senderImages(deps, vault) {
     rows.set(key, { key, image, expires_at: now() + TTL.found });
     return image;
   }
-
-  // ---- his contacts ----
 
   async function contactLinks(account) {
     const links = await db.all("SELECT email FROM google_links WHERE account_id = ? AND status <> 'unlinked'", account);
@@ -134,11 +109,9 @@ export function senderImages(deps, vault) {
     return out;
   }
 
-  /** Reads his Google contacts' photos again where they are a day old (or never read). */
   async function syncContacts(account) {
     for (const { link, kinds } of await contactLinks(account)) {
       if (kinds.length === 0) {
-        // Contacts not (or no longer) granted: what an earlier grant gave goes.
         if (await db.first("SELECT 1 FROM sender_contacts WHERE account_id=? AND google_sub=? LIMIT 1", account, link.sub)) {
           await forgetContacts(deps, account, link.sub, link.contact_epoch);
         }
@@ -148,11 +121,7 @@ export function senderImages(deps, vault) {
       if (synced && now() - Number(synced.synced_at) < TTL.contacts) continue;
       try { await readContacts(account, link, kinds); }
       catch (error) {
-        // Refused (the API off, or the grant withdrawn): what it gave goes, and it is tried again
-        // in a day, not on every lookup.
         if (error instanceof GoogleRefused) {
-          // Fence simultaneous imports before removing this grant's rows. Only the request which
-          // retired the grant can start its retry delay, including when the owner reconnects.
           await db.batch([
             { sql: "UPDATE google_links SET contact_epoch=contact_epoch+1 WHERE account_id=? AND sub=? AND contact_epoch=?",
               params: [account, link.sub, link.contact_epoch] },
@@ -172,7 +141,7 @@ export function senderImages(deps, vault) {
 
   async function readContacts(account, link, kinds) {
     const { accessToken } = await deps.google.refresh(await vault.open(link.sub, link.refresh_token));
-    const found = new Map();   // A normalized address can have both a private and a public photo.
+    const found = new Map();
     let rowCount = 0;
     for (const kind of kinds) {
       let page = null;
@@ -186,9 +155,6 @@ export function senderImages(deps, vault) {
             if (rowCount >= MOST_CONTACT_ROWS) break;
             const parts = addressParts(e?.value);
             if (!parts) continue;
-            // A profile photo is public for an address only when Google says the address is that
-            // profile's own. On any other address of the contact (one this user typed in) it is
-            // this user's pairing, so it stays his alone, like a photo he set himself.
             const own = Boolean(profile?.profileId) && e?.metadata?.source?.type === "PROFILE" && e.metadata.source.id === profile.profileId;
             const mine = photos.get("contact") ?? (own ? null : profile);
             const row = found.get(parts.address) ?? {};
@@ -201,12 +167,10 @@ export function senderImages(deps, vault) {
         page = next;
       }
     }
-    // A contact photo already copied stays copied while its URL is the same.
     const kept = new Map((await db.all("SELECT address_hash, photo_url, image, image_checked_at, grant_epoch FROM sender_contacts WHERE account_id = ? AND google_sub = ? AND source = 'contact' AND image IS NOT NULL", account, link.sub))
       .map((r) => [r.address_hash, r]));
     const grant = [account, link.sub, link.contact_epoch, now()];
     const statements = [{ sql: `DELETE FROM sender_contacts WHERE account_id=? AND google_sub=? AND ${currentGrant}`, params: [account,link.sub,...grant] }];
-    // Hash each contributing address once. Each page holds at most 100 addresses with two photo sources each.
     const entries = [...found];
     for (let i = 0; i < entries.length; i += 100) {
       const page = entries.slice(i, i + 100);
@@ -234,7 +198,6 @@ export function senderImages(deps, vault) {
     await removeUnused(deps, account, Array.from(kept.values(), r => r.image));
   }
 
-  /** His contact's own photo for an address: copied for him alone, the id. */
   async function contactPhoto(account, row) {
     if (row.image && now() - Number(row.image_checked_at ?? 0) < TTL.found) return row.image;
     if (!row.image && row.image_checked_at && now() - Number(row.image_checked_at) < TTL.none) return null;
@@ -258,7 +221,6 @@ export function senderImages(deps, vault) {
     if (!saved.changes) {
       if (image) {
         await removeUnused(deps, account, [image]);
-        // A late upload can land after an earlier cleanup finished. Only this physical generation is eligible.
         if (!await db.first("SELECT 1 FROM sender_private_objects WHERE object_key=?", objectKey)) {
           await db.run("INSERT OR IGNORE INTO sender_object_trash VALUES(?)",objectKey);
           await deleteRetired(deps,objectKey);
@@ -270,40 +232,45 @@ export function senderImages(deps, vault) {
     return image;
   }
 
-  // ---- one address ----
+  async function knownSenders(account, hashes, contacts) {
+    const seen = new Set(contacts.map((c) => c.address_hash));
+    if (!deps.mailboxes) return seen;
+    for (const { google_sub } of await db.all("SELECT google_sub FROM mail_mailboxes WHERE account_id = ?", account)) {
+      try { for (const h of await deps.mailboxes.get(google_sub).knownSenders(hashes)) seen.add(h); }
+      catch (error) { console.log(`senders: mailbox unreadable (${error.name})`); }
+    }
+    return seen;
+  }
 
-  async function resolve(account, parts, hash, rows, contacts) {
+  async function resolve(account, parts, hash, rows, contacts, mayAsk) {
     const mine = contacts.filter((c) => c.address_hash === hash);
     for (const row of mine.filter((c) => c.source === "contact")) {
       const image = await contactPhoto(account, row);
       if (image) return image;
     }
-    // The person's own Google photo. Only a 'profile' photo is ever asked for here: what goes into
-    // the shared tier is what the person shows everyone, never a photo one user set on a contact.
     const profile = mine.find((c) => c.source === "profile");
     const pKey = `p:${hash}`;
     const pRow = rows.get(pKey);
     if (profile) {
-      const image = await shared(rows, pKey, () => googlePhoto(sources, profile.photo_url));
+      const image = await shared(rows, pKey, () => googlePhoto(sources, profile.photo_url), mayAsk);
       if (image) return image;
-    } else if (pRow?.image && pRow.expires_at > now()) return pRow.image;   // someone else's contacts found it; it is public
+    } else if (pRow?.image && pRow.expires_at > now()) return pRow.image;
     const brandable = !isProvider(parts);
     const domainHash = await sha256Hex(parts.domain);
     if (brandable) {
-      const image = await shared(rows, `b:${domainHash}`, () => bimiLogo(sources, parts));
+      const image = await shared(rows, `b:${domainHash}`, () => bimiLogo(sources, parts), mayAsk);
       if (image) return image;
     }
-    const g = await shared(rows, `g:${hash}`, () => gravatar(sources, hash));
+    const g = await shared(rows, `g:${hash}`, () => gravatar(sources, hash), mayAsk);
     if (g) return g;
     if (brandable && isAutomated(parts)) {
       const organisationHash = await sha256Hex(parts.organisation);
-      const image = await shared(rows, `i:${organisationHash}`, () => siteIcon(sources, parts));
+      const image = await shared(rows, `i:${organisationHash}`, () => siteIcon(sources, parts), mayAsk);
       if (image) return image;
     }
     return null;
   }
 
-  /** {senders: [{address, image}|{address, pending: true}]} for the request's addresses. */
   async function answer(account, addresses) {
     const known = [];
     for (const address of addresses) {
@@ -311,7 +278,6 @@ export function senderImages(deps, vault) {
       known.push({ address, parts, hash: parts ? await sha256Hex(parts.address) : null });
     }
     const valid = known.filter((k) => k.parts);
-    // His contacts, read now when they never were (bounded by the same wait), else again in the background.
     const never = !(await db.first("SELECT 1 AS x FROM sender_contact_syncs WHERE account_id = ? LIMIT 1", account));
     const sync = syncContacts(account).catch((error) => console.log(`senders: contacts failed (${error.name})`));
     deps.defer(sync);
@@ -328,11 +294,12 @@ export function senderImages(deps, vault) {
       keys.push(`p:${k.hash}`, `g:${k.hash}`, `b:${await sha256Hex(k.parts.domain)}`, `i:${await sha256Hex(k.parts.organisation)}`);
     }
     const rows = await sharedRows([...new Set(keys)]);
+    const seen = await knownSenders(account, hashes, contacts);
     const finished = new Map();
     const queue = [...valid];
     const workers = Array.from({ length: Math.min(AT_ONCE, queue.length) }, async () => {
       for (let k = queue.shift(); k; k = queue.shift()) {
-        const image = await resolve(account, k.parts, k.hash, rows, contacts).catch((error) => {
+        const image = await resolve(account, k.parts, k.hash, rows, contacts, seen.has(k.hash)).catch((error) => {
           console.log(`senders: resolve failed (${error.name})`);
           return null;
         });
@@ -347,7 +314,6 @@ export function senderImages(deps, vault) {
       : { address: k.address, pending: true });
   }
 
-  /** The bytes of an image id he may see: his own contact copy, else a shared image. */
   async function image(account, id) {
     const own = await db.first(`SELECT o.object_key FROM sender_private_objects o WHERE o.account_id=? AND o.image=? AND EXISTS
       (SELECT 1 FROM sender_contacts WHERE account_id=o.account_id AND image=o.image AND ${liveContact})`,account,id);
@@ -361,14 +327,12 @@ export function senderImages(deps, vault) {
   return { answer, image, syncContacts };
 }
 
-/** Waits for `work`, or `ms`, whichever is first; the timer does not outlive it. */
 async function within(work, ms) {
   let timer;
   await Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
   clearTimeout(timer);
 }
 
-/** Removes his copies of these images that no contact row of his still names. */
 async function removeUnused(deps, account, images) {
   const distinct = [...new Set(images.filter(Boolean))];
   const immediate = [];
@@ -379,8 +343,6 @@ async function removeUnused(deps, account, images) {
       account,JSON.stringify(distinct.slice(i,i+200)));
     immediate.push(...old.slice(0,200-immediate.length).map(row=>row.object_key));
   }
-  // The trigger queued every retired generation. A large import can finish while the job
-  // removes the rest. Storage failures leave their keys ready for the next sweep.
   for (let i=0; i<immediate.length; i+=AT_ONCE) {
     const keys=immediate.slice(i,i+AT_ONCE);
     await Promise.all(keys.map(key=>deps.blobs.delete(key)));
@@ -393,8 +355,6 @@ async function deleteRetired(deps,key) {
   await deps.db.run("DELETE FROM sender_object_trash WHERE object_key=?",key);
 }
 
-// Visit at most one page even when every old object still has a live reference. The delete
-// rechecks both its age and its references after the read, so a concurrent import can renew it.
 async function retireUnusedObjects(deps, table, limit) {
   const name = "inspect-" + table;
   const cursor = await deps.db.first("SELECT account_id FROM job_cursors WHERE name=?",name);
@@ -411,7 +371,6 @@ async function retireUnusedObjects(deps, table, limit) {
   ]);
 }
 
-/** Everything his contacts gave, for one Google account (`sub`) or all of them. */
 export async function forgetContacts(deps, account, sub = null, retiredEpoch = null) {
   const where = sub ? "account_id=? AND google_sub=? AND grant_epoch<=?" : "account_id=?";
   const params = sub ? [account, sub, retiredEpoch] : [account];
@@ -420,18 +379,15 @@ export async function forgetContacts(deps, account, sub = null, retiredEpoch = n
   if (!sub) await deps.db.run("DELETE FROM sender_contact_syncs WHERE account_id=?", account);
   await removeUnused(deps, account, images);
   if (!sub) {
-    // Whatever is left under his prefix (a copy whose row went with an interrupted write).
     for (let keys = await deps.blobs.list(`senders/u/${account}/`); keys.length; keys = await deps.blobs.list(`senders/u/${account}/`)) {
       for (const key of keys) await deps.blobs.delete(key);
     }
   }
 }
 
-/** The two routes, on the signed-in owner's session. */
 export function senderImageRoutes(app, deps, { signedIn, readJson, vault }) {
   const images = senderImages(deps, vault);
 
-  // A POST, so no address sits in a URL (MAIL-ENGINE invariant 21).
   app.post("/v1/mail/senders", signedIn, async (c) => {
     c.header("Cache-Control", "no-store");
     const account = c.get("account");
@@ -444,7 +400,6 @@ export function senderImageRoutes(app, deps, { signedIn, readJson, vault }) {
     return c.json({ senders });
   });
 
-  // An image by its id (the SHA-256 of its bytes): the same id is the same bytes, for good.
   app.get("/v1/mail/sender-image/:id", signedIn, async (c) => {
     const id = c.req.param("id");
     if (!/^[0-9a-f]{64}$/.test(id)) return c.body(null, 404);
@@ -462,10 +417,6 @@ export function senderImageRoutes(app, deps, { signedIn, readJson, vault }) {
   });
 }
 
-/**
- * A person's photos by where Google says they come from: [["contact"|"profile", url, profileId]],
- * the primary first. `profileId` is the Google profile a profile photo belongs to (else null).
- */
 export function contactPhotos(person) {
   const out = new Map();
   const photos = [...(person?.photos ?? [])].sort((a, b) => Number(Boolean(b?.metadata?.primary)) - Number(Boolean(a?.metadata?.primary)));
@@ -478,8 +429,6 @@ export function contactPhotos(person) {
   return [...out].map(([source, [url, profileId]]) => [source, url, profileId]);
 }
 
-// Bounded work per cron run. Retiring a physical generation and recording its deletion are atomic.
-// A returning sender receives a new generation even if deleting the previous one takes a retry.
 export async function sweepSenderImages(deps, limit = 200) {
   if (limit < 1) return;
   const {db,blobs} = deps, t = deps.now();

@@ -31,4 +31,37 @@ final class CalendarWeekEdgeTests: XCTestCase {
         XCTAssertNil(CalendarWeekEdge.page(start: 0, offset: -100, maximum: 0, width: 0,
                                           translation: CGPoint(x: 200, y: 0)))
     }
+
+    func testMacWeekTimedLayoutCacheReusesUnchangedDaysOnly() {
+        struct Day: Equatable { let date: Date; let items: [String] }
+        let d1 = Date(timeIntervalSinceReferenceDate: 0)
+        let d2 = Date(timeIntervalSinceReferenceDate: 86_400)
+        let day1 = Day(date: d1, items: ["A"])
+        let day2 = Day(date: d2, items: ["B"])
+        var built: [Date] = []
+        let initial: [Date: String] = MacWeekTimedLayoutCache.rebuild(
+            days: [day1, day2], date: \.date, previousDays: [:], previousLayouts: [:]
+        ) { day in
+            built.append(day.date)
+            return day.items.joined(separator: ",")
+        }
+        XCTAssertEqual(built, [d1, d2])
+        XCTAssertEqual(initial[d1], "A")
+        XCTAssertEqual(initial[d2], "B")
+
+        built.removeAll()
+        let updatedDay2 = Day(date: d2, items: ["B", "C"])
+        let second: [Date: String] = MacWeekTimedLayoutCache.rebuild(
+            days: [day1, updatedDay2],
+            date: \.date,
+            previousDays: [d1: day1, d2: day2],
+            previousLayouts: initial
+        ) { day in
+            built.append(day.date)
+            return day.items.joined(separator: ",")
+        }
+        XCTAssertEqual(built, [d2], "unchanged day must reuse cached layout without recomputing")
+        XCTAssertEqual(second[d1], "A")
+        XCTAssertEqual(second[d2], "B,C")
+    }
 }

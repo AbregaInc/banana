@@ -760,8 +760,6 @@ private func analyzeTrace(arguments: [String]) throws {
         throw PerfCLIError.missingFile(archive)
     }
 
-    // Derived analysis is safe to rebuild. The immutable imported .aar and its digest remain next
-    // to it, so rerunning this command under a newer Xcode never destroys the captured evidence.
     let analysisDirectory = traces.appendingPathComponent("PowerProfilerAnalysis", isDirectory: true)
     try? FileManager.default.removeItem(at: analysisDirectory)
     try FileManager.default.createDirectory(at: analysisDirectory, withIntermediateDirectories: true)

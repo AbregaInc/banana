@@ -1,8 +1,6 @@
 import CryptoKit
 import XCTest
 
-/// Banana Pi's Mac model files: the pin the app ships, and the checks that decide whether the
-/// files on disk can be run or must be fetched again.
 final class PinnedModelFilesTests: XCTestCase {
     private var folder: URL!
 
@@ -32,8 +30,6 @@ final class PinnedModelFilesTests: XCTestCase {
         XCTAssertNotNil(pin.files["model.safetensors"])
         XCTAssertTrue(pin.files.values.allSatisfy { $0.bytes > 0 && $0.sha256.count == 64 })
         XCTAssertEqual(pin.profile.serverModel.split(separator: "/").first, "locals")
-        // Locals names a local-path model from that folder's lowercased basename, including
-        // the revision suffix. A developer alias is not advertised by the bundled worker.
         XCTAssertEqual(pin.profile.serverModel, "locals/" + PinnedModelFiles.folder(for: pin).lastPathComponent.lowercased())
         XCTAssertLessThan(pin.profile.maxTokens, pin.profile.contextWindow)
         XCTAssertNil(pin.profile.directToolUse)
@@ -69,7 +65,6 @@ final class PinnedModelFilesTests: XCTestCase {
         try await PinnedModelFiles.verify(pin, in: folder)
         try PinnedModelFiles.stamp(pin, in: folder)
         XCTAssertTrue(PinnedModelFiles.isChecked(pin, in: folder))
-        // A stamp from another revision doesn't count.
         XCTAssertFalse(PinnedModelFiles.isChecked(try manifest(files, revision: "fedcba9876543210"), in: folder))
     }
 

@@ -37,7 +37,6 @@ final class RoutineEditorValuesTests: XCTestCase {
     }
 
     func testNoDaysStaysNoDays() {
-        // None stored means every day; the row shows none chosen and writes none back.
         XCTAssertEqual(RoutineEditorValues.days([]), [])
         XCTAssertEqual(RoutineEditorValues.weekdays([]), [])
     }

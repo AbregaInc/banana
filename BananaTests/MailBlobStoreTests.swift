@@ -24,8 +24,6 @@ final class MailBlobStoreTests: XCTestCase {
         await fulfillment(of: [occupied], timeout: 2)
         let message = try JSONDecoder().decode(GmailMessage.self, from: Data(#"{"id":"m1","threadId":"t1","internalDate":"100","payload":{"partId":"p","mimeType":"text/plain","headers":[],"body":{"data":"SGVsbG8"}}}"#.utf8))
         let extraction = MIMEStructure.extract(message.payload!)
-        // Controlled contention, not an estimate of real user latency. The old
-        // pooled tombstone read must wait; the independent writer read need not.
         DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250)) {
             release.signal(); release.signal()
         }
@@ -144,8 +142,6 @@ final class MailBlobStoreTests: XCTestCase {
         XCTAssertEqual(hit?.hit, true)
         XCTAssertEqual(hit?.value, first?.value)
 
-        // Hold the writer across the display read. A replacement already queued on
-        // the writer must win over the deferred cache write for the earlier revision.
         try await stores.blobs.write { try $0.execute(sql: "DELETE FROM prepared") }
         let occupied = expectation(description: "Replacement owns the blob writer")
         let finish = DispatchSemaphore(value: 0)

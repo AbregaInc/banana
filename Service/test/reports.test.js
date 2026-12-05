@@ -1,4 +1,3 @@
-// POST /v1/reports: problem reports, spikes and ratings, with their objects in R2, kept 90 days.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseReport, blobKey, MOST_NOTE, ATTACHMENTS } from "../src/reports.js";
@@ -85,7 +84,6 @@ test("bad bodies are refused; the per-address limit applies", async () => {
   let last;
   for (let i = 0; i < 61; i++) last = (await s.call("POST", "/v1/reports", { body: spike(`spike-${String(i).padStart(4, "0")}`) })).status;
   assert.equal(last, 429);
-  // The address's share of the day: 20 reports, whatever the minute's limit would let through.
   assert.equal(await s.count("problem_reports"), 20);
 });
 
@@ -98,7 +96,6 @@ test("one address's reports use its own share of the day; other addresses still 
   assert.equal((await s.call("POST", "/v1/reports", at(20))).status, 429);
   ip = "198.51.100.2";
   assert.equal((await s.call("POST", "/v1/reports", at(21))).status, 204);
-  // Nothing about the address is kept, and the shares go the next day.
   assert.equal(JSON.stringify(await s.db.all("SELECT * FROM anonymous_shares")).includes("198.51.100"), false);
   s.advance(DAY);
   await runJob(s.deps);

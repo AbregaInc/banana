@@ -1,7 +1,6 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// Fictional, deterministic meals. Reserved IDs and a marker make removal precise.
 enum PiSampleMeals {
     static let marker = "Banana Pi sample meals v1 — fictional test data"
     private static let prefix = "BA5A4E11-0000-4000-8000-"
@@ -13,7 +12,6 @@ enum PiSampleMeals {
     static func make(now: Date = Date(), calendar: Calendar = AssistantNutrition.calendar()) -> [MealEntry] {
         let today = calendar.startOfDay(for: now)
         return (0..<90).flatMap { offset -> [MealEntry] in
-            // Deliberately incomplete logs, including a recent gap.
             guard offset % 13 != 4, let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return [] }
             let parts = calendar.dateComponents([.year, .month, .day], from: date)
             let day = parts.year! * 10_000 + parts.month! * 100 + parts.day!
@@ -50,7 +48,6 @@ enum PiSampleMeals {
 
 #if PI_DEVELOPMENT
 @MainActor enum PiSampleData {
-    /// Absolute instants plus source zones: never reinterpret arrival as device-local time.
     static func flights(now: Date = Date()) -> [MeetingInfo] {
         var origin = Calendar(identifier: .gregorian)
         origin.timeZone = TimeZone(identifier: "America/New_York")!

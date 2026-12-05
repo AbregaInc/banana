@@ -21,9 +21,6 @@ struct MailRemovalReviewPage: Sendable {
     var next: String?
 }
 
-/// A review captures exact message ids into the intent store. Its short-lived index
-/// snapshot closes before the user sees the review, so an open sheet cannot pin WAL
-/// history indefinitely. Only an explicitly committed choice is replayed at startup.
 actor MailRemovalCoordinator {
     enum Failure: Error { case invalidReview, invalidChoice }
     let stores: MailStores
@@ -83,7 +80,6 @@ actor MailRemovalCoordinator {
             try Task.checkCancellation()
             let messages = try await intent.removalReviewMessages(id, after: nil, limit: 50)
             guard !messages.isEmpty else { return }
-            // This intent is moot even if its disposable index projection fails.
             try await intent.discardForVerifiedRemoval(account: review.account, messages: messages)
             _ = try await writer.transact { db in
                 try Self.apply(account: review.account, messages: messages, choice: choice, at: at, in: db)
@@ -105,7 +101,6 @@ actor MailRemovalCoordinator {
             let message: Int64 = row[0], thread: Int64 = row[1], owner: Int64 = row[2]
             threads.insert(thread)
             if choice == .keepHere {
-                // Freeze the displayed effective labels before clearing moot intent.
                 try db.execute(sql: "DELETE FROM message_label WHERE msg_pk=? AND label_pk IN (SELECT label_pk FROM overlay WHERE msg_pk=? AND want=0 AND refused=0)", arguments: [message, message])
                 try db.execute(sql: "INSERT OR IGNORE INTO message_label(msg_pk,label_pk) SELECT msg_pk,label_pk FROM overlay WHERE msg_pk=? AND want=1 AND refused=0", arguments: [message])
                 try db.execute(sql: "DELETE FROM overlay WHERE msg_pk=?", arguments: [message])
