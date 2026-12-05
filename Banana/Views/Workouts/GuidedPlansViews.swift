@@ -11,8 +11,12 @@ struct WorkoutPlansView: View {
         List {
             Section {
                 Button { showBuilder = true } label: {
-                    Label("Build a workout", systemImage: "sparkles.rectangle.stack")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    Label {
+                        Text("Build a workout")
+                    } icon: {
+                        BananaAIIcon(placement: .leading)
+                    }
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 }
                 .accessibilityIdentifier("wellness.buildWorkout")
                 #if os(macOS)

@@ -208,10 +208,19 @@ struct ShellBottomBar: View {
                     }
                     ShellFieldRow(section: section, search: ShellSearch.shared, showsChip: placement == .chip)
                     if !mode.hidesSideButtons, !composing, ShellAssistant.isAvailable {
-                        roundButton("sparkle", label: "Ask Banana", identifier: "shell.ai") {
+                        let shape = BananaIconTile.shape(for: ShellMetrics.control)
+                        Button {
                             chrome.switcherOpen = false
                             ShellAssistant.open()
+                        } label: {
+                            BananaAIIcon(placement: .bottomTrailing, size: 28)
+                                .frame(width: ShellMetrics.control, height: ShellMetrics.control)
+                                .contentShape(shape)
                         }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: shape)
+                        .accessibilityLabel("Ask Banana")
+                        .accessibilityIdentifier("shell.ai")
                     }
                 }
             }
@@ -244,20 +253,21 @@ struct ShellBottomBar: View {
     private var switcherButton: some View {
         let waiting = chrome.switcherOpen ? 0 : ShellBadge.total(pages, badges.counts, mail: badges.mailInbox)
         let closedIcon = UIDevice.current.userInterfaceIdiom == .pad ? "sidebar.leading" : "circle.grid.3x3.fill"
-        return roundButton(chrome.switcherOpen ? "xmark" : closedIcon,
-                           label: chrome.switcherOpen ? "Close pages"
+        return roundButton(label: chrome.switcherOpen ? "Close pages"
                                : ["Pages", ShellBadge.spoken(waiting)].compactMap { $0 }.joined(separator: ", "),
                            identifier: "shell.switcher") {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chrome.switcherOpen.toggle() }
+        } glyph: {
+            Image(systemName: chrome.switcherOpen ? "xmark" : closedIcon)
         }
         .anchorPreference(key: ShellSwitcherAnchor.self, value: .bounds) { $0 }
         .accessibilityValue(chrome.switcherOpen ? "Open" : "Closed")
     }
 
-    private func roundButton(_ symbol: String, label: String, identifier: String,
-                             action: @escaping () -> Void) -> some View {
+    private func roundButton(label: String, identifier: String, action: @escaping () -> Void,
+                             @ViewBuilder glyph: () -> some View) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
+            glyph()
                 .font(.title3.weight(.semibold))
                 .frame(width: ShellMetrics.control - 12, height: ShellMetrics.control - 12)
                 .contentShape(Circle())

@@ -1,17 +1,38 @@
 # Banana brand masters
 
-As of 27 October 2026, the owner-approved dimensional Default icon is canonical.
-`BananaMascot.png` retains the approved opaque raster; `BananaAppIconMaster.png` is its
-1024-pixel native/store export. `Legacy/` preserves the previous flat SVG/reference.
-`Explorations/` preserves the reference sheet, generation prompt and original candidate.
+Edit `BananaMascot.svg` to change the face. Its paths and gradients trace the
+dimensional logo in `Explorations/`. The default looks straight ahead. Both pupils
+and their catchlights share one SVG group, clipped to the eye whites. A straight
+gaze moves that group 16 units along one axis of the 256-unit viewBox. A diagonal
+gaze moves it 16 units on both axes.
 
-Run `python3 tools/app-store/brand.py` to export native, website and cloud assets together. Native exports use correct platform masks and a distinct
-Beta badge. SVG consumers receive a self-contained raster wrapper, not an invented
-vector tracing of the dimensional face. Website/cloud header assets are exported at
-192px, avoiding a full-resolution download for a small logo. The website retains its
-cream/ink/yellow identity and existing screenshot compositions.
-Public booking pages use a generated 48px inline raster for their 16px footer and
-favicon. They remain self-contained, without an additional image request.
+Run `python3 tools/app-store/brand.py` to rebuild the eight SVGs in `Gazes/`, the
+native PNGs, website marks, and both App Store brand packages. The exporter uses
+librsvg and Pillow. `BananaMascot.png` is the opaque 1024px export of the default.
+The app targets include their own `AppIcons.xcassets` or `BetaAppIcons.xcassets`.
+The eight alternate Home Screen icons and their Settings previews carry the same
+badge as the installed app. Mac uses the masked rendition from the same catalog
+for its Dock icon and restores the selection on launch. Watch uses the centered
+primary icon.
+
+AI controls use three layers in `Banana/Gaze.xcassets`. The exporter takes the
+stationary face, the pupils with their catchlights, and the eye mask from the same
+SVG. SwiftUI moves the pupil layer for 200 ms and clips it to the eye whites.
+A new target takes over from the current position. Reduce Motion applies the
+new position immediately. The face keeps the brand mark’s continuous rounded
+rectangle at every size.
+
+Pass the control’s placement relative to its active content to `BananaAIIcon`. A mark
+beside a label looks along the row. A corner control looks diagonally inward.
+When the chat composer or wide search field gains focus, its button turns toward
+the field. Calendar fill-in looks up while reading the event title. The Mail footer
+faces straight up in the middle third of the draft and diagonally inward at the sides.
+Leading and trailing placements follow the reading direction. The icon picker
+keeps each gaze in its physical compass position in either reading direction.
+
+The website and cloud app share the centered SVG. A 192px WebP is also available
+for the website header. Public booking pages embed the SVG for their 16px footer
+and use the same vector as their favicon.
 
 ## Watch red/black and tinted faces
 

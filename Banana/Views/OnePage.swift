@@ -126,13 +126,8 @@ struct BrandMark: View {
     var size: CGFloat = DS.Page.brandMark
 
     var body: some View {
-        Image("BrandMark")
-            .resizable()
-            .interpolation(.high)
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+        BananaIconTile(image: Image("BrandMark"), size: size)
             .shadow(color: .black.opacity(0.12), radius: size * 0.12, y: size * 0.06)
-            .accessibilityHidden(true)
     }
 }
 

@@ -1,21 +1,43 @@
 #!/usr/bin/env python3
-"""Export the approved dimensional mascot into native and website brand assets.
-
-Needs Pillow and librsvg's rsvg-convert. The original SVG and reference PNG are
-retained in Brand/. iOS/Watch apply their own icon mask, so their exports are opaque.
-"""
-from pathlib import Path
 import argparse
 from functools import lru_cache
+import hashlib
+import importlib.util
 import io
 import json
+from pathlib import Path
+import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
+
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "Brand/BananaMascot.svg"
 INK = "#11171B"
+PUPIL_OFFSETS = {
+    "Center": (0, 0),
+    "UpLeft": (-16, -16),
+    "Up": (0, -16),
+    "UpRight": (16, -16),
+    "Left": (-16, 0),
+    "Right": (16, 0),
+    "DownLeft": (-16, 16),
+    "Down": (0, 16),
+    "DownRight": (16, 16),
+}
+CATALOG_INFO = {"author": "xcode", "version": 1}
+ET.register_namespace("", "http://www.w3.org/2000/svg")
+
+
+def gaze_svg(gaze: str, *, rounded: bool = True) -> str:
+    root = ET.parse(SOURCE).getroot()
+    dx, dy = PUPIL_OFFSETS[gaze]
+    root.find(".//*[@id='pupils']").set("transform", f"translate({dx} {dy})")
+    if not rounded:
+        root.find(".//*[@id='tile']").attrib.pop("rx")
+    return ET.tostring(root, encoding="unicode") + "\n"
 
 
 def raster(svg: str, size: int) -> Image.Image:
@@ -24,16 +46,15 @@ def raster(svg: str, size: int) -> Image.Image:
     return Image.open(io.BytesIO(result.stdout)).convert("RGBA")
 
 
-@lru_cache(maxsize=1)
-def master() -> Image.Image:
-    image = Image.open(ROOT / "Brand/BananaMascot.png").convert("RGBA")
+@lru_cache(maxsize=len(PUPIL_OFFSETS))
+def master(gaze: str = "Center") -> Image.Image:
+    image = raster(gaze_svg(gaze, rounded=False), 1024)
     assert image.getextrema()[3] == (255, 255), "Native icon master must be opaque"
-    return image.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
+    return image.convert("RGB")
 
 
-
-def icon(size: int, *, beta: bool = False, mac: bool = False) -> Image.Image:
-    canvas = master().copy()
+def icon(size: int, *, gaze: str = "Center", beta: bool = False, mac: bool = False) -> Image.Image:
+    canvas = master(gaze).copy()
     if beta:
         draw = ImageDraw.Draw(canvas)
         draw.rounded_rectangle((85, 88, 380, 218), radius=28, fill=INK)
@@ -46,26 +67,96 @@ def icon(size: int, *, beta: bool = False, mac: bool = False) -> Image.Image:
     return canvas.resize((size, size), Image.Resampling.LANCZOS)
 
 
+def catalog_contents(folder: Path, **contents) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Contents.json").write_text(json.dumps({**contents, "info": CATALOG_INFO}, indent=2) + "\n")
+
+
+def export_eye_layers(catalog: Path) -> None:
+    root = ET.fromstring(gaze_svg("Center", rounded=False))
+    artwork = root.find("./{*}g")
+    eyes = artwork.find("./{*}g[@clip-path='url(#eyes-clip)']")
+    pupils = eyes.find("./{*}g[@id='pupils']")
+    eyes.remove(pupils)
+
+    def save_layer(name: str) -> None:
+        folder = catalog / f"BananaGaze{name}.imageset"
+        catalog_contents(folder, images=[{"filename": "layer.png", "idiom": "universal"}])
+        image = raster(ET.tostring(root, encoding="unicode"), 1024)
+        image.resize((256, 256), Image.Resampling.LANCZOS).save(folder / "layer.png", optimize=True)
+
+    save_layer("Face")
+    root.remove(artwork)
+    root.append(pupils)
+    save_layer("Pupils")
+    root.remove(pupils)
+    ET.SubElement(root, "{http://www.w3.org/2000/svg}rect", {
+        "width": "100%", "height": "100%", "fill": "white", "clip-path": eyes.attrib["clip-path"],
+    })
+    save_layer("EyeMask")
+
+
+def export_gazes() -> None:
+    variants = SOURCE.parent / "Gazes"
+    variants.mkdir(exist_ok=True)
+    marks = ROOT / "Banana/Gaze.xcassets"
+    catalog_contents(marks)
+    export_eye_layers(marks)
+    for gaze in PUPIL_OFFSETS:
+        if gaze == "Center":
+            continue
+        (variants / f"{gaze}.svg").write_text(gaze_svg(gaze))
+
+    for channel, beta in (("AppIcons", False), ("BetaAppIcons", True)):
+        catalog = ROOT / "Brand" / f"{channel}.xcassets"
+        catalog_contents(catalog)
+        for gaze in PUPIL_OFFSETS:
+            choice = catalog / f"IconChoice{gaze}.imageset"
+            catalog_contents(choice, images=[
+                {"filename": "preview.png", "idiom": "universal"},
+                {"filename": "dock.png", "idiom": "mac"},
+            ])
+            icon(144, gaze=gaze, beta=beta).save(choice / "preview.png", optimize=True)
+            icon(512, gaze=gaze, beta=beta, mac=True).save(choice / "dock.png", optimize=True)
+            if gaze != "Center":
+                alternate = catalog / f"AppIcon{gaze}.appiconset"
+                catalog_contents(alternate, images=[{
+                    "filename": "icon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024",
+                }])
+                icon(1024, gaze=gaze, beta=beta).save(alternate / "icon.png", optimize=True)
+
+
 def monochrome() -> Image.Image:
     """Separate feature-shaped alpha glyph for red/black and other tinted faces."""
     return raster((ROOT / "Brand/BananaMonochrome.svg").read_text(), 100)
 
 
+def export_store_brand(store: Path) -> None:
+    output = store / "brand"
+    output.mkdir(parents=True, exist_ok=True)
+    names = ("BananaMark.svg", "BananaAppIcon.svg", "BananaAppIconMaster.png")
+    for name in names:
+        shutil.copyfile(SOURCE.parent / name, output / name)
+    beta_name = "BananaBetaAppIconMaster.png"
+    icon(1024, beta=True).save(output / beta_name, optimize=True)
+    manifest = store / "checksums.json"
+    if manifest.exists():
+        recorded = json.loads(manifest.read_text())
+        for name in (*names, beta_name):
+            recorded[f"brand/{name}"] = hashlib.sha256((output / name).read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(recorded, indent=2) + "\n")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, default=ROOT/"AppStore/Generated")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     brand = ROOT/"Brand"
-    import base64
-    encoded = base64.b64encode((brand / "BananaMascot.png").read_bytes()).decode()
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">'
-           '<defs><clipPath id="tile"><rect width="1024" height="1024" rx="220"/></clipPath></defs>'
-           '<image width="1024" height="1024" clip-path="url(#tile)" href="data:image/png;base64,' + encoded + '"/></svg>')
-    for name in ("BananaMascot.svg", "BananaMark.svg", "BananaAppIcon.svg"):
-        (brand / name).write_text(svg)
-    raster(svg, 1024).save(brand / "BananaMascotReference.png", optimize=True)
-    icon(1024).save(brand/"BananaAppIconMaster.png", optimize=True)
+    for name in ("BananaMark.svg", "BananaAppIcon.svg"):
+        shutil.copyfile(SOURCE, brand / name)
+    raster(SOURCE.read_text(), 1024).save(brand / "BananaMascotReference.png", optimize=True)
+    master().save(brand / "BananaMascot.png", optimize=True)
+    shutil.copyfile(brand / "BananaMascot.png", brand / "BananaAppIconMaster.png")
     for folder, beta, mac in [("Banana",False,False),("Banana",True,False),
                               ("BananaMac",False,True),("BananaMac",True,True),
                               ("BananaWatch",False,False)]:
@@ -74,6 +165,7 @@ def main() -> None:
             if not item.get("filename"): continue
             size = round(float(item["size"].split("x")[0])*float(item.get("scale","1x").removesuffix("x")))
             icon(size, beta=beta, mac=mac).save(assets/item["filename"], optimize=True)
+    export_gazes()
     marks = ROOT/"Banana/Brand.xcassets/BrandMark.imageset"
     for item in json.loads((marks/"Contents.json").read_text())["images"]:
         size = 112*int(item["scale"].removesuffix("x"))
@@ -91,29 +183,22 @@ def main() -> None:
     monochrome().save(template/"mascot-template.png", optimize=True)
     (template/"Contents.json").write_text(json.dumps({"images":[{"filename":"mascot-template.png","idiom":"universal"}],
         "info":{"author":"xcode","version":1},"properties":{"template-rendering-intent":"template"}},indent=2)+"\n")
-    output = args.output/"brand"
-    output.mkdir(parents=True, exist_ok=True)
-    for source in (brand/"BananaMark.svg", brand/"BananaAppIcon.svg", brand/"BananaAppIconMaster.png"):
-        (output/source.name).write_bytes(source.read_bytes())
-    icon(1024, beta=True).save(output/"BananaBetaAppIconMaster.png", optimize=True)
-    site = ROOT/"LandingPage/site"
-    (site/"assets/img/banana-mark.svg").write_bytes(SOURCE.read_bytes())
-    for name, size in [("apple-touch-icon.png",180),("favicon-48.png",48)]:
-        icon(size).save(site/name, optimize=True)
-    raster(SOURCE.read_text(),192).save(site/"assets/img/mark-192.webp", "WEBP", quality=92)
-    import importlib.util
+    store = ROOT / "AppStore/Generated"
+    store_packages = (args.output,) if args.output else (store, store / "calendar-only")
+    for output in store_packages:
+        export_store_brand(output)
     spec = importlib.util.spec_from_file_location("banana_site_brand", ROOT / "LandingPage/build_site.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.icons(module.mark())
     module.cloud_brand()
-    compact = io.BytesIO()
-    Image.open(brand / "BananaMascotReference.png").resize((48, 48), Image.Resampling.LANCZOS).save(compact, "PNG", optimize=True)
-    data = "data:image/png;base64," + base64.b64encode(compact.getvalue()).decode()
+    logo = ET.parse(SOURCE).getroot()
+    logo.set("aria-hidden", "true")
+    inline_svg = re.sub(r">\s+<", "><", ET.tostring(logo, encoding="unicode"))
     (ROOT / "Service/src/booking/pages/brand.gen.js").write_text(
-        "// Generated by tools/app-store/brand.py from the approved mascot.\n"
-        + "export const ICON = " + json.dumps(data) + ";\n"
-        + 'export const LOGO = `<svg viewBox="0 0 48 48" aria-hidden="true"><image width="48" height="48" href="${ICON}"/></svg>`;\n')
-
+        "export const LOGO = " + json.dumps(inline_svg) + ";\n"
+        + 'export const ICON = `data:image/svg+xml,${encodeURIComponent(LOGO)}`;\n'
+    )
 
 
 if __name__ == "__main__":

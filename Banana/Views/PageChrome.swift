@@ -216,7 +216,7 @@ private struct AddButton<Items: View>: ViewModifier {
         #elseif BANANA_AI
         content.toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { PageChrome.shared.showAssistant = true } label: { Image(systemName: "bubble.left.and.bubble.right") }
+                Button { PageChrome.shared.showAssistant = true } label: { BananaAIIcon(placement: .topTrailing, size: 26) }
                     .accessibilityLabel("Ask or add")
                     .accessibilityIdentifier(identifier)
             }

@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <clipPath id="tile-clip"><rect id="tile" width="256" height="256" rx="55" /></clipPath>
+    <linearGradient id="yellow" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#fff044" />
+      <stop offset=".055" stop-color="#fee637" />
+      <stop offset=".14" stop-color="#fedd29" />
+      <stop offset=".33" stop-color="#fdd720" />
+      <stop offset=".55" stop-color="#fdd31b" />
+      <stop offset=".74" stop-color="#fed31a" />
+      <stop offset=".86" stop-color="#ffcd13" />
+      <stop offset=".935" stop-color="#fec409" />
+      <stop offset=".978" stop-color="#f9b805" />
+      <stop offset="1" stop-color="#f7b203" />
+    </linearGradient>
+    <radialGradient id="tile-shading" cx=".51" cy=".48" r=".74">
+      <stop offset=".50" stop-color="#e89400" stop-opacity="0" />
+      <stop offset=".80" stop-color="#ed9800" stop-opacity=".07" />
+      <stop offset="1" stop-color="#ed9200" stop-opacity=".15" />
+    </radialGradient>
+    <radialGradient id="porcelain" cx=".37" cy=".19" r=".90">
+      <stop stop-color="#ffffff" />
+      <stop offset=".29" stop-color="#fcf9f6" />
+      <stop offset=".65" stop-color="#f3eae5" />
+      <stop offset=".89" stop-color="#efe3d8" />
+      <stop offset="1" stop-color="#e8d9c9" />
+    </radialGradient>
+    <linearGradient id="iris" x1=".20" y1="0" x2=".60" y2="1">
+      <stop stop-color="#282726" />
+      <stop offset=".45" stop-color="#1a1916" />
+      <stop offset=".81" stop-color="#211a0f" />
+      <stop offset="1" stop-color="#1b150a" />
+    </linearGradient>
+    <radialGradient id="iris-light" cx=".40" cy=".23" r=".46">
+      <stop stop-color="#807670" stop-opacity=".39" />
+      <stop offset=".43" stop-color="#706965" stop-opacity=".17" />
+      <stop offset="1" stop-color="#4a4643" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glint" cx=".40" cy=".28" r=".78">
+      <stop stop-color="#ffffff" />
+      <stop offset=".64" stop-color="#fffdfc" />
+      <stop offset="1" stop-color="#e9e4e2" />
+    </radialGradient>
+    <linearGradient id="brow-fill" x1=".52" y1="0" x2=".48" y2="1">
+      <stop stop-color="#2b2827" />
+      <stop offset=".38" stop-color="#1c1b1b" />
+      <stop offset=".58" stop-color="#181511" />
+      <stop offset="1" stop-color="#100e0a" />
+    </linearGradient>
+    <linearGradient id="brow-light">
+      <stop stop-color="#625d58" stop-opacity="0" />
+      <stop offset=".24" stop-color="#68635e" stop-opacity=".65" />
+      <stop offset=".51" stop-color="#756f68" stop-opacity=".65" />
+      <stop offset="1" stop-color="#655d55" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="mouth-fill" x1=".55" y1="0" x2=".43" y2="1">
+      <stop stop-color="#100903" />
+      <stop offset="1" stop-color="#17100c" />
+    </linearGradient>
+    <radialGradient id="tongue-fill" cx=".51" cy=".34" r=".60">
+      <stop stop-color="#fa6c59" />
+      <stop offset=".55" stop-color="#ef5846" />
+      <stop offset=".88" stop-color="#dc4233" />
+      <stop offset="1" stop-color="#c33229" />
+    </radialGradient>
+    <filter id="soft-edge" x="-.2" y="-.2" width="1.4" height="1.4"><feGaussianBlur stdDeviation=".80" /></filter>
+    <filter id="soft-shadow" x="-.2" y="-.3" width="1.4" height="1.6"><feGaussianBlur stdDeviation="1.65" /></filter>
+    <path id="left-eye" d="M79.3 84.8 C101.4 84.6 116.4 104.8 115.3 128.6 C114.1 154.1 94.7 176.2 71.1 176.2 C48.4 176.3 33.5 160.9 34.1 136.6 C34.7 109.5 55.8 85.3 79.3 84.8Z" />
+    <path id="right-eye" d="M183.1 75.7 C206.4 75.1 223.4 98.9 223.2 124.1 C222.9 151.7 204.6 172.6 180.1 172.3 C155.3 172.1 139.7 151.7 140.3 126.5 C140.9 98.7 159.7 76.5 183.1 75.7Z" />
+    <path id="brow" d="M153.3 50.3 C162.4 38.2 178.2 30.5 192.8 30.8 C207.6 30.5 222 39.5 229.6 49.7 C233.3 54.7 233.5 60 229.6 63.3 C225.9 66.5 221.7 64.5 218.2 61.4 C210.8 54.7 201.6 50.6 192.2 50.6 C180.5 50.3 170.4 55.6 162.8 61.2 C158.7 64.1 154.4 63.8 151.8 60.2 C149.5 57.1 150.4 53.6 153.3 50.3Z" />
+    <path id="mouth" d="M100.5 186.2 C100.8 182.3 103.4 181.2 106.6 182.3 C121.8 187.9 134.8 185 147.4 178.8 C151.7 176.6 155.4 177.6 155.3 182.4 C155.1 193.9 143.4 211.3 128.2 211.7 C112.1 212.1 100 195.1 100.5 186.2Z" />
+    <clipPath id="eyes-clip"><use href="#left-eye" /><use href="#right-eye" /></clipPath>
+    <clipPath id="brow-clip"><use href="#brow" /></clipPath>
+    <clipPath id="mouth-clip"><use href="#mouth" /></clipPath>
+    <g id="pupil">
+      <ellipse rx="25" ry="32" fill="url(#iris)" />
+      <ellipse rx="25" ry="32" fill="url(#iris-light)" />
+      <ellipse cx="-4" cy="-14.5" rx="4.6" ry="4.9" transform="rotate(17 -4 -14.5)" fill="url(#glint)" />
+    </g>
+    <g id="eye-outlines"><use href="#left-eye" /><use href="#right-eye" /></g>
+  </defs>
+  <g clip-path="url(#tile-clip)">
+    <rect width="256" height="256" fill="url(#yellow)" />
+    <rect width="256" height="256" fill="url(#tile-shading)" />
+    <use href="#eye-outlines" transform="translate(0 -1)" fill="#c27917" opacity=".64" filter="url(#soft-shadow)" />
+    <use href="#eye-outlines" transform="translate(0 1.6)" fill="#fff285" opacity=".91" filter="url(#soft-edge)" />
+    <use href="#eye-outlines" fill="url(#porcelain)" />
+    <g clip-path="url(#eyes-clip)">
+      <use href="#eye-outlines" fill="none" stroke="#c4a68e" stroke-width="2" opacity=".42" filter="url(#soft-edge)" />
+      <g id="pupils" transform="translate(0 -16)">
+        <use href="#pupil" transform="translate(74.7 130.5) scale(.986 .996)" />
+        <use href="#pupil" transform="translate(181.9 124) scale(1.032 1.033)" />
+      </g>
+    </g>
+    <use href="#brow" transform="translate(0 1.8)" fill="#995300" opacity=".65" filter="url(#soft-shadow)" />
+    <use href="#brow" fill="url(#brow-fill)" />
+    <g clip-path="url(#brow-clip)">
+      <path d="M153 54.5 C165.6 40.8 180.3 32.8 193.9 33.4 C207 33.7 219 42.5 226.8 50.1" fill="none" stroke="url(#brow-light)" stroke-width="3.9" filter="url(#soft-shadow)" />
+    </g>
+    <use href="#mouth" transform="translate(0 -1)" fill="#cb7e0c" opacity=".62" filter="url(#soft-edge)" />
+    <use href="#mouth" transform="translate(0 1.1)" fill="#ffef72" opacity=".86" filter="url(#soft-edge)" />
+    <use href="#mouth" fill="url(#mouth-fill)" />
+    <g clip-path="url(#mouth-clip)">
+      <path d="M112.5 207.4 C114.4 200.6 121.3 196 130.2 194.9 C138.4 193.8 145 196.3 148.4 200 C142.8 209.1 135 215.2 125.5 215 C120.8 215 116.1 212.9 112.5 207.4Z" fill="url(#tongue-fill)" />
+    </g>
+  </g>
+</svg>

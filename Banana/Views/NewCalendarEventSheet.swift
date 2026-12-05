@@ -292,7 +292,7 @@ struct NewCalendarEventSheet: View {
         if let draft = phraseDraft {
             Button { Task { await fillIn() } } label: {
                 HStack(spacing: DS.Space.m) {
-                    IconTile(systemImage: "wand.and.stars", tint: DS.Palette.accent, style: .soft)
+                    BananaAIIcon(placement: filling ? .bottom : .leading, size: DS.Row.iconTile)
                     VStack(alignment: .leading, spacing: DS.Space.hair) {
                         Text(EventPhrase.preview(draft)).font(.subheadline).foregroundStyle(.primary)
                         if !draft.title.isEmpty {
@@ -316,9 +316,13 @@ struct NewCalendarEventSheet: View {
             .accessibilityIdentifier("event.fillIn")
         } else if beforeFill != nil {
             HStack {
-                Label("Filled in from your words", systemImage: "wand.and.stars")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Label {
+                    Text("Filled in from your words")
+                } icon: {
+                    BananaAIIcon(placement: .leading, size: 18)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 Spacer()
                 Button("Undo", action: undoFill)
                     .buttonStyle(.inline)

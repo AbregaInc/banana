@@ -320,14 +320,14 @@ struct AssistantView: View {
                     .accessibilityIdentifier("assistant.input")
                 if assistant.busy {
                     Button { Task { await assistant.stop() } } label: {
-                        Image(systemName: "stop.circle.fill").font(.title2)
+                        AgentActionGlyph(action: .stop)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Stop")
                     .accessibilityIdentifier("assistant.stop")
                 } else {
                     Button(action: send) {
-                        Image(systemName: "arrow.up.circle.fill").font(.title2)
+                        AgentActionGlyph(action: .send(composerFocused ? .trailing : .bottomTrailing))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Send message")

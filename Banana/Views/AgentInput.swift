@@ -25,18 +25,20 @@ struct AgentInputField: View {
                 .accessibilityIdentifier("agent.input")
             if assistant.busy {
                 Button { Task { await assistant.stop() } } label: {
-                    Image(systemName: "stop.circle.fill").font(.title2)
+                    AgentActionGlyph(action: .stop)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Stop")
                 .accessibilityIdentifier("agent.stop")
             } else {
-                Button(action: send) { AgentSendGlyph() }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Ask")
-                    .accessibilityIdentifier("agent.send")
-                    .disabled(!assistant.available || assistant.sending
-                              || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(action: send) {
+                    AgentActionGlyph(action: .send(.trailing))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Ask")
+                .accessibilityIdentifier("agent.send")
+                .disabled(!assistant.available || assistant.sending
+                          || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
     }
@@ -87,16 +89,27 @@ struct AgentRecentQuestions: View {
     }
 }
 
-struct AgentSendGlyph: View {
-    @Environment(\.isEnabled) private var enabled
+struct AgentActionGlyph: View {
+    enum Action {
+        case send(BananaControlPlacement)
+        case stop
+    }
+
+    let action: Action
 
     var body: some View {
-        Image(systemName: "sparkles")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(Circle().fill(enabled ? DS.Palette.accent : Color.secondary.opacity(0.4)))
-            .accessibilityHidden(true)
+        Group {
+            switch action {
+            case .send(let placement): BananaAIIcon(placement: placement, size: 28)
+            case .stop: Image(systemName: "stop.circle.fill").font(.title2)
+            }
+        }
+        #if os(iOS)
+        .frame(width: 44, height: 44)
+        #else
+        .frame(width: 28, height: 28)
+        #endif
+        .contentShape(Rectangle())
     }
 }
 
