@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (210)</title>
-      <description>Podcast playback no longer crashes when the player reports from a background thread.</description>
+      <title>Banana Beta 1.0.8 (211)</title>
+      <description>Calendar keeps meetings in place during reminder updates, and Mail starts loading long conversations earlier.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-210/Banana.dmg" length="387645503" type="application/octet-stream" sparkle:version="210" sparkle:shortVersionString="1.0.8" sparkle:edSignature="MNm16/jrKvZVNv2eksboPMpDve8nBagHvuUbzV6EQQix2JREAhr65JVw674QkxblOX74o3tB5zD2ri5K59WpBg==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-211/Banana.dmg" length="387632861" type="application/octet-stream" sparkle:version="211" sparkle:shortVersionString="1.0.8" sparkle:edSignature="/vHluCftVXcUVBont/ZZGKDpRkzPcbp6dhwWfCa9dglPbSwzfQa5yAL+Os5pGJnY4fxgysLZM7JT5AW+Q4oiBw==" />
     </item>
   </channel>
 </rss>
