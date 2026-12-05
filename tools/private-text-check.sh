@@ -42,8 +42,9 @@ fi
 rc=$?
 (( rc == 1 )) && exit 0
 (( rc == 0 )) || fail "source scan"
-awk 'FILENAME == ARGV[1] { allowed[++n]=$0; next }
-    { sub(/^\.\//, ""); for (i=1; i<=n; i++) while (pos=index($0,allowed[i])) $0=substr($0,1,pos-1) substr($0,pos+length(allowed[i])); print }'     "$scratch/allowed" "$scratch/candidates" > "$scratch/filtered" || fail "allow-list filtering"
+awk -F '\t' 'FILENAME == ARGV[1] { n++; allowed[n]=$1; scope[n]=(NF > 1 ? $2 : ""); next }
+    { sub(/^\.\//, ""); path=$0; sub(/:[0-9]+:.*/, "", path)
+      for (i=1; i<=n; i++) if (scope[i] == "" || index(path, scope[i]) == 1) while (pos=index($0,allowed[i])) $0=substr($0,1,pos-1) substr($0,pos+length(allowed[i])); print }'     "$scratch/allowed" "$scratch/candidates" > "$scratch/filtered" || fail "allow-list filtering"
 rematch < "$scratch/filtered" > "$scratch/matches" 2>/dev/null
 rc=$?
 (( rc == 1 )) && exit 0

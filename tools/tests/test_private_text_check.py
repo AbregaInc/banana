@@ -75,6 +75,27 @@ class FolderTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn('mixed.md:1:', result.stdout)
 
+    def test_a_scoped_allowed_literal_passes_only_under_its_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); src = make_repo(root)
+            (root / 'allow').write_text('support@example.com\nnoor@example.com\tsite/blog/\n')
+            (src / 'site' / 'blog').mkdir(parents=True)
+            (src / 'site' / 'blog' / 'post.md').write_text('By noor@example.com\n')
+            self.assertEqual(check(src, root, str(src)).returncode, 0)
+            (src / 'notes.md').write_text('By noor@example.com\n')
+            result = check(src, root, str(src))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('notes.md:1:', result.stdout)
+            self.assertNotIn('site/blog/post.md', result.stdout)
+
+    def test_a_scope_is_a_folder_prefix_not_a_substring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); src = make_repo(root)
+            (root / 'allow').write_text('noor@example.com\tsite/blog/\n')
+            (src / 'docs' / 'site' / 'blog').mkdir(parents=True)
+            (src / 'docs' / 'site' / 'blog' / 'copy.md').write_text('noor@example.com\n')
+            self.assertEqual(check(src, root, str(src)).returncode, 1)
+
     def test_missing_deny_list_is_not_clean(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); src = make_repo(root)
