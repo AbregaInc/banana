@@ -1,4 +1,8 @@
 #!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["markdown-it-py==4.0.0", "markdownify==1.2.0"]
+# ///
 """Build static editorial pages, RSS and sitemap. No runtime or CMS credentials.
 
     uv run LandingPage/build_content.py

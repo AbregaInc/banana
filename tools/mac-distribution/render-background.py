@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# /// script
+# dependencies = ["playwright==1.64.1"]
+# ///
 """Render the editable HTML installer artwork at standard and Retina sizes.
 
 uv run tools/mac-distribution/render-background.py

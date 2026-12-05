@@ -18,6 +18,28 @@ draft = false
 A paragraph for the publishing fixture.
 '''
 
+REPO = Path(__file__).resolve().parents[1]
+
+class ScriptHeaderTests(unittest.TestCase):
+    def test_every_script_run_with_uv_keeps_its_dependency_header(self):
+        """A `# /// script` block is how `uv run` finds a script's packages; it is not a comment."""
+        scripts = []
+        for p in list((REPO/'LandingPage').glob('*.py')) + list((REPO/'tools').rglob('*.py')):
+            text = p.read_text(errors='ignore')
+            rel = p.relative_to(REPO).as_posix()
+            if text.startswith('#!/usr/bin/env -S uv run') or f'uv run {rel}' in text or f'uv run --locked {rel}' in text:
+                scripts.append(rel)
+                self.assertTrue('# /// script\n' in text, f'{rel} is run with uv run but has no dependency header')
+        self.assertIn('LandingPage/build_content.py', scripts)
+
+    def test_build_header_matches_its_lock(self):
+        header = (REPO/'LandingPage/build_content.py').read_text().split('# ///', 2)[1]
+        lock = (REPO/'LandingPage/build_content.py.lock').read_text()
+        for pin in ('markdown-it-py==4.0.0', 'markdownify==1.2.0'):
+            self.assertIn(pin, header)
+            name, version = pin.split('==')
+            self.assertIn(f'{{ name = "{name}", specifier = "=={version}" }}', lock)
+
 class PublishingTests(unittest.TestCase):
     def test_drafts_and_future_posts_are_not_in_html_rss_or_sitemap(self):
         with TemporaryDirectory() as temp:

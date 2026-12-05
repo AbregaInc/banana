@@ -133,9 +133,14 @@ def js_comments(text):
     return found
 
 
+SCRIPT_METADATA = re.compile(r'^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$', re.MULTILINE)
+
+
 def python_comments(text):
+    metadata = {line for block in SCRIPT_METADATA.finditer(text)
+                for line in range(text.count('\n', 0, block.start()) + 1, text.count('\n', 0, block.end()) + 2)}
     return [(t.start[0], t.string) for t in tokenize.generate_tokens(io.StringIO(text).readline)
-            if t.type == tokenize.COMMENT]
+            if t.type == tokenize.COMMENT and t.start[0] not in metadata]
 
 
 def shell_comments(text):

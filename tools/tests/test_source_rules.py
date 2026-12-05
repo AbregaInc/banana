@@ -29,6 +29,15 @@ class SourceRulesTests(unittest.TestCase):
         self.assertEqual([c for _, c in rules.yaml_comments('a: 1\n# yes\nb: |\n  # no\nrun: |\n  # yes\n')],
                          ['# yes', '# yes'])
 
+    def test_inline_script_metadata_is_not_a_comment(self):
+        script = ('#!/usr/bin/env -S uv run --script\n# /// script\n# requires-python = ">=3.11"\n'
+                  '# dependencies = ["markdown-it-py==4.0.0"]\n# ///\nimport sys  # yes\n# yes\n')
+        self.assertEqual([c for _, c in rules.python_comments(script)], ['#!/usr/bin/env -S uv run --script', '# yes', '# yes'])
+        self.assertEqual(rules.comment_findings('tool.py', script),
+                         ['tool.py:6: comment \'# yes\'', 'tool.py:7: comment \'# yes\''])
+        unclosed = '# /// script\n# dependencies = []\n'
+        self.assertEqual(len(rules.python_comments(unclosed)), 2)
+
     def test_directives_licences_and_out_of_scope_files_are_allowed(self):
         self.assertEqual(rules.comment_findings('Package.swift', '// swift-tools-version: 6.0\n'), [])
         self.assertEqual(rules.comment_findings('a.js', '/*! MIT licence */\n'), [])
