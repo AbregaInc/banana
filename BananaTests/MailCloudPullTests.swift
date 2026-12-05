@@ -797,6 +797,22 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertEqual(none, [])
     }
 
+    func testOpeningRebuildsAnObsoletePreparedBodyFromTheOriginal() async throws {
+        let (stores, _, _) = try await stored([Self.html("m1", date: 1000)])
+        let source = MailLiveSource(stores: stores, access: Access(), api: MailCloudPullTests.Gmail())
+        let message = id("m1")
+        let blob = MailBlobStore(stores: stores)
+        let current = try await blob.prepared(account: Self.account, messageID: message.message)
+        let expected = try XCTUnwrap(current).body
+        try await stores.blobs.write { db in
+            try db.execute(sql: "UPDATE prepared SET prep_version=?, body=X'00' WHERE account=? AND gmail_id=?",
+                           arguments: [MailHTMLPreparer.version - 1, message.account, message.message])
+            XCTAssertEqual(db.changesCount, 1)
+        }
+        let rebuilt = await source.body(message)
+        XCTAssertEqual(rebuilt, expected)
+    }
+
     func testOpeningReadsPreparedOutputAndMeasuresTheOpen() async throws {
         let messages = (1...24).map { Self.html("m\($0)", date: Int64($0) * 1000) }
         let (stores, _, _) = try await stored(messages)
@@ -849,8 +865,6 @@ final class MailCloudPullTests: XCTestCase {
         try await bumpVersion(stores)
         let staleNow = try await current(stores, "m1")
         XCTAssertFalse(staleNow, "the change made m1 stale")
-        let shownStale = await source.body(id("m1"))
-        XCTAssertEqual(shownStale, .notOnDevice, "a stale prepared body is not shown")
         let unwalked = GmailConversationLoader(stores: stores, writer: MailWriter(stores: stores, sink: nil), api: MailCloudPullTests.Gmail(), token: { _ in "fixture" })
         var stale: [Double] = []
         for n in 1...12 {
