@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (211)</title>
-      <description>Calendar keeps meetings in place during reminder updates, and Mail starts loading long conversations earlier.</description>
+      <title>Banana Beta 1.0.8 (212)</title>
+      <description>Banana’s eyes now turn toward the content you’re using.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-211/Banana.dmg" length="387632861" type="application/octet-stream" sparkle:version="211" sparkle:shortVersionString="1.0.8" sparkle:edSignature="/vHluCftVXcUVBont/ZZGKDpRkzPcbp6dhwWfCa9dglPbSwzfQa5yAL+Os5pGJnY4fxgysLZM7JT5AW+Q4oiBw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-212/Banana.dmg" length="387447971" type="application/octet-stream" sparkle:version="212" sparkle:shortVersionString="1.0.8" sparkle:edSignature="nIxmCMfjW8sTg82K5JCaCdd/Iw1WAI+pu0/6gSZ4CxyraCXpOThGY0AcNhFKnauP0sMvvsANl1k+kM6W/UWcDg==" />
     </item>
   </channel>
 </rss>
