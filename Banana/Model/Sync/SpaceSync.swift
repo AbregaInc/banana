@@ -61,6 +61,8 @@ actor SpaceSync {
     private var awaitingPhoneSet: Set<String> = []
     private var arrivals: [String: Set<String>] = [:]
     private var cursor: Int64 = 0
+    private var historyRetryAfter: Int64 = 0
+    private var blobRetryAfter: Int64 = 0
     private var epoch: String?
     private var seedAcknowledgedReported = false
     private var onSeedAcknowledged: (@Sendable () async -> Void)?
@@ -328,7 +330,8 @@ actor SpaceSync {
     }
 
     private func nextBatch(excluding sent: inout Set<RecordKey>) async -> ([SyncRequest.Change], [RecordKey]) {
-        guard let keys = read({ try $0.pendingKeys() }) else { return ([], []) }
+        let deletionsOnly = nowMs < historyRetryAfter
+        guard let keys = read({ try $0.pendingKeys(deletionsOnly: deletionsOnly) }) else { return ([], []) }
         await uploadAhead(Array(keys.filter { !sent.contains($0) && mayWrite($0.type) }.prefix(batchLimit)))
         var changes: [SyncRequest.Change] = [], included: [RecordKey] = []
         var bytes = 0
@@ -411,6 +414,7 @@ actor SpaceSync {
 
     private func upload(_ ref: BlobReference, key: RecordKey, field: String) async -> UploadOutcome {
         if read({ try $0.isUploaded(ref.sha256) }) == true { return .ready }
+        if nowMs < blobRetryAfter { return .failed }
         if blobConsentRefused, config.catalog[key.type]?.isHealth == true { return .failed }
         if read({ try $0.isBlobRefused(key, field: field, sha: ref.sha256) }) == true { return .notYet }
         if let wait = blobBackoff[ref.sha256], wait.notBefore > nowMs { return .failed }
@@ -429,6 +433,10 @@ actor SpaceSync {
         } catch let error as SyncTransportError where error.isConsent {
             blobConsentRefused = true
             log("blob for \(key.type) \(key.id).\(field) refused for want of the Health consent")
+            return .failed
+        } catch SyncTransportError.status(507, "storage_limit") {
+            blobRetryAfter = nowMs + 900_000
+            log("Cloud file storage is full. Uploads will retry in 15 minutes.")
             return .failed
         } catch let error as SyncTransportError where error.isPermanent {
             saveMeta { try $0.refuseBlob(key, field: field, sha: ref.sha256, reason: "\(error)", at: self.nowMs) }
@@ -499,6 +507,8 @@ actor SpaceSync {
                     for (field, entry) in try tx.pending(key)?.fields ?? [:] where catalog[key.type]?.blobFields[field] != nil {
                         if let sha = entry.value.blobReference?.sha256 { try tx.setUploaded(sha, false) }
                     }
+                case "storage_limit":
+                    self.historyRetryAfter = self.nowMs + 900_000
                 case "consent":
                     break
                 case "clock":
@@ -545,6 +555,7 @@ actor SpaceSync {
         if restored { resendEverything() }
         var outcome = Outcome()
         if !tooFast.isEmpty { outcome.restamped = restampTooFast(serverNow: answer.now, refused: tooFast.count) }
+        if answer.rejected.contains(where: { $0.reason == "storage_limit" }) { log("Cloud edit history is full. Edits will retry in 15 minutes.") }
         tellRefused(refusals)
         for type in deliver.keys.sorted() {
             let taken = await deliverRecords(type: type, ids: deliver[type]!)

@@ -84,6 +84,7 @@ struct MailScope: Hashable, Codable, Sendable {
     var filters: Set<MailFilter> = []
     var account: String? = nil
     var before: MailOrderKey? = nil
+    var localSearchOnly: Bool? = nil
 }
 
 struct MailCount: Equatable, Codable, Sendable {
@@ -104,7 +105,7 @@ struct MailTextBlock: Equatable, Codable, Sendable {
         case preformatted
         case rule
         case fineprint
-        case picture(MailPicture)
+        indirect case picture(MailPicture)
         case table(MailTable)
     }
     var kind: Kind
@@ -257,7 +258,7 @@ struct MailPictures: Equatable, Sendable {
 enum MailBody: Equatable, Sendable {
     case notOnDevice
     case text(MailText, quoteStartsAt: Int?, notices: [MailBodyNotice])
-    case designed(document: String, pictures: MailPictures, hasQuote: Bool,
+    indirect case designed(document: String, pictures: MailPictures, hasQuote: Bool,
                   plain: MailText, notices: [MailBodyNotice])
 }
 
@@ -781,6 +782,9 @@ enum MailLinkDecision: Equatable, Sendable {
 
 enum MailLinkRules {}
 
+
+typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
+
 @MainActor protocol MailSource: AnyObject {
     var syncProgress: MailSyncProgress? { get }
 
@@ -808,6 +812,7 @@ enum MailLinkRules {}
     ) -> MailObservation
     func conversation(_ id: MailConversationID) async -> MailConversation?
     func body(_ id: MailMessageID) async -> MailBody
+    func body(_ id: MailMessageID, onOpening: @escaping MailBodyOpening) async -> MailBody
     func originalHTML(_ id: MailMessageID) async throws -> String?
     func reportHTML(_ id: MailMessageID) async throws -> String?
     func resource(_ url: URL, for message: MailMessageID,
@@ -869,6 +874,7 @@ enum MailLinkRules {}
 }
 
 enum MailTuning {
+    static let readerOpeningBlocks = 256
     static let firstPageRows = 50
     static let listStep = 100
     static let listCap = 2_000

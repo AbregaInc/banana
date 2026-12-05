@@ -1,3 +1,8 @@
+
+import { prepareBudget, advanceBudget, blobFits, spaceLimits } from "./space-budget.js";
+const DEFAULT_LIMITS = spaceLimits();
+export const UPLOAD_LEASE = 15 * 60 * 1000;
+
 import { WEB_STATUS_TYPES } from "./web-types.js";
 import { calendarInfoID } from "./calendar-preferences.js";
 import { CATALOG, T2_TYPES } from "./catalog.js";
@@ -37,7 +42,11 @@ export class SpaceClosed extends Error { constructor() { super("space closed"); 
 const prepared = new WeakSet();
 function ready(port) {
   if (prepared.has(port)) return;
-  for (const sql of SCHEMA) port.exec(sql);
+  port.transaction(() => {
+    for (const sql of SCHEMA) port.exec(sql);
+    port.exec("CREATE INDEX IF NOT EXISTS blobs_age ON blobs(at,sha)");
+    prepareBudget(port);
+  });
   prepared.add(port);
 }
 export const reset = (port) => { prepared.delete(port); };
@@ -160,7 +169,8 @@ function epochOf(port) {
 
 const tooFar = (clock, most) => clock !== null && Number(clock.slice(0, 13)) > most;
 
-export function sync(port, { device, platform, since = 0, changes = [], now, space, pageRecords = PAGE_RECORDS, pageBytes = PAGE_BYTES }) {
+
+export function sync(port, { device, platform, since = 0, changes = [], now, space, pageRecords = PAGE_RECORDS, pageBytes = PAGE_BYTES, limits = DEFAULT_LIMITS }) {
   ready(port);
   return port.transaction(() => {
     if (meta(port, "wiping") !== null) throw new SpaceClosed();
@@ -173,6 +183,8 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     const most = now + MOST_AHEAD;
     const applied = [], rejected = [], accepted = [];
     let trashed = 0;
+    const budgetReady = !changes.length || advanceBudget(port);
+    const budget = changes.length ? port.exec("SELECT edits,edit_bytes FROM space_usage WHERE singleton=1")[0] : null;
 
     for (const raw of changes) {
       const checked = check(raw, platform, consents);
@@ -189,6 +201,20 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
       if (bytes(fieldsText) > MOST_FIELD_BYTES) { rejected.push({ ...key, reason: "too_large" }); continue; }
       const d = delta(before, after);
       if (d) {
+        const previous = d.before === null ? null : canonical(d.before);
+        const current = canonical(d.after);
+        const cost = 32 + bytes(key.type) + bytes(key.id) + bytes(String(device)) + bytes(previous ?? "") + bytes(current);
+        const removing = before && visible(before) && !visible(after) && !Object.keys(change.set).length;
+        if (!removing && !budgetReady) {
+          rejected.push({ ...key, reason: "budget_initializing" });
+          continue;
+        }
+        if (!removing && (budget.edits >= limits.historyCount || budget.edit_bytes + cost > limits.historyBytes)) {
+          rejected.push({ ...key, reason: "storage_limit" });
+          continue;
+        }
+        budget.edits++;
+        budget.edit_bytes += cost;
         head++;
         if(WEB_STATUS_TYPES.has(key.type)){
           const beforeContent=before&&visible(before)?canonical(before.fields):null;
@@ -203,7 +229,7 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
            ON CONFLICT (type, id) DO UPDATE SET fields = excluded.fields, clocks = excluded.clocks, deleted = excluded.deleted, seq = excluded.seq`,
           key.type, key.id, fieldsText, canonical(after.clocks), after.deleted, head);
         port.exec("INSERT INTO history (seq, type, id, device, at, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          head, key.type, key.id, String(device), now, d.before === null ? null : canonical(d.before), canonical(d.after));
+          head, key.type, key.id, String(device), now, previous, current);
         for (const sha of refsIn(d.after.fields, new Set())) port.exec("INSERT INTO blob_refs (sha, type, id, seq) VALUES (?, ?, ?, ?)", sha, key.type, key.id, head);
         if (entry.keep === "latest" && before) {
           const still = refsIn(after.fields, new Set());
@@ -259,13 +285,56 @@ export function consents(port) {
   return consentsOf(port);
 }
 
-export function recordBlob(port, sha, size, at, type, space = null) {
+export function hasBlob(port, sha) {
+  ready(port);
+  return port.exec("SELECT 1 FROM blobs WHERE sha = ?", sha).length > 0;
+}
+
+export function reserveBlob(port, sha, size, at, type, space, limits = DEFAULT_LIMITS) {
+  ready(port);
+  return port.transaction(() => {
+    if (meta(port, "wiping") !== null) return { ok: false, reason: "closed" };
+    if (CATALOG.get(type)?.tier === "T2" && !consentsOf(port).health) return { ok: false, reason: "consent" };
+    if (space && meta(port, "space") !== space) setMeta(port, "space", space);
+    if (hasBlob(port, sha)) return { ok: true, lease: null };
+    if (!advanceBudget(port)) return { ok: false, reason: "budget_initializing" };
+    if (port.exec("SELECT 1 FROM blob_uploads WHERE sha=? AND expires>?", sha, at).length) return { ok: false, reason: "upload_pending" };
+    if (!blobFits(port, size, limits, sha)) return { ok: false, reason: "storage_limit" };
+    const lease = newEpoch();
+    port.exec("DELETE FROM blob_uploads WHERE sha=?", sha);
+    port.exec("INSERT INTO blob_uploads(sha, lease, size, expires) VALUES (?,?,?,?)", sha, lease, size, at + UPLOAD_LEASE);
+    return { ok: true, lease };
+  });
+}
+
+export function abandonBlob(port, sha, lease, mayHaveBytes = true) {
+  ready(port);
+  return port.transaction(() => {
+    if (meta(port, "wiping") !== null) return "closed";
+    const released = port.exec("DELETE FROM blob_uploads WHERE sha=? AND lease=? RETURNING size", sha, lease);
+    if (!mayHaveBytes) return false;
+    if (hasBlob(port, sha) || port.exec("SELECT 1 FROM blob_uploads WHERE sha=?", sha).length) return false;
+    if (released.length) port.exec("INSERT OR IGNORE INTO recycled_files(sha,size) VALUES(?,?)",sha,released[0].size);
+    port.exec("INSERT OR IGNORE INTO trash(sha) VALUES (?)", sha);
+    return true;
+  });
+}
+
+export function recordBlob(port, sha, size, at, type, space = null, limits = DEFAULT_LIMITS, lease = null) {
   ready(port);
   const entry = CATALOG.get(type);
   if (!SHA.test(sha) || !entry) throw new Error("bad blob");
   return port.transaction(() => {
     if (meta(port, "wiping") !== null) return { ok: false, reason: "closed" };
     if (entry.tier === "T2" && !consentsOf(port).health) return { ok: false, reason: "consent" };
+    if (lease && !port.exec("SELECT 1 FROM blob_uploads WHERE sha=? AND lease=? AND size=? AND expires>?", sha, lease, size, at).length) {
+      return { ok: false, reason: "upload_pending" };
+    }
+    if (!hasBlob(port, sha)) {
+      if (!advanceBudget(port)) return { ok: false, reason: "budget_initializing" };
+      if (!blobFits(port, size, limits, sha)) return { ok: false, reason: "storage_limit" };
+    }
+    if (lease) port.exec("DELETE FROM blob_uploads WHERE sha=? AND lease=?", sha, lease);
     port.exec(`INSERT INTO blobs (sha, size, at, type, tier) VALUES (?, ?, ?, ?, ?)
                ON CONFLICT (sha) DO UPDATE SET tier = CASE WHEN excluded.tier = 'T1' THEN 'T1' ELSE blobs.tier END,
                  at = CASE WHEN EXISTS (SELECT 1 FROM blob_refs r WHERE r.sha = blobs.sha) THEN blobs.at ELSE excluded.at END`,
@@ -357,21 +426,36 @@ function namedByRecords(port) {
 export function collectUnnamed(port, now, limit = 200) {
   ready(port);
   return port.transaction(() => {
-    if (meta(port, "wiping") !== null || meta(port, "space") === null) return { trashed: 0, next: null };
-    const due = port.exec(`SELECT sha FROM blobs b WHERE at <= ? AND ${UNNAMED} ORDER BY at, sha LIMIT ?`, now - UNNAMED_GRACE, limit).map((r) => r.sha);
-    let trashed = 0;
-    if (due.length) {
-      const named = namedByRecords(port);
-      for (const sha of due) {
-        const by = named.get(sha);
-        if (by) { port.exec("INSERT INTO blob_refs (sha, type, id, seq) VALUES (?, ?, ?, ?)", sha, by.type, by.id, by.seq); continue; }
-        port.exec("DELETE FROM blobs WHERE sha = ?", sha);
-        port.exec("INSERT INTO trash (sha) VALUES (?) ON CONFLICT (sha) DO NOTHING", sha);
-        trashed++;
+    if (meta(port, "wiping") !== null) return { trashed: 0, next: null };
+    if (!advanceBudget(port)) return { trashed: 0, next: now };
+    if (meta(port, "space") === null) return { trashed: 0, next: null };
+    for (const {sha, lease} of port.exec("SELECT sha,lease FROM blob_uploads WHERE expires<=? ORDER BY expires LIMIT ?", now, limit)) abandonBlob(port, sha, lease);
+    const nextUpload = port.exec("SELECT min(expires) at FROM blob_uploads")[0].at;
+    let due = port.exec(`SELECT sha FROM blobs b WHERE at <= ? AND ${UNNAMED} ORDER BY at, sha LIMIT ?`, now - UNNAMED_GRACE, limit);
+    if (due.length && meta(port, "blob-refs-backfilled") !== "1") {
+      const [type, id] = JSON.parse(meta(port, "blob-refs-cursor") ?? '["",""]');
+      const types = [...CATALOG.values()].filter(entry => entry.blobs).map(entry => entry.type);
+      const rows = port.exec(`SELECT type,id,fields,seq FROM records WHERE type IN (${types.map(() => "?").join(",")})
+        AND (type,id)>(?,?) ORDER BY type,id LIMIT ?`, ...types, type, id, 128);
+      for (const row of rows) for (const sha of refsIn(JSON.parse(row.fields), new Set())) {
+        port.exec(`INSERT INTO blob_refs(sha,type,id,seq) SELECT ?,?,?,? WHERE NOT EXISTS
+          (SELECT 1 FROM blob_refs WHERE sha=? AND type=? AND id=?)`, sha,row.type,row.id,row.seq,sha,row.type,row.id);
       }
+      if (rows.length === 128) {
+        const last = rows.at(-1);
+        setMeta(port, "blob-refs-cursor", JSON.stringify([last.type,last.id]));
+        return { trashed: 0, next: now };
+      }
+      setMeta(port, "blob-refs-backfilled", "1");
+      due = due.filter(({sha}) => !port.exec("SELECT 1 FROM blob_refs WHERE sha=? LIMIT 1", sha).length);
     }
-    const oldest = port.exec(`SELECT MIN(at) AS at FROM blobs b WHERE ${UNNAMED}`)[0]?.at;
-    return { trashed, next: oldest == null ? null : Math.max(Number(oldest) + UNNAMED_GRACE, due.length === limit ? now : 0) };
+    for (const {sha} of due) {
+      port.exec("DELETE FROM blobs WHERE sha = ?", sha);
+      port.exec("INSERT OR IGNORE INTO trash (sha) VALUES (?)", sha);
+    }
+    const oldest = port.exec(`SELECT at FROM blobs b WHERE ${UNNAMED} ORDER BY at,sha LIMIT 1`)[0]?.at;
+    const times = [nextUpload, oldest == null ? null : Number(oldest) + UNNAMED_GRACE].filter(at => at != null);
+    return { trashed: due.length, next: times.length ? Math.max(now, Math.min(...times)) : null };
   });
 }
 
@@ -462,7 +546,7 @@ export function webBlob(port, type, id, field) {
 export function wipe(port, { space, now }) {
   ready(port);
   port.transaction(() => {
-    for (const table of ["records", "history", "blobs", "blob_refs", "consent", "trash", "trashed", "meta"]) port.exec(`DELETE FROM ${table}`);
+    for (const table of ["records", "history", "blob_uploads", "blobs", "blob_refs", "consent", "trash", "trashed", "recycled_files", "meta"]) port.exec(`DELETE FROM ${table}`);
     setMeta(port, "space", space);
     setMeta(port, "wiping", String(now));
     setMeta(port, "epoch", newEpoch());
@@ -482,11 +566,12 @@ export function trashPending(port) {
   ready(port);
   return meta(port, "wiping") !== null || port.exec("SELECT 1 AS x FROM trash LIMIT 1").length > 0;
 }
-export function takeTrash(port, sha) {
+export function takeTrash(port, sha, now = Date.now()) {
   return port.transaction(() => {
     if (!port.exec("SELECT 1 AS x FROM trash WHERE sha = ?", sha).length) return false;
     port.exec("DELETE FROM trash WHERE sha = ?", sha);
     port.exec("INSERT INTO trashed (sha) VALUES (?) ON CONFLICT (sha) DO NOTHING", sha);
+    port.exec("UPDATE recycled_files SET expires=? WHERE sha=?",now+30*DAY,sha);
     return true;
   });
 }
@@ -497,6 +582,18 @@ export function untakeTrash(port, sha) {
     port.exec("INSERT INTO trash (sha) VALUES (?) ON CONFLICT (sha) DO NOTHING", sha);
   });
 }
+export function expireRecycled(port,now,limit) {
+  ready(port);
+  return port.transaction(() => {
+    const due = port.exec("SELECT sha FROM recycled_files WHERE expires<=? ORDER BY expires,sha LIMIT ?",now,limit);
+    for (const {sha} of due) {
+      port.exec("DELETE FROM trashed WHERE sha=?",sha);
+      port.exec("DELETE FROM recycled_files WHERE sha=?",sha);
+    }
+    return port.exec("SELECT min(expires) next FROM recycled_files WHERE expires IS NOT NULL")[0].next;
+  });
+}
+
 export const stillTrashed = (port, sha) => port.exec("SELECT 1 AS x FROM trashed WHERE sha = ?", sha).length > 0;
 
 export function* exportRows(port, chunk = 200) {

@@ -257,6 +257,9 @@ test("google: an identity token is accepted only with Google's signature, our cl
   assert.deepEqual(await google.verifyIdToken(await token(good)), { sub: "123", email: "ann@example.com", name: null });
   await google.verifyIdToken(await token(good));
   assert.equal(certFetches, 1, "keys are kept while Google allows");
+  const pending = await token(good,{kid:"scheduled-rotation"});
+  await Promise.all([google.verifyIdToken(pending),google.verifyIdToken(pending)].map(p => assert.rejects(p,GoogleRefused)));
+  assert.equal(certFetches,1);
   const other = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign"]);
   for (const bad of [
     await token(good, { key: other.privateKey }),

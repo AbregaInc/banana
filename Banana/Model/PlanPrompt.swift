@@ -42,8 +42,7 @@ enum WriteBackStart {
 enum NextAlertSample {
     static func sample(candidates: [EventAlertPlan.Candidate], leads: [Int], now: Date,
                        formatter: DateFormatter) -> (title: String, body: String)? {
-        guard let item = EventAlertPlan.items(from: candidates, leads: leads, now: now)
-            .min(by: { $0.fireAt < $1.fireAt }) else { return nil }
+        guard let item = EventAlertPlan.items(from: candidates, leads: leads, now: now, limit: 1).first else { return nil }
         return (item.title, EventAlertPlan.body(for: item, now: item.fireAt, formatter: formatter))
     }
 }

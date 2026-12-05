@@ -23,6 +23,8 @@ enum FeedError: LocalizedError {
 }
 
 enum FeedParser {
+    static let maximumBytes = 16 * 1024 * 1024
+    static let maximumItems = 20_000
 
     enum FeedResult {
         case unchanged
@@ -39,7 +41,8 @@ enum FeedParser {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
             if let lastModified { request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since") }
-            (data, response) = try await session.data(for: request)
+            request.timeoutInterval = 30
+            (data, response) = try await PublisherDownload.read(request, session: session, limit: maximumBytes)
         } catch {
             throw FeedError.network(error.localizedDescription)
         }
@@ -57,10 +60,15 @@ enum FeedParser {
     }
 
     static func parse(_ data: Data) throws -> ParsedFeed {
+        guard data.count <= maximumBytes else { throw URLError(.dataLengthExceedsMaximum) }
         let delegate = RSSDelegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
-        guard parser.parse() else { throw FeedError.notXML }
+        parser.shouldResolveExternalEntities = false
+        parser.externalEntityResolvingPolicy = .never
+        let parsed = parser.parse()
+        if delegate.overBudget { throw URLError(.dataLengthExceedsMaximum) }
+        guard parsed else { throw FeedError.notXML }
         guard !delegate.episodes.isEmpty else { throw FeedError.noEpisodes }
         return ParsedFeed(
             title: delegate.channelTitle.trimmed.isEmpty ? "Untitled Podcast" : delegate.channelTitle.trimmed,
@@ -72,6 +80,15 @@ enum FeedParser {
 }
 
 private final class RSSDelegate: NSObject, XMLParserDelegate {
+    fileprivate var overBudget = false
+    private var remaining = FeedParser.maximumBytes
+    private var items = 0
+    private func admit(_ count: Int, _ parser: XMLParser) -> Bool {
+        guard count <= remaining else { overBudget = true; parser.abortParsing(); return false }
+        remaining -= count
+        return true
+    }
+
     var channelTitle = ""
     var channelAuthor = ""
     var channelImageURL: String?
@@ -97,11 +114,12 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didStartElement elementName: String,
                 namespaceURI: String?, qualifiedName qName: String?,
                 attributes attributeDict: [String: String] = [:]) {
+        guard admit(elementName.utf8.count + attributeDict.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count }, parser) else { return }
         element = elementName
         text = ""
 
         if elementName == "transcript" || elementName.hasSuffix(":transcript") {
-            if let rawURL = attributeDict["url"], let url = URL(string: rawURL) {
+            if itemTranscripts.count < 64, let rawURL = attributeDict["url"], let url = URL(string: rawURL) {
                 let source = EpisodeTranscriptSource(
                     url: url,
                     type: attributeDict["type"],
@@ -117,6 +135,8 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
 
         switch elementName {
         case "item":
+            items += 1
+            guard items <= FeedParser.maximumItems else { overBudget = true; parser.abortParsing(); return }
             insideItem = true
             itemTitle = ""; itemAudioURL = nil; itemGUID = nil
             itemPubDate = nil; itemDuration = nil; itemSeason = nil
@@ -139,11 +159,11 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
-        text += string
+        if admit(string.utf8.count, parser) { text += string }
     }
 
     func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-        if let s = String(data: CDATABlock, encoding: .utf8) { text += s }
+        if admit(CDATABlock.count, parser), let s = String(data: CDATABlock, encoding: .utf8) { text += s }
     }
 
     func parser(_ parser: XMLParser, didEndElement elementName: String,

@@ -9,6 +9,7 @@ struct MailStores: Sendable {
     let searchWriter: DatabaseQueue
     let searchReader: DatabaseQueue
 
+    let displayCacheWriter = MailDisplayCacheWriter()
     let directories: MailDirectories
 
     static let attachedIndexName = "idx"

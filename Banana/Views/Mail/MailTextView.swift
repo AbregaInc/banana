@@ -33,6 +33,10 @@ struct MailTextView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if STRESS_DEVICE_AUDIT && os(iOS)
+        .onAppear { StressPresentationClock.recordMailReaderAppearance(text.blocks.first) }
+        .onChange(of: text.blocks.count, initial: true) { _, _ in StressPresentationClock.recordReaderBlockCount(text) }
+        #endif
     }
 
     private var showQuoteButton: some View {

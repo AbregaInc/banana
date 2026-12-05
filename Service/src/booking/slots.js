@@ -116,7 +116,7 @@ export function overlaps(merged, s, e) {
   return lo < merged.length && merged[lo][0] < e;
 }
 
-export function generateSlots({ type, now, busy = [], booked = [], days = null }) {
+export function generateSlots({ type, now, busy = [], booked = [], days = null, firstOnly = false }) {
   const where = type.where ?? null;
   const zoneAtT = where ? (t) => zoneAt(where, t) : () => type.timeZone;
   const zones = where ? where.zones : [type.timeZone];
@@ -164,8 +164,10 @@ export function generateSlots({ type, now, busy = [], booked = [], days = null }
         }
       }
     }
+    if (firstOnly && zones.length === 1 && out.length) break;
   }
-  return out.sort((x, y) => x - y).map((s) => ({ start: new Date(s).toISOString(), end: new Date(s + length).toISOString() }));
+  out.sort((x, y) => x - y);
+  return (firstOnly ? out.slice(0, 1) : out).map((s) => ({ start: new Date(s).toISOString(), end: new Date(s + length).toISOString() }));
 }
 
 export function nearest(slots, wanted, n = 3) {

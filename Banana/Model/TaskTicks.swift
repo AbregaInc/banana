@@ -17,11 +17,20 @@ enum TaskTicks {
                               completed: (Item) -> Bool,
                               setting: (Item, Bool, Date?) -> Item) -> [Item] {
         guard !ticks.isEmpty else { return items }
-        return items.map { item in
+        var result: [Item] = []
+        var unchangedStart = items.startIndex
+        for index in items.indices {
+            let item = items[index]
             guard let reminder = reminderID(item), let tick = ticks[reminder],
-                  covers(tick, itemID: id(item)), completed(item) != tick.completed else { return item }
-            return setting(item, tick.completed, tick.at)
+                  covers(tick, itemID: id(item)), completed(item) != tick.completed else { continue }
+            if result.isEmpty { result.reserveCapacity(items.count) }
+            if unchangedStart < index { result.append(contentsOf: items[unchangedStart..<index]) }
+            result.append(setting(item, tick.completed, tick.at))
+            unchangedStart = index + 1
         }
+        guard !result.isEmpty else { return items }
+        result.append(contentsOf: items[unchangedStart...])
+        return result
     }
 
     static func disagreements<Item>(in read: [Item], ticks: [String: Tick],

@@ -450,6 +450,22 @@ test("a minute's dispatch takes a share per account: one account's burst doesn't
   assert.equal(await s.count("alerts", "account_id = 'acct-flood' AND status = 'pending'"), 300 - ALERTS_PER_ACCOUNT);
 });
 
+test("dispatch can use its full account window for small inboxes using indexed lookups", async () => {
+  const { DUE_ALERT_ACCOUNTS, DUE_ACCOUNT_ALERTS } = await import("../src/events.js");
+  const s=setup();
+  for (let n=0; n<24; n++) {
+    const account="account-"+n, sub="sub-"+n, id="alert-"+n;
+    await s.db.run("INSERT INTO accounts(id,created_at) VALUES(?,0)",account);
+    await s.db.run("INSERT INTO google_links(sub,account_id,email,status,scopes,created_at,updated_at) VALUES(?,?,?,'ok','',0,0)",sub,account,n+"@plan.example");
+    await s.db.run("INSERT INTO alerts(id,account_id,google_sub,calendar_id,event_id,kind,due_at,title,body,status,created_at) VALUES(?,?,?,'c','e','lead',?,'t','b','pending',?)",id,account,sub,s.now(),s.now());
+  }
+  const r=await dispatchAlerts(s.deps, async()=>{});
+  assert.equal(r.due,24);
+  for (const [query,args] of [[DUE_ALERT_ACCOUNTS,["",s.now(),200]],[DUE_ACCOUNT_ALERTS,[s.now(),20,'["account-1"]']]]) {
+    assert.ok((await s.db.all("EXPLAIN QUERY PLAN "+query,...args)).some(row=>row.detail.includes("alerts_pending_account")));
+  }
+});
+
 test("a calendar whose plan read keeps failing goes to the back, so other calendars are still planned", async () => {
   const { planAhead } = await import("../src/events.js");
   const s = setup();

@@ -63,6 +63,7 @@ import GRDB
     }
 
     func session(for scope: MailScope, retry: Bool) -> Session? {
+        guard scope.localSearchOnly != true else { return nil }
         guard let key = Key(scope) else { return nil }
         if let session = sessions[key] {
             if retry, [.failed, .offline].contains(session.phase) { start(session, after: nil) }
@@ -86,7 +87,8 @@ import GRDB
         }
     }
 
-    func keep(_ scopes: [MailScope]) {
+    func keep(_ subscriptions: [MailScope]) {
+        let scopes = subscriptions.filter { $0.localSearchOnly != true }
         let wanted = Set(scopes.compactMap(Key.init))
         promoted = promoted.filter { wanted.contains($0.key) }
         for (key, session) in sessions where !wanted.contains(key) {
@@ -147,6 +149,7 @@ import GRDB
     }
 
     func delivered(_ snapshot: MailListSnapshot) {
+        guard snapshot.scope.localSearchOnly != true else { return }
         guard snapshot.scope.before == nil, let key = Key(snapshot.scope), let session = sessions[key],
               let last = snapshot.rows.last?.key else { return }
         session.frontier = session.frontier.map { min($0, last) } ?? last

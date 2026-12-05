@@ -72,9 +72,9 @@ test("a report is kept with its objects and no account, a retry is not kept twic
   assert.equal(row.pulled_at, null);
   assert.ok(!Object.keys(row).some((k) => /account|session|ip|address/.test(k)), "nothing ties it to a person");
   assert.deepEqual(JSON.parse(row.context), { messageId: "18c2f0a1b2c3d4e5", preparerVersion: 3 });
-  const html = await s.deps.blobs.get(blobKey(row.id, "mail-html"));
+  const html = await s.deps.blobs.get(blobKey(row.id, "mail-html", row.object_generation));
   assert.equal(await new Response(html.body).text(), "<table><tr><td>Hello</td></tr></table>");
-  assert.ok(await s.deps.blobs.head(blobKey(row.id, "screenshot")));
+  assert.ok(await s.deps.blobs.head(blobKey(row.id, "screenshot", row.object_generation)));
 });
 
 test("bad bodies are refused; the per-address limit applies", async () => {
@@ -119,9 +119,10 @@ test("a day's reports stop at a number, and reports go with their objects after 
   assert.equal((await s.call("POST", "/v1/reports", { body: spike() })).status, 429, "the day's bytes");
   await s.db.run("DELETE FROM problem_reports");
   assert.equal((await s.call("POST", "/v1/reports", { body: spike() })).status, 204);
-  assert.ok(await s.deps.blobs.head(blobKey("spike-0001", "log")));
+  const {object_generation} = await s.db.first("SELECT object_generation FROM problem_reports WHERE id=?", "spike-0001");
+  assert.ok(await s.deps.blobs.head(blobKey("spike-0001", "log", object_generation)));
   s.advance(91 * DAY);
   await runJob(s.deps);
   assert.equal(await s.count("problem_reports"), 0);
-  assert.equal(await s.deps.blobs.head(blobKey("spike-0001", "log")), null);
+  assert.equal(await s.deps.blobs.head(blobKey("spike-0001", "log", object_generation)), null);
 });

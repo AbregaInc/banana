@@ -222,3 +222,14 @@ test("the whole default horizon is fast enough to render in the request", () => 
   assert.ok(slots.length > 300);
   assert.ok(ms < 50, `${ms.toFixed(1)} ms`);
 });
+
+
+test("profile slots equal the first full result across DST, unsorted spans, daily caps and blocked horizons",()=>{
+  for (const timeZone of ["UTC","America/New_York","Australia/Lord_Howe"]) {
+    const options={type:type({timeZone,horizonDays:8,perDay:1,hours:hours([0,1,2,3,4,5,6],[[780,900],[60,200]])}),
+      now:Date.parse("2026-11-01T04:30:00Z"), booked:[Date.parse("2026-11-01T05:30:00Z")]};
+    for (const busy of [[],[[options.now,options.now+20*24*H]]]) {
+      assert.deepEqual(generateSlots({...options,busy,firstOnly:true}),generateSlots({...options,busy}).slice(0,1));
+    }
+  }
+});

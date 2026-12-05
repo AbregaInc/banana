@@ -589,6 +589,7 @@ targets:
       - path: Banana/Model/HealthAuthorization.swift
       - path: Banana/Pi/AssistantNutrition.swift
       - path: Banana/Pi/AssistantFailure.swift
+      - path: Banana/Pi/AssistantHistoryFiles.swift
       - path: Banana/Pi/PiSampleMeals.swift
       - path: Banana/Pi/LocalInferenceTransport.swift
       - path: Banana/Pi/AssistantCalendarIdentity.swift
@@ -611,6 +612,8 @@ targets:
       - path: Banana/Model/EpisodeOwnership.swift
       - path: Banana/Model/PodcastCatalog.swift
       - path: Banana/Model/PodcastEpisodeBrowser.swift
+      - path: Banana/Model/ArtworkDisk.swift
+      - path: Banana/Model/PublisherDownload.swift
       - path: Banana/Model/FeedParser.swift
       - path: Banana/Model/VoiceNote.swift
       - path: Banana/Model/LiveFilter.swift

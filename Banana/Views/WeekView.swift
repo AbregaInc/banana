@@ -293,7 +293,7 @@ struct MacWeekView: View {
     @State private var deletingMeeting: PendingEventDelete?
     @State private var mountedOverdueReminders: [Occurrence]?
     private var overdueReminders: [Occurrence] {
-        mountedOverdueReminders ?? occurrences.occurrences.filter(\.isOverdueReminder)
+        mountedOverdueReminders ?? occurrences.overdueTasks
     }
     @ObservedObject private var signals = CalendarSignals.shared
     @State private var remindersExpanded = false
@@ -1664,7 +1664,7 @@ struct MacWeekView: View {
     }
 
     private func rebuild(_ all: [Occurrence]) {
-        let overdue = occurrences.occurrences.filter(\.isOverdueReminder)
+        let overdue = occurrences.overdueTasks
         if overdue != mountedOverdueReminders { mountedOverdueReminders = overdue }
         let nextDays = makeDays(all)
         if nextDays != mountedDays {
@@ -2379,8 +2379,11 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         (scrollView as? CalendarDayCollectionView)?.columnSelectionAudit = { [weak coordinator = context.coordinator] in
             coordinator?.columnSelectionAudit ?? "coordinator released"
         }
-        (scrollView as? CalendarDayCollectionView)?.pageAudit = { [weak coordinator = context.coordinator] in
-            ["page": coordinator?.resetToken ?? "", "pageTransitions": coordinator?.pageTransitions ?? 0,
+        (scrollView as? CalendarDayCollectionView)?.pageAudit = { [weak coordinator = context.coordinator, weak grid = scrollView as? CalendarDayCollectionView] in
+            let visible = grid.flatMap { $0.collectionViewLayout.layoutAttributesForElements(in: $0.bounds) } ?? []
+            let onScreen = visible.filter { $0.representedElementCategory == .cell && $0.frame.intersects(grid?.bounds ?? .zero) }
+            let missing = onScreen.filter { grid?.cellForItem(at: $0.indexPath)?.contentConfiguration == nil }
+            return ["visibleTiles": onScreen.count, "visibleTilesWithoutContent": missing.count, "page": coordinator?.resetToken ?? "", "pageTransitions": coordinator?.pageTransitions ?? 0,
              "bodyEvaluations": RenderStats.lifetimeCount("WeekView"),
              "preparedDayWindows": RenderStats.lifetimeCount("Calendar.prepareDays"),
              "pinchStarts": coordinator?.pinchStarts ?? 0, "pinchUpdates": coordinator?.pinchUpdates ?? 0,
@@ -2534,7 +2537,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 let environment = context.environment
                 context.coordinator.pendingCells = { [weak collection] in
                     collection?.apply(nativeItems, height: contentHeight, width: week?.contentWidth, environment: environment,
-                                      preservesActiveGesture: preservesActiveGesture)
+                                      preservesActiveGesture: preservesActiveGesture, samePage: true)
                 }
             }
         } else {
@@ -2553,7 +2556,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             context.coordinator.host?.rootView = nextRoot
             if let collection = scrollView as? CalendarDayCollectionView, let nativeItems {
                 collection.apply(nativeItems, height: contentHeight, width: week?.contentWidth, environment: context.environment,
-                                 preservesActiveGesture: preservesActiveGesture)
+                                 preservesActiveGesture: preservesActiveGesture, samePage: !pageChanged)
             }
             context.coordinator.pendingCells = nil
             context.coordinator.pendingRoot = nil
@@ -2848,14 +2851,12 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         var pendingCells: (() -> Void)?
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
                             forItemAt indexPath: IndexPath) {
-            if cell.contentConfiguration == nil {
-                (collectionView as? CalendarDayCollectionView)?.configure(cell, at: indexPath)
-            }
+            (collectionView as? CalendarDayCollectionView)?.prepareForDisplay(cell, at: indexPath)
         }
 
         func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell,
                             forItemAt indexPath: IndexPath) {
-            cell.contentConfiguration = nil
+            (collectionView as? CalendarDayCollectionView)?.endedDisplaying(cell)
         }
         var onHorizontalSwipe: (Bool) -> Void
         var canBeginSwipe: () -> Bool
@@ -3337,50 +3338,181 @@ private struct MobileAllDayStrip: View {
     }
 }
 
+private struct MobileCalendarColumn {
+    let day: WeekView.DayData
+    let clock: CalendarDayClockGeometry
+    let placements: [CalendarLaneAllocator.Placement]
+    let overflowItems: [Occurrence]
+}
+
+private struct MobileCalendarOverflowButton: View {
+    let date: Date
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("+\(count)")
+                .font(.caption.monospacedDigit().weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(count) more overlapping items")
+        .accessibilityIdentifier("calendar.day.overflow.\(Occurrence.dayKey(date))")
+    }
+}
+
+@MainActor
+private final class MobileDayListPresentation: ObservableObject, Identifiable {
+    struct Items: Equatable {
+        let all: [Occurrence]
+        let overflow: [Occurrence]
+    }
+
+    let id: Date
+    let startsWithOverflow: Bool
+    @Published var items: Items
+
+    init(day: WeekView.DayData, overflow: [Occurrence], showsOverflow: Bool) {
+        id = day.date
+        startsWithOverflow = showsOverflow
+        items = Items(all: day.items, overflow: overflow)
+    }
+}
+
+private struct MobileDayListSheet: View {
+    @ObservedObject var presentation: MobileDayListPresentation
+    @State var showsOverflow: Bool
+    @State private var query = ""
+    let tint: (Occurrence) -> Color
+    let onSelect: (Occurrence) -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        let items = showsOverflow ? presentation.items.overflow : presentation.items.all
+        let date = presentation.id
+        NavigationStack {
+            List {
+                ForEach(items.filter { item in
+                    if query.isEmpty || (item.title as NSString).localizedCaseInsensitiveContains(query) { return true }
+                    guard let meeting = item.meeting, !meeting.isAvailabilityOnly else { return false }
+                    return [meeting.address, meeting.searchDetails].contains { field in
+                        field.map { ($0 as NSString).localizedCaseInsensitiveContains(query) } ?? false
+                    }
+                }) { occurrence in
+                    Button {
+                        onSelect(occurrence)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Circle().fill(tint(occurrence)).frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(occurrence.title).foregroundStyle(.primary).lineLimit(2)
+                                Text(occurrence.start.formatted(.dateTime.hour().minute()))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("calendar.day.item.\(occurrence.id)")
+                }
+            }
+            .accessibilityIdentifier(showsOverflow ? "calendar.day.overflow.list" : "calendar.day.items.list")
+            .searchable(text: $query, prompt: "Find an item")
+            .navigationTitle(date.formatted(.dateTime.weekday().month().day()))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if showsOverflow {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("All items") { showsOverflow = false }
+                            .accessibilityIdentifier("calendar.day.items.showAll")
+                    }
+                }
+                SheetClose(id: "calendar.day.items.done", onClose)
+            }
+        }
+    }
+}
+
 private struct MobileDayHeaderStrip: View {
-    let days: [WeekView.DayData]
+    let columns: [MobileCalendarColumn]
     let dayWidth: CGFloat
     let selectedDay: Date
     let onSelect: (WeekView.DayData) -> Void
-    let onShowItems: (WeekView.DayData) -> Void
+    let onShowItems: (MobileCalendarColumn, Bool) -> Void
     @ObservedObject var offset: HeaderScrollOffset
     @State private var position = ScrollPosition()
 
     var body: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
-                ForEach(days) { day in
+                ForEach(columns, id: \.day.date) { column in
+                    let day = column.day
                     let selected = Calendar.current.isDate(day.date, inSameDayAs: selectedDay)
-                    Button {
-                        onSelect(day)
-                        if !day.items.isEmpty { onShowItems(day) }
-                    } label: {
-                        VStack(spacing: 1) {
-                            Text(day.letter.uppercased())
-                                .font(DS.Typeface.small(.semibold, design: .rounded))
-                                .foregroundStyle(day.isToday ? DS.Palette.accent : .secondary)
-                            Text(day.dayNum)
-                                .font(.system(size: 16, weight: day.isToday ? .bold : .medium, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(day.isToday ? DS.Palette.onAccent : .primary)
-                                .frame(width: 26, height: 24)
-                                .background(day.isToday ? DS.Palette.accent : Color.clear, in: Circle())
+                    let count = column.overflowItems.count
+                    let separate = count > 0 && dayWidth >= 88
+                    let combined = count > 0 && !separate
+                    let dateWidth = separate ? dayWidth - 44 : dayWidth
+                    let labelOffset = separate ? min(22, (dateWidth - 26) / 2) : 0
+                    let dateID = day.items.isEmpty ? "calendar.day" : "calendar.day.items"
+                    HStack(spacing: 0) {
+                        Button {
+                            onSelect(day)
+                            if !day.items.isEmpty { onShowItems(column, combined) }
+                        } label: {
+                            VStack(spacing: 1) {
+                                Text(day.letter.uppercased())
+                                    .font(DS.Typeface.small(.semibold, design: .rounded))
+                                    .foregroundStyle(day.isToday ? DS.Palette.accent : .secondary)
+                                Text(day.dayNum)
+                                    .font(.system(size: 16, weight: day.isToday ? .bold : .medium, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(day.isToday ? DS.Palette.onAccent : .primary)
+                                    .frame(width: 26, height: 24)
+                                    .background(day.isToday ? DS.Palette.accent : Color.clear, in: Circle())
+                            }
+                            .offset(x: labelOffset)
+                            .frame(width: dateWidth, height: 44)
+                            .overlay(alignment: .trailing) {
+                                if combined {
+                                    Text("+\(count)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
+                                        .frame(width: max(0, (dayWidth - 26) / 2 - 4))
+                                        .padding(.trailing, 3)
+                                }
+                            }
+                            .contentShape(Rectangle())
                         }
-                        .frame(width: dayWidth, height: 44)
-                        .overlay(alignment: .bottom) {
-                            if selected && !day.isToday {
-                                Capsule().fill(DS.Palette.accent).frame(width: 18, height: 2)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(day.weekday) \(day.dayNum), \(day.items.count) items")
+                        .accessibilityValue(combined ? "\(count) more overlapping items" : "")
+                        .accessibilityHint(day.items.isEmpty ? "" : combined ? "Shows overlapping items" : "Shows all of the day’s items")
+                        .accessibilityIdentifier("\(combined ? "calendar.day.overflow" : dateID).\(Occurrence.dayKey(day.date))")
+                        if separate {
+                            MobileCalendarOverflowButton(date: day.date, count: count) {
+                                onSelect(day)
+                                onShowItems(column, true)
                             }
                         }
-                        .overlay(alignment: .trailing) {
-                            Rectangle().fill(Color(.separator).opacity(0.35)).frame(width: 0.5)
+                    }
+                    .overlay(alignment: .bottom) {
+                        if selected && !day.isToday {
+                            Capsule().fill(DS.Palette.accent).frame(width: 18, height: 2)
+                                .allowsHitTesting(false)
                         }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(day.weekday) \(day.dayNum), \(day.items.count) items")
-                    .accessibilityHint(day.items.isEmpty ? "" : "Shows all of the day\u{2019}s items")
-                    .accessibilityIdentifier(day.items.isEmpty ? "calendar.day.\(Occurrence.dayKey(day.date))"
-                                                               : "calendar.day.items.\(Occurrence.dayKey(day.date))")
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(Color(.separator).opacity(0.35)).frame(width: 0.5)
+                            .allowsHitTesting(false)
+                    }
                     .id(day.id)
                 }
             }
@@ -3400,6 +3532,31 @@ private struct MobileDayHeaderStrip: View {
 #endif
 
 #if os(iOS)
+extension CalendarMeetingCell {
+    @ViewBuilder func view(open: @escaping () -> Void) -> some View {
+        let button = Button(action: open) {
+            Self.artwork(paint, height: size.height, label: label)
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            if saving { ProgressView().controlSize(.small).padding(3) }
+        }
+        .frame(width: size.width, height: size.height)
+        .animation(.snappy(duration: 0.18), value: optimisticStart)
+        .accessibilitySortPriority(sortPriority)
+        .environment(\.blockedDayBase, blocked ? Color(.systemBackground) : nil)
+        if let clip { clip.view(button) } else { button }
+    }
+
+    static func artwork(_ paint: CalendarEventPaint, height: CGFloat, label: String) -> some View {
+        CalendarPreparedArtwork(paint: paint, height: height, layout: .mobile)
+            .blockedDayBase(cornerRadius: DS.Radius.block)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+    }
+}
+
 struct WeekView: View {
     private let calendarScope = ShellCalendarScope.shared
     @Environment(\.tabBarPlacement) private var tabBarPlacement
@@ -3423,7 +3580,7 @@ struct WeekView: View {
     private let dayMode: Bool
     @State private var mountedOverdueTasks: [Occurrence]?
     private var overdueTasks: [Occurrence] {
-        mountedOverdueTasks ?? occurrences.occurrences.filter(\.isOverdueReminder)
+        mountedOverdueTasks ?? occurrences.overdueTasks
     }
     @State private var showsEveryReminder = false
     @ObservedObject private var attention = PlanAttention.shared
@@ -3508,9 +3665,11 @@ struct WeekView: View {
     @State private var showingAlarms = false
     @State private var mobileVisibleDayID: Int?
     @State private var mobileSecondaryZone: TimeZone?
-    @State private var mobileDayList: DayData?
+    @State private var mobileDayList: MobileDayListPresentation?
+    @State private var mobileDayOverflowCount = 0
+    @State private var mobileGridLaneCapacity = 1
+    @State private var mobileLaneHistory = CalendarLanePlan.MobileHistory()
     @State private var mobileDayListSelection: Occurrence?
-    @State private var mobileDayListQuery = ""
     @AppStorage("mobileDayScrollOffset") private var mobileDayScrollOffset: Double = -1
     @State private var mobileVisibleSmartRevision = 0
     @Environment(\.sectionInFront) private var sectionInFront
@@ -3618,6 +3777,7 @@ struct WeekView: View {
                                       dates: PlanPaging.dates(start: mobileVisibleWeekStart, days: dayMode ? 1 : 7),
                                       isCurrent: mobileWeekOffset == 0,
                                       step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() }) {
+                        mobileDayOverflowButton
                         mobileForecast
                         CalendarRefreshStatus(loading: mobileWeekLoading) { active in
                             if active { ProgressView().controlSize(.mini) }
@@ -3748,8 +3908,14 @@ struct WeekView: View {
                                  missed: NewTaskSheet.Missed(occ))
                 }
             }
-            .sheet(item: $mobileDayList, onDismiss: activateMobileDayListSelection) { day in
-                mobileDayListView(day)
+            .sheet(item: $mobileDayList, onDismiss: activateMobileDayListSelection) { presentation in
+                MobileDayListSheet(presentation: presentation, showsOverflow: presentation.startsWithOverflow,
+                    tint: { sourceCalendarColor($0, colors: smart.calendarColorHex) ?? $0.tint.color },
+                    onSelect: {
+                        mobileDayListSelection = $0
+                        mobileDayList = nil
+                    },
+                    onClose: { mobileDayList = nil })
             }
             .sheet(item: $newEventRequest) { request in
                 NewCalendarEventSheet(
@@ -3936,6 +4102,7 @@ struct WeekView: View {
             ViewThatFits(in: .horizontal) {
                 ForEach(layouts.indices, id: \.self) { row(layouts[$0]) }
             }
+            mobileDayOverflowButton
             MoreMenu(identifier: "mobile.week.more") {
                 if booking.canShare { BookingShareButton() }
                 planMoreItems
@@ -3971,6 +4138,7 @@ struct WeekView: View {
                      titleValue: dayMode ? Occurrence.dayKey(mobileVisibleWeekStart) : mobileWeekRangeTitle,
                      step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() }) {
                 if dayMode {
+                    mobileDayOverflowButton
                     WeatherChip(day: mobileVisibleWeekStart)
                 } else if mobileWeekOffset == 0 {
                     WeatherChip(day: Date())
@@ -4205,6 +4373,14 @@ struct WeekView: View {
             let hourHeight: CGFloat = mobileLiveHourHeight
                 ?? min(Self.mobileHourHeights.upperBound, max(Self.mobileHourHeights.lowerBound, mobileStoredHourHeight))
             let gridHeight = CGFloat(endHour - startHour) * hourHeight
+            let capacity = CalendarLanePlan.visibleMobileLanes(width: dayWidth,
+                minimumTileWidth: DS.Typeface.Size.scaled(CalendarLanePlan.mobileTileWidth, typeSize))
+            let columns = mobileGridColumns(capacity: capacity, hourHeight: hourHeight)
+            let listItems = mobileDayList.flatMap { request in
+                columns.first { $0.day.date == request.id }.map {
+                    MobileDayListPresentation.Items(all: $0.day.items, overflow: $0.overflowItems)
+                }
+            }
 
             VStack(spacing: 0) {
                 if !dayMode {
@@ -4217,18 +4393,14 @@ struct WeekView: View {
                             }
                         }
                         MobileDayHeaderStrip(
-                            days: calendarDays,
+                            columns: columns,
                             dayWidth: dayWidth,
                             selectedDay: mobileSelectedDay,
                             onSelect: { day in
                                 mobileSelectedDay = day.date
                                 mobileVisibleDayID = min(max(0, day.id), max(0, calendarDays.count - visibleDays))
                             },
-                            onShowItems: { day in
-                                mobileDayListQuery = ""
-                                mobileDayListSelection = nil
-                                mobileDayList = day
-                            },
+                            onShowItems: openMobileDayList,
                             offset: headerOffset
                         )
                 }
@@ -4265,7 +4437,7 @@ struct WeekView: View {
                     mobileRemindersBand(bandDay)
                 }
                 if dayMode, let currentDay = calendarDays.first(where: { $0.id == 1 }) {
-                    mobileNativeCalendarViewport(timeWidth: timeWidth, dayWidth: dayWidth,
+                    mobileNativeCalendarViewport(columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: 1,
                         viewportHeight: nil, viewportWidth: geometry.size.width)
                     .frame(minHeight: 1, maxHeight: .infinity)
@@ -4280,10 +4452,21 @@ struct WeekView: View {
                         }
                     }
                 } else {
-                    mobileNativeCalendarViewport(timeWidth: timeWidth, dayWidth: dayWidth,
+                    mobileNativeCalendarViewport(columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: visibleDays,
                         viewportHeight: max(1, geometry.size.height - 45), viewportWidth: measured)
                 }
+            }
+            .onChange(of: dayMode ? columns.first { $0.day.id == 1 }?.overflowItems.count ?? 0 : 0, initial: true) { _, count in
+                if mobileDayOverflowCount != count { mobileDayOverflowCount = count }
+            }
+            .onChange(of: capacity, initial: true) { _, value in
+                if mobileGridLaneCapacity != value { mobileGridLaneCapacity = value }
+            }
+            .onChange(of: listItems) { _, value in
+                guard let request = mobileDayList else { return }
+                let current = value ?? MobileDayListPresentation.Items(all: [], overflow: [])
+                if request.items != current { request.items = current }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -4353,45 +4536,18 @@ struct WeekView: View {
         }
     }
 
-    private func mobileDayListView(_ day: DayData) -> some View {
-        NavigationStack {
-            List {
-                ForEach(day.items.filter { item in
-                    if mobileDayListQuery.isEmpty || (item.title as NSString).localizedCaseInsensitiveContains(mobileDayListQuery) { return true }
-                    guard let meeting = item.meeting, !meeting.isAvailabilityOnly else { return false }
-                    return [meeting.address, meeting.searchDetails].contains { field in
-                        field.map { ($0 as NSString).localizedCaseInsensitiveContains(mobileDayListQuery) } ?? false
-                    }
-                }) { occurrence in
-                    Button {
-                        mobileDayListSelection = occurrence
-                        mobileDayList = nil
-                    } label: {
-                        HStack(spacing: 12) {
-                            Circle().fill(sourceCalendarColor(occurrence, colors: smart.calendarColorHex)
-                                ?? occurrence.tint.color).frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(occurrence.title).foregroundStyle(.primary).lineLimit(2)
-                                Text(occurrence.start.formatted(.dateTime.hour().minute()))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("calendar.day.item.\(occurrence.id)")
-                }
-            }
-            .accessibilityIdentifier("calendar.day.items.list")
-            .searchable(text: $mobileDayListQuery, prompt: "Find an item")
-            .navigationTitle(day.date.formatted(.dateTime.weekday().month().day()))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                SheetClose(id: "calendar.day.items.done") { mobileDayList = nil }
+    @ViewBuilder private var mobileDayOverflowButton: some View {
+        if dayMode, mobileDayOverflowCount > 0, let day = calendarDays.first(where: { $0.id == 1 }) {
+            MobileCalendarOverflowButton(date: day.date, count: mobileDayOverflowCount) {
+                let column = mobileGridColumn(for: day, capacity: mobileGridLaneCapacity, hourHeight: mobileStoredHourHeight)
+                openMobileDayList(column, overflow: true)
             }
         }
+    }
+
+    private func openMobileDayList(_ column: MobileCalendarColumn, overflow: Bool) {
+        mobileDayListSelection = nil
+        mobileDayList = MobileDayListPresentation(day: column.day, overflow: column.overflowItems, showsOverflow: overflow)
     }
 
     private func openingWeekColumn(visibleDays: Int) -> Int {
@@ -4401,17 +4557,44 @@ struct WeekView: View {
         return min(selected, max(0, calendarDays.count - visibleDays))
     }
 
+    private func mobileGridColumns(capacity: Int, hourHeight: CGFloat) -> [MobileCalendarColumn] {
+        let days = calendarDays
+        mobileLaneHistory.retain(days: days.map(\.date))
+        return days.map { mobileGridColumn(for: $0, capacity: capacity, hourHeight: hourHeight) }
+    }
+
+    private func mobileGridColumn(for day: DayData, capacity: Int, hourHeight: CGFloat) -> MobileCalendarColumn {
+        let clock = CalendarDayClockGeometry(day: day.date, calendar: .current, startHour: 0, hourHeight: hourHeight)
+        let all = mobileDayPlacements(day, clock: clock, endHour: 24)
+        let inputs = all.map { item in
+            CalendarLanePlan.MobileItem(id: item.id, start: item.occurrence.start, end: item.occurrence.resolvedEnd,
+                                        lane: item.lane, laneCount: item.laneCount, laneSpan: item.laneSpan)
+        }
+        let slots = mobileLaneHistory.slots(for: inputs, on: day.date, capacity: capacity)
+        var visible: [GridPlacement] = [], overflow: [Occurrence] = []
+        for (item, slot) in zip(all, slots) {
+            if let slot {
+                visible.append(GridPlacement(occurrence: item.occurrence, lane: slot.lane, laneCount: slot.count, laneSpan: slot.span))
+            } else { overflow.append(item.occurrence) }
+        }
+        return MobileCalendarColumn(day: day, clock: clock, placements: visible, overflowItems: overflow)
+    }
+
     private func mobileNativeCalendarViewport(
-        timeWidth: CGFloat, dayWidth: CGFloat, hourHeight: CGFloat,
+        columns: [MobileCalendarColumn], timeWidth: CGFloat, dayWidth: CGFloat, hourHeight: CGFloat,
         gridHeight: CGFloat, visibleDays: Int, viewportHeight: CGFloat?, viewportWidth: CGFloat
     ) -> some View {
+        #if DEBUG && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
+        if StationaryCalendarProbe.tracksUpdates {
+            StationaryCalendarProbe.overflowItem = { day, id in
+                guard let column = columns.first(where: { Occurrence.dayKey($0.day.date) == day }),
+                      let item = column.overflowItems.first(where: { $0.id == id }) else { return nil }
+                return (item.start, column.overflowItems.count)
+            }
+        }
+        #endif
         let days = calendarDays
         let calendar = Calendar.current
-        let columns = days.map { day in
-            let clock = CalendarDayClockGeometry(day: day.date, calendar: calendar, startHour: 0, hourHeight: hourHeight)
-            let placements = mobileDayPlacements(day, clock: clock, endHour: 24)
-            return (day: day, clock: clock, placements: placements)
-        }
         let items = columns.enumerated().flatMap { index, column in
             let day = column.day
             let dayKey = Occurrence.dayKey(day.date)
@@ -4731,6 +4914,9 @@ struct WeekView: View {
                     }
                 }
                 let isDragging = draggingEventID == occurrence.id
+                let confirmedMeeting = CalendarDayCollectionView.nativeMovementEnabled && !isDragging
+                    && occurrence.behavior == .event && occurrence.syncState == nil && occurrence.pendingWriteID == nil
+                    ? occurrence.meeting : nil
                 items.append(CalendarViewportItem(id: occurrence.id,
                     frame: CGRect(x: gutter + x + (isDragging ? CGFloat(dragDayShift) * width : 0),
                                   y: max(0, start) + (isDragging ? dragOffsetY : 0),
@@ -4749,7 +4935,17 @@ struct WeekView: View {
                             },
                             cancelled: {
                                 if !CalendarDayCollectionView.localMovementFeedbackEnabled { cancelMobileMove() }
-                            }) : nil) {
+                            }) : nil,
+                    meeting: confirmedMeeting.map { _ in {
+                        CalendarMeetingCell(paint: gridPaint(occurrence, height: blockHeight),
+                            label: gridLabel(occurrence), size: CGSize(width: laneWidth, height: blockHeight),
+                            blocked: blockedBy != nil, saving: savingEventIDs.contains(occurrence.id),
+                            optimisticStart: optimisticStart[occurrence.id],
+                            sortPriority: -occurrence.start.timeIntervalSince(day.date))
+                    } },
+                    openMeeting: confirmedMeeting.map { meeting in {
+                        if GridZoom.gate.allowsTap() { openEvent(meeting) }
+                    } }) {
                     AnyView(gridBlock(occurrence, height: blockHeight, width: laneWidth)
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
@@ -4897,12 +5093,8 @@ struct WeekView: View {
     }
 
     private func mobileLaneSpan(_ placement: GridPlacement, width: CGFloat) -> Range<CGFloat> {
-        let gap: CGFloat = 2
-        let laneWidth = max(
-            24,
-            (width - 6 - CGFloat(placement.laneCount - 1) * gap) / CGFloat(placement.laneCount))
-        let x = 3 + CGFloat(placement.lane) * (laneWidth + gap)
-        return x..<(x + laneWidth * CGFloat(placement.laneSpan) + gap * CGFloat(placement.laneSpan - 1))
+        CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: placement.lane,
+                                        lanes: placement.laneCount, span: placement.laneSpan)
     }
 
     private func mobileNeighborPlan(
@@ -5032,7 +5224,7 @@ struct WeekView: View {
             return
         }
         let all = source()
-        let overdue = occurrences.occurrences.filter(\.isOverdueReminder)
+        let overdue = occurrences.overdueTasks
         if overdue != mountedOverdueTasks { mountedOverdueTasks = overdue }
         let input = calendarInput(all)
         #if DEBUG
@@ -5122,7 +5314,8 @@ struct WeekView: View {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if VisualAuditRoute.matches(arguments)
-            && !arguments.contains("--day-cache-backfill-regression") {
+            && !arguments.contains("--day-cache-backfill-regression")
+            && !occurrences.usesInjectedPlanningWindows {
             return occurrences.occurrences
         }
         #endif
@@ -5243,7 +5436,9 @@ struct WeekView: View {
         }
     }
 
-    private func gridBlockContent(_ occ: Occurrence, height: CGFloat) -> some View {
+
+
+    private func gridPaint(_ occ: Occurrence, height: CGFloat) -> CalendarEventPaint {
         let color = occ.behavior == .event
             ? (sourceCalendarColor(occ, colors: smart.calendarColorHex) ?? Color(.systemGray))
             : occ.tint.color
@@ -5256,14 +5451,17 @@ struct WeekView: View {
                 ? "Home by \(ret.start.formatted(.dateTime.hour().minute())) · \(mins) min"
                 : ret.start.formatted(.dateTime.hour().minute())
         } else { returnCaption = nil }
-        let paint = CalendarEventPaint(occurrence: occ, tint: color, ribbons: ribbons,
+        return CalendarEventPaint(occurrence: occ, tint: color, ribbons: ribbons,
             startText: "", timeRange: height >= 40 && returnCaption == nil
                 ? TimeRangeText.compact(occ.start, occ.resolvedEnd) : "", returnCaption: returnCaption)
-        return CalendarPreparedArtwork(paint: paint, height: height, layout: .mobile)
-        .blockedDayBase(cornerRadius: DS.Radius.block)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(occ.title), \(occ.start.formatted(.dateTime.hour().minute()))")
+    }
+
+    private func gridLabel(_ occ: Occurrence) -> String {
+        "\(occ.title), \(occ.start.formatted(.dateTime.hour().minute()))"
+    }
+
+    private func gridBlockContent(_ occ: Occurrence, height: CGFloat) -> some View {
+        CalendarMeetingCell.artwork(gridPaint(occ, height: height), height: height, label: gridLabel(occ))
     }
 
     @ViewBuilder private func cueMenu(_ r: Routine, _ occ: Occurrence) -> some View {

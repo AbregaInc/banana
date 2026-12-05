@@ -76,8 +76,8 @@ if pgrep -x xctrace >/dev/null 2>&1; then
 else
     for f in "${TMPDIR:-/tmp}"/instruments*.ktrace; do
         [ -e "$f" ] || continue
-        echo "deleted $f ($(du -sh "$f" | cut -f1))"
-        rm -f "$f"
+        echo "$verb $f ($(du -sh "$f" | cut -f1))"
+        [ "$dry" = 1 ] || rm -f "$f"
     done
 fi
 

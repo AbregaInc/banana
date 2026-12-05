@@ -8,7 +8,7 @@ import UIKit
 import AppKit
 #endif
 
-struct AssistantMessage: Decodable, Identifiable, Equatable {
+struct AssistantMessage: Decodable, Identifiable, Equatable, ReportConversationMessage {
     var id: String
     var role: String
     var text: String
@@ -224,17 +224,28 @@ final class AssistantStore: ObservableObject {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     #endif
     private struct PendingInput: Codable { var conversation: String; var text: String; var requestId: String }
+    @Published private(set) var historyOwner: String?
+    private let historyFiles: AssistantHistoryFiles
+    private var historyGeneration: UInt64 = 0
+
+    func historyKey(_ key: String, owner: String?) -> String {
+        diagnostic || AppSupport.isPiVerification ? key : historyFiles.key(key, for: owner)
+    }
     private var directory: URL {
-        AppSupport.directory.appendingPathComponent(diagnostic ? "PiDiagnostics" : "PiAssistant", isDirectory: true)
+        if diagnostic { return AppSupport.directory.appendingPathComponent("PiDiagnostics", isDirectory: true) }
+        return historyFiles.directory(for: AppSupport.isPiVerification ? nil : historyOwner)
     }
     private var pendingURL: URL { directory.appendingPathComponent("pending-input.json") }
     private var fixtureDirectory: URL { AppSupport.directory.appendingPathComponent("PiDiagnosticNotes", isDirectory: true) }
     private var selectionKey: String {
         if AppSupport.isPiVerification { return "assistant.verification.selection" }
-        return diagnostic ? "assistant.test.selection" : "assistant.selection"
+        return diagnostic ? "assistant.test.selection" : historyKey("assistant.selection", owner: historyOwner)
     }
 
     private init() {
+        let defaults = UserDefaults.standard
+        historyFiles = AssistantHistoryFiles(root: AppSupport.directory, defaults: defaults, previouslyBound: SpaceSyncLaunch.boundAccount)
+        historyOwner = historyFiles.lastOwner
         #if DEBUG
         diagnostic = (ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-test-navigation"))
         if diagnostic && ProcessInfo.processInfo.arguments.contains("--assistant-reset") {
@@ -350,8 +361,9 @@ final class AssistantStore: ObservableObject {
         let host = try AppleRuntimeHost(databasePath: directory.appendingPathComponent("agent.sqlite").path) { [weak self] message, passed in
             if !passed { self?.error = message }
         }
+        let generation = historyGeneration
         host.toolHandler = { [weak self] request in
-            guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
+            guard let self, self.historyGeneration == generation else { throw AssistantFailure(message: "The assistant is unavailable.") }
             #if !BANANA_PUBLIC
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"].contains(name),
@@ -463,7 +475,7 @@ final class AssistantStore: ObservableObject {
             if self.diagnostic {
                 let result = try AssistantFixtureTools.execute(request, directory: self.fixtureDirectory)
                 self.updateFixtureCount()
-                self.recordSavedNote(request)
+                if self.historyGeneration == generation { self.recordSavedNote(request) }
                 return result
             }
             #endif
@@ -471,23 +483,19 @@ final class AssistantStore: ObservableObject {
                 await OccurrenceStore.shared.recomputeIfStale(reason: "assistant day plan")
             }
             let result = try await AssistantCapabilities.execute(request)
-            self.recordSavedNote(request)
+            if self.historyGeneration == generation { self.recordSavedNote(request) }
             return result
         }
         if let tools = host.toolHandler {
-            host.toolHandler = { [weak self] request in
+            host.toolHandler = { request in
                 AssistantStreamingState.shared.clear()
-                do {
-                    let result = try await tools(request)
-                    self?.noteToolCall(request, result: result)
-                    return result
-                } catch {
-                    self?.noteToolCall(request, result: "failed: \(Self.message(error))")
-                    throw error
-                }
+                return try await tools(request)
             }
         }
-        host.eventHandler = { [weak self] event in self?.receive(event) }
+        host.eventHandler = { [weak self] event in
+            guard let self, self.historyGeneration == generation else { return }
+            self.receive(event)
+        }
         let availability = currentModuleAvailability
         hostMailAvailable = availability.mail
         hostWorkoutsAvailable = availability.workouts
@@ -603,16 +611,17 @@ final class AssistantStore: ObservableObject {
         #if DEBUG
         if Self.isStoreCapture { return }
         #endif
-        let previous = transitions
+        let previous = transitions, generation = historyGeneration
         transitions = Task { [weak self] in
             await previous?.value
-            guard let self else { return }
+            guard let self, self.historyGeneration == generation, !Task.isCancelled else { return }
             do {
                 if value {
                     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
                     if !self.diagnostic && !self.busy && !self.sending {
                         let link = DesktopAssistantLink.shared
                         let model = link.isPaired ? await link.model() : nil
+                        guard self.historyGeneration == generation else { return }
                         let recipient = model == nil ? nil : link.recipient
                         let allowMail = link.allowPeerMail
                         self.desktopModelName = model?.name
@@ -639,6 +648,7 @@ final class AssistantStore: ObservableObject {
                             defer { self.loadingLocalModel = false }
                             do { try await inference.startIfConfigured() }
                             catch is MacLocalInference.MemoryUnavailable { local = false }
+                            guard self.historyGeneration == generation else { return }
                         }
                         let targetModelId = local ? resolved?.modelId : nil
                         if let host = self.host, local != self.hostUsesLocalModel || targetModelId != self.hostLocalModelId {
@@ -651,6 +661,7 @@ final class AssistantStore: ObservableObject {
                         }
                     }
                     #endif
+                    guard self.historyGeneration == generation, !Task.isCancelled else { return }
                     if let host = self.host, !self.diagnostic,
                        self.currentModuleAvailability != (self.hostMailAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) {
                         if self.busy || self.sending || self.retryingInput || host.hasPendingRequests {
@@ -664,6 +675,7 @@ final class AssistantStore: ObservableObject {
                     if self.host == nil { self.host = try self.makeHost() }
                     self.active = true
                     _ = try await self.call("activate", ["selected": self.selected ?? UserDefaults.standard.string(forKey: self.selectionKey) ?? ""])
+                    guard self.historyGeneration == generation else { return }
                     try await self.retryPendingInput()
                     if let liveHost = self.host {
                         await self.applyPendingCloudSync(to: liveHost)
@@ -682,6 +694,7 @@ final class AssistantStore: ObservableObject {
                     AssistantStreamingState.shared.clear()
                     self.active = false
                     if let host = self.host { _ = try await host.request("deactivate") }
+                    guard self.historyGeneration == generation else { return }
                     #if DEBUG
                     self.verificationBackgrounds += 1
                     self.verificationClosedResources = self.host?.resources ?? [:]
@@ -692,6 +705,7 @@ final class AssistantStore: ObservableObject {
                     #endif
                 }
             } catch {
+                guard self.historyGeneration == generation else { return }
                 self.error = Self.message(error)
                 if value {
                     self.available = false
@@ -782,13 +796,14 @@ final class AssistantStore: ObservableObject {
         guard active, available, !sending, !busy, let selected else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        let generation = historyGeneration
         sending = true; error = nil
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         lastSentPromptText = trimmed
         lastSentUsedPeer = selectionUsesPeer
         failedPeerPrompt = nil
         #endif
-        defer { sending = false; refreshHostIfIdle() }
+        defer { if historyGeneration == generation { sending = false; refreshHostIfIdle() } }
         do {
             if FileManager.default.fileExists(atPath: pendingURL.path) {
                 try await retryPendingInput()
@@ -797,52 +812,27 @@ final class AssistantStore: ObservableObject {
             let input = PendingInput(conversation: selected, text: trimmed, requestId: UUID().uuidString)
             try JSONEncoder().encode(input).write(to: pendingURL, options: .atomic)
             try await retryPendingInput()
-            return true
-        } catch { self.error = Self.message(error); return false }
+            return historyGeneration == generation
+        } catch {
+            if historyGeneration == generation { self.error = Self.message(error) }
+            return false
+        }
     }
 
     private func retryPendingInput() async throws {
         guard active, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path) else { return }
         retryingInput = true
-        defer { retryingInput = false; refreshHostIfIdle() }
-        let input = try JSONDecoder().decode(PendingInput.self, from: Data(contentsOf: pendingURL))
+        let url = pendingURL, generation = historyGeneration
+        defer { if historyGeneration == generation { retryingInput = false; refreshHostIfIdle() } }
+        let input = try JSONDecoder().decode(PendingInput.self, from: Data(contentsOf: url))
         _ = try await call("select", ["id": input.conversation])
+        guard historyGeneration == generation else { throw CancellationError() }
         _ = try await call("send", ["text": input.text, "requestId": input.requestId])
-        try FileManager.default.removeItem(at: pendingURL)
+        guard historyGeneration == generation else { throw CancellationError() }
+        try FileManager.default.removeItem(at: url)
     }
 
-    struct ToolCall: Encodable, Equatable {
-        var request: String
-        var result: String
-        var at: Date
-    }
-    private(set) var toolCalls: [String: [ToolCall]] = [:]
     private(set) var modelName: String?
-
-    private func noteToolCall(_ request: String, result: String) {
-        guard let conversation = selected else { return }
-        if let envelope = try? JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any] {
-            if let name = envelope["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments", "check_calendar_interval", "search_contacts"].contains(name) {
-                return
-            }
-            if let fields = envelope["arguments"] as? [String: Any] {
-                if fields["sourceStart"] != nil || fields["sourceEnd"] != nil || fields["sourceTool"] as? String == "read_mail_thread" { return }
-                let kind = fields["kind"] as? String
-                if kind == "search", fields["section"] as? String == "mail" { return }
-                if kind == "mailDraft" || kind == "mailTriage" { return }
-                if kind == "note", let source = fields["sourceRequest"] as? String,
-                   source.range(of: #"\b(e-?mail|thread)\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return }
-            }
-        }
-        let cut = { (text: String) in text.count <= 16_384 ? text : String(text.prefix(16_384)) + "…" }
-        var calls = toolCalls[conversation, default: []]
-        calls.append(ToolCall(request: cut(request), result: cut(result), at: Date()))
-        toolCalls[conversation] = Array(calls.suffix(20))
-    }
-
-    var reportFacts: (conversation: String?, model: String?, tools: [ToolCall]) {
-        (selected, modelName, selected.flatMap { toolCalls[$0] } ?? [])
-    }
 
     struct SavedNote: Equatable {
         let id: UUID, text: String
@@ -860,7 +850,7 @@ final class AssistantStore: ObservableObject {
         #if DEBUG
         if diagnostic { return Self.savedNotesKey(diagnostic: true) }
         #endif
-        return Self.savedNotesKey(diagnostic: false)
+        return historyKey(Self.savedNotesKey(diagnostic: false), owner: historyOwner)
     }
 
     private func recordSavedNote(_ request: String) {
@@ -906,6 +896,62 @@ final class AssistantStore: ObservableObject {
         guard !(workspace?.allActions.isEmpty ?? true) else { return }
         await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0], "requestId": UUID().uuidString])
     }
+    private func resetRuntime() {
+        historyGeneration &+= 1
+        syncMirror.removeAll()
+        pendingCloudImports.removeAll()
+        pendingCloudRemovals.removeAll()
+        cloudRemovedSyncIDs.removeAll()
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        failedPeerPrompt = nil
+        lastSentPromptText = nil
+        #endif
+        transitions?.cancel()
+        host?.stop()
+        host = nil
+        transitions = nil
+        active = false
+        busy = false
+        sending = false
+        retryingInput = false
+        selected = nil
+        messages = []
+        conversations = []
+        savedNotes = [:]
+        workspace = nil
+        hasEarlier = false
+        hasMoreConversations = false
+        available = false
+        error = nil
+        #if BANANA_MODULE_FOOD
+        surface = nil
+        #endif
+        AssistantStreamingState.shared.clear()
+    }
+
+    func bindHistory(to owner: String) {
+        guard !diagnostic, !AppSupport.isPiVerification, owner != historyOwner else { return }
+        resetRuntime()
+        historyOwner = owner
+        historyFiles.bind(owner)
+        loadSyncMirrorFromDisk()
+        savedNotes = (UserDefaults.standard.dictionary(forKey: savedNotesKey) as? [String: [[String: String]]] ?? [:])
+            .mapValues { $0.compactMap { SavedNote($0) } }
+        if started { setActive(true) }
+    }
+
+    func eraseHistory(for owner: String?) throws {
+        let same = owner == historyOwner || diagnostic || AppSupport.isPiVerification
+        if same { resetRuntime() }
+        if diagnostic || AppSupport.isPiVerification {
+            if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+            UserDefaults.standard.removeObject(forKey: selectionKey)
+            UserDefaults.standard.removeObject(forKey: savedNotesKey)
+            UserDefaults.standard.removeObject(forKey: diagnostic ? "assistant.test.draft" : "assistant.verification.draft")
+        } else { try historyFiles.erase(owner) }
+        if same && started { setActive(true) }
+    }
+
     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     func setUseDesktopPeer(_ usePeer: Bool) async {
         if usePeer && desktopModel == nil {
@@ -949,10 +995,11 @@ final class AssistantStore: ObservableObject {
     }
 
     func clearHistory() async {
+        let generation = historyGeneration
         let previous = transitions
         let task = Task { [weak self] in
             await previous?.value
-            guard let self else { return }
+            guard let self, self.historyGeneration == generation else { return }
             do {
                 AssistantStreamingState.shared.clear()
                 var deletedIds = self.diagnostic ? Set<String>() : Set(self.syncMirror.keys)
@@ -961,11 +1008,20 @@ final class AssistantStore: ObservableObject {
                         for conversation in exported { deletedIds.insert(conversation.syncId) }
                     }
                 }
+                guard self.historyGeneration == generation else { return }
                 self.active = false
                 if let host = self.host { _ = try await host.request("deactivate"); host.stop() }
+                guard self.historyGeneration == generation else { return }
                 self.host = nil
-                if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
-                UserDefaults.standard.removeObject(forKey: self.selectionKey)
+                if self.diagnostic || AppSupport.isPiVerification {
+                    if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
+                    UserDefaults.standard.removeObject(forKey: self.selectionKey)
+                    UserDefaults.standard.removeObject(forKey: self.savedNotesKey)
+                    UserDefaults.standard.removeObject(forKey: self.diagnostic ? "assistant.test.draft" : "assistant.verification.draft")
+                } else {
+                    try self.historyFiles.erase(self.historyOwner)
+                }
+                self.savedNotes = [:]
                 self.selected = nil; self.messages = []; self.conversations = []; self.workspace = nil; self.busy = false
                 #if BANANA_MODULE_FOOD
                 self.surface = nil
@@ -991,6 +1047,7 @@ final class AssistantStore: ObservableObject {
                 }
                 self.host = try self.makeHost(); self.active = true
                 _ = try await self.call("activate")
+                guard self.historyGeneration == generation else { return }
                 if !self.diagnostic && !deletedIds.isEmpty {
                     MoveOver.changed(type: AssistantConversationAdapter.type, ids: Array(deletedIds).sorted())
                     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -1005,8 +1062,9 @@ final class AssistantStore: ObservableObject {
         await task.value
     }
     private func perform(_ operation: String, _ payload: [String: Any] = [:]) async {
+        let generation = historyGeneration
         do { error = nil; _ = try await call(operation, payload) }
-        catch { self.error = Self.message(error) }
+        catch { if historyGeneration == generation { self.error = Self.message(error) } }
     }
 
     private static func message(_ error: Error) -> String {
@@ -1121,12 +1179,14 @@ final class AssistantStore: ObservableObject {
     }
 
     private func performSerializedSyncWork<T>(_ work: @escaping @MainActor () async throws -> T) async throws -> T {
+        let generation = historyGeneration
         let previous = syncTaskQueue
         var captured: Result<T, Error>?
         let step = Task { @MainActor in
             _ = await previous?.value
             _ = await self.transitions?.value
             do {
+                guard self.historyGeneration == generation else { throw CancellationError() }
                 captured = .success(try await work())
             } catch {
                 captured = .failure(error)
@@ -1185,6 +1245,7 @@ final class AssistantStore: ObservableObject {
 
     private func applyPendingCloudSync(to runtimeHost: AppleRuntimeHost) async {
         guard !diagnostic else { return }
+        let generation = historyGeneration
         let pending = pendingImportItems()
         guard !pending.isEmpty else { return }
         pendingCloudImports.removeAll()
@@ -1192,6 +1253,7 @@ final class AssistantStore: ObservableObject {
         do {
             try await importIntoHost(pending, runtimeHost: runtimeHost)
         } catch {
+            guard historyGeneration == generation else { return }
             for item in pending {
                 if item.deletedAt != nil && !syncMirror.keys.contains(item.syncId) {
                     pendingCloudRemovals.insert(item.syncId)
@@ -1235,6 +1297,7 @@ final class AssistantStore: ObservableObject {
     }
 
     func refreshSyncCache() async {
+        let generation = historyGeneration
         guard !diagnostic else { return }
         let hasPending = !pendingCloudImports.isEmpty || !pendingCloudRemovals.isEmpty
         if host == nil && !FileManager.default.fileExists(atPath: databaseURL.path) && !hasPending {
@@ -1244,6 +1307,7 @@ final class AssistantStore: ObservableObject {
             try await self.withActiveOrTemporaryHost { runtimeHost in
                 await self.applyPendingCloudSync(to: runtimeHost)
                 let exported = try await self.exportFromHost(runtimeHost)
+                guard self.historyGeneration == generation else { throw CancellationError() }
                 self.updateSyncMirror(with: exported, notifyChanges: true)
             }
         }
@@ -1268,14 +1332,17 @@ final class AssistantStore: ObservableObject {
     }
 
     func exchangePeerSync(_ raw: String) async throws -> String {
+        let generation = historyGeneration
         let incoming = (try? JSONDecoder().decode(PeerSyncPayload.self, from: Data(raw.utf8)))?.conversations ?? []
         return try await performSerializedSyncWork {
             try await self.withActiveOrTemporaryHost { runtimeHost in
                 await self.applyPendingCloudSync(to: runtimeHost)
+                guard self.historyGeneration == generation else { throw CancellationError() }
                 if !incoming.isEmpty {
                     try await self.importIntoHost(incoming, runtimeHost: runtimeHost)
                 }
                 let exported = try await self.exportFromHost(runtimeHost)
+                guard self.historyGeneration == generation else { throw CancellationError() }
                 self.updateSyncMirror(with: exported, notifyChanges: true)
                 let outbound = self.mergedOutboundConversations(exported: exported)
                 let reply = ExportSyncEnvelopeResponse(conversations: outbound)
@@ -1290,6 +1357,7 @@ final class AssistantStore: ObservableObject {
 
     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     func syncWithDesktopPeer() async {
+        let generation = historyGeneration
         guard !diagnostic, DesktopAssistantLink.shared.isPaired, !peerSyncInFlight else { return }
         peerSyncInFlight = true
         defer { peerSyncInFlight = false }
@@ -1297,17 +1365,21 @@ final class AssistantStore: ObservableObject {
             let outbound = try await self.withActiveOrTemporaryHost { runtimeHost in
                 await self.applyPendingCloudSync(to: runtimeHost)
                 let exported = try await self.exportFromHost(runtimeHost)
+                guard self.historyGeneration == generation else { throw CancellationError() }
                 self.updateSyncMirror(with: exported, notifyChanges: true)
                 return self.mergedOutboundConversations(exported: exported)
             }
+            guard self.historyGeneration == generation else { throw CancellationError() }
             let payload = PeerSyncPayload(deviceId: self.syncDeviceID, conversations: outbound)
             let requestJSON = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
             let replyJSON = try await DesktopAssistantLink.shared.syncConversations(requestJSON)
+            guard self.historyGeneration == generation else { throw CancellationError() }
             let peerConversations = try JSONDecoder().decode(ExportSyncEnvelope.self, from: Data(replyJSON.utf8)).conversations
             guard !peerConversations.isEmpty else { return }
             try await self.withActiveOrTemporaryHost { runtimeHost in
                 try await self.importIntoHost(peerConversations, runtimeHost: runtimeHost)
                 let updatedExport = try await self.exportFromHost(runtimeHost)
+                guard self.historyGeneration == generation else { throw CancellationError() }
                 self.updateSyncMirror(with: updatedExport, notifyChanges: true)
             }
         }

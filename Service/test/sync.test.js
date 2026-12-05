@@ -30,6 +30,35 @@ async function putBlob(s, session, bytes, { sha, length = bytes.length, query = 
 const meal = (title, ms = START) => ({ type: "food.meal", id: "m1", set: { title }, clocks: { title: clock(ms) } });
 const extra = (title, ms = START) => ({ type: "plan.extra", id: "e1", set: { title, day: "2026-10-15" }, clocks: { title: clock(ms), day: clock(ms) } });
 
+test("older clients retain over-capacity edits through transport retry while capable clients can continue pulling", async () => {
+  const s = setup({spaceLimits:{historyCount:1,historyBytes:5000,blobBytes:100,blobCount:5}});
+  s.google.person("proof", "storage-sub", "noor@plan.example");
+  const id = "storage-phone";
+  const {session} = (await s.signIn("proof",device(id))).json;
+  const send = (changes,headers={}) => s.call("POST","/v2/sync",{session,headers,body:{device:id,changes,since:0}});
+  const first = extra("First"), second = {...extra("Second"),id:"e2"};
+  assert.equal((await send([first])).status,200);
+  assert.equal((await send([first,second])).status,507);
+  const capable = await send([second],{"x-banana-storage-retry":"1"});
+  assert.equal(capable.status,200);
+  assert.deepEqual(capable.json.rejected,[{type:second.type,id:second.id,reason:"storage_limit"}]);
+  assert.deepEqual((await send([])).json.changes.map(row=>row.id),[first.id]);
+});
+
+test("an upload that finishes after permanent space deletion removes its late bytes", async () => {
+  const {s,phone,space} = await ann();
+  const started=Promise.withResolvers(), finish=Promise.withResolvers();
+  const put=s.deps.blobs.put;
+  s.deps.blobs.put=async(...args)=>{started.resolve(); await finish.promise; return put(...args);};
+  const uploading=putBlob(s,phone.session,new TextEncoder().encode("pending file"));
+  await started.promise;
+  try { await s.deps.spaces.get(space).wipe(); await s.deps.spaces.idle(); }
+  finally { finish.resolve(); }
+  const result=await uploading;
+  assert.equal(result.status,401);
+  assert.equal(await s.deps.blobs.head(`s/${space}/${result.sha}`),null);
+});
+
 test("sync: the personal space is made on first use, the device row says what the device is", async () => {
   const { s, phone, mac, space, sync } = await ann();
   const r = await sync(phone, { device: "phone-0001", since: 0, changes: [extra("Swim")] });
@@ -307,4 +336,19 @@ test("the consent log names a handful of consent texts, not one row per made-up 
   assert.equal(await s.count("consents_log", "withdrawn_at IS NULL"), 20);
   assert.equal((await s.call("PUT", "/v2/consents/health", { body: { version: "health-2026-10-00", device: "phone-0001" }, session: phone.session })).status, 204);
   assert.equal(await s.count("consents_log"), 20);
+});
+
+test("Health file reads follow the consent index while physical cleanup is pending", async () => {
+  const {s,phone,space} = await ann();
+  await s.call("PUT","/v2/consents/health",{session:phone.session,body:{version:"1"}});
+  const blob = await putBlob(s,phone.session,new TextEncoder().encode("consented fixture"),{type:"health.workout"});
+  const stored = s.deps.blobs, move = stored.move;
+  let resume;
+  const pause = new Promise(resolve => {resume=resolve;});
+  stored.move = async (...args) => {await pause; return move(...args);};
+  try {
+    await s.call("DELETE","/v2/consents/health",{session:phone.session});
+    assert.ok(await stored.head(`s/${space}/${blob.sha}`));
+    for (const method of ["GET","HEAD"]) assert.equal((await s.call(method,`/v2/blobs/${blob.sha}`,{session:phone.session})).status,404);
+  } finally {resume(); await s.settle(); stored.move=move;}
 });

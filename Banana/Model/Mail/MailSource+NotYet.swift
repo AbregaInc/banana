@@ -136,6 +136,10 @@ extension MailSource {
         return .notOnDevice
     }
 
+    func body(_ id: MailMessageID, onOpening: @escaping MailBodyOpening) async -> MailBody {
+        await body(id)
+    }
+
     func resource(_ url: URL, for message: MailMessageID,
                   presentation: MailPresentation) async -> MailResource? {
         MailNotYet.reached(#function)

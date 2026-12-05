@@ -13,8 +13,12 @@ final class PodcastCatalog: @unchecked Sendable {
     private let lock = NSLock()
     private struct WeakSnapshot { weak var value: EpisodeSnapshot? }
     private var handles: [String: WeakSnapshot] = [:]
-    private var episodeCache: [String: (Episode, Int)] = [:]
-    private var cacheOrder: [String] = []
+    private enum CacheKey: Hashable {
+        case episode(snapshot: String, id: String)
+        case first(snapshot: String, newest: Bool)
+    }
+    private var episodeCache: [CacheKey: (Episode, Int)] = [:]
+    private var cacheOrder: [CacheKey] = []
     private var cacheBytes = 0
     private static let registryLock = NSLock()
     private struct WeakCatalog { weak var value: PodcastCatalog? }
@@ -51,6 +55,9 @@ final class PodcastCatalog: @unchecked Sendable {
                 CREATE TABLE podcasts (id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL,
                     snapshot TEXT NOT NULL REFERENCES episodeSnapshots(id), payload BLOB NOT NULL);
                 """)
+        }
+        migrations.registerMigration("episode-ownership-by-id") { db in
+            try db.execute(sql: "CREATE INDEX episodeOwners ON episodes(id,snapshot)")
         }
         try migrations.migrate(database)
     }
@@ -126,14 +133,24 @@ final class PodcastCatalog: @unchecked Sendable {
         } else {
             let rows = try value.episodeSnapshot?.all() ?? value.episodes
             let id = UUID().uuidString
-            let latest = rows.compactMap(\.pubDate).max()?.timeIntervalSinceReferenceDate
+            let latest = rows.lazy.compactMap(\.pubDate).max()?.timeIntervalSinceReferenceDate
             try db.execute(sql: "INSERT INTO episodeSnapshots VALUES (?, ?, ?)", arguments: [id, rows.count, latest])
             let insert = try db.makeStatement(sql: "INSERT INTO episodes VALUES (?, ?, ?, ?, ?)")
             let episodeEncoder = JSONEncoder()
+            let newest = value.direction == .newestFirst
+            var first: (episode: Episode, date: Date, cost: Int)?
             for (index, episode) in rows.enumerated() {
+                let date = episode.pubDate ?? .distantPast
+                let payload = try episodeEncoder.encode(episode)
+                if first.map({ newest ? date >= $0.date : date < $0.date }) ?? true {
+                    first = (episode, date, payload.count)
+                }
                 try insert.execute(arguments: [id, index, episode.id,
                     (episode.pubDate ?? .distantPast).timeIntervalSinceReferenceDate,
-                    try episodeEncoder.encode(episode)])
+                    payload])
+            }
+            if let first {
+                remember(first.episode, key: .first(snapshot: id, newest: newest), bytes: first.cost)
             }
             handle = snapshot(id: id, count: rows.count, latest: latest)
         }
@@ -166,29 +183,48 @@ final class PodcastCatalog: @unchecked Sendable {
 
     fileprivate func page(_ id: String, newest: Bool?, reverseTies: Bool, offset: Int, limit: Int) throws -> [Episode] {
         guard limit > 0 else { return [] }
+        let head = newest.flatMap { direction -> CacheKey? in
+            guard limit == 1, offset == 0, reverseTies == direction else { return nil }
+            return .first(snapshot: id, newest: direction)
+        }
+        if let head, let episode = cached(head) { return [episode] }
         let order = newest.map { "date \($0 ? "DESC" : "ASC"), ordinal \(reverseTies ? "DESC" : "ASC")" } ?? "ordinal ASC"
-        return try database.read { db in
+        let payloads = try database.inDatabase { db in
             let request = SQLRequest<Data>(sql: "SELECT payload FROM episodes WHERE snapshot = ? ORDER BY \(order) LIMIT ? OFFSET ?",
                                            arguments: [id, limit, max(0, offset)], cached: true)
-            return try Data.fetchAll(db, request).map { try JSONDecoder().decode(Episode.self, from: $0) }
+            return try Data.fetchAll(db, request)
         }
+        let decoder = JSONDecoder()
+        let episodes = try payloads.map { try decoder.decode(Episode.self, from: $0) }
+        if let head, let episode = episodes.first, let payload = payloads.first {
+            remember(episode, key: head, bytes: payload.count, evicting: false)
+        }
+        return episodes
     }
 
     fileprivate func episode(_ id: String, in snapshot: String) throws -> Episode? {
-        let key = snapshot + "|" + id
-        lock.lock()
-        let cached = episodeCache[key]?.0
-        lock.unlock()
-        if let cached { return cached }
+        let key = CacheKey.episode(snapshot: snapshot, id: id)
+        if let episode = cached(key) { return episode }
         let data = try database.read { db in
             try Data.fetchOne(db, sql: "SELECT payload FROM episodes WHERE snapshot = ? AND id = ? ORDER BY ordinal LIMIT 1", arguments: [snapshot, id])
         }
         guard let data else { return nil }
         let episode = try JSONDecoder().decode(Episode.self, from: data)
-        let cost = max(512, data.count * 2)
+        remember(episode, key: key, bytes: data.count)
+        return episode
+    }
+
+    private func cached(_ key: CacheKey) -> Episode? {
+        lock.lock(); defer { lock.unlock() }
+        return episodeCache[key]?.0
+    }
+
+    private func remember(_ episode: Episode, key: CacheKey, bytes: Int, evicting: Bool = true) {
+        let cost = max(512, bytes * 2)
         lock.lock(); defer { lock.unlock() }
         if episodeCache[key] == nil, cost <= 4 * 1024 * 1024 {
             while !cacheOrder.isEmpty && (cacheOrder.count >= 128 || cacheBytes + cost > 4 * 1024 * 1024) {
+                guard evicting else { return }
                 let oldest = cacheOrder.removeFirst()
                 cacheBytes -= episodeCache.removeValue(forKey: oldest)?.1 ?? 0
             }
@@ -196,7 +232,23 @@ final class PodcastCatalog: @unchecked Sendable {
             cacheBytes += cost
             cacheOrder.append(key)
         }
-        return episode
+    }
+
+    func owners(of ids: Set<String>, in snapshots: [String]) throws -> Set<String> {
+        let wanted = String(decoding: try JSONEncoder().encode(Array(ids)), as: UTF8.self)
+        let active = Set(snapshots)
+        return try database.read { db in
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT e.id,e.snapshot FROM json_each(?) w
+                CROSS JOIN episodes e INDEXED BY episodeOwners ON e.id=w.value
+                """, arguments: [wanted])
+            var result = Set<String>()
+            while let row = try rows.next() {
+                let snapshot: String = row["snapshot"]
+                if active.contains(snapshot) { result.insert(row["id"]) }
+            }
+            return result
+        }
     }
 
     fileprivate func ids(_ snapshot: String) throws -> Set<String> {

@@ -49,7 +49,7 @@ final class OnboardingStore: NSObject, ObservableObject {
 
     private let key = "onboardingCompleted"
     private var locationWatch: AnyCancellable?
-    private let eventStore = EKEventStore()
+    private lazy var eventStore = EKEventStore()
 
     override init() {
         completed = UserDefaults.standard.bool(forKey: key)

@@ -21,12 +21,15 @@ def oriented_xctestrun(source: Path, orientation: str) -> Path:
     """A copy of the test plan beside the original (so __TESTROOT__ still resolves) that hands the
     runner STRESS_ORIENTATION; the test rotates to it and fails rather than measure the wrong way up."""
     plan = plistlib.loads(source.read_bytes())
+    test_targets = 0
 
     def visit(node):
+        nonlocal test_targets
         if isinstance(node, dict):
-            for key in ('EnvironmentVariables', 'TestingEnvironmentVariables'):
-                if isinstance(node.get(key), dict):
-                    node[key]['STRESS_ORIENTATION'] = orientation
+            if 'TestBundlePath' in node:
+                test_targets += 1
+                for key in ('EnvironmentVariables', 'TestingEnvironmentVariables'):
+                    node.setdefault(key, {})['STRESS_ORIENTATION'] = orientation
             for value in node.values():
                 visit(value)
         elif isinstance(node, list):
@@ -34,6 +37,8 @@ def oriented_xctestrun(source: Path, orientation: str) -> Path:
                 visit(value)
 
     visit(plan)
+    if not test_targets:
+        raise ValueError('The XCTest plan contains no test target to rotate')
     target = source.with_name(f'{source.stem}-{orientation}.xctestrun')
     target.write_bytes(plistlib.dumps(plan))
     return target

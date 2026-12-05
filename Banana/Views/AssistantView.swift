@@ -26,7 +26,7 @@ struct AssistantView: View {
         #if DEBUG
         if (ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-test-navigation")) { return "assistant.test.draft" }
         #endif
-        return "assistant.draft"
+        return assistant.historyKey("assistant.draft", owner: assistant.historyOwner)
     }
 
     var body: some View {
@@ -112,6 +112,7 @@ struct AssistantView: View {
             if panelClose != nil { consumeShellPrompt() }
         }
         #endif
+        .onChange(of: assistant.historyOwner) { _, _ in draft = UserDefaults.standard.string(forKey: draftKey) ?? "" }
         .onChange(of: draft) { _, value in UserDefaults.standard.set(value, forKey: draftKey) }
         .onChange(of: assistant.available) { _, ready in
             if ready && sendWhenReady { sendWhenReady = false; send() }
@@ -643,9 +644,10 @@ struct AssistantView: View {
     }
 
     private func send() {
-        let text = draft
+        let text = draft, owner = assistant.historyOwner
         Task {
-            if await assistant.send(text), draft == text {
+            guard assistant.historyOwner == owner else { return }
+            if await assistant.send(text), assistant.historyOwner == owner, draft == text {
                 draft = ""
                 composerFocused = false
             }

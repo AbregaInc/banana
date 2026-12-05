@@ -6,9 +6,11 @@ root=Path(__file__).resolve().parents[2]
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',required=True,type=Path);a=p.parse_args();a.out.mkdir(parents=True,exist_ok=False)
 s=(root/'Banana/Views/CalendarDayCollectionView.swift').read_text()
 body=s.split('struct CalendarViewportItem {',1)[1].split('private final class CalendarFixedFrameCell:',1)[0]
-source='import SwiftUI\nimport Foundation\nstruct CalendarViewportItem {'+body+(Path(__file__).parent/'main.swift').read_text()
+artwork=(root/'Banana/Views/CalendarEventArtwork.swift').read_text()
+paint=artwork[:artwork.index('\n}',artwork.index('struct CalendarEventPaint:'))+2]
+source=paint+'\nstruct CalendarViewportItem {'+body+(Path(__file__).parent/'main.swift').read_text()
 (a.out/'main.swift').write_text(source)
-cmd=['swiftc','-O',str(a.out/'main.swift'),'-o',str(a.out/'checks')]
+cmd=['swiftc','-O',str(root/'Shared/BananaDesign.swift'),str(a.out/'main.swift'),'-o',str(a.out/'checks')]
 with (a.out/'build.log').open('w') as f:r=subprocess.run(cmd,stdout=f,stderr=subprocess.STDOUT)
 result={'command':cmd,'buildExit':r.returncode}
 if not r.returncode:

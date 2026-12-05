@@ -1,11 +1,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reportRows, MOST_PAYLOAD } from "../src/diagnostics.js";
+import { admission } from "../src/anonymous-shares.js";
 import { runJob } from "../src/job.js";
 import { setup, device, DAY } from "./helpers.js";
 
 const base = { platform: "iphone", channel: "appstore", version: "1.0 (61)", os: "27.0.1" };
 const crash = { kind: "crash", signature: "EXC_BAD_ACCESS/11", payload: { callStackTree: { callStacks: [] }, diagnosticMetaData: { osVersion: "iPhone OS 27.0.1" } } };
+
+test("rolling admission counts the exact boundary and atomically spends the remaining allocation", async () => {
+  const s=setup(), now=s.now()+21*60_000, cutoff=now-DAY;
+  const receipt=(id,at)=>({sql:"INSERT INTO anonymous_receipts(kind,id,at,bytes,text_bytes) VALUES('diagnostics',?,?,6,0)",params:[id,at]});
+  const old=receipt("outside",cutoff-1), first=receipt("at-cutoff",cutoff), next=receipt("following-hour",cutoff+3_600_000);
+  await s.db.batch([old,first,next]);
+  const reserve=id=>s.db.batch([admission("diagnostics",now,1,6,0,3,18,0),receipt(id,now)]);
+  const concurrent=await Promise.allSettled([reserve("one"),reserve("two")]);
+  assert.equal(concurrent.filter(r=>r.status==="fulfilled").length,1);
+  assert.match(String(concurrent.find(r=>r.status==="rejected").reason),/daily_quota/);
+  await s.db.batch([admission("diagnostics",now+1,1,6,0,3,18,0),receipt("later",now+1)]);
+  assert.equal(await s.count("anonymous_receipts"),5);
+  const plan = (await s.db.all(`EXPLAIN QUERY PLAN SELECT count(*),sum(bytes),sum(text_bytes)
+    FROM anonymous_receipts WHERE kind=? AND at>=? AND at<?`, "diagnostics",cutoff,cutoff+3_600_000)).map(r=>r.detail);
+  assert.ok(plan.some(row=>row.includes("COVERING INDEX anonymous_receipts_time")));
+});
 
 test("a batch of reports becomes rows; a report off the list or too large is dropped alone", () => {
   const rows = reportRows({ ...base, reports: [crash, { kind: "screenshot", payload: {} }, { kind: "hang", payload: "x" },

@@ -49,6 +49,58 @@ final class FeedParserTests: XCTestCase {
         XCTAssertEqual(parsed.episodes.count, 1)
         XCTAssertEqual(etag, "test")
     }
+
+    func testItemLimitKeepsTheCompleteFeedOrRejectsTheUpdate() throws {
+        func archive(_ count: Int) -> Data {
+            var xml = "<rss><channel>"
+            for index in 0..<count {
+                xml += "<item><title>Episode \(index)</title><enclosure url=\"https://feed.example.test/\(index).mp3\"/></item>"
+            }
+            return Data((xml + "</channel></rss>").utf8)
+        }
+        XCTAssertEqual(try FeedParser.parse(archive(FeedParser.maximumItems)).episodes.count, FeedParser.maximumItems)
+        XCTAssertThrowsError(try FeedParser.parse(archive(FeedParser.maximumItems + 1))) { error in
+            XCTAssertEqual((error as? URLError)?.code, .dataLengthExceedsMaximum)
+        }
+    }
+
+    func testBoundedPublisherResponseAcceptsTheLimitAndRejectsAnExtraChunk() async throws {
+        let session = session()
+        defer { session.invalidateAndCancel() }
+        FeedStatusProtocol.response = (200, Data([1,2,3,4]))
+        let result = try await PublisherDownload.read(URLRequest(url: url), session: session, limit: 4)
+        XCTAssertEqual(result.0, Data([1,2,3,4]))
+        do {
+            _ = try await PublisherDownload.read(URLRequest(url: url), session: session, limit: 3)
+            XCTFail("The oversized response was accepted")
+        } catch let error as URLError { XCTAssertEqual(error.code, .dataLengthExceedsMaximum) }
+    }
+
+    func testArtworkDiskEnforcesBytesAndCountAcrossReopening() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = ArtworkDisk(directory: dir, fileLimit: 6, capacity: 12, countLimit: 3)
+        for index in 0..<8 {
+            cache.write(Data(repeating: UInt8(index), count: 4), to: dir.appendingPathComponent(String(index)))
+        }
+        let last = dir.appendingPathComponent("7")
+        XCTAssertEqual(cache.read(last), Data(repeating: 7, count: 4))
+        let tooLarge = dir.appendingPathComponent("large")
+        try Data(repeating: 1, count: 7).write(to: tooLarge)
+        var expired = dir.appendingPathComponent("expired")
+        try Data([1]).write(to: expired)
+        var dates = URLResourceValues()
+        dates.contentAccessDate = Date().addingTimeInterval(-61 * 86_400)
+        dates.contentModificationDate = dates.contentAccessDate
+        try expired.setResourceValues(dates)
+        let reopened = ArtworkDisk(directory: dir, fileLimit: 6, capacity: 12, countLimit: 3)
+        XCTAssertNil(reopened.read(tooLarge))
+        XCTAssertNil(reopened.read(expired))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expired.path))
+        XCTAssertEqual(reopened.read(last)?.count, 4)
+        XCTAssertLessThanOrEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 3)
+    }
 }
 
 private final class FeedStatusProtocol: URLProtocol {

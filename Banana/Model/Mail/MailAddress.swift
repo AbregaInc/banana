@@ -727,6 +727,12 @@ enum MailCharset {
     }
 
     static func recoverUTF8HTML(_ html: String) -> String {
+        var input = html
+        let mayNeedRepair = input.withUTF8 { bytes in
+            guard let start = bytes.baseAddress else { return false }
+            return memchr(start, 0xc3, bytes.count) != nil
+        }
+        guard mayNeedRepair else { return html }
         let misplacedSpace = "Â\u{00A0}"
         guard let first = html.range(of: misplacedSpace, options: .literal),
               html.range(of: misplacedSpace, options: .literal, range: first.upperBound..<html.endIndex) != nil,

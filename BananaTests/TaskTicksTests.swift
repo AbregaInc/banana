@@ -43,6 +43,35 @@ final class TaskTicksTests: XCTestCase {
         XCTAssertEqual(applied(read, [:]), read)
     }
 
+    func testConfirmingReadKeepsItsBufferAndAnOlderReadRemainsUnmodified() {
+        let read = [Item(id: "task:one", reminder: "one", completed: true, completedAt: now),
+                    Item(id: "task:two", reminder: "two")]
+        let confirmed = applied(read, ["one": .init(completed: true, at: now)])
+        read.withUnsafeBufferPointer { original in
+            confirmed.withUnsafeBufferPointer { shown in
+                XCTAssertEqual(original.baseAddress, shown.baseAddress)
+            }
+        }
+        let changed = applied(read, ["two": .init(completed: true, at: now)])
+        XCTAssertEqual(changed[0], read[0])
+        XCTAssertTrue(changed[1].completed)
+        XCTAssertEqual(changed[1].completedAt, now)
+        XCTAssertFalse(read[1].completed)
+    }
+
+    func testSeparateAndAdjacentChangesPreserveOrderAndUnaffectedValues() {
+        let read = (0..<7).map { Item(id: String($0), reminder: $0.isMultiple(of: 3) ? "one" : "two") }
+        let ticks: [String: TaskTicks.Tick] = [
+            "one": .init(completed: true, at: now),
+            "two": .init(completed: true, onlyOccurrence: "4", at: now)
+        ]
+        let result = applied(read, ticks)
+        XCTAssertEqual(result.map(\.id), read.map(\.id))
+        XCTAssertEqual(result.map(\.completed), [true, false, false, true, true, false, true])
+        XCTAssertEqual(result[2], read[2])
+        XCTAssertTrue(read.allSatisfy { !$0.completed })
+    }
+
     func testWhatAReadStillDisagreesAboutIsWhatToGoBackTo() {
         let read = [Item(id: "task:plumber", reminder: "plumber"),
                     Item(id: "task:passport", reminder: "passport", completed: true, completedAt: now)]

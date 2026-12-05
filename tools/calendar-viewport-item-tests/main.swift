@@ -32,5 +32,24 @@ for x in stride(from: -100.0, through: 300, by: 5) {
 }
 check(constructions == 0, "geometry/identity preparation must not instantiate offscreen artwork")
 _ = clip.content(); check(constructions == 1, "visible content uses original callback")
+var meetingConstructions = 0, openings = 0
+let fractional = CGRect(x: 435.2, y: 12.4, width: 56.0 / 3, height: 80.0 / 3)
+let meeting = CalendarViewportItem(id: "meeting", frame: fractional, meeting: {
+    meetingConstructions += 1
+    let paint = CalendarEventPaint(title: "Appointment", start: Date(timeIntervalSince1970: 0),
+                                   startText: "", timeRange: "", icon: "calendar")
+    return CalendarMeetingCell(paint: paint, label: paint.title, size: fractional.size, blocked: false,
+                               saving: false, optimisticStart: nil, sortPriority: 0)
+}, openMeeting: { openings += 1 }, content: { AnyView(EmptyView()) })
+let whole = meeting.clipped(to: CGRect(x: 400, y: 0, width: 150, height: 100))!.namespaced("day")
+let topLeft = CGRect(x: 440, y: 20, width: 60, height: 80)
+let partial = meeting.clipped(to: topLeft)!.namespaced("next")
+check(meetingConstructions == 0, "clipping and namespacing do not build offscreen meetings")
+check(whole.frame == fractional && whole.meeting != nil && whole.meeting?().clip == nil, "fractional interior frames preserve their artwork")
+let cropped = partial.meeting?().clip
+check(cropped?.sourceSize == fractional.size && cropped?.visibleSize == partial.frame.size, "partial tiles preserve the full title layout")
+check(cropped?.offset == CGSize(width: fractional.minX - topLeft.minX, height: fractional.minY - topLeft.minY), "cropping preserves the artwork origin")
+whole.openMeeting?(); partial.openMeeting?()
+check(openings == 2, "both intact and cropped tiles forward the meeting action")
 try JSONSerialization.data(withJSONObject: ["checks":checks,"scope":"Actual descriptor identity, geometry and callback helpers; no UIKit recycling, pixels or UI latency."],options:[.prettyPrinted,.sortedKeys]).write(to:URL(fileURLWithPath:CommandLine.arguments[1]))
 print("Passed \(checks) viewport descriptor checks")

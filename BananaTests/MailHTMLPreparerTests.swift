@@ -1,6 +1,37 @@
 import XCTest
 
 final class MailHTMLPreparerTests: XCTestCase {
+    #if canImport(libxml2)
+    func testFormattingMatchesTheHTMLParserAcrossLargeBodies() throws {
+        let parts = ["<p>  Text  across <strong>bold <em>and italic</em></strong> words  </p>",
+                     "<p><b>Separate</b><b>bold</b> and <a href='mailto:team@plan.example'> mail </a>.</p>",
+                     "<p>  </p><p>Tabs\t and\nnewlines and nonbreaking\u{00A0}spaces. 🌿</p>",
+                     "<p>1. First</p><p>2. Second</p><p>Details:</p><p>Here</p>",
+                     "<p>Go <a href='https://plan.example/path'> https://plan.example/a/really/long/path/for/the/link/to/be/shortened </a>.</p>",
+                     "<p>Mixed label <span>across</span> a span and <a href='https://plan.example/'>other link</a>.</p>"]
+        let body = String(repeating: parts.joined(), count: 180) + "<p>uNsUbScRiBe</p>"
+        func run(_ content: String) throws -> (MailPreparedBody, [String]) {
+            var phases: [String] = []
+            let value = try MailHTMLPreparer.prepare(plain: nil, html: "<html><body>" + content + "</body></html>") {
+                key, _ in phases.append(key)
+            }
+            return (value, phases)
+        }
+        let original = try run("<!-- use the HTML parser -->" + body)
+        let actual = try run(body)
+        XCTAssertTrue(actual.1.contains("paragraphParser"))
+        XCTAssertFalse(original.1.contains("paragraphParser"))
+        XCTAssertEqual(actual.0, original.0)
+        for trailing in ["<p><b/>continues</p>", "<p title='hidden'>label</p>", "<p>a &amp; b</p>",
+                         "<p>wrong nesting <strong><i>words</strong></i></p>", "<table><tr><td>cell</td></tr></table>",
+                         "<p><a href='javascript:void(0)'>label</a></p>"] {
+            let fallback = try run(body + trailing)
+            XCTAssertFalse(fallback.1.contains("paragraphParser"), trailing)
+            XCTAssertEqual(fallback.0, try run("<!-- ordinary -->" + body + trailing).0, trailing)
+        }
+    }
+    #endif
+
     private func text(_ prepared: MailPreparedBody) -> String { prepared.text.blocks.map { $0.runs.map(\.text).joined() }.joined(separator: "\n") }
     func testPlainTextIsLiteralAndKeepsLineBreaks() throws {
         let prepared = try MailHTMLPreparer.prepare(plain: "Hello\n<script>literal</script>", html: nil)
@@ -390,6 +421,15 @@ final class MailHTMLPreparerTests: XCTestCase {
         let html = "<table><tr><td>\n   <p>\u{00A0} One \n  two\u{00A0}\u{00A0}three  </p>\n</td></tr></table><div>   </div><p><br><br>Four<br><br><br>Five<br></p>"
         let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
         XCTAssertEqual(blockTexts(prepared), ["One two three", "Four", "Five"])
+    }
+
+    func testNormalizedPrefixesKeepTheirUnicodeScalarsAndSpaceBoundary() {
+        let prefix = "中文 e\u{0301} العربية"
+        for suffix in ["  next", " \u{200B} next", "\u{00A0}\t next", " \u{0000}\nnext"] {
+            XCTAssertEqual(Array(MailHTMLPreparer.collapse(prefix + suffix).unicodeScalars),
+                           Array((prefix + " next").unicodeScalars))
+        }
+        XCTAssertEqual(Array(MailHTMLPreparer.collapse(prefix).unicodeScalars), Array(prefix.unicodeScalars))
     }
 
     func testFloatedLabelAndValueShareALine() throws {

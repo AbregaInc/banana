@@ -1576,8 +1576,14 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         return draft
     }
     func body(_ id: MailMessageID) async -> MailBody {
+        await readBody(id, onOpening: nil)
+    }
+    func body(_ id: MailMessageID, onOpening: @escaping MailBodyOpening) async -> MailBody {
+        await readBody(id, onOpening: onOpening)
+    }
+    private func readBody(_ id: MailMessageID, onOpening: MailBodyOpening?) async -> MailBody {
         if let draft = outgoingDraft(for: id) { return MailOutgoingDraft.body(draft) }
-        do { return try await MailBlobStore(stores: stores).prepared(account: id.account, messageID: id.message)?.body ?? .notOnDevice }
+        do { return try await MailBlobStore(stores: stores).forDisplay(account: id.account, messageID: id.message, at: Int64(Date().timeIntervalSince1970 * 1000), onOpening: onOpening)?.value.body ?? .notOnDevice }
         catch { if !Task.isCancelled { status.value.store = .unavailable(.unavailable) }; return .notOnDevice }
     }
     private func refreshConversation(_ token: UUID) {

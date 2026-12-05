@@ -777,9 +777,10 @@ final class SmartScheduleStore: ObservableObject {
             OccurrenceStore.shared.requestRecompute(reason: "plan wake times changed")
         }
         await NotificationService.scheduleBedtimes(computed, settings: settings)
+        let calendars = EventAlertPlan.CalendarMuteFilter(muted: settings.mutedCalendarIDs)
         await NotificationService.scheduleLeaveByAlerts(
-            meetings: meetings.filter { EventAlertPlan.allows(calendarID: $0.value.calendarID,
-                alsoOn: $0.value.alsoOnCalendarIDs, muted: settings.mutedCalendarIDs) },
+            meetings: meetings.filter { calendars.allows(calendarID: $0.value.calendarID,
+                alsoOn: $0.value.alsoOnCalendarIDs) },
             travelMinutes: travelMinutes, mode: settings.transitMode,
             enabled: settings.accountForTravel && settings.hasHome && settings.leaveByAlerts && !settings.commuteAlerts)
 
@@ -1314,13 +1315,12 @@ final class SmartScheduleStore: ObservableObject {
         }
 
         if commuteLegs != legs { commuteLegs = legs }
+        let calendars = EventAlertPlan.CalendarMuteFilter(muted: settings.mutedCalendarIDs)
         await NotificationService.scheduleCommuteAlerts(
             legs.filter { leg in
                 cal.isDateInToday(leg.start) && meetings.contains { meeting in
                     meeting.start == leg.start && meeting.title == leg.title
-                        && EventAlertPlan.allows(calendarID: meeting.calendarID,
-                                                 alsoOn: meeting.alsoOnCalendarIDs,
-                                                 muted: settings.mutedCalendarIDs)
+                        && calendars.allows(calendarID: meeting.calendarID, alsoOn: meeting.alsoOnCalendarIDs)
                 }
             },
             bufferMinutes: settings.commuteBufferMinutes,

@@ -59,3 +59,30 @@ class RouteComparisonTests(unittest.TestCase):
     def test_common_mode_slowdown(self):
         base = report(day={**self.anchor, "ready": 200})
         self.assertEqual(self.compare(base, report(day={"app.init.body": 200, "ready": 400})), 1)
+
+    def test_rejects_changed_workload_or_observation_window(self):
+        base = report(today=self.anchor)
+        candidate = report(today=self.anchor)
+        before = base["devices"]["ipad"]["routes"]["today"]
+        after = candidate["devices"]["ipad"]["routes"]["today"]
+        before["command"] = "xcrun simctl launch sim app --today"
+        after["command"] = "xcrun simctl launch sim app --plan -planMode day"
+        self.assertEqual(self.compare(base, candidate), 2)
+        before["command"] = after["command"]
+        base["meta"]["idle_s"] = 65
+        candidate["meta"]["idle_s"] = 2
+        self.assertEqual(self.compare(base, candidate), 2)
+        candidate["meta"]["idle_s"] = 65
+        self.assertEqual(self.compare(base, candidate), 0)
+
+    def test_dead_process_and_invalid_elapsed_time_do_not_pass(self):
+        base = report(day=self.anchor)
+        candidate = report(day=self.anchor)
+        route = candidate["devices"]["ipad"]["routes"]["day"]
+        route["idle"] = {"alive_at_end": "no", "cpu_pct_ps": 0}
+        self.assertEqual(self.compare(base, candidate), 2)
+        route["idle"] = {"alive_at_end": "yes", "cpu_pct_ps": float("nan")}
+        self.assertEqual(self.compare(base, candidate), 2)
+        route.pop("idle")
+        route["launch"]["app.init.body"]["median"] = 101
+        self.assertEqual(self.compare(base, candidate), 2)
