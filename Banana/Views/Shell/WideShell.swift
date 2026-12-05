@@ -384,9 +384,7 @@ struct ShellAIButton: View {
     var body: some View {
         if ShellAssistant.isAvailable {
             Button { ShellAssistant.open() } label: {
-                Image(systemName: "sparkle")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(DS.Palette.accent)
+                BananaAIIcon(corner: .topTrailing, size: 26)
             }
             .help("Ask Banana")
             .accessibilityLabel("Ask Banana")

@@ -223,6 +223,7 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: Brand/AppIcons.xcassets
       - path: tools/calendar-library-benchmark/Shared/Fixtures.swift
       - path: Banana
         excludes:
@@ -326,6 +327,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID)
         ENABLE_PREVIEWS: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconUpLeft AppIconUpRight AppIconDownLeft AppIconDownRight
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         TestFlight:
@@ -367,6 +369,7 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: Brand/BetaAppIcons.xcassets
       - path: tools/calendar-library-benchmark/Shared/Fixtures.swift
       - path: Banana
         excludes:
@@ -454,6 +457,7 @@ targets:
         PRODUCT_MODULE_NAME: Banana
         ENABLE_PREVIEWS: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconUpLeft AppIconUpRight AppIconDownLeft AppIconDownRight
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIconBeta
         BANANA_RELEASE_CHANNEL: beta
         BANANA_PEER_SERVICE: banana-beta
@@ -586,6 +590,8 @@ targets:
       - path: Shared/DateComparisonCompatibility.swift
       - path: Banana/Model/MorningBriefingSchedule.swift
       - path: Banana/Model/ShellRules.swift
+      - path: Banana/Model/AppIconSelection.swift
+      - path: Banana/Views/BananaAIIcon.swift
       - path: Banana/Model/HealthAuthorization.swift
       - path: Banana/Pi/AssistantNutrition.swift
       - path: Banana/Pi/AssistantFailure.swift
@@ -952,6 +958,8 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: BananaWatch
+      - path: Banana/Gaze.xcassets
+      - path: Banana/Views/BananaAIIcon.swift
       - path: Shared/DateComparisonCompatibility.swift
       - path: Shared/WorkoutRecoveryCheckpoint.swift
       - path: Shared/WatchCalendarSnapshot.swift
@@ -1146,6 +1154,7 @@ targetTemplates:
     type: application
     platform: macOS
     sources:
+      - path: Brand/BetaAppIcons.xcassets
       - path: tools/calendar-library-benchmark/Shared/Fixtures.swift
       - path: Banana
         excludes:
@@ -1259,6 +1268,7 @@ targetTemplates:
     type: application
     platform: macOS
     sources:
+      - path: Brand/AppIcons.xcassets
       - path: tools/calendar-library-benchmark/Shared/Fixtures.swift
       - path: Banana
         excludes:

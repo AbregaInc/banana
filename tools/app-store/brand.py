@@ -16,6 +16,8 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "Brand/BananaMascot.svg"
 INK = "#11171B"
+GAZES = ("Center", "UpLeft", "UpRight", "DownLeft", "DownRight")
+CATALOG_INFO = {"author": "xcode", "version": 1}
 
 
 def raster(svg: str, size: int) -> Image.Image:
@@ -24,16 +26,17 @@ def raster(svg: str, size: int) -> Image.Image:
     return Image.open(io.BytesIO(result.stdout)).convert("RGBA")
 
 
-@lru_cache(maxsize=1)
-def master() -> Image.Image:
-    image = Image.open(ROOT / "Brand/BananaMascot.png").convert("RGBA")
+@lru_cache(maxsize=len(GAZES))
+def master(gaze: str = "Center") -> Image.Image:
+    path = "BananaMascot.png" if gaze == "Center" else f"Gazes/{gaze}.png"
+    image = Image.open(ROOT / "Brand" / path).convert("RGBA")
     assert image.getextrema()[3] == (255, 255), "Native icon master must be opaque"
     return image.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
 
 
 
-def icon(size: int, *, beta: bool = False, mac: bool = False) -> Image.Image:
-    canvas = master().copy()
+def icon(size: int, *, gaze: str = "Center", beta: bool = False, mac: bool = False) -> Image.Image:
+    canvas = master(gaze).copy()
     if beta:
         draw = ImageDraw.Draw(canvas)
         draw.rounded_rectangle((85, 88, 380, 218), radius=28, fill=INK)
@@ -44,6 +47,38 @@ def icon(size: int, *, beta: bool = False, mac: bool = False) -> Image.Image:
         ImageDraw.Draw(mask).rounded_rectangle((24, 24, 1000, 1000), radius=204, fill=255)
         canvas.putalpha(mask)
     return canvas.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def catalog_contents(folder: Path, **contents) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Contents.json").write_text(json.dumps({**contents, "info": CATALOG_INFO}, indent=2) + "\n")
+
+
+def export_gazes() -> None:
+    marks = ROOT / "Banana/Gaze.xcassets"
+    catalog_contents(marks)
+    for gaze in GAZES[1:]:
+        mark = marks / f"BananaGaze{gaze}.imageset"
+        catalog_contents(mark, images=[{"filename": "mark.png", "idiom": "universal"}])
+        icon(96, gaze=gaze).save(mark / "mark.png", optimize=True)
+
+    for channel, beta in (("AppIcons", False), ("BetaAppIcons", True)):
+        catalog = ROOT / "Brand" / f"{channel}.xcassets"
+        catalog_contents(catalog)
+        for gaze in GAZES:
+            choice = catalog / f"IconChoice{gaze}.imageset"
+            catalog_contents(choice, images=[
+                {"filename": "preview.png", "idiom": "universal"},
+                {"filename": "dock.png", "idiom": "mac"},
+            ])
+            icon(144, gaze=gaze, beta=beta).save(choice / "preview.png", optimize=True)
+            icon(512, gaze=gaze, beta=beta, mac=True).save(choice / "dock.png", optimize=True)
+            if gaze != "Center":
+                alternate = catalog / f"AppIcon{gaze}.appiconset"
+                catalog_contents(alternate, images=[{
+                    "filename": "icon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024",
+                }])
+                icon(1024, gaze=gaze, beta=beta).save(alternate / "icon.png", optimize=True)
 
 
 def monochrome() -> Image.Image:
@@ -74,6 +109,7 @@ def main() -> None:
             if not item.get("filename"): continue
             size = round(float(item["size"].split("x")[0])*float(item.get("scale","1x").removesuffix("x")))
             icon(size, beta=beta, mac=mac).save(assets/item["filename"], optimize=True)
+    export_gazes()
     marks = ROOT/"Banana/Brand.xcassets/BrandMark.imageset"
     for item in json.loads((marks/"Contents.json").read_text())["images"]:
         size = 112*int(item["scale"].removesuffix("x"))

@@ -328,7 +328,11 @@ struct FoodTextCaptureView: View {
                 Button {
                     Task { await parse() }
                 } label: {
-                    WellnessTileLabel(hasParsed ? "Estimate again" : "Estimate", systemImage: "sparkles")
+                    Label {
+                        Text(hasParsed ? "Estimate again" : "Estimate").foregroundStyle(.primary)
+                    } icon: {
+                        BananaAIIcon(corner: .bottomLeading, size: DS.Row.iconTile)
+                    }
                 }
                 .disabled(!canParse)
                 .accessibilityIdentifier("foodText.parse")

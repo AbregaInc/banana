@@ -14,6 +14,8 @@ extension EnvironmentValues {
 }
 
 struct MailComposerBox: View {
+    private static let footerSpace = "mailComposerFooter"
+    @Environment(\.layoutDirection) private var direction
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     @ObservedObject var navigation: MailNavigation
@@ -221,6 +223,7 @@ struct MailComposerBox: View {
                 }
             }
         }
+        .coordinateSpace(name: Self.footerSpace)
         .foregroundStyle(.secondary)
     }
 
@@ -231,9 +234,14 @@ struct MailComposerBox: View {
                 asking = true
                 instructing = true
             } label: {
-                Image(systemName: "sparkle")
-                    .frame(width: DS.Row.minHeight, height: DS.Mail.header)
-                    .contentShape(Rectangle())
+                GeometryReader { proxy in
+                    let x = proxy.size.width / 2
+                    let contentX = proxy.bounds(of: .named(Self.footerSpace))?.midX ?? x
+                    BananaAIIcon(corner: .bottomEdge(controlX: x, contentX: contentX, in: direction))
+                        .position(x: x, y: proxy.size.height / 2)
+                }
+                .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .disabled(model.isForeign)
@@ -248,7 +256,7 @@ struct MailComposerBox: View {
 
     private var assistantLine: some View {
         HStack(spacing: DS.Space.s) {
-            Image(systemName: "sparkle").foregroundStyle(DS.Palette.accent)
+            BananaAIIcon(corner: .bottomLeading)
             TextField(canDraftReplyWithoutInstructions ? "Optional reply instructions" : "Say yes, Friday instead", text: $instruction)
                 .textFieldStyle(.plain)
                 .foregroundStyle(.primary)

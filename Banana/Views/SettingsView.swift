@@ -51,6 +51,7 @@ struct SettingsView: View {
     }()
 
     fileprivate static let searchIndex: [SettingsSearchEntry] = tripLearningEntries + desktopLinkEntries + mailEntries + [
+        .init(title: SettingsPage.appIcon.title, page: .appIcon, keywords: ["app icon", "logo", "appearance", "eyes", "gaze", "dock"]),
         .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off", "food", "workouts", "podcasts", "notes"]),
         .init(title: "Record where I listen", page: .podcasts, keywords: ["location", "gps", "route", "privacy"]),
         .init(title: "Skip ads automatically", page: .podcasts, keywords: ["ads", "advert", "sponsor", "promo", "intro", "skip"]),
@@ -233,7 +234,7 @@ struct SettingsView: View {
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             sidebarRow(.desktopLink)
             #endif
-            ForEach([SettingsPage.watch, .permissions].filter(isShown), id: \.self) { sidebarRow($0) }
+            ForEach([SettingsPage.appIcon, .watch, .permissions].filter(isShown), id: \.self) { sidebarRow($0) }
         }
         Section { sidebarRow(.about) }
     }
@@ -315,6 +316,7 @@ struct SettingsView: View {
     #endif
 
     private func isShown(_ page: SettingsPage) -> Bool {
+        if page == .appIcon { return PlatformAppIcon.isSupported }
         if page == .modules, modules.selectable.isEmpty { return false }
         guard page.isCarried(by: AppModule.carried) else { return false }
         return page.module.map(modules.includes) ?? true
@@ -384,7 +386,7 @@ struct SettingsView: View {
     #endif
 
     enum SettingsPage: String, Hashable {
-        case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, watch, permissions
+        case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, appIcon, watch, permissions
         #if !BANANA_PUBLIC
         case mail
         #endif
@@ -426,6 +428,12 @@ struct SettingsView: View {
             #if !BANANA_PUBLIC
             case .mail: "Mail"
             #endif
+            case .appIcon:
+                #if os(macOS)
+                "Dock icon"
+                #else
+                "App icon"
+                #endif
             case .watch: "Apple Watch"
             case .permissions: "Permissions"
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -449,6 +457,7 @@ struct SettingsView: View {
             #if !BANANA_PUBLIC
             case .mail: "envelope.fill"
             #endif
+            case .appIcon: "app"
             case .watch: "applewatch"
             case .permissions: "hand.raised.fill"
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -470,7 +479,7 @@ struct SettingsView: View {
             #if !BANANA_PUBLIC
             case .mail: AppModule.email.tint
             #endif
-            case .accounts, .modules, .watch, .permissions, .about: DS.Palette.Feature.system
+            case .accounts, .modules, .appIcon, .watch, .permissions, .about: DS.Palette.Feature.system
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             case .desktopLink: DS.Palette.Feature.system
             #endif
@@ -518,6 +527,8 @@ struct SettingsView: View {
                 macMenuBarSection
                 tripTimeZoneSection
             })
+        case .appIcon:
+            AnyView(AppIconChoices())
         case .modules:
             AnyView(modulesSection)
         case .travel:
@@ -755,6 +766,7 @@ struct SettingsView: View {
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             featureRow(.desktopLink, value: nil)
             #endif
+            if isShown(.appIcon) { featureRow(.appIcon, value: nil) }
             if isShown(.watch) { featureRow(.watch, value: settings.watchAudioQuality.label) }
             featureRow(.permissions, value: missingPermissions == 0 ? "All allowed" : "\(missingPermissions) off")
         }

@@ -191,7 +191,11 @@ struct WatchWorkoutView: View {
                                 WatchWorkoutPlanPreview(plan: plan)
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Label(plan.title, systemImage: "sparkles")
+                                    Label {
+                                        Text(plan.title)
+                                    } icon: {
+                                        BananaAIIcon(corner: .topLeading, size: 20)
+                                    }
                                     Text("\(plan.targetMinutes) min · \(plan.exercises.count) moves")
                                         .font(.caption2).foregroundStyle(.secondary)
                                 }

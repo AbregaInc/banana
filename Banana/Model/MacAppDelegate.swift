@@ -11,6 +11,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        PlatformAppIcon.restoreDockIcon()
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if MailKeyDriver.requested || arguments.contains("--ui-audit") || arguments.contains("--snapshot-app-store") { return }

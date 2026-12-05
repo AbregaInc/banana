@@ -230,7 +230,7 @@ final class MailComposerBoxUITest: MailUITestCase {
             XCTAssertTrue(switcher.isHittable, "an upright iPad keeps the switcher")
             XCTAssertGreaterThan(top.frame.minX, switcher.frame.maxX - 1, "the box starts right after the switcher")
         }
-        XCTAssertFalse(app.buttons["shell.ai"].exists, "the sparkle steps away while writing")
+        XCTAssertFalse(app.buttons["shell.ai"].exists, "the shell assistant steps away while writing")
         let one = top.frame.minY
         type("Thanks \u{2014} I'll look at it tonight.")
         let gap = element(MailID.composerBody).frame.minY - style.frame.maxY

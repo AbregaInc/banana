@@ -420,7 +420,7 @@ struct ShellSearchResults: View {
         if ShellAssistant.isAvailable {
             Button { search.ask() } label: {
                 HStack(spacing: DS.Space.m) {
-                    Image(systemName: "sparkles").foregroundStyle(DS.Palette.accent)
+                    BananaAIIcon(corner: .topLeading)
                     Text("Ask Banana: ") .foregroundStyle(DS.Palette.accent)
                         + Text(search.text.trimmingCharacters(in: .whitespaces)).foregroundStyle(DS.Palette.accent)
                     Spacer(minLength: 0)

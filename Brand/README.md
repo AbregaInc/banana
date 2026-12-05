@@ -1,17 +1,25 @@
 # Banana brand masters
 
-As of 27 October 2026, the owner-approved dimensional Default icon is canonical.
-`BananaMascot.png` retains the approved opaque raster; `BananaAppIconMaster.png` is its
-1024-pixel native/store export. `Legacy/` preserves the previous flat SVG/reference.
-`Explorations/` preserves the reference sheet, generation prompt and original candidate.
+The default face looks straight ahead. `BananaMascot.png` is the opaque centered
+master and `Gazes/` holds the four diagonal masters. These ImageGen edits of the
+dimensional face move both pupils toward the named corner or center while preserving
+the eye whites, highlights, eyebrow, smile and yellow tile. The final masters share
+the original artwork outside the eyes. `Explorations/` retains the original
+right-looking face and its reference sheet.
 
-Run `python3 tools/app-store/brand.py` to export native, website and cloud assets together. Native exports use correct platform masks and a distinct
-Beta badge. SVG consumers receive a self-contained raster wrapper, not an invented
-vector tracing of the dimensional face. Website/cloud header assets are exported at
-192px, avoiding a full-resolution download for a small logo. The website retains its
-cream/ink/yellow identity and existing screenshot compositions.
-Public booking pages use a generated 48px inline raster for their 16px footer and
-favicon. They remain self-contained, without an additional image request.
+Run `python3 tools/app-store/brand.py` to export the native, website and cloud assets.
+The app targets include their own `AppIcons.xcassets` or `BetaAppIcons.xcassets`.
+The four alternate Home Screen icons and their Settings previews carry the same
+badge as the installed app. Mac uses the masked rendition from the same catalog
+for its Dock icon and restores the selection on launch. Watch uses the centered
+primary icon.
+
+AI controls use the small, full-color marks in `Banana/Gaze.xcassets`. Choose
+the control’s corner relative to its content. The mark looks inward and follows
+leading and trailing placements in right-to-left layouts.
+
+Website and cloud header assets are exported at 192px. Public booking pages use
+a generated 48px inline raster for their 16px footer and favicon.
 
 ## Watch red/black and tinted faces
 
