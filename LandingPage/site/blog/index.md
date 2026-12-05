@@ -6,6 +6,15 @@ Engineering notes on the calendar, the app, and the tests behind them. What we b
 
 [Follow along with RSS →](https://bananatheapp.com/blog/feed.xml)
 
+December 5, 2026\
+Engineering
+
+## [Building my own agent harness was the wrong use of my time](https://bananatheapp.com/blog/building-my-own-agent-harness/index.md)
+
+I built a harness for Banana's email agent. Benchmarks showed that Pi off the shelf, plus work on tools and context, did much better. Unsafe drafts went from 33 to 1.
+
+[Read the post](https://bananatheapp.com/blog/building-my-own-agent-harness/index.md)
+
 October 29, 2026\
 Engineering
 

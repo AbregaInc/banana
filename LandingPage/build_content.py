@@ -158,6 +158,16 @@ def _fence(tokens, idx, options, env):
 MD.renderer.rules["fence"] = _fence
 
 
+def authors(folder: Path) -> dict:
+    found = {AUTHOR["name"]: AUTHOR}
+    listed = folder / "authors.toml"
+    if listed.is_file():
+        for name, profile in tomllib.loads(listed.read_text()).items():
+            found[name] = {"@type": "Person", "@id": ORIGIN + "/about#" + profile["id"], "name": name,
+                           "url": profile["url"], "worksFor": {"@id": PUBLISHER["@id"]}}
+    return found
+
+
 def read_post(path: Path, today: date, include_unpublished: bool = False, section: str = "blog") -> dict | None:
     parts = path.read_text().split("+++", 2)
     if len(parts) != 3 or parts[0].strip():
@@ -166,8 +176,10 @@ def read_post(path: Path, today: date, include_unpublished: bool = False, sectio
     for key in ("title", "description", "author", "category"):
         if not isinstance(data.get(key), str) or not data[key].strip():
             raise ValueError(f"{path}: missing {key}")
-    if data["author"] != AUTHOR["name"]:
+    known = authors(path.parent)
+    if data["author"] not in known:
         raise ValueError(f"{path}: add a real author profile before using another byline")
+    data["byline"] = known[data["author"]]
     for key in ("published", "updated"):
         if type(data.get(key)) is not date:
             raise ValueError(f"{path}: {key} must be a TOML date")
@@ -255,7 +267,8 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
             comparison_rows.append(f'<li><a href="{path}">{title}</a><p>{escape(post["question"])}</p></li>')
         else:
             (guide_rows if is_guide else rows).append(f'<article class="post-row"><div class="meta"><time datetime="{pub}">{label}</time><br>{escape(post["category"])}</div><div><h2><a href="{path}">{title}</a></h2><p>{desc}</p><a class="read" href="{path}">Read the {"guide" if is_guide else "post"} <span aria-hidden="true">→</span></a></div></article>')
-        body = f'<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li><a href="/">Home</a></li><li aria-hidden="true">/</li><li><a href="/{section}/">{section_label}</a></li></ol></nav><article><header class="article-head"><p class="eyebrow">{escape(post["category"])}</p><h1>{title}</h1><p class="meta">By <a href="/about#team">Banana team</a> · Published <time datetime="{pub}">{label}</time>'
+        byline = post["byline"]
+        body = f'<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li><a href="/">Home</a></li><li aria-hidden="true">/</li><li><a href="/{section}/">{section_label}</a></li></ol></nav><article><header class="article-head"><p class="eyebrow">{escape(post["category"])}</p><h1>{title}</h1><p class="meta">By <a href="{escape("/about#team" if byline is AUTHOR else byline["url"])}">{escape(byline["name"])}</a> · Published <time datetime="{pub}">{label}</time>'
         if updated != pub:
             body += f' · Updated <time datetime="{updated}">{updated}</time>'
         body += f'</p></header><div class="prose">{post["body"]}<div class="article-end"><a href="/{section}/">← {section_label}</a> · <a href="/support">Questions? Contact us</a></div></div></article>'
@@ -279,7 +292,7 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
             body = template.substitute(get_url=escape(store or "/calendar/"), summary=escape(post["summary"]), competitor=escape(post["competitor"]),
                                        question=escape(post["question"]), banana_fit=escape(post["banana_fit"]),
                                        competitor_fit=escape(post["competitor_fit"]), details=post["body"])
-        graph = {"@context": "https://schema.org", "@graph": [PUBLISHER, AUTHOR, {"@type": "BlogPosting" if section == "blog" else "Article", "@id": post["url"] + "#article", "headline": post["title"], "description": post["description"], "url": post["url"], "mainEntityOfPage": post["url"], "datePublished": pub, "dateModified": updated, "author": {"@id": AUTHOR["@id"]}, "publisher": {"@id": PUBLISHER["@id"]}, "image": ORIGIN + post.get("image", DEFAULT_IMAGE[0]), "inLanguage": "en", "isPartOf": {"@id": ORIGIN + f"/{section}/#{section}"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i, "name": name, "item": ORIGIN + link} for i, (name, link) in enumerate([("Home", "/"), (section_label, f"/{section}/"), (post["title"], path)], 1)]}]}
+        graph = {"@context": "https://schema.org", "@graph": [PUBLISHER, byline, {"@type": "BlogPosting" if section == "blog" else "Article", "@id": post["url"] + "#article", "headline": post["title"], "description": post["description"], "url": post["url"], "mainEntityOfPage": post["url"], "datePublished": pub, "dateModified": updated, "author": {"@id": byline["@id"]}, "publisher": {"@id": PUBLISHER["@id"]}, "image": ORIGIN + post.get("image", DEFAULT_IMAGE[0]), "inLanguage": "en", "isPartOf": {"@id": ORIGIN + f"/{section}/#{section}"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i, "name": name, "item": ORIGIN + link} for i, (name, link) in enumerate([("Home", "/"), (section_label, f"/{section}/"), (post["title"], path)], 1)]}]}
         extra = f'<meta property="article:published_time" content="{pub}">\n<meta property="article:modified_time" content="{updated}">'
         image = (post["image"], post["image_alt"]) if "image" in post else DEFAULT_IMAGE
         write(f'{section}/{post["slug"]}/index.html', render(post["title"] + " · Banana", post["description"], path, body, graph, article=True, extra_head=extra, image=image))

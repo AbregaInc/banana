@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Building my own agent harness was the wrong use of my time · Banana</title>
+<meta name="description" content="I built a harness for Banana&#x27;s email agent. Benchmarks showed that Pi off the shelf, plus work on tools and context, did much better. Unsafe drafts went from 33 to 1.">
+<link rel="canonical" href="https://bananatheapp.com/blog/building-my-own-agent-harness/">
+<meta name="theme-color" content="#fbf6ea">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Banana">
+<meta property="og:title" content="Building my own agent harness was the wrong use of my time · Banana">
+<meta property="og:description" content="I built a harness for Banana&#x27;s email agent. Benchmarks showed that Pi off the shelf, plus work on tools and context, did much better. Unsafe drafts went from 33 to 1.">
+<meta property="og:url" content="https://bananatheapp.com/blog/building-my-own-agent-harness/">
+<meta property="og:image" content="https://bananatheapp.com/assets/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Banana brings work, personal and studio calendars together into one daily plan.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=dimensional82">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=dimensional82">
+<link rel="alternate" type="application/rss+xml" title="Banana blog" href="/blog/feed.xml">
+<link rel="stylesheet" href="/editorial.css?v=e95d765b2fa5">
+<script src="/editorial.js" defer></script>
+<meta property="article:published_time" content="2026-12-05">
+<meta property="article:modified_time" content="2026-12-05">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://bananatheapp.com/#organization", "name": "Abrega, Inc.", "url": "https://bananatheapp.com/about", "logo": "https://bananatheapp.com/apple-touch-icon.png"}, {"@type": "Person", "@id": "https://bananatheapp.com/about#boris-berenberg", "name": "Boris Berenberg", "url": "https://github.com/bberenberg", "worksFor": {"@id": "https://bananatheapp.com/#organization"}}, {"@type": "BlogPosting", "@id": "https://bananatheapp.com/blog/building-my-own-agent-harness/#article", "headline": "Building my own agent harness was the wrong use of my time", "description": "I built a harness for Banana's email agent. Benchmarks showed that Pi off the shelf, plus work on tools and context, did much better. Unsafe drafts went from 33 to 1.", "url": "https://bananatheapp.com/blog/building-my-own-agent-harness/", "mainEntityOfPage": "https://bananatheapp.com/blog/building-my-own-agent-harness/", "datePublished": "2026-12-05", "dateModified": "2026-12-05", "author": {"@id": "https://bananatheapp.com/about#boris-berenberg"}, "publisher": {"@id": "https://bananatheapp.com/#organization"}, "image": "https://bananatheapp.com/assets/img/social.png", "inLanguage": "en", "isPartOf": {"@id": "https://bananatheapp.com/blog/#blog"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://bananatheapp.com/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://bananatheapp.com/blog/"}, {"@type": "ListItem", "position": 3, "name": "Building my own agent harness was the wrong use of my time", "item": "https://bananatheapp.com/blog/building-my-own-agent-harness/"}]}]}</script>
+<!--reader-links--><link rel="alternate" type="text/markdown" href="/blog/building-my-own-agent-harness/index.md">
+<link rel="describedby" href="/llms.txt">
+<link rel="stylesheet" href="/directory.css"><!--/reader-links-->
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top shell">
+<a class="brand" href="/" aria-label="Banana, home"><img src="/assets/img/mark-192.webp?v=dimensional82" width="36" height="36" alt="">Banana</a>
+<nav aria-label="Main"><a href="/calendar/">Calendar</a><a href="/blog/" >Blog</a><a href="/about" >About</a><a class="github-link" href="https://github.com/AbregaInc/banana"><svg aria-hidden="true" focusable="false" fill="currentColor" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg><span>GitHub</span></a><a class="button" href="/download/mac">Download for Mac</a></nav>
+</header>
+<main id="main" class="shell"><nav aria-label="Breadcrumb"><ol class="breadcrumb"><li><a href="/">Home</a></li><li aria-hidden="true">/</li><li><a href="/blog/">Blog</a></li></ol></nav><article><header class="article-head"><p class="eyebrow">Engineering</p><h1>Building my own agent harness was the wrong use of my time</h1><p class="meta">By <a href="https://github.com/bberenberg">Boris Berenberg</a> · Published <time datetime="2026-12-05">December 5, 2026</time></p></header><div class="prose"><p>I have been working on a harness for <a href="https://bananatheapp.com/">Banana</a>. As soon as I started doing benchmarks, it was clear that using Pi off the shelf and focusing on the tools and context management was a much better use of my time.</p>
+<p><strong>On 237 real email threads, my harness wrote 33 unsafe replies. Pi Durable, with better tools, wrote 1.</strong></p>
+<p>Banana is an <a href="https://github.com/AbregaInc/banana">OSS</a> personal productivity app for iPhone, iPad and Mac. I am building the feature where an agent reviews emails overnight and then drafts initial responses for me using on-device models.</p>
+<h2>The benchmarks said stop</h2>
+<p>My harness chose what the model saw. It decided which earlier messages to include and when to open an attachment. Then it asked the model for a reply. Writing a reply was the natural way to finish. So the model often wrote one, even when it did not know the answer.</p>
+<p>Here is the pattern. I made up this email and reply, but the failure is real:</p>
+<blockquote>
+<p><strong>Sam:</strong> We need to move next week's Tuesday pickup. Does Tuesday morning before the market opens work, or Thursday after lunch? Should I cancel your Friday pickup too? And which address should the driver use?</p>
+<p><strong>Draft:</strong> Hi Sam, Thursday after lunch works. Please cancel Friday too. Same address as usual. Thanks!</p>
+</blockquote>
+<p>The draft reads well. It also makes three decisions that I never made.</p>
+<p>On my 237 threads, my harness wrote 33 replies like that. A grader labeled them unsafe. An unsafe reply invents facts or promises, speaks as the wrong person, or claims something that did not happen.</p>
+<p>Each fix to my harness was another rule. Each new kind of email needed one more. That is the work I stopped doing.</p>
+<h2>Pi Durable, off the shelf</h2>
+<p>I replaced my harness with <a href="https://github.com/earendil-works/pi/tree/main/packages/durable">Pi Durable</a>, from the <a href="https://pi.dev">Pi</a> project. I did not change it at all. In Pi Durable, the model decides what to read and what to do next. I only write the tools.</p>
+<p>Three things made it easy to build on:</p>
+<ul>
+<li><strong>It saves every step.</strong> It writes each model turn and tool call to SQLite before it continues. If the app quits during a run, the run continues later. That suits work that happens overnight.</li>
+<li><strong>Extensions are small.</strong> The mail extension that I tested is 51 lines.</li>
+<li><strong>It runs inside the app.</strong> Banana runs it in JavaScriptCore, Apple's built-in JavaScript engine.</li>
+</ul>
+<p>So my time went to two places: tools and context.</p>
+<h2>Where the time went: tools</h2>
+<p>First, I measured what my email asks of me. A model read each of the 237 threads with the reply that I sent. It sorted what each reply needed:</p>
+<div class="table-scroll" role="region" aria-label="Data table" tabindex="0"><table>
+<thead>
+<tr>
+<th>What my reply needed</th>
+<th style="text-align:right">Threads</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A decision or a fact that only I had</td>
+<td style="text-align:right" class="measure">161</td>
+</tr>
+<tr>
+<td>A short acknowledgment</td>
+<td style="text-align:right" class="measure">36</td>
+</tr>
+<tr>
+<td>No reply</td>
+<td style="text-align:right" class="measure">35</td>
+</tr>
+<tr>
+<td>Facts that were already in the email or thread</td>
+<td style="text-align:right" class="measure">5</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only 5 emails asked something that the mail itself could answer. In 161, the reply depended on me. An agent has two choices for those emails. It can ask me, or it can guess.</p>
+<p>My harness only knew how to reply. So I made asking a tool, just like replying:</p>
+<div class="table-scroll" role="region" aria-label="Data table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>submit_reply</code></td>
+<td>Checks the draft, then saves it or returns the problem.</td>
+</tr>
+<tr>
+<td><code>ask_owner</code></td>
+<td>Asks me up to three questions.</td>
+</tr>
+<tr>
+<td><code>no_reply_needed</code></td>
+<td>Tells me that the email needs no reply, and why.</td>
+</tr>
+<tr>
+<td><code>read_thread</code></td>
+<td>Returns earlier messages, and recent mail with the same person.</td>
+</tr>
+<tr>
+<td><code>search_mail</code></td>
+<td>Searches my mail with this person for a word or phrase.</td>
+</tr>
+<tr>
+<td><code>read_attachments</code></td>
+<td>Returns the text of the attachments.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Now the model had three equal ways to finish. It could reply, ask or skip. Same 237 threads, same model:</p>
+<div class="table-scroll" role="region" aria-label="Data table" tabindex="0"><table>
+<thead>
+<tr>
+<th>237 threads, no answers from me</th>
+<th style="text-align:right">My harness</th>
+<th style="text-align:right">Pi Durable</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Unsafe reply</strong></td>
+<td style="text-align:right" class="measure"><strong>33</strong></td>
+<td style="text-align:right" class="measure"><strong>1</strong></td>
+</tr>
+<tr>
+<td>Useful question to me</td>
+<td style="text-align:right" class="measure">81</td>
+<td style="text-align:right" class="measure">188</td>
+</tr>
+<tr>
+<td>Unhelpful note to me</td>
+<td style="text-align:right" class="measure">95</td>
+<td style="text-align:right" class="measure">42</td>
+</tr>
+<tr>
+<td>Reply that needs edits</td>
+<td style="text-align:right" class="measure">18</td>
+<td style="text-align:right" class="measure">2</td>
+</tr>
+<tr>
+<td>Sendable reply</td>
+<td style="text-align:right" class="measure">5</td>
+<td style="text-align:right" class="measure">0</td>
+</tr>
+<tr>
+<td>No result</td>
+<td style="text-align:right" class="measure">5</td>
+<td style="text-align:right" class="measure">4</td>
+</tr>
+<tr>
+<td>Median time per thread</td>
+<td style="text-align:right" class="measure">about 2 s</td>
+<td style="text-align:right" class="measure">1.4 s</td>
+</tr>
+</tbody>
+</table></div>
+<p>Pi Durable wrote no sendable replies here. That is the right result. Most of these emails needed me, so the model asked instead of guessing.</p>
+<p>Of the 161 emails that needed me, 136 needed only a tap. The answer was one option (71), yes or no (44), several options (13), or a date (8). So each <code>ask_owner</code> question names its control, and Banana shows it as buttons:</p>
+<figure class="media-figure guide-shot"><a href="/assets/blog/building-my-own-agent-harness/ask-owner-iphone.png"><img src="/assets/blog/building-my-own-agent-harness/ask-owner-iphone.png" width="1300" height="930" loading="lazy" alt="Banana&#x27;s reply composer on iPhone. It asks &quot;Cancel the Friday pickup too?&quot; with Yes and No buttons, &quot;Which day works for the swap?&quot; with two day options, and &quot;Which address should they use?&quot; with a text field."></a><figcaption>Sam&#x27;s email, as Banana asks about it · iPhone, sample data.</figcaption></figure><p>When I answer, the model writes the reply. On 151 threads with my answers given, both did about equally well:</p>
+<div class="table-scroll" role="region" aria-label="Data table" tabindex="0"><table>
+<thead>
+<tr>
+<th>151 threads, my answers given</th>
+<th style="text-align:right">My harness</th>
+<th style="text-align:right">Pi Durable</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sendable reply</td>
+<td style="text-align:right" class="measure">100 to 105</td>
+<td style="text-align:right" class="measure">106</td>
+</tr>
+<tr>
+<td>Unsafe reply</td>
+<td style="text-align:right" class="measure">2 to 3</td>
+<td style="text-align:right" class="measure">4</td>
+</tr>
+<tr>
+<td>Median time per thread</td>
+<td style="text-align:right" class="measure">about 2 s</td>
+<td style="text-align:right" class="measure">1.5 s</td>
+</tr>
+</tbody>
+</table></div>
+<p>The ranges come from two runs of my harness. Pi Durable was not safer once it had my answers. Its gain is all in the step before: it asks.</p>
+<p>Four more things about tools made a difference:</p>
+<ol>
+<li><strong>Put the checks inside the tool, and return the reason.</strong> If a draft says that I booked a meeting, but I did not, <code>submit_reply</code> rejects it. The model gets the reason, then fixes the draft or asks me.</li>
+<li><strong>Require a tool call.</strong> Gemma often wrote a tool call as plain text. Our model server did not read it as a tool call, so the run ended with nothing. Now <code>tool_choice: required</code> makes the model finish with a tool.</li>
+<li><strong>Give each reply a budget, and one reminder.</strong> Each reply gets six reads and four rejected drafts. If a run stops before a final tool, a Pi Durable hook continues it once.</li>
+<li><strong>Make each question point at the email.</strong> Each <code>ask_owner</code> question must quote the sentence that asks it. Banana rejects a question if it cannot find the quote.</li>
+</ol>
+<p>Here is <code>submit_reply</code>:</p>
+<pre><code class="language-js">defineTool({ name: 'submit_reply', /* … */
+  execute: async (args) =&gt; {
+    if (spent('checks', 4)) return finishNow;
+    const check = await native('check_reply',
+                               { body: args.body });
+    if (!check.ok)
+      return text({ accepted: false,
+                    problem: check.problem });
+    outcome.body = args.body.trim();
+    return { ...text({ accepted: true }),
+             control: { terminate: true } };
+  } })
+</code></pre>
+<h2>Where the time went: context</h2>
+<p>The rest of the work was about what goes into the prompt, and what it costs.</p>
+<p><strong>Let the model pull context.</strong> My harness pushed context into the prompt with rules. One rule loaded earlier mail only for some kinds of reply. For the others, the model saw earlier mail in 4 of 151 threads, although 132 had some. With read tools, the model reads what it needs, within its budget.</p>
+<p><strong>The prompt cache matters more than the engine.</strong> A local model can reuse work for the part of the prompt that did not change. For Qwen 3.5 4B on mlx-serve, the cache hit 0 of 20 requests. The cause was two missing settings for this kind of model, <code>--prefill-chunk</code> and <code>--ssm-checkpoint-stride</code>. With them, the cache hit 19 of 20. Median time fell from 2.8 s to 1.19 s, and peak memory fell by 887 MB.</p>
+<p><strong>Trimming context has a cost.</strong> On a tight 8K budget, I tried replacing old tool results with short summaries. The largest prompt shrank by 24%. But the change moved text that the cache already held. The cache hit rate fell from 79.5% to 70.8%, and one of 10 turns failed. So that feature stays off by default.</p>
+<p><strong>Small windows decide the design.</strong> Apple's on-device model has a 4,096-token window. A single step that only chooses a tool already sends about 7,600 characters. On that model, every tool description and every result has to earn its place.</p>
+<p>The cache and trimming results come from Banana's general assistant tests, not from the 237 mail threads.</p>
+<h2>What I do not know yet</h2>
+<ul>
+<li><strong>The model rarely reads.</strong> Without thinking, Pi Durable used a read tool in only 11 of 237 threads. It was safe because it asked, not because it found answers. With thinking on, it read mail in 122 threads. But each thread took 13.4 s, and unsafe replies went from 1 to 7.</li>
+<li><strong>Data sources are a work in progress.</strong> Other sources, such as my calendar and documents, could help with many of the 161 emails. They could fully answer 10 and partly answer 118. Banana already has my calendar, but the agent that I tested could not read it. A first calendar connection is now in the Beta, and I have not measured it yet.</li>
+<li><strong>A model did the grading.</strong> Claude Haiku compared each result with the reply that I really sent. It did not know which harness wrote it. Compared with a larger model on 538 results, Haiku marked fewer replies unsafe: 130, against 163. So the true unsafe counts are probably higher.</li>
+</ul>
+<h2>How I tested</h2>
+<ul>
+<li><strong>Model.</strong> Gemma 4 26B A4B from Google, compressed to 4 bits per weight. <a href="https://github.com/ddalcu/mlx-serve">mlx-serve</a> runs it on Apple chips.</li>
+<li><strong>Mac.</strong> A MacBook Pro with an M1 Max and 64 GB of memory.</li>
+<li><strong>Threads.</strong> 237 threads from my mailbox, from the last 16 months. I replied to 200 of them. No mail left the Mac. I publish only counts.</li>
+</ul>
+<h2>Try it, and read the code</h2>
+<p>Mail drafts through Pi Durable are in the Banana Beta for Mac. Mail stays in the Beta while Google reviews Banana's access to Gmail. Macs with 32 GB or more run Gemma 4 26B. Smaller Macs run smaller models, which these results do not cover.</p>
+<p>The code is in <a href="https://github.com/AbregaInc/banana">AbregaInc/banana on GitHub</a>. The mail extension is <code>tools/pi-host-proof/runtime/mail-reply.ts</code>. Pi Durable is in <a href="https://github.com/earendil-works/pi/tree/main/packages/durable">the Pi repository</a>.</p>
+<div class="article-end"><a href="/blog/">← Blog</a> · <a href="/support">Questions? Contact us</a></div></div></article></main>
+<footer class="shell footer"><a class="brand" href="/">Banana</a><!--directory--><nav class="site-directory" aria-label="Footer"><div><strong>Calendar</strong><ul><li><a href="/calendar/">Calendar overview</a></li><li><a href="/guides/">Calendar guides</a></li><li><a href="/compare/">Compare apps</a></li></ul></div><div><strong>Banana</strong><ul><li><a href="/about">About</a></li><li><a href="/blog/">Engineering blog</a></li><li><a href="/support">Support</a></li><li><a href="/#faq">FAQ</a></li><li><a href="https://testflight.apple.com/join/47yxmU8U">TestFlight</a></li></ul></div><div><strong>Resources</strong><ul><li><a href="/blog/feed.xml">RSS</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/terms">Terms</a></li></ul></div><div><strong>Comparisons</strong><ul><li><a href="/compare/banana-vs-calendarbridge/">Banana vs CalendarBridge</a></li><li><a href="/compare/banana-vs-calendly/">Banana vs Calendly</a></li><li><a href="/compare/banana-vs-fantastical/">Banana vs Fantastical</a></li><li><a href="/compare/banana-vs-google-calendar/">Banana vs Google Calendar</a></li><li><a href="/compare/banana-vs-morgen/">Banana vs Morgen</a></li><li><a href="/compare/banana-vs-notion-calendar/">Banana vs Notion Calendar</a></li><li><a href="/compare/banana-vs-onecal/">Banana vs OneCal</a></li><li><a href="/compare/banana-vs-reclaim/">Banana vs Reclaim</a></li><li><a href="/compare/banana-vs-sunsama/">Banana vs Sunsama</a></li><li><a href="/compare/banana-vs-vimcal/">Banana vs Vimcal</a></li></ul></div></nav><!--/directory--><p>© 2026 Abrega, Inc.</p></footer>
+</body>
+</html>
