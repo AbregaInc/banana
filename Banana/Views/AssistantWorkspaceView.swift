@@ -207,8 +207,8 @@ struct AssistantWorkspaceView: View {
                     Text(savedNote.transcript ?? "").textSelection(.enabled)
                     Button("Show in Notes") { open("notes", itemID: "note:\(savedNote.id)") }
                 } else {
-                    TextEditor(text: $noteText).frame(minHeight: 140)
-                        .accessibilityLabel("Note text")
+                    draftEditor("Note text", text: $noteText)
+                        .accessibilityIdentifier("assistant.workspace.noteText")
                         .onAppear { noteText = action.notes ?? "" }
                     Button("Save note") {
                         do {
@@ -468,6 +468,32 @@ struct AssistantWorkspaceView: View {
         }
     }
 
+    private func draftEditor(_ label: String, text: Binding<String>) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+        return TextEditor(text: text)
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: 140)
+            .padding(DS.Space.s)
+            .background(.background, in: shape)
+            .overlay { shape.strokeBorder(DS.Palette.separator).allowsHitTesting(false) }
+            .accessibilityLabel(label)
+    }
+
+    private func mailDraftField(_ label: String, text: Binding<String>) -> some View {
+        LabeledContent {
+            TextField(label, text: text)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .foregroundStyle(.primary)
+        } label: {
+            Text(label).foregroundStyle(.secondary)
+        }
+        .font(.body)
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.s)
+    }
+
     @ViewBuilder private var mailDraftContent: some View {
         #if !BANANA_PUBLIC
         if actionPhase == .saved {
@@ -475,30 +501,35 @@ struct AssistantWorkspaceView: View {
                 .accessibilityIdentifier("assistant.workspace.mailDraft.openMail")
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                TextField("To", text: $mailToText)
-                    #if os(iOS)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("assistant.workspace.mailDraft.to")
-                if !(action.mailCc ?? []).isEmpty || !mailCcText.isEmpty {
-                    TextField("Cc", text: $mailCcText)
+                VStack(alignment: .leading, spacing: 0) {
+                    mailDraftField("To", text: $mailToText)
                         #if os(iOS)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("assistant.workspace.mailDraft.cc")
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.to")
+                    if !(action.mailCc ?? []).isEmpty || !mailCcText.isEmpty {
+                        Divider().padding(.leading, DS.Space.m)
+                        mailDraftField("Cc", text: $mailCcText)
+                            #if os(iOS)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("assistant.workspace.mailDraft.cc")
+                    }
+                    Divider().padding(.leading, DS.Space.m)
+                    mailDraftField("Subject", text: $mailSubjectText)
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.subject")
                 }
-                TextField("Subject", text: $mailSubjectText)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("assistant.workspace.mailDraft.subject")
-                TextEditor(text: $mailBodyText)
-                    .frame(minHeight: 140)
-                    .accessibilityLabel("Message body")
+                .background(.background, in: .rect(cornerRadius: DS.Radius.control))
+                .overlay {
+                    RoundedRectangle(cornerRadius: DS.Radius.control)
+                        .strokeBorder(DS.Palette.separator)
+                        .allowsHitTesting(false)
+                }
+                draftEditor("Message body", text: $mailBodyText)
                     .accessibilityIdentifier("assistant.workspace.mailDraft.body")
                 if let actionError {
                     Text(actionError).font(.footnote).foregroundStyle(.orange)

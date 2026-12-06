@@ -24,6 +24,7 @@ final class NutritionAdaptiveUITest: XCTestCase {
         let search = app.buttons["wellness.searchFood"]
         field.tap()
         XCTAssertTrue(addList.waitForExistence(timeout: 5))
+        app.tapShellAddIfShown()
         XCTAssertTrue(search.exists)
         XCTAssertTrue(app.buttons["wellness.photoMeal"].exists)
         app.buttons["shell.field.clear"].tap()

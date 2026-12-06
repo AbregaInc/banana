@@ -588,6 +588,15 @@ async function open(options: { selected?: string | number } = {}) {
                   .map((part) => part.text)
                   .join('\n');
           const last = transcript.messages.filter((message) => message.role !== 'system').at(-1);
+          if (text === 'What is on my calendar tomorrow?') {
+            return fauxAssistantMessage('Tomorrow’s sample calendar has Design sync, Dentist, and Board prep.');
+          }
+          if (text === 'When am I free tomorrow?') {
+            if (last?.role !== 'toolResult') {
+              return fauxAssistantMessage([fauxToolCall('find_free_time', { date: 'tomorrow' })], { stopReason: 'toolUse' });
+            }
+            return fauxAssistantMessage('These are the openings on your sample calendar.');
+          }
           if (text === 'Make a meal with 2 eggs and 1 banana') {
             return fauxAssistantMessage(
               [fauxToolCall('prepare_meal', { title: 'Pi UI breakfast', day: 'today', foods: [{ name: 'eggs', quantity: '2' }, { name: 'banana', quantity: '1' }] })],

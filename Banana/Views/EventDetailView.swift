@@ -14,6 +14,9 @@ struct EventDetailView: View {
     @State private var details: GoogleCalendarEvent?
     @State private var notesText: AttributedString?
     @State private var editing = false
+    #if BANANA_AI
+    @State private var asking = false
+    #endif
     @State private var askDirections = false
     @State private var reply: MeetingResponse?
     @State private var declined = false
@@ -54,6 +57,11 @@ struct EventDetailView: View {
             }
         }
         .task(id: meeting.id) { await reload() }
+        #if BANANA_AI
+        .sheet(isPresented: $asking) {
+            AssistantView(showsDoneButton: true, initialEventContext: meeting)
+        }
+        #endif
         .sheet(isPresented: $editing) {
             GoogleCalendarEventView(meeting: meeting) {
                 onChange?()
@@ -82,6 +90,16 @@ struct EventDetailView: View {
                     .listRowInsets(EdgeInsets())
             }
             facts
+            #if BANANA_AI
+            if !meeting.isAvailabilityOnly {
+                Section {
+                    Button { asking = true } label: {
+                        Label("Ask about this event", systemImage: "sparkle")
+                    }
+                    .accessibilityIdentifier("eventDetail.ask")
+                }
+            }
+            #endif
             if meeting.myResponse != nil || reply != nil { rsvp }
             GettingThereView(meeting: meeting, style: .form)
             guests
@@ -345,6 +363,7 @@ struct EventDetailView: View {
 
     private func reload() async {
         #if DEBUG
+        if SmartScheduleStore.isStoreCapture { return }
         if ProcessInfo.processInfo.arguments.contains("--event-detail-links") {
             notesText = Self.linkified("""
             Agenda: https://docs.example.com/review

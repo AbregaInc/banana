@@ -315,10 +315,10 @@ final class ShellSearch: ObservableObject {
         #endif
     }
 
-    func ask() {
+    func ask(submit: Bool) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         clear()
-        ShellAssistant.ask(words)
+        ShellAssistant.ask(words, submit: submit)
     }
 }
 
@@ -341,9 +341,9 @@ enum ShellAssistant {
         #endif
     }
 
-    @MainActor static func ask(_ words: String) {
+    @MainActor static func ask(_ words: String, submit: Bool) {
         #if BANANA_AI
-        PageChrome.shared.agentPrefill = words.isEmpty ? nil : words
+        PageChrome.shared.agentPrefill = words.isEmpty ? nil : (words, submit)
         open()
         #endif
     }
@@ -383,6 +383,7 @@ struct ShellSearchResults: View {
     @ObservedObject var search: ShellSearch
     let section: AppSection
     @ObservedObject private var modules = ModuleStore.shared
+    @State private var showsAddKinds = false
 
     var body: some View {
         let _ = RenderStats.note("ShellSearchResults")
@@ -398,40 +399,52 @@ struct ShellSearchResults: View {
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.immediately)
+        .onChange(of: search.mode) { _, mode in
+            if mode != .add { showsAddKinds = false }
+        }
         .sheet(isPresented: $showsCalendarSearch) { CalendarSearchSheet(text: search.text) }
         .accessibilityIdentifier(search.mode == .add ? "page.add.list" : "shell.results")
     }
 
     @ViewBuilder private var addRows: some View {
-        ForEach(AddKind.groups(for: section, with: modules.effectiveChoice), id: \.section) { group in
-            Section(group.section == .nutrition ? "Food" : group.section.title) {
-                ForEach(group.kinds) { kind in
-                    Button { pick(kind) } label: {
-                        Label(kind.title, systemImage: kind.symbol)
+        if showsAddKinds {
+            ForEach(AddKind.groups(for: section, with: modules.effectiveChoice), id: \.section) { group in
+                Section(group.section == .nutrition ? "Food" : group.section.title) {
+                    ForEach(group.kinds) { kind in
+                        Button { pick(kind) } label: {
+                            Label(kind.title, systemImage: kind.symbol)
+                        }
+                        .tint(.primary)
+                        .accessibilityIdentifier(kind.identifier)
                     }
-                    .tint(.primary)
-                    .accessibilityIdentifier(kind.identifier)
                 }
             }
+        } else {
+            Button { showsAddKinds = true } label: {
+                HStack {
+                    Label("Add", systemImage: "plus")
+                    Spacer()
+                    RowChevron()
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("shell.add")
         }
     }
 
     @ViewBuilder private var resultRows: some View {
-        if ShellAssistant.isAvailable {
-            Button { search.ask() } label: {
-                HStack(spacing: DS.Space.m) {
-                    BananaAIIcon(placement: .leading)
-                    Text("Ask Banana: ") .foregroundStyle(DS.Palette.accent)
-                        + Text(search.text.trimmingCharacters(in: .whitespaces)).foregroundStyle(DS.Palette.accent)
-                    Spacer(minLength: 0)
-                    RowChevron()
-                }
-                .font(.body.weight(.semibold))
-                .lineLimit(1)
-                .contentShape(Rectangle())
+        let draft = ShellSearchRules.creation(search.text)
+        let direct = draft != nil || ShellSearchRules.isDirectAsk(search.text)
+        if let draft {
+            if case .event(let phrase) = draft {
+                actionRow(draft.title, symbol: "calendar.badge.plus") { pick(.event, phrase: phrase) }
+            } else if ShellAssistant.isAvailable {
+                actionRow(draft.title) { search.ask(submit: true) }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("shell.ask")
+        } else if ShellAssistant.isAvailable, direct {
+            actionRow("Ask Banana") { search.ask(submit: true) }
         }
         let currentAnswer = search.answered != nil && search.answered == ShellSearchRules.query(search.text)
         let groups = currentAnswer ? search.groups : ShellSearchGroups<ShellSearchHit>()
@@ -466,6 +479,26 @@ struct ShellSearchResults: View {
                 .listRowSeparator(.hidden)
                 .accessibilityIdentifier("shell.results.none")
         }
+        if ShellAssistant.isAvailable, !direct {
+            actionRow("Ask Banana…") { search.ask(submit: false) }
+        }
+    }
+
+    private func actionRow(_ title: String, symbol: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: DS.Space.m) {
+                if let symbol { Image(systemName: symbol).foregroundStyle(DS.Palette.accent) }
+                else { BananaAIIcon(placement: .leading) }
+                Text(title).foregroundStyle(DS.Palette.accent)
+                Spacer(minLength: 0)
+                RowChevron()
+            }
+            .font(.body.weight(.semibold))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(symbol == nil ? "shell.ask" : "shell.draft.event")
     }
 
     @State private var showsCalendarSearch = false
@@ -513,7 +546,7 @@ struct ShellSearchResults: View {
         }
     }
 
-    private func pick(_ kind: AddKind) {
+    private func pick(_ kind: AddKind, phrase: String? = nil) {
         search.clear()
         if let half = kind.nutritionSection { ShellNavigation.shared.state.nutritionSection = half }
         #if os(macOS)
@@ -525,10 +558,14 @@ struct ShellSearchResults: View {
         #else
         ShellSearch.show(kind.section)
         #endif
+        PageChrome.shared.pendingEventPhrase = phrase
         PageChrome.shared.pendingAdd = kind
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
-            if PageChrome.shared.pendingAdd == kind { PageChrome.shared.pendingAdd = nil }
+            if PageChrome.shared.pendingAdd == kind {
+                PageChrome.shared.pendingAdd = nil
+                PageChrome.shared.pendingEventPhrase = nil
+            }
         }
     }
 }

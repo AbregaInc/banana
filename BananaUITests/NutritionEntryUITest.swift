@@ -13,7 +13,7 @@ final class NutritionEntryUITest: XCTestCase {
     func testScanOpensTheSharedScanSheet() {
         let app = launch()
         XCTAssertTrue(app.plus("wellness.add").waitForExistence(timeout: 10), app.debugDescription)
-        app.plus("wellness.add").tap()
+        app.tapAddChoices("wellness.add")
         XCTAssertTrue(app.descendants(matching: .any)["page.add.list"].firstMatch.waitForExistence(timeout: 5))
         let scan = app.buttons["wellness.barcodeMeal"]
         XCTAssertTrue(scan.waitForExistence(timeout: 4), app.debugDescription)
@@ -25,7 +25,7 @@ final class NutritionEntryUITest: XCTestCase {
     func testEnterByHandOpensABlankRowInTheSharedSheet() {
         let app = launch()
         XCTAssertTrue(app.plus("wellness.add").waitForExistence(timeout: 10), app.debugDescription)
-        app.plus("wellness.add").tap()
+        app.tapAddChoices("wellness.add")
         XCTAssertTrue(app.descendants(matching: .any)["page.add.list"].firstMatch.waitForExistence(timeout: 5))
         let byHand = app.buttons["wellness.manualMeal"]
         XCTAssertTrue(byHand.waitForExistence(timeout: 4), app.debugDescription)
