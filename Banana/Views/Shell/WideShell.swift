@@ -330,9 +330,6 @@ struct ShellWideField: View {
             })
                 .textFieldStyle(.plain)
                 .focused($focused)
-                .onSubmit {
-                    if ShellAssistant.isAvailable, ShellSearchRules.isDirectAsk(search.text) { search.ask() }
-                }
                 #if os(macOS)
                 .onExitCommand { search.clear() }
                 #endif

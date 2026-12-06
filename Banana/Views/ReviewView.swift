@@ -31,6 +31,8 @@ struct ReviewView: View {
                 #if BANANA_AI
                 Section {
                     AgentAskRow { showingAnswer = true }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     AgentRecentQuestions { showingAnswer = true }
                 }
                 #endif

@@ -60,7 +60,9 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["shell.rail"].waitForExistence(timeout: 5),
                       "on its side the rail")
         XCTAssertTrue(waitUntil(timeout: 5) { !app.buttons["shell.switcher"].exists })
-        XCTAssertTrue(app.buttons["shell.page.plan"].isSelected)
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            app.buttons["shell.page.plan"].isSelected || app.buttons["shell.calendar.all"].isSelected
+        }, "Plan or its All calendars row should show the current selection")
         XCTAssertTrue(waitUntil(timeout: 3) { !app.staticTexts["Routines"].firstMatch.exists },
                       "the sidebar came back on turning")
         shot("pad-land-plan")
@@ -104,6 +106,7 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)
         shot("pad-portrait-notes")
         field.tap()
+        app.tapShellAddIfShown()
         let found = app.buttons["notes.write"].waitForExistence(timeout: 5)
         shot("pad-portrait-notes-add")
         XCTAssertTrue(found, app.debugDescription)

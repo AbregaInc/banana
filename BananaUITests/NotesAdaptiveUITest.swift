@@ -52,6 +52,7 @@ final class NotesAdaptiveUITest: XCTestCase {
             let add = app.plus("notes.add")
             XCTAssertTrue(add.isHittable)
             add.tap()
+            app.tapShellAddIfShown()
             XCTAssertTrue(app.buttons["notes.write"].waitForExistence(timeout: 3))
             XCTAssertTrue(app.buttons["notes.capture"].exists)
             app.buttons["shell.field.clear"].firstMatch.tap()
@@ -72,6 +73,7 @@ final class NotesAdaptiveUITest: XCTestCase {
             let add = app.plus("notes.add")
             XCTAssertTrue(add.isHittable)
             add.tap()
+            app.tapShellAddIfShown()
             XCTAssertTrue(app.buttons["notes.write"].waitForExistence(timeout: 3))
             XCTAssertTrue(app.buttons["notes.capture"].exists)
             shot("notes-phone-list")
@@ -80,7 +82,7 @@ final class NotesAdaptiveUITest: XCTestCase {
 
     func testWrittenNoteUsesSharedTextEditorAndSaves() {
         let add = app.plus("notes.add")
-        XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap(); app.tapShellAddIfShown()
         let write = app.buttons["notes.write"]
         XCTAssertTrue(write.waitForExistence(timeout: 5)); write.tap()
         let editor = app.textViews["notes.composer"]

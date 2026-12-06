@@ -8,25 +8,41 @@ struct AssistantView: View {
     @State private var showingConversations = false
     @State private var confirmingClear = false
     @State private var showingHistory = false
-    @State private var sendWhenReady = false
+    @State private var incomingDraft: String?
+    @State private var pendingQuestion: String?
+    @State private var eventContext: MeetingInfo?
+    @State private var selectedSlot: CalendarSlotDraft?
     #if PI_DEVELOPMENT
     @ObservedObject private var wellness = WellnessStore.shared
     #endif
     var showsDoneButton = false
     var panelClose: (() -> Void)? = nil
-    var panelAddSection: AppSection? = nil
-    var pickAdd: ((AddKind) -> Void)? = nil
-    @ObservedObject private var modules = ModuleStore.shared
+    var initialEventContext: MeetingInfo? = nil
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
+    private struct CalendarSlotDraft: Identifiable {
+        let start: Date
+        let duration: Int
+        var id: Date { start }
+    }
+
     private var draftKey: String {
-        if AppSupport.isPiVerification { return "assistant.verification.draft" }
-        #if DEBUG
-        if (ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-test-navigation")) { return "assistant.test.draft" }
-        #endif
-        return assistant.historyKey("assistant.draft", owner: assistant.historyOwner)
+        guard let selected = assistant.selected else { return assistant.legacyDraftKey }
+        return AssistantHistoryFiles.draftKey(assistant.legacyDraftKey, conversation: selected)
+    }
+
+    private var composerText: Binding<String> {
+        Binding(get: { incomingDraft ?? pendingQuestion ?? draft }, set: { value in
+            if incomingDraft != nil || pendingQuestion != nil {
+                pendingQuestion = nil
+                incomingDraft = value
+            } else {
+                draft = value
+                UserDefaults.standard.set(value, forKey: draftKey)
+            }
+        })
     }
 
     var body: some View {
@@ -36,12 +52,12 @@ struct AssistantView: View {
             } else {
                 NavigationStack {
                     assistantContent
-                        .navigationTitle(AppSupport.isPiVerification ? "Assistant verification" : panelAddSection != nil ? "Ask or add" : "Assistant")
+                        .navigationTitle(AppSupport.isPiVerification ? "Assistant verification" : "Banana")
                         #if os(iOS)
                         .navigationBarTitleDisplayMode(.inline)
                         #endif
                         .toolbar {
-                            ToolbarItemGroup(placement: .automatic) { addFormMenu; conversationControls }
+                            ToolbarItem(placement: .automatic) { conversationControls }
                             if showsDoneButton {
                                 SheetClose { dismiss() }
                             }
@@ -56,7 +72,10 @@ struct AssistantView: View {
                 List {
                     ForEach(assistant.conversations) { conversation in
                         Button {
-                            Task { await assistant.select(conversation.id); showingConversations = false }
+                            Task {
+                                if conversation.id != assistant.selected { await assistant.select(conversation.id) }
+                                showingConversations = false
+                            }
                         } label: {
                             HStack {
                                 Text(conversation.title).lineLimit(2)
@@ -76,17 +95,26 @@ struct AssistantView: View {
                     }
                 }
                 .navigationTitle("Conversations")
-                .toolbar { SheetClose { showingConversations = false } }
+                .toolbar {
+                    SheetClose { showingConversations = false }
+                    ToolbarItem {
+                        Button("Delete all conversations…", systemImage: "trash", role: .destructive) { confirmingClear = true }
+                            .disabled(assistant.conversations.isEmpty || assistant.busy || assistant.sending)
+                    }
+                }
+                .confirmationDialog("Delete all assistant conversations?", isPresented: $confirmingClear, titleVisibility: .visible) {
+                    Button("Delete conversations", role: .destructive) {
+                        Task { await assistant.clearHistory(); restoreDraft() }
+                    }
+                } message: { Text("Notes already created by the assistant will stay in Notes.") }
             }
             #if os(macOS)
             .frame(minWidth: 340, minHeight: 360)
             #endif
         }
-        .confirmationDialog("Delete all assistant conversations?", isPresented: $confirmingClear, titleVisibility: .visible) {
-            Button("Delete conversations", role: .destructive) {
-                Task { await assistant.clearHistory(); draft = "" }
-            }
-        } message: { Text("Notes already created by the assistant will stay in Notes.") }
+        .sheet(item: $selectedSlot) { slot in
+            NewCalendarEventSheet(availableStart: slot.start, availableMinutes: slot.duration)
+        }
         .alert("Assistant", isPresented: Binding(get: { assistant.error != nil }, set: { if !$0 { assistant.error = nil } })) {
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             if assistant.failedPeerPrompt != nil {
@@ -98,10 +126,14 @@ struct AssistantView: View {
             Button("OK", role: .cancel) { assistant.error = nil }
         } message: { Text(assistant.error ?? "") }
         .task {
-            draft = UserDefaults.standard.string(forKey: draftKey) ?? ""
+            restoreDraft()
+            eventContext = initialEventContext
             assistant.activate()
+            let opensDirectly = PageChrome.shared.agentPrefill == nil
             consumeShellPrompt()
-            if panelClose != nil { composerFocused = true }
+            if (opensDirectly && (showsDoneButton && assistant.messages.isEmpty || panelClose != nil)) || eventContext != nil {
+                composerFocused = true
+            }
             #if DEBUG
             await AssistantVerification.runIfRequested(assistant)
             await AssistantLifecycleVerification.runIfRequested(assistant)
@@ -112,68 +144,84 @@ struct AssistantView: View {
             if panelClose != nil { consumeShellPrompt() }
         }
         #endif
-        .onChange(of: assistant.historyOwner) { _, _ in draft = UserDefaults.standard.string(forKey: draftKey) ?? "" }
-        .onChange(of: draft) { _, value in UserDefaults.standard.set(value, forKey: draftKey) }
-        .onChange(of: assistant.available) { _, ready in
-            if ready && sendWhenReady { sendWhenReady = false; send() }
+        .onChange(of: assistant.historyOwner) { _, _ in resetComposer() }
+        .onChange(of: assistant.selected) { old, _ in
+            if old == nil {
+                restoreDraft()
+                submitPendingQuestion()
+            } else {
+                resetComposer()
+            }
         }
+        .onChange(of: assistant.available) { _, _ in submitPendingQuestion() }
+        .onChange(of: assistant.busy) { _, _ in submitPendingQuestion() }
+        .onChange(of: assistant.sending) { _, _ in submitPendingQuestion() }
     }
 
-    @ViewBuilder private var addFormMenu: some View {
-        #if BANANA_AI
-        if let section = panelAddSection {
-            Menu {
-                ForEach(AddKind.groups(for: section, with: modules.effectiveChoice), id: \.section) { group in
-                    Section(group.section.title) {
-                        ForEach(group.kinds.filter { kind in
-                            #if os(macOS)
-                            ![AddKind.describeMeal, .scanFood, .groceries].contains(kind)
-                            #else
-                            kind != .describeMeal
-                            #endif
-                        }) { kind in
-                            Button {
-                                if let pickAdd { pickAdd(kind) }
-                                else {
-                                    if let half = kind.nutritionSection { ShellNavigation.shared.state.nutritionSection = half }
-                                    #if os(macOS)
-                                    if kind == .supplement {
-                                        MacNavigator.shared.openBody(.taken)
-                                    } else {
-                                        AssistantWorkspace.open(kind.section)
-                                    }
-                                    #else
-                                    AssistantWorkspace.open(kind.section)
-                                    #endif
-                                    PageChrome.shared.pendingAdd = kind
-                                }
-                            } label: { Label(kind.title, systemImage: kind.symbol) }
+    private func restoreDraft() {
+        let defaults = UserDefaults.standard
+        if assistant.selected != nil, let legacy = defaults.string(forKey: assistant.legacyDraftKey) {
+            if defaults.string(forKey: draftKey) == nil { defaults.set(legacy, forKey: draftKey) }
+            defaults.removeObject(forKey: assistant.legacyDraftKey)
+        }
+        draft = defaults.string(forKey: draftKey) ?? ""
+    }
+
+    private func resetComposer() {
+        incomingDraft = nil
+        pendingQuestion = nil
+        eventContext = nil
+        showingHistory = false
+        restoreDraft()
+    }
+
+    private var conversationControls: some View {
+        Menu {
+            if !assistant.messages.isEmpty || hasObject || !composerText.wrappedValue.isEmpty {
+                Button("New conversation", systemImage: "square.and.pencil") {
+                    Task {
+                        await assistant.newConversation()
+                        composerFocused = true
+                    }
+                }
+                .disabled(assistant.busy || assistant.sending)
+                .accessibilityIdentifier("assistant.new")
+            }
+            Button("Conversations", systemImage: "clock.arrow.circlepath") { showingConversations = true }
+                .disabled(assistant.busy || assistant.sending)
+                .accessibilityIdentifier("assistant.conversations")
+            Divider()
+            Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
+                .disabled(assistant.busy || !assistant.available || assistant.messages.isEmpty)
+            #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if !assistant.isDiagnostic && assistant.isDesktopPaired {
+                Menu("Answer on", systemImage: assistant.usesDesktopPeer ? "desktopcomputer" : "iphone") {
+                    Text(assistant.modelLocation)
+                    if assistant.usesDesktopPeer {
+                        Button("Use this \(DeviceRole.current.name)") {
+                            Task { await assistant.setUseDesktopPeer(false) }
+                        }
+                        if let route = assistant.desktopRouteLabel { Text("Connected via \(route)") }
+                    } else if assistant.hasConnectedDesktopModel {
+                        Button(assistant.desktopModelName.map { "Use Mac (\($0))" } ?? "Use Mac") {
+                            Task { await assistant.setUseDesktopPeer(true) }
+                        }
+                    } else {
+                        Button("Reconnect Mac") {
+                            Task { await assistant.reconnectDesktopLink(presentError: true) }
+                        }
+                        if let issue = assistant.desktopUnavailableReason {
+                            Button("Why Mac is unavailable…") { assistant.error = issue }
                         }
                     }
                 }
-            } label: { Image(systemName: "plus") }
-            .help("Add using a form")
-            .accessibilityLabel("Add using a form")
-            .accessibilityIdentifier("assistant.panel.addForm")
-        }
-        #endif
-    }
-
-    @ViewBuilder private var conversationControls: some View {
-        Button { showingConversations = true } label: { Image(systemName: "clock.arrow.circlepath") }
-            .accessibilityLabel("Conversations")
-            .accessibilityIdentifier("assistant.conversations")
-        Button { Task { await assistant.newConversation() } } label: { Image(systemName: "square.and.pencil") }
-            .accessibilityLabel("New conversation")
-            .accessibilityIdentifier("assistant.new")
-        Menu {
-            Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
-                .disabled(assistant.busy || !assistant.available || assistant.messages.isEmpty)
+                .disabled(assistant.busy || assistant.sending)
+                .accessibilityIdentifier("assistant.model.location")
+            }
+            #endif
             ReportProblemMenuItem()
-            Divider()
-            Button("Delete all conversations…", systemImage: "trash", role: .destructive) { confirmingClear = true }
         } label: { Image(systemName: "ellipsis") }
-        .accessibilityLabel("Assistant options")
+        .accessibilityLabel("Conversation options")
         .accessibilityIdentifier("assistant.options")
     }
 
@@ -181,9 +229,8 @@ struct AssistantView: View {
         VStack(spacing: 0) {
             if let panelClose {
                 HStack(spacing: 12) {
-                    Text("Ask or add").font(.headline)
+                    Text("Banana").font(.headline)
                     Spacer()
-                    addFormMenu
                     conversationControls
                     Button(action: panelClose) { Image(systemName: "xmark") }
                         .accessibilityLabel("Close chat")
@@ -247,162 +294,31 @@ struct AssistantView: View {
                     Button("Try again") { assistant.activate() }.font(.footnote)
                 }
             }
-            #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            if (assistant.available || assistant.isDesktopPaired) && !assistant.isDiagnostic {
-                if assistant.isDesktopPaired {
-                    Menu {
-                        if assistant.usesDesktopPeer {
-                            Button("Use this \(DeviceRole.current.name)") {
-                                Task { await assistant.setUseDesktopPeer(false) }
-                            }
-                            if let route = assistant.desktopRouteLabel {
-                                Text("Connected via \(route)")
-                            }
-                        } else if assistant.hasConnectedDesktopModel {
-                            let label = assistant.desktopModelName.map { "Use Mac (\($0))" } ?? "Use Mac"
-                            Button(label) {
-                                Task { await assistant.setUseDesktopPeer(true) }
-                            }
-                        } else {
-                            Button("Reconnect Mac") {
-                                Task { await assistant.reconnectDesktopLink(presentError: true) }
-                            }
-                            if let issue = assistant.desktopUnavailableReason {
-                                Button("Why Mac is unavailable…") {
-                                    assistant.error = issue
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: assistant.usesDesktopPeer ? "desktopcomputer" : DeviceRole.current == .pad ? "ipad" : "iphone")
-                            Text(assistant.modelPillLabel)
-                            if !assistant.usesDesktopPeer && !assistant.hasConnectedDesktopModel && assistant.desktopUnavailableReason != nil {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(.orange)
-                            }
-                            Image(systemName: "chevron.up.chevron.down")
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                    .disabled(assistant.busy)
-                    .accessibilityLabel("Assistant model. \(assistant.modelLocation)")
-                    .accessibilityHint(!assistant.usesDesktopPeer && !assistant.hasConnectedDesktopModel && assistant.desktopUnavailableReason != nil ? "Mac model unavailable. Open to reconnect or view details." : "")
-                    .accessibilityIdentifier("assistant.model.location")
-                } else {
-                    Text(assistant.modelLocation)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Assistant model. \(assistant.modelLocation)")
-                        .accessibilityIdentifier("assistant.model.location")
-                }
-            }
-            #endif
             #if DEBUG
             if assistant.isDiagnostic && !AppSupport.isDesignCapture {
                 Text("\(assistant.fixtureNoteCount) saved note\(assistant.fixtureNoteCount == 1 ? "" : "s")")
                     .font(.caption).accessibilityIdentifier("assistant.test.notes")
             }
             #endif
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Ask, find, or add…", text: $draft, axis: .vertical)
-                    .focused($composerFocused)
-                    .lineLimit(1...6)
-                    .textFieldStyle(.roundedBorder)
-                    .submitLabel(.send)
-                    .onSubmit(send)
-                    .onChange(of: draft) { _, value in
-                        guard value.hasSuffix("\n") else { return }
-                        draft = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
-                        send()
-                    }
-                    .accessibilityIdentifier("assistant.input")
-                if assistant.busy {
-                    Button { Task { await assistant.stop() } } label: {
-                        AgentActionGlyph(action: .stop)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Stop")
-                    .accessibilityIdentifier("assistant.stop")
-                } else {
-                    Button(action: send) {
-                        AgentActionGlyph(action: .send(composerFocused ? .trailing : .bottomTrailing))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Send message")
-                    .accessibilityIdentifier("assistant.send")
-                    .disabled(!assistant.available || assistant.sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if let eventContext {
+                HStack {
+                    Label("About " + eventContext.title, systemImage: "calendar")
+                        .font(.subheadline).lineLimit(2)
+                        .accessibilityLabel("About " + eventContext.title)
+                        .accessibilityIdentifier("assistant.eventContext")
+                    Spacer(minLength: 0)
+                    Button("Remove event context", systemImage: "xmark") { self.eventContext = nil }
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
             }
+            AgentInputField(text: composerText, focused: $composerFocused, send: send)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, DS.Space.s)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
-        .background(.bar)
-    }
-
-    private struct Starter: Identifiable {
-        let title: String, symbol: String, prefill: String?
-        var sendsImmediately: Bool = false
-        var id: String { title }
-    }
-    private var starters: [Starter] {
-        var list = [
-            Starter(title: "Plan my day", symbol: "calendar", prefill: "What’s on my schedule and reminders today?", sendsImmediately: true),
-            Starter(title: "Find free time", symbol: "clock", prefill: "When am I free "),
-        ]
-        if ModuleStore.shared.includes(.email) {
-            list.insert(Starter(title: "Triage my inbox", symbol: "envelope", prefill: "What emails need my reply or attention today?", sendsImmediately: true), at: 1)
-        }
-        #if BANANA_MODULE_FOOD
-        list.append(Starter(title: "Log a meal", symbol: "fork.knife", prefill: "Log "))
-        #endif
-        list.append(Starter(title: "Add an event", symbol: "calendar.badge.plus", prefill: "Add "))
-        list.append(Starter(title: "Add a reminder", symbol: "checklist", prefill: "Remind me to "))
-        #if BANANA_MODULE_WORKOUTS
-        list.append(Starter(title: "Workouts & sleep", symbol: "figure.run", prefill: "How were my workouts and sleep this week?", sendsImmediately: true))
-        #endif
-        #if BANANA_MODULE_FOOD && BANANA_MODULE_NOTES
-        list.append(Starter(title: "Find a note or meal", symbol: "magnifyingglass", prefill: "Find "))
-        #elseif BANANA_MODULE_FOOD
-        list.append(Starter(title: "Find a meal", symbol: "magnifyingglass", prefill: "Find "))
-        #elseif BANANA_MODULE_NOTES
-        list.append(Starter(title: "Find a note", symbol: "magnifyingglass", prefill: "Find "))
-        #endif
-        return list
-    }
-
-    @ViewBuilder private var emptyWorkspace: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("What do you need?").font(.title2.weight(.semibold)).padding(.bottom, 8)
-            ForEach(starters) { starter in
-                Button {
-                    draft = starter.prefill ?? ""
-                    if starter.sendsImmediately && assistant.available && !assistant.busy && !assistant.sending {
-                        send()
-                    } else if starter.sendsImmediately && !assistant.available && !assistant.busy {
-                        sendWhenReady = true
-                    } else {
-                        composerFocused = true
-                    }
-                } label: {
-                    Label(starter.title, systemImage: starter.symbol).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                .accessibilityIdentifier("assistant.starter.\(starter.symbol)")
-                Divider()
-            }
-            #if BANANA_MODULE_FOOD
-            Button {
-                Task { await assistant.updateSurface(["period": "this_month", "metric": "protein"]) }
-            } label: {
-                Label("Show my protein this month", systemImage: "chart.bar").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }
-            .accessibilityLabel("Show my protein this month")
-            .disabled(assistant.selected == nil || assistant.busy || assistant.updatingSurface)
-            #endif
-        }
-        .padding(.top, 12)
+        .background(DS.Palette.page)
     }
 
     static func settled(_ activity: String) -> String {
@@ -486,9 +402,9 @@ struct AssistantView: View {
         if hasObject {
             if panelClose != nil { conversationMessages }
             else if let reply = currentReply {
-                Text(.init(reply.text)).font(.callout).textSelection(.enabled)
+                AssistantReplyText(reply.text)
             }
-            objectContent()
+            objectContent(showsRequest: panelClose == nil)
             if panelClose == nil { conversationDisclosure }
         } else {
             conversationMessages
@@ -534,9 +450,6 @@ struct AssistantView: View {
             Button("Load earlier messages") { Task { await assistant.loadEarlier() } }
                 .accessibilityIdentifier("assistant.earlier")
         }
-        if assistant.messages.isEmpty {
-            emptyWorkspace
-        }
         ForEach(assistant.messages) { message in messageView(message).id(message.id) }
         if assistant.busy {
             StreamingAssistantRow(
@@ -581,10 +494,7 @@ struct AssistantView: View {
             .textSelection(.enabled)
             .accessibilityIdentifier("assistant.agenda")
         } else if let card = message.card {
-            AssistantCardView(card: card) { promptText in
-                draft = promptText
-                composerFocused = true
-            }
+            AssistantCardView(card: card, pickSlot: pickSlot)
             .equatable()
         } else if message.role == "activity" {
             let inFlight = assistant.busy && message.id == assistant.messages.last?.id
@@ -601,19 +511,32 @@ struct AssistantView: View {
                 Label(Self.settled(message.text), systemImage: Self.activitySymbol(for: message.text))
                     .font(.caption).foregroundStyle(.secondary)
             }
+        } else if message.role == "user" {
+            Text(message.text)
+                .font(.body)
+                .lineSpacing(3)
+                .textSelection(.enabled)
+                .padding(.vertical, DS.Space.s)
+                .padding(.horizontal, DS.Space.m)
+                .background(DS.Palette.selection, in: .rect(cornerRadius: DS.Radius.panel))
+                .padding(.leading, DS.Space.xl)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityLabel("You, " + message.text)
+                .accessibilityIdentifier("assistant.message.user")
         } else {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(message.role == "user" ? "You" : message.role == "error" ? "Couldn’t finish" : "Assistant")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Text(message.role == "assistant" ? (try? AttributedString(markdown: message.text,
-                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(message.text) : AttributedString(message.text))
-                    .textSelection(.enabled)
-                    .foregroundStyle(message.role == "error" ? Color.red : Color.primary)
-                if message.role == "assistant" { AnswerRating(messageID: message.id) }
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                if message.role == "error" {
+                    Label("Couldn’t finish", systemImage: "exclamationmark.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.Palette.danger)
+                    Text(message.text)
+                        .textSelection(.enabled)
+                } else {
+                    AssistantReplyText(message.text)
+                    if message.role == "assistant" { AnswerRating(messageID: message.id) }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(message.role == "user" ? 14 : 0)
-            .background(message.role == "user" ? Color.secondary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
             .accessibilityIdentifier("assistant.message.\(message.role)")
         }
     }
@@ -624,34 +547,84 @@ struct AssistantView: View {
         return assistant.savedNote(forNoteStepFromNewest: steps.count - 1 - position)
     }
 
-    private func consumeShellPrompt() {
-        guard let words = PageChrome.shared.agentPrefill else { return }
-        PageChrome.shared.agentPrefill = nil
-        if !draft.isEmpty {
-            draft += "\n\n" + words
-            sendWhenReady = false
+    private func pickSlot(_ slot: AssistantCard.FreeSlot) {
+        let calendar = Calendar.app
+        guard slot.durationMinutes >= 15,
+              let day = try? AssistantCalendarQuery.parseDay(slot.date, calendar: calendar),
+              let start = try? AssistantFreeTime.time(slot.start, day: day, calendar: calendar) else { return }
+        if eventContext != nil {
+            incomingDraft = "Move this event to \(slot.date) at \(slot.start), keeping its duration."
             composerFocused = true
         } else {
-            draft = words
-            if assistant.busy {
-                composerFocused = true
-            } else if assistant.available {
-                send()
+            composerFocused = false
+            selectedSlot = CalendarSlotDraft(start: start, duration: min(60, slot.durationMinutes))
+        }
+    }
+
+    private func consumeShellPrompt() {
+        guard let request = PageChrome.shared.agentPrefill else { return }
+        PageChrome.shared.agentPrefill = nil
+        eventContext = nil
+        if request.submit {
+            pendingQuestion = request.text
+            submitPendingQuestion()
+        } else {
+            if assistant.selected != nil, draft.isEmpty {
+                composerText.wrappedValue = request.text
             } else {
-                sendWhenReady = true
+                incomingDraft = request.text
+            }
+            composerFocused = true
+        }
+    }
+
+    private func submitPendingQuestion() {
+        guard let text = pendingQuestion, assistant.selected != nil, assistant.available, !assistant.busy, !assistant.sending else { return }
+        pendingQuestion = nil
+        let owner = assistant.historyOwner, selection = assistant.selected
+        Task {
+            guard assistant.historyOwner == owner, assistant.selected == selection else { return }
+            if !(await assistant.send(text)), assistant.historyOwner == owner, assistant.selected == selection {
+                incomingDraft = text
+                composerFocused = true
             }
         }
     }
 
     private func send() {
-        let text = draft, owner = assistant.historyOwner
+        let text = composerText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let owner = assistant.historyOwner, selection = assistant.selected
+        let scope = eventContext.map {
+            let title = String(reflecting: $0.title)
+            let date = $0.start.formatted(.iso8601)
+            let id = $0.eventID.map { ", eventKey " + AssistantCalendarQuery.eventKey(for: $0) } ?? ""
+            return "\n\nSelected calendar event: \(title), starts \(date)\(id). References to this event mean that occurrence."
+        } ?? ""
+        let original = composerText.wrappedValue
         Task {
-            guard assistant.historyOwner == owner else { return }
-            if await assistant.send(text), assistant.historyOwner == owner, draft == text {
-                draft = ""
+            guard assistant.historyOwner == owner, assistant.selected == selection else { return }
+            if await assistant.send(text + scope), assistant.historyOwner == owner, assistant.selected == selection, composerText.wrappedValue == original {
+                if incomingDraft != nil { incomingDraft = nil }
+                else { composerText.wrappedValue = "" }
                 composerFocused = false
             }
         }
+    }
+
+}
+
+private struct AssistantReplyText: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text((try? AttributedString(markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(text))
+            .font(.body)
+            .lineSpacing(3)
+            .textSelection(.enabled)
     }
 }
 
@@ -664,15 +637,10 @@ private struct StreamingAssistantRow: View {
         let preview = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.text : ""
         let status = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.status : nil
         if !preview.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text("Assistant")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    ProgressView().controlSize(.mini)
-                }
-                Text((try? AttributedString(markdown: preview,
-                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(preview))
-                    .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                AssistantReplyText(preview)
+                ProgressView().controlSize(.mini)
+                    .accessibilityLabel("Writing reply")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("assistant.streaming")

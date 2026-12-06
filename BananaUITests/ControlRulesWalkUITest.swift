@@ -70,6 +70,7 @@ final class ControlRulesWalkUITest: XCTestCase {
             XCTAssertGreaterThan(field.frame.midY, screen.height * 0.8, "\(name): the field isn't at the bottom")
             XCTAssertLessThan(app.buttons["shell.switcher"].frame.midX, field.frame.minX)
             field.tap()
+            app.tapShellAddIfShown()
             for id in offers {
                 XCTAssertTrue(app.buttons[id].firstMatch.waitForExistence(timeout: 4), "\(name): the field doesn't offer \(id)")
             }
@@ -128,7 +129,7 @@ final class ControlRulesWalkUITest: XCTestCase {
         title.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Taken'")).firstMatch.tap()
         XCTAssertTrue(waitUntil(timeout: 4) { title.label.hasPrefix("Taken") }, title.label)
-        app.plus("wellness.addSupplement").tap()
+        app.tapAddChoices("wellness.addSupplement")
         XCTAssertTrue(app.buttons["add.supplement"].waitForExistence(timeout: 4), "the field doesn't offer something to take")
         keep("nutrition-taken")
     }

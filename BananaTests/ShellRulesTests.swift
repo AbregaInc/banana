@@ -1,6 +1,18 @@
 import XCTest
 
 final class ShellRulesTests: XCTestCase {
+    func testCalendarCreationUsesAnExplicitCommandAndKeepsThePhrase() {
+        guard case .event(let phrase) = ShellSearchRules.creation(" Add Dentist Friday at 4 pm ") else {
+            return XCTFail("Expected a native event draft")
+        }
+        XCTAssertEqual(phrase, "Dentist Friday at 4 pm")
+        XCTAssertEqual(ShellSearchRules.creation("Create a calendar event dentist tomorrow")?.title, "Draft event")
+        XCTAssertEqual(ShellSearchRules.creation("Add a reminder to call")?.title, "Draft reminder")
+        XCTAssertNil(ShellSearchRules.creation("Dentist Friday"))
+        XCTAssertNil(ShellSearchRules.creation("Add Sam to the appointment Friday"))
+        XCTAssertNil(ShellSearchRules.creation("Schedule the appointment tomorrow?"))
+    }
+
     func testOnlyTheModulesThatAreOnAreListedWithSettingsLast() {
         XCTAssertEqual(ShellPage.listed(.init()), [.plan, .settings])
         var on = ShellPage.Modules(mail: true, workouts: true, food: false, notes: true, library: true, review: true)

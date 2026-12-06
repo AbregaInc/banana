@@ -212,7 +212,7 @@ struct MacRootView: View {
         #if BANANA_AI
         if nav.showsAssistant {
             Divider()
-            AssistantView(panelClose: { nav.showsAssistant = false }, panelAddSection: nav.section)
+            AssistantView(panelClose: { nav.showsAssistant = false })
                 .frame(width: 420)
                 .accessibilityIdentifier("assistant.panel")
                 .transition(.move(edge: .trailing))

@@ -56,14 +56,29 @@ struct NewCalendarEventSheet: View {
     }
 
     init(initialStart: Date = Date().addingTimeInterval(3_600), initialDurationMinutes: Int? = nil,
-         initialTitle: String = "") {
-        _title = State(initialValue: initialTitle)
+         initialTitle: String = "", initialPhrase: String? = nil) {
         let remembered = UserDefaults.standard.integer(forKey: "eventAuthoringDurationMinutes")
-        let duration = initialDurationMinutes ?? (remembered > 0 ? remembered : 60)
-        let start = FiveMinuteGrid.snapped(initialStart)
+        let duration = TimeInterval(max(15, initialDurationMinutes ?? (remembered > 0 ? remembered : 60)) * 60)
+        let parsed = initialPhrase.map { EventPhrase.parse($0, defaultDuration: duration) }
+        let start = parsed?.start ?? FiveMinuteGrid.snapped(initialStart)
+        let end = parsed?.isAllDay == true ? start : parsed?.end ?? start.addingTimeInterval(duration)
+        let resolvedTitle = parsed.flatMap { $0.title.isEmpty ? nil : $0.title } ?? initialPhrase ?? initialTitle
+        _title = State(initialValue: resolvedTitle)
         _eventStart = State(initialValue: start)
-        _eventEnd = State(initialValue: start.addingTimeInterval(
-            TimeInterval(max(15, duration) * 60)))
+        _eventEnd = State(initialValue: end)
+        if let parsed {
+            _isAllDay = State(initialValue: parsed.isAllDay)
+            _recurrence = State(initialValue: parsed.recurrence ?? .none)
+            _location = State(initialValue: parsed.location ?? "")
+            _guests = State(initialValue: parsed.guests.compactMap { $0.contains("@") ? GuestPerson(email: $0) : nil })
+            _filledTitle = State(initialValue: resolvedTitle)
+        }
+    }
+
+    init(availableStart: Date, availableMinutes: Int) {
+        self.init(initialStart: availableStart, initialDurationMinutes: availableMinutes)
+        _eventStart = State(initialValue: availableStart)
+        _eventEnd = State(initialValue: availableStart.addingTimeInterval(TimeInterval(availableMinutes * 60)))
     }
 
     init(assistantDraft: AssistantAction, words: String? = nil, embedded: Bool = false, onSave: @escaping () -> Void) {

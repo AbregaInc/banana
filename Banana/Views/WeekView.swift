@@ -559,7 +559,7 @@ struct MacWeekView: View {
             .onAdd(.event, .reminder, .alarm) { kind in
                 switch kind {
                 case .event:
-                    newEventRequest = MacNewEventRequest(start: defaultNewEventStart(), durationMinutes: 60)
+                    newEventRequest = MacNewEventRequest(start: defaultNewEventStart(), durationMinutes: 60, phrase: PageChrome.shared.takeEventPhrase())
                 case .reminder:
                     newTaskDue = defaultNewEventStart()
                     showingNewTask = true
@@ -569,7 +569,7 @@ struct MacWeekView: View {
             .sheet(item: $newEventRequest) { request in
                 NewCalendarEventSheet(
                     initialStart: request.start,
-                    initialDurationMinutes: request.durationMinutes
+                    initialDurationMinutes: request.durationMinutes, initialPhrase: request.phrase
                 )
             }
             .sheet(isPresented: $showingNewTask, onDismiss: { newTaskDue = nil }) {
@@ -2156,6 +2156,7 @@ private struct MacNewEventRequest: Identifiable {
     let id = UUID()
     let start: Date
     let durationMinutes: Int
+    var phrase: String? = nil
 }
 
 private struct MacGridSelection {
@@ -2226,6 +2227,7 @@ private struct MobileNewEventRequest: Identifiable {
     let id = UUID()
     let start: Date
     let durationMinutes: Int
+    var phrase: String? = nil
 }
 
 private struct MobileGridSelection: Identifiable {
@@ -3831,7 +3833,7 @@ struct WeekView: View {
                 case .event:
                     newEventRequest = MobileNewEventRequest(
                         start: mobileDefaultNewEventStart(),
-                        durationMinutes: 60)
+                        durationMinutes: 60, phrase: PageChrome.shared.takeEventPhrase())
                 case .reminder:
                     newTaskDue = mobileDefaultNewEventStart()
                     showingNewTask = true
@@ -3920,7 +3922,7 @@ struct WeekView: View {
             .sheet(item: $newEventRequest) { request in
                 NewCalendarEventSheet(
                     initialStart: request.start,
-                    initialDurationMinutes: request.durationMinutes)
+                    initialDurationMinutes: request.durationMinutes, initialPhrase: request.phrase)
             }
             .confirmationDialog(
                 "This event hasn't been saved",

@@ -158,6 +158,40 @@ enum ShellSearchRules {
         return words.count >= 2 ? words : nil
     }
 
+    enum Creation {
+        case event(String), reminder, note
+
+        var title: String {
+            switch self {
+            case .event: "Draft event"
+            case .reminder: "Draft reminder"
+            case .note: "Draft note"
+            }
+        }
+    }
+
+    static func creation(_ text: String) -> Creation? {
+        guard let command = text.range(of: #"^\s*(add|create|schedule|remind)\s+"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let verb = text[command].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let subject = String(text[command.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let terms = words(subject)
+        guard !terms.isEmpty, !subject.hasSuffix("?") else { return nil }
+        if verb == "remind" { return terms.count > 2 && terms[0] == "me" ? .reminder : nil }
+        if let kind = subject.range(of: #"^(?:(?:a|an|new)\s+)*(?:calendar\s+)?(event|reminder|note)\b\s*"#, options: [.regularExpression, .caseInsensitive]) {
+            let phrase = String(subject[kind.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !phrase.isEmpty else { return nil }
+            switch words(String(subject[kind])).last {
+            case "event": return .event(phrase)
+            case "reminder": return .reminder
+            case "note": return .note
+            default: return nil
+            }
+        }
+        let timingWords: Set = ["today", "tomorrow", "at", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+        guard terms.count > 1, terms.contains(where: timingWords.contains), !terms.contains("to") else { return nil }
+        return .event(subject)
+    }
+
     static func isDirectAsk(_ text: String) -> Bool {
         guard let query = query(text) else { return false }
         if query.hasSuffix("?") { return true }

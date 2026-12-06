@@ -23,6 +23,7 @@ final class BottomBarShellUITest: XCTestCase {
         let options = any(app, "page.add.list")
         XCTAssertTrue(options.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["shell.add"].tap()
         options.swipeUp()
         XCTAssertTrue(waitUntil(timeout: 5) { !app.keyboards.firstMatch.exists }, "Browsing options should make room by dismissing the keyboard")
         XCTAssertTrue(options.exists, "Scrolling must keep the add options open")
@@ -41,6 +42,7 @@ final class BottomBarShellUITest: XCTestCase {
         app.textFields["shell.field"].tap()
         let options = any(app, "page.add.list")
         XCTAssertTrue(options.waitForExistence(timeout: 5))
+        app.buttons["shell.add"].tap()
         options.swipeUp()
         XCTAssertTrue(waitUntil { !app.keyboards.firstMatch.exists })
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -314,19 +316,20 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(app.buttons["sheet.close"].firstMatch.waitForExistence(timeout: 5), "Review didn't open")
     }
 
-    func testTheFieldListsWhatCanBeAddedThenWhatItFindsWithAskFirst() throws {
+    func testTheFieldOffersAddThenSearchResultsAndAsk() throws {
         let app = try launch(["--tab", "plan"])
         let field = app.textFields["shell.field"]
         field.tap()
         XCTAssertTrue(any(app, "page.add.list").waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Event"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(app.buttons["shell.add"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["mobile.week.add.event"].exists)
         XCTAssertFalse(app.buttons["shell.switcher"].exists)
         XCTAssertFalse(app.buttons["shell.ai"].exists)
 
         field.typeText("lunch")
         let ask = app.buttons["shell.ask"]
-        XCTAssertTrue(ask.waitForExistence(timeout: 3), "this Debug build has an assistant: Ask is the first row")
-        XCTAssertTrue(ask.label.contains("lunch"), ask.label)
+        XCTAssertTrue(ask.waitForExistence(timeout: 3))
+        XCTAssertTrue(ask.label.contains("Ask Banana"), ask.label)
 
         app.buttons["shell.field.clear"].tap()
         if app.buttons["shell.field.clear"].exists { app.buttons["shell.field.clear"].tap() }
@@ -375,6 +378,7 @@ final class BottomBarShellUITest: XCTestCase {
     func testAPickFromTheAddListOpensItOnItsPage() throws {
         let app = try launch(["--tab", "plan"])
         app.textFields["shell.field"].tap()
+        app.buttons["shell.add"].tap()
         let reminder = app.buttons["Reminder"].firstMatch
         XCTAssertTrue(reminder.waitForExistence(timeout: 3), app.debugDescription)
         reminder.tap()

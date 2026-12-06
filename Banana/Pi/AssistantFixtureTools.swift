@@ -25,6 +25,12 @@ enum AssistantFixtureTools {
             value = ["id": id.uuidString, "saved": true, "count": notes.count] as [String: Any]
         case "list_notes": value = notes.map { ["id": $0.id.uuidString, "text": $0.transcript ?? ""] }
         case "read_note": value = notes.first { $0.id.uuidString == args["id"] as? String }?.transcript ?? ""
+        case "find_free_time":
+            let calendar = Calendar.app
+            let day = AssistantLocalDay.key("tomorrow", now: Date(), calendar: calendar)
+            value = ["date": day, "timeZone": calendar.timeZone.identifier, "minimumMinutes": 30,
+                     "windows": [["date": day, "start": "10:30", "end": "13:00"],
+                                 ["date": day, "start": "14:00", "end": "15:30"]]] as [String: Any]
         case "day_plan": value = ["date": args["date"] as? String ?? "", "items": []] as [String: Any]
         default: throw AssistantFailure(message: "Unknown diagnostic action")
         }

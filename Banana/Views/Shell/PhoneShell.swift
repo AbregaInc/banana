@@ -427,7 +427,7 @@ struct MailReaderAware<Content: View>: View {
 struct ShellField: View {
     @ObservedObject var search: ShellSearch
     var showsChip = false
-    var prompt = "Search or ask"
+    var prompt = ShellWideField.prompt
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -443,11 +443,6 @@ struct ShellField: View {
                 .focused($focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
-                .onSubmit {
-                    if ShellAssistant.isAvailable, ShellSearchRules.isDirectAsk(search.text) {
-                        search.ask()
-                    }
-                }
                 .accessibilityIdentifier("shell.field")
             if search.mode != .idle {
                 Button { search.clear() } label: {

@@ -209,6 +209,7 @@ final class DeleteUndoUITest: XCTestCase {
         let add = app.plus("mobile.week.newEvent")
         XCTAssertTrue(add.waitForExistence(timeout: 20), app.debugDescription)
         add.tap()
+        app.tapShellAddIfShown()
         let alarm = app.buttons["mobile.week.add.alarm"].firstMatch
         XCTAssertTrue(alarm.waitForExistence(timeout: 4), app.debugDescription)
         alarm.tap()
