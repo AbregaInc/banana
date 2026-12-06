@@ -149,7 +149,8 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         field.tap()
         field.typeText("When am I free tomorrow?")
         app.buttons["shell.ask"].tap()
-        let slot = app.buttons["assistant.freeSlot"].firstMatch
+        let slot = app.buttons.matching(identifier: "assistant.card.free_slots")
+            .matching(NSPredicate(format: "label CONTAINS %@", "10:30")).firstMatch
         XCTAssertTrue(slot.waitForExistence(timeout: 15), app.debugDescription)
         if !slot.isHittable { app.swipeUp() }
         slot.tap()
