@@ -28,16 +28,9 @@ struct AssistantView: View {
         var id: Date { start }
     }
 
-    private var legacyDraftKey: String {
-        if AppSupport.isPiVerification { return "assistant.verification.draft" }
-        #if DEBUG
-        if (ProcessInfo.processInfo.arguments.contains("--assistant-test") || ProcessInfo.processInfo.arguments.contains("--assistant-test-navigation")) { return "assistant.test.draft" }
-        #endif
-        return assistant.historyKey("assistant.draft", owner: assistant.historyOwner)
-    }
-
     private var draftKey: String {
-        assistant.selected.map { legacyDraftKey + "." + $0 } ?? legacyDraftKey
+        guard let selected = assistant.selected else { return assistant.legacyDraftKey }
+        return AssistantHistoryFiles.draftKey(assistant.legacyDraftKey, conversation: selected)
     }
 
     private var composerText: Binding<String> {
@@ -111,7 +104,6 @@ struct AssistantView: View {
                 }
                 .confirmationDialog("Delete all assistant conversations?", isPresented: $confirmingClear, titleVisibility: .visible) {
                     Button("Delete conversations", role: .destructive) {
-                        UserDefaults.standard.removeObject(forKey: draftKey)
                         Task { await assistant.clearHistory(); restoreDraft() }
                     }
                 } message: { Text("Notes already created by the assistant will stay in Notes.") }
@@ -137,8 +129,9 @@ struct AssistantView: View {
             restoreDraft()
             eventContext = initialEventContext
             assistant.activate()
+            let opensDirectly = PageChrome.shared.agentPrefill == nil
             consumeShellPrompt()
-            if (showsDoneButton && assistant.messages.isEmpty) || panelClose != nil || eventContext != nil {
+            if (opensDirectly && (showsDoneButton && assistant.messages.isEmpty || panelClose != nil)) || eventContext != nil {
                 composerFocused = true
             }
             #if DEBUG
@@ -167,9 +160,9 @@ struct AssistantView: View {
 
     private func restoreDraft() {
         let defaults = UserDefaults.standard
-        if assistant.selected != nil, let legacy = defaults.string(forKey: legacyDraftKey) {
+        if assistant.selected != nil, let legacy = defaults.string(forKey: assistant.legacyDraftKey) {
             if defaults.string(forKey: draftKey) == nil { defaults.set(legacy, forKey: draftKey) }
-            defaults.removeObject(forKey: legacyDraftKey)
+            defaults.removeObject(forKey: assistant.legacyDraftKey)
         }
         draft = defaults.string(forKey: draftKey) ?? ""
     }

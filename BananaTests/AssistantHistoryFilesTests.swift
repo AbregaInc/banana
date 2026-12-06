@@ -1,6 +1,26 @@
 import XCTest
 
 final class AssistantHistoryFilesTests: XCTestCase {
+    func testErasingConversationDraftsDoesNotAffectAnotherOwnersDraft() throws {
+        let suite = "assistant-history-drafts-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let files = AssistantHistoryFiles(root: FileManager.default.temporaryDirectory, defaults: defaults, previouslyBound: "first")
+        let first = files.key("assistant.draft", for: "first")
+        let second = files.key("assistant.draft", for: "second")
+        let firstDraft = AssistantHistoryFiles.draftKey(first, conversation: "1")
+        let secondDraft = AssistantHistoryFiles.draftKey(second, conversation: "1")
+        defaults.set("legacy", forKey: first)
+        defaults.set("first draft", forKey: firstDraft)
+        defaults.set("second draft", forKey: secondDraft)
+
+        AssistantHistoryFiles.eraseDrafts(first, defaults: defaults)
+
+        XCTAssertNil(defaults.string(forKey: first))
+        XCTAssertNil(defaults.string(forKey: firstDraft))
+        XCTAssertEqual(defaults.string(forKey: secondDraft), "second draft")
+    }
+
     func testClearingThePreviousAccountRetiresItsDatabasePendingInputAndPreferencesAcrossRelaunch() throws {
         let suite = "assistant-history-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

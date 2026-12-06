@@ -237,6 +237,11 @@ final class AssistantStore: ObservableObject {
     }
     private var pendingURL: URL { directory.appendingPathComponent("pending-input.json") }
     private var fixtureDirectory: URL { AppSupport.directory.appendingPathComponent("PiDiagnosticNotes", isDirectory: true) }
+    var legacyDraftKey: String {
+        if AppSupport.isPiVerification { return "assistant.verification.draft" }
+        return diagnostic ? "assistant.test.draft" : historyKey("assistant.draft", owner: historyOwner)
+    }
+
     private var selectionKey: String {
         if AppSupport.isPiVerification { return "assistant.verification.selection" }
         return diagnostic ? "assistant.test.selection" : historyKey("assistant.selection", owner: historyOwner)
@@ -252,7 +257,7 @@ final class AssistantStore: ObservableObject {
             try? FileManager.default.removeItem(at: directory)
             try? FileManager.default.removeItem(at: fixtureDirectory)
             UserDefaults.standard.removeObject(forKey: selectionKey)
-            UserDefaults.standard.removeObject(forKey: "assistant.test.draft")
+            AssistantHistoryFiles.eraseDrafts(legacyDraftKey, defaults: defaults)
             UserDefaults.standard.removeObject(forKey: Self.savedNotesKey(diagnostic: true))
         }
         #endif
@@ -389,6 +394,11 @@ final class AssistantStore: ObservableObject {
             }
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "find_free_time", let args = value["arguments"] as? [String: Any] {
+                #if DEBUG && BANANA_MODULE_NOTES
+                if self.diagnostic && SmartScheduleStore.isStoreCapture {
+                    return try AssistantFixtureTools.execute(request, directory: self.fixtureDirectory)
+                }
+                #endif
                 return try await AssistantCapabilities.freeTime(args)
             }
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
@@ -947,7 +957,7 @@ final class AssistantStore: ObservableObject {
             if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
             UserDefaults.standard.removeObject(forKey: selectionKey)
             UserDefaults.standard.removeObject(forKey: savedNotesKey)
-            UserDefaults.standard.removeObject(forKey: diagnostic ? "assistant.test.draft" : "assistant.verification.draft")
+            AssistantHistoryFiles.eraseDrafts(legacyDraftKey, defaults: .standard)
         } else { try historyFiles.erase(owner) }
         if same && started { setActive(true) }
     }
@@ -987,8 +997,11 @@ final class AssistantStore: ObservableObject {
     #endif
 
     func deleteConversation(_ id: String) async {
+        let draftKey = AssistantHistoryFiles.draftKey(legacyDraftKey, conversation: id)
+        let generation = historyGeneration
         AssistantStreamingState.shared.clear()
         await perform("deleteConversation", ["id": id])
+        if generation == historyGeneration, error == nil { UserDefaults.standard.removeObject(forKey: draftKey) }
         if !diagnostic {
             await postTurnSync()
         }
@@ -1017,7 +1030,7 @@ final class AssistantStore: ObservableObject {
                     if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
                     UserDefaults.standard.removeObject(forKey: self.selectionKey)
                     UserDefaults.standard.removeObject(forKey: self.savedNotesKey)
-                    UserDefaults.standard.removeObject(forKey: self.diagnostic ? "assistant.test.draft" : "assistant.verification.draft")
+                    AssistantHistoryFiles.eraseDrafts(self.legacyDraftKey, defaults: .standard)
                 } else {
                     try self.historyFiles.erase(self.historyOwner)
                 }
