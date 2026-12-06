@@ -33,7 +33,7 @@ struct AgentInputField: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: DS.Space.xs) {
             TextField(context.prompt, text: $text,
-                      prompt: Text(context.prompt).foregroundStyle(.secondary), axis: .vertical)
+                      prompt: Text(context.prompt).foregroundColor(DS.Palette.quietText), axis: .vertical)
                 .font(.body)
                 .textFieldStyle(.plain)
                 .labelsHidden()

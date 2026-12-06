@@ -156,7 +156,12 @@ struct AssistantCardView: View, Equatable {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .background(.background, in: .rect(cornerRadius: DS.Radius.card))
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.Radius.card)
+                .strokeBorder(DS.Palette.separator)
+                .allowsHitTesting(false)
+        }
         .textSelection(.enabled)
         .accessibilityIdentifier("assistant.card.\(card.kind)")
     }

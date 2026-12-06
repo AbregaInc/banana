@@ -40,7 +40,7 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         let send = app.buttons["assistant.send"]
         XCTAssertTrue(input.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertFalse(send.isEnabled)
-        input.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { input.tap() }
         let oneLine = input.frame
         let empty = XCTAttachment(screenshot: app.screenshot())
         empty.name = "Banana composer ready"
