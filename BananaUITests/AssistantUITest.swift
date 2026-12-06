@@ -53,6 +53,7 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         XCTAssertGreaterThanOrEqual(send.frame.width, 44)
         XCTAssertGreaterThanOrEqual(send.frame.height, 44)
         XCTAssertTrue(send.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
         XCTAssertEqual(input.value as? String, question)
         let expanded = XCTAttachment(screenshot: app.screenshot())
         expanded.name = "Banana composer with a long draft"

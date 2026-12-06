@@ -71,14 +71,19 @@ struct AgentInputField: View {
         .padding(.leading, DS.Space.l)
         .padding(.trailing, DS.Space.xs)
         .padding(.vertical, DS.Space.xs)
-        .glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
-        #if os(macOS)
-        .overlay {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(focused.wrappedValue ? DS.Palette.accent.opacity(0.65) : DS.Palette.separator)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            shape.fill(.regularMaterial)
+                .overlay { shape.strokeBorder(borderColor) }
                 .allowsHitTesting(false)
         }
+    }
+
+    private var borderColor: Color {
+        #if os(macOS)
+        if focused.wrappedValue { return DS.Palette.accent.opacity(0.65) }
         #endif
+        return DS.Palette.separator
     }
 
     private func actionIcon(_ symbol: String, enabled: Bool) -> some View {
