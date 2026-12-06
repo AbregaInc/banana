@@ -34,6 +34,7 @@ final class GroceriesUITest: XCTestCase {
 
         let add = app.plus("wellness.add")
         add.tap()
+        app.tapShellAddIfShown()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "page.add.list").firstMatch.waitForExistence(timeout: 10))
         let describe = app.buttons.matching(NSPredicate(format: "label == 'Describe'")).firstMatch
         XCTAssertTrue(describe.waitForExistence(timeout: 10), app.debugDescription)

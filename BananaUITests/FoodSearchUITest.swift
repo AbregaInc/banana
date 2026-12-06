@@ -24,6 +24,7 @@ final class FoodSearchUITest: XCTestCase {
         let add = app.buttons["foodText.addItem"]
         if !add.waitForExistence(timeout: 2) { app.swipeUp() }
         add.tap()
+        app.tapShellAddIfShown()
 
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 3))

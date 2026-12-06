@@ -142,7 +142,7 @@ struct AssistantCard: Decodable, Equatable {
 
 struct AssistantCardView: View, Equatable {
     let card: AssistantCard
-    var onPrompt: ((String) -> Void)? = nil
+    var pickSlot: ((AssistantCard.FreeSlot) -> Void)? = nil
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.card == rhs.card
@@ -334,19 +334,20 @@ struct AssistantCardView: View, Equatable {
                 Text("\(slot.durationMinutes) min")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                if onPrompt != nil {
+                if pickSlot != nil, slot.durationMinutes >= 15 {
                     Image(systemName: "plus.circle")
                         .font(.caption)
                         .foregroundStyle(DS.Palette.accent)
                 }
             }
-            if let onPrompt {
+            if let pickSlot, slot.durationMinutes >= 15 {
                 Button {
-                    onPrompt("Add an event on \(slot.date) from \(slot.start) to \(slot.end) ")
+                    pickSlot(slot)
                 } label: {
-                    row
+                    row.frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("assistant.freeSlot")
             } else {
                 row
             }

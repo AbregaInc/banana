@@ -1017,14 +1017,7 @@ private struct PageChromeHost: ViewModifier {
                 }
                 startPicked()
             }) {
-                #if BANANA_AI
-                AssistantView(showsDoneButton: true, panelAddSection: shell.state.tab, pickAdd: { kind in
-                    chrome.pickedAdd = kind
-                    chrome.showAssistant = false
-                })
-                #else
                 AssistantView(showsDoneButton: true)
-                #endif
             }
             #endif
             .sheet(item: Binding(get: { (sidebar && !Self.reviewIsASheet) || !AppSection.review.isShown(with: modules.effectiveChoice) ? nil : chrome.review }, set: { chrome.review = $0 })) { from in
@@ -1036,20 +1029,12 @@ private struct PageChromeHost: ViewModifier {
             .sheet(isPresented: Binding(get: { !sidebar && chrome.showRoutines }, set: { chrome.showRoutines = $0 })) {
                 RoutinesView(showsDoneButton: true).toastHost()
             }
-            #if BANANA_AI
-            .onChange(of: chrome.showAdd) { _, requested in
-                guard requested else { return }
-                chrome.showAdd = false
-                chrome.showAssistant = true
-            }
-            #else
             .sheet(isPresented: $chrome.showAdd, onDismiss: startPicked) {
                 AddList(current: shell.state.tab.tabBarHome) { kind in
                     chrome.pickedAdd = kind
                     chrome.showAdd = false
                 }
             }
-            #endif
             .onChange(of: chrome.review) { _, from in
                 guard sidebar, !Self.reviewIsASheet, let from else { return }
                 chrome.reviewFrom = from

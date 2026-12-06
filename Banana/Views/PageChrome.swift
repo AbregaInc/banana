@@ -217,7 +217,11 @@ private struct AddButton<Items: View>: ViewModifier {
         content.toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { PageChrome.shared.showAssistant = true } label: { BananaAIIcon(placement: .topTrailing, size: 26) }
-                    .accessibilityLabel("Ask or add")
+                    .accessibilityLabel("Ask Banana")
+                    .accessibilityIdentifier("shell.ai")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add", systemImage: "plus") { PageChrome.shared.showAdd = true }
                     .accessibilityIdentifier(identifier)
             }
         }
@@ -406,8 +410,14 @@ final class PageChrome: ObservableObject {
     var reviewFrom: AppSection = .plan
     @Published var showSettings = false
     @Published var showAdd = false
-    var agentPrefill: String?
+    var agentPrefill: (text: String, submit: Bool)?
     @Published var pendingAdd: AddKind?
+    var pendingEventPhrase: String?
+
+    func takeEventPhrase() -> String? {
+        defer { pendingEventPhrase = nil }
+        return pendingEventPhrase
+    }
     var pickedAdd: AddKind?
     @Published var showRoutines = false
     @Published var showAssistant = false

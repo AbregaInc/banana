@@ -5,7 +5,7 @@ final class PiLaunchUITest: XCTestCase {
     func testNormalColdLaunchReachesTheFixedAppWithoutCloudSetup() {
         let app = XCUIApplication()
         app.launch()
-        let add = app.buttons["Ask or add"].firstMatch
+        let add = app.buttons["Ask Banana"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 25), app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["assistant.input"].firstMatch.exists, app.debugDescription)
         XCTAssertFalse(app.alerts["Restore from iCloud?"].exists)
@@ -20,28 +20,139 @@ final class PiLaunchUITest: XCTestCase {
 #endif
 
 final class UnifiedAssistantEntryUITest: XCTestCase {
-    func testDraftSurvivesClosingAndReopening() {
+    override func setUp() { continueAfterFailure = false }
+
+    private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-preview", "--assistant-test-navigation", "--assistant-reset", "--disable-icloud", "-onboardingCompleted", "YES"]
+        app.launchArguments = ["--ui-preview", "--ui-audit", "--assistant-test-navigation", "--assistant-reset",
+                               "--disable-icloud", "--store-capture", "--design-capture", "--tab", "plan", "--plan",
+                               "-onboardingCompleted", "YES", "-finishSetupDismissed", "YES"]
+        app.withoutSpaceSync()
         app.launch()
-        let entry = app.buttons["shell.ai"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 25), app.debugDescription)
-        entry.tap()
+        XCTAssertTrue(app.buttons["shell.ai"].waitForExistence(timeout: 25), app.debugDescription)
+        return app
+    }
+
+    func testCalendarSearchAskAddAndConversationHistory() {
+        let app = launch()
         let input = app.descendants(matching: .any)["assistant.input"].firstMatch
-        XCTAssertTrue(input.waitForExistence(timeout: 15), app.debugDescription)
-        input.tap()
-        input.typeText("Plan tomorrow")
-        app.buttons["sheet.close"].tap()
-        XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.tap()
-        XCTAssertTrue(input.waitForExistence(timeout: 10))
-        XCTAssertEqual(input.value as? String, "Plan tomorrow")
-        let forms = app.buttons["assistant.panel.addForm"]
-        XCTAssertTrue(forms.exists)
-        forms.tap()
-        app.buttons["Event"].firstMatch.tap()
-        XCTAssertTrue(app.textFields["event.title"].waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertFalse(input.exists)
+        let field = app.textFields["shell.field"]
+        let entry = app.buttons["shell.ai"]
+        let options = app.buttons["assistant.options"]
+        let close = app.buttons["sheet.close"].firstMatch
+
+        XCTContext.runActivity(named: "Open Banana directly and send a question") { _ in
+            entry.tap()
+            XCTAssertTrue(input.waitForExistence(timeout: 15))
+            XCTAssertFalse(app.staticTexts["What do you need?"].exists)
+            input.tap()
+            input.typeText("What is on my calendar tomorrow?")
+            let send = app.buttons["assistant.send"]
+            XCTAssertTrue(waitUntil(timeout: 15) { send.isEnabled })
+            send.tap()
+            XCTAssertTrue(app.staticTexts["Tomorrow’s sample calendar has Design sync, Dentist, and Board prep."].waitForExistence(timeout: 15))
+        }
+
+        XCTContext.runActivity(named: "Start a new chat and reopen its predecessor") { _ in
+            input.tap()
+            input.typeText("Unfinished question")
+            options.tap()
+            app.buttons["assistant.new"].tap()
+            let reply = app.staticTexts["Tomorrow’s sample calendar has Design sync, Dentist, and Board prep."]
+            XCTAssertTrue(waitUntil(timeout: 10) { !reply.exists })
+            XCTAssertNotEqual(input.value as? String, "Unfinished question")
+            options.tap()
+            app.buttons["assistant.conversations"].tap()
+            let original = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "What is on my calendar")).firstMatch
+            XCTAssertTrue(original.waitForExistence(timeout: 10), app.debugDescription)
+            original.tap()
+            XCTAssertTrue(reply.waitForExistence(timeout: 10))
+            XCTAssertEqual(input.value as? String, "Unfinished question")
+            close.tap()
+        }
+
+        XCTContext.runActivity(named: "Continue a successful search without selecting the event") { _ in
+            field.tap()
+            XCTAssertTrue(app.buttons["shell.add"].waitForExistence(timeout: 5))
+            field.typeText("Dentist")
+            let hit = app.buttons["shell.hit.plan"].firstMatch
+            XCTAssertTrue(hit.waitForExistence(timeout: 10), app.debugDescription)
+            let ask = app.buttons["shell.ask"]
+            XCTAssertTrue(ask.exists)
+            XCTAssertLessThan(hit.frame.minY, ask.frame.minY)
+            if !ask.isHittable { app.swipeUp() }
+            ask.tap()
+            XCTAssertTrue(input.waitForExistence(timeout: 10))
+            XCTAssertEqual(input.value as? String, "Dentist")
+            XCTAssertFalse(app.descendants(matching: .any)["assistant.eventContext"].exists)
+            close.tap()
+            XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        }
+
+        XCTContext.runActivity(named: "Open the matching appointment and scope Banana to it") { _ in
+            field.tap()
+            field.typeText("Dentist")
+            let match = app.buttons["shell.hit.plan"].firstMatch
+            XCTAssertTrue(match.waitForExistence(timeout: 10))
+            match.tap()
+            let ask = app.buttons["eventDetail.ask"]
+            XCTAssertTrue(ask.waitForExistence(timeout: 15), app.debugDescription)
+            if !ask.isHittable { app.swipeUp() }
+            ask.tap()
+            let scope = app.descendants(matching: .any)["assistant.eventContext"].firstMatch
+            XCTAssertTrue(scope.waitForExistence(timeout: 10))
+            XCTAssertTrue(scope.label.contains("Dentist"))
+            app.buttons.matching(identifier: "sheet.close").allElementsBoundByIndex.last?.tap()
+            XCTAssertTrue(ask.waitForExistence(timeout: 5))
+            close.tap()
+        }
+
+        XCTContext.runActivity(named: "Offer Banana after no matches") { _ in
+            field.tap()
+            field.typeText("Orthodontist")
+            XCTAssertTrue(app.staticTexts["shell.results.none"].waitForExistence(timeout: 10))
+            app.buttons["shell.ask"].tap()
+            XCTAssertTrue(input.waitForExistence(timeout: 10))
+            XCTAssertEqual(input.value as? String, "Orthodontist")
+            close.tap()
+        }
+
+        XCTContext.runActivity(named: "Open a blank event form through Add") { _ in
+            field.tap()
+            app.buttons["shell.add"].tap()
+            let event = app.buttons["mobile.week.add.event"].firstMatch
+            XCTAssertTrue(event.waitForExistence(timeout: 8), app.debugDescription)
+            event.tap()
+            let title = app.textFields["event.title"]
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            XCTAssertNotEqual(title.value as? String, "Dentist")
+            app.buttons["Cancel"].firstMatch.tap()
+        }
+
+        XCTContext.runActivity(named: "Draft an event from words in the same editor") { _ in
+            field.tap()
+            field.typeText("Add Dentist Friday at 4 pm")
+            let draft = app.buttons["shell.draft.event"]
+            XCTAssertTrue(draft.waitForExistence(timeout: 10), app.debugDescription)
+            draft.tap()
+            let title = app.textFields["event.title"]
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            XCTAssertEqual(title.value as? String, "Dentist")
+            XCTAssertTrue(app.buttons["event.save"].exists)
+            app.buttons["Cancel"].firstMatch.tap()
+        }
+
+        XCTContext.runActivity(named: "Send an explicit question from search") { _ in
+            field.tap()
+            field.typeText("When am I free tomorrow?")
+            app.buttons["shell.ask"].tap()
+            let slot = app.buttons["assistant.freeSlot"].firstMatch
+            XCTAssertTrue(slot.waitForExistence(timeout: 15), app.debugDescription)
+            if !slot.isHittable { app.swipeUp() }
+            slot.tap()
+            XCTAssertTrue(app.textFields["event.title"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["event.save"].exists)
+        }
     }
 }
 
@@ -62,7 +173,7 @@ final class AgentInputUITest: XCTestCase {
         send.tap()
     }
     private func openAdd(in app: XCUIApplication) {
-        let add = app.buttons["Ask or add"].firstMatch
+        let add = app.buttons["Ask Banana"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 25), app.debugDescription)
         add.tap()
     }
@@ -181,10 +292,12 @@ final class AssistantUITest: XCTestCase {
         _ = launch(reset: false)
         XCTAssertTrue(app.staticTexts["Local reply: Hello Pi"].waitForExistence(timeout: 15))
         XCTAssertEqual(app.staticTexts.matching(identifier: "Local reply: Hello Pi").count, 1)
+        app.buttons["assistant.options"].tap()
         app.buttons["assistant.new"].tap()
         XCTAssertTrue(waitUntil { !app.staticTexts["Local reply: Hello Pi"].exists })
         send("Another conversation", in: app)
         XCTAssertTrue(app.staticTexts["Local reply: Another conversation"].waitForExistence(timeout: 15))
+        app.buttons["assistant.options"].tap()
         app.buttons["assistant.conversations"].tap()
         let original = app.buttons["assistant.conversation.1"]
         XCTAssertTrue(original.waitForExistence(timeout: 5)); original.tap()
@@ -302,24 +415,15 @@ final class AssistantUITest: XCTestCase {
         XCTAssertTrue(chart.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertEqual(app.switches["assistant.nutrition.weekdays"].value as? String, "1")
         XCTAssertEqual(app.switches["assistant.nutrition.compare"].value as? String, "1")
+        app.buttons["assistant.options"].tap()
         app.buttons["assistant.new"].tap()
         XCTAssertTrue(waitUntil { !chart.exists })
-    }
-
-    func testNutritionShortcutOpensWithoutAnInferenceTurn() {
-        let app = launch()
-        let shortcut = app.buttons["Show my protein this month"]
-        XCTAssertTrue(shortcut.waitForExistence(timeout: 10), app.debugDescription)
-        shortcut.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["assistant.nutrition.chart"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(app.buttons["assistant.stop"].exists)
-        XCTAssertFalse(app.staticTexts["Updated your nutrition view."].exists)
     }
 
     #if PI_DEVELOPMENT
     func testSampleHistoryLoadsOnceAndCanBeRemoved() {
         let app = launch()
-        app.buttons["Show my protein this month"].tap()
+        send("Show my protein this month", in: app)
         let count = app.staticTexts["assistant.test.meals"]
         XCTAssertTrue(count.waitForExistence(timeout: 15), app.debugDescription)
         let before = count.label
@@ -332,6 +436,7 @@ final class AssistantUITest: XCTestCase {
         openSampleData(in: app)
         app.buttons["Load sample meal history"].tap()
         XCTAssertEqual(count.label, loaded)
+        app.buttons["assistant.options"].tap()
         app.buttons["assistant.new"].tap()
         let explore = app.buttons["assistant.samples.explore"]
         XCTAssertTrue(explore.waitForExistence(timeout: 10), app.debugDescription)
@@ -399,7 +504,7 @@ final class AssistantUITest: XCTestCase {
 
     func testNewMealDraftSaveAppearsInExistingNutritionStore() {
         let app = launch()
-        app.buttons["Show my protein this month"].tap()
+        send("Show my protein this month", in: app)
         let count = app.staticTexts["assistant.test.meals"]
         XCTAssertTrue(count.waitForExistence(timeout: 15), app.debugDescription)
         let initial = Int(count.label.split(separator: " ").first ?? "") ?? -1

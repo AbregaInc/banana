@@ -104,6 +104,7 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)
         shot("pad-portrait-notes")
         field.tap()
+        app.tapShellAddIfShown()
         let found = app.buttons["notes.write"].waitForExistence(timeout: 5)
         shot("pad-portrait-notes-add")
         XCTAssertTrue(found, app.debugDescription)

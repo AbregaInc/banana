@@ -418,7 +418,8 @@ final class SmartScheduleStore: ObservableObject {
         let start = Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
         var meeting = MeetingInfo(start: start, end: start.addingTimeInterval(Double(minutes) * 60), coordinate: coordinate,
                                   address: address, isVirtual: address == nil, title: title,
-                                  eventID: "store-\(Occurrence.dayKey(day))-\(title)")
+                                  eventID: GoogleCalendarIDs.eventInfoID(calendarID: String(calendar.dropFirst("google:".count)),
+                                                                         eventID: "store-\(Occurrence.dayKey(day))-\(title)"))
         meeting.calendarID = calendar
         return meeting
     }

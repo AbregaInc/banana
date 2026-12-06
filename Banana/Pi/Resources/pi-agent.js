@@ -31813,6 +31813,15 @@ Email: read_mail_thread is the default tool to find, search, read, summarize, or
             const user = [...transcript.messages].reverse().find((message) => message.role === "user");
             const text2 = typeof user?.content === "string" ? user.content : (user?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
             const last = transcript.messages.filter((message) => message.role !== "system").at(-1);
+            if (text2 === "What is on my calendar tomorrow?") {
+              return fauxAssistantMessage("Tomorrow\u2019s sample calendar has Design sync, Dentist, and Board prep.");
+            }
+            if (text2 === "When am I free tomorrow?") {
+              if (last?.role !== "toolResult") {
+                return fauxAssistantMessage([fauxToolCall("find_free_time", { date: "tomorrow" })], { stopReason: "toolUse" });
+              }
+              return fauxAssistantMessage("These are the openings on your sample calendar.");
+            }
             if (text2 === "Make a meal with 2 eggs and 1 banana") {
               return fauxAssistantMessage(
                 [fauxToolCall("prepare_meal", { title: "Pi UI breakfast", day: "today", foods: [{ name: "eggs", quantity: "2" }, { name: "banana", quantity: "1" }] })],
