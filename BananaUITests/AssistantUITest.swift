@@ -60,7 +60,8 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         add(expanded)
 
         send.tap()
-        XCTAssertTrue(app.staticTexts["Local reply: " + question].waitForExistence(timeout: 15), app.debugDescription)
+        let answer = app.staticTexts.matching(NSPredicate(format: "label == %@", "Local reply: " + question)).firstMatch
+        XCTAssertTrue(answer.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertFalse(app.staticTexts["You"].exists)
         XCTAssertFalse(app.staticTexts["Assistant"].exists)
         let reply = XCTAttachment(screenshot: app.screenshot())
