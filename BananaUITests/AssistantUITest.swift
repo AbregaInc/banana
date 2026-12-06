@@ -141,18 +141,20 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
             XCTAssertTrue(app.buttons["event.save"].exists)
             app.buttons["Cancel"].firstMatch.tap()
         }
+    }
 
-        XCTContext.runActivity(named: "Send an explicit question from search") { _ in
-            field.tap()
-            field.typeText("When am I free tomorrow?")
-            app.buttons["shell.ask"].tap()
-            let slot = app.buttons["assistant.freeSlot"].firstMatch
-            XCTAssertTrue(slot.waitForExistence(timeout: 15), app.debugDescription)
-            if !slot.isHittable { app.swipeUp() }
-            slot.tap()
-            XCTAssertTrue(app.textFields["event.title"].waitForExistence(timeout: 10))
-            XCTAssertTrue(app.buttons["event.save"].exists)
-        }
+    func testFreeTimeQuestionOpensAnEventDraft() {
+        let app = launch()
+        let field = app.textFields["shell.field"]
+        field.tap()
+        field.typeText("When am I free tomorrow?")
+        app.buttons["shell.ask"].tap()
+        let slot = app.buttons["assistant.freeSlot"].firstMatch
+        XCTAssertTrue(slot.waitForExistence(timeout: 15), app.debugDescription)
+        if !slot.isHittable { app.swipeUp() }
+        slot.tap()
+        XCTAssertTrue(app.textFields["event.title"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["event.save"].exists)
     }
 }
 

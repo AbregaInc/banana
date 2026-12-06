@@ -363,6 +363,7 @@ struct EventDetailView: View {
 
     private func reload() async {
         #if DEBUG
+        if SmartScheduleStore.isStoreCapture { return }
         if ProcessInfo.processInfo.arguments.contains("--event-detail-links") {
             notesText = Self.linkified("""
             Agenda: https://docs.example.com/review
