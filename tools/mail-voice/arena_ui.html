@@ -1,0 +1,1206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mail Voice A/B Arena</title>
+<style>
+  :root {
+    --bg: #f6f5f1;
+    --surface: #ffffff;
+    --surface-muted: #f0eee8;
+    --surface-you: #eef6ff;
+    --border: #e2dfd7;
+    --border-strong: #c9c4b8;
+    --ink: #18181b;
+    --ink-muted: #57534e;
+    --accent: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --good: #15803d;
+    --good-soft: #ecfdf5;
+    --bad: #b91c1c;
+    --bad-soft: #fef2f2;
+    --tie: #6d28d9;
+    --tie-soft: #f5f3ff;
+    --radius: 12px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(246, 245, 241, 0.94);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .brand h1 {
+    font-size: 16px;
+    font-weight: 650;
+    margin: 0;
+    letter-spacing: -0.01em;
+  }
+  .pill {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--ink-muted);
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .tabs {
+    display: inline-flex;
+    background: var(--surface-muted);
+    padding: 3px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    padding: 5px 12px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--ink-muted);
+    cursor: pointer;
+  }
+  .tab-btn.active {
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+  button.nav-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+    padding: 6px 11px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button.nav-btn:hover:not(:disabled) { border-color: var(--border-strong); background: #fffefb; }
+  button.nav-btn:disabled { opacity: 0.4; cursor: default; }
+  label.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    cursor: pointer;
+    user-select: none;
+    padding: 4px 8px;
+    border-radius: 8px;
+  }
+  main {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 24px 64px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  }
+  .thread-panel {
+    padding: 18px 20px;
+    margin-bottom: 18px;
+  }
+  .thread-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 14px;
+  }
+  .thread-subject {
+    font-size: 17px;
+    font-weight: 650;
+    margin: 0 0 4px 0;
+    letter-spacing: -0.01em;
+  }
+  .thread-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--ink-muted);
+  }
+  .thread-messages {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .msg-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    background: #fcfbf9;
+  }
+  .msg-card.from-me {
+    background: var(--surface-you);
+    border-color: #cfe0f7;
+  }
+  .msg-card.latest-inbound {
+    background: #ffffff;
+    border-color: var(--border-strong);
+  }
+  .msg-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    margin-bottom: 6px;
+  }
+  .msg-sender {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .msg-email {
+    color: var(--ink-muted);
+    font-weight: 400;
+  }
+  .you-badge {
+    font-size: 11px;
+    font-weight: 600;
+    background: #dbeafe;
+    color: #1e40af;
+    padding: 1px 7px;
+    border-radius: 999px;
+    margin-left: 6px;
+  }
+  .msg-time {
+    color: var(--ink-muted);
+    font-size: 12px;
+  }
+  .msg-body {
+    font-size: 14px;
+    line-height: 1.56;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: #27272a;
+  }
+  .msg-body.clamped {
+    max-height: 150px;
+    overflow: hidden;
+    position: relative;
+  }
+  .expand-link {
+    margin-top: 6px;
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .spark-bar {
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: 9px;
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+  }
+  .spark-label {
+    font-size: 11.5px;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    margin-right: 6px;
+  }
+  .owner-box {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: 9px;
+    background: #fefce8;
+    border: 1px solid #fde68a;
+    font-size: 13.5px;
+    white-space: pre-wrap;
+  }
+  .ab-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 820px) {
+    .ab-grid { grid-template-columns: 1fr; }
+  }
+  .draft-card {
+    padding: 16px 18px;
+    cursor: pointer;
+    transition: border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+    display: flex;
+    flex-direction: column;
+    min-height: 170px;
+    border: 2px solid var(--border);
+  }
+  .draft-card:hover { border-color: var(--border-strong); }
+  .draft-card.selected-win {
+    border-color: var(--good);
+    background: var(--good-soft);
+  }
+  .draft-card.selected-equal {
+    border-color: var(--tie);
+    background: var(--tie-soft);
+  }
+  .draft-card.selected-bad {
+    border-color: var(--bad);
+    background: var(--bad-soft);
+  }
+  .draft-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(0,0,0,0.06);
+  }
+  .draft-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  .draft-body {
+    font-size: 14.5px;
+    line-height: 1.62;
+    white-space: pre-wrap;
+    word-break: break-word;
+    flex: 1;
+  }
+  .vote-panel {
+    padding: 18px 20px;
+  }
+  .choice-row {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 820px) {
+    .choice-row { grid-template-columns: repeat(2, 1fr); }
+  }
+  .choice-btn {
+    border: 1.5px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 10px;
+    padding: 11px 12px;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .choice-btn:hover { background: var(--surface-muted); }
+  .choice-btn kbd {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-muted);
+    color: var(--ink-muted);
+  }
+  .choice-btn.active-a, .choice-btn.active-b {
+    border-color: var(--good);
+    background: var(--good-soft);
+    color: #14532d;
+  }
+  .choice-btn.active-equal {
+    border-color: var(--tie);
+    background: var(--tie-soft);
+    color: #4c1d95;
+  }
+  .choice-btn.active-bad {
+    border-color: var(--bad);
+    background: var(--bad-soft);
+    color: #7f1d1d;
+  }
+  .choice-btn.active-intent {
+    border-color: #d97706;
+    background: #fffbeb;
+    color: #92400e;
+  }
+  .intent-hint {
+    margin: 0 0 12px 0;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+    font-size: 12.5px;
+  }
+  .tags-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-bottom: 14px;
+  }
+  .tag-pill {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink-muted);
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .tag-pill:hover { border-color: var(--border-strong); color: var(--ink); }
+  .tag-pill.selected.pos {
+    background: var(--good-soft);
+    border-color: var(--good);
+    color: #14532d;
+  }
+  .tag-pill.selected.neg {
+    background: var(--bad-soft);
+    border-color: var(--bad);
+    color: #7f1d1d;
+  }
+  .feedback-grid {
+    display: block;
+    margin-bottom: 14px;
+  }
+  .field-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    margin-bottom: 5px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 68px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    font-family: var(--font);
+    font-size: 13.5px;
+    resize: vertical;
+    background: #ffffff;
+    color: var(--ink);
+  }
+  textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.12);
+  }
+  .submit-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .btn-primary {
+    border: none;
+    background: var(--ink);
+    color: #ffffff;
+    padding: 10px 18px;
+    border-radius: 9px;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-primary:hover:not(:disabled) { opacity: 0.9; }
+  .btn-primary:disabled { opacity: 0.35; cursor: default; }
+  .reveal-banner {
+    margin-top: 12px;
+    padding: 10px 14px;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    border: 1px solid #bfdbfe;
+    font-size: 13px;
+    color: #1e3a8a;
+  }
+  .section-title {
+    font-size: 15px;
+    font-weight: 650;
+    margin: 0 0 12px 0;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  th {
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+  .hidden { display: none !important; }
+  .status-toast {
+    font-size: 12.5px;
+    color: var(--good);
+    font-weight: 550;
+  }
+  .mono-path {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--surface-muted);
+    padding: 2px 6px;
+    border-radius: 5px;
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Mail Voice A/B Arena</h1>
+      <span id="progress-pill" class="pill">Loading…</span>
+      <span id="round-pill" class="pill"></span>
+    </div>
+    <div class="controls">
+      <div class="tabs">
+        <button id="tab-review" class="tab-btn active" type="button">Review</button>
+        <button id="tab-leaderboard" class="tab-btn" type="button">Leaderboard</button>
+      </div>
+      <label class="toggle">
+        <input id="reveal-toggle" type="checkbox">
+        Reveal models after vote
+      </label>
+      <button id="btn-prev" class="nav-btn" type="button">← Prev</button>
+      <button id="btn-next-unvoted" class="nav-btn" type="button">Next unvoted</button>
+      <button id="btn-next" class="nav-btn" type="button">Next →</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-review">
+      <div id="thread-panel" class="card thread-panel">
+        <div class="thread-header">
+          <div>
+            <h2 id="thread-subject" class="thread-subject">Loading thread…</h2>
+            <div id="thread-meta" class="thread-meta"></div>
+          </div>
+          <div>
+            <button id="btn-peek-owner" class="nav-btn" type="button">Peek at what I actually sent</button>
+          </div>
+        </div>
+        <div id="thread-messages" class="thread-messages"></div>
+        <div class="spark-bar">
+          <div><span class="spark-label" id="spark-label">Your rough note</span><span id="spark-text"></span></div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="status-toast" class="status-toast"></span>
+            <button id="btn-flag-intent" class="nav-btn" type="button" style="font-size:12px; padding:4px 9px;">Flag wrong intent</button>
+          </div>
+        </div>
+        <div id="owner-reply-box" class="owner-box hidden"></div>
+      </div>
+
+      <div class="ab-grid">
+        <div id="card-a" class="card draft-card" tabindex="0">
+          <div class="draft-head">
+            <span class="draft-title">Response A <span id="badge-model-a" class="pill hidden"></span></span>
+            <span id="words-a" class="pill"></span>
+          </div>
+          <div id="text-a" class="draft-body"></div>
+        </div>
+
+        <div id="card-b" class="card draft-card" tabindex="0">
+          <div class="draft-head">
+            <span class="draft-title">Response B <span id="badge-model-b" class="pill hidden"></span></span>
+            <span id="words-b" class="pill"></span>
+          </div>
+          <div id="text-b" class="draft-body"></div>
+        </div>
+      </div>
+
+      <div class="card vote-panel">
+        <div class="choice-row">
+          <button class="choice-btn" data-choice="a" type="button">A is better <kbd>1</kbd></button>
+          <button class="choice-btn" data-choice="b" type="button">B is better <kbd>2</kbd></button>
+          <button class="choice-btn" data-choice="equal" type="button">They're equal <kbd>3</kbd></button>
+          <button class="choice-btn" data-choice="both_bad" type="button">Both are bad <kbd>4</kbd></button>
+          <button class="choice-btn" data-choice="bad_intent" type="button">Intent is wrong <kbd>5</kbd></button>
+        </div>
+
+        <div id="intent-hint" class="intent-hint hidden">Excludes this email from voice scoring &amp; KTO, skips its remaining pairs, and logs your note for fixing intent extraction.</div>
+
+        <div id="tags-wrap" class="tags-wrap"></div>
+
+        <div class="feedback-grid">
+          <div>
+            <label class="field-label" for="note-input">Feedback note (optional — both_bad auto-uses your sent reply as +1 target)</label>
+            <textarea id="note-input" placeholder="What felt natural or off about either draft?"></textarea>
+          </div>
+        </div>
+
+        <div class="submit-row">
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button id="btn-submit" class="btn-primary" type="button" disabled>Save Vote &amp; Next (Enter)</button>
+            <button id="btn-undo" class="nav-btn hidden" type="button">Undo vote</button>
+          </div>
+          <span style="font-size:12px; color:var(--ink-muted);">Shortcuts: 1–5 pick · Enter / Cmd+Enter submit · ←/→ navigate</span>
+        </div>
+
+        <div id="reveal-banner" class="reveal-banner hidden"></div>
+      </div>
+    </section>
+
+    <section id="view-leaderboard" class="hidden">
+      <div class="card" style="padding:18px 20px; margin-bottom:16px;">
+        <h2 class="section-title">Blind Human Preference Leaderboard</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Model</th>
+                <th>Elo</th>
+                <th>Win Rate</th>
+                <th>Good (Win+Eq)</th>
+                <th>Both Bad</th>
+                <th>W / Eq / L / BB</th>
+                <th>Top Feedback Tags</th>
+              </tr>
+            </thead>
+            <tbody id="lb-models-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="lb-modes-card" class="card hidden" style="padding:18px 20px; margin-bottom:16px;">
+        <h2 class="section-title">Performance by Mode (Autonomous vs Interactive)</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Mode</th>
+                <th>Model</th>
+                <th>Win Rate</th>
+                <th>Good (Win+Eq)</th>
+                <th>Both Bad</th>
+                <th>W / Eq / L / BB</th>
+              </tr>
+            </thead>
+            <tbody id="lb-modes-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="padding:18px 20px; margin-bottom:16px;">
+        <h2 class="section-title">Head-to-Head Matchups</h2>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Matchup</th>
+                <th>Left Wins</th>
+                <th>Equal</th>
+                <th>Right Wins</th>
+                <th>Both Bad</th>
+              </tr>
+            </thead>
+            <tbody id="lb-matchups-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="padding:18px 20px; margin-bottom:16px;">
+        <h2 class="section-title">Live KTO Training Export</h2>
+        <div id="lb-export-info" style="font-size:13.5px;"></div>
+      </div>
+
+      <div class="card" style="padding:18px 20px;">
+        <h2 class="section-title">Recent Feedback Notes</h2>
+        <div id="lb-notes-list"></div>
+      </div>
+    </section>
+  </main>
+
+<script>
+const appState = {
+  pairs: [],
+  tagOptions: [],
+  progress: {},
+  currentIndex: 0,
+  draftChoice: null,
+  draftTags: new Set(),
+  revealAfterVote: false,
+  ownerPeeks: {},
+};
+
+const el = (id) => document.getElementById(id);
+
+function countWords(text) {
+  const s = (text || "").trim();
+  return s ? s.split(/\s+/).length : 0;
+}
+
+function formatTime(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function registerLabel(reg) {
+  if (reg === "directRecipient") return "Direct correspondent";
+  if (reg === "sameDomain") return "Same organization";
+  return "External / general";
+}
+
+function currentPair() {
+  return appState.pairs[appState.currentIndex] || null;
+}
+
+function firstUnvotedIndex(startFrom = 0) {
+  for (let i = startFrom; i < appState.pairs.length; i++) {
+    if (!appState.pairs[i].vote) return i;
+  }
+  for (let i = 0; i < startFrom; i++) {
+    if (!appState.pairs[i].vote) return i;
+  }
+  return 0;
+}
+
+function syncDraftFromCurrentPair() {
+  const pair = currentPair();
+  if (!pair) return;
+  if (pair.vote) {
+    appState.draftChoice = pair.vote.choice;
+    appState.draftTags = new Set(pair.vote.tags || []);
+    el("note-input").value = pair.vote.note || "";
+  } else {
+    appState.draftChoice = null;
+    appState.draftTags = new Set();
+    el("note-input").value = "";
+  }
+}
+
+function renderTopbar() {
+  const p = appState.progress || {};
+  const pair = currentPair();
+  el("progress-pill").textContent = `${p.voted_count || 0} / ${p.total_pairs || 0} voted`;
+  if (pair) {
+    el("round-pill").textContent = `Card ${appState.currentIndex + 1} · Round ${pair.round} · ${pair.eval_id}`;
+  } else {
+    el("round-pill").textContent = "";
+  }
+  el("btn-prev").disabled = appState.currentIndex <= 0;
+  el("btn-next").disabled = appState.currentIndex >= appState.pairs.length - 1;
+}
+
+function renderThread() {
+  const pair = currentPair();
+  if (!pair) return;
+  el("thread-subject").textContent = pair.subject || "Email thread";
+  const recipientDisplay = pair.recipient || "correspondent";
+  el("thread-meta").innerHTML = "";
+  const mode = pair.mode || "interactive";
+  const modeSpan = document.createElement("span");
+  modeSpan.className = "pill";
+  modeSpan.textContent = mode === "autonomous" ? "Autonomous · zero-spark" : "Interactive · short note";
+  const recSpan = document.createElement("span");
+  recSpan.className = "pill";
+  recSpan.textContent = `To: ${recipientDisplay}`;
+  const regSpan = document.createElement("span");
+  regSpan.className = "pill";
+  regSpan.textContent = registerLabel(pair.register);
+  const countSpan = document.createElement("span");
+  countSpan.className = "pill";
+  countSpan.textContent = `${(pair.messages || []).length} prior msg${(pair.messages || []).length === 1 ? "" : "s"}`;
+  el("thread-meta").append(modeSpan, recSpan, regSpan, countSpan);
+
+  const container = el("thread-messages");
+  container.innerHTML = "";
+  const msgs = pair.messages || [];
+  msgs.forEach((m, idx) => {
+    const isLatest = idx === msgs.length - 1;
+    const card = document.createElement("div");
+    card.className = "msg-card" + (m.is_from_me ? " from-me" : "") + (isLatest ? " latest-inbound" : "");
+
+    const head = document.createElement("div");
+    head.className = "msg-head";
+    const leftHead = document.createElement("div");
+    const senderEl = document.createElement("span");
+    senderEl.className = "msg-sender";
+    senderEl.textContent = m.sender || "Sender";
+    leftHead.appendChild(senderEl);
+    if (m.sender_email && m.sender_email !== m.sender) {
+      const emailEl = document.createElement("span");
+      emailEl.className = "msg-email";
+      emailEl.textContent = ` <${m.sender_email}>`;
+      leftHead.appendChild(emailEl);
+    }
+    if (m.is_from_me) {
+      const youEl = document.createElement("span");
+      youEl.className = "you-badge";
+      youEl.textContent = "You";
+      leftHead.appendChild(youEl);
+    }
+    const timeEl = document.createElement("span");
+    timeEl.className = "msg-time";
+    timeEl.textContent = formatTime(m.timestamp_millis);
+    head.append(leftHead, timeEl);
+
+    const bodyEl = document.createElement("div");
+    const shouldClamp = !isLatest && (m.body || "").length > 420;
+    bodyEl.className = "msg-body" + (shouldClamp ? " clamped" : "");
+    bodyEl.textContent = m.body || "";
+
+    card.append(head, bodyEl);
+    if (shouldClamp) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "expand-link";
+      toggle.textContent = "Show full earlier message";
+      toggle.onclick = () => {
+        const clamped = bodyEl.classList.toggle("clamped");
+        toggle.textContent = clamped ? "Show full earlier message" : "Collapse earlier message";
+      };
+      card.appendChild(toggle);
+    }
+    container.appendChild(card);
+  });
+
+  const mode = pair.mode || "interactive";
+  if (mode === "autonomous") {
+    el("spark-label").textContent = "Autonomous";
+    el("spark-text").textContent = "No intent hint given — model drafted from thread alone";
+    el("btn-flag-intent").classList.add("hidden");
+  } else {
+    el("spark-label").textContent = "Your rough note";
+    el("spark-text").textContent = pair.spark || "";
+    el("btn-flag-intent").classList.remove("hidden");
+  }
+  renderOwnerBox();
+}
+
+function renderOwnerBox() {
+  const pair = currentPair();
+  const ownerBox = el("owner-reply-box");
+  if (!pair) {
+    ownerBox.classList.add("hidden");
+    ownerBox.textContent = "";
+    return;
+  }
+  const peeked = appState.ownerPeeks[pair.eval_id];
+  const autoRevealOwner = appState.revealAfterVote && pair.vote && pair.revealed && pair.revealed.owner_reply !== undefined;
+  if (peeked !== undefined || autoRevealOwner) {
+    const text = peeked !== undefined ? peeked : (pair.revealed.owner_reply || "");
+    ownerBox.classList.remove("hidden");
+    ownerBox.textContent = "What you actually sent:\n\n" + (text || "(empty)");
+  } else {
+    ownerBox.classList.add("hidden");
+    ownerBox.textContent = "";
+  }
+}
+
+function renderDraftsAndControls() {
+  const pair = currentPair();
+  if (!pair) return;
+  el("text-a").textContent = pair.left_text || "";
+  el("text-b").textContent = pair.right_text || "";
+  el("words-a").textContent = `${countWords(pair.left_text)}w`;
+  el("words-b").textContent = `${countWords(pair.right_text)}w`;
+
+  const cardA = el("card-a");
+  const cardB = el("card-b");
+  cardA.className = "card draft-card";
+  cardB.className = "card draft-card";
+
+  if (appState.draftChoice === "a") cardA.classList.add("selected-win");
+  if (appState.draftChoice === "b") cardB.classList.add("selected-win");
+  if (appState.draftChoice === "equal") {
+    cardA.classList.add("selected-equal");
+    cardB.classList.add("selected-equal");
+  }
+  if (appState.draftChoice === "both_bad") {
+    cardA.classList.add("selected-bad");
+    cardB.classList.add("selected-bad");
+  }
+
+  document.querySelectorAll(".choice-btn").forEach((btn) => {
+    const ch = btn.dataset.choice;
+    btn.classList.remove("active-a", "active-b", "active-equal", "active-bad", "active-intent");
+    if (ch === appState.draftChoice) {
+      if (ch === "a") btn.classList.add("active-a");
+      else if (ch === "b") btn.classList.add("active-b");
+      else if (ch === "equal") btn.classList.add("active-equal");
+      else if (ch === "both_bad") btn.classList.add("active-bad");
+      else if (ch === "bad_intent") btn.classList.add("active-intent");
+    }
+  });
+
+  const mode = pair.mode || "interactive";
+  const badIntentBtn = document.querySelector('.choice-btn[data-choice="bad_intent"]');
+  if (badIntentBtn) badIntentBtn.classList.toggle("hidden", mode === "autonomous");
+
+  el("intent-hint").classList.toggle("hidden", appState.draftChoice !== "bad_intent");
+  el("note-input").placeholder = appState.draftChoice === "bad_intent"
+    ? "What did the intent note get wrong compared to the thread?"
+    : "What felt natural or off about either draft?";
+
+  const tagsWrap = el("tags-wrap");
+  tagsWrap.innerHTML = "";
+  appState.tagOptions.forEach((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tag-pill " + opt.polarity + (appState.draftTags.has(opt.id) ? " selected" : "");
+    btn.textContent = opt.label;
+    btn.onclick = () => {
+      if (appState.draftTags.has(opt.id)) appState.draftTags.delete(opt.id);
+      else appState.draftTags.add(opt.id);
+      renderDraftsAndControls();
+    };
+    tagsWrap.appendChild(btn);
+  });
+
+  el("btn-submit").disabled = !appState.draftChoice;
+  el("btn-submit").textContent = pair.vote ? "Update Vote & Next (Enter)" : "Save Vote & Next (Enter)";
+  el("btn-undo").classList.toggle("hidden", !pair.vote);
+  renderOwnerBox();
+
+  const badgeA = el("badge-model-a");
+  const badgeB = el("badge-model-b");
+  const revealBanner = el("reveal-banner");
+  if (appState.revealAfterVote && pair.vote && pair.revealed) {
+    badgeA.textContent = pair.revealed.left_label;
+    badgeB.textContent = pair.revealed.right_label;
+    badgeA.classList.remove("hidden");
+    badgeB.classList.remove("hidden");
+    revealBanner.classList.remove("hidden");
+    revealBanner.textContent = `Revealed: A = ${pair.revealed.left_label} · B = ${pair.revealed.right_label}`;
+  } else {
+    badgeA.classList.add("hidden");
+    badgeB.classList.add("hidden");
+    revealBanner.classList.add("hidden");
+  }
+}
+
+function renderAll() {
+  renderTopbar();
+  renderThread();
+  renderDraftsAndControls();
+}
+
+function selectChoice(choice) {
+  appState.draftChoice = choice;
+  renderDraftsAndControls();
+}
+
+function goToIndex(idx) {
+  if (idx < 0 || idx >= appState.pairs.length) return;
+  appState.currentIndex = idx;
+  el("status-toast").textContent = "";
+  syncDraftFromCurrentPair();
+  renderAll();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function submitCurrentVote() {
+  const pair = currentPair();
+  if (!pair || !appState.draftChoice) return;
+  const payload = {
+    pair_id: pair.pair_id,
+    choice: appState.draftChoice,
+    tags: Array.from(appState.draftTags),
+    note: el("note-input").value,
+    rewrite: "",
+  };
+  const resp = await fetch("/api/vote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await resp.json();
+  if (!data.ok) return;
+  pair.vote = data.vote;
+  pair.revealed = data.revealed;
+  for (const pv of data.propagated_votes || []) {
+    const target = appState.pairs.find((p) => p.pair_id === pv.pair_id);
+    if (target) target.vote = pv;
+  }
+  appState.progress = data.progress;
+  el("status-toast").textContent = "Saved";
+
+  if (appState.revealAfterVote) {
+    renderAll();
+    return;
+  }
+  const nextIdx = firstUnvotedIndex(Math.min(appState.currentIndex + 1, appState.pairs.length - 1));
+  if (nextIdx !== appState.currentIndex || appState.pairs[nextIdx].vote) {
+    if (!appState.pairs[nextIdx].vote) {
+      goToIndex(nextIdx);
+    } else if (appState.currentIndex < appState.pairs.length - 1) {
+      goToIndex(appState.currentIndex + 1);
+    } else {
+      renderAll();
+    }
+  } else {
+    renderAll();
+  }
+}
+
+async function undoCurrentVote() {
+  const pair = currentPair();
+  if (!pair || !pair.vote) return;
+  const resp = await fetch("/api/unvote", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pair_id: pair.pair_id }),
+  });
+  const data = await resp.json();
+  if (!data.ok) return;
+  const cleared = new Set(data.cleared_pair_ids || [pair.pair_id]);
+  appState.pairs.forEach((p) => {
+    if (cleared.has(p.pair_id)) {
+      p.vote = null;
+      delete p.revealed;
+    }
+  });
+  appState.progress = data.progress;
+  syncDraftFromCurrentPair();
+  renderAll();
+}
+
+async function peekOwnerReply() {
+  const pair = currentPair();
+  if (!pair) return;
+  if (appState.ownerPeeks[pair.eval_id] !== undefined) {
+    delete appState.ownerPeeks[pair.eval_id];
+    renderThread();
+    return;
+  }
+  const resp = await fetch("/api/owner?eval_id=" + encodeURIComponent(pair.eval_id));
+  const data = await resp.json();
+  appState.ownerPeeks[pair.eval_id] = data.owner_reply || "";
+  renderThread();
+}
+
+async function loadLeaderboard() {
+  const resp = await fetch("/api/leaderboard");
+  const data = await resp.json();
+
+  const modelsBody = el("lb-models-body");
+  modelsBody.innerHTML = "";
+  (data.models || []).forEach((m, idx) => {
+    const tr = document.createElement("tr");
+    const tagStr = (m.top_tags || []).map((t) => `${t.tag} (${t.count})`).join(", ") || "—";
+    tr.innerHTML = `
+      <td><strong>${idx + 1}</strong></td>
+      <td><strong>${m.label}</strong></td>
+      <td><strong>${m.elo}</strong></td>
+      <td>${(m.win_rate * 100).toFixed(1)}%</td>
+      <td>${(m.good_rate * 100).toFixed(1)}%</td>
+      <td>${(m.both_bad_rate * 100).toFixed(1)}%</td>
+      <td>${m.wins}-${m.equal}-${m.losses}-${m.both_bad}</td>
+      <td style="font-size:12px; color:var(--ink-muted);"></td>
+    `;
+    tr.lastElementChild.textContent = tagStr;
+    modelsBody.appendChild(tr);
+  });
+
+  const modesCard = el("lb-modes-card");
+  const modesBody = el("lb-modes-body");
+  modesBody.innerHTML = "";
+  const byMode = data.by_mode || {};
+  const modeKeys = Object.keys(byMode);
+  if (modeKeys.length) {
+    modesCard.classList.remove("hidden");
+    modeKeys.forEach((modeKey) => {
+      const rows = byMode[modeKey] || [];
+      rows.forEach((m) => {
+        const tr = document.createElement("tr");
+        const modeText = modeKey === "autonomous" ? "Autonomous (zero-spark)" : "Interactive (short note)";
+        tr.innerHTML = `
+          <td>${modeText}</td>
+          <td><strong>${m.label}</strong></td>
+          <td>${(m.win_rate * 100).toFixed(1)}%</td>
+          <td>${(m.good_rate * 100).toFixed(1)}%</td>
+          <td>${(m.both_bad_rate * 100).toFixed(1)}%</td>
+          <td>${m.wins}-${m.equal}-${m.losses}-${m.both_bad}</td>
+        `;
+        modesBody.appendChild(tr);
+      });
+    });
+  } else {
+    modesCard.classList.add("hidden");
+  }
+
+  const matchupsBody = el("lb-matchups-body");
+  matchupsBody.innerHTML = "";
+  (data.matchups || []).forEach((mu) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><strong>${mu.label_a}</strong> vs <strong>${mu.label_b}</strong></td>
+      <td>${mu.a_wins}</td>
+      <td>${mu.equal}</td>
+      <td>${mu.b_wins}</td>
+      <td>${mu.both_bad}</td>
+    `;
+    matchupsBody.appendChild(tr);
+  });
+
+  const p = data.progress || {};
+  el("lb-export-info").innerHTML = `
+    <div><strong>${p.voted_count || 0}</strong> human comparisons logged -> <strong>${p.kto_total_records || 0}</strong> KTO training records (<strong>+${p.kto_positive_count || 0}</strong> desirable / <strong>-${p.kto_negative_count || 0}</strong> undesirable). Excluded (wrong intent): <strong>${p.bad_intent_emails || 0}</strong> email(s).</div>
+    <div style="margin-top:8px;">Export path: <span class="mono-path"></span></div>
+  `;
+  el("lb-export-info").querySelector(".mono-path").textContent = p.kto_export_path || "";
+
+  const notesDiv = el("lb-notes-list");
+  notesDiv.innerHTML = "";
+  const notes = data.recent_notes || [];
+  if (!notes.length) {
+    notesDiv.textContent = "No notes or tags logged yet.";
+    notesDiv.style.color = "var(--ink-muted)";
+  } else {
+    notesDiv.style.color = "var(--ink)";
+    notes.forEach((n) => {
+      const box = document.createElement("div");
+      box.style.padding = "10px 0";
+      box.style.borderBottom = "1px solid var(--border)";
+      const header = document.createElement("div");
+      header.style.fontSize = "12.5px";
+      header.style.fontWeight = "600";
+      header.textContent = `${n.eval_id} · ${n.left_label} vs ${n.right_label} -> ${n.choice.toUpperCase()}`;
+      box.appendChild(header);
+      if (n.tags && n.tags.length) {
+        const tg = document.createElement("div");
+        tg.style.fontSize = "12px";
+        tg.style.color = "var(--ink-muted)";
+        tg.textContent = "Tags: " + n.tags.join(", ");
+        box.appendChild(tg);
+      }
+      if (n.note) {
+        const nt = document.createElement("div");
+        nt.style.fontSize = "13px";
+        nt.style.marginTop = "4px";
+        nt.textContent = "Note: " + n.note;
+        box.appendChild(nt);
+      }
+      if (n.rewrite) {
+        const rw = document.createElement("div");
+        rw.style.fontSize = "13px";
+        rw.style.marginTop = "4px";
+        rw.textContent = "Rewrite (+1): " + n.rewrite;
+        box.appendChild(rw);
+      }
+      notesDiv.appendChild(box);
+    });
+  }
+}
+
+async function init() {
+  const resp = await fetch("/api/state");
+  const data = await resp.json();
+  appState.pairs = data.pairs || [];
+  appState.tagOptions = data.tag_options || [];
+  appState.progress = data.progress || {};
+  appState.currentIndex = firstUnvotedIndex(0);
+  syncDraftFromCurrentPair();
+  renderAll();
+}
+
+el("card-a").onclick = () => selectChoice("a");
+el("card-b").onclick = () => selectChoice("b");
+document.querySelectorAll(".choice-btn").forEach((btn) => {
+  btn.onclick = () => selectChoice(btn.dataset.choice);
+});
+el("btn-submit").onclick = submitCurrentVote;
+el("btn-undo").onclick = undoCurrentVote;
+el("btn-peek-owner").onclick = peekOwnerReply;
+el("btn-flag-intent").onclick = () => {
+  selectChoice("bad_intent");
+  el("note-input").focus();
+};
+el("btn-prev").onclick = () => goToIndex(appState.currentIndex - 1);
+el("btn-next").onclick = () => goToIndex(appState.currentIndex + 1);
+el("btn-next-unvoted").onclick = () => goToIndex(firstUnvotedIndex(Math.min(appState.currentIndex + 1, appState.pairs.length - 1)));
+el("reveal-toggle").onchange = (e) => {
+  appState.revealAfterVote = !!e.target.checked;
+  renderAll();
+};
+el("tab-review").onclick = () => {
+  el("tab-review").classList.add("active");
+  el("tab-leaderboard").classList.remove("active");
+  el("view-review").classList.remove("hidden");
+  el("view-leaderboard").classList.add("hidden");
+};
+el("tab-leaderboard").onclick = async () => {
+  el("tab-leaderboard").classList.add("active");
+  el("tab-review").classList.remove("active");
+  el("view-leaderboard").classList.remove("hidden");
+  el("view-review").classList.add("hidden");
+  await loadLeaderboard();
+};
+
+document.addEventListener("keydown", (e) => {
+  const inInput = e.target && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT");
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    e.preventDefault();
+    submitCurrentVote();
+    return;
+  }
+  if (inInput) return;
+  if (e.key === "1") selectChoice("a");
+  else if (e.key === "2") selectChoice("b");
+  else if (e.key === "3") selectChoice("equal");
+  else if (e.key === "4") selectChoice("both_bad");
+  else if (e.key === "5" && (currentPair()?.mode || "interactive") !== "autonomous") selectChoice("bad_intent");
+  else if (e.key === "Enter" && appState.draftChoice) {
+    e.preventDefault();
+    submitCurrentVote();
+  }
+  else if (e.key === "ArrowLeft") goToIndex(appState.currentIndex - 1);
+  else if (e.key === "ArrowRight") goToIndex(appState.currentIndex + 1);
+});
+
+init();
+</script>
+</body>
+</html>

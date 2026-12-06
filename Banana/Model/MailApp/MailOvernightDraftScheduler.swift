@@ -120,11 +120,43 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     let recipients = MailReplyRules.recipients(for: .reply(to: anchor), original: latest, myAddresses: addresses)
                     guard !recipients.to.isEmpty else { reviewed(); continue }
                     let context = Self.context(conversation, latest: latest, identity: identity, recipients: recipients, body: body)
+                    let quotedText = context.quote.flatMap(\.text).map { MailPlainText.string($0) } ?? ""
+                    let voiceProfile: MailVoiceProfile?
+                    do {
+                        voiceProfile = try await source.voiceProfile(
+                            for: conversation.id,
+                            recipients: recipients.to.map(\.address) + recipients.cc.map(\.address)
+                        )
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        voiceProfile = nil
+                    }
                     let run: MailAIRun
                     do {
                         let writer = makeWriter?() ?? MailAIModel.current()
-                        run = try await MailDraftAssistant.replyRun(instruction: "Draft a reply to the selected message.",
-                            context: context, body: "", source: source, thinking: .low, model: writer)
+                        run = try await MailVoiceCandidateSelector.choose(
+                            maxCandidates: MailVoiceCandidateSelector.defaultMaxCandidates,
+                            inboundText: quotedText,
+                            profile: voiceProfile,
+                            shouldContinue: { enabled() && !isEditing(conversation.id) },
+                            draftText: { candidate in
+                                if case .draft(let text) = candidate.outcome { return text }
+                                return nil
+                            },
+                            generate: { _, retryHint in
+                                try await MailDraftAssistant.replyRun(
+                                    instruction: "Draft a reply to the selected message.",
+                                    context: context,
+                                    body: "",
+                                    source: source,
+                                    thinking: .low,
+                                    model: writer,
+                                    voiceContext: .resolved(voiceProfile),
+                                    voiceRetryHint: retryHint
+                                )
+                            }
+                        )
                     } catch is MailDraftAssistant.NeedsInput { reviewed(); continue }
                     catch is MailDraftPrompt.UnverifiedLink { reviewed(); continue }
                     guard enabled(), !isEditing(conversation.id) else { continue }

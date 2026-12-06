@@ -356,5 +356,30 @@ final class MailPiReplyTests: XCTestCase {
         XCTAssertEqual(badQuote["ok"] as? Bool, false)
         XCTAssertTrue((badQuote["problem"] as? String)?.contains("verbatim") == true)
     }
+
+    func testValidateDraftRejectsMetaPreambleAndWordSaladLoop() throws {
+        XCTAssertThrowsError(try MailPiReply.validateDraft(
+            body: "Here's a draft reply:\nYes, Tuesday works.",
+            selectedText: "Can we meet Tuesday?",
+            from: "alex@plan.example",
+            fromName: "Alex",
+            mode: .reply,
+            suppliedText: "Can we meet Tuesday?",
+            authorInstruction: "Say yes.",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+        XCTAssertThrowsError(try MailPiReply.validateDraft(
+            body: "the time is the time is the time is the time",
+            selectedText: "When can we meet?",
+            from: "alex@plan.example",
+            fromName: "Alex",
+            mode: .reply,
+            suppliedText: "When can we meet?",
+            authorInstruction: "Reply.",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+    }
 }
 #endif

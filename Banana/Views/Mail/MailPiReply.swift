@@ -103,6 +103,12 @@ enum MailPiReply {
         if cleaned.range(of: headerOrPlaceholderPattern, options: .regularExpression) != nil {
             throw Failure(message: "Write only the email body; omit Subject, To, From, Cc lines and bracketed placeholders.")
         }
+        if MailVoiceGate.hasMetaPreamble(cleaned) {
+            throw Failure(message: "Write only the email body; omit any draft preamble.")
+        }
+        if MailVoiceGate.hasWordSaladLoop(cleaned) {
+            throw Failure(message: "The reply repeats a phrase; rewrite it clearly.")
+        }
         if cleaned.range(of: unfinishedTailPattern, options: .regularExpression) != nil {
             throw Failure(message: "The reply ends mid-phrase; complete the sentence.")
         }

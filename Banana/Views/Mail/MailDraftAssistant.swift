@@ -35,6 +35,8 @@ enum MailDraftAssistant {
     static func replyRun(instruction: String, context: MailComposerModel.AssistantDraftContext,
                          body: String, source: MailLiveSource? = nil, thinking: MailAIThinking = .off,
                          model: MailAIModel? = nil,
+                         voiceContext: MailVoiceContext = .automatic,
+                         voiceRetryHint: String? = nil,
                          generate selectedProvider: (([String: Any]) async throws -> String)? = nil) async throws -> MailAIRun {
         #if BANANA_AI
         if #available(iOS 26.0, macOS 26.0, *) {
@@ -149,15 +151,40 @@ enum MailDraftAssistant {
                     recentHistory = { try await evidence(.thread, precedingOnly: true) }
                 }
             }
+            let effectiveVoiceProfile: MailVoiceProfile?
+            switch voiceContext {
+            case .resolved(let profile):
+                effectiveVoiceProfile = profile
+            case .automatic:
+                if let source, let conversation = context.conversation {
+                    do {
+                        effectiveVoiceProfile = try await source.voiceProfile(
+                            for: conversation,
+                            recipients: envelope.to.map(\.address) + envelope.cc.map(\.address)
+                        )
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        effectiveVoiceProfile = nil
+                    }
+                } else {
+                    effectiveVoiceProfile = nil
+                }
+            }
             let suppliedText = [instruction, String(context.subject.prefix(300)), String(quoted.prefix(2400)), body].joined(separator: "\n")
             let empty: () async throws -> [MailDraftWorkflow.Evidence] = { [] }
             let tally = MailAIToolTally()
             let history = recentHistory ?? empty
             let chosen = model ?? selectedProvider.map(MailAIModel.wrapping) ?? MailAIModel.current()
             if #unavailable(iOS 27.0, macOS 27.0), chosen.provider == "apple-foundation" {
-                let fallbackRequest = try MailDraftPrompt.request(
+                var fallbackRequest = try MailDraftPrompt.request(
                     instruction: instruction, subject: context.subject, quotedEmail: quoted,
                     workingDraft: body, envelope: envelope)
+                if let voiceBlock = MailVoiceCandidateSelector.voiceGuidanceBlock(
+                    voiceProfile: effectiveVoiceProfile, retryHint: voiceRetryHint, compact: true
+                ), let baseInstructions = fallbackRequest["instructions"] as? String {
+                    fallbackRequest["instructions"] = baseInstructions + "\n\n" + voiceBlock
+                }
                 let fallbackRead: ((MailDraftWorkflow.Lookup) async throws -> [MailDraftWorkflow.Evidence])? = read.map { reader in
                     { lookup in
                         switch lookup {
@@ -226,11 +253,18 @@ enum MailDraftAssistant {
             let email = MailPiReply.Email(subject: context.subject, from: selected?.from.address ?? "",
                 fromName: selected?.from.name, account: context.conversation?.account ?? context.sender?.account ?? "",
                 to: envelope.to.map(\.address), cc: envelope.cc.map(\.address), text: quoted, mode: envelope.mode)
-            let task = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? instruction
+            let baseTask = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? instruction
                 : instruction + "\n\nMy draft so far (data):\n" + body
             let isBareReply = envelope.mode != .new
                 && MailDraftWorkflow.isGeneralReply(instruction)
                 && body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let task = MailVoiceCandidateSelector.taskWithVoiceGuidance(
+                baseTask: baseTask,
+                picker: isBareReply,
+                voiceProfile: effectiveVoiceProfile,
+                retryHint: voiceRetryHint,
+                compact: chosen.provider == "apple-foundation"
+            )
             let outcome: MailAIOutcome
             do {
                 outcome = try await MailPiReply.run(task: task, email: email, tools: tools, model: chosen, thinking: thinking,
