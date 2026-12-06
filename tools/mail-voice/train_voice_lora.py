@@ -5,7 +5,7 @@ from pathlib import Path
 import random
 import sys
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -203,23 +203,63 @@ def save_lora_adapter(
     rank: int,
     scale: float,
     dropout: float = 0.0,
+    lora_keys: Optional[Sequence[str]] = None,
 ) -> None:
     adapter_dir.mkdir(parents=True, exist_ok=True)
     weights = dict(tree_flatten(model.trainable_parameters()))
     mx.save_safetensors(str(adapter_dir / "adapters.safetensors"), weights)
+    lora_params: Dict[str, object] = {
+        "rank": int(rank),
+        "scale": float(scale),
+        "dropout": float(dropout),
+    }
+    if lora_keys is not None:
+        lora_params["keys"] = list(lora_keys)
     config = {
         "fine_tune_type": "lora",
         "num_layers": int(num_layers),
-        "lora_parameters": {
-            "rank": int(rank),
-            "scale": float(scale),
-            "dropout": float(dropout),
-        },
+        "lora_parameters": lora_params,
     }
     (adapter_dir / "adapter_config.json").write_text(
         json.dumps(config, indent=2, sort_keys=True),
         encoding="utf-8",
     )
+
+
+def detect_model_type(model, model_path: str) -> str:
+    cfg_path = Path(model_path) / "config.json"
+    if cfg_path.exists():
+        try:
+            obj = json.loads(cfg_path.read_text(encoding="utf-8"))
+            mt = str(obj.get("model_type") or "").strip()
+            if mt:
+                return mt
+        except (OSError, json.JSONDecodeError):
+            pass
+    return str(getattr(getattr(model, "args", None), "model_type", "") or "").strip()
+
+
+def resolve_lora_keys(model, requested_keys: Optional[str]) -> Optional[List[str]]:
+    if requested_keys is not None and requested_keys.strip():
+        parsed = [k.strip() for k in requested_keys.split(",") if k.strip()]
+        return parsed or None
+    layers = getattr(model, "layers", [])
+    if not layers:
+        return None
+    if not any(hasattr(layer, "experts") for layer in layers):
+        return None
+    last_modules = {k for k, _ in layers[-1].named_modules() if k}
+    preferred = (
+        "self_attn.q_proj",
+        "self_attn.k_proj",
+        "self_attn.v_proj",
+        "self_attn.o_proj",
+        "mlp.gate_proj",
+        "mlp.up_proj",
+        "mlp.down_proj",
+    )
+    resolved = [k for k in preferred if k in last_modules]
+    return resolved or None
 
 
 def build_lr_schedule(base_lr: float, total_steps: int) -> optim.cosine_decay:
@@ -413,12 +453,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Two-stage local MLX SFT -> cached-ref-logprob KTO Voice LoRA trainer.")
     parser.add_argument("--model", required=True)
     parser.add_argument("--sft-data", type=Path, required=True)
-    parser.add_argument("--kto-data", type=Path, required=True)
+    parser.add_argument("--kto-data", type=Path, default=None)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--tool-replay", type=Path, default=None)
     parser.add_argument("--num-layers", type=int, default=8)
     parser.add_argument("--rank", type=int, default=16)
     parser.add_argument("--scale", type=float, default=2.0)
+    parser.add_argument("--lora-keys", default=None)
+    parser.add_argument("--skip-kto", action="store_true")
+    parser.add_argument("--kto-max-examples", type=int, default=0)
     parser.add_argument("--sft-epochs", type=int, default=2)
     parser.add_argument("--kto-epochs", type=int, default=1)
     parser.add_argument("--sft-lr", type=float, default=1.5e-4)
@@ -432,19 +475,27 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
+    if not args.skip_kto and args.kto_data is None:
+        raise ValueError("--kto-data is required unless --skip-kto is set.")
+
     rng = random.Random(args.seed)
     mx.random.seed(args.seed)
     mx.reset_peak_memory()
 
     model, tokenizer = mlx_lm.load(args.model)
-    patched_attn = patch_attention_for_vjp(model)
+    model_type = detect_model_type(model, args.model)
+    patched_attn = patch_attention_for_vjp(model) if "qwen3_5" in model_type.lower() else []
     patched_ckpt: List[Tuple[type, Callable]] = []
     try:
         model.freeze()
+        lora_keys = resolve_lora_keys(model, args.lora_keys)
+        lora_params: Dict[str, object] = {"rank": args.rank, "scale": args.scale, "dropout": 0.0}
+        if lora_keys is not None:
+            lora_params["keys"] = lora_keys
         linear_to_lora_layers(
             model,
             args.num_layers,
-            {"rank": args.rank, "scale": args.scale, "dropout": 0.0},
+            lora_params,
         )
         if args.grad_checkpoint:
             patched_ckpt = enable_safe_grad_checkpoint(model)
@@ -465,19 +516,22 @@ def main() -> None:
                 tokens, prompt_len = encoded
                 encoded_sft.append((tokens, prompt_len, rec.weight))
 
-        kto_records: List[KTORecord] = load_kto_records(args.kto_data)
-        kto_systems = load_raw_systems_by_prompt(args.kto_data)
         encoded_kto: List[Tuple[mx.array, int, bool, float]] = []
-        for rec in kto_records:
-            sys_prompt = kto_systems.get(rec.prompt, DEFAULT_SYSTEM_PROMPT)
-            encoded = encode_pair(tokenizer, sys_prompt, rec.prompt, rec.completion, args.max_seq_len)
-            if encoded is not None:
-                tokens, prompt_len = encoded
-                encoded_kto.append((tokens, prompt_len, rec.desirable, rec.weight))
+        if not args.skip_kto and args.kto_data is not None:
+            kto_records: List[KTORecord] = load_kto_records(args.kto_data)
+            kto_systems = load_raw_systems_by_prompt(args.kto_data)
+            for rec in kto_records:
+                sys_prompt = kto_systems.get(rec.prompt, DEFAULT_SYSTEM_PROMPT)
+                encoded = encode_pair(tokenizer, sys_prompt, rec.prompt, rec.completion, args.max_seq_len)
+                if encoded is not None:
+                    tokens, prompt_len = encoded
+                    encoded_kto.append((tokens, prompt_len, rec.desirable, rec.weight))
+            if args.kto_max_examples > 0:
+                encoded_kto = encoded_kto[: args.kto_max_examples]
 
         if not encoded_sft:
             raise RuntimeError("No valid SFT examples encoded.")
-        if not encoded_kto:
+        if not args.skip_kto and not encoded_kto:
             raise RuntimeError("No valid KTO examples encoded.")
 
         sft_metrics = run_sft_stage(
@@ -490,29 +544,48 @@ def main() -> None:
             rng=rng,
         )
         sft_adapter_dir = args.output_dir / "sft_adapter"
-        save_lora_adapter(model, sft_adapter_dir, args.num_layers, args.rank, args.scale)
-
-        ref_logps, ref_pass_seconds = compute_reference_logprobs(
-            model, encoded_kto, num_layers=args.num_layers
-        )
-        kto_metrics = run_kto_stage(
+        save_lora_adapter(
             model,
-            encoded_kto,
-            ref_logps=ref_logps,
-            num_layers=args.num_layers,
-            epochs=args.kto_epochs,
-            lr=args.kto_lr,
-            beta=args.kto_beta,
-            batch_size=args.kto_batch_size,
-            sft_anchor_weight=args.sft_anchor_weight,
-            rng=rng,
+            sft_adapter_dir,
+            args.num_layers,
+            args.rank,
+            args.scale,
+            lora_keys=lora_keys,
         )
-        kto_adapter_dir = args.output_dir / "kto_adapter"
-        save_lora_adapter(model, kto_adapter_dir, args.num_layers, args.rank, args.scale)
+
+        ref_pass_seconds = 0.0
+        kto_metrics: Optional[Dict] = None
+        if not args.skip_kto:
+            ref_logps, ref_pass_seconds = compute_reference_logprobs(
+                model, encoded_kto, num_layers=args.num_layers
+            )
+            kto_metrics = run_kto_stage(
+                model,
+                encoded_kto,
+                ref_logps=ref_logps,
+                num_layers=args.num_layers,
+                epochs=args.kto_epochs,
+                lr=args.kto_lr,
+                beta=args.kto_beta,
+                batch_size=args.kto_batch_size,
+                sft_anchor_weight=args.sft_anchor_weight,
+                rng=rng,
+            )
+            kto_adapter_dir = args.output_dir / "kto_adapter"
+            save_lora_adapter(
+                model,
+                kto_adapter_dir,
+                args.num_layers,
+                args.rank,
+                args.scale,
+                lora_keys=lora_keys,
+            )
 
         peak_gb = round(mx.get_peak_memory() / 1e9, 3)
         metrics = {
             "model": args.model,
+            "model_type": model_type,
+            "lora_keys": lora_keys,
             "num_layers": args.num_layers,
             "rank": args.rank,
             "scale": args.scale,

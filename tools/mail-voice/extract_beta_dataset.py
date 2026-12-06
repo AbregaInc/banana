@@ -359,11 +359,19 @@ def build_recipient_voice_card(
         reg_label = "general owner style"
 
     guidance = format_voice_card_guidance(metrics, exemplars, register_label=reg_label, max_chars=max_chars)
+    rules_only_guidance = format_voice_card_guidance(
+        metrics,
+        exemplars,
+        register_label=reg_label,
+        max_chars=min(max_chars, 650),
+        include_exemplars=False,
+    )
     return {
         "register": register,
         "metrics": asdict(metrics),
         "exemplars": exemplars,
         "guidance": guidance,
+        "rules_only_guidance": rules_only_guidance,
     }
 
 
@@ -684,6 +692,7 @@ def extract_from_cache(
             ev["eval_id"] = f"real-eval-{idx + 1:02d}"
             ev["register"] = card["register"] if card else "external"
             ev["voice_card_guidance"] = card["guidance"] if card else ""
+            ev["voice_card_rules_only"] = card["rules_only_guidance"] if card else ""
             ev["voice_card_metrics"] = card["metrics"] if card else None
 
         overall_profile = build_recipient_voice_card(

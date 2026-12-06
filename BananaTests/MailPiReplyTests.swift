@@ -381,5 +381,14 @@ final class MailPiReplyTests: XCTestCase {
             outgoingAttachmentCount: 0
         ))
     }
+
+    func testNormalizedSenderNameTitleCasesAllCapsWithoutTouchingMixedCase() {
+        XCTAssertEqual(MailPiReply.normalizedSenderName("JANE DOE"), "Jane Doe")
+        XCTAssertEqual(MailPiReply.normalizedSenderName("SAM"), "Sam")
+        XCTAssertEqual(MailPiReply.normalizedSenderName("McKenna Ross"), "McKenna Ross")
+        XCTAssertEqual(MailPiReply.normalizedSenderName("Noor Haddad"), "Noor Haddad")
+        XCTAssertNil(MailPiReply.normalizedSenderName("   "))
+        XCTAssertNil(MailPiReply.normalizedSenderName(nil))
+    }
 }
 #endif

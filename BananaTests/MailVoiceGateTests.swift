@@ -21,6 +21,19 @@ final class MailVoiceGateTests: XCTestCase {
         XCTAssertFalse(MailVoiceGate.evaluate("Hi Peer, I tried calling 00000000000000000000", inboundText: "Call me?", profile: profile).passedHardChecks)
         XCTAssertFalse(MailVoiceGate.evaluate("ok ok ok ok ok", inboundText: "Works?", profile: profile).passedHardChecks)
 
+        let leakedHeaderEval = MailVoiceGate.evaluate("Subject: Re: Sync\nSounds good.", inboundText: "Sync tomorrow?", profile: profile)
+        XCTAssertFalse(leakedHeaderEval.passedHardChecks)
+        XCTAssertTrue(leakedHeaderEval.violations.contains(where: { $0.code == "leaked_header" }))
+        let headerHint = MailVoiceGate.retryHint(for: leakedHeaderEval)
+        XCTAssertNotNil(headerHint)
+        XCTAssertTrue(headerHint?.contains("Subject:") ?? false)
+
+        let placeholderHint = MailVoiceGate.retryHint(
+            for: MailVoiceGate.evaluate("See you on [Insert Date].", inboundText: "When?", profile: profile)
+        )
+        XCTAssertNotNil(placeholderHint)
+        XCTAssertTrue(placeholderHint?.contains("bracketed placeholders") ?? false)
+
         XCTAssertTrue(MailVoiceGate.evaluate("Sure, Tuesday at 2pm works.", inboundText: "Tuesday at 2pm?", profile: profile).passedHardChecks)
     }
 

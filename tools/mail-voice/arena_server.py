@@ -28,15 +28,23 @@ DEFAULT_CONDITIONS: Tuple[str, ...] = (
 )
 
 CANONICAL_CONDITION_ORDER: Tuple[str, ...] = DEFAULT_CONDITIONS + (
+    "track1_rules_only_4b",
+    "phase2_sft_lora_rules",
     "gemma26b_track1",
+    "gemma26b_sft_lora",
+    "gemma26b_sft_lora_rules",
 )
 
 MODEL_LABELS: Dict[str, str] = {
     "base_zero_shot": "Base (Qwen3.5-4B)",
     "track1_voice_card": "Track 1 (Voice Card)",
+    "track1_rules_only_4b": "Track 1 Rules-Only (4B)",
     "phase2_sft_lora": "Phase 2 SFT LoRA",
+    "phase2_sft_lora_rules": "Phase 2 SFT LoRA + Rules (4B)",
     "phase2_sft_kto_lora": "Phase 2 SFT+KTO LoRA",
     "gemma26b_track1": "Gemma-4-26B + Voice Card",
+    "gemma26b_sft_lora": "Gemma-4-26B SFT LoRA",
+    "gemma26b_sft_lora_rules": "Gemma-4-26B SFT LoRA + Rules",
 }
 
 TAG_OPTIONS: List[Dict[str, str]] = [
@@ -467,13 +475,19 @@ class ArenaStore:
         tags: Sequence[str] = (),
         note: str = "",
         rewrite: str = "",
+        tags_a: Sequence[str] = (),
+        tags_b: Sequence[str] = (),
     ) -> Dict:
         if pair_id not in self.pairs_by_id:
             raise KeyError(f"Unknown pair_id: {pair_id}")
         if choice not in VALID_CHOICES:
             raise ValueError(f"Invalid choice: {choice}")
         pair = self.pairs_by_id[pair_id]
+        clean_tags_a = list(dict.fromkeys(str(t).strip() for t in tags_a if str(t).strip()))
+        clean_tags_b = list(dict.fromkeys(str(t).strip() for t in tags_b if str(t).strip()))
         clean_tags = list(dict.fromkeys(str(t).strip() for t in tags if str(t).strip()))
+        if not clean_tags and (clean_tags_a or clean_tags_b):
+            clean_tags = list(dict.fromkeys(clean_tags_a + clean_tags_b))
         voted_at = int(time.time() * 1000)
         vote = {
             "pair_id": pair_id,
@@ -482,6 +496,8 @@ class ArenaStore:
             "right_model": pair["right_model"],
             "choice": choice,
             "tags": clean_tags,
+            "tags_a": clean_tags_a,
+            "tags_b": clean_tags_b,
             "note": str(note or "").strip(),
             "rewrite": str(rewrite or "").strip(),
             "propagated": False,
@@ -502,6 +518,8 @@ class ArenaStore:
                             "right_model": sibling["right_model"],
                             "choice": "bad_intent",
                             "tags": clean_tags,
+                            "tags_a": clean_tags_a,
+                            "tags_b": clean_tags_b,
                             "note": vote["note"],
                             "rewrite": "",
                             "propagated": True,
@@ -649,6 +667,8 @@ class ArenaStore:
                             "right_label": MODEL_LABELS.get(rm, rm),
                             "choice": ch,
                             "tags": list(vote.get("tags") or []),
+                            "tags_a": list(vote.get("tags_a") or []),
+                            "tags_b": list(vote.get("tags_b") or []),
                             "note": vote.get("note", ""),
                             "rewrite": vote.get("rewrite", ""),
                             "voted_at_millis": vote.get("voted_at_millis", 0),
@@ -679,16 +699,24 @@ class ArenaStore:
                 },
             )
 
-            for tag in vote.get("tags") or ():
-                if ch == "a":
+            tags_a = list(vote.get("tags_a") or ())
+            tags_b = list(vote.get("tags_b") or ())
+            if tags_a or tags_b:
+                for tag in tags_a:
                     stats[lm]["tags"][tag] += 1
+                for tag in tags_b:
                     stats[rm]["tags"][tag] += 1
-                elif ch == "b":
-                    stats[rm]["tags"][tag] += 1
-                    stats[lm]["tags"][tag] += 1
-                else:
-                    stats[lm]["tags"][tag] += 1
-                    stats[rm]["tags"][tag] += 1
+            else:
+                for tag in vote.get("tags") or ():
+                    if ch == "a":
+                        stats[lm]["tags"][tag] += 1
+                        stats[rm]["tags"][tag] += 1
+                    elif ch == "b":
+                        stats[rm]["tags"][tag] += 1
+                        stats[lm]["tags"][tag] += 1
+                    else:
+                        stats[lm]["tags"][tag] += 1
+                        stats[rm]["tags"][tag] += 1
 
             if ch == "a":
                 stats[lm]["wins"] += 1
@@ -728,7 +756,7 @@ class ArenaStore:
                     mstats[rm]["both_bad"] += 1
                 mrec["both_bad"] += 1
 
-            if vote.get("note") or vote.get("rewrite") or vote.get("tags"):
+            if vote.get("note") or vote.get("rewrite") or vote.get("tags") or vote.get("tags_a") or vote.get("tags_b"):
                 recent_notes.append(
                     {
                         "pair_id": vote["pair_id"],
@@ -737,6 +765,8 @@ class ArenaStore:
                         "right_label": MODEL_LABELS.get(rm, rm),
                         "choice": ch,
                         "tags": list(vote.get("tags") or []),
+                        "tags_a": list(vote.get("tags_a") or []),
+                        "tags_b": list(vote.get("tags_b") or []),
                         "note": vote.get("note", ""),
                         "rewrite": vote.get("rewrite", ""),
                         "voted_at_millis": vote.get("voted_at_millis", 0),
@@ -939,6 +969,8 @@ class ArenaRequestHandler(BaseHTTPRequestHandler):
                     tags=body.get("tags") or [],
                     note=str(body.get("note") or ""),
                     rewrite=str(body.get("rewrite") or ""),
+                    tags_a=body.get("tags_a") or [],
+                    tags_b=body.get("tags_b") or [],
                 )
             except KeyError as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.NOT_FOUND)
@@ -984,9 +1016,10 @@ def create_arena_server(
     seed: int = 42,
     ui_path: Optional[Path] = None,
     host: str = "127.0.0.1",
+    conditions: Optional[Sequence[str]] = None,
 ) -> ArenaHTTPServer:
     items = load_trial_items(trial_dir, cache_dir=cache_dir)
-    pairs = build_arena_pairs(items, seed=seed)
+    pairs = build_arena_pairs(items, conditions=conditions, seed=seed)
     store = ArenaStore(trial_dir=trial_dir, items=items, pairs=pairs)
     html_file = ui_path or (Path(__file__).resolve().parent / "arena_ui.html")
     ui_html = html_file.read_text(encoding="utf-8")
@@ -1000,15 +1033,19 @@ def main() -> None:
     parser.add_argument("--cache-dir", type=Path, default=None)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--conditions", default="")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
     hosts = list(dict.fromkeys(h.strip() for h in str(args.host).split(",") if h.strip()))
     if not hosts:
         hosts = ["127.0.0.1"]
+    selected_conditions = [
+        c.strip() for c in str(args.conditions or "").split(",") if c.strip()
+    ] or None
 
     items = load_trial_items(args.trial_dir, cache_dir=args.cache_dir)
-    pairs = build_arena_pairs(items, seed=args.seed)
+    pairs = build_arena_pairs(items, conditions=selected_conditions, seed=args.seed)
     store = ArenaStore(trial_dir=args.trial_dir, items=items, pairs=pairs)
     html_file = Path(__file__).resolve().parent / "arena_ui.html"
     ui_html = html_file.read_text(encoding="utf-8")

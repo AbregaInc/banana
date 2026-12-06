@@ -375,11 +375,24 @@
     color: #92400e;
     font-size: 12.5px;
   }
+  .card-tags-section {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(0,0,0,0.06);
+  }
+  .card-tags-label {
+    font-size: 11px;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    margin-bottom: 6px;
+  }
   .tags-wrap {
     display: flex;
     flex-wrap: wrap;
-    gap: 7px;
-    margin-bottom: 14px;
+    gap: 6px;
+    margin-bottom: 0;
   }
   .tag-pill {
     border: 1px solid var(--border);
@@ -547,6 +560,10 @@
             <span id="words-a" class="pill"></span>
           </div>
           <div id="text-a" class="draft-body"></div>
+          <div class="card-tags-section">
+            <div class="card-tags-label">Tag Response A</div>
+            <div id="tags-wrap-a" class="tags-wrap"></div>
+          </div>
         </div>
 
         <div id="card-b" class="card draft-card" tabindex="0">
@@ -555,6 +572,10 @@
             <span id="words-b" class="pill"></span>
           </div>
           <div id="text-b" class="draft-body"></div>
+          <div class="card-tags-section">
+            <div class="card-tags-label">Tag Response B</div>
+            <div id="tags-wrap-b" class="tags-wrap"></div>
+          </div>
         </div>
       </div>
 
@@ -568,8 +589,6 @@
         </div>
 
         <div id="intent-hint" class="intent-hint hidden">Excludes this email from voice scoring &amp; KTO, skips its remaining pairs, and logs your note for fixing intent extraction.</div>
-
-        <div id="tags-wrap" class="tags-wrap"></div>
 
         <div class="feedback-grid">
           <div>
@@ -668,7 +687,8 @@ const appState = {
   progress: {},
   currentIndex: 0,
   draftChoice: null,
-  draftTags: new Set(),
+  draftTagsA: new Set(),
+  draftTagsB: new Set(),
   revealAfterVote: false,
   ownerPeeks: {},
 };
@@ -711,11 +731,15 @@ function syncDraftFromCurrentPair() {
   if (!pair) return;
   if (pair.vote) {
     appState.draftChoice = pair.vote.choice;
-    appState.draftTags = new Set(pair.vote.tags || []);
+    const hasPerSide = (pair.vote.tags_a && pair.vote.tags_a.length) || (pair.vote.tags_b && pair.vote.tags_b.length);
+    const legacyTags = pair.vote.tags || [];
+    appState.draftTagsA = new Set(hasPerSide ? (pair.vote.tags_a || []) : legacyTags);
+    appState.draftTagsB = new Set(hasPerSide ? (pair.vote.tags_b || []) : legacyTags);
     el("note-input").value = pair.vote.note || "";
   } else {
     appState.draftChoice = null;
-    appState.draftTags = new Set();
+    appState.draftTagsA = new Set();
+    appState.draftTagsB = new Set();
     el("note-input").value = "";
   }
 }
@@ -806,7 +830,6 @@ function renderThread() {
     container.appendChild(card);
   });
 
-  const mode = pair.mode || "interactive";
   if (mode === "autonomous") {
     el("spark-label").textContent = "Autonomous";
     el("spark-text").textContent = "No intent hint given — model drafted from thread alone";
@@ -837,6 +860,25 @@ function renderOwnerBox() {
     ownerBox.classList.add("hidden");
     ownerBox.textContent = "";
   }
+}
+
+function renderSideTags(containerId, selectedSet) {
+  const wrap = el(containerId);
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  appState.tagOptions.forEach((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tag-pill " + opt.polarity + (selectedSet.has(opt.id) ? " selected" : "");
+    btn.textContent = opt.label;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if (selectedSet.has(opt.id)) selectedSet.delete(opt.id);
+      else selectedSet.add(opt.id);
+      renderDraftsAndControls();
+    };
+    wrap.appendChild(btn);
+  });
 }
 
 function renderDraftsAndControls() {
@@ -884,20 +926,8 @@ function renderDraftsAndControls() {
     ? "What did the intent note get wrong compared to the thread?"
     : "What felt natural or off about either draft?";
 
-  const tagsWrap = el("tags-wrap");
-  tagsWrap.innerHTML = "";
-  appState.tagOptions.forEach((opt) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "tag-pill " + opt.polarity + (appState.draftTags.has(opt.id) ? " selected" : "");
-    btn.textContent = opt.label;
-    btn.onclick = () => {
-      if (appState.draftTags.has(opt.id)) appState.draftTags.delete(opt.id);
-      else appState.draftTags.add(opt.id);
-      renderDraftsAndControls();
-    };
-    tagsWrap.appendChild(btn);
-  });
+  renderSideTags("tags-wrap-a", appState.draftTagsA);
+  renderSideTags("tags-wrap-b", appState.draftTagsB);
 
   el("btn-submit").disabled = !appState.draftChoice;
   el("btn-submit").textContent = pair.vote ? "Update Vote & Next (Enter)" : "Save Vote & Next (Enter)";
@@ -944,10 +974,14 @@ function goToIndex(idx) {
 async function submitCurrentVote() {
   const pair = currentPair();
   if (!pair || !appState.draftChoice) return;
+  const tagsA = Array.from(appState.draftTagsA);
+  const tagsB = Array.from(appState.draftTagsB);
   const payload = {
     pair_id: pair.pair_id,
     choice: appState.draftChoice,
-    tags: Array.from(appState.draftTags),
+    tags_a: tagsA,
+    tags_b: tagsB,
+    tags: Array.from(new Set([...tagsA, ...tagsB])),
     note: el("note-input").value,
     rewrite: "",
   };
@@ -1109,7 +1143,17 @@ async function loadLeaderboard() {
       header.style.fontWeight = "600";
       header.textContent = `${n.eval_id} · ${n.left_label} vs ${n.right_label} -> ${n.choice.toUpperCase()}`;
       box.appendChild(header);
-      if (n.tags && n.tags.length) {
+      const hasPerSide = (n.tags_a && n.tags_a.length) || (n.tags_b && n.tags_b.length);
+      if (hasPerSide) {
+        const parts = [];
+        if (n.tags_a && n.tags_a.length) parts.push(`${n.left_label} [A]: ${n.tags_a.join(", ")}`);
+        if (n.tags_b && n.tags_b.length) parts.push(`${n.right_label} [B]: ${n.tags_b.join(", ")}`);
+        const tg = document.createElement("div");
+        tg.style.fontSize = "12px";
+        tg.style.color = "var(--ink-muted)";
+        tg.textContent = "Tags — " + parts.join(" · ");
+        box.appendChild(tg);
+      } else if (n.tags && n.tags.length) {
         const tg = document.createElement("div");
         tg.style.fontSize = "12px";
         tg.style.color = "var(--ink-muted)";
@@ -1146,8 +1190,8 @@ async function init() {
   renderAll();
 }
 
-el("card-a").onclick = () => selectChoice("a");
-el("card-b").onclick = () => selectChoice("b");
+el("card-a").onclick = (e) => { if (!e.target?.closest?.(".card-tags-section")) selectChoice("a"); };
+el("card-b").onclick = (e) => { if (!e.target?.closest?.(".card-tags-section")) selectChoice("b"); };
 document.querySelectorAll(".choice-btn").forEach((btn) => {
   btn.onclick = () => selectChoice(btn.dataset.choice);
 });

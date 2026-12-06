@@ -20,10 +20,11 @@ struct MailAIModel {
     var modelId: String?
     var contextWindow: Int?
     var maxTokens: Int?
+    var includeVoiceExemplars: Bool = true
     var generate: (String) async throws -> String
 
     static func wrapping(_ generate: @escaping ([String: Any]) async throws -> String) -> MailAIModel {
-        MailAIModel(provider: "apple-foundation", generate: { raw in
+        MailAIModel(provider: "apple-foundation", includeVoiceExemplars: false, generate: { raw in
             guard let request = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
                 throw MailAIFailure(message: "Invalid model request")
             }
@@ -61,6 +62,17 @@ enum MailPiReply {
     }
 
     static let maxRecords = 8
+
+    static func normalizedSenderName(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.contains(where: \.isLetter), !trimmed.contains(where: \.isLowercase) {
+            return trimmed.localizedCapitalized
+        }
+        return trimmed
+    }
 
     final class Passages {
         var requested: [String] = []

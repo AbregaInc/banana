@@ -75,9 +75,17 @@ final class MailVoiceProfileTests: XCTestCase {
         let profile = MailVoiceProfile.build(from: samples, targetRecipients: ["sam@plan.example"])!
         let compact = profile.promptGuidance(compact: true)
         let full = profile.promptGuidance(compact: false)
+        let rulesOnly = profile.promptGuidance(compact: true, includeExemplars: false)
         XCTAssertLessThanOrEqual(compact.count, 650)
+        XCTAssertLessThanOrEqual(rulesOnly.count, 650)
         XCTAssertLessThanOrEqual(full.count, 1400)
         XCTAssertTrue(full.contains("Owner voice reference (style only; never copy facts, dates, links, or commitments from these examples):"))
+        XCTAssertTrue(rulesOnly.contains("Owner voice ("))
+        XCTAssertTrue(rulesOnly.contains("Avoid:"))
+        XCTAssertTrue(rulesOnly.contains("recipient first name"))
+        XCTAssertTrue(rulesOnly.contains("avoid bare \"Hi.\""))
+        XCTAssertFalse(rulesOnly.contains("Owner voice reference"))
+        XCTAssertFalse(rulesOnly.contains("secret-exemplar.example"))
         XCTAssertTrue(profile.metrics.topGreetings.contains("Hi"))
 
         let inboundOnly = "Can we meet tomorrow?"

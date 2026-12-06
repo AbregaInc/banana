@@ -25,6 +25,14 @@ enum MailVoiceGate {
 
     static let aiCliches: [AICliche] = [
         AICliche(
+            code: "leaked_header",
+            displayLabel: "email header lines",
+            pattern: #"(?m)^\s*(?:subject|cc|bcc|to|from):"#,
+            penalty: 1.0,
+            isHard: true,
+            personalizable: false
+        ),
+        AICliche(
             code: "template_placeholder",
             displayLabel: "bracketed placeholders",
             pattern: #"\[(?:your |recipient |sender |insert |date|time|name|link|company|details)[^\]]*\]"#,
@@ -232,22 +240,29 @@ enum MailVoiceGate {
     }
 
     static func retryHint(for evaluation: Evaluation) -> String? {
-        let softCodes = evaluation.violations.filter { !$0.isHard }.map(\.code)
-        guard !softCodes.isEmpty else { return nil }
-
+        let codes = evaluation.violations.map(\.code)
+        let directHints: [(String, String)] = [
+            ("leaked_header", "omit email header lines like Subject:"),
+            ("template_placeholder", "do not use bracketed placeholders"),
+            ("meta_preamble", "output only the reply text with no preamble"),
+            ("length_inflation", "keep it shorter and closer to the owner's typical length"),
+            ("inbound_recap", "answer directly without summarizing the incoming email"),
+            ("formal_greeting_mismatch", "omit formal greetings like Dear or Hello"),
+        ]
+        let nonClicheHardCodes: Set<String> = ["empty_draft", "word_salad_loop"]
         var guidance: [String] = []
-        if softCodes.contains("length_inflation") {
-            guidance.append("keep it shorter and closer to the owner's typical length")
-        }
-        if softCodes.contains("inbound_recap") {
-            guidance.append("answer directly without summarizing the incoming email")
-        }
-        if softCodes.contains("formal_greeting_mismatch") {
-            guidance.append("omit formal greetings like Dear or Hello")
+        var handled = nonClicheHardCodes
+        for (code, hint) in directHints {
+            handled.insert(code)
+            if codes.contains(code) {
+                guidance.append(hint)
+            }
         }
 
         var avoided: [String] = []
-        for code in softCodes where !["length_inflation", "inbound_recap", "formal_greeting_mismatch"].contains(code) {
+        var seenAvoided = Set<String>()
+        for code in codes where !handled.contains(code) {
+            guard seenAvoided.insert(code).inserted else { continue }
             if let label = aiCliches.first(where: { $0.code == code })?.displayLabel {
                 avoided.append(label)
             } else {
@@ -257,6 +272,7 @@ enum MailVoiceGate {
         if !avoided.isEmpty {
             guidance.append("avoid \(avoided.joined(separator: ", "))")
         }
+        guard !guidance.isEmpty else { return nil }
 
         let sentence = "Rewrite so you " + guidance.joined(separator: "; ") + "."
         return MailVoiceProfile.clipAtWordBoundary(sentence, maxCharacters: 220)

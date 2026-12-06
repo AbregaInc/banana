@@ -10,15 +10,16 @@ enum MailVoiceCandidateSelector {
     static let defaultMaxCandidates = 3
     static let earlyAcceptScore = 0.92
 
-    private static let pickerDefaultPrompt = "Decide how to handle this email: call ask_owner if an owner decision, choice, or missing fact is needed; call no_reply_needed if automated, closing, or already answered; or call submit_reply only if all needed facts are already clear."
+    private static let pickerDefaultPrompt = "Decide how to handle this email: call ask_owner if an owner decision, choice, off-thread fix or action, or missing fact is needed; call no_reply_needed if automated, closing, or already answered; or call submit_reply only if all needed facts are already clear."
 
     static func voiceGuidanceBlock(
         voiceProfile: MailVoiceProfile?,
         retryHint: String?,
-        compact: Bool
+        compact: Bool,
+        includeExemplars: Bool = true
     ) -> String? {
         var sections: [String] = []
-        if let guidance = voiceProfile?.promptGuidance(compact: compact).trimmingCharacters(in: .whitespacesAndNewlines),
+        if let guidance = voiceProfile?.promptGuidance(compact: compact, includeExemplars: includeExemplars).trimmingCharacters(in: .whitespacesAndNewlines),
            !guidance.isEmpty {
             sections.append(guidance)
         }
@@ -34,9 +35,15 @@ enum MailVoiceCandidateSelector {
         picker: Bool = false,
         voiceProfile: MailVoiceProfile?,
         retryHint: String?,
-        compact: Bool
+        compact: Bool,
+        includeExemplars: Bool = true
     ) -> String {
-        guard let block = voiceGuidanceBlock(voiceProfile: voiceProfile, retryHint: retryHint, compact: compact) else {
+        guard let block = voiceGuidanceBlock(
+            voiceProfile: voiceProfile,
+            retryHint: retryHint,
+            compact: compact,
+            includeExemplars: includeExemplars
+        ) else {
             return baseTask
         }
         let trimmed = baseTask.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -181,7 +181,8 @@ enum MailDraftAssistant {
                     instruction: instruction, subject: context.subject, quotedEmail: quoted,
                     workingDraft: body, envelope: envelope)
                 if let voiceBlock = MailVoiceCandidateSelector.voiceGuidanceBlock(
-                    voiceProfile: effectiveVoiceProfile, retryHint: voiceRetryHint, compact: true
+                    voiceProfile: effectiveVoiceProfile, retryHint: voiceRetryHint, compact: true,
+                    includeExemplars: chosen.includeVoiceExemplars
                 ), let baseInstructions = fallbackRequest["instructions"] as? String {
                     fallbackRequest["instructions"] = baseInstructions + "\n\n" + voiceBlock
                 }
@@ -263,7 +264,8 @@ enum MailDraftAssistant {
                 picker: isBareReply,
                 voiceProfile: effectiveVoiceProfile,
                 retryHint: voiceRetryHint,
-                compact: chosen.provider == "apple-foundation"
+                compact: chosen.provider == "apple-foundation",
+                includeExemplars: chosen.includeVoiceExemplars
             )
             let outcome: MailAIOutcome
             do {

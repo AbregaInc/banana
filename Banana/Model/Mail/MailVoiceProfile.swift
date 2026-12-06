@@ -199,7 +199,7 @@ struct MailVoiceProfile: Equatable, Sendable {
         )
     }
 
-    func promptGuidance(compact: Bool) -> String {
+    func promptGuidance(compact: Bool, includeExemplars: Bool = true) -> String {
         let maxCharacters = compact ? 650 : 1400
         let maxExemplars = compact ? 2 : 3
         let exemplarLimit = compact ? 180 : 320
@@ -218,7 +218,7 @@ struct MailVoiceProfile: Equatable, Sendable {
         if metrics.greetingRate < 0.15 {
             habitParts.append("usually omits greetings")
         } else if !metrics.topGreetings.isEmpty {
-            habitParts.append("typical greeting: \(metrics.topGreetings.joined(separator: ", "))")
+            habitParts.append("typical greeting: \(metrics.topGreetings.joined(separator: ", ")) <Name> (use recipient first name; avoid bare \"Hi.\")")
         } else {
             habitParts.append("uses brief greetings")
         }
@@ -244,20 +244,22 @@ struct MailVoiceProfile: Equatable, Sendable {
             lines.append("Avoid: \(avoidedLabels.joined(separator: ", ")).")
         }
 
-        let chosenExemplars = exemplars.prefix(maxExemplars).map { Self.clipAtWordBoundary($0, maxCharacters: exemplarLimit) }.filter { !$0.isEmpty }
-        if !chosenExemplars.isEmpty {
-            let header = "Owner voice reference (style only; never copy facts, dates, links, or commitments from these examples):"
-            var candidateLines = lines + [header]
-            for exemplar in chosenExemplars {
-                let singleLine = exemplar.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                let entry = "- \(singleLine)"
-                let trial = (candidateLines + [entry]).joined(separator: "\n")
-                if trial.count <= maxCharacters {
-                    candidateLines.append(entry)
+        if includeExemplars {
+            let chosenExemplars = exemplars.prefix(maxExemplars).map { Self.clipAtWordBoundary($0, maxCharacters: exemplarLimit) }.filter { !$0.isEmpty }
+            if !chosenExemplars.isEmpty {
+                let header = "Owner voice reference (style only; never copy facts, dates, links, or commitments from these examples):"
+                var candidateLines = lines + [header]
+                for exemplar in chosenExemplars {
+                    let singleLine = exemplar.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                    let entry = "- \(singleLine)"
+                    let trial = (candidateLines + [entry]).joined(separator: "\n")
+                    if trial.count <= maxCharacters {
+                        candidateLines.append(entry)
+                    }
                 }
-            }
-            if candidateLines.count > lines.count + 1 {
-                lines = candidateLines
+                if candidateLines.count > lines.count + 1 {
+                    lines = candidateLines
+                }
             }
         }
 

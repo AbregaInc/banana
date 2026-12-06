@@ -141,5 +141,19 @@ final class MailVoiceCandidateSelectorTests: XCTestCase {
         )
         XCTAssertEqual(unchanged, "Draft a reply to the selected message.")
     }
+
+    func testTaskWithVoiceGuidanceHonorsIncludeExemplarsFalse() {
+        let profile = sampleProfile()
+        let rulesOnly = MailVoiceCandidateSelector.taskWithVoiceGuidance(
+            baseTask: "Write my reply.",
+            picker: false,
+            voiceProfile: profile,
+            retryHint: nil,
+            compact: true,
+            includeExemplars: false
+        )
+        XCTAssertTrue(rulesOnly.contains("Owner voice ("))
+        XCTAssertFalse(rulesOnly.contains("Owner voice reference"))
+    }
 }
 #endif

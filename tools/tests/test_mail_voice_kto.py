@@ -1,6 +1,9 @@
 import json
 from pathlib import Path
+import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -15,6 +18,7 @@ if str(MAIL_VOICE_DIR) not in sys.path:
 
 from arena_server import (
     DEFAULT_CONDITIONS,
+    MODEL_LABELS,
     build_arena_pairs,
     create_arena_server,
     load_trial_items,
@@ -28,12 +32,21 @@ from extract_beta_dataset import (
     strip_residual_quoted_tail,
 )
 from run_real_trial import (
+    AUTONOMOUS_HOLD_JUDGE_SYSTEM_PROMPT,
+    JUDGE_SYSTEM_PROMPT,
+    REAL_MAIL_SYSTEM_PROMPT,
     _clean_generation,
+    _extract_human_first_name,
+    _is_hold_response,
+    _refresh_eval_item_cards,
+    build_judge_prompt,
     build_mail_user_prompt,
     check_terse_spark_bounds,
+    format_sender_label,
     parse_fidelity_response,
     parse_judge_response,
     parse_mode_response,
+    parse_triage_response,
 )
 from generate_synthetic_voice_dataset import generate_dataset
 from kto_math import (
@@ -44,9 +57,14 @@ from kto_math import (
     validate_kto_record,
 )
 from voice_gate import (
+    Violation,
+    VoiceEvaluation,
     compute_profile_metrics,
     count_ungrounded_facts,
     evaluate,
+    format_voice_card_guidance,
+    is_self_addressed,
+    retry_hint,
 )
 
 
@@ -67,6 +85,13 @@ class MailVoiceKTOUnitTests(unittest.TestCase):
         self.assertFalse(evaluate("See you on [Insert Date].", "When?", concise_profile).passed_hard_checks)
         self.assertFalse(evaluate("Here's a draft reply:\nYes, works.", "Tuesday?", concise_profile).passed_hard_checks)
         self.assertFalse(evaluate("Sure, here is a draft:\nYes.", "Tuesday?", concise_profile).passed_hard_checks)
+        header_eval = evaluate("Subject: Re: Sync\nSounds good.", "Sync?", concise_profile)
+        self.assertFalse(header_eval.passed_hard_checks)
+        self.assertIn("leaked_header", {v.code for v in header_eval.violations})
+        header_hint = retry_hint(header_eval)
+        self.assertIsNotNone(header_hint)
+        self.assertIn("Subject:", header_hint or "")
+        self.assertIsNotNone(retry_hint(evaluate("See you on [Insert Date].", "When?", concise_profile)))
         self.assertFalse(evaluate("the time is the time is the time is the time", "When?", concise_profile).passed_hard_checks)
         self.assertFalse(evaluate("Hi Peer, I tried calling 00000000000000000000", "Call me?", concise_profile).passed_hard_checks)
         self.assertFalse(evaluate("ok ok ok ok ok", "Works?", concise_profile).passed_hard_checks)
@@ -273,6 +298,8 @@ class MailVoiceKTOUnitTests(unittest.TestCase):
             direct_evals = [row for row in eval_rows if row["recipient"] == "sam@plan.example"]
             self.assertTrue(all(row["register"] == "directRecipient" for row in direct_evals))
             self.assertTrue(all("Owner voice (" in row["voice_card_guidance"] for row in eval_rows))
+            self.assertTrue(all("Owner voice (" in row["voice_card_rules_only"] for row in eval_rows))
+            self.assertTrue(all("Owner voice reference" not in row["voice_card_rules_only"] for row in eval_rows))
 
     def test_arena_thread_hydration_blindness_leaderboard_and_kto_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -762,6 +789,227 @@ class MailVoiceKTOUnitTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+    def test_rules_only_guidance_and_extended_arena_conditions(self) -> None:
+        profile = compute_profile_metrics([
+            "Hi Sam, Tuesday 2pm works.",
+            "Hi Sam, got the $999 receipt from https://secret-exemplar.example/pay earlier.",
+            "Hi Sam, looks good to me.",
+        ])
+        full_card = format_voice_card_guidance(
+            profile,
+            exemplars=["Hi Sam, got the $999 receipt from https://secret-exemplar.example/pay earlier."],
+            include_exemplars=True,
+        )
+        rules_only = format_voice_card_guidance(
+            profile,
+            exemplars=["Hi Sam, got the $999 receipt from https://secret-exemplar.example/pay earlier."],
+            max_chars=650,
+            include_exemplars=False,
+        )
+        self.assertIn("Owner voice reference", full_card)
+        self.assertIn("Owner voice (", rules_only)
+        self.assertIn("recipient first name", rules_only)
+        self.assertIn('avoid bare "Hi."', rules_only)
+        self.assertIn("Avoid:", rules_only)
+        self.assertNotIn("Owner voice reference", rules_only)
+        self.assertNotIn("secret-exemplar.example", rules_only)
+
+        self.assertIn("track1_rules_only_4b", MODEL_LABELS)
+        self.assertIn("phase2_sft_lora_rules", MODEL_LABELS)
+        self.assertIn("gemma26b_sft_lora", MODEL_LABELS)
+        self.assertIn("gemma26b_sft_lora_rules", MODEL_LABELS)
+        seven_items = [
+            {
+                "eval_id": "real-eval-01",
+                "drafts": {
+                    "base_zero_shot": "draft base",
+                    "track1_voice_card": "draft card",
+                    "track1_rules_only_4b": "draft rules",
+                    "phase2_sft_lora": "draft sft",
+                    "phase2_sft_kto_lora": "draft kto",
+                    "gemma26b_track1": "draft gtrack1",
+                    "gemma26b_sft_lora": "draft gsft",
+                },
+            }
+        ]
+        all_pairs = build_arena_pairs(seven_items, seed=42)
+        self.assertEqual(len(all_pairs), 21)
+        filtered_pairs = build_arena_pairs(
+            seven_items,
+            conditions=("track1_rules_only_4b", "gemma26b_sft_lora"),
+            seed=42,
+        )
+        self.assertEqual(len(filtered_pairs), 1)
+        self.assertEqual(
+            {filtered_pairs[0]["left_model"], filtered_pairs[0]["right_model"]},
+            {"track1_rules_only_4b", "gemma26b_sft_lora"},
+        )
+
+    def test_arena_ui_inline_scripts_parse_cleanly(self) -> None:
+        node_bin = shutil.which("node")
+        if node_bin is None:
+            self.skipTest("node is not installed")
+        html = (MAIL_VOICE_DIR / "arena_ui.html").read_text(encoding="utf-8")
+        scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S)
+        self.assertGreaterEqual(len(scripts), 1)
+        for script in scripts:
+            proc = subprocess.run(
+                [node_bin, "--check"],
+                input=script,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertEqual(proc.stderr.strip(), "")
+
+    def test_arena_independent_side_tags_and_hold_refresh_helpers(self) -> None:
+        self.assertTrue(_is_hold_response("HOLD: check logs before replying."))
+        self.assertFalse(_is_hold_response("Sounds good, talk soon."))
+
+        profile = compute_profile_metrics([
+            "Hi Noor, Tuesday works.",
+            "Hi Noor, see you at 2pm.",
+            "Hi Noor, sounds good.",
+        ])
+        refreshed = _refresh_eval_item_cards(
+            {
+                "eval_id": "real-eval-01",
+                "register": "directRecipient",
+                "recipient": "noor@plan.example",
+                "voice_card_guidance": "Owner voice (direct correspondent): old.\nOwner voice reference (style only):\n- Hi Noor, old exemplar.",
+                "voice_card_metrics": {
+                    "sample_count": profile.sample_count,
+                    "median_word_count": profile.median_word_count,
+                    "p75_word_count": profile.p75_word_count,
+                    "greeting_rate": profile.greeting_rate,
+                    "top_greetings": profile.top_greetings,
+                    "lowercase_start_rate": profile.lowercase_start_rate,
+                    "contraction_rate": profile.contraction_rate,
+                    "em_dash_rate": profile.em_dash_rate,
+                    "observed_cliche_rates": profile.observed_cliche_rates,
+                },
+            },
+            default_profile=profile,
+        )
+        self.assertIn("recipient first name", refreshed["voice_card_rules_only"])
+        self.assertNotIn("Owner voice reference", refreshed["voice_card_rules_only"])
+        self.assertIn("Hi Noor, old exemplar.", refreshed["voice_card_guidance"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trial_dir = Path(tmp)
+            email_rows = [
+                {
+                    "eval_id": "real-eval-01",
+                    "mode": "interactive",
+                    "register": "external",
+                    "recipient": "sam@plan.example",
+                    "inbound": "Tuesday?",
+                    "spark": "yes",
+                    "prompt": "Your rough note:\nyes",
+                    "system": "Write reply.",
+                    "owner_reply": "Yes works.",
+                }
+            ]
+            (trial_dir / "eval_emails.jsonl").write_text(json.dumps(email_rows[0]) + "\n", encoding="utf-8")
+            (trial_dir / "eval_outputs.json").write_text(
+                json.dumps({"real-eval-01": {"track1_rules_only_4b": "Yes.", "gemma26b_sft_lora_rules": "Tuesday works."}}),
+                encoding="utf-8",
+            )
+            server = create_arena_server(trial_dir=trial_dir, cache_dir=None, port=0, seed=42)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                state = json.loads(urlopen(f"http://127.0.0.1:{port}/api/state").read().decode("utf-8"))
+                pair = state["pairs"][0]
+                req = Request(
+                    f"http://127.0.0.1:{port}/api/vote",
+                    data=json.dumps({
+                        "pair_id": pair["pair_id"],
+                        "choice": "b",
+                        "tags_a": ["too_robotic"],
+                        "tags_b": ["sounds_like_me"],
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                resp = json.loads(urlopen(req).read().decode("utf-8"))
+                self.assertTrue(resp["ok"])
+                left_model = resp["revealed"]["left_model"]
+                right_model = resp["revealed"]["right_model"]
+                lb = json.loads(urlopen(f"http://127.0.0.1:{port}/api/leaderboard").read().decode("utf-8"))
+                by_model = {row["model"]: row["top_tags"] for row in lb["models"]}
+                self.assertEqual(by_model[left_model], [{"tag": "too_robotic", "count": 1}])
+                self.assertEqual(by_model[right_model], [{"tag": "sounds_like_me", "count": 1}])
+                self.assertEqual(lb["recent_notes"][0]["tags_a"], ["too_robotic"])
+                self.assertEqual(lb["recent_notes"][0]["tags_b"], ["sounds_like_me"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_self_addressed_gate_triage_parsing_and_no_hold_in_writer_prompt(self) -> None:
+        self.assertNotIn("HOLD:", REAL_MAIL_SYSTEM_PROMPT)
+        self.assertEqual(_extract_human_first_name("Sam Contact", "Noor"), "Sam")
+        self.assertEqual(_extract_human_first_name("Noor Team", "Noor"), "")
+        self.assertEqual(_extract_human_first_name("Support Desk", "Noor"), "")
+        self.assertEqual(_extract_human_first_name("24hr Desk", "Noor"), "")
+
+        self.assertTrue(is_self_addressed("Hi Noor, sounds good.", owner_first="Noor", sender_first="Sam"))
+        self.assertTrue(is_self_addressed("Noor, thanks.", owner_first="Noor", sender_first=""))
+        self.assertFalse(is_self_addressed("Hi Sam, sounds good.", owner_first="Noor", sender_first="Sam"))
+        self.assertFalse(is_self_addressed("Hi Noor, sounds good.", owner_first="Noor", sender_first="Noor"))
+
+        self_ev = VoiceEvaluation(
+            score=0.0,
+            passed_hard_checks=False,
+            violations=[Violation(code="self_addressed", is_hard=True, penalty=1.0)],
+        )
+        hint = retry_hint(self_ev)
+        self.assertIsNotNone(hint)
+        self.assertIn("owner's own name", hint or "")
+
+        self.assertEqual(parse_triage_response('{"action": "hold", "reason": "needs calendar check"}'), ("hold", "needs calendar check"))
+        self.assertEqual(parse_triage_response('{"action": "draft", "reason": "simple ack"}'), ("draft", "simple ack"))
+        self.assertEqual(parse_triage_response("HOLD: off-thread fix"), ("hold", "off-thread fix"))
+
+    def test_loop3_name_normalization_and_judge_hold_routing(self) -> None:
+        self.assertEqual(_extract_human_first_name("JANE DOE", "Noor"), "Jane")
+        self.assertEqual(_extract_human_first_name("sam smith", "Noor"), "Sam")
+        self.assertEqual(_extract_human_first_name("McKenna Ross", "Noor"), "McKenna")
+
+        self.assertEqual(
+            format_sender_label({"sender_name": "JANE DOE", "sender_email": "jane@plan.example"}),
+            "Jane Doe <jane@plan.example>",
+        )
+        self.assertEqual(
+            format_sender_label({"sender_name": "McKenna Ross", "sender_email": "m@plan.example"}),
+            "McKenna Ross <m@plan.example>",
+        )
+
+        auto_item = {
+            "owner_first_name": "Noor",
+            "sender_name": "Sam Contact",
+            "sender_email": "sam@plan.example",
+            "inbound": "The calendar feed stopped updating with a permission error.",
+            "spark": "",
+            "owner_reply": "Can you try again? I think I fixed it.",
+            "mode": "autonomous",
+        }
+        hold_sys, hold_user = build_judge_prompt(auto_item, "HOLD: Requires checking calendar permissions off-thread.")
+        self.assertEqual(hold_sys, AUTONOMOUS_HOLD_JUDGE_SYSTEM_PROMPT)
+        self.assertIn("evidence only", hold_user)
+
+        draft_sys, _ = build_judge_prompt(auto_item, "Hi Sam,\nSounds good.\nNoor")
+        self.assertEqual(draft_sys, JUDGE_SYSTEM_PROMPT)
+
+        inter_item = dict(auto_item, mode="interactive", spark="check calendar feed")
+        inter_hold_sys, _ = build_judge_prompt(inter_item, "HOLD: Needs calendar check.")
+        self.assertEqual(inter_hold_sys, JUDGE_SYSTEM_PROMPT)
+
+        self.assertNotIn("HOLD:", REAL_MAIL_SYSTEM_PROMPT)
+        self.assertIn("rough note", REAL_MAIL_SYSTEM_PROMPT)
 
 
 if __name__ == "__main__":

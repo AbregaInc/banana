@@ -43,6 +43,14 @@ class VoiceProfileMetrics:
 
 AI_CLICHES: List[AICliche] = [
     AICliche(
+        code="leaked_header",
+        display_label="email header lines",
+        pattern=r"(?m)^\s*(?:subject|cc|bcc|to|from):",
+        penalty=1.0,
+        is_hard=True,
+        personalizable=False,
+    ),
+    AICliche(
         code="template_placeholder",
         display_label="bracketed placeholders",
         pattern=r"\[(?:your |recipient |sender |insert |date|time|name|link|company|details)[^\]]*\]",
@@ -141,7 +149,7 @@ AI_CLICHES: List[AICliche] = [
 ]
 
 _COMPILED_CLICHES = [
-    (cliche, re.compile(cliche.pattern, re.IGNORECASE)) for cliche in AI_CLICHES
+    (cliche, re.compile(cliche.pattern, re.IGNORECASE | re.MULTILINE)) for cliche in AI_CLICHES
 ]
 
 _EXPLICIT_RECAP_RE = re.compile(
@@ -352,6 +360,56 @@ def evaluate(
     )
 
 
+def retry_hint(evaluation: VoiceEvaluation) -> Optional[str]:
+    codes = [v.code for v in evaluation.violations]
+    direct_hints = (
+        ("self_addressed", "address the recipient rather than the owner's own name"),
+        ("leaked_header", "omit email header lines like Subject:"),
+        ("template_placeholder", "do not use bracketed placeholders"),
+        ("meta_preamble", "output only the reply text with no preamble"),
+        ("length_inflation", "keep it shorter and closer to the owner's typical length"),
+        ("inbound_recap", "answer directly without summarizing the incoming email"),
+        ("formal_greeting_mismatch", "omit formal greetings like Dear or Hello"),
+    )
+    non_cliche_hard = {"empty_draft", "word_salad_loop"}
+    guidance: List[str] = []
+    handled = set(non_cliche_hard)
+    for code, hint in direct_hints:
+        handled.add(code)
+        if code in codes:
+            guidance.append(hint)
+
+    cliche_labels = {c.code: c.display_label for c in AI_CLICHES}
+    avoided: List[str] = []
+    seen_avoided = set()
+    for code in codes:
+        if code in handled or code in seen_avoided:
+            continue
+        seen_avoided.add(code)
+        avoided.append(cliche_labels.get(code, code))
+    if avoided:
+        guidance.append("avoid " + ", ".join(avoided))
+    if not guidance:
+        return None
+    sentence = "Rewrite so you " + "; ".join(guidance) + "."
+    if len(sentence) <= 220:
+        return sentence
+    return sentence[:220].rsplit(" ", 1)[0].rstrip() or sentence[:220]
+
+
+def is_self_addressed(draft: str, owner_first: str, sender_first: str = "") -> bool:
+    owner = (owner_first or "").strip()
+    if len(owner) < 2 or not any(ch.isalpha() for ch in owner):
+        return False
+    if sender_first and owner.lower() == sender_first.strip().lower():
+        return False
+    first_line = draft.lstrip().splitlines()[0].strip() if draft.strip() else ""
+    if not first_line:
+        return False
+    pattern = rf"^(?:(?:hi|hey|hello|dear)\s+)?{re.escape(owner)}(?:[,!:\s.]|$)"
+    return re.match(pattern, first_line, flags=re.IGNORECASE) is not None
+
+
 def has_contraction(text: str) -> bool:
     return _CONTRACTION_RE.search(text) is not None
 
@@ -469,12 +527,15 @@ def format_voice_card_guidance(
     exemplars: Sequence[str],
     register_label: str = "direct correspondent",
     max_chars: int = 1400,
+    include_exemplars: bool = True,
 ) -> str:
     habit_parts: List[str] = []
     if metrics.greeting_rate < 0.15:
         habit_parts.append("usually omits greetings")
     elif metrics.top_greetings:
-        habit_parts.append("typical greeting: " + ", ".join(metrics.top_greetings))
+        habit_parts.append(
+            "typical greeting: " + ", ".join(metrics.top_greetings) + ' <Name> (use recipient first name; avoid bare "Hi.")'
+        )
     else:
         habit_parts.append("uses brief greetings")
     if metrics.contraction_rate >= 0.40:
@@ -494,7 +555,7 @@ def format_voice_card_guidance(
     if avoided:
         lines.append("Avoid: " + ", ".join(avoided) + ".")
 
-    if exemplars:
+    if include_exemplars and exemplars:
         header = "Owner voice reference (style only; never copy facts, dates, links, or commitments from these examples):"
         candidate_lines = lines + [header]
         for exemplar in exemplars[:3]:
