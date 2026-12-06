@@ -2,17 +2,42 @@
 import SwiftUI
 
 struct AgentInputField: View {
+    enum Context: Equatable {
+        case conversation, review
+
+        var prompt: String { self == .conversation ? "Message Banana" : "Ask Banana" }
+        var identifier: String { self == .conversation ? "assistant" : "agent" }
+        var lineLimit: Int { self == .conversation ? 6 : 4 }
+    }
+
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
+    var context: Context = .conversation
     let send: () -> Void
     @ObservedObject private var assistant = AssistantStore.shared
 
+    #if os(macOS)
+    private let buttonSize: CGFloat = 32
+    private let iconSize: CGFloat = 24
+    private let radius: CGFloat = 16
+    #else
+    private let buttonSize: CGFloat = 44
+    private let iconSize: CGFloat = 32
+    private let radius: CGFloat = 26
+    #endif
+
+    private var canSend: Bool {
+        assistant.available && !assistant.sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Ask Banana", text: $text,
-                      prompt: Text("Ask: protein this month, find yogurt…"), axis: .vertical)
+        HStack(alignment: .bottom, spacing: DS.Space.xs) {
+            TextField(context.prompt, text: $text,
+                      prompt: Text(context.prompt).foregroundStyle(.secondary), axis: .vertical)
+                .font(.body)
+                .textFieldStyle(.plain)
                 .labelsHidden()
-                .lineLimit(1...4)
+                .lineLimit(1...context.lineLimit)
                 .focused(focused)
                 .submitLabel(.send)
                 .onSubmit(send)
@@ -21,26 +46,49 @@ struct AgentInputField: View {
                     text = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
                     send()
                 }
-                .disabled(assistant.busy)
-                .accessibilityIdentifier("agent.input")
+                .disabled(context == .review && assistant.busy)
+                .padding(.vertical, DS.Space.s)
+                .frame(minHeight: buttonSize)
+                .accessibilityIdentifier("\(context.identifier).input")
+
             if assistant.busy {
                 Button { Task { await assistant.stop() } } label: {
-                    AgentActionGlyph(action: .stop)
+                    actionIcon("stop.fill", enabled: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Stop")
-                .accessibilityIdentifier("agent.stop")
+                .accessibilityIdentifier("\(context.identifier).stop")
             } else {
                 Button(action: send) {
-                    AgentActionGlyph(action: .send(.trailing))
+                    actionIcon("arrow.up", enabled: canSend)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Ask")
-                .accessibilityIdentifier("agent.send")
-                .disabled(!assistant.available || assistant.sending
-                          || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel(context == .conversation ? "Send message" : "Ask Banana")
+                .accessibilityIdentifier("\(context.identifier).send")
+                .disabled(!canSend)
             }
         }
+        .padding(.leading, DS.Space.l)
+        .padding(.trailing, DS.Space.xs)
+        .padding(.vertical, DS.Space.xs)
+        .glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
+        #if os(macOS)
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(focused.wrappedValue ? DS.Palette.accent.opacity(0.65) : DS.Palette.separator)
+                .allowsHitTesting(false)
+        }
+        #endif
+    }
+
+    private func actionIcon(_ symbol: String, enabled: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(enabled ? DS.Palette.onAccent : DS.Palette.quietText)
+            .frame(width: iconSize, height: iconSize)
+            .background(enabled ? DS.Palette.accent : DS.Palette.selection, in: .circle)
+            .frame(width: buttonSize, height: buttonSize)
+            .contentShape(Rectangle())
     }
 }
 
@@ -51,7 +99,7 @@ struct AgentAskRow: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        AgentInputField(text: $text, focused: $focused, send: send)
+        AgentInputField(text: $text, focused: $focused, context: .review, send: send)
             .task { assistant.activate() }
     }
 
@@ -86,30 +134,6 @@ struct AgentRecentQuestions: View {
             .tint(.primary)
             .accessibilityIdentifier("agent.recent.\(conversation.id)")
         }
-    }
-}
-
-struct AgentActionGlyph: View {
-    enum Action {
-        case send(BananaControlPlacement)
-        case stop
-    }
-
-    let action: Action
-
-    var body: some View {
-        Group {
-            switch action {
-            case .send(let placement): BananaAIIcon(placement: placement, size: 28)
-            case .stop: Image(systemName: "stop.circle.fill").font(.title2)
-            }
-        }
-        #if os(iOS)
-        .frame(width: 44, height: 44)
-        #else
-        .frame(width: 28, height: 28)
-        #endif
-        .contentShape(Rectangle())
     }
 }
 

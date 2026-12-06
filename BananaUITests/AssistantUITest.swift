@@ -33,6 +33,42 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         return app
     }
 
+    func testComposerGrowsWhileKeepingTheSendButtonReachable() {
+        let app = launch()
+        app.buttons["shell.ai"].tap()
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        let send = app.buttons["assistant.send"]
+        XCTAssertTrue(input.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(send.isEnabled)
+        input.tap()
+        let oneLine = input.frame
+        let empty = XCTAttachment(screenshot: app.screenshot())
+        empty.name = "Banana composer ready"
+        empty.lifetime = .keepAlways
+        add(empty)
+
+        let question = "Help me plan Friday. I need to finish the budget, find time for a walk, pick up groceries, and leave the evening free."
+        input.typeText(question)
+        XCTAssertTrue(waitUntil(timeout: 10) { input.frame.height > oneLine.height && send.isEnabled }, app.debugDescription)
+        XCTAssertGreaterThanOrEqual(send.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        XCTAssertTrue(send.isHittable)
+        XCTAssertEqual(input.value as? String, question)
+        let expanded = XCTAttachment(screenshot: app.screenshot())
+        expanded.name = "Banana composer with a long draft"
+        expanded.lifetime = .keepAlways
+        add(expanded)
+
+        send.tap()
+        XCTAssertTrue(app.staticTexts["Local reply: " + question].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["You"].exists)
+        XCTAssertFalse(app.staticTexts["Assistant"].exists)
+        let reply = XCTAttachment(screenshot: app.screenshot())
+        reply.name = "Banana conversation typography"
+        reply.lifetime = .keepAlways
+        add(reply)
+    }
+
     func testCalendarSearchAskAddAndConversationHistory() {
         let app = launch()
         let input = app.descendants(matching: .any)["assistant.input"].firstMatch
@@ -153,6 +189,11 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "10:30")).firstMatch
         XCTAssertTrue(slot.waitForExistence(timeout: 15), app.debugDescription)
         if !slot.isHittable { app.swipeUp() }
+        XCTAssertNil(slot.label.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression), slot.label)
+        let card = XCTAttachment(screenshot: app.screenshot())
+        card.name = "Banana free-time card"
+        card.lifetime = .keepAlways
+        add(card)
         slot.tap()
         XCTAssertTrue(app.textFields["event.title"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["event.save"].exists)

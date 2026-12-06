@@ -312,41 +312,13 @@ struct AssistantView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Message Banana", text: composerText, axis: .vertical)
-                    .focused($composerFocused)
-                    .lineLimit(1...6)
-                    .textFieldStyle(.roundedBorder)
-                    .submitLabel(.send)
-                    .onSubmit(send)
-                    .onChange(of: composerText.wrappedValue) { _, value in
-                        guard value.hasSuffix("\n") else { return }
-                        composerText.wrappedValue = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
-                        send()
-                    }
-                    .accessibilityIdentifier("assistant.input")
-                if assistant.busy {
-                    Button { Task { await assistant.stop() } } label: {
-                        AgentActionGlyph(action: .stop)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Stop")
-                    .accessibilityIdentifier("assistant.stop")
-                } else {
-                    Button(action: send) {
-                        AgentActionGlyph(action: .send(composerFocused ? .trailing : .bottomTrailing))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Send message")
-                    .accessibilityIdentifier("assistant.send")
-                    .disabled(!assistant.available || assistant.sending || composerText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            AgentInputField(text: composerText, focused: $composerFocused, send: send)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, DS.Space.s)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background(DS.Palette.page)
     }
 
     static func settled(_ activity: String) -> String {
@@ -430,9 +402,9 @@ struct AssistantView: View {
         if hasObject {
             if panelClose != nil { conversationMessages }
             else if let reply = currentReply {
-                Text(.init(reply.text)).font(.callout).textSelection(.enabled)
+                AssistantReplyText(reply.text)
             }
-            objectContent()
+            objectContent(showsRequest: panelClose == nil)
             if panelClose == nil { conversationDisclosure }
         } else {
             conversationMessages
@@ -539,19 +511,32 @@ struct AssistantView: View {
                 Label(Self.settled(message.text), systemImage: Self.activitySymbol(for: message.text))
                     .font(.caption).foregroundStyle(.secondary)
             }
+        } else if message.role == "user" {
+            Text(message.text)
+                .font(.body)
+                .lineSpacing(3)
+                .textSelection(.enabled)
+                .padding(.vertical, DS.Space.s)
+                .padding(.horizontal, DS.Space.m)
+                .background(DS.Palette.selection, in: .rect(cornerRadius: DS.Radius.panel))
+                .padding(.leading, DS.Space.xl)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityLabel("You, " + message.text)
+                .accessibilityIdentifier("assistant.message.user")
         } else {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(message.role == "user" ? "You" : message.role == "error" ? "Couldn’t finish" : "Assistant")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Text(message.role == "assistant" ? (try? AttributedString(markdown: message.text,
-                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(message.text) : AttributedString(message.text))
-                    .textSelection(.enabled)
-                    .foregroundStyle(message.role == "error" ? Color.red : Color.primary)
-                if message.role == "assistant" { AnswerRating(messageID: message.id) }
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                if message.role == "error" {
+                    Label("Couldn’t finish", systemImage: "exclamationmark.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.Palette.danger)
+                    Text(message.text)
+                        .textSelection(.enabled)
+                } else {
+                    AssistantReplyText(message.text)
+                    if message.role == "assistant" { AnswerRating(messageID: message.id) }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(message.role == "user" ? 14 : 0)
-            .background(message.role == "user" ? Color.secondary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
             .accessibilityIdentifier("assistant.message.\(message.role)")
         }
     }
@@ -629,6 +614,20 @@ struct AssistantView: View {
 
 }
 
+private struct AssistantReplyText: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text((try? AttributedString(markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(text))
+            .font(.body)
+            .lineSpacing(3)
+            .textSelection(.enabled)
+    }
+}
+
 private struct StreamingAssistantRow: View {
     let conversationID: String?
     let hasInFlightActivity: Bool
@@ -638,15 +637,10 @@ private struct StreamingAssistantRow: View {
         let preview = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.text : ""
         let status = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.status : nil
         if !preview.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text("Assistant")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    ProgressView().controlSize(.mini)
-                }
-                Text((try? AttributedString(markdown: preview,
-                    options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(preview))
-                    .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                AssistantReplyText(preview)
+                ProgressView().controlSize(.mini)
+                    .accessibilityLabel("Writing reply")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("assistant.streaming")
