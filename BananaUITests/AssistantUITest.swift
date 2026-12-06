@@ -33,7 +33,7 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         return app
     }
 
-    func testComposerGrowsWhileKeepingTheSendButtonReachable() {
+    func testComposerGrowsWhileKeepingTheSendButtonReachable() throws {
         let app = launch()
         app.buttons["shell.ai"].tap()
         let input = app.descendants(matching: .any)["assistant.input"].firstMatch
@@ -47,8 +47,18 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         empty.lifetime = .keepAlways
         add(empty)
 
-        let question = "Help me plan Friday. I need to finish the budget, find time for a walk, pick up groceries, and leave the evening free."
-        input.typeText(question)
+        let question: String
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let keyboard = app.keyboards.firstMatch
+            let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", "w")).firstMatch
+            XCTAssertTrue(key.waitForExistence(timeout: 5), keyboard.debugDescription)
+            for _ in 0..<48 { key.tap() }
+            question = try XCTUnwrap(input.value as? String)
+            XCTAssertEqual(question.lowercased(), String(repeating: "w", count: 48))
+        } else {
+            question = "Help me plan Friday. I need to finish the budget, find time for a walk, pick up groceries, and leave the evening free."
+            input.typeText(question)
+        }
         XCTAssertTrue(waitUntil(timeout: 10) { input.frame.height > oneLine.height && send.isEnabled }, app.debugDescription)
         XCTAssertGreaterThanOrEqual(send.frame.width, 44)
         XCTAssertGreaterThanOrEqual(send.frame.height, 44)
