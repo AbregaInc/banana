@@ -151,11 +151,15 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue((title.value as? String)?.contains("\u{2013}") == true, "the week's dates: \(title.value ?? "")")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show all'")).firstMatch.exists,
                        "no list icon beside the day numbers")
+        let portraitWeather = app.buttons["plan.weather"]
+        XCTAssertTrue(portraitWeather.exists)
+        let portraitFrames = [previous.frame, next.frame, portraitWeather.frame]
         shot("pad-portrait-plan-week")
         next.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { today.exists && (title.value as? String) != start })
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Today' OR label BEGINSWITH 'Return to'")).count, 1)
         XCTAssertLessThanOrEqual(next.frame.maxX, today.frame.minX + 1)
+        XCTAssertEqual([previous.frame, next.frame, today.frame], portraitFrames)
         shot("pad-portrait-plan-next")
         today.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { (title.value as? String) == start && !today.exists && title.label.hasPrefix("Week") })
@@ -166,8 +170,12 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 5) && app.buttons["plan.previous"].exists, "back and forward on its side")
         XCTAssertEqual(next.label, "Next week")
         XCTAssertFalse(today.exists, "no Today on this week")
+        let landscapeWeather = app.buttons["plan.weather"]
+        XCTAssertTrue(landscapeWeather.exists)
+        let landscapeFrames = [previous.frame, next.frame, landscapeWeather.frame]
         next.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { today.exists })
+        XCTAssertEqual([previous.frame, next.frame, today.frame], landscapeFrames)
         today.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { !today.exists })
     }

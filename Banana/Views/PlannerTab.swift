@@ -144,12 +144,14 @@ struct PlanStepButton: View {
 struct PlanTodayButton: View {
     var framed = false
     var showsPlanShortcut = true
+    var width: CGFloat?
     let toCurrent: () -> Void
 
     var body: some View {
         Button { toCurrent() } label: {
             Text("Today")
-                .padding(.horizontal, framed ? DS.Space.m : 0)
+                .padding(.horizontal, framed && width == nil ? DS.Space.m : 0)
+                .frame(width: width)
                 .frame(minHeight: framed ? 44 : nil)
                 #if os(macOS)
                 .frame(minWidth: 44, minHeight: 28)
@@ -203,7 +205,9 @@ struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
             PlanStepButton(delta: -1, days: days, step: step)
-            if PlanPaging.showsToday(isCurrent: isCurrent) {
+            if days == 7 {
+                PlanWeekShortcut(isCurrent: isCurrent, toCurrent: toCurrent)
+            } else if PlanPaging.showsToday(isCurrent: isCurrent) {
                 PlanTodayButton(toCurrent: toCurrent)
             }
             PlanStepButton(delta: 1, days: days, step: step)
@@ -216,31 +220,41 @@ struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     }
 }
 
-struct PlanPagingRow: View {
+struct PlanPagingRow<Period: View>: View {
     let days: Int
-    let dates: String
-    let isCurrent: Bool
-    var datesPlace = PlanPeriodMenu.DatesPlace.beside
-    var showsToday = true
     let step: (Int) -> Void
-    let toCurrent: () -> Void
+    @ViewBuilder var period: Period
 
     var body: some View {
-        HStack(spacing: DS.Space.s) {
-            HStack(spacing: 0) {
-                PlanStepButton(delta: -1, days: days, framed: true, step: step)
-                PlanPeriodMenu(dates: dates, datesPlace: datesPlace)
-                    .frame(minHeight: 44)
-                PlanStepButton(delta: 1, days: days, framed: true, step: step)
-            }
-            .font(.body.weight(.medium))
-            .glassEffect(.regular.interactive(), in: .capsule)
-            if showsToday {
-                PlanTodayButton(framed: true, toCurrent: toCurrent)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+        HStack(spacing: 0) {
+            PlanStepButton(delta: -1, days: days, framed: true, step: step)
+            period.frame(minHeight: 44)
+            PlanStepButton(delta: 1, days: days, framed: true, step: step)
+        }
+        .font(.body.weight(.medium))
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+}
+
+struct PlanWeekShortcut: View {
+    let isCurrent: Bool
+    var glass = false
+    let toCurrent: () -> Void
+
+    private static let size = CGSize(width: 76, height: 44)
+
+    var body: some View {
+        ZStack {
+            Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+            if isCurrent {
+                WeatherChip(day: Date(), buttonSize: Self.size, glass: glass)
+            } else {
+                PlanTodayButton(framed: true, width: Self.size.width, toCurrent: toCurrent)
+                    .glassEffect(glass ? .regular.interactive() : .identity, in: .capsule)
             }
         }
-        .fixedSize()
+        .buttonStyle(.plain)
+        .frame(width: Self.size.width, height: Self.size.height)
     }
 }
 #endif

@@ -3515,7 +3515,6 @@ private struct MobileDayHeaderStrip: View {
                         Rectangle().fill(Color(.separator).opacity(0.35)).frame(width: 0.5)
                             .allowsHitTesting(false)
                     }
-                    .id(day.id)
                 }
             }
             .scrollTargetLayout()
@@ -3780,7 +3779,7 @@ struct WeekView: View {
                                       isCurrent: mobileWeekOffset == 0,
                                       step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() }) {
                         mobileDayOverflowButton
-                        mobileForecast
+                        if dayMode { WeatherChip(day: mobileVisibleWeekStart) }
                         CalendarRefreshStatus(loading: mobileWeekLoading) { active in
                             if active { ProgressView().controlSize(.mini) }
                         }
@@ -4073,38 +4072,22 @@ struct WeekView: View {
         SetupMenuItem()
     }
 
-    @ViewBuilder private var mobileForecast: some View {
-        if let day = mobileForecastDay { WeatherChip(day: day) }
-    }
-
-    private var mobileForecastDay: Date? {
-        dayMode ? mobileVisibleWeekStart : mobileWeekOffset == 0 ? Date() : nil
-    }
-
     private var mobileTopRow: some View {
-        let days = dayMode ? 1 : 7
-        let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
-        let isCurrent = mobileWeekOffset == 0
-        func row(_ layout: PlanPaging.TopRow) -> some View {
-            let place: PlanPeriodMenu.DatesPlace = switch layout.dates {
-            case .beside: .beside
-            case .under: .under
-            case .hidden: .hidden
+        HStack(spacing: DS.Space.s) {
+            if dayMode {
+                mobileDayPagingControls
+                mobileDayOverflowButton
+            } else {
+                let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: 7)
+                PlanPagingRow(days: 7, step: { moveMobileWeek($0) }) {
+                    ViewThatFits(in: .horizontal) {
+                        PlanPeriodMenu(dates: dates, datesPlace: .under)
+                        PlanPeriodMenu(dates: dates, datesPlace: .hidden)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                PlanWeekShortcut(isCurrent: mobileWeekOffset == 0, glass: true, toCurrent: moveMobileWeekToCurrent)
             }
-            return HStack(spacing: DS.Space.s) {
-                PlanPagingRow(days: days, dates: dates, isCurrent: isCurrent, datesPlace: place, showsToday: layout.today,
-                              step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() })
-                if layout.forecast { mobileForecast.fixedSize() }
-                Spacer(minLength: 0)
-            }
-        }
-        let hasForecast = mobileForecastDay.map { WeatherChip.hour(on: $0, in: weather) != nil } ?? false
-        let layouts = PlanPaging.topRowLayouts(isCurrent: isCurrent, hasForecast: hasForecast)
-        return HStack(spacing: DS.Space.s) {
-            ViewThatFits(in: .horizontal) {
-                ForEach(layouts.indices, id: \.self) { row(layouts[$0]) }
-            }
-            mobileDayOverflowButton
             MoreMenu(identifier: "mobile.week.more") {
                 if booking.canShare { BookingShareButton() }
                 planMoreItems
@@ -4115,6 +4098,34 @@ struct WeekView: View {
         }
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.xs)
+    }
+
+    private var mobileDayPagingControls: some View {
+        let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: 1)
+        let hasForecast = WeatherChip.hour(on: mobileVisibleWeekStart, in: weather) != nil
+        let layouts = PlanPaging.topRowLayouts(isCurrent: mobileWeekOffset == 0, hasForecast: hasForecast)
+        return ViewThatFits(in: .horizontal) {
+            ForEach(layouts.indices, id: \.self) { index in
+                let layout = layouts[index]
+                let place: PlanPeriodMenu.DatesPlace = switch layout.dates {
+                case .beside: .beside
+                case .under: .under
+                case .hidden: .hidden
+                }
+                HStack(spacing: DS.Space.s) {
+                    PlanPagingRow(days: 1, step: { moveMobileWeek($0) }) {
+                        PlanPeriodMenu(dates: dates, datesPlace: place)
+                    }
+                    .fixedSize()
+                    if layout.today {
+                        PlanTodayButton(framed: true, toCurrent: moveMobileWeekToCurrent)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                    }
+                    if layout.forecast { WeatherChip(day: mobileVisibleWeekStart).fixedSize() }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
     }
 
     private var mobilePlanner: some View {

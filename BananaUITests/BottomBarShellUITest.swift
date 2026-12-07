@@ -240,6 +240,18 @@ final class BottomBarShellUITest: XCTestCase {
                 XCTAssertGreaterThanOrEqual(control.frame.height, 43, "a full-size target")
             }
             XCTAssertTrue(more.isHittable)
+            let previousFrame = previous.frame, nextFrame = next.frame
+            if mode == "week" { XCTAssertTrue(weather.waitForExistence(timeout: 5) && weather.isHittable) }
+            let weatherFrame = weather.exists ? weather.frame : .zero
+            if mode == "week" {
+                XCTAssertGreaterThanOrEqual(weatherFrame.width, 44)
+                XCTAssertGreaterThanOrEqual(weatherFrame.height, 44)
+                weather.tap()
+                let forecast = app.navigationBars["New York"]
+                XCTAssertTrue(forecast.waitForExistence(timeout: 5))
+                app.buttons["sheet.close"].tap()
+                XCTAssertTrue(forecast.waitForNonExistence(timeout: 5))
+            }
             shot("plan-\(mode)")
 
             let start = period.value as? String
@@ -254,15 +266,49 @@ final class BottomBarShellUITest: XCTestCase {
             if mode == "day" { XCTAssertEqual(period.value as? String, dayText(1), "\u{203A} steps one day") }
             XCTAssertEqual(count("label == 'Today' OR label BEGINSWITH 'Return to'"), 1, "still one Today")
             XCTAssertTrue(period.label.hasPrefix(name), "the period's name stays")
-            if mode == "week" { shot("plan-week-next") }
+            if mode == "week" {
+                XCTAssertEqual(today.frame, weatherFrame, "Today takes the exact Weather button frame")
+                XCTAssertEqual(previous.frame, previousFrame)
+                XCTAssertEqual(next.frame, nextFrame)
+                shot("plan-week-next")
+                let firstFutureWeek = period.value as? String
+                next.tap()
+                XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != firstFutureWeek })
+                XCTAssertEqual(today.frame, weatherFrame)
+                XCTAssertEqual(previous.frame, previousFrame)
+                XCTAssertEqual(next.frame, nextFrame)
+            }
             today.tap()
             XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) == start && !today.exists },
                           "Today returns, and goes")
             previous.tap()
             XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != start && today.exists }, "back a \(mode)")
-            if mode == "day" { XCTAssertEqual(period.value as? String, dayText(-1)) }
+            if mode == "day" {
+                XCTAssertEqual(period.value as? String, dayText(-1))
+            } else {
+                XCTAssertEqual(today.frame, weatherFrame)
+                XCTAssertEqual(previous.frame, previousFrame)
+                XCTAssertEqual(next.frame, nextFrame)
+            }
             app.terminate()
         }
+    }
+
+    func testWeekPagingKeepsItsPositionsWithoutForecastData() throws {
+        let app = try launch(["--tab", "plan", "-planMode", "week"])
+        let previous = app.buttons["plan.previous"], next = app.buttons["plan.next"]
+        let more = app.buttons["mobile.week.more"], today = app.buttons["plan.today"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["plan.weather"].exists)
+        let currentFrames = [previous.frame, next.frame, more.frame]
+
+        next.tap()
+        XCTAssertTrue(today.waitForExistence(timeout: 5))
+        XCTAssertEqual([previous.frame, next.frame, more.frame], currentFrames)
+        XCTAssertGreaterThanOrEqual(today.frame.height, 44)
+        today.tap()
+        XCTAssertTrue(today.waitForNonExistence(timeout: 5))
+        XCTAssertEqual([previous.frame, next.frame, more.frame], currentFrames)
     }
 
     func testTheDayHeadingOpensTheDaysListWithoutAnIcon() throws {

@@ -2,6 +2,10 @@ import SwiftUI
 
 struct WeatherChip: View {
     let day: Date
+    #if os(iOS)
+    var buttonSize: CGSize?
+    var glass = false
+    #endif
     @ObservedObject private var weather = WeatherStore.shared
     @State private var focus: WeatherFocus?
 
@@ -26,6 +30,9 @@ struct WeatherChip: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, DS.Space.s)
+                #if os(iOS)
+                .frame(width: buttonSize?.width, height: buttonSize?.height)
+                #endif
                 .frame(minHeight: 30)
                 .contentShape(Rectangle())
                 #endif
@@ -36,6 +43,9 @@ struct WeatherChip: View {
             .accessibilityLabel("\(hour.condition), \(Int(hour.tempF.rounded())) degrees")
             .accessibilityHint("Opens the forecast")
             .accessibilityIdentifier("plan.weather")
+            #if os(iOS)
+            .glassEffect(glass ? .regular.interactive() : .identity, in: .capsule)
+            #endif
             #if os(macOS)
             .help("\(hour.condition) \u{2014} open the forecast")
             #endif
