@@ -30,3 +30,9 @@ This review covers the linked-device flow in the local Mac build. “Test” mea
 | Edits, deletion and receipts | Timeline tests cover revoked and deleted-for-me messages, quotes of deleted originals and reaction removals. Redelivery is scoped to chat and message. Receipt counts, edit history, forwarded attribution and disappearing-message lifetime parity are not presented or proven by this spike. |
 | Composer and AI | Tests cover empty replies, precise destination, persistence across reopening, unconfirmed sends and edits made before acknowledgement. Suggestions use recent text from the selected thread and exclude deleted turns. Sending live test messages, attachment composition and client-side delivery/read receipts were not exercised. |
 | Accessibility and performance | Narrow and wide layout assertions run without opening a window. Sticker decoding runs off the main actor with bounded thumbnail size. Reduce Motion selects a still image. Physical keyboard traversal, VoiceOver announcements, a 120 Hz trace and full-network interruption remain unmeasured. |
+
+## Reproduce the desktop checks
+
+Run `tools/mac-messages-layout-tests/run.sh` for repeated row selection, a user-positioned divider at two window widths, incoming/outgoing alignment and animated WebP frame decoding. The previous layout allowed an oversized list to squeeze the reader. The fixed layout preserves the divider through content changes. At a 360-point row width, a one-line incoming message without reactions measured 66 points tall before the picker moved and 47 points afterward.
+
+After building the local Debug Beta, run `python3 tools/mac-messages-layout-tests/recovery.py <derived-data> <build-log>`. An isolated helper injects a decryption warning, rejects the incremental checkpoint and returns the readable message on the next snapshot. The test uses OCR on the conversation pane to check both states in the same window. It uses a temporary account and sends no messages.

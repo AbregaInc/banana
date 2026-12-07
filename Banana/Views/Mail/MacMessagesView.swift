@@ -271,6 +271,27 @@ private struct WhatsAppConversationView: View {
         account.recovery.notices.filter { account.names.key($0.chat) == account.names.key(chat.id) }
     }
     @State private var notice: String?
+    private enum ChatRow: Identifiable {
+        case message(WhatsAppText)
+        case waiting(WhatsAppRecovery.Notice)
+
+        var id: String {
+            switch self {
+            case let .message(message): message.id
+            case let .waiting(notice): notice.id
+            }
+        }
+    }
+
+    private var chatRows: [ChatRow] {
+        var rows = messages.map(ChatRow.message)
+        if earlierPage == nil && !recoveryNotices.isEmpty {
+            var seen = Set(messages.map(\.id))
+            rows += recoveryNotices.filter { seen.insert($0.id).inserted }.map(ChatRow.waiting)
+        }
+        return rows
+    }
+
     private var sending: Bool { account.sendingThreads.contains(accountID + ":" + chat.id) }
     @State private var drafting = false
     @AppStorage private var draft: String
@@ -300,19 +321,19 @@ private struct WhatsAppConversationView: View {
                             earlierPage = cursor
                         }
                     }
-                    ForEach(messages) { message in
-                        MacMessageBubble(message: message,
-                            sender: message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName)),
-                            quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
-                            canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
-                            recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
-                            loadSticker: { try await account.sticker(message, account: accountID, recover: $0) }) { emoji in
-                                Task { await react(emoji, to: message) }
-                            }
-                    }
-                    if earlierPage == nil {
-                        ForEach(recoveryNotices.filter { notice in !messages.contains { $0.id == notice.id } }) { notice in
+                    ForEach(chatRows) { row in
+                        switch row {
+                        case let .waiting(notice):
                             WhatsAppRecoveryLabel(notice: notice, online: account.connection == .online)
+                        case let .message(message):
+                            MacMessageBubble(message: message,
+                                sender: message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName)),
+                                quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
+                                canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
+                                recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
+                                loadSticker: { try await account.sticker(message, account: accountID, recover: $0) }) { emoji in
+                                    Task { await react(emoji, to: message) }
+                                }
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
