@@ -47,7 +47,41 @@ def classify(row, root):
     return None
 
 
-def repair(store, desktop, owner, pages, apply):
+def history_windows(rows, classified, window_size=44):
+    by_chat = collections.defaultdict(list)
+    for page in rows:
+        for row in page:
+            key = row["ChatJID"], row["MsgID"]
+            needs_history = empty(row) and not row.get("PayloadKind") and key not in classified
+            by_chat[key[0]].append((key[1], needs_history))
+    for chat, messages in by_chat.items():
+        covered = -1
+        for index, (_, missing) in enumerate(messages):
+            if index and missing and index > covered:
+                yield chat, messages[index - 1][0]
+                covered = index - 1 + window_size
+
+
+def request_history(helper, store, pages, classified):
+    requests = 0
+    failures = 0
+    consecutive_failures = 0
+    for chat, anchor in list(history_windows(pages, classified)):
+        process = subprocess.run([helper, "--store", store, "--json", "history", "backfill",
+                                  "--chat", chat, "--before-id", anchor, "--count", "50",
+                                  "--wait", "15s", "--idle-exit", "1s"], capture_output=True)
+        requests += 1
+        if process.returncode:
+            failures += 1
+            consecutive_failures += 1
+            if consecutive_failures == 3:
+                break
+        else:
+            consecutive_failures = 0
+    return {"historyWindowsRequested": requests, "historyWindowsFailed": failures}
+
+
+def repair(store, desktop, owner, pages, apply, verified=None):
     if not owner or not owner.endswith("@s.whatsapp.net") or desktop_owner(desktop) != owner:
         raise ValueError("The linked and desktop WhatsApp accounts must match.")
     source = sqlite3.connect((desktop / "ChatStorage.sqlite").as_uri() + "?mode=ro", uri=True)
@@ -67,6 +101,8 @@ def repair(store, desktop, owner, pages, apply):
                 if kind:
                     classified[key] = kind
                     counts[kind.partition(":")[0]] += 1
+                elif row.get("PayloadKind"):
+                    counts["connectorClassified"] += 1
                 else:
                     counts["unknown"] += 1
     finally:
@@ -79,6 +115,8 @@ def repair(store, desktop, owner, pages, apply):
             output.execute("DELETE FROM history_classification WHERE source='desktop'")
             output.executemany("INSERT INTO history_classification VALUES (?,?,'desktop',?)",
                                ((chat, mid, kind) for (chat, mid), kind in classified.items()))
+    if verified is not None:
+        verified.update(classified)
     return dict(placeholders=len(seen), **counts)
 
 
@@ -87,6 +125,8 @@ def main():
     p.add_argument("--store", required=True, type=Path)
     p.add_argument("--helper", required=True, type=Path)
     p.add_argument("--apply", action="store_true")
+    p.add_argument("--request-history", action="store_true",
+                   help="request missing history windows from the linked phone")
     args = p.parse_args()
     os.umask(0o077)
     desktop = Path.home() / "Library/Group Containers/group.net.whatsapp.WhatsApp.shared"
@@ -113,7 +153,13 @@ def main():
             cursor = following
 
     owner = read("auth", "status")["linked_jid"]
-    print(json.dumps(repair(args.store, desktop, owner, pages(), args.apply), sort_keys=True))
+    classified = set()
+    report = repair(args.store, desktop, owner, pages(), args.apply, classified)
+    if args.request_history and report.get("unknown"):
+        requests = request_history(args.helper, args.store, pages(), classified)
+        report = repair(args.store, desktop, owner, pages(), args.apply)
+        report.update(requests)
+    print(json.dumps(report, sort_keys=True))
 
 
 if __name__ == "__main__":

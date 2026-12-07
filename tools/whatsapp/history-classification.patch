@@ -76,7 +76,7 @@
 +++ b/internal/store/message_redelivery_ts_test.go
 @@ -6,0 +7 @@
 +	"strings"
-@@ -311,0 +313,25 @@
+@@ -311,0 +313,29 @@
 +
 +func TestBananaPayloadSurvivesHistoryReplay(t *testing.T) {
 +	db := openRedeliveryDB(t)
@@ -88,6 +88,10 @@
 +	list, err := db.ListMessages(ListMessagesParams{ChatJID: row.ChatJID})
 +	if err != nil || len(list) != 1 || list[0].PayloadKind != row.PayloadKind {
 +		t.Fatalf("Classification lost on replay: %v %v", list, err)
++	}
++	page, err := db.ListMessagesPage("list", ListMessagesParams{ChatJID: row.ChatJID}, "")
++	if err != nil || len(page.Messages) != 1 || page.Messages[0].PayloadKind != row.PayloadKind {
++		t.Fatalf("Paginated classification lost: %v %v", page, err)
 +	}
 +	row.Text, row.DisplayText, row.PayloadKind = "Recovered", "Recovered", ""
 +	upsertRedelivery(t, db, row)
@@ -143,5 +147,67 @@
 +		if row.MsgID == "restricted" && (row.PayloadKind != "viewOnce" || row.Text != "" || row.MediaCaption != "" || row.MediaType != "" || row.DirectPath != "") {
 +			t.Fatal("restricted content retained")
 +		}
++	}
++}
+--- a/internal/store/retrieval.go
++++ b/internal/store/retrieval.go
+@@ -296 +296 @@
+-	view := &DB{path: d.path, sql: d.sql, q: d.q.WithTx(tx), ftsEnabled: d.ftsEnabled, receiptsEnabled: d.receiptsEnabled, readRows: tx}
++	view := &DB{path: d.path, sql: d.sql, q: d.q.WithTx(tx), ftsEnabled: d.ftsEnabled, receiptsEnabled: d.receiptsEnabled, payloadKinds: d.payloadKinds, readRows: tx}
+--- a/internal/app/backfill.go
++++ b/internal/app/backfill.go
+@@ -20,0 +21 @@
++	Anchor         string
+@@ -59,0 +61,3 @@
++	if opts.Anchor != "" && opts.Requests > 1 {
++		return BackfillResult{}, fmt.Errorf("an explicit anchor supports one history window")
++	}
+@@ -230 +234,9 @@
+-				oldest, err := a.db.GetOldestMessageInfo(chatStr)
++				var oldest store.MessageInfo
++				var err error
++				if opts.Anchor != "" {
++					var selected store.Message
++					selected, err = a.db.GetMessage(chatStr, opts.Anchor)
++					oldest = store.MessageInfo{ChatJID: chatStr, MsgID: selected.MsgID, Timestamp: selected.Timestamp, FromMe: selected.FromMe, SenderJID: selected.SenderJID}
++				} else {
++					oldest, err = a.db.GetOldestMessageInfo(chatStr)
++				}
+@@ -261,0 +274,3 @@
++				if opts.Anchor != "" {
++					return nil
++				}
+--- a/cmd/wacli/history.go
++++ b/cmd/wacli/history.go
+@@ -128,0 +129 @@
++	var anchor string
+@@ -155,0 +157 @@
++				Anchor:         anchor,
+@@ -180,0 +183 @@
++	cmd.Flags().StringVar(&anchor, "before-id", "", "request the history window before this message in the selected chat")
+--- a/internal/app/backfill_test.go
++++ b/internal/app/backfill_test.go
+@@ -391,0 +392,23 @@
++
++func TestBackfillExplicitAnchor(t *testing.T) {
++	a, f, chat, base := newBackfillRetryTest(t, "oldest", "selected")
++	var anchors []string
++	f.onDemandHistory = func(info types.MessageInfo, count int) *events.HistorySync {
++		anchors = append(anchors, info.ID)
++		return backfillTestResponse(chat, "restored", base.Add(-time.Second))
++	}
++	opts := backfillRetryOptions(chat)
++	opts.Anchor = "absent"
++	if _, err := a.BackfillHistory(context.Background(), opts); err == nil || len(anchors) != 0 {
++		t.Fatalf("Unknown anchor sent a request: %v %v", anchors, err)
++	}
++	opts.Anchor = "selected"
++	opts.Requests = 2
++	if _, err := a.BackfillHistory(context.Background(), opts); err == nil || len(anchors) != 0 {
++		t.Fatalf("Ambiguous window count accepted: %v %v", anchors, err)
++	}
++	opts.Requests = 1
++	if _, err := a.BackfillHistory(context.Background(), opts); err != nil || !slices.Equal(anchors, []string{"selected"}) {
++		t.Fatalf("Explicit anchor not honored: %v %v", anchors, err)
 +	}
 +}

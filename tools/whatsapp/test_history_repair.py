@@ -11,6 +11,15 @@ spec.loader.exec_module(repair)
 
 
 class HistoryRepairTests(unittest.TestCase):
+    def test_history_windows_span_pages_and_isolate_chats(self):
+        def row(chat, mid, **fields):
+            return dict(ChatJID=chat, MsgID=mid, **fields)
+        pages = [[row("a","first",Text="content"), row("b","first"),row("a","second")],
+                 [row("a","third"), row("a","fourth",PayloadKind="stub:GROUP_CREATE"),
+                  row("b","second"), row("a","fifth"),row("b","third",Text="content")]]
+        self.assertEqual(list(repair.history_windows(pages, {("b","second")}, 2)),
+                         [("a","first"), ("a","fourth")])
+
     def test_account_chat_identity_types_and_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
