@@ -152,6 +152,9 @@ struct MacMessageBubble: View {
                             album
                         } else if message.isPhoto, let loadMedia {
                             MacWhatsAppPhoto(load: loadMedia, tile: tile)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if tile && hasReactions { reactionBadge.padding(3) }
+                                }
                             if let caption = message.MediaCaption, !caption.isEmpty { MacWhatsAppRichText(text: caption) }
                         } else if message.isSticker, let loadMedia {
                             MacWhatsAppSticker(load: loadMedia)
@@ -169,9 +172,9 @@ struct MacMessageBubble: View {
                     .padding(.horizontal, tile ? 0 : (album == nil ? 10 : 4)).padding(.vertical, tile ? 0 : (album == nil ? 7 : 4))
                     .background(message.isSticker || tile ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
                                 in: RoundedRectangle(cornerRadius: 10))
-                    .padding(.bottom, hasReactions ? 8 : 0)
+                    .padding(.bottom, hasReactions && !tile ? 8 : 0)
                     .overlay(alignment: message.FromMe ? .bottomTrailing : .bottomLeading) {
-                        if hasReactions { reactionBadge.padding(.horizontal, 4) }
+                        if hasReactions && !tile { reactionBadge.padding(.horizontal, 4) }
                     }
                     if !tile && !message.Revoked && message.content != nil {
                         Menu { choices } label: {

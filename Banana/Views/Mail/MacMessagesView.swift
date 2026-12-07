@@ -331,7 +331,7 @@ private struct WhatsAppConversationView: View {
                                 bubble(item.message)
                             } else {
                                 bubble(item.message, album: AnyView(
-                                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 2), alignment: .leading, spacing: 3) {
+                                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
                                         ForEach(item.photos) { photo in bubble(photo, tile: true) }
                                     }.frame(maxWidth: 320)
                                 ))
