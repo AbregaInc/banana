@@ -396,6 +396,8 @@ final class AssistantUITest: XCTestCase {
         XCTAssertTrue(new.isHittable)
         XCTAssertTrue(history.isHittable)
         let newFrame = new.frame
+        XCTAssertGreaterThan(newFrame.width, 54)
+        XCTAssertGreaterThan(history.frame.width, 65)
 
         send("First question", in: app)
         XCTAssertTrue(first.waitForExistence(timeout: 15))

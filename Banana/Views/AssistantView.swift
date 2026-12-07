@@ -58,10 +58,10 @@ struct AssistantView: View {
                         #endif
                         .toolbar {
                             #if os(iOS)
-                            ToolbarItemGroup(placement: .topBarTrailing) {
-                                historyButton
-                                newButton
+                            ToolbarItem(placement: .topBarTrailing) {
+                                conversationNavigation
                             }
+                            .sharedBackgroundVisibility(.hidden)
                             ToolbarSpacer(.fixed, placement: .topBarTrailing)
                             ToolbarItem(placement: .topBarTrailing) { conversationOptions }
                             #else
@@ -195,9 +195,7 @@ struct AssistantView: View {
 
     private var historyButton: some View {
         Button { showingConversations = true } label: {
-            Label("History", systemImage: "clock.arrow.circlepath")
-                .labelStyle(.titleAndIcon)
-                .fixedSize()
+            conversationLabel("History", icon: "clock.arrow.circlepath")
         }
         .disabled(conversationActionsDisabled)
         .accessibilityIdentifier("assistant.conversations")
@@ -213,9 +211,7 @@ struct AssistantView: View {
                 if await assistant.newConversation() { composerFocused = true }
             }
         } label: {
-            Label("New", systemImage: "square.and.pencil")
-                .labelStyle(.titleAndIcon)
-                .fixedSize()
+            conversationLabel("New", icon: "square.and.pencil")
         }
         .disabled(conversationActionsDisabled)
         .foregroundStyle(.primary)
@@ -223,17 +219,35 @@ struct AssistantView: View {
         .accessibilityIdentifier("assistant.new")
     }
 
+    private func conversationLabel(_ title: LocalizedStringKey, icon: String) -> some View {
+        HStack(spacing: DS.Space.xs) {
+            Image(systemName: icon)
+            Text(title)
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, DS.Space.s)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #else
+        .frame(minHeight: 36)
+        #endif
+        .contentShape(Rectangle())
+    }
+
+    private var conversationNavigation: some View {
+        HStack(spacing: 0) {
+            historyButton
+            newButton
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .glassEffect(.regular, in: .capsule)
+    }
+
     #if os(macOS)
     private var desktopConversationControls: some View {
         HStack(spacing: DS.Space.s) {
-            HStack(spacing: DS.Space.s) {
-                historyButton
-                newButton
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, DS.Space.m)
-            .frame(minHeight: 36)
-            .glassEffect(.regular, in: .capsule)
+            conversationNavigation
             conversationOptions
                 .glassEffect(.regular.interactive(), in: .circle)
         }
@@ -296,8 +310,7 @@ struct AssistantView: View {
                     #if os(macOS)
                     desktopConversationControls
                     #else
-                    historyButton
-                    newButton
+                    conversationNavigation
                     conversationOptions
                     #endif
                     Button(action: panelClose) { Image(systemName: "xmark") }
