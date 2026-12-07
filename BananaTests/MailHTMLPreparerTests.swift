@@ -33,6 +33,19 @@ final class MailHTMLPreparerTests: XCTestCase {
     #endif
 
     private func text(_ prepared: MailPreparedBody) -> String { prepared.text.blocks.map { $0.runs.map(\.text).joined() }.joined(separator: "\n") }
+    func testDeepFormattingOnBackgroundWorkerPreservesSiblingScopes() async throws {
+        let nested = String(repeating: "<div>", count: 39)
+            + "<blockquote><p><b>Inside</b></p></blockquote>"
+            + String(repeating: "</div>", count: 39)
+        let body = try await Task.detached(priority: .utility) {
+            try MailHTMLPreparer.prepare(plain: nil, html: nested + "<p>Outside</p>").text
+        }.value
+        XCTAssertEqual(body.blocks.map(\.kind), [.quote(depth: 1), .paragraph])
+        XCTAssertEqual(body.blocks.flatMap(\.runs).map(\.text), ["Inside", "Outside"])
+        XCTAssertTrue(body.blocks[0].runs[0].style.contains(.bold))
+        XCTAssertFalse(body.blocks[1].runs[0].style.contains(.bold))
+    }
+
     func testPlainTextIsLiteralAndKeepsLineBreaks() throws {
         let prepared = try MailHTMLPreparer.prepare(plain: "Hello\n<script>literal</script>", html: nil)
         XCTAssertEqual(text(prepared), "Hello\n<script>literal</script>")

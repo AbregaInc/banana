@@ -1522,7 +1522,43 @@ enum MailHTMLPreparer {
             recordBlock(MailTextBlock(kind: .picture(picture), runs: []))
         }
 
+        enum Step {
+            case enter(Node, MailTextStyle, URL?, Int, Bool, Int)
+            case finish(String, MailTextBlock.Kind, Int?, Bool)
+            case restore(Bool, Bool?)
+        }
+
         func walk(_ node: Node, style: MailTextStyle, link: URL?, quote: Int, pre: Bool, depth: Int) throws {
+            var steps: [Step] = [.enter(node, style, link, quote, pre, depth)]
+            while let step = steps.popLast() {
+                switch step {
+                case let .enter(node, style, link, quote, pre, depth):
+                    try enter(node, style: style, link: link, quote: quote, pre: pre, depth: depth, steps: &steps)
+                case let .restore(signature, paragraphBreak):
+                    if signature { signatureDepth -= 1 }
+                    if let paragraphBreak {
+                        paragraphDepth -= 1
+                        paragraphHadBreak = paragraphBreak
+                    }
+                case let .finish(tag, previous, sectionStart, isBlock):
+                    if let sectionStart, blocks.count >= sectionStart + 2 {
+                        flush()
+                        if blocks.count >= sectionStart + 3, blocks.last?.kind != .rule {
+                            blocks.append(MailTextBlock(kind: .rule, runs: []))
+                        }
+                    }
+                    if isBlock {
+                        flush()
+                        kind = previous
+                        if tag == "li" { pendingItem = nil }
+                        if tag == "ul" || tag == "ol" { _ = lists.popLast() }
+                    }
+                }
+            }
+        }
+
+        func enter(_ node: Node, style: MailTextStyle, link: URL?, quote: Int, pre: Bool,
+                   depth: Int, steps: inout [Step]) throws {
             if let text = node as? TextNode {
                 if pre {
                     let value = stripInvisible(text.getWholeText())
@@ -1626,12 +1662,6 @@ enum MailHTMLPreparer {
                 paragraphDepth += 1
                 paragraphHadBreak = false
             }
-            defer {
-                if enteredParagraph {
-                    paragraphDepth -= 1
-                    paragraphHadBreak = previousParagraphHadBreak
-                }
-            }
             let sideBySide = traits.contains(.sideBySide)
             let isBlock = blockTags.contains(tag) || (traits.contains(.block) && !sideBySide)
             if sideBySide, hasVisible { append(cellSeparator, style: [], link: nil) }
@@ -1639,7 +1669,9 @@ enum MailHTMLPreparer {
             let isAttribution = traits.contains(.quoteHeader)
             let enteredSignature = traits.contains(.signature)
             if enteredSignature { signatureDepth += 1 }
-            defer { if enteredSignature { signatureDepth -= 1 } }
+            if enteredSignature || enteredParagraph {
+                steps.append(.restore(enteredSignature, enteredParagraph ? previousParagraphHadBreak : nil))
+            }
             if traits.contains(.outlookReply) { outlookQuote = true }
             if tag == "hr" {
                 flush()
@@ -1733,20 +1765,11 @@ enum MailHTMLPreparer {
                 recordBlock(MailTextBlock(kind: .paragraph, runs: []))
             }
             if tag == "td" || tag == "th", hasVisible, runs.last?.text.hasSuffix(cellSeparator) != true { append(cellSeparator, style: [], link: nil) }
-            for child in element.getChildNodes() {
-                try walk(child, style: nextStyle, link: nextLink, quote: quote, pre: pre || tag == "pre", depth: depth + 1)
+            if isBlock || sectionStart != nil {
+                steps.append(.finish(tag, previous, sectionStart, isBlock))
             }
-            if let sectionStart, blocks.count >= sectionStart + 2 {
-                flush()
-                if blocks.count >= sectionStart + 3, blocks.last?.kind != .rule {
-                    blocks.append(MailTextBlock(kind: .rule, runs: []))
-                }
-            }
-            if isBlock {
-                flush()
-                kind = previous
-                if tag == "li" { pendingItem = nil }
-                if tag == "ul" || tag == "ol" { _ = lists.popLast() }
+            for child in element.getChildNodes().reversed() {
+                steps.append(.enter(child, nextStyle, nextLink, quote, pre || tag == "pre", depth + 1))
             }
         }
         func flatText(_ start: Element, style: MailTextStyle, link: URL?) {
