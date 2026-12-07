@@ -47,6 +47,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let MediaType: String
     public let Revoked: Bool
     public let DeletedForMe: Bool
+    public fileprivate(set) var mentionRanges: [NSRange]?
     public var id: String { MsgID }
     fileprivate var embeddedReply: (quote: Substring, response: Substring)? {
         guard let quoted_msg_id, !quoted_msg_id.isEmpty, DisplayText.hasPrefix("> ") else { return nil }
@@ -87,9 +88,13 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
 
     fileprivate func resolvingMentions(_ names: WhatsAppNames) -> Self {
         var row = self
-        row.Text = names.resolvingMentions(in: Text)
+        guard [Text, DisplayText, MediaCaption ?? ""].contains(where: { $0.contains("@") }) else { return row }
+        let body = content ?? ""
+        let resolved = names.mentionText(body)
+        row.mentionRanges = resolved.ranges
+        row.Text = Text == body ? resolved.text : names.resolvingMentions(in: Text)
         row.DisplayText = DisplayText == Text ? row.Text : names.resolvingMentions(in: DisplayText)
-        row.MediaCaption = MediaCaption.map { names.resolvingMentions(in: $0) }
+        row.MediaCaption = MediaCaption.map { $0 == body ? resolved.text : names.resolvingMentions(in: $0) }
         return row
     }
 
@@ -162,6 +167,7 @@ public enum WhatsAppInbox {
     public struct Quote: Equatable, Sendable {
         public let author: String?
         public let excerpt: String
+        public var mentionRanges: [NSRange] = []
     }
 
     public struct Timeline: Sendable {
@@ -206,7 +212,7 @@ public enum WhatsAppInbox {
         var result = Timeline(reactions: newer, cursor: history.page?.next_cursor)
         let rows = (history.messages ?? []).compactMap { record -> WhatsAppText? in
             guard names.key(record.ChatJID) == names.key(chat) else { return nil }
-            var row = record.resolvingMentions(names)
+            var row = record
             row.FromMe = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
             return row
         }
@@ -218,7 +224,7 @@ public enum WhatsAppInbox {
                     result.reactions[target, default: [:]][actor] = row.ReactionEmoji ?? ""
                 }
             } else {
-                result.messages.append(row)
+                result.messages.append(row.resolvingMentions(names))
                 if !row.Revoked, let id = row.quoted_msg_id, !id.isEmpty {
                     let original = originals[id]
                     let sender = original?.SenderJID ?? row.quoted_sender_jid ?? ""
@@ -232,7 +238,8 @@ public enum WhatsAppInbox {
                     if original?.DeletedForMe == true || original?.Revoked == true { excerpt = "Message deleted" }
                     else if let snapshot, !snapshot.isEmpty, snapshot != "message", snapshot != "(message)" { excerpt = snapshot }
                     else { excerpt = original?.content ?? "Original message unavailable" }
-                    result.quotes[row.id] = Quote(author: author, excerpt: excerpt)
+                    let resolved = names.mentionText(excerpt)
+                    result.quotes[row.id] = Quote(author: author, excerpt: resolved.text, mentionRanges: resolved.ranges)
                 }
             }
         }

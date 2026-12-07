@@ -12,14 +12,20 @@ enum MacWhatsAppText {
     private static let linePrefix = try! NSRegularExpression(pattern: #"(?m)^([-*]|>) "#)
     private static let verbatim = NSAttributedString.Key("BananaWhatsAppVerbatim")
 
-    static func formatted(_ text: String) -> AttributedString {
+    static func formatted(_ text: String, mentions: [NSRange] = []) -> AttributedString {
         let value = NSMutableAttributedString(string: text)
+        for range in mentions where range.location >= 0 && range.length > 0 && NSMaxRange(range) <= value.length {
+            value.addAttributes([.foregroundColor: NSColor.systemTeal,
+                                 .inlinePresentationIntent: NSNumber(value: InlinePresentationIntent.stronglyEmphasized.rawValue),
+                                 verbatim: true], range: range)
+        }
         func whole() -> NSRange { NSRange(location: 0, length: value.length) }
         func isProtected(_ index: Int) -> Bool {
             value.attribute(verbatim, at: index, effectiveRange: nil) != nil ||
                 value.attribute(.link, at: index, effectiveRange: nil) != nil
         }
         for match in code.matches(in: text, range: whole()).reversed() {
+            guard !isProtected(match.range.location) else { continue }
             let enclosed = match.range(at: 1).location == NSNotFound ? match.range(at: 2) : match.range(at: 1)
             let literal = (text as NSString).substring(with: enclosed)
             value.replaceCharacters(in: match.range, with: NSAttributedString(string: literal, attributes: [
@@ -57,10 +63,13 @@ enum MacWhatsAppText {
 
 struct MacWhatsAppRichText: View {
     let text: String
-    @State private var result: (source: String, value: AttributedString)?
+    var mentions: [NSRange] = []
+    private struct Source: Equatable { let text: String; let mentions: [NSRange] }
+    @State private var result: (source: Source, value: AttributedString)?
+    private var source: Source { Source(text: text, mentions: mentions) }
 
     private var displayed: AttributedString {
-        if let result, result.source == text { return result.value }
+        if let result, result.source == source { return result.value }
         return AttributedString(text)
     }
 
@@ -74,9 +83,9 @@ struct MacWhatsAppRichText: View {
                 Text(value).textSelection(.enabled)
             }
         }
-        .task(id: text) {
-            let source = text
-            let formatted = await Task.detached(priority: .userInitiated) { MacWhatsAppText.formatted(source) }.value
+        .task(id: source) {
+            let source = self.source
+            let formatted = await Task.detached(priority: .userInitiated) { MacWhatsAppText.formatted(source.text, mentions: source.mentions) }.value
             if !Task.isCancelled { result = (source, formatted) }
         }
     }

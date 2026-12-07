@@ -71,6 +71,9 @@ struct Fixture: View {
         precondition(rich.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
         precondition(rich.runs.contains { $0.link?.absoluteString == urlText })
         precondition(MacWhatsAppText.formatted(urlText).runs.first?.link?.absoluteString == urlText)
+        let mention = MacWhatsAppText.formatted("Hi @Noor Haddad.", mentions: [NSRange(location: 3, length: 12)])
+        let highlighted = mention.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        precondition(highlighted.count == 1 && String(mention[highlighted[0].range].characters) == "@Noor Haddad")
         try checkLayout()
     }
 

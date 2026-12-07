@@ -232,6 +232,8 @@ import Testing
     #expect(ids.contains("345@lid") && ids.contains("345@s.whatsapp.net"))
     let page = try WhatsAppInbox.timeline(data, in: "1@g.us", names: names)
     #expect(page.messages.last?.body == expected)
+    #expect(page.messages.last?.mentionRanges?.map { (expected as NSString).substring(with: $0) } == ["@Noor Haddad", "@Noor Haddad"])
+    #expect(page.quotes["two"]?.mentionRanges == [NSRange(location: 0, length: 12)])
     #expect(page.quotes["two"]?.excerpt == "@Noor Haddad")
     #expect(page.messages.first?.MediaCaption == "@Noor Haddad")
     #expect(try WhatsAppInbox.previews(data, names: names)["1@g.us"] == "Sender: " + expected)

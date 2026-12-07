@@ -85,10 +85,16 @@ public struct WhatsAppNames: Equatable, Sendable {
     }
 
     func resolvingMentions(in text: String) -> String {
+        mentionText(text).text
+    }
+
+    func mentionText(_ text: String) -> (text: String, ranges: [NSRange]) {
         let matches = Self.mentions(in: text)
-        guard !matches.isEmpty else { return text }
+        guard !matches.isEmpty else { return (text, []) }
         let result = NSMutableString(string: text)
-        for (range, digits) in matches.reversed() {
+        var ranges = [NSRange]()
+        var offset = 0
+        for (range, digits) in matches {
             let lid = digits + "@lid"
             let phone = digits + "@s.whatsapp.net"
             let candidates = [lid, phone].filter {
@@ -98,9 +104,14 @@ public struct WhatsAppNames: Equatable, Sendable {
             let verified = Set(candidates.map(key))
             guard verified.count == 1, let id = verified.first else { continue }
             let label = id == linkedJID ? "You" : person(id, suggested: "")
-            result.replaceCharacters(in: range, with: "@" + label)
+            let replacement = "@" + label
+            let start = range.location + offset
+            let length = replacement.utf16.count
+            result.replaceCharacters(in: NSRange(location: start, length: range.length), with: replacement)
+            ranges.append(NSRange(location: start, length: length))
+            offset += length - range.length
         }
-        return result as String
+        return (result as String, ranges)
     }
 
     public func isOutgoing(chat: String, sender: String, reported: Bool) -> Bool {
