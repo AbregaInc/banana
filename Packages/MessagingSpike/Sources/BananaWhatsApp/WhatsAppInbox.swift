@@ -34,6 +34,9 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let SenderName: String
     public let SenderJID: String
     public let ChatName: String?
+    public let quoted_msg_id: String?
+    public let quoted_sender_jid: String?
+    public let MediaCaption: String?
     public let ReactionToID: String?
     public let ReactionEmoji: String?
     public let FromMe: Bool
@@ -43,8 +46,23 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let Revoked: Bool
     public let DeletedForMe: Bool
     public var id: String { MsgID }
+    fileprivate var embeddedReply: (quote: Substring, response: Substring)? {
+        guard let quoted_msg_id, !quoted_msg_id.isEmpty, DisplayText.hasPrefix("> ") else { return nil }
+        let display = DisplayText.dropFirst(2)
+        let raw = Text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if MediaType.isEmpty, !raw.isEmpty, display.hasSuffix("\n" + raw) {
+            return (display.dropLast(raw.count + 1), raw[...])
+        }
+        guard let boundary = display.lastIndex(of: "\n") else { return nil }
+        return (display[..<boundary], display[display.index(after: boundary)...])
+    }
+
     public var body: String {
         if Revoked { return "Message deleted" }
+        if let embeddedReply {
+            if !MediaType.isEmpty, let MediaCaption, !MediaCaption.isEmpty { return MediaCaption }
+            return String(embeddedReply.response)
+        }
         if !DisplayText.isEmpty { return DisplayText }
         if !Text.isEmpty { return Text }
         return MediaType.isEmpty ? "Message" : MediaType.capitalized
@@ -101,10 +119,16 @@ public enum WhatsAppInbox {
     public static func records(_ data: Data) throws -> [WhatsAppText] { try decode(History.self, data)?.messages ?? [] }
 
     public static func identities(_ rows: [WhatsAppText]) -> Set<String> {
-        return Set(rows.flatMap { [$0.ChatJID, $0.SenderJID] }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") })
+        return Set(rows.flatMap { [$0.ChatJID, $0.SenderJID, $0.quoted_sender_jid ?? ""] }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") })
+    }
+
+    public struct Quote: Equatable, Sendable {
+        public let author: String?
+        public let excerpt: String
     }
 
     public struct Timeline: Sendable {
+        public var quotes: [String: Quote] = [:]
         public var messages: [WhatsAppText] = []
         public var reactions: [String: [String: String]] = [:]
         public var cursor: String?
@@ -114,13 +138,32 @@ public enum WhatsAppInbox {
                                 newer: [String: [String: String]] = [:]) throws -> Timeline {
         guard let history = try decode(History.self, data) else { throw Failure.invalidResponse }
         var result = Timeline(reactions: newer, cursor: history.page?.next_cursor)
-        for row in history.messages ?? [] where names.key(row.ChatJID) == names.key(chat) && !row.DeletedForMe {
+        let rows = (history.messages ?? []).filter { names.key($0.ChatJID) == names.key(chat) }
+        let originals = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for row in rows where !row.DeletedForMe {
             if let target = row.ReactionToID, !target.isEmpty {
                 let actor = row.FromMe ? "me" : names.key(row.SenderJID)
                 if !row.Revoked && !actor.isEmpty && result.reactions[target]?[actor] == nil {
                     result.reactions[target, default: [:]][actor] = row.ReactionEmoji ?? ""
                 }
-            } else { result.messages.append(row) }
+            } else {
+                result.messages.append(row)
+                if !row.Revoked, let id = row.quoted_msg_id, !id.isEmpty {
+                    let original = originals[id]
+                    let sender = original?.SenderJID ?? row.quoted_sender_jid ?? ""
+                    let author: String?
+                    if original?.FromMe == true || (!sender.isEmpty && names.key(sender) == names.linkedJID) { author = "You" }
+                    else if !sender.isEmpty || !(original?.SenderName ?? "").isEmpty {
+                        author = names.person(sender, suggested: original?.SenderName ?? "")
+                    } else { author = nil }
+                    let snapshot = row.embeddedReply.map { String($0.quote) }
+                    let excerpt: String
+                    if original?.DeletedForMe == true || original?.Revoked == true { excerpt = "Message deleted" }
+                    else if let snapshot, !snapshot.isEmpty, snapshot != "message" { excerpt = snapshot }
+                    else { excerpt = original?.body ?? "Original message unavailable" }
+                    result.quotes[row.id] = Quote(author: author, excerpt: excerpt)
+                }
+            }
         }
         result.messages.reverse()
         return result

@@ -54,6 +54,7 @@ struct MacConversationRow: View {
 struct MacMessageBubble: View {
     let message: WhatsAppText
     let sender: String
+    var quote: WhatsAppInbox.Quote? = nil
     let reactions: [String: String]
     let canReact: Bool
     let react: (String) -> Void
@@ -63,8 +64,22 @@ struct MacMessageBubble: View {
             if message.FromMe { Spacer(minLength: 36) }
             VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 4) {
                 Text(sender).font(.caption).foregroundStyle(.secondary)
-                Text(message.body)
-                    .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    if let quote {
+                        HStack(spacing: 7) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(quote.author ?? "Quoted message").font(.caption.weight(.semibold))
+                                Text(quote.excerpt).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            .padding(.leading, 8)
+                        }
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.accentColor).frame(width: 3)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    Text(message.body).textSelection(.enabled)
+                }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
                                 in: RoundedRectangle(cornerRadius: 10))

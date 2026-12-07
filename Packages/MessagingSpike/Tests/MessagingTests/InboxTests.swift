@@ -125,3 +125,30 @@ import Testing
     #expect(try !WhatsAppInbox.acceptedReaction(data, in: "123@g.us", target: "another", emoji: "👍"))
     #expect(try !WhatsAppInbox.acceptedReaction(data, in: "123@g.us", target: "original", emoji: ""))
 }
+
+@Test func repliesSeparateQuotedContextFromAuthoredText() throws {
+    func row(_ id: String, _ text: String, _ display: String, target: String = "") -> [String: Any] {
+        ["ChatJID": "123@g.us", "SenderJID": "456@lid", "SenderName": "Noor", "FromMe": id == "original",
+         "MsgID": id, "Text": text, "DisplayText": display, "MediaType": "", "quoted_msg_id": target,
+         "Revoked": false, "DeletedForMe": false]
+    }
+    var deleted = row("deleted", "private", "private")
+    deleted["DeletedForMe"] = true
+    var photo = row("photo", "", "> First\nsecond\nSent photo", target: "missing")
+    photo["MediaType"] = "image"
+    photo["MediaCaption"] = "New caption"
+    let rows = [row("reply", "Yes\nTomorrow", "> First\nsecond\nYes\nTomorrow", target: "original"),
+                row("literal", "> Plain\ntext", "> Plain\ntext"), row("original", "First\nsecond", "First\nsecond"),
+                photo, deleted, row("removed", "OK", "> private\nOK", target: "deleted")]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let timeline = try WhatsAppInbox.timeline(data, in: "123@g.us", names: .init())
+    #expect(timeline.quotes["reply"]?.author == "You")
+    #expect(timeline.quotes["reply"]?.excerpt == "First\nsecond")
+    #expect(timeline.messages.first { $0.id == "reply" }?.body == "Yes\nTomorrow")
+    #expect(timeline.quotes["literal"] == nil)
+    #expect(timeline.messages.first { $0.id == "literal" }?.body == "> Plain\ntext")
+    #expect(timeline.messages.first { $0.id == "photo" }?.body == "New caption")
+    #expect(timeline.quotes["photo"]?.excerpt == "First\nsecond")
+    #expect(timeline.quotes["removed"]?.excerpt == "Message deleted")
+    #expect(try WhatsAppInbox.previews(data)["123@g.us"] == "Noor: Yes\nTomorrow")
+}

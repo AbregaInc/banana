@@ -259,6 +259,7 @@ private struct WhatsAppConversationView: View {
     let accountID: String
     let chat: WhatsAppChat
     @State private var messages: [WhatsAppText] = []
+    @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
     @State private var reactions: [String: [String: String]] = [:]
     @State private var reacting = Set<String>()
     @State private var reactionNotice: String?
@@ -298,7 +299,7 @@ private struct WhatsAppConversationView: View {
                     ForEach(messages) { message in
                         MacMessageBubble(message: message,
                             sender: message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName)),
-                            reactions: reactions[message.id] ?? [:],
+                            quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
                             canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil)) { emoji in
                                 Task { await react(emoji, to: message) }
                             }
@@ -341,6 +342,7 @@ private struct WhatsAppConversationView: View {
             let history = try WhatsAppInbox.timeline(data, in: chat.id, names: account.names, newer: page == nil ? [:] : reactions)
             guard !Task.isCancelled else { return }
             cursor = history.cursor
+            if quotes != history.quotes { quotes = history.quotes }
             if reactions != history.reactions { reactions = history.reactions }
             earlierPage = page
             notice = nil
