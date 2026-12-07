@@ -12,10 +12,12 @@ enum MacWhatsAppText {
     private static let linePrefix = try! NSRegularExpression(pattern: #"(?m)^([-*]|>) "#)
     private static let verbatim = NSAttributedString.Key("BananaWhatsAppVerbatim")
 
-    static func formatted(_ text: String, mentions: [NSRange] = []) -> AttributedString {
+    static func formatted(_ text: String, mentions: [NSRange] = [], dark: Bool = false) -> AttributedString {
         let value = NSMutableAttributedString(string: text)
         for range in mentions where range.location >= 0 && range.length > 0 && NSMaxRange(range) <= value.length {
-            value.addAttributes([.foregroundColor: NSColor.systemTeal,
+            let ink = dark ? NSColor(srgbRed: 0.42, green: 0.84, blue: 0.88, alpha: 1)
+                           : NSColor(srgbRed: 0, green: 0.36, blue: 0.40, alpha: 1)
+            value.addAttributes([.foregroundColor: ink,
                                  .inlinePresentationIntent: NSNumber(value: InlinePresentationIntent.stronglyEmphasized.rawValue),
                                  verbatim: true], range: range)
         }
@@ -64,9 +66,10 @@ enum MacWhatsAppText {
 struct MacWhatsAppRichText: View {
     let text: String
     var mentions: [NSRange] = []
-    private struct Source: Equatable { let text: String; let mentions: [NSRange] }
+    @Environment(\.colorScheme) private var colorScheme
+    private struct Source: Equatable { let text: String; let mentions: [NSRange]; let dark: Bool }
     @State private var result: (source: Source, value: AttributedString)?
-    private var source: Source { Source(text: text, mentions: mentions) }
+    private var source: Source { Source(text: text, mentions: mentions, dark: colorScheme == .dark) }
 
     private var displayed: AttributedString {
         if let result, result.source == source { return result.value }
@@ -85,7 +88,7 @@ struct MacWhatsAppRichText: View {
         }
         .task(id: source) {
             let source = self.source
-            let formatted = await Task.detached(priority: .userInitiated) { MacWhatsAppText.formatted(source.text, mentions: source.mentions) }.value
+            let formatted = await Task.detached(priority: .userInitiated) { MacWhatsAppText.formatted(source.text, mentions: source.mentions, dark: source.dark) }.value
             if !Task.isCancelled { result = (source, formatted) }
         }
     }
