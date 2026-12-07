@@ -11,10 +11,10 @@ if [ "$enabled" != YES ]; then
     rm -f "$helper" "$license"
     exit 0
 fi
-if [ "${TARGET_NAME:-}" != BananaMacDirect ] || [ "${CONFIGURATION:-}" != Debug ] || [ "${ACTION:-build}" != build ]; then
-    echo "WhatsApp is limited to local BananaMacDirect Debug builds." >&2
-    exit 1
-fi
+case "${TARGET_NAME:-}:${CONFIGURATION:-}:${ACTION:-build}" in
+    BananaMacDirect:Debug:build|BananaMacLocalBeta:Debug:build) ;;
+    *) echo "WhatsApp is limited to local Mac Debug builds." >&2; exit 1 ;;
+esac
 archive="$DERIVED_FILE_DIR/wacli-0.27.0-universal.tar.gz"
 digest=e49465ae2e50ae7a06974a5a09adb4430451ad185dcf374bdbf8b743b423d04a
 verify() { [ -f "$1" ] && [ "$(shasum -a 256 "$1" | cut -d' ' -f1)" = "$digest" ]; }

@@ -23,6 +23,12 @@ schemes:
       config: Debug
       targets:
         - BananaMacReleaseUITests
+  BananaMacLocalBeta:
+    build:
+      targets:
+        BananaMacLocalBeta: [run]
+    run:
+      config: Debug
   BananaMacBetaDirect:
     build:
       targets:
@@ -1129,6 +1135,23 @@ targets:
 
   BananaMacBeta:
     templates: [BetaMacApplication]
+
+  BananaMacLocalBeta:
+    templates: [BetaMacApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
+    postBuildScripts:
+      - name: Embed local WhatsApp connector
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_NAME: Banana Local Beta
+        BANANA_BETA_DISPLAY_NAME: Banana Local Beta
+      configs:
+        Debug:
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
 
   BananaMacBetaDirect:
     templates: [BetaMacApplication]

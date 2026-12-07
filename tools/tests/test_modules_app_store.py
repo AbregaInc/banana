@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import io
 import plistlib
+import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -144,6 +145,19 @@ class ReleaseCheckTests(unittest.TestCase):
                     status, output = self.check_app({"BananaModules": condition, "BananaReleaseChannel": channel})
                     self.assertEqual(status, 1)
                     self.assertIn("local-only", output)
+
+    def test_local_beta_helper_refuses_archive_and_distribution_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for target, config, action in (("BananaMacLocalBeta", "Debug", "install"),
+                                           ("BananaMacLocalBeta", "Release", "build"),
+                                           ("BananaMacBetaDirect", "Debug", "build")):
+                with self.subTest(target=target, config=config, action=action):
+                    process = subprocess.run(["sh", ROOT / "tools/whatsapp/embed.sh"], capture_output=True,
+                                             env={"TARGET_BUILD_DIR": directory, "CONTENTS_FOLDER_PATH": "Contents",
+                                                  "BANANA_MODULES": "BANANA_FEATURE_WHATSAPP", "TARGET_NAME": target,
+                                                  "CONFIGURATION": config, "ACTION": action})
+                    self.assertEqual(process.returncode, 1)
+                    self.assertIn(b"local Mac Debug builds", process.stderr)
 
     def test_undeclared_messaging_payload_is_refused(self):
         for name, files in (("wacli", {"wacli": b"helper"}),

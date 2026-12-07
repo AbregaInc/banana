@@ -1,6 +1,6 @@
 # Direct Mac messaging spike
 
-Standalone Swift package with two independently importable connectors and a command-line host. BananaIMessage embeds Beeper's platform-imessage 0.26.5. BananaWhatsApp runs a caller-supplied wacli 0.27.0 executable backed by whatsmeow. Only the local BananaMacDirect Debug build carries the WhatsApp account feature. iMessage is available in the standalone spike. Beta, stable, TestFlight and App Store distributions exclude both connectors. The build embeds a checksum-verified wacli helper signed to inherit the app sandbox. The package requires macOS 15 or later. Drafting requires an available Apple on-device Foundation Model on macOS 26 or later.
+Standalone Swift package with two independently importable connectors and a command-line host. BananaIMessage embeds Beeper's platform-imessage 0.26.5. BananaWhatsApp runs a caller-supplied wacli 0.27.0 executable backed by whatsmeow. The local BananaMacDirect and BananaMacLocalBeta Debug builds carry the WhatsApp account feature. BananaMacLocalBeta uses the Beta account container and installs as Banana Local Beta. iMessage is available in the standalone spike. Beta, stable, TestFlight and App Store distributions exclude both connectors. The build embeds a checksum-verified wacli helper signed to inherit the app sandbox. The package requires macOS 15 or later. Drafting requires an available Apple on-device Foundation Model on macOS 26 or later.
 
 From the repository root:
 
