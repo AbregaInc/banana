@@ -21,7 +21,7 @@ def make_helper(path, stage):
     original = fixture_response(dict(messages=[row], page={}))
     delivered = fixture_response(dict(messages=[dict(row, Text="Recovered text", DisplayText="Recovered text")], page={}))
     warning = shlex.quote(json.dumps(dict(event="warning", data=dict(code="undecryptable_message",
-        chat_jid=chat, msg_id="empty", fail_mode="show", is_unavailable=True, recovery="requested_if_possible"))))
+        chat_jid=chat, msg_id="empty", fail_mode="show", is_unavailable=True, recovery="requested"))))
     commands = {
         "chats list": [dict(jid=chat, kind="group", name="Design group", unread=True, archived=False,
                             last_message_ts="2026-01-01T00:00:00Z")],

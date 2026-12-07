@@ -128,6 +128,10 @@ final class MacWhatsAppAccount: ObservableObject {
                             connection = pairing ? .linking : .online
                         case "warning":
                             if accountID == id {
+                                let repair = WhatsAppHistoryRepair(store: root.appending(path: id))
+                                let recorded = await Task.detached(priority: .utility) { repair.record(event) }.value
+                                guard accountID == id, process === worker else { return }
+                                if recorded { refreshID += 1; lastCheckpoint = nil }
                                 var next = recovery
                                 next.observe(event, now: .now)
                                 if next != recovery { recovery = next }
@@ -155,6 +159,8 @@ final class MacWhatsAppAccount: ObservableObject {
     func read(_ action: WhatsAppAction, account: String) async throws -> Data {
         guard accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
         let command = try activeConnector.module.process(for: action)
+        let repair = WhatsAppHistoryRepair(store: root.appending(path: account))
+        let owner = names.linkedJID
         return try await Task.detached(priority: .utility) {
             let pipe = Pipe()
             command.standardOutput = pipe
@@ -163,12 +169,16 @@ final class MacWhatsAppAccount: ObservableObject {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             command.waitUntilExit()
             guard command.terminationStatus == 0 else { throw WhatsAppInbox.Failure.invalidResponse }
-            return data
+            switch action {
+            case .history, .earlier, .recentTexts: return repair.applying(to: data, owner: owner)
+            default: return data
+            }
         }.value
     }
 
     func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
         guard accountID == account, message.isSticker || message.isPhoto else { throw WhatsAppInbox.Failure.invalidResponse }
+        if let path = message.BananaMediaFile { return URL(fileURLWithPath: path) }
         let key = account + ":" + message.ChatJID + ":" + message.id
         if let pending = mediaLoads[key] { return try await pending.value }
         let lane = nextMediaLane

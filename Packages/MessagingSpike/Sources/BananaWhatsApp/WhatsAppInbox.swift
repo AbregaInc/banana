@@ -30,6 +30,34 @@ public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
 
 public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let ChatJID: String
+    public let BananaArchiveNotice: String?
+    public let PayloadKind: String?
+
+    private var missingPayloadKind: String? {
+        guard !Revoked, !DeletedForMe, Text.isEmpty, MediaType.isEmpty, (MediaCaption ?? "").isEmpty,
+              (Filename ?? "").isEmpty, (ReactionToID ?? "").isEmpty, DisplayText.isEmpty || DisplayText == "(message)" else { return nil }
+        return PayloadKind
+    }
+
+    public var isProtocolOnly: Bool {
+        guard BananaArchiveNotice == nil, let kind = missingPayloadKind else { return false }
+        return ["senderKeyDistributionMessage", "protocolMessage:APP_STATE_SYNC_KEY_SHARE", "protocolMessage:HISTORY_SYNC_NOTIFICATION"].contains(kind)
+    }
+
+    public var BananaNotice: String? {
+        if let BananaArchiveNotice { return BananaArchiveNotice }
+        guard let kind = missingPayloadKind else { return nil }
+        switch kind {
+        case "stub:GROUP_PARTICIPANT_ADD": return "Group member added"
+        case "stub:GROUP_PARTICIPANT_REMOVE": return "Group member removed"
+        case "stub:GROUP_PARTICIPANT_LEAVE": return "A member left the group"
+        case "stub:GROUP_CREATE": return "Group created"
+        case _ where kind.hasPrefix("stub:GROUP_"): return "Group update"
+        case _ where kind.hasPrefix("stub:"): return "WhatsApp notice"
+        default: return "Unsupported WhatsApp message"
+        }
+    }
+    public let BananaMediaFile: String?
     public let MsgID: String
     public let SenderName: String
     public let SenderJID: String
@@ -76,6 +104,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
 
     public var content: String? {
         if Revoked { return "Message deleted" }
+        if let BananaNotice { return BananaNotice }
         if isSticker { return "Sticker" }
         if let albumTitle { return albumTitle }
         let display = embeddedReply.map { String($0.response) } ?? DisplayText
@@ -129,12 +158,14 @@ public enum WhatsAppInbox {
 
     public static func previews(_ data: Data, names: WhatsAppNames = .init()) throws -> [String: String] {
         var result: [String: String] = [:]
-        for message in try decode(History.self, data)?.messages ?? [] where !message.DeletedForMe && result[names.key(message.ChatJID)] == nil {
+        for message in try decode(History.self, data)?.messages ?? [] where !message.DeletedForMe && !message.isProtocolOnly && result[names.key(message.ChatJID)] == nil {
             let direct = message.ChatJID.hasSuffix("@lid") || message.ChatJID.hasSuffix("@s.whatsapp.net")
             let suggestion = WhatsAppNames.human(message.SenderName) ?? (direct ? message.ChatName : nil) ?? ""
             let outgoing = names.isOutgoing(chat: message.ChatJID, sender: message.SenderJID, reported: message.FromMe)
             let sender = outgoing ? "You" : names.person(direct ? message.ChatJID : message.SenderJID, suggested: suggestion)
-            if let target = message.ReactionToID, !target.isEmpty {
+            if let notice = message.BananaNotice {
+                result[names.key(message.ChatJID)] = notice
+            } else if let target = message.ReactionToID, !target.isEmpty {
                 let emoji = message.ReactionEmoji ?? ""
                 result[names.key(message.ChatJID)] = emoji.isEmpty ? "\(sender) removed a reaction" : "\(sender) reacted \(emoji)"
             } else if let content = message.resolvingMentions(names).content {
@@ -146,7 +177,7 @@ public enum WhatsAppInbox {
 
     public static func messages(_ data: Data, in jid: String) throws -> [WhatsAppText] {
         guard let page = try decode(History.self, data) else { throw Failure.invalidResponse }
-        return (page.messages ?? []).reversed().filter { $0.ChatJID == jid && !$0.DeletedForMe }
+        return (page.messages ?? []).reversed().filter { $0.ChatJID == jid && !$0.DeletedForMe && !$0.isProtocolOnly }
     }
 
     public static func records(_ data: Data) throws -> [WhatsAppText] { try decode(History.self, data)?.messages ?? [] }
@@ -217,7 +248,7 @@ public enum WhatsAppInbox {
             return row
         }
         let originals = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for row in rows where !row.DeletedForMe {
+        for row in rows where !row.DeletedForMe && !row.isProtocolOnly {
             if let target = row.ReactionToID, !target.isEmpty {
                 let actor = row.FromMe ? "me" : names.key(row.SenderJID)
                 if !row.Revoked && !actor.isEmpty && result.reactions[target]?[actor] == nil {

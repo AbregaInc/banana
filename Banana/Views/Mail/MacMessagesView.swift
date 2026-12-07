@@ -327,7 +327,10 @@ private struct WhatsAppConversationView: View {
                         case let .waiting(notice):
                             WhatsAppRecoveryLabel(notice: notice, online: account.connection == .online)
                         case let .message(item):
-                            if item.photos.isEmpty {
+                            if let notice = item.message.BananaNotice {
+                                Text(notice).font(.caption).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .center)
+                            } else if item.photos.isEmpty {
                                 bubble(item.message)
                             } else {
                                 bubble(item.message, album: AnyView(
