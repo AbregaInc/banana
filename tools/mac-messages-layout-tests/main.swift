@@ -66,7 +66,8 @@ struct Fixture: View {
             host.cacheDisplay(in: host.bounds, to: bitmap)
             if selected, let image = bitmap.cgImage {
                 let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
+                request.recognitionLevel = .fast
+                request.usesLanguageCorrection = false
                 try VNImageRequestHandler(cgImage: image).perform([request])
                 let lines = request.results ?? []
                 let edge = list.bounds.width / CGFloat(width)

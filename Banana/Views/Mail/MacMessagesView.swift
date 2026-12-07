@@ -304,7 +304,9 @@ private struct WhatsAppConversationView: View {
                             }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.defaultScrollAnchor(.bottom)
+            }
+            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.top, for: .alignment)
             Divider()
             if let reactionNotice { Text(reactionNotice).font(.callout) }
             if let notice { Text(notice).font(.callout) }
