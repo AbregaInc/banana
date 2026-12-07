@@ -82,7 +82,7 @@ public struct WhatsAppModule {
             guard !message.isEmpty, !chat.hasSuffix("@g.us") || !sender.isEmpty else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--json", "send", "react", "--to", chat, "--id", message, "--reaction", emoji]
             if !sender.isEmpty { arguments += ["--sender", sender] }
-        case let .sticker(chat, message, recover):
+        case let .downloadMedia(chat, message, recover):
             try validate(chat)
             guard !message.isEmpty else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--json", "media", "download", "--chat", chat, "--id", message]
