@@ -41,6 +41,7 @@ struct NowPlayingView: View {
             zoneOne
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(.snappy(duration: 0.25), value: panel)
+                .overlay(alignment: .bottom) { SkipNoticeBar() }
 
             if panel == .artwork {
                 info
@@ -48,7 +49,6 @@ struct NowPlayingView: View {
 
             VStack(spacing: DS.Space.m) {
                 PlaybackScrubber()
-                SkipNoticeBar()
                 transport
                 secondaryRow
             }
@@ -321,6 +321,8 @@ private struct PlaybackScrubber: View {
                 }
             }
             .tint(DS.Palette.accent)
+            .accessibilityLabel("Playback position")
+            .accessibilityIdentifier("player.scrubber")
             .onAppear { scrubValue = clock.time }
             .onChange(of: clock.time) { _, t in if !scrubbing { scrubValue = t } }
 

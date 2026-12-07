@@ -62,6 +62,8 @@ struct PlannerTab: View, Equatable {
 struct PlanPeriodMenu: View {
     let dates: String
     var datesPlace = DatesPlace.beside
+    var fills = false
+    var labelWidth: CGFloat?
     enum DatesPlace: Hashable { case beside, under, hidden }
     @AppStorage("planMode") private var mode: PlanMode = .day
     #if os(macOS)
@@ -103,7 +105,7 @@ struct PlanPeriodMenu: View {
 
     var body: some View {
         PageTitleMenu(title: name(choice.wrappedValue), subtitle: datesPlace != .hidden && !dates.isEmpty ? dates : nil,
-                      identifier: Self.identifier) {
+                      identifier: Self.identifier, fills: fills, labelWidth: labelWidth) {
             Picker("View", selection: choice) {
                 ForEach(Self.choices, id: \.self) { Text(name($0)).tag($0) }
             }
@@ -216,6 +218,7 @@ struct MacPeriodPagingControls<Mode: View>: View {
 struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     let days: Int
     let dates: String
+    let day: Date
     let isCurrent: Bool
     let step: (Int) -> Void
     let toCurrent: () -> Void
@@ -224,16 +227,12 @@ struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
             PlanStepButton(delta: -1, days: days, step: step)
-            if days == 7 {
-                PlanWeekShortcut(isCurrent: isCurrent, toCurrent: toCurrent)
-            } else if PlanPaging.showsToday(isCurrent: isCurrent) {
-                PlanTodayButton(toCurrent: toCurrent)
-            }
             PlanStepButton(delta: 1, days: days, step: step)
+            PlanPeriodShortcut(day: day, isCurrent: isCurrent, toCurrent: toCurrent)
         }
         ToolbarSpacer(.fixed, placement: .topBarLeading)
         ToolbarItemGroup(placement: .topBarLeading) {
-            PlanPeriodMenu(dates: dates)
+            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true, labelWidth: 152)
             HStack(spacing: DS.Space.s) { accessory }.fixedSize()
         }
     }
@@ -255,7 +254,8 @@ struct PlanPagingRow<Period: View>: View {
     }
 }
 
-struct PlanWeekShortcut: View {
+struct PlanPeriodShortcut: View {
+    let day: Date
     let isCurrent: Bool
     var glass = false
     let toCurrent: () -> Void
@@ -266,7 +266,7 @@ struct PlanWeekShortcut: View {
         ZStack {
             Color.clear.allowsHitTesting(false).accessibilityHidden(true)
             if isCurrent {
-                WeatherChip(day: Date(), buttonSize: Self.size, glass: glass)
+                WeatherChip(day: day, buttonSize: Self.size, glass: glass)
             } else {
                 PlanTodayButton(framed: true, width: Self.size.width, toCurrent: toCurrent)
                     .glassEffect(glass ? .regular.interactive() : .identity, in: .capsule)

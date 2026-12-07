@@ -3777,10 +3777,10 @@ struct WeekView: View {
                     ReviewToolbarItem(section: .plan)
                     PlanPagingToolbar(days: dayMode ? 1 : 7,
                                       dates: PlanPaging.dates(start: mobileVisibleWeekStart, days: dayMode ? 1 : 7),
+                                      day: dayMode ? mobileVisibleWeekStart : Date(),
                                       isCurrent: mobileWeekOffset == 0,
                                       step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() }) {
-                        mobileDayOverflowButton
-                        if dayMode { WeatherChip(day: mobileVisibleWeekStart) }
+                        if dayMode { mobileDayOverflowSlot }
                         CalendarRefreshStatus(loading: mobileWeekLoading) { active in
                             if active { ProgressView().controlSize(.mini) }
                         }
@@ -4075,20 +4075,15 @@ struct WeekView: View {
 
     private var mobileTopRow: some View {
         HStack(spacing: DS.Space.s) {
-            if dayMode {
-                mobileDayPagingControls
-                mobileDayOverflowButton
-            } else {
-                let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: 7)
-                PlanPagingRow(days: 7, step: { moveMobileWeek($0) }) {
-                    ViewThatFits(in: .horizontal) {
-                        PlanPeriodMenu(dates: dates, datesPlace: .under)
-                        PlanPeriodMenu(dates: dates, datesPlace: .hidden)
-                    }
+            let days = dayMode ? 1 : 7
+            let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
+            PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
+                PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
                     .frame(maxWidth: .infinity)
-                }
-                PlanWeekShortcut(isCurrent: mobileWeekOffset == 0, glass: true, toCurrent: moveMobileWeekToCurrent)
             }
+            PlanPeriodShortcut(day: dayMode ? mobileVisibleWeekStart : Date(), isCurrent: mobileWeekOffset == 0,
+                               glass: true, toCurrent: moveMobileWeekToCurrent)
+            if dayMode { mobileDayOverflowSlot }
             MoreMenu(identifier: "mobile.week.more") {
                 if booking.canShare { BookingShareButton() }
                 planMoreItems
@@ -4099,34 +4094,6 @@ struct WeekView: View {
         }
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.xs)
-    }
-
-    private var mobileDayPagingControls: some View {
-        let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: 1)
-        let hasForecast = WeatherChip.hour(on: mobileVisibleWeekStart, in: weather) != nil
-        let layouts = PlanPaging.topRowLayouts(isCurrent: mobileWeekOffset == 0, hasForecast: hasForecast)
-        return ViewThatFits(in: .horizontal) {
-            ForEach(layouts.indices, id: \.self) { index in
-                let layout = layouts[index]
-                let place: PlanPeriodMenu.DatesPlace = switch layout.dates {
-                case .beside: .beside
-                case .under: .under
-                case .hidden: .hidden
-                }
-                HStack(spacing: DS.Space.s) {
-                    PlanPagingRow(days: 1, step: { moveMobileWeek($0) }) {
-                        PlanPeriodMenu(dates: dates, datesPlace: place)
-                    }
-                    .fixedSize()
-                    if layout.today {
-                        PlanTodayButton(framed: true, toCurrent: moveMobileWeekToCurrent)
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                    }
-                    if layout.forecast { WeatherChip(day: mobileVisibleWeekStart).fixedSize() }
-                    Spacer(minLength: 0)
-                }
-            }
-        }
     }
 
     private var mobilePlanner: some View {
@@ -4548,6 +4515,14 @@ struct WeekView: View {
         case .alarm, .block:
             break
         }
+    }
+
+    private var mobileDayOverflowSlot: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .frame(width: 44, height: 44)
+            .overlay { mobileDayOverflowButton }
     }
 
     @ViewBuilder private var mobileDayOverflowButton: some View {

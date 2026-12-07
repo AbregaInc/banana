@@ -241,8 +241,10 @@ final class BottomBarShellUITest: XCTestCase {
             }
             XCTAssertTrue(more.isHittable)
             let previousFrame = previous.frame, nextFrame = next.frame
-            if mode == "week" { XCTAssertTrue(weather.waitForExistence(timeout: 5) && weather.isHittable) }
-            let weatherFrame = weather.exists ? weather.frame : .zero
+            XCTAssertTrue(weather.waitForExistence(timeout: 5) && weather.isHittable)
+            let weatherFrame = weather.frame
+            let moreFrame = more.frame
+            let nextPoint = app.pointAtCenter(of: next)
             if mode == "week" {
                 XCTAssertGreaterThanOrEqual(weatherFrame.width, 44)
                 XCTAssertGreaterThanOrEqual(weatherFrame.height, 44)
@@ -260,24 +262,25 @@ final class BottomBarShellUITest: XCTestCase {
                     .formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
             }
             if mode == "day" { XCTAssertEqual(start, dayText(0), "the picker names the day") }
-            next.tap()
+            nextPoint.tap()
             XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != start && today.exists && today.isEnabled },
                           "it stepped, and Today is back")
             if mode == "day" { XCTAssertEqual(period.value as? String, dayText(1), "\u{203A} steps one day") }
             XCTAssertEqual(count("label == 'Today' OR label BEGINSWITH 'Return to'"), 1, "still one Today")
             XCTAssertTrue(period.label.hasPrefix(name), "the period's name stays")
-            if mode == "week" {
+            func checkFrames() {
                 XCTAssertEqual(today.frame, weatherFrame, "Today takes the exact Weather button frame")
                 XCTAssertEqual(previous.frame, previousFrame)
                 XCTAssertEqual(next.frame, nextFrame)
-                shot("plan-week-next")
-                let firstFutureWeek = period.value as? String
-                next.tap()
-                XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != firstFutureWeek })
-                XCTAssertEqual(today.frame, weatherFrame)
-                XCTAssertEqual(previous.frame, previousFrame)
-                XCTAssertEqual(next.frame, nextFrame)
+                XCTAssertEqual(more.frame, moreFrame)
             }
+            checkFrames()
+            shot("plan-" + mode + "-next")
+            let firstFuturePeriod = period.value as? String
+            nextPoint.tap()
+            XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != firstFuturePeriod })
+            if mode == "day" { XCTAssertEqual(period.value as? String, dayText(2)) }
+            checkFrames()
             today.tap()
             XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) == start && !today.exists },
                           "Today returns, and goes")
@@ -285,17 +288,20 @@ final class BottomBarShellUITest: XCTestCase {
             XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != start && today.exists }, "back a \(mode)")
             if mode == "day" {
                 XCTAssertEqual(period.value as? String, dayText(-1))
-            } else {
-                XCTAssertEqual(today.frame, weatherFrame)
-                XCTAssertEqual(previous.frame, previousFrame)
-                XCTAssertEqual(next.frame, nextFrame)
             }
+            checkFrames()
             app.terminate()
         }
     }
 
-    func testWeekPagingKeepsItsPositionsWithoutForecastData() throws {
-        let app = try launch(["--tab", "plan", "-planMode", "week"])
+    func testPagingKeepsItsPositionsWithoutForecastData() throws {
+        for mode in ["day", "week"] {
+            try checkPagingWithoutForecast(mode: mode)
+        }
+    }
+
+    private func checkPagingWithoutForecast(mode: String) throws {
+        let app = try launch(["--tab", "plan", "-planMode", mode])
         let previous = app.buttons["plan.previous"], next = app.buttons["plan.next"]
         let more = app.buttons["mobile.week.more"], today = app.buttons["plan.today"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
@@ -309,6 +315,7 @@ final class BottomBarShellUITest: XCTestCase {
         today.tap()
         XCTAssertTrue(today.waitForNonExistence(timeout: 5))
         XCTAssertEqual([previous.frame, next.frame, more.frame], currentFrames)
+        app.terminate()
     }
 
     func testTheDayHeadingOpensTheDaysListWithoutAnIcon() throws {

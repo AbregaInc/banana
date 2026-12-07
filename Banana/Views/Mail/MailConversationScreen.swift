@@ -239,30 +239,37 @@ struct MailConversationContent: View {
         if reader.messages.count > 1 {
             let count = reader.messages.count
             let current = min(max(focusedMessageIndex, 0), count - 1)
+            #if os(macOS)
+            let target: CGFloat = 32
+            #else
+            let target = DS.Row.minHeight
+            #endif
             HStack(spacing: 2) {
+                Text("\(current + 1)/\(count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DS.Space.s)
+                    .accessibilityLabel("Message \(current + 1) of \(count)")
+                    .accessibilityIdentifier("mail.thread.position")
+
                 Button {
                     stepMessage(to: max(0, current - 1), proxy: proxy)
                 } label: {
                     Image(systemName: "chevron.up")
                         .font(.caption.weight(.semibold))
-                        .frame(width: 32, height: 32)
+                        .frame(width: target, height: target)
                         .contentShape(Rectangle())
                 }
                 .disabled(current <= 0)
                 .accessibilityLabel("Previous message")
                 .accessibilityIdentifier("mail.thread.newer")
 
-                Text("\(current + 1)/\(count)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, DS.Space.hair)
-
                 Button {
                     stepMessage(to: min(count - 1, current + 1), proxy: proxy)
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
-                        .frame(width: 32, height: 32)
+                        .frame(width: target, height: target)
                         .contentShape(Rectangle())
                 }
                 .disabled(current >= count - 1)
