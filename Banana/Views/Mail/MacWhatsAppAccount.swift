@@ -300,7 +300,7 @@ final class MacWhatsAppAccount: ObservableObject {
                 struct Change: Decodable {}
                 let data: Page
             }
-            let checkpoint = lastCheckpoint
+            let checkpoint = readFailed ? nil : lastCheckpoint
             let changes = try await read(.changes(checkpoint: checkpoint), account: account)
             let page = try JSONDecoder().decode(Journal.self, from: changes).data
             guard accountID == account, !Task.isCancelled else { return }

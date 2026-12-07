@@ -82,6 +82,15 @@ struct Fixture: View {
             func listWidth() -> CGFloat {
                 descendants(host).compactMap { $0 as? NSScrollView }.first!.bounds.width
             }
+            let split = descendants(host).compactMap { $0 as? NSSplitView }.first!
+            let maximum = split.maxPossiblePositionOfDivider(at: 0)
+            split.setPosition(maximum - 1, ofDividerAt: 0)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            host.layoutSubtreeIfNeeded()
+            precondition(listWidth() <= CGFloat(width) * 0.52 + 1, "Conversation list can squeeze the reader")
+            split.setPosition(min(CGFloat(width) * 0.40, maximum), ofDividerAt: 0)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            host.layoutSubtreeIfNeeded()
             let initialWidth = listWidth()
             for (value, wide) in [(true, false), (true, true), (false, false), (true, true), (selected, false)] {
                 selection.selected = value
@@ -89,7 +98,7 @@ struct Fixture: View {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.08))
                 host.layoutSubtreeIfNeeded()
                 precondition(abs(listWidth() - initialWidth) <= 1 && listWidth() <= CGFloat(width) * 0.52,
-                             "Selection moved the divider or squeezed the reader")
+                             "Selection changed list width from \(initialWidth) to \(listWidth()) at \(width)")
             }
             let views = descendants(host)
             let scrolls = views.compactMap { $0 as? NSScrollView }
