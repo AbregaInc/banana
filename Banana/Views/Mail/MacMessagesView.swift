@@ -338,7 +338,10 @@ private struct WhatsAppConversationView: View {
     private func load(page: String? = nil) async {
         do {
             let data = try await account.read(page.map { .earlier(chat.id, $0) } ?? .history(chat.id), account: accountID)
-            await account.resolveNames(WhatsAppInbox.identities(try WhatsAppInbox.records(data)), account: accountID)
+            let records = try WhatsAppInbox.records(data)
+            await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
+            guard account.accountID == accountID, !Task.isCancelled else { return }
+            account.rememberHistory(records)
             let history = try WhatsAppInbox.timeline(data, in: chat.id, names: account.names, newer: page == nil ? [:] : reactions)
             guard !Task.isCancelled else { return }
             cursor = history.cursor

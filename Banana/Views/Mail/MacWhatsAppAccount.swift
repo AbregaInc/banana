@@ -224,12 +224,29 @@ final class MacWhatsAppAccount: ObservableObject {
         let missing = Array(ids.subtracting(checkedIdentities).filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") })
         for offset in stride(from: 0, to: missing.count, by: 128) {
             let batch = Array(missing[offset..<min(offset + 128, missing.count)])
-            guard let data = try? await read(.identities(batch), account: account), accountID == account else { return }
+            let data = try? await read(.identities(batch), account: account)
+            guard accountID == account else { return }
             var updated = names
-            guard (try? updated.mergePairs(data)) != nil else { return }
+            let aliases = data.flatMap { try? updated.mergePairs($0) } ?? []
             if updated != names { names = updated }
-            checkedIdentities.formUnion(batch)
+            let identities = Set(batch).union(aliases)
+            let owner = names.linkedJID
+            let database = root.appending(path: account).appending(path: "session.db")
+            let profiles = await Task.detached(priority: .utility) {
+                WhatsAppSessionContacts.read(database: database, owner: owner, identities: identities)
+            }.value
+            guard accountID == account else { return }
+            updated = names
+            updated.mergeProfiles(profiles)
+            if updated != names { names = updated }
+            if data != nil { checkedIdentities.formUnion(batch) }
         }
+    }
+
+    func rememberHistory(_ records: [WhatsAppText]) {
+        var directory = names
+        directory.rememberSenders(records, history: true)
+        if directory != names { names = directory }
     }
 
     private struct ChatCount: Decodable {

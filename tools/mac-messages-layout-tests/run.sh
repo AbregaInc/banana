@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tools/agents/xcode-lock.sh -l build -- swiftc -parse-as-library -D BANANA_FEATURE_WHATSAPP -D BANANA_UNRELEASED \
-    Banana/Model/MailUI/Pure/MailArrangement.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift \
+    Banana/Model/MailUI/Pure/MailArrangement.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppSessionContacts.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift \
     Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppInbox.swift Banana/Views/Mail/MacMessagesLayout.swift \
     tools/mac-messages-layout-tests/main.swift -o "$work/check"
 "$work/check"

@@ -4,6 +4,7 @@ import Foundation
 public struct WhatsAppNames: Equatable, Sendable {
     public init() {}
     private var names: [String: String] = [:]
+    private var profiles: [String: WhatsAppSessionContacts.Name] = [:]
     private var senderNames: [String: String] = [:]
     private var groups: [String: String] = [:]
     public private(set) var linkedJID: String?
@@ -16,6 +17,7 @@ public struct WhatsAppNames: Equatable, Sendable {
     public mutating func replaceContacts(_ data: Data) throws {
         let result = try JSONDecoder().decode(Result<Contact>.self, from: data)
         guard result.success else { throw WhatsAppInbox.Failure.invalidResponse }
+        profiles.removeAll(keepingCapacity: true)
         names.removeAll(keepingCapacity: true)
         for row in result.data ?? [] {
             names[row.jid] = [row.alias, row.system_name, row.name].compactMap(Self.human).first
@@ -37,19 +39,34 @@ public struct WhatsAppNames: Equatable, Sendable {
         for group in result.data ?? [] { groups[group.JID] = Self.human(group.Name) }
     }
 
-    public mutating func mergePairs(_ data: Data) throws {
+    @discardableResult
+    public mutating func mergePairs(_ data: Data) throws -> Set<String> {
         let result = try JSONDecoder().decode(Result<Pair>.self, from: data)
         guard result.success else { throw WhatsAppInbox.Failure.invalidResponse }
+        var verified = Set<String>()
         for row in result.data ?? [] where row.resolved {
             guard let jid = row.jid, let lid = row.lid else { continue }
+            verified.formUnion([lid, jid])
             canonical[lid] = jid
+            if senderNames[jid] == nil { senderNames[jid] = senderNames[lid] }
             if names[jid] == nil { names[jid] = names[lid] ?? Self.human(row.name) }
+        }
+        return verified
+    }
+
+    mutating func mergeProfiles(_ values: [String: WhatsAppSessionContacts.Name]) {
+        for jid in values.keys.sorted() {
+            guard let value = values[jid] else { continue }
+            let id = key(jid)
+            if let existing = profiles[id], existing.rank < value.rank { continue }
+            profiles[id] = value
         }
     }
 
-    public mutating func rememberSenders(_ rows: [WhatsAppText]) {
+    public mutating func rememberSenders(_ rows: [WhatsAppText], history: Bool = false) {
+        let previouslyKnown = history ? senderNames : [:]
         for row in rows.reversed() where !row.FromMe && !row.SenderJID.isEmpty {
-            if let name = Self.human(row.SenderName) {
+            if previouslyKnown[key(row.SenderJID)] == nil, let name = Self.human(row.SenderName) {
                 senderNames[key(row.SenderJID)] = name
             }
         }
@@ -71,7 +88,7 @@ public struct WhatsAppNames: Equatable, Sendable {
 
     public func person(_ jid: String, suggested: String) -> String {
         let id = key(jid)
-        if let name = names[id] ?? Self.human(suggested) ?? senderNames[id] { return name }
+        if let name = names[id] ?? profiles[id]?.text ?? Self.human(suggested) ?? senderNames[id] { return name }
         let address = id.components(separatedBy: "@")
         if address.count == 2, address[1] == "s.whatsapp.net", address[0].allSatisfy(\.isNumber) {
             return "+" + address[0]
