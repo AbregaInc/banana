@@ -94,3 +94,13 @@ import Testing
     try execute("ChatStorage.sqlite", "UPDATE ZWAMESSAGE SET ZMESSAGETYPE=0")
     #expect(try rows(owner).first?.BananaNotice?.contains("view-once") == true)
 }
+
+@Test func quotedSnapshotRespectsRestrictedOriginal() throws {
+    let original: [String: Any] = ["ChatJID":"1@g.us","MsgID":"original","SenderJID":"2@lid","SenderName":"","FromMe":false,
+        "MediaType":"","Text":"","DisplayText":"(message)","Revoked":false,"DeletedForMe":false,"PayloadKind":"viewOnce"]
+    let reply = original.merging(["MsgID":"reply","PayloadKind":"","Text":"Reply","DisplayText":"> Earlier snapshot\nReply",
+                                  "quoted_msg_id":"original"]) { _, new in new }
+    let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[reply,original]]])
+    let timeline = try WhatsAppInbox.timeline(data, in: "1@g.us", names: .init())
+    #expect(timeline.quotes["reply"]?.excerpt == "Open this view-once message in WhatsApp on your phone")
+}

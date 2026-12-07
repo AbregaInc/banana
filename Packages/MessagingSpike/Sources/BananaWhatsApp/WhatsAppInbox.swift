@@ -269,6 +269,7 @@ public enum WhatsAppInbox {
                     let snapshot = row.embeddedReply.map { String($0.quote) }
                     let excerpt: String
                     if original?.DeletedForMe == true || original?.Revoked == true { excerpt = "Message deleted" }
+                    else if let original, let notice = original.BananaNotice { excerpt = notice }
                     else if let snapshot, !snapshot.isEmpty, snapshot != "message", snapshot != "(message)" { excerpt = snapshot }
                     else { excerpt = original?.content ?? "Original message unavailable" }
                     let resolved = names.mentionText(excerpt)
