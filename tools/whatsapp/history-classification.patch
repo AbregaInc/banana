@@ -1,69 +1,39 @@
 --- a/internal/wa/messages.go
 +++ b/internal/wa/messages.go
-@@ -100,4 +100,5 @@
- 	// UnhandledPayload names the populated waE2E.Message field when parsing
- 	// extracted no content at all. Empty when the message was understood.
+@@ -101,0 +102 @@
 +	PayloadKind      string
- 	UnhandledPayload string
- }
-@@ -122,4 +123,8 @@
- 
- 	markUnhandledPayload(extractWAProto(evt.Message, &msg), &msg)
+@@ -123,0 +125,4 @@
 +	msg.PayloadKind = msg.UnhandledPayload
 +	if evt.IsViewOnce {
 +		msg.PayloadKind = "viewOnce"
 +	}
- 	return msg
- }
-@@ -165,4 +170,11 @@
- 		}
- 		markUnhandledPayload(extractWAProto(evt.Message, &pm), &pm)
+@@ -166,0 +172,7 @@
 +		pm.PayloadKind = pm.UnhandledPayload
 +		if evt.IsViewOnce {
 +			pm.PayloadKind = "viewOnce"
 +		}
 +	}
-+	if !pm.HasContent() && hist.GetMessageStubType() != 0 {
++	if pm.PayloadKind != "viewOnce" && !pm.HasContent() && hist.GetMessageStubType() != 0 {
 +		pm.PayloadKind = "stub:" + hist.GetMessageStubType().String()
- 	}
- 	return pm
 --- a/internal/app/sync.go
 +++ b/internal/app/sync.go
-@@ -450,4 +450,7 @@
- 
- func (a *App) storeParsedMessage(ctx context.Context, pm wa.ParsedMessage, options messageStoreOptions) error {
+@@ -451,0 +452,3 @@
 +	if pm.PayloadKind == "viewOnce" {
 +		pm = wa.ParsedMessage{Chat: pm.Chat, ID: pm.ID, Timestamp: pm.Timestamp, FromMe: pm.FromMe, SenderJID: pm.SenderJID, PushName: pm.PushName, PayloadKind: pm.PayloadKind}
 +	}
- 	pm.Chat = a.canonicalStoreJID(ctx, pm.Chat)
- 	chatJID := canonicalJIDString(pm.Chat)
-@@ -551,4 +554,5 @@
- 
- 	if err := a.db.UpsertMessage(store.UpsertMessageParams{
+@@ -552,0 +556 @@
 +		PayloadKind:              pm.PayloadKind,
- 		ArchiveIncoming:          options.archiveIncoming,
- 		ArchiveObservedMS:        options.archiveObservedMS,
 --- a/internal/store/db.go
 +++ b/internal/store/db.go
-@@ -23,4 +23,5 @@
- 	// open cannot create one, so message queries ask for the counts only when
- 	// the table is there.
+@@ -24,0 +25 @@
 +	payloadKinds    bool
- 	receiptsEnabled bool
- 	readRows        queryRows
-@@ -63,4 +64,9 @@
- 		}
- 		s.ftsEnabled = s.detectMessagesFTS()
+@@ -64,0 +66,5 @@
 +		s.payloadKinds, err = s.tableHasColumn("messages", "banana_payload_kind")
 +		if err != nil {
 +			db.Close()
 +			return nil, err
 +		}
- 		s.receiptsEnabled = s.hasTable("message_receipts")
- 		return s, nil
-@@ -71,4 +77,11 @@
- 	}
- 	s.receiptsEnabled = s.hasTable("message_receipts")
+@@ -72,0 +79,7 @@
 +	if s.hasTable("messages") {
 +		if err := addMessageColumnIfMissing(s, "banana_payload_kind", "ALTER TABLE messages ADD COLUMN banana_payload_kind TEXT"); err != nil {
 +			db.Close()
@@ -71,34 +41,18 @@
 +		}
 +		s.payloadKinds = true
 +	}
- 	if err := sqliteutil.ChmodFiles(path, 0o600); err != nil {
- 		_ = db.Close()
 --- a/internal/store/types.go
 +++ b/internal/store/types.go
-@@ -71,4 +71,5 @@
- 
- type Message struct {
+@@ -72,0 +73 @@
 +	PayloadKind     string `json:",omitempty"`
- 	rank            float64
- 	ChatJID         string
 --- a/internal/store/messages.go
 +++ b/internal/store/messages.go
-@@ -16,4 +16,5 @@
- 
- type UpsertMessageParams struct {
+@@ -17,0 +18 @@
 +	PayloadKind              string
- 	ArchiveIncoming          bool
- 	ArchiveObservedMS        int64
-@@ -55,5 +56,5 @@
- 
- func (d *DB) messageSelectColumns(snippet string) string {
+@@ -57 +58 @@
 -	return fmt.Sprintf(`m.rowid, m.chat_jid, COALESCE(c.name,''), m.msg_id, COALESCE(m.sender_jid,''), COALESCE(m.sender_name,''), m.ts, m.from_me, COALESCE(m.text,''), COALESCE(m.display_text,''), COALESCE(m.quoted_msg_id,''), COALESCE(m.quoted_sender_jid,''), m.is_forwarded, m.forwarding_score, COALESCE(m.reaction_to_id,''), COALESCE(m.reaction_emoji,''), COALESCE(m.media_type,''), COALESCE(m.media_caption,''), COALESCE(m.filename,''), COALESCE(m.mime_type,''), COALESCE(m.direct_path,''), COALESCE(m.local_path,''), COALESCE(m.downloaded_at,0), CASE WHEN s.msg_id IS NULL THEN 0 ELSE 1 END, COALESCE(s.starred_at,0), m.revoked, m.deleted_for_me, COALESCE(m.deleted_at,0), COALESCE(m.deletion_reason,''), COALESCE(m.payload_purged_at,0), m.edited, COALESCE(m.buttons,''), %s, %s`, d.receiptColumns(), snippetSQL(snippet))
 +	return fmt.Sprintf(`m.rowid, m.chat_jid, COALESCE(c.name,''), m.msg_id, COALESCE(m.sender_jid,''), COALESCE(m.sender_name,''), m.ts, m.from_me, COALESCE(m.text,''), COALESCE(m.display_text,''), COALESCE(m.quoted_msg_id,''), COALESCE(m.quoted_sender_jid,''), m.is_forwarded, m.forwarding_score, COALESCE(m.reaction_to_id,''), COALESCE(m.reaction_emoji,''), COALESCE(m.media_type,''), COALESCE(m.media_caption,''), COALESCE(m.filename,''), COALESCE(m.mime_type,''), COALESCE(m.direct_path,''), COALESCE(m.local_path,''), COALESCE(m.downloaded_at,0), CASE WHEN s.msg_id IS NULL THEN 0 ELSE 1 END, COALESCE(s.starred_at,0), m.revoked, m.deleted_for_me, COALESCE(m.deleted_at,0), COALESCE(m.deletion_reason,''), COALESCE(m.payload_purged_at,0), m.edited, COALESCE(m.buttons,''), %s, %s`, d.receiptColumns()+", "+d.payloadColumn(), snippetSQL(snippet))
- }
- 
-@@ -66,4 +67,11 @@
- 	return `(SELECT COUNT(*) FROM message_receipts r WHERE r.chat_jid = m.chat_jid AND r.msg_id = m.msg_id), ` +
- 		`(SELECT COUNT(*) FROM message_receipts r WHERE r.chat_jid = m.chat_jid AND r.msg_id = m.msg_id AND r.status IN ('read','played'))`
+@@ -67,0 +69,7 @@
 +}
 +
 +func (d *DB) payloadColumn() string {
@@ -106,43 +60,23 @@
 +		return "COALESCE(m.banana_payload_kind,'')"
 +	}
 +	return "''"
- }
- 
-@@ -144,5 +152,5 @@
- 	}
- 	markRead := p.marksChatRead()
+@@ -146 +154 @@
 -	if !p.ArchiveIncoming && !markRead {
 +	if !p.ArchiveIncoming && !markRead && p.PayloadKind == "" {
- 		return d.q.UpsertMessage(storeCtx(), params)
- 	}
-@@ -170,4 +178,9 @@
- 	if err := d.q.WithTx(tx).UpsertMessage(storeCtx(), params); err != nil {
- 		return err
+@@ -171,0 +180,5 @@
 +	}
 +	if p.PayloadKind != "" {
 +		if _, err := tx.ExecContext(storeCtx(), "UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=?", p.PayloadKind, p.ChatJID, p.MsgID); err != nil {
 +			return err
 +		}
- 	}
- 	if markRead {
-@@ -699,5 +712,5 @@
- 		var buttonsJSON string
- 		var edited int
+@@ -701 +714 @@
 -		dest := []any{&m.rowID, &m.ChatJID, &m.ChatName, &m.MsgID, &m.SenderJID, &m.SenderName, &ts, &fromMe, &m.Text, &m.DisplayText, &m.QuotedMsgID, &m.QuotedSenderJID, &forwarded, &forwardingScore, &m.ReactionToID, &m.ReactionEmoji, &m.MediaType, &m.MediaCaption, &m.Filename, &m.MimeType, &m.DirectPath, &m.LocalPath, &downloadedAt, &starred, &starredAt, &revoked, &deletedForMe, &deletedAt, &deletionReason, &payloadPurgedAt, &edited, &buttonsJSON, &m.DeliveredTo, &m.ReadBy, &m.Snippet}
 +		dest := []any{&m.rowID, &m.ChatJID, &m.ChatName, &m.MsgID, &m.SenderJID, &m.SenderName, &ts, &fromMe, &m.Text, &m.DisplayText, &m.QuotedMsgID, &m.QuotedSenderJID, &forwarded, &forwardingScore, &m.ReactionToID, &m.ReactionEmoji, &m.MediaType, &m.MediaCaption, &m.Filename, &m.MimeType, &m.DirectPath, &m.LocalPath, &downloadedAt, &starred, &starredAt, &revoked, &deletedForMe, &deletedAt, &deletionReason, &payloadPurgedAt, &edited, &buttonsJSON, &m.DeliveredTo, &m.ReadBy, &m.PayloadKind, &m.Snippet}
- 		if ranked {
- 			dest = append(dest, &m.rank)
 --- a/internal/store/message_redelivery_ts_test.go
 +++ b/internal/store/message_redelivery_ts_test.go
-@@ -5,4 +5,5 @@
- 	"database/sql"
- 	"path/filepath"
+@@ -6,0 +7 @@
 +	"strings"
- 	"testing"
- 	"time"
-@@ -310,2 +311,27 @@
- 	}
- }
+@@ -311,0 +313,25 @@
 +
 +func TestBananaPayloadSurvivesHistoryReplay(t *testing.T) {
 +	db := openRedeliveryDB(t)
@@ -166,5 +100,48 @@
 +	err = db.sql.QueryRow("EXPLAIN QUERY PLAN UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=?", "test", row.ChatJID, row.MsgID).Scan(&id, &parent, &unused, &plan)
 +	if err != nil || !strings.Contains(plan, "SEARCH messages USING INDEX") {
 +		t.Fatalf("Unindexed classification write: %s %v", plan, err)
++	}
++}
+--- a/internal/app/unhandled_payload_warning_test.go
++++ b/internal/app/unhandled_payload_warning_test.go
+@@ -13,0 +14 @@
++	"github.com/openclaw/wacli/internal/store"
+@@ -63,0 +65,9 @@
++	}
++	rows, err := a.db.ListMessages(store.ListMessagesParams{ChatJID: chat.String(), Limit: messageCount})
++	if err != nil || len(rows) != messageCount {
++		t.Fatalf("list history: %d %v", len(rows), err)
++	}
++	for _, row := range rows {
++		if row.PayloadKind != "stickerSyncRmrMessage" {
++			t.Fatalf("missing classification for %s", row.MsgID)
++		}
+@@ -165,0 +176,28 @@
++
++func TestBananaStoreProtectsViewOnceAndKeepsGroupStubKind(t *testing.T) {
++	a := newTestApp(t)
++	a.wa = newFakeWA()
++	chat := types.JID{User: "123", Server: types.GroupServer}.String()
++	entries := []*waWeb.WebMessageInfo{
++		{Key: &waCommon.MessageKey{ID: proto.String("stub"), RemoteJID: proto.String(chat)}, MessageStubType: waWeb.WebMessageInfo_GROUP_PARTICIPANT_LEAVE.Enum()},
++		{Key: &waCommon.MessageKey{ID: proto.String("restricted"), RemoteJID: proto.String(chat)}, Message: &waProto.Message{ViewOnceMessageV2: &waProto.FutureProofMessage{Message: &waProto.Message{ImageMessage: &waProto.ImageMessage{Caption: proto.String("hidden"), Mimetype: proto.String("image/jpeg")}}}}},
++	}
++	for _, entry := range entries {
++		parsed := wa.ParseHistoryMessage(chat, entry)
++		if err := a.storeParsedMessage(context.Background(), parsed, messageStoreOptions{skipOwnReadMark: true}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	rows, err := a.db.ListMessages(store.ListMessagesParams{ChatJID: chat})
++	if err != nil || len(rows) != 2 {
++		t.Fatalf("list history: %d %v", len(rows), err)
++	}
++	for _, row := range rows {
++		if row.MsgID == "stub" && row.PayloadKind != "stub:GROUP_PARTICIPANT_LEAVE" {
++			t.Fatal("group stub lost")
++		}
++		if row.MsgID == "restricted" && (row.PayloadKind != "viewOnce" || row.Text != "" || row.MediaCaption != "" || row.MediaType != "" || row.DirectPath != "") {
++			t.Fatal("restricted content retained")
++		}
 +	}
 +}
