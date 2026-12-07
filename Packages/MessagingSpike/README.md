@@ -62,3 +62,5 @@ Run the local history repair against the linked account store and the installed 
 python3 tools/whatsapp/repair-history.py --store "$account_store" --helper "$local_beta_helper"
 python3 tools/whatsapp/repair-history.py --store "$account_store" --helper "$local_beta_helper" --apply
 ```
+
+For gaps inside existing history, add `--request-history` to ask the linked phone for the messages preceding each gap. Run while the local connector is idle. The command reports how many windows failed and how many entries still lack an identified payload. Repeating it skips entries already classified.
