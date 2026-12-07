@@ -14,6 +14,7 @@ import { createProvider } from '@earendil-works/pi-ai/models';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { getCurrentSystemPrompt, getCurrentTools, type TranscriptMessages } from '@earendil-works/pi-ai/utils/transcript';
 import { routeGeneration } from './capability-routing.ts';
+import { priorDayPlanModelOutput } from './day-plan.ts';
 import { stripHostOnlyToolParams } from './guardrails.ts';
 import type { NativeGenerateFn, NativeMessage, NativeModelRequest, NativeModelResult, NativeToolDefinition } from './types.ts';
 
@@ -123,11 +124,12 @@ export function nativeRequest(
           return { role: 'user', text: textContent(message.content as string | ReadonlyArray<RequestPart>) };
         }
         const toolMsg = message as unknown as { toolCallId: string; toolName: string; content: string | ReadonlyArray<RequestPart>; isError?: boolean };
+        const text = textContent(toolMsg.content);
         return {
           role: 'toolResult',
           toolCallId: toolMsg.toolCallId,
           toolName: toolMsg.toolName,
-          text: textContent(toolMsg.content),
+          text: toolMsg.toolName === 'day_plan' && !toolMsg.isError ? priorDayPlanModelOutput(text) : text,
           isError: toolMsg.isError,
         };
       }),

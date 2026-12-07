@@ -461,37 +461,45 @@ struct AssistantView: View {
 
     @ViewBuilder private func messageView(_ message: AssistantMessage) -> some View {
         if let agenda = message.agenda {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(agenda.heading).font(.headline)
-                Text(agenda.zoneLabel + (agenda.sampleData == true ? " · Sample data" : ""))
-                    .font(.caption).foregroundStyle(.secondary)
-                if agenda.items.isEmpty { Text("Nothing scheduled for this day.").foregroundStyle(.secondary) }
-                ForEach(Array(agenda.items.enumerated()), id: \.offset) { index, item in
-                    if index > 0 { Divider() }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(agenda.time(item)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                        Text(item.title).font(.body.weight(.medium))
-                        if let origin = item.startTimeZone, let destination = item.endTimeZone,
-                           !origin.isEmpty, !destination.isEmpty, origin != destination {
-                            if let start = agenda.sourceTime(item.start, zoneID: origin) {
-                                Text("Departure: " + start).font(.caption).foregroundStyle(.secondary)
-                            }
-                            if let end = agenda.sourceTime(item.end, zoneID: destination) {
-                                Text("Arrival: " + end).font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    Text(agenda.zoneLabel + (agenda.sampleData == true ? " · Sample data" : ""))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if agenda.items.isEmpty { Text("Nothing scheduled for this day.").foregroundStyle(.secondary) }
+                    ForEach(Array(agenda.items.enumerated()), id: \.offset) { index, item in
+                        if index > 0 { Divider() }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(agenda.time(item)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                            Text(item.title).font(.body.weight(.medium))
+                            if let origin = item.startTimeZone, let destination = item.endTimeZone,
+                               !origin.isEmpty, !destination.isEmpty, origin != destination {
+                                if let start = agenda.sourceTime(item.start, zoneID: origin) {
+                                    Text("Departure: " + start).font(.caption).foregroundStyle(.secondary)
+                                }
+                                if let end = agenda.sourceTime(item.end, zoneID: destination) {
+                                    Text("Arrival: " + end).font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
+                        .accessibilityElement(children: .combine)
                     }
-                    .accessibilityElement(children: .combine)
+                    if let coverageNote = agenda.coverageNote, !coverageNote.isEmpty {
+                        Text(coverageNote).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if agenda.hasMore { Text("More items are available in Plan.").font(.caption).foregroundStyle(.secondary) }
+                    Button("Open Plan") { AssistantWorkspace.open(.plan) }
                 }
-                if let coverageNote = agenda.coverageNote, !coverageNote.isEmpty {
-                    Text(coverageNote).font(.caption).foregroundStyle(.secondary)
-                }
-                if agenda.hasMore { Text("More items are available in Plan.").font(.caption).foregroundStyle(.secondary) }
-                Button("Open Plan") { AssistantWorkspace.open(.plan) }
+                .padding(.top, DS.Space.s)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("assistant.agenda.items")
+            } label: {
+                Label(agenda.heading, systemImage: "calendar")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("assistant.agenda.toggle")
             }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-            .textSelection(.enabled)
+            .padding(DS.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary, in: .rect(cornerRadius: DS.Radius.card))
             .accessibilityIdentifier("assistant.agenda")
         } else if let card = message.card {
             AssistantCardView(card: card, pickSlot: pickSlot)
