@@ -25,7 +25,7 @@ public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     public let archived: Bool
     public let unread: Bool
     public var id: String { jid }
-    public var title: String { name.isEmpty ? jid : name }
+    public var title: String { WhatsAppNames().title(self) }
 }
 
 public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
@@ -33,6 +33,9 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let MsgID: String
     public let SenderName: String
     public let SenderJID: String
+    public let ChatName: String?
+    public let ReactionToID: String?
+    public let ReactionEmoji: String?
     public let FromMe: Bool
     public let DisplayText: String
     public let Text: String
@@ -55,7 +58,7 @@ public enum WhatsAppInbox {
         let messages: [WhatsAppText]?
         let page: Page?
     }
-    private struct Receipt: Decodable { let sent: Bool; let to: String; let id: String }
+    private struct Receipt: Decodable { let sent: Bool; let to: String; let id: String; let target, reaction: String? }
     public enum Failure: Error { case invalidResponse }
 
     private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T? {
@@ -74,11 +77,18 @@ public enum WhatsAppInbox {
         try decode(History.self, data)?.page?.next_cursor
     }
 
-    public static func previews(_ data: Data) throws -> [String: String] {
+    public static func previews(_ data: Data, names: WhatsAppNames = .init()) throws -> [String: String] {
         var result: [String: String] = [:]
-        for message in try decode(History.self, data)?.messages ?? [] where !message.DeletedForMe && result[message.ChatJID] == nil {
-            let sender = message.FromMe ? "You" : message.SenderName
-            result[message.ChatJID] = sender.isEmpty ? message.body : sender + ": " + message.body
+        for message in try decode(History.self, data)?.messages ?? [] where !message.DeletedForMe && result[names.key(message.ChatJID)] == nil {
+            let direct = message.ChatJID.hasSuffix("@lid") || message.ChatJID.hasSuffix("@s.whatsapp.net")
+            let suggestion = WhatsAppNames.human(message.SenderName) ?? (direct ? message.ChatName : nil) ?? ""
+            let sender = message.FromMe ? "You" : names.person(direct ? message.ChatJID : message.SenderJID, suggested: suggestion)
+            if let target = message.ReactionToID, !target.isEmpty {
+                let emoji = message.ReactionEmoji ?? ""
+                result[names.key(message.ChatJID)] = emoji.isEmpty ? "\(sender) removed a reaction" : "\(sender) reacted \(emoji)"
+            } else {
+                result[names.key(message.ChatJID)] = direct && !message.FromMe ? message.body : sender + ": " + message.body
+            }
         }
         return result
     }
@@ -86,6 +96,39 @@ public enum WhatsAppInbox {
     public static func messages(_ data: Data, in jid: String) throws -> [WhatsAppText] {
         guard let page = try decode(History.self, data) else { throw Failure.invalidResponse }
         return (page.messages ?? []).reversed().filter { $0.ChatJID == jid && !$0.DeletedForMe }
+    }
+
+    public static func records(_ data: Data) throws -> [WhatsAppText] { try decode(History.self, data)?.messages ?? [] }
+
+    public static func identities(_ rows: [WhatsAppText]) -> Set<String> {
+        return Set(rows.flatMap { [$0.ChatJID, $0.SenderJID] }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") })
+    }
+
+    public struct Timeline: Sendable {
+        public var messages: [WhatsAppText] = []
+        public var reactions: [String: [String: String]] = [:]
+        public var cursor: String?
+    }
+
+    public static func timeline(_ data: Data, in chat: String, names: WhatsAppNames,
+                                newer: [String: [String: String]] = [:]) throws -> Timeline {
+        guard let history = try decode(History.self, data) else { throw Failure.invalidResponse }
+        var result = Timeline(reactions: newer, cursor: history.page?.next_cursor)
+        for row in history.messages ?? [] where names.key(row.ChatJID) == names.key(chat) && !row.DeletedForMe {
+            if let target = row.ReactionToID, !target.isEmpty {
+                let actor = row.FromMe ? "me" : names.key(row.SenderJID)
+                if !row.Revoked && !actor.isEmpty && result.reactions[target]?[actor] == nil {
+                    result.reactions[target, default: [:]][actor] = row.ReactionEmoji ?? ""
+                }
+            } else { result.messages.append(row) }
+        }
+        result.messages.reverse()
+        return result
+    }
+
+    public static func acceptedReaction(_ data: Data, in chat: String, target: String, emoji: String) throws -> Bool {
+        guard let receipt = try decode(Receipt.self, data) else { return false }
+        return receipt.sent && receipt.to == chat && !receipt.id.isEmpty && receipt.target == target && receipt.reaction == emoji
     }
 
     public static func accepted(_ data: Data, in jid: String) throws -> Bool {

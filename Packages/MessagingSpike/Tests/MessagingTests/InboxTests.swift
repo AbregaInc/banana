@@ -9,7 +9,7 @@ import Testing
     }
     let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": rows])
     let chats = try WhatsAppInbox.chats(data)
-    #expect(chats.map(\.title) == ["0", "1"])
+    #expect(chats.map(\.title) == ["Unnamed group", "Unknown contact"])
     #expect(try WhatsAppInbox.chats(Data(#"{"success":true,"data":null}"#.utf8)).isEmpty)
 }
 
@@ -85,4 +85,43 @@ import Testing
     #expect(MessagesAccountScope.email.title(email: "Work") == "Work")
     #expect(MessagesAccountScope.all.title(email: "Work") == "All accounts")
     #expect(MessagesAccountScope.whatsApp.title(email: "Work") == "WhatsApp")
+}
+
+@Test func whatsAppNamesUseVerifiedIdentitiesAndPreserveDestinations() throws {
+    var names = WhatsAppNames()
+    try names.replaceContacts(Data(#"{"success":true,"data":[{"jid":"123@s.whatsapp.net","alias":"Noor","system_name":"","name":"123@lid"}]}"#.utf8))
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"123@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    #expect(names.person("456@lid", suggested: "456@lid") == "Noor")
+    #expect(names.person("999@lid", suggested: "999") == "Unknown contact")
+    #expect(names.person("234@s.whatsapp.net", suggested: "") == "+234")
+    #expect(names.person("999@lid", suggested: "Noor Haddad") == "Noor Haddad")
+    #expect(names.key("999@lid") == "999@lid")
+}
+
+@Test func reactionsApplyPerAuthorAcrossPagesAndThreads() throws {
+    func event(_ id: String, _ who: String, _ emoji: String, _ chat: String = "123@g.us") -> [String: Any] {
+        ["ChatJID": chat, "MsgID": id, "SenderName": "Noor", "SenderJID": who, "FromMe": false,
+         "Text": "", "DisplayText": "preview", "MediaType": "", "ReactionToID": "original",
+         "ReactionEmoji": emoji, "DeletedForMe": false, "Revoked": false]
+    }
+    func page(_ rows: [[String: Any]]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    }
+    let recent = try WhatsAppInbox.timeline(page([event("4", "a", ""), event("3", "b", "❤️"),
+                                                  event("2", "a", "👍"), event("other", "c", "😂", "456@g.us")]),
+                                            in: "123@g.us", names: .init())
+    #expect(recent.messages.isEmpty)
+    var original = event("original", "a", "")
+    original["ReactionToID"] = ""
+    let earlier = try WhatsAppInbox.timeline(page([event("1", "b", "😂"), original]),
+        in: "123@g.us", names: .init(), newer: recent.reactions)
+    #expect(earlier.messages.map(\.id) == ["original"])
+    #expect(earlier.reactions["original"] == ["a": "", "b": "❤️"])
+}
+
+@Test func reactionAcknowledgementMatchesThreadTargetAndEmoji() throws {
+    let data = Data(#"{"success":true,"data":{"sent":true,"to":"123@g.us","id":"event","target":"original","reaction":"👍"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedReaction(data, in: "123@g.us", target: "original", emoji: "👍"))
+    #expect(try !WhatsAppInbox.acceptedReaction(data, in: "123@g.us", target: "another", emoji: "👍"))
+    #expect(try !WhatsAppInbox.acceptedReaction(data, in: "123@g.us", target: "original", emoji: ""))
 }

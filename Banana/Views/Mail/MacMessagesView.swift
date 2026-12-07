@@ -150,6 +150,7 @@ private struct MacMessagesInbox: View {
     }
 
     var body: some View {
+        let displayedEntries = entries
         VStack(spacing: 0) {
             if account.connection == .failed || account.connection == .revoked {
                 HStack {
@@ -162,12 +163,12 @@ private struct MacMessagesInbox: View {
             if case .qr = account.connection { WhatsAppLinkView(account: account, retry: account.connect, cancel: { account.cancelPairing() }) }
             else {
                 if account.readFailed { Text("WhatsApp history couldn’t refresh. Trying again…").font(.caption) }
-                HSplitView {
+                MacMessagesSplit {
                     VStack(spacing: 0) {
-                        List(entries, selection: Binding(get: {
+                        List(selection: Binding(get: {
                             account.selected.map { "wa:" + $0.id } ?? selectedEmail.map { "mail:" + $0.text }
                         }, set: { id in
-                            guard let entry = entries.first(where: { $0.id == id }) else { return }
+                            guard let entry = displayedEntries.first(where: { $0.id == id }) else { return }
                             switch entry {
                             case let .chat(chat):
                                 if selectedEmail != nil { mail?.close() }
@@ -182,39 +183,31 @@ private struct MacMessagesInbox: View {
                                     mail.openFromPush(row.id)
                                 }
                             }
-                        })) { entry in
-                            HStack {
+                        })) {
+                            ForEach(displayedEntries) { entry in
                                 switch entry {
                                 case let .email(row):
-                                    Image(systemName: "envelope").accessibilityLabel("Email")
-                                    VStack(alignment: .leading) {
-                                        Text(row.subject.isEmpty ? "(No subject)" : row.subject).bold(row.isUnread)
-                                        Text(row.snippet).font(.caption).foregroundStyle(.secondary)
-                                    }
+                                    MacConversationRow(title: MailRowDisplay.who(for: row), subject: row.subject.isEmpty ? "(No subject)" : row.subject,
+                                                       preview: row.snippet, date: row.date, unread: row.isUnread, isEmail: true).tag(entry.id)
                                 case let .chat(chat):
-                                    Image(systemName: "message").accessibilityLabel("WhatsApp")
-                                    VStack(alignment: .leading) {
-                                        Text(chat.title).bold(chat.unread)
-                                        if let preview = account.previews[chat.id] {
-                                            Text(preview).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
+                                    MacConversationRow(title: account.names.title(chat), subject: nil, preview: account.previews[chat.id] ?? "",
+                                                       date: chat.last_message_ts, unread: chat.unread, isEmail: false).tag(entry.id)
                                 }
-                                Spacer()
-                                Text(entry.date, style: .date).font(.caption).foregroundStyle(.secondary)
-                            }.lineLimit(1).tag(entry.id)
+                            }
+                            if (!account.draftsOnly && account.moreChats) || (mail != nil && moreMail) {
+                                Button("Show more conversations") { account.listLimit += 50 }
+                                    .selectionDisabled()
+                            }
                         }
                         .overlay {
-                            if entries.isEmpty && !account.readFailed {
+                            if displayedEntries.isEmpty && !account.readFailed {
                                 if account.refreshID == 0 && !account.draftsOnly { ProgressView("Loading conversations…") }
                                 else { Text(account.draftsOnly ? "No drafts" : "No conversations").foregroundStyle(.secondary) }
                             }
                         }
-                        if (!account.draftsOnly && account.moreChats) || (mail != nil && moreMail) {
-                            Button("Show more conversations") { account.listLimit += 50 }.padding(6)
-                        }
+
                     }
-                    .frame(minWidth: 190, idealWidth: 300)
+                } reader: {
                     if let chat = account.selected, let id = account.accountID {
                         WhatsAppConversationView(account: account, accountID: id, chat: chat)
                             .id(id + ":" + chat.id)
@@ -266,6 +259,9 @@ private struct WhatsAppConversationView: View {
     let accountID: String
     let chat: WhatsAppChat
     @State private var messages: [WhatsAppText] = []
+    @State private var reactions: [String: [String: String]] = [:]
+    @State private var reacting = Set<String>()
+    @State private var reactionNotice: String?
     @State private var cursor: String?
     @State private var earlierPage: String?
     @State private var loadingOlder = false
@@ -286,7 +282,7 @@ private struct WhatsAppConversationView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(chat.title).font(.headline)
+            Text(account.names.title(chat)).font(.headline)
             Divider()
             if earlierPage != nil {
                 Button("Back to latest") { earlierPage = nil; Task { await load() } }
@@ -300,15 +296,17 @@ private struct WhatsAppConversationView: View {
                         }.disabled(loadingOlder)
                     }
                     ForEach(messages) { message in
-                        VStack(alignment: .leading) {
-                            Text(message.FromMe ? "You" : (message.SenderName.isEmpty ? message.SenderJID : message.SenderName))
-                                .font(.caption).foregroundStyle(.secondary)
-                            Text(message.body).textSelection(.enabled)
-                        }
+                        MacMessageBubble(message: message,
+                            sender: message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName)),
+                            reactions: reactions[message.id] ?? [:],
+                            canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil)) { emoji in
+                                Task { await react(emoji, to: message) }
+                            }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.defaultScrollAnchor(.bottom)
             Divider()
+            if let reactionNotice { Text(reactionNotice).font(.callout) }
             if let notice { Text(notice).font(.callout) }
             if unconfirmed && !sending {
                 Text("Send unconfirmed. Check the conversation before sending again.")
@@ -337,13 +335,36 @@ private struct WhatsAppConversationView: View {
     private func load(page: String? = nil) async {
         do {
             let data = try await account.read(page.map { .earlier(chat.id, $0) } ?? .history(chat.id), account: accountID)
-            let history = try WhatsAppInbox.messages(data, in: chat.id)
+            await account.resolveNames(WhatsAppInbox.identities(try WhatsAppInbox.records(data)), account: accountID)
+            let history = try WhatsAppInbox.timeline(data, in: chat.id, names: account.names, newer: page == nil ? [:] : reactions)
             guard !Task.isCancelled else { return }
-            cursor = try WhatsAppInbox.cursor(data)
+            cursor = history.cursor
+            if reactions != history.reactions { reactions = history.reactions }
             earlierPage = page
             notice = nil
-            if messages != history { messages = history }
+            if messages != history.messages { messages = history.messages }
         } catch { if !Task.isCancelled { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }
+    }
+
+    private func reactionSender(_ message: WhatsAppText) -> String? {
+        if !message.SenderJID.isEmpty { return message.SenderJID }
+        if message.FromMe { return chat.kind == "group" ? account.names.linkedJID : "" }
+        return chat.kind == "group" ? nil : chat.jid
+    }
+
+    private func react(_ emoji: String, to message: WhatsAppText) async {
+        guard let sender = reactionSender(message), account.connection == .online, reacting.insert(message.id).inserted else { return }
+        defer { reacting.remove(message.id) }
+        do {
+            let data = try await account.read(.react(chat: chat.id, message: message.id, sender: sender, emoji: emoji), account: accountID)
+            guard try WhatsAppInbox.acceptedReaction(data, in: chat.id, target: message.id, emoji: emoji) else {
+                throw WhatsAppInbox.Failure.invalidResponse
+            }
+            reactions[message.id, default: [:]]["me"] = emoji
+            reactionNotice = nil
+        } catch {
+            reactionNotice = "Reaction unconfirmed. Check the message before trying again."
+        }
     }
 
     private func save(_ text: String) {

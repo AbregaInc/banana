@@ -11,6 +11,9 @@ public enum WhatsAppAction {
     case earlier(String, String)
     case changes(checkpoint: String?)
     case history(String)
+    case contacts, groups, linkedAccount
+    case identities([String])
+    case react(chat: String, message: String, sender: String, emoji: String)
     case send(String, String)
 }
 
@@ -66,6 +69,18 @@ public struct WhatsAppModule {
         case let .history(jid):
             try validate(jid)
             arguments += ["--read-only", "--json", "messages", "list", "--chat", jid]
+        case .groups: arguments += ["--read-only", "--json", "groups", "list", "--limit", "100000"]
+        case .linkedAccount: arguments += ["--read-only", "--json", "auth", "status"]
+        case .contacts:
+            arguments += ["--read-only", "--json", "contacts", "search", "@", "--limit", "100000"]
+        case let .identities(ids):
+            for id in ids { try validate(id) }
+            arguments += ["--read-only", "--json", "contacts", "resolve"] + ids
+        case let .react(chat, message, sender, emoji):
+            try validate(chat)
+            guard !message.isEmpty, !chat.hasSuffix("@g.us") || !sender.isEmpty else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json", "send", "react", "--to", chat, "--id", message, "--reaction", emoji]
+            if !sender.isEmpty { arguments += ["--sender", sender] }
         case let .send(jid, text):
             try validate(jid)
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WhatsAppFailure.emptyReply }

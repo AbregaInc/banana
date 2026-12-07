@@ -1,0 +1,82 @@
+#if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
+import Foundation
+
+public struct WhatsAppNames: Equatable, Sendable {
+    public init() {}
+    private var names: [String: String] = [:]
+    private var senderNames: [String: String] = [:]
+    private var groups: [String: String] = [:]
+    public private(set) var linkedJID: String?
+    private var canonical: [String: String] = [:]
+
+    private struct Contact: Decodable { let jid, name, alias, system_name: String }
+    private struct Pair: Decodable { let input: String; let jid, lid, name: String?; let resolved: Bool }
+    private struct Result<Row: Decodable>: Decodable { let success: Bool; let data: [Row]? }
+
+    public mutating func replaceContacts(_ data: Data) throws {
+        let result = try JSONDecoder().decode(Result<Contact>.self, from: data)
+        guard result.success else { throw WhatsAppInbox.Failure.invalidResponse }
+        names.removeAll(keepingCapacity: true)
+        for row in result.data ?? [] {
+            names[row.jid] = [row.alias, row.system_name, row.name].compactMap(Self.human).first
+        }
+    }
+
+    public mutating func setLinkedAccount(_ data: Data) throws {
+        struct Status: Decodable { let linked_jid: String? }
+        struct Response: Decodable { let success: Bool; let data: Status? }
+        let result = try JSONDecoder().decode(Response.self, from: data)
+        if result.success { linkedJID = result.data?.linked_jid }
+    }
+
+    public mutating func replaceGroups(_ data: Data) throws {
+        struct Group: Decodable { let JID, Name: String }
+        let result = try JSONDecoder().decode(Result<Group>.self, from: data)
+        guard result.success else { throw WhatsAppInbox.Failure.invalidResponse }
+        groups.removeAll(keepingCapacity: true)
+        for group in result.data ?? [] { groups[group.JID] = Self.human(group.Name) }
+    }
+
+    public mutating func mergePairs(_ data: Data) throws {
+        let result = try JSONDecoder().decode(Result<Pair>.self, from: data)
+        guard result.success else { throw WhatsAppInbox.Failure.invalidResponse }
+        for row in result.data ?? [] where row.resolved {
+            guard let jid = row.jid, let lid = row.lid else { continue }
+            canonical[lid] = jid
+            if names[jid] == nil { names[jid] = names[lid] ?? Self.human(row.name) }
+        }
+    }
+
+    public mutating func rememberSenders(_ rows: [WhatsAppText]) {
+        for row in rows.reversed() where !row.FromMe && !row.SenderJID.isEmpty {
+            if let name = Self.human(row.SenderName) {
+                senderNames[key(row.SenderJID)] = name
+            }
+        }
+    }
+
+    public func key(_ jid: String) -> String { canonical[jid] ?? jid }
+
+    static func human(_ raw: String?) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
+              !["lid", "g.us", "s.whatsapp.net", "c.us"].contains(value.components(separatedBy: "@").last ?? ""),
+              value.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) || $0.properties.isEmojiPresentation }) else { return nil }
+        return value
+    }
+
+    public func title(_ chat: WhatsAppChat) -> String {
+        if chat.kind == "group" { return groups[chat.jid] ?? Self.human(chat.name) ?? "Unnamed group" }
+        return person(chat.jid, suggested: chat.name)
+    }
+
+    public func person(_ jid: String, suggested: String) -> String {
+        let id = key(jid)
+        if let name = names[id] ?? Self.human(suggested) ?? senderNames[id] { return name }
+        let address = id.components(separatedBy: "@")
+        if address.count == 2, address[1] == "s.whatsapp.net", address[0].allSatisfy(\.isNumber) {
+            return "+" + address[0]
+        }
+        return "Unknown contact"
+    }
+}
+#endif

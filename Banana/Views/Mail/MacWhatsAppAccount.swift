@@ -21,6 +21,10 @@ final class MacWhatsAppAccount: ObservableObject {
     private var process: Process?
     @Published private(set) var sendingThreads: Set<String> = []
     private var termination: NSObjectProtocol?
+    @Published private(set) var names = WhatsAppNames()
+    private var directoryTask: (account: String, task: Task<WhatsAppNames?, Never>)?
+    private var checkedIdentities = Set<String>()
+    private var lastContactRead = Date.distantPast
     private var lastCheckpoint: String?
     private var activeConnector: (account: String, module: WhatsAppModule)?
     private let root = URL.applicationSupportDirectory.appending(path: "WhatsApp")
@@ -109,6 +113,9 @@ final class MacWhatsAppAccount: ObservableObject {
                                 previews = [:]
                                 listLimit = 50
                                 draftChats = [:]
+                                names = WhatsAppNames()
+                                checkedIdentities.removeAll()
+                                lastContactRead = .distantPast
                                 lastCheckpoint = nil
                             }
                             accountID = id
@@ -184,6 +191,47 @@ final class MacWhatsAppAccount: ObservableObject {
         }
     }
 
+    func resolveNames(_ ids: Set<String>, account: String) async {
+        if Date().timeIntervalSince(lastContactRead) > 300 {
+            let task: Task<WhatsAppNames?, Never>
+            if let pending = directoryTask, pending.account == account {
+                task = pending.task
+            } else {
+                let snapshot = names
+                task = Task {
+                    guard let data = try? await read(.contacts, account: account) else { return nil }
+                    let groups = try? await read(.groups, account: account)
+                    let linked = try? await read(.linkedAccount, account: account)
+                    return await Task.detached(priority: .utility) {
+                        var directory = snapshot
+                        try? directory.replaceContacts(data)
+                        if let groups { try? directory.replaceGroups(groups) }
+                        if let linked { try? directory.setLinkedAccount(linked) }
+                        return directory
+                    }.value
+                }
+                directoryTask = (account, task)
+            }
+            let result = await task.value
+            guard accountID == account else { return }
+            if directoryTask?.account == account {
+                directoryTask = nil
+                if let result, result != names { names = result }
+                checkedIdentities.removeAll()
+                lastContactRead = Date()
+            }
+        }
+        let missing = Array(ids.subtracting(checkedIdentities).filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") })
+        for offset in stride(from: 0, to: missing.count, by: 128) {
+            let batch = Array(missing[offset..<min(offset + 128, missing.count)])
+            guard let data = try? await read(.identities(batch), account: account), accountID == account else { return }
+            var updated = names
+            guard (try? updated.mergePairs(data)) != nil else { return }
+            if updated != names { names = updated }
+            checkedIdentities.formUnion(batch)
+        }
+    }
+
     private struct ChatCount: Decodable {
         struct Row: Decodable {}
         let data: [Row]?
@@ -204,7 +252,15 @@ final class MacWhatsAppAccount: ObservableObject {
                 let chatData = try await read(.inboxChats(listLimit), account: account)
                 let updated = try WhatsAppInbox.chats(chatData)
                 let rawCount = try JSONDecoder().decode(ChatCount.self, from: chatData).data?.count ?? 0
-                let recent = try WhatsAppInbox.previews(await read(.recentTexts(100), account: account))
+                let recentData = try await read(.recentTexts(100), account: account)
+                let records = try WhatsAppInbox.records(recentData)
+                let ids = WhatsAppInbox.identities(records).union(updated.map(\.jid))
+                await resolveNames(ids, account: account)
+                guard accountID == account, !Task.isCancelled else { return }
+                var directory = names
+                directory.rememberSenders(records)
+                if names != directory { names = directory }
+                let recent = try WhatsAppInbox.previews(recentData, names: names)
                 guard accountID == account, !Task.isCancelled else { return }
                 moreChats = rawCount >= listLimit
                 if recent != previews { previews = recent }

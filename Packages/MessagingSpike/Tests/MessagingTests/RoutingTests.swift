@@ -55,3 +55,11 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(try command(.earlier("123@g.us", "cursor")) ==
         ["--read-only", "--json", "messages", "list", "--chat", "123@g.us", "--cursor", "cursor"])
 }
+
+@Test func groupReactionCarriesTargetAndAuthorEvenWhenRemoving() throws {
+    #expect(try command(.react(chat: "123@g.us", message: "original", sender: "456@lid", emoji: "")) ==
+        ["--json", "send", "react", "--to", "123@g.us", "--id", "original", "--reaction", "", "--sender", "456@lid"])
+    #expect(throws: WhatsAppFailure.self) {
+        try command(.react(chat: "123@g.us", message: "original", sender: "", emoji: "👍"))
+    }
+}
