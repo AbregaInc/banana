@@ -168,7 +168,7 @@ import Testing
     let page = try WhatsAppInbox.timeline(data, in: "123@s.whatsapp.net", names: .init())
     let byID = Dictionary(uniqueKeysWithValues: page.messages.map { ($0.id, $0) })
     #expect(byID["missing"]?.content == nil)
-    #expect(byID["missing"]?.body == "Content unavailable on this device")
+    #expect(byID["missing"]?.body == "Message content missing from Banana’s history")
     #expect(byID["literal"]?.body == "(message)")
     #expect(byID["caption"]?.body == "Map")
     #expect(byID["file"]?.body == "map.pdf")

@@ -46,6 +46,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
 
     public var BananaNotice: String? {
         if let BananaArchiveNotice { return BananaArchiveNotice }
+        if PayloadKind == "viewOnce", !Revoked, !DeletedForMe { return "Open this view-once message in WhatsApp on your phone" }
         guard let kind = missingPayloadKind else { return nil }
         switch kind {
         case "stub:GROUP_PARTICIPANT_ADD": return "Group member added"
@@ -53,7 +54,8 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         case "stub:GROUP_PARTICIPANT_LEAVE": return "A member left the group"
         case "stub:GROUP_CREATE": return "Group created"
         case _ where kind.hasPrefix("stub:GROUP_"): return "Group update"
-        case _ where kind.hasPrefix("stub:"): return "WhatsApp notice"
+        case "stub:REVOKE": return "Message deleted"
+        case "stub:CIPHERTEXT": return "Message could not be decrypted"
         default: return "Unsupported WhatsApp message"
         }
     }
@@ -127,7 +129,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         return row
     }
 
-    public var body: String { content ?? "Content unavailable on this device" }
+    public var body: String { content ?? "Message content missing from Banana’s history" }
 }
 
 public enum WhatsAppInbox {

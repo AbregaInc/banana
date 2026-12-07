@@ -6,24 +6,38 @@
 +	PayloadKind      string
  	UnhandledPayload string
  }
-@@ -122,4 +123,5 @@
+@@ -122,4 +123,8 @@
  
  	markUnhandledPayload(extractWAProto(evt.Message, &msg), &msg)
 +	msg.PayloadKind = msg.UnhandledPayload
++	if evt.IsViewOnce {
++		msg.PayloadKind = "viewOnce"
++	}
  	return msg
  }
-@@ -165,4 +167,8 @@
+@@ -165,4 +170,11 @@
  		}
  		markUnhandledPayload(extractWAProto(evt.Message, &pm), &pm)
++		pm.PayloadKind = pm.UnhandledPayload
++		if evt.IsViewOnce {
++			pm.PayloadKind = "viewOnce"
++		}
 +	}
-+	pm.PayloadKind = pm.UnhandledPayload
 +	if !pm.HasContent() && hist.GetMessageStubType() != 0 {
 +		pm.PayloadKind = "stub:" + hist.GetMessageStubType().String()
  	}
  	return pm
 --- a/internal/app/sync.go
 +++ b/internal/app/sync.go
-@@ -551,4 +551,5 @@
+@@ -450,4 +450,7 @@
+ 
+ func (a *App) storeParsedMessage(ctx context.Context, pm wa.ParsedMessage, options messageStoreOptions) error {
++	if pm.PayloadKind == "viewOnce" {
++		pm = wa.ParsedMessage{Chat: pm.Chat, ID: pm.ID, Timestamp: pm.Timestamp, FromMe: pm.FromMe, SenderJID: pm.SenderJID, PushName: pm.PushName, PayloadKind: pm.PayloadKind}
++	}
+ 	pm.Chat = a.canonicalStoreJID(ctx, pm.Chat)
+ 	chatJID := canonicalJIDString(pm.Chat)
+@@ -551,4 +554,5 @@
  
  	if err := a.db.UpsertMessage(store.UpsertMessageParams{
 +		PayloadKind:              pm.PayloadKind,
@@ -47,14 +61,16 @@
 +		}
  		s.receiptsEnabled = s.hasTable("message_receipts")
  		return s, nil
-@@ -71,4 +77,9 @@
+@@ -71,4 +77,11 @@
  	}
  	s.receiptsEnabled = s.hasTable("message_receipts")
-+	if err := addMessageColumnIfMissing(s, "banana_payload_kind", "ALTER TABLE messages ADD COLUMN banana_payload_kind TEXT"); err != nil {
-+		db.Close()
-+		return nil, err
++	if s.hasTable("messages") {
++		if err := addMessageColumnIfMissing(s, "banana_payload_kind", "ALTER TABLE messages ADD COLUMN banana_payload_kind TEXT"); err != nil {
++			db.Close()
++			return nil, err
++		}
++		s.payloadKinds = true
 +	}
-+	s.payloadKinds = true
  	if err := sqliteutil.ChmodFiles(path, 0o600); err != nil {
  		_ = db.Close()
 --- a/internal/store/types.go
@@ -92,16 +108,23 @@
 +	return "''"
  }
  
-@@ -171,4 +179,9 @@
- 		return err
+@@ -144,5 +152,5 @@
  	}
+ 	markRead := p.marksChatRead()
+-	if !p.ArchiveIncoming && !markRead {
++	if !p.ArchiveIncoming && !markRead && p.PayloadKind == "" {
+ 		return d.q.UpsertMessage(storeCtx(), params)
+ 	}
+@@ -170,4 +178,9 @@
+ 	if err := d.q.WithTx(tx).UpsertMessage(storeCtx(), params); err != nil {
+ 		return err
++	}
 +	if p.PayloadKind != "" {
 +		if _, err := tx.ExecContext(storeCtx(), "UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=?", p.PayloadKind, p.ChatJID, p.MsgID); err != nil {
 +			return err
 +		}
-+	}
+ 	}
  	if markRead {
- 		if err := clearChatUnreadThrough(tx, p.ChatJID, p.Timestamp, []string{p.MsgID}, true); err != nil {
 @@ -699,5 +712,5 @@
  		var buttonsJSON string
  		var edited int
@@ -109,3 +132,39 @@
 +		dest := []any{&m.rowID, &m.ChatJID, &m.ChatName, &m.MsgID, &m.SenderJID, &m.SenderName, &ts, &fromMe, &m.Text, &m.DisplayText, &m.QuotedMsgID, &m.QuotedSenderJID, &forwarded, &forwardingScore, &m.ReactionToID, &m.ReactionEmoji, &m.MediaType, &m.MediaCaption, &m.Filename, &m.MimeType, &m.DirectPath, &m.LocalPath, &downloadedAt, &starred, &starredAt, &revoked, &deletedForMe, &deletedAt, &deletionReason, &payloadPurgedAt, &edited, &buttonsJSON, &m.DeliveredTo, &m.ReadBy, &m.PayloadKind, &m.Snippet}
  		if ranked {
  			dest = append(dest, &m.rank)
+--- a/internal/store/message_redelivery_ts_test.go
++++ b/internal/store/message_redelivery_ts_test.go
+@@ -5,4 +5,5 @@
+ 	"database/sql"
+ 	"path/filepath"
++	"strings"
+ 	"testing"
+ 	"time"
+@@ -310,2 +311,27 @@
+ 	}
+ }
++
++func TestBananaPayloadSurvivesHistoryReplay(t *testing.T) {
++	db := openRedeliveryDB(t)
++	row := redeliveryParams("one", "", time.Now())
++	row.DisplayText = "(message)"
++	row.PayloadKind = "stub:GROUP_PARTICIPANT_LEAVE"
++	upsertRedelivery(t, db, row)
++	upsertRedelivery(t, db, row)
++	list, err := db.ListMessages(ListMessagesParams{ChatJID: row.ChatJID})
++	if err != nil || len(list) != 1 || list[0].PayloadKind != row.PayloadKind {
++		t.Fatalf("Classification lost on replay: %v %v", list, err)
++	}
++	row.Text, row.DisplayText, row.PayloadKind = "Recovered", "Recovered", ""
++	upsertRedelivery(t, db, row)
++	list, err = db.ListMessages(ListMessagesParams{ChatJID: row.ChatJID})
++	if err != nil || len(list) != 1 || list[0].Text != row.Text {
++		t.Fatalf("Redelivery did not replace placeholder: %v %v", list, err)
++	}
++	var id, parent, unused int
++	var plan string
++	err = db.sql.QueryRow("EXPLAIN QUERY PLAN UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=?", "test", row.ChatJID, row.MsgID).Scan(&id, &parent, &unused, &plan)
++	if err != nil || !strings.Contains(plan, "SEARCH messages USING INDEX") {
++		t.Fatalf("Unindexed classification write: %s %v", plan, err)
++	}
++}

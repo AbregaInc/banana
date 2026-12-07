@@ -93,7 +93,7 @@ def main():
 
     def read(*command):
         result = json.loads(subprocess.check_output(
-            [args.helper, "--store", args.store, "--read-only", "--json", *command]))
+            [args.helper, "--store", args.store, "--read-only", "--json", *command], stderr=subprocess.PIPE))
         if not result["success"]:
             raise RuntimeError("Archive query failed")
         return result["data"]

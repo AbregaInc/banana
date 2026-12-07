@@ -1,0 +1,57 @@
+import importlib.util
+from pathlib import Path
+import plistlib
+import sqlite3
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("repair", Path(__file__).with_name("repair-history.py"))
+repair = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(repair)
+
+
+class HistoryRepairTests(unittest.TestCase):
+    def test_account_chat_identity_types_and_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefs = root / "Library/Preferences/group.net.whatsapp.WhatsApp.shared.plist"
+            prefs.parent.mkdir(parents=True)
+            prefs.write_bytes(plistlib.dumps({"OwnJabberID": "1@s.whatsapp.net"}))
+            db = sqlite3.connect(root / "ChatStorage.sqlite")
+            db.executescript("""
+                CREATE TABLE ZWACHATSESSION(Z_PK INTEGER PRIMARY KEY,ZCONTACTJID TEXT);
+                CREATE TABLE ZWAMESSAGE(ZCHATSESSION INTEGER,ZSTANZAID TEXT,ZMESSAGETYPE INTEGER,ZGROUPEVENTTYPE INTEGER,ZTEXT TEXT,ZMEDIAITEM INTEGER);
+                CREATE INDEX stanza ON ZWAMESSAGE(ZSTANZAID);
+                CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY,ZMEDIALOCALPATH TEXT);
+                INSERT INTO ZWACHATSESSION VALUES (1,'1@g.us'),(2,'2@g.us');
+                INSERT INTO ZWAMEDIAITEM VALUES (1,'Media/picture.jpg'),(2,'Media/missing.jpg'),(3,'../outside.jpg');
+                INSERT INTO ZWAMESSAGE VALUES (1,'message',0,0,'Hello',NULL),(1,'group',6,2,NULL,NULL),
+                  (1,'deleted',14,0,'Old content',1),(1,'unknown',75,0,'Secret',1),(2,'other',0,0,'Other chat',NULL),
+                  (1,'image',1,0,NULL,1),(1,'missing',1,0,NULL,2),(1,'escaped',1,0,NULL,3),
+                  (1,'ambiguous',0,0,'First',NULL),(1,'ambiguous',0,0,'Second',NULL);
+            """)
+            (root / "Message/Media").mkdir(parents=True)
+            (root / "Message/Media/picture.jpg").touch()
+            (root / "outside.jpg").touch()
+            plans = [r[-1] for r in db.execute("EXPLAIN QUERY PLAN " + repair.LOOKUP, ("message", "1@g.us"))]
+            self.assertTrue(any("USING INDEX stanza" in p for p in plans), plans)
+            db.close()
+            ids = ["group","deleted","message","unknown","other","image","missing","escaped","ambiguous"]
+            rows = [{"MsgID": i, "ChatJID":"1@g.us", "DisplayText":"(message)"} for i in ids]
+            rows.append(dict(rows[0], MsgID="revoked", Revoked=True))
+            run = lambda owner: repair.repair(root, root, owner, [rows, rows], True)
+            with self.assertRaises(ValueError):
+                run("9@s.whatsapp.net")
+            for _ in range(2):
+                self.assertEqual(run("1@s.whatsapp.net"), dict(placeholders=9, group=1, deleted=1, desktopText=1,
+                                                              desktopPhoto=1, unknown=5))
+            output = sqlite3.connect(root / "banana-history.sqlite")
+            self.assertEqual(output.execute("select count(*) from history_classification").fetchone()[0], 4)
+            plan = output.execute("EXPLAIN QUERY PLAN SELECT source,kind FROM history_classification WHERE chat=? AND id=?",
+                                  ("1@g.us","message")).fetchone()[-1]
+            self.assertIn("USING PRIMARY KEY",plan)
+            output.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -25,6 +25,7 @@ public struct DraftContext {
     private struct WhatsAppPage: Decodable {
         struct Page: Decodable {
             struct Row: Decodable {
+                let PayloadKind: String?
                 let ChatJID: String
                 let Text: String
                 let SenderJID: String
@@ -52,7 +53,7 @@ public struct DraftContext {
         case .whatsApp:
             let page = try decoder.decode(WhatsAppPage.self, from: data)
             turns = (page.data.messages ?? []).reversed().compactMap { row in
-                guard row.ChatJID == thread, !row.Revoked, !row.DeletedForMe else { return nil }
+                guard row.ChatJID == thread, row.PayloadKind != "viewOnce", !row.Revoked, !row.DeletedForMe else { return nil }
                 let outgoing = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
                 return (outgoing ? "Me" : row.SenderJID, row.Text)
             }

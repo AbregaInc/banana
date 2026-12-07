@@ -1,5 +1,6 @@
 @testable import BananaWhatsApp
 import Foundation
+import SQLite3
 import Testing
 
 @Test func syncWarningsHandleDuplicatesHiddenMessagesAndMatchingRedelivery() throws {
@@ -48,4 +49,48 @@ import Testing
     var state = WhatsAppRecovery()
     state.observe(try JSONDecoder().decode(WhatsAppSyncEvent.self, from: data), now: .now)
     #expect(state.notices.first?.label(online: true, now: .now) == "Content unavailable on this device")
+}
+
+@Test func repairProjectionUsesFreshContentFromVerifiedDesktopAndHonorsRestrictions() throws {
+    let store = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let repair = WhatsAppHistoryRepair(store: store, desktop: store)
+    let owner = "1@s.whatsapp.net"
+    let prefs = store.appending(path: "Library/Preferences")
+    try FileManager.default.createDirectory(at: prefs, withIntermediateDirectories: true)
+    let plist = try PropertyListSerialization.data(fromPropertyList: ["OwnJabberID":owner], format: .binary, options: 0)
+    try plist.write(to: prefs.appending(path: "group.net.whatsapp.WhatsApp.shared.plist"))
+    func execute(_ name: String, _ sql: String) throws {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open(store.appending(path: name).path, &db) == SQLITE_OK)
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    }
+    try execute("ChatStorage.sqlite", """
+      CREATE TABLE ZWACHATSESSION(Z_PK INTEGER PRIMARY KEY,ZCONTACTJID TEXT);
+      CREATE TABLE ZWAMESSAGE(ZCHATSESSION INTEGER,ZSTANZAID TEXT,ZMESSAGETYPE INTEGER,ZTEXT TEXT,ZMEDIAITEM INTEGER);
+      CREATE INDEX stanza ON ZWAMESSAGE(ZSTANZAID);
+      CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY,ZMEDIALOCALPATH TEXT,ZTITLE TEXT);
+      INSERT INTO ZWACHATSESSION VALUES (1,'1@g.us');
+      INSERT INTO ZWAMESSAGE VALUES (1,'one',0,'Recovered',NULL);
+      """)
+    let warning = Data(#"{"event":"warning","data":{"code":"unhandled_message_payload","chat_jid":"1@g.us","msg_id":"two","payload":"senderKeyDistributionMessage"}}"#.utf8)
+    #expect(repair.record(try JSONDecoder().decode(WhatsAppSyncEvent.self, from: warning)))
+    try execute("banana-history.sqlite", "INSERT INTO history_classification VALUES ('1@g.us','one','desktop','desktopText')")
+    let row: [String: Any] = ["ChatJID":"1@g.us","MsgID":"one","FromMe":false,"SenderJID":"2@lid","SenderName":"",
+                               "Text":"","DisplayText":"(message)","MediaType":"","Revoked":false,"DeletedForMe":false]
+    let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[row,row.merging(["MsgID":"two"]) { _, new in new }]]])
+    func rows(_ ownerID: String) throws -> [WhatsAppText] {
+        try WhatsAppInbox.records(repair.applying(to: data, owner: ownerID))
+    }
+    #expect(try rows(owner).map(\.body) == ["Recovered"])
+    #expect(try rows(owner).map(\.id) == ["one"])
+    #expect(try rows("9@s.whatsapp.net").first?.content == nil)
+    try execute("ChatStorage.sqlite", "UPDATE ZWAMESSAGE SET ZMESSAGETYPE=14")
+    #expect(try rows(owner).first?.content == nil)
+    let restriction = Data(#"{"event":"warning","data":{"code":"undecryptable_message","chat_jid":"1@g.us","msg_id":"one","unavailable_type":"view_once"}}"#.utf8)
+    #expect(repair.record(try JSONDecoder().decode(WhatsAppSyncEvent.self, from: restriction)))
+    try execute("ChatStorage.sqlite", "UPDATE ZWAMESSAGE SET ZMESSAGETYPE=0")
+    #expect(try rows(owner).first?.BananaNotice?.contains("view-once") == true)
 }
