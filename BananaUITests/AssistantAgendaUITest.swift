@@ -3,42 +3,78 @@ import XCTest
 final class AssistantAgendaUITest: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    private func ask(_ words: String) -> XCUIApplication {
+    private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--ui-audit", "--assistant-test-navigation", "--assistant-reset",
                                "--disable-icloud", "--store-capture", "--design-capture", "--tab", "plan", "--plan",
                                "-onboardingCompleted", "YES", "-finishSetupDismissed", "YES"]
         app.withoutSpaceSync()
         app.launch()
-        let entry = app.buttons["shell.ai"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 25))
-        entry.tap()
-        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
-        XCTAssertTrue(input.waitForExistence(timeout: 10))
-        input.tap()
-        input.typeText(words)
-        app.buttons["assistant.send"].tap()
+        XCTAssertTrue(app.buttons["shell.ai"].waitForExistence(timeout: 25))
         return app
     }
 
-    func testDirectDayPlanOpensOnlyOnDemand() {
-        let app = ask("Show my day plan")
-        let toggle = app.descendants(matching: .any)["assistant.agenda.toggle"].firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
-        let openPlan = app.buttons["Open Plan"]
-        XCTAssertFalse(openPlan.exists)
-        capture(app, "Collapsed day plan")
+    private func openChat(in app: XCUIApplication) {
+        app.buttons["shell.ai"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["assistant.input"].firstMatch.waitForExistence(timeout: 10))
+    }
 
-        toggle.tap()
-        XCTAssertTrue(openPlan.waitForExistence(timeout: 5), app.debugDescription)
-        let event = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Project review", "8:00")).firstMatch
-        XCTAssertTrue(event.exists, app.debugDescription)
-        capture(app, "Expanded day plan with Eastern times")
+    private func ask(_ words: String, in app: XCUIApplication) {
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        input.tap()
+        input.typeText(words)
+        app.buttons["assistant.send"].tap()
+    }
+
+    func testDirectDayPlanReadsLikeAPlainReply() {
+        let app = launch()
+        openChat(in: app)
+        ask("Show my day plan", in: app)
+        let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Project review", "8:00")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(reply.label.contains("Eastern Time"))
+        XCTAssertTrue(app.buttons["Open Plan"].exists)
+        capture(app, "Day plan as a plain reply")
+    }
+
+    func testReopeningALongChatStartsAtTheLatestReply() {
+        let app = launch()
+        openChat(in: app)
+        func reply(_ turn: Int) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Local reply: Chat entry \(turn) ")).firstMatch
+        }
+
+        for turn in 1...8 {
+            ask("Chat entry \(turn) about the project review and the next steps for our calendar.", in: app)
+            XCTAssertTrue(reply(turn).waitForExistence(timeout: 10), app.debugDescription)
+        }
+
+        let messages = app.scrollViews["assistant.messages"]
+        let first = reply(1)
+        let latest = reply(8)
+        func isInView(_ text: XCUIElement) -> Bool {
+            text.exists && text.isHittable && messages.frame.contains(CGPoint(x: text.frame.midX, y: text.frame.midY))
+        }
+
+        XCTAssertTrue(isInView(latest))
+        for _ in 0..<8 where !isInView(first) { messages.swipeDown() }
+        XCTAssertTrue(isInView(first), "Earlier replies can be reached by scrolling up.")
+        XCTAssertFalse(isInView(latest), "The test must leave the chat away from its latest reply.")
+
+        app.buttons["sheet.close"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["shell.ai"].waitForExistence(timeout: 10))
+        openChat(in: app)
+        XCTAssertTrue(waitUntil(timeout: 10) { isInView(latest) }, "Reopening should show the last reply.")
+        XCTAssertFalse(isInView(first))
+        capture(app, "Reopened at the latest reply")
+        for _ in 0..<8 where !isInView(first) { messages.swipeDown() }
+        XCTAssertTrue(isInView(first), "Older replies can still be read after reopening.")
     }
 
     func testCalendarReadWithinAnotherRequestLeavesOnlyALocalizedReply() {
-        let app = ask("Compare my email with the calendar")
+        let app = launch()
+        openChat(in: app)
+        ask("Compare my email with the calendar", in: app)
         let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Project review is at 8:00 AM EST")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["assistant.agenda"].exists)
