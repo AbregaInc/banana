@@ -45,6 +45,7 @@ import { createBananaPolicyExtension } from './policy-extension.ts';
 import { createBananaToolSearchExtension, resolveDeferredToolSet, TOOL_SEARCH_TOOL_NAME } from './tool-search-extension.ts';
 import type { NativeToolInvoker, WorkspaceAction } from './types.ts';
 import { WorkspaceDoc, updateWorkspace, workspaceExtension, workspaceRequestText } from './workspace.ts';
+import { branchReply, canBranchReply } from './reply-branch.ts';
 
 interface AgentConfiguration {
   testModel?: boolean;
@@ -690,6 +691,7 @@ async function open(options: { selected?: string | number } = {}) {
 }
 
 interface DisplayMessage {
+  canBranch?: boolean;
   id: string;
   role: string;
   text: string;
@@ -782,7 +784,7 @@ function displayMessages(entries: ReadonlyArray<EntryRecord>, busy = false): Dis
               .filter((part): part is ToolCall => part.type === 'toolCall')
               .map((part) => (part.name === 'nutrition_view' && part.arguments.responseMode === 'answer' ? 'nutrition_read' : part.name));
             const result: DisplayMessage[] = [];
-            if (text) result.push({ id, role: 'assistant', text });
+            if (text) result.push({ id, role: 'assistant', text, canBranch: canBranchReply(entry) });
             if (calls.length) {
               result.push({ id: id + ':tools', role: 'activity', text: calls.map((name) => toolActivityLabels[name] ?? name).join(' · ') });
             }
@@ -845,13 +847,13 @@ async function publish() {
       const page = await conversation.entries({}, historyLimit, undefined, context);
       const inspection = await current.inspect(context);
       const catalog = await current.commit((tx) => tx.scanConversations({ order: 'descending' }, conversationLimit), context);
-      const conversations: Array<{ id: string; title: string }> = [];
+      const conversations: Array<{ id: string; title: string; isBranch?: boolean }> = [];
       for (const record of catalog.items.filter((item) => !item.owner)) {
         if (await isConversationTombstoned(current, record.id, context)) continue;
         const item = await current.conversation(record.id, context);
         const first = await item!.entries({ order: 'ascending' }, 6, undefined, context);
         const title = displayMessages(first.items).find((message) => message.role === 'user')?.text ?? 'New conversation';
-        conversations.push({ id: String(record.id), title: title.slice(0, 80) });
+        conversations.push({ id: String(record.id), title: title.slice(0, 80), isBranch: record.parent !== undefined });
       }
       if (harness !== current) return;
       if (selected !== viewing) {
@@ -918,6 +920,15 @@ async function command(operation: string, payload: Record<string, any>) {
   if (operation === 'new') {
     selected = (await harness.createConversation({ ownership: { kind: 'ownerless' }, agent: { ...agent, instructions: currentInstructions() } }, context)).id;
     await grantFreshConversation(harness, selected, peer, context);
+    historyLimit = 100;
+  } else if (operation === 'branchReply') {
+    const source = selected;
+    if (!source || payload.conversationId !== String(source) || typeof payload.messageId !== 'string') {
+      throw new Error('The conversation changed. Try again.');
+    }
+    const conversation = await harness.conversation(source, context);
+    if (!conversation || (await isConversationTombstoned(harness, source, context))) throw new Error('Conversation not found');
+    selected = (await branchReply(harness, conversation, payload.messageId, context)).id;
     historyLimit = 100;
   } else if (operation === 'select') {
     const id = Number(payload.id) as ConversationId;
