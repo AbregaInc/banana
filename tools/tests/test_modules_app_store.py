@@ -5,7 +5,10 @@ described it, and the release check refuses an archive that still carries any of
 import contextlib
 import importlib.util
 import io
+import os
 import plistlib
+import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -158,6 +161,25 @@ class ReleaseCheckTests(unittest.TestCase):
                                                   "CONFIGURATION": config, "ACTION": action})
                     self.assertEqual(process.returncode, 1)
                     self.assertIn(b"local Mac Debug builds", process.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS code signing")
+    def test_whatsapp_helper_inherits_only_a_sandboxed_host(self):
+        with tempfile.TemporaryDirectory() as directory:
+            helper = Path(directory) / "helper"
+            for host, enabled, expected in (("BananaMacDirect", "NO", True),
+                                            ("BananaMacBeta", "NO", False),
+                                            ("BananaMacBeta", "YES", True)):
+                with self.subTest(host=host, enabled=enabled):
+                    shutil.copy("/usr/bin/true", helper)
+                    subprocess.run(["sh", ROOT / "tools/whatsapp/sign-helper.sh", helper], check=True,
+                                   capture_output=True, env={**os.environ, "SRCROOT": str(ROOT),
+                                   "CODE_SIGN_ENTITLEMENTS": f"BananaMac/{host}.entitlements",
+                                   "ENABLE_APP_SANDBOX": enabled, "EXPANDED_CODE_SIGN_IDENTITY": "-"})
+                    output = subprocess.check_output(["codesign", "-d", "--entitlements", "-", helper],
+                                                     stderr=subprocess.DEVNULL)
+                    entitlements = plistlib.loads(output) if output else {}
+                    self.assertEqual(bool(entitlements.get("com.apple.security.inherit")), expected)
+                    self.assertEqual(bool(entitlements.get("com.apple.security.app-sandbox")), expected)
 
     def test_undeclared_messaging_payload_is_refused(self):
         for name, files in (("wacli", {"wacli": b"helper"}),
