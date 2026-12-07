@@ -72,6 +72,37 @@ public struct WhatsAppNames: Equatable, Sendable {
         }
     }
 
+    private static let mentionPattern = try! NSRegularExpression(pattern: #"(?s)`{3}.*?`{3}|`[^`\n]*`|(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>]+|(?<![\w@/+%=.-])@([0-9]+)(?![\w@/])"#, options: .caseInsensitive)
+
+    static func mentions(in text: String) -> [(NSRange, String)] {
+        guard text.contains("@") else { return [] }
+        let source = text as NSString
+        return mentionPattern.matches(in: text, range: NSRange(location: 0, length: source.length)).compactMap {
+            let digits = $0.range(at: 1)
+            guard digits.location != NSNotFound else { return nil }
+            return ($0.range, source.substring(with: digits))
+        }
+    }
+
+    func resolvingMentions(in text: String) -> String {
+        let matches = Self.mentions(in: text)
+        guard !matches.isEmpty else { return text }
+        let result = NSMutableString(string: text)
+        for (range, digits) in matches.reversed() {
+            let lid = digits + "@lid"
+            let phone = digits + "@s.whatsapp.net"
+            let candidates = [lid, phone].filter {
+                let id = key($0)
+                return canonical[$0] != nil || linkedJID == id || names[id] != nil || profiles[id] != nil || senderNames[id] != nil
+            }
+            let verified = Set(candidates.map(key))
+            guard verified.count == 1, let id = verified.first else { continue }
+            let label = id == linkedJID ? "You" : person(id, suggested: "")
+            result.replaceCharacters(in: range, with: "@" + label)
+        }
+        return result as String
+    }
+
     public func isOutgoing(chat: String, sender: String, reported: Bool) -> Bool {
         guard chat.hasSuffix("@g.us"),
               sender.hasSuffix("@lid") || sender.hasSuffix("@s.whatsapp.net") else { return reported }

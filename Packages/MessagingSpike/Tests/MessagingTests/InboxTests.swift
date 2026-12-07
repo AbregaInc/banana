@@ -217,3 +217,22 @@ import Testing
     #expect(try WhatsAppInbox.timeline(data, in: chat, names: names).messages.first?.FromMe == false)
     #expect(try WhatsAppInbox.previews(data, names: names)[chat] == "Noor: Hello")
 }
+
+@Test func mentionsResolveFromTheLinkedDirectoryAcrossConversationSurfaces() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"345@lid","jid":"123@s.whatsapp.net","lid":"345@lid","name":"Noor Haddad","resolved":true}]}"#.utf8))
+    let source = "(@345), @123! @789 a@345.example https://example.org/@345 `@345`"
+    let expected = "(@Noor Haddad), @Noor Haddad! @789 a@345.example https://example.org/@345 `@345`"
+    let row: [String: Any] = ["ChatJID": "1@g.us", "MsgID": "one", "SenderJID": "2@lid", "SenderName": "Sender", "FromMe": false,
+                              "Text": source, "DisplayText": source, "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    let reply = row.merging(["MsgID": "two", "Text": "Reply", "DisplayText": "> @345\nReply", "quoted_msg_id": "one"]) { _, new in new }
+    let photo = row.merging(["MsgID": "three", "MediaType": "image", "MediaCaption": "@345"]) { _, new in new }
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row, reply, photo]]])
+    let ids = WhatsAppInbox.identities(try WhatsAppInbox.records(data))
+    #expect(ids.contains("345@lid") && ids.contains("345@s.whatsapp.net"))
+    let page = try WhatsAppInbox.timeline(data, in: "1@g.us", names: names)
+    #expect(page.messages.last?.body == expected)
+    #expect(page.quotes["two"]?.excerpt == "@Noor Haddad")
+    #expect(page.messages.first?.MediaCaption == "@Noor Haddad")
+    #expect(try WhatsAppInbox.previews(data, names: names)["1@g.us"] == "Sender: " + expected)
+}

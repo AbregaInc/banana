@@ -37,13 +37,13 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let ChatName: String?
     public let quoted_msg_id: String?
     public let quoted_sender_jid: String?
-    public let MediaCaption: String?
+    public fileprivate(set) var MediaCaption: String?
     public let Filename: String?
     public let ReactionToID: String?
     public let ReactionEmoji: String?
     public fileprivate(set) var FromMe: Bool
-    public let DisplayText: String
-    public let Text: String
+    public fileprivate(set) var DisplayText: String
+    public fileprivate(set) var Text: String
     public let MediaType: String
     public let Revoked: Bool
     public let DeletedForMe: Bool
@@ -85,6 +85,14 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         return MediaType.isEmpty ? nil : MediaType.capitalized
     }
 
+    fileprivate func resolvingMentions(_ names: WhatsAppNames) -> Self {
+        var row = self
+        row.Text = names.resolvingMentions(in: Text)
+        row.DisplayText = DisplayText == Text ? row.Text : names.resolvingMentions(in: DisplayText)
+        row.MediaCaption = MediaCaption.map { names.resolvingMentions(in: $0) }
+        return row
+    }
+
     public var body: String { content ?? "Content unavailable on this device" }
 }
 
@@ -124,7 +132,7 @@ public enum WhatsAppInbox {
             if let target = message.ReactionToID, !target.isEmpty {
                 let emoji = message.ReactionEmoji ?? ""
                 result[names.key(message.ChatJID)] = emoji.isEmpty ? "\(sender) removed a reaction" : "\(sender) reacted \(emoji)"
-            } else if let content = message.content {
+            } else if let content = message.resolvingMentions(names).content {
                 result[names.key(message.ChatJID)] = direct && !outgoing ? content : sender + ": " + content
             }
         }
@@ -139,7 +147,16 @@ public enum WhatsAppInbox {
     public static func records(_ data: Data) throws -> [WhatsAppText] { try decode(History.self, data)?.messages ?? [] }
 
     public static func identities(_ rows: [WhatsAppText]) -> Set<String> {
-        return Set(rows.flatMap { [$0.ChatJID, $0.SenderJID, $0.quoted_sender_jid ?? ""] }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") }.map(WhatsAppNames.userIdentity))
+        var ids = Set(rows.flatMap { [$0.ChatJID, $0.SenderJID, $0.quoted_sender_jid ?? ""] }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") }.map(WhatsAppNames.userIdentity))
+        for row in rows where !row.DeletedForMe && !row.Revoked {
+            for field in Set([row.Text, row.DisplayText, row.MediaCaption ?? ""]) {
+                for (_, digits) in WhatsAppNames.mentions(in: field) {
+                    ids.insert(digits + "@lid")
+                    ids.insert(digits + "@s.whatsapp.net")
+                }
+            }
+        }
+        return ids
     }
 
     public struct Quote: Equatable, Sendable {
@@ -189,7 +206,7 @@ public enum WhatsAppInbox {
         var result = Timeline(reactions: newer, cursor: history.page?.next_cursor)
         let rows = (history.messages ?? []).compactMap { record -> WhatsAppText? in
             guard names.key(record.ChatJID) == names.key(chat) else { return nil }
-            var row = record
+            var row = record.resolvingMentions(names)
             row.FromMe = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
             return row
         }
