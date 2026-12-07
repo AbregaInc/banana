@@ -669,6 +669,7 @@ targets:
       - path: Banana/Model/SupplementInteractions.swift
       - path: Banana/Model/VoiceGender.swift
       - path: Banana/Model/AppVisibility.swift
+      - path: Banana/Views/AppSwitcherPreview.swift
       - path: Banana/Model/ShellNavigation.swift
       - path: Shared/Features.swift
       - path: Shared/PlaybackSpeeds.swift

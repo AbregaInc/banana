@@ -288,6 +288,7 @@ struct RootView: View {
             gatedContent
             #endif
         }
+        .background { AppSwitcherPreview(rendersContent: visibility.rendersContent) }
         #if DEBUG
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.arguments.contains("--library-publish-regression")
