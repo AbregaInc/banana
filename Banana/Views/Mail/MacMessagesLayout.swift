@@ -69,6 +69,8 @@ struct MacMessageBubble: View {
     let canReact: Bool
     var recoveryLabel: WhatsAppRecovery.Notice? = nil
     var online = false
+    var album: AnyView? = nil
+    var tile = false
     var loadMedia: ((Bool) async throws -> URL)? = nil
     let react: (String) -> Void
     @State private var hovering = false
@@ -128,9 +130,9 @@ struct MacMessageBubble: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            if message.FromMe { Spacer(minLength: 36) }
+            if !tile && message.FromMe { Spacer(minLength: 36) }
             VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 4) {
-                Text(sender).font(.caption).foregroundStyle(.secondary)
+                if !tile { Text(sender).font(.caption).foregroundStyle(.secondary) }
                 HStack(alignment: .center, spacing: 2) {
                     VStack(alignment: .leading, spacing: 6) {
                         if let quote {
@@ -146,8 +148,10 @@ struct MacMessageBubble: View {
                             }
                             .accessibilityElement(children: .combine)
                         }
-                        if message.isPhoto, let loadMedia {
-                            MacWhatsAppPhoto(load: loadMedia)
+                        if let album {
+                            album
+                        } else if message.isPhoto, let loadMedia {
+                            MacWhatsAppPhoto(load: loadMedia, tile: tile)
                             if let caption = message.MediaCaption, !caption.isEmpty { MacWhatsAppRichText(text: caption) }
                         } else if message.isSticker, let loadMedia {
                             MacWhatsAppSticker(load: loadMedia)
@@ -162,14 +166,14 @@ struct MacMessageBubble: View {
                             Text(message.body).italic().foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(message.isSticker ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
+                    .padding(.horizontal, tile ? 0 : (album == nil ? 10 : 4)).padding(.vertical, tile ? 0 : (album == nil ? 7 : 4))
+                    .background(message.isSticker || tile ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
                                 in: RoundedRectangle(cornerRadius: 10))
                     .padding(.bottom, hasReactions ? 8 : 0)
                     .overlay(alignment: message.FromMe ? .bottomTrailing : .bottomLeading) {
                         if hasReactions { reactionBadge.padding(.horizontal, 4) }
                     }
-                    if !message.Revoked && message.content != nil {
+                    if !tile && !message.Revoked && message.content != nil {
                         Menu { choices } label: {
                             Image(systemName: "face.smiling").frame(width: 24, height: 24)
                         }
@@ -192,7 +196,7 @@ struct MacMessageBubble: View {
                 .contextMenu { if canReact && !message.Revoked && message.content != nil { choices } }
 
             }
-            if !message.FromMe { Spacer(minLength: 36) }
+            if !tile && !message.FromMe { Spacer(minLength: 36) }
         }
         .frame(maxWidth: .infinity, alignment: message.FromMe ? .trailing : .leading)
     }

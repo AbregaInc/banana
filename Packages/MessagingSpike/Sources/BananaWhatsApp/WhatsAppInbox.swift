@@ -33,6 +33,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let MsgID: String
     public let SenderName: String
     public let SenderJID: String
+    public let Timestamp: Date?
     public let ChatName: String?
     public let quoted_msg_id: String?
     public let quoted_sender_jid: String?
@@ -151,6 +152,35 @@ public enum WhatsAppInbox {
         public var messages: [WhatsAppText] = []
         public var reactions: [String: [String: String]] = [:]
         public var cursor: String?
+    }
+
+    public struct ChatItem: Identifiable, Equatable, Sendable {
+        public let message: WhatsAppText
+        public var photos: [WhatsAppText] = []
+        public var id: String { message.id }
+    }
+
+    public static func chatItems(_ messages: [WhatsAppText], names: WhatsAppNames) -> [ChatItem] {
+        var items: [ChatItem] = []
+        var index = messages.startIndex
+        while index < messages.endIndex {
+            let message = messages[index]
+            index += 1
+            var item = ChatItem(message: message)
+            if let count = message.albumPhotoCount {
+                while index < messages.endIndex && item.photos.count < count {
+                    let photo = messages[index]
+                    guard photo.isPhoto, photo.ChatJID == message.ChatJID, photo.FromMe == message.FromMe,
+                          names.key(photo.SenderJID) == names.key(message.SenderJID) else { break }
+                    if let start = message.Timestamp, let sent = photo.Timestamp,
+                       !(0...60).contains(sent.timeIntervalSince(start)) { break }
+                    item.photos.append(photo)
+                    index += 1
+                }
+            }
+            items.append(item)
+        }
+        return items
     }
 
     public static func timeline(_ data: Data, in chat: String, names: WhatsAppNames,

@@ -1,4 +1,5 @@
 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+import QuickLook
 import ImageIO
 import SwiftUI
 
@@ -70,6 +71,9 @@ struct MacWhatsAppSticker: View {
 
 struct MacWhatsAppPhoto: View {
     let load: (Bool) async throws -> URL
+    var tile = false
+    @State private var file: URL?
+    @State private var preview: URL?
     @State private var image: CGImage?
     @State private var failed = false
     @State private var attempt = 0
@@ -89,7 +93,13 @@ struct MacWhatsAppPhoto: View {
     var body: some View {
         ZStack {
             if let image {
-                Image(image, scale: 2, label: Text("Photo")).resizable().scaledToFit()
+                Button { preview = file } label: {
+                    GeometryReader { bounds in
+                        Image(image, scale: 2, label: Text("Photo")).resizable()
+                            .aspectRatio(contentMode: tile ? .fill : .fit)
+                            .frame(width: bounds.size.width, height: bounds.size.height).clipped()
+                    }
+                }.buttonStyle(.plain).accessibilityLabel("Open photo")
             } else if failed {
                 VStack {
                     Text("Photo unavailable").foregroundStyle(.secondary)
@@ -99,7 +109,8 @@ struct MacWhatsAppPhoto: View {
                 ProgressView("Loading photo…").controlSize(.small)
             }
         }
-        .frame(maxWidth: 280).frame(height: 176)
+        .frame(maxWidth: 280).frame(height: tile ? 126 : 176)
+        .quickLookPreview($preview)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .task(id: attempt) {
             failed = false
@@ -108,6 +119,7 @@ struct MacWhatsAppPhoto: View {
                 try Task.checkCancellation()
                 let thumbnail = try await Task.detached(priority: .utility) { try Self.thumbnail(at: url) }.value
                 try Task.checkCancellation()
+                file = url
                 image = thumbnail
             } catch {
                 if !Task.isCancelled { failed = true }

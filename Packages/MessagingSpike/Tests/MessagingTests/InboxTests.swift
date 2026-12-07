@@ -192,6 +192,14 @@ import Testing
     #expect(visible.filter(\.isPhoto).map(\.id) == ["first", "second"])
     #expect(visible.compactMap(\.albumPhotoCount) == [2])
     #expect(visible.last?.content == "Second caption")
+    let items = WhatsAppInbox.chatItems(visible, names: .init())
+    #expect(items.map(\.id) == ["literal", "removed", "album"])
+    #expect(items.last?.photos.map(\.id) == ["first", "second"])
+    let album = try #require(visible.first { $0.id == "album" })
+    let photo = try #require(visible.first { $0.id == "first" })
+    let boundary = try #require(visible.first { $0.id == "literal" })
+    #expect(WhatsAppInbox.chatItems([album, photo, boundary, photo], names: .init()).map(\.id) == ["album", "literal", "first"])
+    #expect(WhatsAppInbox.chatItems([album, photo, photo, photo], names: .init()).count == 2)
 }
 
 @Test func explicitGroupParticipantOverridesAContradictoryDirection() throws {

@@ -271,8 +271,9 @@ private struct WhatsAppConversationView: View {
         account.recovery.notices.filter { account.names.key($0.chat) == account.names.key(chat.id) }
     }
     @State private var notice: String?
+    @State private var items: [WhatsAppInbox.ChatItem] = []
     private enum ChatRow: Identifiable {
-        case message(WhatsAppText)
+        case message(WhatsAppInbox.ChatItem)
         case waiting(WhatsAppRecovery.Notice)
 
         var id: String {
@@ -284,7 +285,7 @@ private struct WhatsAppConversationView: View {
     }
 
     private var chatRows: [ChatRow] {
-        var rows = messages.map(ChatRow.message)
+        var rows = items.map(ChatRow.message)
         if earlierPage == nil && !recoveryNotices.isEmpty {
             var seen = Set(messages.map(\.id))
             rows += recoveryNotices.filter { seen.insert($0.id).inserted }.map(ChatRow.waiting)
@@ -325,15 +326,16 @@ private struct WhatsAppConversationView: View {
                         switch row {
                         case let .waiting(notice):
                             WhatsAppRecoveryLabel(notice: notice, online: account.connection == .online)
-                        case let .message(message):
-                            MacMessageBubble(message: message,
-                                sender: message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName)),
-                                quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
-                                canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
-                                recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
-                                loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) }) { emoji in
-                                    Task { await react(emoji, to: message) }
-                                }
+                        case let .message(item):
+                            if item.photos.isEmpty {
+                                bubble(item.message)
+                            } else {
+                                bubble(item.message, album: AnyView(
+                                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 2), alignment: .leading, spacing: 3) {
+                                        ForEach(item.photos) { photo in bubble(photo, tile: true) }
+                                    }.frame(maxWidth: 320)
+                                ))
+                            }
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -381,7 +383,20 @@ private struct WhatsAppConversationView: View {
             if reactions != history.reactions { reactions = history.reactions }
             notice = nil
             if messages != history.messages { messages = history.messages }
+            let grouped = WhatsAppInbox.chatItems(history.messages, names: account.names)
+            if items != grouped { items = grouped }
         } catch { if !Task.isCancelled { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }
+    }
+
+    private func bubble(_ message: WhatsAppText, tile: Bool = false, album: AnyView? = nil) -> MacMessageBubble {
+        MacMessageBubble(message: message,
+            sender: message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName)),
+            quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
+            canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
+            recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
+            album: album, tile: tile, loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) }) { emoji in
+                Task { await react(emoji, to: message) }
+            }
     }
 
     private func reactionSender(_ message: WhatsAppText) -> String? {
