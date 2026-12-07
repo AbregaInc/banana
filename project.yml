@@ -1085,6 +1085,8 @@ targets:
       properties:
         BananaSourceCommit: $(BANANA_SOURCE_COMMIT)
     sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
       - path: BananaMac/container-migration.plist
         buildPhase: resources
     settings:
@@ -1092,6 +1094,9 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: $(BANANA_DEVELOPER_ID_IDENTITY)
         PROVISIONING_PROFILE_SPECIFIER: $(BANANA_DEVELOPER_ID_PROFILE)
+      configs:
+        Debug:
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
 
   BananaMacInstallerTest:
     templates: [DirectMacApplication]
@@ -1127,9 +1132,6 @@ targets:
 
   BananaMacBetaDirect:
     templates: [BetaMacApplication]
-    sources:
-      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
-      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
     postBuildScripts:
       - name: Embed direct WhatsApp connector
         script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
@@ -1379,9 +1381,6 @@ targetTemplates:
 
   DirectMacApplication:
     templates: [MacApplication]
-    sources:
-      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
-      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
     postBuildScripts:
       - name: Embed direct WhatsApp connector
         script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'

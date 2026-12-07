@@ -1,3 +1,4 @@
+#if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
 public enum WhatsAppAction {
@@ -76,3 +77,4 @@ public struct WhatsAppModule {
         return process
     }
 }
+#endif

@@ -1,4 +1,4 @@
-#if os(macOS) && BANANA_DIRECT && BANANA_UNRELEASED
+#if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 import AppKit
 import Combine
 

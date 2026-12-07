@@ -8,7 +8,7 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .plan: "Plan"
         case .mail:
-            #if os(macOS) && BANANA_DIRECT && BANANA_UNRELEASED
+            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             "Messages"
             #else
             "Mail"

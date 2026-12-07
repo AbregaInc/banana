@@ -120,11 +120,13 @@ class GeneratedFilesTests(unittest.TestCase):
 
 
 class ReleaseCheckTests(unittest.TestCase):
-    def check_app(self, info):
+    def check_app(self, info, files=None):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "Banana.app"; app.mkdir()
             (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Banana", **info}))
             (app / "Banana").write_bytes(b"not a binary")
+            for name, content in (files or {}).items():
+                (app / name).write_bytes(content)
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 return modules.check(app), output.getvalue()
@@ -134,6 +136,23 @@ class ReleaseCheckTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("podcasts", output)
         self.assertIn("allowedModules", output)
+
+    def test_local_messaging_is_refused_on_every_release_channel(self):
+        for channel in ("beta", "stable", "testflight", "appstore"):
+            for condition in ("BANANA_FEATURE_WHATSAPP", "BANANA_FEATURE_IMESSAGE"):
+                with self.subTest(channel=channel, condition=condition):
+                    status, output = self.check_app({"BananaModules": condition, "BananaReleaseChannel": channel})
+                    self.assertEqual(status, 1)
+                    self.assertIn("local-only", output)
+
+    def test_undeclared_messaging_payload_is_refused(self):
+        for name, files in (("wacli", {"wacli": b"helper"}),
+                            ("IMessageHost", {"Banana": bytes.fromhex("cffaedfe") + b"IMessageHost"})):
+            with self.subTest(name=name):
+                status, output = self.check_app({"BananaModules": "BANANA_MODULE_EMAIL",
+                                                 "BananaReleaseChannel": "beta"}, files)
+                self.assertEqual(status, 1)
+                self.assertIn(name, output)
 
     def test_a_stable_archive_may_carry_modules(self):
         status, output = self.check_app({"BananaModules": "BANANA_MODULE_PODCASTS", "BananaReleaseChannel": "testflight"})

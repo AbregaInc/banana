@@ -293,7 +293,7 @@ final class ShellSearch: ObservableObject {
             clear()
             #if !BANANA_PUBLIC
             Self.show(.mail)
-            #if os(macOS) && BANANA_DIRECT && BANANA_UNRELEASED
+            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             MacWhatsAppAccount.shared.scope = .email
             #endif
             MailApplication.shared.start()
@@ -366,7 +366,7 @@ enum ShellMailOpener {
     }
 
     static func open(_ id: MailConversationID, scope: MailScope) {
-        #if os(macOS) && BANANA_DIRECT && BANANA_UNRELEASED
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         MacWhatsAppAccount.shared.scope = .email
         #endif
         MailApplication.shared.start()

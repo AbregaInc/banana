@@ -3,9 +3,17 @@ set -eu
 dest="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"
 helper="$dest/Helpers/wacli"
 license="$dest/Resources/wacli-LICENSE"
-if [ "${BANANA_LOCAL_EMAIL:-NO}" != YES ] || [ "${CONFIGURATION:-}" = AppStore ]; then
+case " ${BANANA_MODULES:-} " in
+    *" BANANA_FEATURE_WHATSAPP "*) enabled=YES ;;
+    *) enabled=NO ;;
+esac
+if [ "$enabled" != YES ]; then
     rm -f "$helper" "$license"
     exit 0
+fi
+if [ "${TARGET_NAME:-}" != BananaMacDirect ] || [ "${CONFIGURATION:-}" != Debug ] || [ "${ACTION:-build}" != build ]; then
+    echo "WhatsApp is limited to local BananaMacDirect Debug builds." >&2
+    exit 1
 fi
 archive="$DERIVED_FILE_DIR/wacli-0.27.0-universal.tar.gz"
 digest=e49465ae2e50ae7a06974a5a09adb4430451ad185dcf374bdbf8b743b423d04a
@@ -19,8 +27,4 @@ mkdir -p "$dest/Helpers" "$dest/Resources"
 tar -xOf "$archive" ./wacli > "$helper"
 chmod 755 "$helper"
 tar -xOf "$archive" ./LICENSE > "$license"
-timestamp=--timestamp=none
-if [ "${CONFIGURATION:-}" = Release ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "$EXPANDED_CODE_SIGN_IDENTITY" != "-" ]; then
-    timestamp=--timestamp
-fi
-codesign --force "$timestamp" --options runtime --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --entitlements "$SRCROOT/tools/whatsapp/helper.entitlements" "$helper"
+codesign --force --timestamp=none --options runtime --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --entitlements "$SRCROOT/tools/whatsapp/helper.entitlements" "$helper"

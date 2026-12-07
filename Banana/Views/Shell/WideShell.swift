@@ -245,7 +245,7 @@ private struct ShellSidebarMailPlaces: View {
     let active: Bool
     let open: () -> Void
     let dismiss: () -> Void
-    #if os(macOS) && BANANA_DIRECT
+    #if os(macOS) && BANANA_FEATURE_WHATSAPP
     @ObservedObject private var messaging = MacWhatsAppAccount.shared
     #endif
     @State private var accounts: [MailAccount] = []
@@ -253,7 +253,7 @@ private struct ShellSidebarMailPlaces: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            #if os(macOS) && BANANA_DIRECT
+            #if os(macOS) && BANANA_FEATURE_WHATSAPP
             Menu {
                 Button("All accounts") {
                     messaging.scope = .all
@@ -314,21 +314,21 @@ private struct ShellSidebarMailPlaces: View {
     }
 
     private func isSelected(_ mailbox: MailMailbox) -> Bool {
-        #if os(macOS) && BANANA_DIRECT
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP
         if messaging.scope == .whatsApp { return mailbox == (messaging.draftsOnly ? .drafts : .inbox) }
         #endif
         return navigation.scope.mailbox == mailbox
     }
 
     private var availableMailboxes: [MailMailbox] {
-        #if os(macOS) && BANANA_DIRECT
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP
         if messaging.scope == .whatsApp || (messaging.scope == .all && messaging.accountID != nil) { return [.inbox, .drafts] }
         #endif
         return [.inbox, .starred, .sent, .drafts]
     }
 
     private func show(_ mailbox: MailMailbox, account: String?) {
-        #if os(macOS) && BANANA_DIRECT
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP
         if messaging.scope == .whatsApp && (mailbox == .inbox || mailbox == .drafts) && account == navigation.scope.account {
             messaging.draftsOnly = mailbox == .drafts
             open()

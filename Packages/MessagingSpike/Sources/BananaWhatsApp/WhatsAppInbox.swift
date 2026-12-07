@@ -1,3 +1,4 @@
+#if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
 public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
@@ -101,3 +102,4 @@ public struct WhatsAppReply {
         return matches
     }
 }
+#endif

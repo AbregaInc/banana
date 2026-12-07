@@ -41,7 +41,7 @@ struct MailSection: View {
             }
         }
         .macToolbarActions {
-            #if BANANA_DIRECT && BANANA_UNRELEASED
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             Button {
                 let account = MacWhatsAppAccount.shared
                 if account.accountID == nil { account.connect() }
