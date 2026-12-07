@@ -40,7 +40,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let Filename: String?
     public let ReactionToID: String?
     public let ReactionEmoji: String?
-    public let FromMe: Bool
+    public fileprivate(set) var FromMe: Bool
     public let DisplayText: String
     public let Text: String
     public let MediaType: String
@@ -118,12 +118,13 @@ public enum WhatsAppInbox {
         for message in try decode(History.self, data)?.messages ?? [] where !message.DeletedForMe && result[names.key(message.ChatJID)] == nil {
             let direct = message.ChatJID.hasSuffix("@lid") || message.ChatJID.hasSuffix("@s.whatsapp.net")
             let suggestion = WhatsAppNames.human(message.SenderName) ?? (direct ? message.ChatName : nil) ?? ""
-            let sender = message.FromMe ? "You" : names.person(direct ? message.ChatJID : message.SenderJID, suggested: suggestion)
+            let outgoing = names.isOutgoing(chat: message.ChatJID, sender: message.SenderJID, reported: message.FromMe)
+            let sender = outgoing ? "You" : names.person(direct ? message.ChatJID : message.SenderJID, suggested: suggestion)
             if let target = message.ReactionToID, !target.isEmpty {
                 let emoji = message.ReactionEmoji ?? ""
                 result[names.key(message.ChatJID)] = emoji.isEmpty ? "\(sender) removed a reaction" : "\(sender) reacted \(emoji)"
             } else if let content = message.content {
-                result[names.key(message.ChatJID)] = direct && !message.FromMe ? content : sender + ": " + content
+                result[names.key(message.ChatJID)] = direct && !outgoing ? content : sender + ": " + content
             }
         }
         return result
@@ -137,7 +138,7 @@ public enum WhatsAppInbox {
     public static func records(_ data: Data) throws -> [WhatsAppText] { try decode(History.self, data)?.messages ?? [] }
 
     public static func identities(_ rows: [WhatsAppText]) -> Set<String> {
-        return Set(rows.flatMap { [$0.ChatJID, $0.SenderJID, $0.quoted_sender_jid ?? ""] }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") })
+        return Set(rows.flatMap { [$0.ChatJID, $0.SenderJID, $0.quoted_sender_jid ?? ""] }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") }.map(WhatsAppNames.userIdentity))
     }
 
     public struct Quote: Equatable, Sendable {
@@ -156,7 +157,12 @@ public enum WhatsAppInbox {
                                 newer: [String: [String: String]] = [:]) throws -> Timeline {
         guard let history = try decode(History.self, data) else { throw Failure.invalidResponse }
         var result = Timeline(reactions: newer, cursor: history.page?.next_cursor)
-        let rows = (history.messages ?? []).filter { names.key($0.ChatJID) == names.key(chat) }
+        let rows = (history.messages ?? []).compactMap { record -> WhatsAppText? in
+            guard names.key(record.ChatJID) == names.key(chat) else { return nil }
+            var row = record
+            row.FromMe = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
+            return row
+        }
         let originals = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for row in rows where !row.DeletedForMe {
             if let target = row.ReactionToID, !target.isEmpty {

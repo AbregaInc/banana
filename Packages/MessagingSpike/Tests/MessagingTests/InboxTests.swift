@@ -128,7 +128,7 @@ import Testing
 
 @Test func repliesSeparateQuotedContextFromAuthoredText() throws {
     func row(_ id: String, _ text: String, _ display: String, target: String = "") -> [String: Any] {
-        ["ChatJID": "123@g.us", "SenderJID": "456@lid", "SenderName": "Noor", "FromMe": id == "original",
+        ["ChatJID": "123@g.us", "SenderJID": id == "original" ? "" : "456@lid", "SenderName": "Noor", "FromMe": id == "original",
          "MsgID": id, "Text": text, "DisplayText": display, "MediaType": "", "quoted_msg_id": target,
          "Revoked": false, "DeletedForMe": false]
     }
@@ -192,4 +192,20 @@ import Testing
     #expect(visible.filter(\.isPhoto).map(\.id) == ["first", "second"])
     #expect(visible.compactMap(\.albumPhotoCount) == [2])
     #expect(visible.last?.content == "Second caption")
+}
+
+@Test func explicitGroupParticipantOverridesAContradictoryDirection() throws {
+    var names = WhatsAppNames()
+    try names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"123@s.whatsapp.net"}}"#.utf8))
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"123@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    let chat = "1@g.us"
+    #expect(names.isOutgoing(chat: chat, sender: "456@lid", reported: false))
+    #expect(names.isOutgoing(chat: chat, sender: "456:4@lid", reported: false))
+    #expect(names.isOutgoing(chat: chat, sender: chat, reported: true))
+    #expect(names.isOutgoing(chat: "789@s.whatsapp.net", sender: "789@s.whatsapp.net", reported: true))
+    let row: [String: Any] = ["ChatJID": chat, "MsgID": "foreign", "SenderJID": "789@s.whatsapp.net", "SenderName": "Noor",
+                              "FromMe": true, "Text": "Hello", "DisplayText": "Hello", "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]])
+    #expect(try WhatsAppInbox.timeline(data, in: chat, names: names).messages.first?.FromMe == false)
+    #expect(try WhatsAppInbox.previews(data, names: names)[chat] == "Noor: Hello")
 }

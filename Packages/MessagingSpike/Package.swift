@@ -15,7 +15,7 @@ let package = Package(
     targets: [
         .target(name: "BananaIMessage", dependencies: [.product(name: "IMessage", package: "platform-imessage")]),
         .target(name: "BananaWhatsApp"),
-        .target(name: "LocalMessageDraft"),
+        .target(name: "LocalMessageDraft", dependencies: ["BananaWhatsApp"]),
         .executableTarget(name: "MessagingSpike", dependencies: ["BananaIMessage", "BananaWhatsApp", "LocalMessageDraft"]),
         .testTarget(name: "MessagingTests", dependencies: ["BananaIMessage", "BananaWhatsApp", "LocalMessageDraft"])
     ])

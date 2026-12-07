@@ -28,7 +28,7 @@ public struct WhatsAppNames: Equatable, Sendable {
         struct Status: Decodable { let linked_jid: String? }
         struct Response: Decodable { let success: Bool; let data: Status? }
         let result = try JSONDecoder().decode(Response.self, from: data)
-        if result.success { linkedJID = result.data?.linked_jid }
+        if result.success { linkedJID = result.data?.linked_jid.map(Self.userIdentity) }
     }
 
     public mutating func replaceGroups(_ data: Data) throws {
@@ -65,14 +65,32 @@ public struct WhatsAppNames: Equatable, Sendable {
 
     public mutating func rememberSenders(_ rows: [WhatsAppText], history: Bool = false) {
         let previouslyKnown = history ? senderNames : [:]
-        for row in rows.reversed() where !row.FromMe && !row.SenderJID.isEmpty {
+        for row in rows.reversed() where !isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe) && !row.SenderJID.isEmpty {
             if previouslyKnown[key(row.SenderJID)] == nil, let name = Self.human(row.SenderName) {
                 senderNames[key(row.SenderJID)] = name
             }
         }
     }
 
-    public func key(_ jid: String) -> String { canonical[jid] ?? jid }
+    public func isOutgoing(chat: String, sender: String, reported: Bool) -> Bool {
+        guard chat.hasSuffix("@g.us"),
+              sender.hasSuffix("@lid") || sender.hasSuffix("@s.whatsapp.net") else { return reported }
+        guard let linkedJID else { return false }
+        return key(sender) == key(linkedJID)
+    }
+
+    static func userIdentity(_ jid: String) -> String {
+        guard let colon = jid.firstIndex(of: ":"), let at = jid.lastIndex(of: "@"), colon < at,
+              jid.hasSuffix("@s.whatsapp.net") || jid.hasSuffix("@lid") else { return jid }
+        let device = jid[jid.index(after: colon)..<at]
+        guard !device.isEmpty, device.allSatisfy(\.isNumber) else { return jid }
+        return String(jid[..<colon]) + jid[at...]
+    }
+
+    public func key(_ jid: String) -> String {
+        let user = Self.userIdentity(jid)
+        return canonical[user] ?? user
+    }
 
     static func human(_ raw: String?) -> String? {
         guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,

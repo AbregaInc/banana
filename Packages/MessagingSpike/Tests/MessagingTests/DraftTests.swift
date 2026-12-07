@@ -1,5 +1,6 @@
 import Foundation
 import LocalMessageDraft
+import BananaWhatsApp
 import Testing
 
 @Test func draftReadsOnlySelectedWhatsAppThreadInConversationOrder() throws {
@@ -21,4 +22,12 @@ import Testing
     #expect(context.transcript.split(separator: "\n").count == 12)
     #expect(context.transcript.hasPrefix("Me: 2\n"))
     #expect(context.transcript.hasSuffix("Me: 13"))
+}
+
+
+@Test func draftAttributesGroupTextToItsParticipantDespiteTheReportedOutgoingFlag() throws {
+    var names = WhatsAppNames()
+    try names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"123@s.whatsapp.net"}}"#.utf8))
+    let data = Data(#"{"data":{"messages":[{"ChatJID":"1@g.us","SenderJID":"456@s.whatsapp.net","FromMe":true,"Text":"Hello","Revoked":false,"DeletedForMe":false}]}}"#.utf8)
+    #expect(try DraftContext(source: .whatsApp, thread: "1@g.us", data: data, names: names).transcript == "456@s.whatsapp.net: Hello")
 }

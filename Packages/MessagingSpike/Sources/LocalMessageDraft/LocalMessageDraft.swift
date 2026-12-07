@@ -1,6 +1,9 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 import FoundationModels
+#if SWIFT_PACKAGE
+import BananaWhatsApp
+#endif
 
 public enum DraftFailure: Error {
     case noText, unavailable
@@ -36,7 +39,7 @@ public struct DraftContext {
 
     public let transcript: String
 
-    public init(source: Source, thread: String, data: Data) throws {
+    public init(source: Source, thread: String, data: Data, names: WhatsAppNames = .init()) throws {
         let decoder = JSONDecoder()
         let turns: [(String, String)]
         switch source {
@@ -50,7 +53,8 @@ public struct DraftContext {
             let page = try decoder.decode(WhatsAppPage.self, from: data)
             turns = (page.data.messages ?? []).reversed().compactMap { row in
                 guard row.ChatJID == thread, !row.Revoked, !row.DeletedForMe else { return nil }
-                return (row.FromMe ? "Me" : row.SenderJID, row.Text)
+                let outgoing = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
+                return (outgoing ? "Me" : row.SenderJID, row.Text)
             }
         }
         let lines = turns.filter { !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

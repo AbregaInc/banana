@@ -59,10 +59,18 @@ struct Fixture: View {
         let photoURL = url.appendingPathExtension("jpg")
         defer { try? FileManager.default.removeItem(at: photoURL) }
         let photo = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1440, pixelsHigh: 720, bitsPerSample: 8,
-                                     samplesPerPixel: 3, hasAlpha: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+                                     samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         try photo.representation(using: .jpeg, properties: [:])!.write(to: photoURL)
         let thumbnail = try MacWhatsAppPhoto.thumbnail(at: photoURL)
         precondition(thumbnail.width == 720 && thumbnail.height == 360)
+        let urlText = "https://example.org/story?a=one_two&b=46"
+        let digest = "_Digest_\n\n- A *bold* update at " + urlText + "\n- `_literal_`"
+        let rich = MacWhatsAppText.formatted(digest)
+        precondition(String(rich.characters) == "Digest\n\n• A bold update at " + urlText + "\n• _literal_")
+        precondition(rich.runs.contains { $0.inlinePresentationIntent?.contains(.emphasized) == true })
+        precondition(rich.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        precondition(rich.runs.contains { $0.link?.absoluteString == urlText })
+        precondition(MacWhatsAppText.formatted(urlText).runs.first?.link?.absoluteString == urlText)
         try checkLayout()
     }
 

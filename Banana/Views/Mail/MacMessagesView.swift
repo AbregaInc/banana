@@ -385,7 +385,7 @@ private struct WhatsAppConversationView: View {
     }
 
     private func reactionSender(_ message: WhatsAppText) -> String? {
-        if !message.SenderJID.isEmpty { return message.SenderJID }
+        if !message.SenderJID.isEmpty && !message.SenderJID.hasSuffix("@g.us") { return message.SenderJID }
         if message.FromMe { return chat.kind == "group" ? account.names.linkedJID : "" }
         return chat.kind == "group" ? nil : chat.jid
     }
@@ -414,7 +414,10 @@ private struct WhatsAppConversationView: View {
         defer { drafting = false }
         do {
             let data = try await account.read(.history(chat.id), account: accountID)
-            let suggestion = try await DraftContext(source: .whatsApp, thread: chat.id, data: data).draft()
+            let records = try WhatsAppInbox.records(data)
+            await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
+            guard account.accountID == accountID else { return }
+            let suggestion = try await DraftContext(source: .whatsApp, thread: chat.id, data: data, names: account.names).draft()
             if draft.isEmpty { save(suggestion) }
         } catch { notice = "The on-device model couldn’t prepare a reply." }
     }

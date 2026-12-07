@@ -137,7 +137,7 @@ struct MacMessageBubble: View {
                             HStack(spacing: 7) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(quote.author ?? "Quoted message").font(.caption.weight(.semibold))
-                                    Text(quote.excerpt).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                                    MacWhatsAppRichText(text: quote.excerpt).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 .padding(.leading, 8)
                             }
@@ -148,14 +148,14 @@ struct MacMessageBubble: View {
                         }
                         if message.isPhoto, let loadMedia {
                             MacWhatsAppPhoto(load: loadMedia)
-                            if let caption = message.MediaCaption, !caption.isEmpty { Text(caption).textSelection(.enabled) }
+                            if let caption = message.MediaCaption, !caption.isEmpty { MacWhatsAppRichText(text: caption) }
                         } else if message.isSticker, let loadMedia {
                             MacWhatsAppSticker(load: loadMedia)
                         } else if let title = message.albumTitle {
                             Label(title, systemImage: "photo.stack")
                                 .font(.callout).foregroundStyle(.secondary)
                         } else if let content = message.content {
-                            Text(content).textSelection(.enabled)
+                            MacWhatsAppRichText(text: content)
                         } else if let recoveryLabel {
                             WhatsAppRecoveryLabel(notice: recoveryLabel, online: online)
                         } else {
