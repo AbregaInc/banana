@@ -2,8 +2,8 @@ import SwiftUI
 
 struct WeatherChip: View {
     let day: Date
-    #if os(iOS)
     var buttonSize: CGSize?
+    #if os(iOS)
     var glass = false
     #endif
     @ObservedObject private var weather = WeatherStore.shared
@@ -30,12 +30,12 @@ struct WeatherChip: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, DS.Space.s)
-                #if os(iOS)
+                #endif
                 .frame(width: buttonSize?.width, height: buttonSize?.height)
-                #endif
+                #if !os(macOS)
                 .frame(minHeight: 30)
-                .contentShape(Rectangle())
                 #endif
+                .contentShape(Rectangle())
             }
             #if !os(macOS)
             .buttonStyle(.plain)

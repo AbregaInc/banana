@@ -170,24 +170,43 @@ struct MacPeriodPagingControls<Mode: View>: View {
     let isCurrent: Bool
     var canGoForward = true
     var dateIdentifier = "plan.dateRange"
+    var forecastDay: Date?
     let step: (Int) -> Void
     let toCurrent: () -> Void
     @ViewBuilder var mode: Mode
 
     private var showsPlanShortcuts: Bool { dateIdentifier == "plan.dateRange" }
+    private static var shortcutSize: CGSize { CGSize(width: 56, height: 28) }
 
     var body: some View {
-        HStack(spacing: DS.Space.xs) {
-            PlanStepButton(delta: -1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
-            PlanTodayButton(showsPlanShortcut: showsPlanShortcuts, toCurrent: toCurrent).disabled(isCurrent)
-            Text(dates)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .accessibilityIdentifier(dateIdentifier)
-            mode
-            PlanStepButton(delta: 1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
-                .disabled(!canGoForward)
+        HStack(spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.xs) {
+                PlanStepButton(delta: -1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
+                VStack(spacing: 0) {
+                    mode
+                    Text(dates)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .truncationMode(.middle)
+                        .help(dates)
+                        .accessibilityIdentifier(dateIdentifier)
+                }
+                .frame(maxWidth: .infinity)
+                PlanStepButton(delta: 1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
+                    .disabled(!canGoForward)
+            }
+            ZStack {
+                Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+                if isCurrent, let forecastDay {
+                    WeatherChip(day: forecastDay, buttonSize: Self.shortcutSize)
+                } else {
+                    PlanTodayButton(showsPlanShortcut: showsPlanShortcuts, width: Self.shortcutSize.width, toCurrent: toCurrent)
+                        .disabled(isCurrent)
+                }
+            }
+            .frame(width: Self.shortcutSize.width, height: Self.shortcutSize.height)
         }
         .buttonStyle(.borderless)
         .accessibilityElement(children: .contain)

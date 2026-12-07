@@ -715,6 +715,7 @@ struct MacWeekView: View {
     private var plannerPaging: some View {
         let dates = days.first.map { PlanPaging.dates(start: $0.date, days: visibleDayCount) } ?? ""
         return MacPeriodPagingControls(days: visibleDayCount, dates: dates, isCurrent: weekOffset == 0,
+                                       forecastDay: !dayMode && weekSpan.isAlignedWeek ? Date() : nil,
                                        step: moveWeek, toCurrent: moveToCurrentWeek) {
             PlanPeriodMenu(dates: dates, datesPlace: .hidden)
         }
@@ -723,7 +724,7 @@ struct MacWeekView: View {
     @ViewBuilder private var plannerStatus: some View {
         if dayMode, let day = days.first?.date {
             WeatherChip(day: day)
-        } else if days.contains(where: \.isToday) {
+        } else if !weekSpan.isAlignedWeek, days.contains(where: \.isToday) {
             WeatherChip(day: Date())
         }
         CalendarRefreshStatus(loading: loading) { active in
