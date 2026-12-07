@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (213)</title>
-      <description>Search or Ask makes it easier to find an appointment, ask Banana a question, or draft an event.</description>
+      <title>Banana Beta 1.0.8 (215)</title>
+      <description>Plan navigation stays in place as you move between dates.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-213/Banana.dmg" length="387481456" type="application/octet-stream" sparkle:version="213" sparkle:shortVersionString="1.0.8" sparkle:edSignature="gzTfHQzF5Q6Pfkv8Tpca4E0ZMsifjbJ5GuE3MbakhducisULCS9oQDvkqblCjHGUp8nqHs5Y/+7h42twDlDCCQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-215/Banana.dmg" length="387505822" type="application/octet-stream" sparkle:version="215" sparkle:shortVersionString="1.0.8" sparkle:edSignature="YaIBDMBLzkjRYmdelK77w06DhRmkMqfPoYJudDhqfCxATrYhYPKtNC037nTQSquwU3OBQ0zHU2ywnbFQyy4sBQ==" />
     </item>
   </channel>
 </rss>

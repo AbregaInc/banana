@@ -19477,6 +19477,75 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     (operation) => !mailWorkflows.includes(operation) && !deviceOnlyMailTools.includes(operation)
   );
 
+  // tools/pi-host-proof/runtime/day-plan.ts
+  function isRecord4(value2) {
+    return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
+  }
+  function parseDayPlan(value2) {
+    return isRecord4(value2) && typeof value2.date === "string" && typeof value2.timeZone === "string" && Array.isArray(value2.items) ? value2 : void 0;
+  }
+  function localClock(timeZone, agendaDate) {
+    let formatter;
+    try {
+      formatter = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+        timeZoneName: "short"
+      });
+    } catch {
+      return void 0;
+    }
+    return (instant) => {
+      const date = new Date(instant);
+      if (!Number.isFinite(date.getTime()) || !/(?:Z|[+-]\d{2}:\d{2})$/.test(instant)) return void 0;
+      const fields = Object.fromEntries(formatter.formatToParts(date).map(({ type, value: value2 }) => [type, value2]));
+      const day = `${fields.year}-${fields.month}-${fields.day}`;
+      const clock2 = `${fields.hour}:${fields.minute} ${fields.dayPeriod} ${fields.timeZoneName}`;
+      return day === agendaDate ? clock2 : `${day} ${clock2}`;
+    };
+  }
+  function dayPlanModelOutput(agenda) {
+    const { updatedAt: _updatedAt, items, ...rest } = agenda;
+    const date = String(agenda.date);
+    const timeZone = String(agenda.timeZone);
+    const clock2 = localClock(timeZone, date);
+    const itemsForModel = (Array.isArray(items) ? items : []).filter(isRecord4).map((item) => {
+      const { start, end, startTimeZone, endTimeZone, ...fields } = item;
+      if (item.kind === "allDay") return { ...fields, time: "All day" };
+      if (item.hasScheduledTime === false) return { ...fields, time: "Any time" };
+      const localStart = typeof start === "string" ? clock2?.(start) : void 0;
+      const localEnd = typeof end === "string" ? clock2?.(end) : void 0;
+      const hasSourceZones = typeof startTimeZone === "string" && startTimeZone && typeof endTimeZone === "string" && endTimeZone && startTimeZone !== endTimeZone;
+      const departure = hasSourceZones && typeof start === "string" ? localClock(startTimeZone, date)?.(start) : void 0;
+      const arrival = hasSourceZones && typeof end === "string" ? localClock(endTimeZone, date)?.(end) : void 0;
+      return {
+        ...fields,
+        time: localStart && localEnd && localStart !== localEnd ? `${localStart} \u2013 ${localEnd}` : localStart ?? "Time unavailable",
+        ...departure && arrival ? { departure, arrival } : {}
+      };
+    });
+    return JSON.stringify({ ...rest, items: itemsForModel });
+  }
+  function readDayPlan(text) {
+    try {
+      return parseDayPlan(JSON.parse(text));
+    } catch {
+      return void 0;
+    }
+  }
+  function priorDayPlanModelOutput(text) {
+    const agenda = readDayPlan(text);
+    if (agenda && agenda.items.some((item) => isRecord4(item) && typeof item.start === "string")) {
+      return dayPlanModelOutput(agenda);
+    }
+    return text;
+  }
+
   // tools/pi-host-proof/runtime/policy.ts
   var WRITE_DRAFT_TOOLS = /* @__PURE__ */ new Set([
     "create_note",
@@ -19736,16 +19805,16 @@ ${SUMMARIZATION_PROMPT}${focus}`;
           return { role: "user", text: textContent(message.content) };
         }
         const toolMsg = message;
+        const text = textContent(toolMsg.content);
         return {
           role: "toolResult",
           toolCallId: toolMsg.toolCallId,
           toolName: toolMsg.toolName,
-          text: textContent(toolMsg.content),
+          text: toolMsg.toolName === "day_plan" && !toolMsg.isError ? priorDayPlanModelOutput(text) : text,
           isError: toolMsg.isError
         };
       }),
       ...allowReasoning ? { reasoning: options.reasoning ?? "off" } : {},
-      // A task that always ends in a tool: the native model constrains every turn to a tool call.
       ...options.toolChoice === "required" ? { toolChoice: "required" } : {},
       ...options.temperature === void 0 ? {} : { temperature: options.temperature },
       ...options.maxTokens === void 0 ? {} : { maxTokens: options.maxTokens }

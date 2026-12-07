@@ -947,9 +947,20 @@ struct TrimPreviewHost: View {
 #if BANANA_MODULE_PODCASTS
 struct FirstPodcastDetailHost: View {
     @EnvironmentObject var library: PodcastLibrary
+    #if DEBUG
+    @EnvironmentObject private var player: PlayerController
+    #endif
+
     var body: some View {
         if let first = library.podcasts.first {
             NavigationStack { PodcastDetailView(podcastID: first.id) }
+                #if DEBUG
+                .task {
+                    if ProcessInfo.processInfo.arguments.contains("--sample-playing"), let episode = first.ordered().first {
+                        player.loadForPreview(episode, in: first, playing: true)
+                    }
+                }
+                #endif
         } else {
             ProgressView()
         }
@@ -966,6 +977,9 @@ private struct NowPlayingPreviewHost: View {
                 library.injectSampleForPreview()
                 if let podcast = library.podcasts.first, let episode = podcast.ordered().first {
                     player.loadForPreview(episode, in: podcast)
+                    if ProcessInfo.processInfo.arguments.contains("--skip-notice-preview") {
+                        player.showSkipNoticeForPreview()
+                    }
                 }
             }
     }

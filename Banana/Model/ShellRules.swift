@@ -321,45 +321,13 @@ enum PlanTopRow {
 
 enum PlanPaging {
     enum Shell: Equatable, Sendable { case classic, bottomBar, wide }
-    enum Control: Equatable, Sendable { case previous, period, next, today, dateLine }
 
     static func shell(bottomBar: Bool, wide: Bool) -> Shell {
         wide ? .wide : bottomBar ? .bottomBar : .classic
     }
 
-    static func controls(_ shell: Shell, isCurrent: Bool) -> [Control] {
-        switch shell {
-        case .wide, .bottomBar: [.previous, .period, .next] + (showsToday(isCurrent: isCurrent) ? [.today] : [])
-        case .classic: [.period, .dateLine]
-        }
-    }
-
     static func drawsDateLine(_ shell: Shell) -> Bool {
-        controls(shell, isCurrent: true).contains(.dateLine)
-    }
-
-    static func showsToday(isCurrent: Bool) -> Bool { !isCurrent }
-
-    struct TopRow: Equatable, Sendable {
-        enum Dates: Equatable, Sendable { case beside, under, hidden }
-        var dates: Dates
-        var today: Bool
-        var forecast: Bool
-    }
-
-    static func topRowLayouts(isCurrent: Bool, hasForecast: Bool) -> [TopRow] {
-        let today = showsToday(isCurrent: isCurrent)
-        let widths: [TopRow.Dates] = [.beside, .under, .hidden]
-        if isCurrent {
-            let withForecast = hasForecast ? widths.map { TopRow(dates: $0, today: today, forecast: true) } : []
-            return withForecast + widths.map { TopRow(dates: $0, today: today, forecast: false) }
-        }
-        var layouts: [TopRow] = []
-        for dates in widths {
-            if hasForecast, dates != .hidden { layouts.append(TopRow(dates: dates, today: today, forecast: true)) }
-            layouts.append(TopRow(dates: dates, today: today, forecast: false))
-        }
-        return layouts
+        shell == .classic
     }
 
     static func help(_ text: String, key: String) -> String {

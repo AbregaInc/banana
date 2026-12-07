@@ -508,15 +508,7 @@ struct ActiveWorkoutView: View {
             }
             .buttonStyle(.plain).tint(.orange).font(.title2)
 
-            HStack(spacing: 14) {
-                WatchSpeedButton(speed: remote.speed) { remote.cycleSpeed() }
-                Button { showEpisodePicker = true } label: {
-                    Label("Switch", systemImage: "list.bullet").font(.caption2)
-                }
-                .buttonStyle(.plain).tint(.secondary)
-
-                workoutNoteButton
-            }
+            workoutPlaybackActions(speed: remote.speed) { remote.cycleSpeed() }
 
             Spacer(minLength: 0)
         }
@@ -548,27 +540,46 @@ struct ActiveWorkoutView: View {
             }
             .buttonStyle(.plain).tint(.orange).font(.title2)
 
-            HStack(spacing: 14) {
-                WatchSpeedButton(speed: audio.speed) { audio.cycleSpeed() }
-                Button { showEpisodePicker = true } label: {
-                    Label("Switch", systemImage: "list.bullet").font(.caption2)
-                }
-                .buttonStyle(.plain).tint(.secondary)
-
-                workoutNoteButton
-            }
+            workoutPlaybackActions(speed: audio.speed) { audio.cycleSpeed() }
 
             Spacer(minLength: 0)
         }
     }
 
-    private var workoutNoteButton: some View {
-        let rec = voice.anyRecording
-        return Button { voice.toggle() } label: {
-            Label(rec ? "Stop" : "Note", systemImage: rec ? "stop.circle.fill" : "mic.fill")
-                .font(.caption2)
+    private func workoutPlaybackActions(speed: Double, changeSpeed: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            WatchSpeedButton(speed: speed, action: changeSpeed)
+            Button { showEpisodePicker = true } label: {
+                Label("Switch episode", systemImage: "list.bullet")
+                    .labelStyle(.iconOnly)
+                    .font(.body)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .tint(.secondary)
+            .accessibilityIdentifier("watch.workout.switchEpisode")
+
+            workoutNoteButton(iconOnly: true)
         }
-        .buttonStyle(.plain).tint(rec ? .red : .orange)
+    }
+
+    private func workoutNoteButton(iconOnly: Bool = false) -> some View {
+        let rec = voice.anyRecording
+        let note = Label(rec ? "Stop recording" : "Record note", systemImage: rec ? "stop.circle.fill" : "mic.fill")
+        return Button { voice.toggle() } label: {
+            if iconOnly {
+                note.labelStyle(.iconOnly)
+                    .font(.body)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            } else {
+                note.font(.caption2)
+            }
+        }
+        .buttonStyle(.plain)
+        .tint(rec ? .red : .orange)
+        .accessibilityIdentifier("watch.workout.note")
     }
 
     private var chooseEpisodePrompt: some View {
@@ -582,7 +593,7 @@ struct ActiveWorkoutView: View {
             }
             .buttonStyle(.borderedProminent).tint(.orange)
 
-            workoutNoteButton
+            workoutNoteButton()
             Spacer(minLength: 0)
         }
     }
@@ -1088,8 +1099,14 @@ struct WatchSpeedButton: View {
             } else {
                 Text(PlaybackSpeeds.label(speed))
                     .font(.caption2.weight(.semibold).monospacedDigit())
-                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .frame(width: 44)
                     .background(.orange.opacity(0.2), in: Capsule())
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)

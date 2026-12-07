@@ -31,7 +31,11 @@ enum AssistantFixtureTools {
             value = ["date": day, "timeZone": calendar.timeZone.identifier, "minimumMinutes": 30,
                      "windows": [["date": day, "start": "10:30", "end": "13:00"],
                                  ["date": day, "start": "14:00", "end": "15:30"]]] as [String: Any]
-        case "day_plan": value = ["date": args["date"] as? String ?? "", "items": []] as [String: Any]
+        case "day_plan":
+            value = ["date": "2026-12-07", "timeZone": "America/New_York", "hasMore": false,
+                     "isComplete": true, "sampleData": true,
+                     "items": [["title": "Project review", "kind": "event", "hasScheduledTime": true,
+                                "start": "2026-12-07T13:00:00Z", "end": "2026-12-07T13:30:00Z"]]] as [String: Any]
         default: throw AssistantFailure(message: "Unknown diagnostic action")
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys]), as: UTF8.self)

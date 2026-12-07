@@ -33,6 +33,37 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         return app
     }
 
+    func testSearchKeepsTheAskButtonInPlaceWhenMatchesArrive() {
+        let app = launch()
+        let field = app.textFields["shell.field"]
+        let ask = app.buttons["shell.ask"]
+        let hit = app.buttons["shell.hit.plan"].firstMatch
+
+        field.tap()
+        field.typeText("D")
+        XCTAssertTrue(ask.waitForExistence(timeout: 5) && ask.isHittable, app.debugDescription)
+        XCTAssertFalse(hit.exists)
+        let readyFrame = ask.frame
+        let empty = XCTAttachment(screenshot: app.screenshot())
+        empty.name = "Ask Banana before matches"
+        empty.lifetime = .keepAlways
+        add(empty)
+
+        field.typeText("entist")
+        XCTAssertTrue(hit.waitForExistence(timeout: 10))
+        XCTAssertTrue(ask.isHittable)
+        XCTAssertEqual(ask.frame, readyFrame)
+        XCTAssertLessThan(hit.frame.maxY, ask.frame.minY)
+        let results = XCTAttachment(screenshot: app.screenshot())
+        results.name = "Ask Banana with matches"
+        results.lifetime = .keepAlways
+        add(results)
+        ask.tap()
+        let composer = app.descendants(matching: .any)["assistant.input"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertEqual(composer.value as? String, "Dentist")
+    }
+
     func testComposerGrowsWhileKeepingTheSendButtonReachable() throws {
         let app = launch()
         app.buttons["shell.ai"].tap()

@@ -393,23 +393,35 @@ struct ShellSearchResults: View {
 
     var body: some View {
         let _ = RenderStats.note("ShellSearchResults")
-        List {
-            switch search.mode {
-            case .idle:
-                EmptyView()
-            case .add:
-                addRows
-            case .results:
-                resultRows
+        let mode = search.mode
+        let draft = mode == .results ? ShellSearchRules.creation(search.text) : nil
+        let directAsk = mode == .results && draft == nil && ShellSearchRules.isDirectAsk(search.text)
+        VStack(spacing: 0) {
+            List {
+                switch mode {
+                case .idle:
+                    EmptyView()
+                case .add:
+                    addRows
+                case .results:
+                    resultRows(draft: draft, directAsk: directAsk)
+                }
+            }
+            .listStyle(.plain)
+            .scrollDismissesKeyboard(.immediately)
+            .accessibilityIdentifier(search.mode == .add ? "page.add.list" : "shell.results")
+
+            if mode == .results, ShellAssistant.isAvailable, draft == nil, !directAsk {
+                Divider()
+                actionRow("Ask Banana…") { search.ask(submit: false) }
+                    .padding(.horizontal, DS.Space.l)
+                    .background(DS.Palette.page)
             }
         }
-        .listStyle(.plain)
-        .scrollDismissesKeyboard(.immediately)
         .onChange(of: search.mode) { _, mode in
             if mode != .add { showsAddKinds = false }
         }
         .sheet(isPresented: $showsCalendarSearch) { CalendarSearchSheet(text: search.text) }
-        .accessibilityIdentifier(search.mode == .add ? "page.add.list" : "shell.results")
     }
 
     @ViewBuilder private var addRows: some View {
@@ -440,16 +452,14 @@ struct ShellSearchResults: View {
         }
     }
 
-    @ViewBuilder private var resultRows: some View {
-        let draft = ShellSearchRules.creation(search.text)
-        let direct = draft != nil || ShellSearchRules.isDirectAsk(search.text)
+    @ViewBuilder private func resultRows(draft: ShellSearchRules.Creation?, directAsk: Bool) -> some View {
         if let draft {
             if case .event(let phrase) = draft {
                 actionRow(draft.title, symbol: "calendar.badge.plus") { pick(.event, phrase: phrase) }
             } else if ShellAssistant.isAvailable {
                 actionRow(draft.title) { search.ask(submit: true) }
             }
-        } else if ShellAssistant.isAvailable, direct {
+        } else if ShellAssistant.isAvailable, directAsk {
             actionRow("Ask Banana") { search.ask(submit: true) }
         }
         let currentAnswer = search.answered != nil && search.answered == ShellSearchRules.query(search.text)
@@ -484,9 +494,6 @@ struct ShellSearchResults: View {
                 .foregroundStyle(.secondary)
                 .listRowSeparator(.hidden)
                 .accessibilityIdentifier("shell.results.none")
-        }
-        if ShellAssistant.isAvailable, !direct {
-            actionRow("Ask Banana…") { search.ask(submit: false) }
         }
     }
 
