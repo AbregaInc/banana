@@ -1,0 +1,51 @@
+import Foundation
+import Testing
+@testable import BananaIMessage
+import BananaWhatsApp
+
+@Test func iMessageReplyRequiresSameConversation() throws {
+    let group = "iMessage;+;chat1234"
+    try IMessageModule.validateReply(thread: group, resolvedID: group, text: "Agreed")
+    for other in [nil, "", "iMessage;+;chat5678", "iMessage;-;noor@plan.example"] {
+        #expect(throws: IMessageFailure.self) {
+            try IMessageModule.validateReply(thread: group, resolvedID: other, text: "Agreed")
+        }
+    }
+    #expect(throws: IMessageFailure.self) {
+        try IMessageModule.validateReply(thread: group, resolvedID: group, text: " \n")
+    }
+}
+
+private let executable = URL(filePath: "/fixture/wacli")
+private let store = URL(filePath: "/fixture/private store")
+private func command(_ action: WhatsAppAction) throws -> [String] {
+    let module = WhatsAppModule(executable: executable, store: store)
+    let process = try module.process(for: action)
+    #expect(process.executableURL == executable)
+    let args = try #require(process.arguments)
+    #expect(Array(args.prefix(2)) == ["--store", store.path])
+    return Array(args.dropFirst(2))
+}
+
+@Test func whatsAppReturnsToSelectedConversationWithUnmodifiedDraft() throws {
+    let draft = "  First line\n\u{22}second\u{22} --help"
+    for jid in ["1234@g.us", "1234-5678@g.us", "1234@s.whatsapp.net", "1234@lid"] {
+        #expect(try command(.history(jid)) == ["--read-only", "--json", "messages", "list", "--chat", jid])
+        #expect(try command(.send(jid, draft)) == ["--json", "send", "text", "--to", jid, "--message", draft, "--no-preview"])
+    }
+}
+
+@Test func whatsAppRejectsAmbiguousDestinationsAndEmptyMessages() {
+    for value in ["", "Study group", "1234", "1234@broadcast", "--help", "1@g.us@lid"] {
+        #expect(throws: WhatsAppFailure.self) { try command(.send(value, "Hello")) }
+    }
+    #expect(throws: WhatsAppFailure.self) { try command(.send("1234@g.us", "\n ")) }
+}
+
+@Test func whatsAppSyncAndReadsUseOneStore() throws {
+    #expect(try command(.pair) == ["auth"])
+    #expect(try command(.sync) == ["--events", "sync", "--follow", "--presence-mode", "quiet"])
+    #expect(try command(.conversations) == ["--read-only", "--json", "chats", "list"])
+    #expect(try command(.changes(checkpoint: nil)) == ["--read-only", "--json", "messages", "changes", "--checkpoint"])
+    #expect(try command(.changes(checkpoint: "cursor")) == ["--read-only", "--json", "messages", "changes", "--since", "cursor"])
+}
