@@ -152,3 +152,29 @@ import Testing
     #expect(timeline.quotes["removed"]?.excerpt == "Message deleted")
     #expect(try WhatsAppInbox.previews(data)["123@g.us"] == "Noor: Yes\nTomorrow")
 }
+
+@Test func connectorPlaceholdersPreserveAvailableContentAndLiteralMessages() throws {
+    func row(_ id: String, text: String = "", fields: [String: Any] = [:]) -> [String: Any] {
+        let base: [String: Any] = ["ChatJID": "123@s.whatsapp.net", "MsgID": id, "SenderName": "", "SenderJID": "",
+                                   "FromMe": false, "Text": text, "DisplayText": "(message)", "MediaType": "",
+                                   "DeletedForMe": false, "Revoked": false]
+        return base.merging(fields) { _, override in override }
+    }
+    let rows = [row("missing"), row("text", text: "Original text"), row("literal", text: "(message)"),
+                row("caption", fields: ["MediaCaption": "Map"]), row("file", fields: ["Filename": "map.pdf"]),
+                row("photo", fields: ["MediaType": "image"]), row("revoked", fields: ["Revoked": true]),
+                row("reply", fields: ["DisplayText": "> (message)\n(message)", "quoted_msg_id": "text"])]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let page = try WhatsAppInbox.timeline(data, in: "123@s.whatsapp.net", names: .init())
+    let byID = Dictionary(uniqueKeysWithValues: page.messages.map { ($0.id, $0) })
+    #expect(byID["missing"]?.content == nil)
+    #expect(byID["missing"]?.body == "Content unavailable on this device")
+    #expect(byID["literal"]?.body == "(message)")
+    #expect(byID["caption"]?.body == "Map")
+    #expect(byID["file"]?.body == "map.pdf")
+    #expect(byID["photo"]?.body == "Image")
+    #expect(byID["revoked"]?.body == "Message deleted")
+    #expect(byID["reply"]?.content == nil)
+    #expect(page.quotes["reply"]?.excerpt == "Original text")
+    #expect(try WhatsAppInbox.previews(data)["123@s.whatsapp.net"] == "Original text")
+}

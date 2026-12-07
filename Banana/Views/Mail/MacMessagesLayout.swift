@@ -78,7 +78,11 @@ struct MacMessageBubble: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                    Text(message.body).textSelection(.enabled)
+                    if let content = message.content {
+                        Text(content).textSelection(.enabled)
+                    } else {
+                        Text(message.body).italic().foregroundStyle(.secondary)
+                    }
                 }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),

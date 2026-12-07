@@ -37,6 +37,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let quoted_msg_id: String?
     public let quoted_sender_jid: String?
     public let MediaCaption: String?
+    public let Filename: String?
     public let ReactionToID: String?
     public let ReactionEmoji: String?
     public let FromMe: Bool
@@ -57,16 +58,17 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         return (display[..<boundary], display[display.index(after: boundary)...])
     }
 
-    public var body: String {
+    public var content: String? {
         if Revoked { return "Message deleted" }
-        if let embeddedReply {
-            if !MediaType.isEmpty, let MediaCaption, !MediaCaption.isEmpty { return MediaCaption }
-            return String(embeddedReply.response)
-        }
-        if !DisplayText.isEmpty { return DisplayText }
-        if !Text.isEmpty { return Text }
-        return MediaType.isEmpty ? "Message" : MediaType.capitalized
+        let display = embeddedReply.map { String($0.response) } ?? DisplayText
+        if let caption = MediaCaption, !caption.isEmpty { return caption }
+        if !display.isEmpty && display != "(message)" { return display }
+        if !Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return Text }
+        if let filename = Filename, !filename.isEmpty { return filename }
+        return MediaType.isEmpty ? nil : MediaType.capitalized
     }
+
+    public var body: String { content ?? "Content unavailable on this device" }
 }
 
 public enum WhatsAppInbox {
@@ -104,8 +106,8 @@ public enum WhatsAppInbox {
             if let target = message.ReactionToID, !target.isEmpty {
                 let emoji = message.ReactionEmoji ?? ""
                 result[names.key(message.ChatJID)] = emoji.isEmpty ? "\(sender) removed a reaction" : "\(sender) reacted \(emoji)"
-            } else {
-                result[names.key(message.ChatJID)] = direct && !message.FromMe ? message.body : sender + ": " + message.body
+            } else if let content = message.content {
+                result[names.key(message.ChatJID)] = direct && !message.FromMe ? content : sender + ": " + content
             }
         }
         return result
@@ -159,8 +161,8 @@ public enum WhatsAppInbox {
                     let snapshot = row.embeddedReply.map { String($0.quote) }
                     let excerpt: String
                     if original?.DeletedForMe == true || original?.Revoked == true { excerpt = "Message deleted" }
-                    else if let snapshot, !snapshot.isEmpty, snapshot != "message" { excerpt = snapshot }
-                    else { excerpt = original?.body ?? "Original message unavailable" }
+                    else if let snapshot, !snapshot.isEmpty, snapshot != "message", snapshot != "(message)" { excerpt = snapshot }
+                    else { excerpt = original?.content ?? "Original message unavailable" }
                     result.quotes[row.id] = Quote(author: author, excerpt: excerpt)
                 }
             }
