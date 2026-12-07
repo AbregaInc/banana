@@ -81,7 +81,19 @@ def request_history(helper, store, pages, classified):
     return {"historyWindowsRequested": requests, "historyWindowsFailed": failures}
 
 
-def repair(store, desktop, owner, pages, apply, verified=None):
+def chat_aliases(rows, read):
+    chats = sorted({row["ChatJID"] for row in rows if empty(row)
+                    and row["ChatJID"].endswith(("@lid", "@s.whatsapp.net"))})
+    aliases = {}
+    for start in range(0, len(chats), 100):
+        for pair in read("contacts", "resolve", *chats[start:start + 100]):
+            if pair.get("resolved"):
+                phone, lid = pair["jid"], pair["lid"]
+                aliases.update({phone: lid, lid: phone})
+    return aliases
+
+
+def repair(store, desktop, owner, pages, apply, verified=None, read=None):
     if not owner or not owner.endswith("@s.whatsapp.net") or desktop_owner(desktop) != owner:
         raise ValueError("The linked and desktop WhatsApp accounts must match.")
     source = sqlite3.connect((desktop / "ChatStorage.sqlite").as_uri() + "?mode=ro", uri=True)
@@ -90,14 +102,23 @@ def repair(store, desktop, owner, pages, apply, verified=None):
     seen = set()
     source.execute("BEGIN")
     try:
+        aliases = {}
         for rows in pages:
+            if read:
+                aliases.update(chat_aliases([r for r in rows if r["ChatJID"] not in aliases], read))
             for row in rows:
                 key = row["ChatJID"], row["MsgID"]
                 if key in seen or not empty(row):
                     continue
                 seen.add(key)
                 matches = source.execute(LOOKUP, key[::-1]).fetchall()
-                kind = classify(matches[0], desktop) if len(matches) == 1 else None
+                alternate = aliases.get(key[0])
+                equivalents = source.execute(LOOKUP, (key[1], alternate)).fetchall() if alternate else []
+                kind = None
+                if len(matches) + len(equivalents) == 1:
+                    kind = classify((matches or equivalents)[0], desktop)
+                    if equivalents and kind in {"desktopText", "desktopPhoto", "desktopSticker"}:
+                        kind = None
                 if kind:
                     classified[key] = kind
                     counts[kind.partition(":")[0]] += 1
@@ -154,10 +175,10 @@ def main():
 
     owner = read("auth", "status")["linked_jid"]
     classified = set()
-    report = repair(args.store, desktop, owner, pages(), args.apply, classified)
+    report = repair(args.store, desktop, owner, pages(), args.apply, classified, read)
     if args.request_history and report.get("unknown"):
         requests = request_history(args.helper, args.store, pages(), classified)
-        report = repair(args.store, desktop, owner, pages(), args.apply)
+        report = repair(args.store, desktop, owner, pages(), args.apply, read=read)
         report.update(requests)
     print(json.dumps(report, sort_keys=True))
 

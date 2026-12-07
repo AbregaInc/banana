@@ -50,6 +50,9 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         guard let kind = missingPayloadKind else { return nil }
         switch kind {
         case "stub:GROUP_PARTICIPANT_ADD": return "Group member added"
+        case "stub:GROUP_PARTICIPANT_INVITE", "stub:GROUP_PARTICIPANT_ADD_REQUEST_JOIN": return "A member joined the group"
+        case "stub:CHANGE_USERNAME": return "Username changed"
+        case "stub:PINNED_MESSAGE_IN_CHAT": return "Message pinned"
         case "stub:GROUP_PARTICIPANT_REMOVE": return "Group member removed"
         case "stub:GROUP_PARTICIPANT_LEAVE": return "A member left the group"
         case "stub:GROUP_CREATE": return "Group created"

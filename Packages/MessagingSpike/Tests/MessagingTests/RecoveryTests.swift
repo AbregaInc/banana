@@ -33,6 +33,12 @@ import Testing
         ["ChatJID":"1@g.us","MsgID":id,"PayloadKind":kind,"Text":text,"DisplayText":text.isEmpty ? "(message)" : text,
          "SenderJID":"2@lid","SenderName":"","FromMe":false,"MediaType":"","DeletedForMe":false,"Revoked":false]
     }
+    for (kind, label) in [("GROUP_PARTICIPANT_INVITE", "A member joined the group"),
+                          ("GROUP_PARTICIPANT_ADD_REQUEST_JOIN", "A member joined the group"),
+                          ("CHANGE_USERNAME", "Username changed"), ("PINNED_MESSAGE_IN_CHAT", "Message pinned")] {
+        let message = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row("event","stub:" + kind)))
+        #expect(message.BananaNotice == label)
+    }
     let rows = [row("control","senderKeyDistributionMessage"),row("member","stub:GROUP_PARTICIPANT_LEAVE"),
                 row("delivered","senderKeyDistributionMessage",text:"Hello"),row("unknown","futurePayload")]
     let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":rows]])

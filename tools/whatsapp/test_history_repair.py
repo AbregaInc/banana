@@ -54,6 +54,15 @@ class HistoryRepairTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(run("1@s.whatsapp.net"), dict(placeholders=9, group=1, deleted=1, desktopText=1,
                                                               desktopPhoto=1, unknown=5))
+            with sqlite3.connect(root / "ChatStorage.sqlite") as source:
+                source.execute("UPDATE ZWACHATSESSION SET ZCONTACTJID='2@lid' WHERE Z_PK=2")
+                source.execute("INSERT INTO ZWAMESSAGE VALUES(2,'removed',14,0,NULL,NULL)")
+            direct = [dict(rows[0], ChatJID="2@s.whatsapp.net", MsgID=i) for i in ["removed","other"]]
+            def resolve(*command):
+                self.assertEqual(command, ("contacts","resolve","2@s.whatsapp.net"))
+                return [dict(resolved=True, jid="2@s.whatsapp.net", lid="2@lid")]
+            report = repair.repair(root, root, "1@s.whatsapp.net", [direct], False, read=resolve)
+            self.assertEqual(report, dict(placeholders=2, deleted=1, unknown=1))
             output = sqlite3.connect(root / "banana-history.sqlite")
             self.assertEqual(output.execute("select count(*) from history_classification").fetchone()[0], 4)
             plan = output.execute("EXPLAIN QUERY PLAN SELECT source,kind FROM history_classification WHERE chat=? AND id=?",
