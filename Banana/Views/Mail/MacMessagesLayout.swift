@@ -151,8 +151,8 @@ struct MacMessageBubble: View {
                             if let caption = message.MediaCaption, !caption.isEmpty { Text(caption).textSelection(.enabled) }
                         } else if message.isSticker, let loadMedia {
                             MacWhatsAppSticker(load: loadMedia)
-                        } else if let count = message.albumPhotoCount {
-                            Label(count == 1 ? "1 photo" : "\(count) photos", systemImage: "photo.stack")
+                        } else if let title = message.albumTitle {
+                            Label(title, systemImage: "photo.stack")
                                 .font(.callout).foregroundStyle(.secondary)
                         } else if let content = message.content {
                             Text(content).textSelection(.enabled)

@@ -56,6 +56,13 @@ struct Fixture: View {
         let (second, _) = try await frames.frame(1)
         precondition(abs(delay - 0.12) < 0.005)
         precondition((first.dataProvider?.data as Data?) != (second.dataProvider?.data as Data?))
+        let photoURL = url.appendingPathExtension("jpg")
+        defer { try? FileManager.default.removeItem(at: photoURL) }
+        let photo = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1440, pixelsHigh: 720, bitsPerSample: 8,
+                                     samplesPerPixel: 3, hasAlpha: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try photo.representation(using: .jpeg, properties: [:])!.write(to: photoURL)
+        let thumbnail = try MacWhatsAppPhoto.thumbnail(at: photoURL)
+        precondition(thumbnail.width == 720 && thumbnail.height == 360)
         try checkLayout()
     }
 
@@ -68,6 +75,14 @@ struct Fixture: View {
              "FromMe": index == 1, "Text": text, "DisplayText": text, "MediaType": "", "Revoked": false, "DeletedForMe": false] as [String: Any]
         }
         let messages = try JSONDecoder().decode([WhatsAppText].self, from: JSONSerialization.data(withJSONObject: rows))
+        for message in messages {
+            func height(_ reactions: [String: String]) -> CGFloat {
+                NSHostingView(rootView: MacMessageBubble(message: message, sender: "Noor", reactions: reactions,
+                                                         canReact: true) { _ in }.frame(width: 320)).fittingSize.height
+            }
+            let addedHeight = height(["one": "👍", "two": "❤️"]) - height([:])
+            precondition(addedHeight >= 0 && addedHeight <= 8, "Reactions added a separate row")
+        }
         for (width, height, selected) in [(918, 728, false), (918, 728, true), (640, 480, true)] {
             let bounds = NSRect(x: 0, y: 0, width: width, height: height)
             let selection = Selection()

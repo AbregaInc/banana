@@ -65,12 +65,17 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         return count
     }
 
+    public var albumTitle: String? {
+        albumPhotoCount.map { $0 == 1 ? "1 photo" : "\($0) photos" }
+    }
+
     public var isPhoto: Bool { MediaType == "image" && !Revoked && !DeletedForMe }
     public var isSticker: Bool { MediaType == "sticker" && !Revoked && !DeletedForMe }
 
     public var content: String? {
         if Revoked { return "Message deleted" }
         if isSticker { return "Sticker" }
+        if let albumTitle { return albumTitle }
         let display = embeddedReply.map { String($0.response) } ?? DisplayText
         if let caption = MediaCaption, !caption.isEmpty { return caption }
         if !display.isEmpty && display != "(message)" { return display }
