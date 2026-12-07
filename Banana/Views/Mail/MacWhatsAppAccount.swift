@@ -22,9 +22,9 @@ final class MacWhatsAppAccount: ObservableObject {
     @Published private(set) var sendingThreads: Set<String> = []
     private var termination: NSObjectProtocol?
     @Published private(set) var names = WhatsAppNames()
-    private var stickerLoads: [String: Task<URL, Error>] = [:]
-    private var stickerLanes: [Task<URL, Error>?] = [nil, nil]
-    private var nextStickerLane = 0
+    private var mediaLoads: [String: Task<URL, Error>] = [:]
+    private var mediaLanes: [Task<URL, Error>?] = [nil, nil]
+    private var nextMediaLane = 0
     private var directoryTask: (account: String, task: Task<WhatsAppNames?, Never>)?
     private var checkedIdentities = Set<String>()
     private var lastContactRead = Date.distantPast
@@ -167,33 +167,33 @@ final class MacWhatsAppAccount: ObservableObject {
         }.value
     }
 
-    func sticker(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
-        guard accountID == account, message.isSticker else { throw WhatsAppInbox.Failure.invalidResponse }
+    func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
+        guard accountID == account, message.isSticker || message.isPhoto else { throw WhatsAppInbox.Failure.invalidResponse }
         let key = account + ":" + message.ChatJID + ":" + message.id
-        if let pending = stickerLoads[key] { return try await pending.value }
-        let lane = nextStickerLane
-        nextStickerLane = (lane + 1) % stickerLanes.count
-        let previous = stickerLanes[lane]
+        if let pending = mediaLoads[key] { return try await pending.value }
+        let lane = nextMediaLane
+        nextMediaLane = (lane + 1) % mediaLanes.count
+        let previous = mediaLanes[lane]
         let task = Task {
             _ = await previous?.result
-            return try await fetchSticker(message, account: account, recover: recover)
+            return try await fetchMedia(message, account: account, recover: recover)
         }
-        stickerLanes[lane] = task
-        stickerLoads[key] = task
-        defer { stickerLoads[key] = nil }
+        mediaLanes[lane] = task
+        mediaLoads[key] = task
+        defer { mediaLoads[key] = nil }
         return try await task.value
     }
 
-    private func fetchSticker(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
+    private func fetchMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
         struct Receipt: Decodable {
             struct File: Decodable { let chat, id, path, media_type: String }
             let success: Bool
             let data: File?
         }
-        let data = try await read(.sticker(chat: message.ChatJID, message: message.id, recover: recover), account: account)
+        let data = try await read(.downloadMedia(chat: message.ChatJID, message: message.id, recover: recover), account: account)
         let receipt = try JSONDecoder().decode(Receipt.self, from: data)
         guard accountID == account, receipt.success, let file = receipt.data, file.chat == message.ChatJID,
-              file.id == message.id, file.media_type == "sticker" else { throw WhatsAppInbox.Failure.invalidResponse }
+              file.id == message.id, file.media_type == message.MediaType else { throw WhatsAppInbox.Failure.invalidResponse }
         return URL(filePath: file.path)
     }
 

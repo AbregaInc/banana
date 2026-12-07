@@ -69,7 +69,7 @@ struct MacMessageBubble: View {
     let canReact: Bool
     var recoveryLabel: WhatsAppRecovery.Notice? = nil
     var online = false
-    var loadSticker: ((Bool) async throws -> URL)? = nil
+    var loadMedia: ((Bool) async throws -> URL)? = nil
     let react: (String) -> Void
     @State private var hovering = false
     @FocusState private var reactionFocused: Bool
@@ -94,6 +94,38 @@ struct MacMessageBubble: View {
         reactions.values.filter { !$0.isEmpty }.reduce(into: [:]) { $0[$1, default: 0] += 1 }
     }
 
+    private var hasReactions: Bool { !message.Revoked && reactions.values.contains { !$0.isEmpty } }
+
+    private var reactionBadge: some View {
+        let totals = counts
+        let emojis = totals.keys.sorted()
+        let count = totals.values.reduce(0, +)
+        let label = HStack(spacing: 2) {
+            Text(emojis.prefix(3).joined())
+            if count > 1 { Text("\(count)").monospacedDigit() }
+        }
+        .font(.caption).padding(.horizontal, 5).padding(.vertical, 1)
+        .background(.background, in: Capsule())
+        .overlay { Capsule().strokeBorder(Color.secondary.opacity(0.4), lineWidth: 0.5) }
+
+        return Group {
+            if emojis.count == 1, let emoji = emojis.first {
+                Button { react(reactions["me"] == emoji ? "" : emoji) } label: { label }
+                    .buttonStyle(.plain)
+            } else {
+                Menu {
+                    ForEach(emojis, id: \.self) { emoji in
+                        Button("\(emoji)  \(totals[emoji] ?? 0)") { react(reactions["me"] == emoji ? "" : emoji) }
+                    }
+                } label: { label }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+            }
+        }
+        .fixedSize()
+        .accessibilityLabel(totals.keys.sorted().map { "\($0), \(totals[$0] ?? 0) reactions" }.joined(separator: ", "))
+        .disabled(!canReact)
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if message.FromMe { Spacer(minLength: 36) }
@@ -114,8 +146,14 @@ struct MacMessageBubble: View {
                             }
                             .accessibilityElement(children: .combine)
                         }
-                        if message.isSticker, let loadSticker {
-                            MacWhatsAppSticker(load: loadSticker)
+                        if message.isPhoto, let loadMedia {
+                            MacWhatsAppPhoto(load: loadMedia)
+                            if let caption = message.MediaCaption, !caption.isEmpty { Text(caption).textSelection(.enabled) }
+                        } else if message.isSticker, let loadMedia {
+                            MacWhatsAppSticker(load: loadMedia)
+                        } else if let count = message.albumPhotoCount {
+                            Label(count == 1 ? "1 photo" : "\(count) photos", systemImage: "photo.stack")
+                                .font(.callout).foregroundStyle(.secondary)
                         } else if let content = message.content {
                             Text(content).textSelection(.enabled)
                         } else if let recoveryLabel {
@@ -127,6 +165,10 @@ struct MacMessageBubble: View {
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(message.isSticker ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
                                 in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.bottom, hasReactions ? 8 : 0)
+                    .overlay(alignment: message.FromMe ? .bottomTrailing : .bottomLeading) {
+                        if hasReactions { reactionBadge.padding(.horizontal, 4) }
+                    }
                     if !message.Revoked && message.content != nil {
                         Menu { choices } label: {
                             Image(systemName: "face.smiling").frame(width: 24, height: 24)
@@ -148,16 +190,7 @@ struct MacMessageBubble: View {
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
                 .contextMenu { if canReact && !message.Revoked && message.content != nil { choices } }
-                if !message.Revoked && !counts.isEmpty {
-                    HStack(spacing: 5) {
-                        ForEach(counts.keys.sorted(), id: \.self) { emoji in
-                            Button { react(reactions["me"] == emoji ? "" : emoji) } label: {
-                                Text("\(emoji) \(counts[emoji] ?? 0)").font(.caption).monospacedDigit()
-                            }
-                            .accessibilityLabel("\(emoji), \(counts[emoji] ?? 0) reactions").disabled(!canReact)
-                        }
-                    }
-                }
+
             }
             if !message.FromMe { Spacer(minLength: 36) }
         }

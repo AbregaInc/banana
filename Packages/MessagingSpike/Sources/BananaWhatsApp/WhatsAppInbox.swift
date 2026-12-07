@@ -58,6 +58,14 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         return (display[..<boundary], display[display.index(after: boundary)...])
     }
 
+    public var albumPhotoCount: Int? {
+        guard !Revoked, !DeletedForMe, MediaType.isEmpty, Text.hasPrefix("[Album: "), Text.hasSuffix(" images]"),
+              let count = Int(Text.dropFirst(8).dropLast(8)), count > 0,
+              Text == "[Album: \(count) images]", DisplayText == Text else { return nil }
+        return count
+    }
+
+    public var isPhoto: Bool { MediaType == "image" && !Revoked && !DeletedForMe }
     public var isSticker: Bool { MediaType == "sticker" && !Revoked && !DeletedForMe }
 
     public var content: String? {

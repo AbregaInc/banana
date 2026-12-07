@@ -331,7 +331,7 @@ private struct WhatsAppConversationView: View {
                                 quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
                                 canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
                                 recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
-                                loadSticker: { try await account.sticker(message, account: accountID, recover: $0) }) { emoji in
+                                loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) }) { emoji in
                                     Task { await react(emoji, to: message) }
                                 }
                         }

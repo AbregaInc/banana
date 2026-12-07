@@ -67,4 +67,52 @@ struct MacWhatsAppSticker: View {
         }
     }
 }
+
+struct MacWhatsAppPhoto: View {
+    let load: (Bool) async throws -> URL
+    @State private var image: CGImage?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    nonisolated static func thumbnail(at url: URL) throws -> CGImage {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 720,
+                                        kCGImageSourceShouldCacheImmediately: true]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return image
+    }
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(image, scale: 2, label: Text("Photo")).resizable().scaledToFit()
+            } else if failed {
+                VStack {
+                    Text("Photo unavailable").foregroundStyle(.secondary)
+                    Button("Retry") { attempt += 1 }
+                }
+            } else {
+                ProgressView("Loading photo…").controlSize(.small)
+            }
+        }
+        .frame(maxWidth: 280).frame(height: 176)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .task(id: attempt) {
+            failed = false
+            do {
+                let url = try await load(attempt > 0)
+                try Task.checkCancellation()
+                let thumbnail = try await Task.detached(priority: .utility) { try Self.thumbnail(at: url) }.value
+                try Task.checkCancellation()
+                image = thumbnail
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+}
 #endif

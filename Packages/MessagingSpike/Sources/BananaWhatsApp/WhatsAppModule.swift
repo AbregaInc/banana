@@ -14,7 +14,7 @@ public enum WhatsAppAction {
     case contacts, groups, linkedAccount
     case identities([String])
     case react(chat: String, message: String, sender: String, emoji: String)
-    case sticker(chat: String, message: String, recover: Bool)
+    case downloadMedia(chat: String, message: String, recover: Bool)
     case send(String, String)
 }
 

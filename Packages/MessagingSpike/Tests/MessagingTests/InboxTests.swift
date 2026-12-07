@@ -178,3 +178,18 @@ import Testing
     #expect(page.quotes["reply"]?.excerpt == "Original text")
     #expect(try WhatsAppInbox.previews(data)["123@s.whatsapp.net"] == "Original text")
 }
+
+@Test func photoRecordsKeepTheirOwnCaptionsIDsAndVisibility() throws {
+    func row(_ id: String, _ text: String, media: String = "", caption: String = "", revoked: Bool = false, deleted: Bool = false) -> [String: Any] {
+        ["ChatJID": "1@g.us", "MsgID": id, "SenderJID": "2@lid", "SenderName": "", "FromMe": false,
+         "Text": text, "DisplayText": text, "MediaType": media, "MediaCaption": caption, "Revoked": revoked, "DeletedForMe": deleted]
+    }
+    let rows = [row("second", "Sent image", media: "image", caption: "Second caption"), row("first", "Sent image", media: "image"),
+                row("album", "[Album: 2 images]"), row("removed", "Sent image", media: "image", revoked: true),
+                row("local-delete", "Sent image", media: "image", deleted: true), row("literal", "[Album: text images]")]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let visible = try WhatsAppInbox.timeline(data, in: "1@g.us", names: .init()).messages
+    #expect(visible.filter(\.isPhoto).map(\.id) == ["first", "second"])
+    #expect(visible.compactMap(\.albumPhotoCount) == [2])
+    #expect(visible.last?.content == "Second caption")
+}
