@@ -1127,6 +1127,13 @@ targets:
 
   BananaMacBetaDirect:
     templates: [BetaMacApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
+    postBuildScripts:
+      - name: Embed direct WhatsApp connector
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
+        basedOnDependencyAnalysis: false
     info:
       path: BananaMac/InfoBetaDirect.plist
       properties:
@@ -1372,6 +1379,13 @@ targetTemplates:
 
   DirectMacApplication:
     templates: [MacApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
+    postBuildScripts:
+      - name: Embed direct WhatsApp connector
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
+        basedOnDependencyAnalysis: false
     info:
       path: BananaMac/InfoDirect.plist
       properties:

@@ -1,6 +1,6 @@
 # Direct Mac messaging spike
 
-Standalone Swift package with two independently importable connectors and a command-line host. BananaIMessage embeds Beeper's platform-imessage 0.26.5. BananaWhatsApp runs a caller-supplied wacli 0.27.0 executable backed by whatsmeow. Neither connector is linked into a shipping Banana target. The package requires macOS 15 or later. Drafting requires an available Apple on-device Foundation Model on macOS 26 or later.
+Standalone Swift package with two independently importable connectors and a command-line host. BananaIMessage embeds Beeper's platform-imessage 0.26.5. BananaWhatsApp runs a caller-supplied wacli 0.27.0 executable backed by whatsmeow. The direct Mac Messages UI reuses the WhatsApp connector and local drafting code when the development email feature is enabled. The build embeds a checksum-verified wacli helper signed to inherit the app sandbox. The package requires macOS 15 or later. Drafting requires an available Apple on-device Foundation Model on macOS 26 or later.
 
 From the repository root:
 
@@ -50,6 +50,6 @@ Use `whatsapp checkpoint` before an incoming test message and `whatsapp changes 
 
 ## Scope and review findings
 
-The spike demonstrates local connector operations and text drafting. Production inbox UI, persistent outbox, packaging, sandbox permissions and account-to-account delivery verification are outstanding. The live acceptance case needs a consenting peer and two groups with overlapping membership. Verify the recipient sees one reply in the selected group and that denying permissions preserves the draft.
+The spike demonstrates local connector operations and text drafting. In a direct development build, expand Messages, open the account menu and choose Link WhatsApp. Scan the code from Linked Devices on the phone. All accounts mixes email and WhatsApp, and the WhatsApp account filters the list. Drafts survive reopening a conversation. If a send result is uncertain, inspect the conversation before retrying. Recipient-side delivery remains a live acceptance test. The live acceptance case needs a consenting peer and two groups with overlapping membership. Verify the recipient sees one reply in the selected group and that denying permissions preserves the draft.
 
 The pinned Beeper implementation attempts to create indexes in the user's Messages database when opening its connection pool. It also contains a private SPI target and a SkyLight window-management bridge. A successful direct-edition test would not establish App Store eligibility for that binary. Review this dependency before linking it into a distributed target. Personal WhatsApp uses an unofficial client protocol and requires a separate service-terms review.

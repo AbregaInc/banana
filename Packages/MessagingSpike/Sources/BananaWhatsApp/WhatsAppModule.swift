@@ -2,8 +2,12 @@ import Foundation
 
 public enum WhatsAppAction {
     case pair
+    case pairInApp
     case sync
     case conversations
+    case inboxChats(Int)
+    case recentTexts(Int)
+    case earlier(String, String)
     case changes(checkpoint: String?)
     case history(String)
     case send(String, String)
@@ -23,6 +27,15 @@ public struct WhatsAppModule {
         self.store = store
     }
 
+    public static func socketStore(_ directory: URL) throws -> URL {
+        if directory.appending(path: ".send.sock").path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) {
+            return directory
+        }
+        var info = stat()
+        guard stat(directory.path, &info) == 0 else { throw CocoaError(.fileNoSuchFile) }
+        return URL(filePath: "/.vol/\(UInt32(bitPattern: info.st_dev))/\(info.st_ino)")
+    }
+
     private func validate(_ jid: String) throws {
         let parts = jid.components(separatedBy: "@")
         guard parts.count == 2, ["s.whatsapp.net", "lid", "g.us"].contains(parts[1]),
@@ -36,8 +49,16 @@ public struct WhatsAppModule {
         var arguments = ["--store", store.path]
         switch action {
         case .pair: arguments += ["auth"]
+        case .pairInApp: arguments += ["--events", "auth", "--qr-format", "text", "--idle-exit", "3s"]
         case .sync: arguments += ["--events", "sync", "--follow", "--presence-mode", "quiet"]
         case .conversations: arguments += ["--read-only", "--json", "chats", "list"]
+        case let .inboxChats(limit):
+            arguments += ["--read-only", "--json", "chats", "list", "--no-archived", "--limit", String(limit)]
+        case let .recentTexts(limit):
+            arguments += ["--read-only", "--json", "messages", "list", "--limit", String(limit)]
+        case let .earlier(jid, cursor):
+            try validate(jid)
+            arguments += ["--read-only", "--json", "messages", "list", "--chat", jid, "--cursor", cursor]
         case let .changes(checkpoint):
             arguments += ["--read-only", "--json", "messages", "changes"]
             arguments += checkpoint.map { ["--since", $0] } ?? ["--checkpoint"]

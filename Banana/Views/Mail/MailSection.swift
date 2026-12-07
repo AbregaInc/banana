@@ -41,9 +41,15 @@ struct MailSection: View {
             }
         }
         .macToolbarActions {
-            if let session = application.session {
-                MailActionsMenu(session: session)
-            }
+            #if BANANA_DIRECT && BANANA_UNRELEASED
+            Button {
+                let account = MacWhatsAppAccount.shared
+                if account.accountID == nil { account.connect() }
+                else { account.scope = .whatsApp; account.draftsOnly = false }
+            } label: { Label("WhatsApp account", systemImage: "bubble.left.and.bubble.right") }
+            .help("Open WhatsApp account")
+            #endif
+            if let session = application.session { MailActionsMenu(session: session) }
         }
         #endif
     }

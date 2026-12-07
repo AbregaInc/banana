@@ -245,11 +245,41 @@ private struct ShellSidebarMailPlaces: View {
     let active: Bool
     let open: () -> Void
     let dismiss: () -> Void
+    #if os(macOS) && BANANA_DIRECT
+    @ObservedObject private var messaging = MacWhatsAppAccount.shared
+    #endif
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
 
     var body: some View {
         VStack(spacing: 2) {
+            #if os(macOS) && BANANA_DIRECT
+            Menu {
+                Button("All accounts") {
+                    messaging.scope = .all
+                    messaging.draftsOnly = false
+                    session.switchTo(MailSession.inbox)
+                    open()
+                }
+                ForEach(accounts) { account in
+                    Button(account.shortName.isEmpty ? account.id : account.shortName) {
+                        messaging.scope = .email
+                        show(.inbox, account: account.id)
+                    }
+                }
+                Divider()
+                if messaging.accountID != nil {
+                    Button("WhatsApp") { messaging.scope = .whatsApp; messaging.draftsOnly = false; open() }
+                } else {
+                    Button("Link WhatsApp…") { messaging.connect(); open() }
+                }
+            } label: {
+                Text(messaging.scope == .whatsApp ? "WhatsApp" :
+                    (navigation.scope.account.flatMap { id in accounts.first { $0.id == id }?.shortName } ?? "All accounts"))
+            }
+            .accessibilityLabel("Account")
+            .accessibilityIdentifier("shell.mail.account")
+            #else
             if !accounts.isEmpty {
                 Picker("Account", selection: Binding(
                     get: { accounts.contains { $0.id == navigation.scope.account } ? navigation.scope.account : nil },
@@ -265,8 +295,9 @@ private struct ShellSidebarMailPlaces: View {
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("shell.mail.account")
             }
-            ForEach(MailPlacesModel.all.filter { [.inbox, .starred, .sent, .drafts].contains($0.mailbox) }) { place in
-                ShellSidebar.row(place.title, symbol: place.symbol, selected: active && navigation.scope.mailbox == place.mailbox) {
+            #endif
+            ForEach(MailPlacesModel.all.filter { availableMailboxes.contains($0.mailbox) }) { place in
+                ShellSidebar.row(place.title, symbol: place.symbol, selected: active && isSelected(place.mailbox)) {
                     show(place.mailbox, account: navigation.scope.account)
                     dismiss()
                 }
@@ -282,7 +313,30 @@ private struct ShellSidebarMailPlaces: View {
         .onDisappear { observation = nil }
     }
 
+    private func isSelected(_ mailbox: MailMailbox) -> Bool {
+        #if os(macOS) && BANANA_DIRECT
+        if messaging.scope == .whatsApp { return mailbox == (messaging.draftsOnly ? .drafts : .inbox) }
+        #endif
+        return navigation.scope.mailbox == mailbox
+    }
+
+    private var availableMailboxes: [MailMailbox] {
+        #if os(macOS) && BANANA_DIRECT
+        if messaging.scope == .whatsApp || (messaging.scope == .all && messaging.accountID != nil) { return [.inbox, .drafts] }
+        #endif
+        return [.inbox, .starred, .sent, .drafts]
+    }
+
     private func show(_ mailbox: MailMailbox, account: String?) {
+        #if os(macOS) && BANANA_DIRECT
+        if messaging.scope == .whatsApp && (mailbox == .inbox || mailbox == .drafts) && account == navigation.scope.account {
+            messaging.draftsOnly = mailbox == .drafts
+            open()
+            return
+        }
+        messaging.scope = account == nil && (mailbox == .inbox || mailbox == .drafts) ? .all : .email
+        messaging.draftsOnly = mailbox == .drafts
+        #endif
         session.switchTo(MailScope(place: .mailbox(mailbox), account: account))
         open()
     }

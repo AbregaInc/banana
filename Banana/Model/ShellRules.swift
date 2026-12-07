@@ -7,7 +7,12 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .plan: "Plan"
-        case .mail: "Mail"
+        case .mail:
+            #if os(macOS) && BANANA_DIRECT && BANANA_UNRELEASED
+            "Messages"
+            #else
+            "Mail"
+            #endif
         case .body: "Body"
         case .notes: "Notes"
         case .library: "Library"

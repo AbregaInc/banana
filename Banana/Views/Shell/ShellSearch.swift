@@ -293,6 +293,9 @@ final class ShellSearch: ObservableObject {
             clear()
             #if !BANANA_PUBLIC
             Self.show(.mail)
+            #if os(macOS) && BANANA_DIRECT && BANANA_UNRELEASED
+            MacWhatsAppAccount.shared.scope = .email
+            #endif
             MailApplication.shared.start()
             let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
             mailSentences = [expression: words]
@@ -363,6 +366,9 @@ enum ShellMailOpener {
     }
 
     static func open(_ id: MailConversationID, scope: MailScope) {
+        #if os(macOS) && BANANA_DIRECT && BANANA_UNRELEASED
+        MacWhatsAppAccount.shared.scope = .email
+        #endif
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }
         session.switchTo(scope)

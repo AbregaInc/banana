@@ -257,7 +257,11 @@ struct MacRootView: View {
                         case .plan:      PlannerTab()
                         case .mail:
                             #if BANANA_UNRELEASED
+                            #if BANANA_DIRECT
+                            MacMessagesView().frame(minWidth: LayoutClass.regularWidth)
+                            #else
                             MailSection().frame(minWidth: LayoutClass.regularWidth)
+                            #endif
                             #else
                             ContentUnavailableView("Email is coming soon", systemImage: "envelope")
                             #endif
@@ -523,6 +527,15 @@ struct MacCommands: Commands {
     @ObservedObject private var booking = BookingCenter.shared
     @ObservedObject private var modules = ModuleStore.shared
 
+    private var newItemTitle: String {
+        if nav.section != .mail { return "New Event" }
+        #if BANANA_DIRECT && BANANA_UNRELEASED
+        return "New Email"
+        #else
+        return "New Message"
+        #endif
+    }
+
     var body: some Commands {
         SidebarCommands()
         #if BANANA_DIRECT
@@ -531,9 +544,12 @@ struct MacCommands: Commands {
         }
         #endif
         CommandGroup(replacing: .newItem) {
-            Button(nav.section == .mail ? "New Message" : "New Event") {
+            Button(newItemTitle) {
                 #if BANANA_UNRELEASED
                 if nav.section == .mail {
+                    #if BANANA_DIRECT
+                    MacWhatsAppAccount.shared.scope = .email
+                    #endif
                     MailSession.existing?.compose()
                     return
                 }

@@ -1,0 +1,212 @@
+#if os(macOS) && BANANA_DIRECT && BANANA_UNRELEASED
+import AppKit
+import Combine
+
+@MainActor
+final class MacWhatsAppAccount: ObservableObject {
+    static let shared = MacWhatsAppAccount()
+    enum Scope: Equatable { case all, email, whatsApp }
+    enum Connection: Equatable { case idle, linking, qr(String), online, offline, revoked, failed }
+    @Published var scope: Scope = .all
+    @Published var draftsOnly = false
+    @Published private(set) var draftChats: [String: WhatsAppChat] = [:]
+    @Published private(set) var connection: Connection = .idle
+    @Published private(set) var chats: [WhatsAppChat] = []
+    @Published private(set) var accountID = UserDefaults.standard.string(forKey: "whatsAppAccount")
+    @Published private(set) var previews: [String: String] = [:]
+    @Published private(set) var moreChats = false
+    @Published var listLimit = 50
+    @Published var selected: WhatsAppChat?
+    @Published private(set) var refreshID = 0
+    @Published private(set) var readFailed = false
+    private var process: Process?
+    @Published private(set) var sendingThreads: Set<String> = []
+    private var termination: NSObjectProtocol?
+    private var lastCheckpoint: String?
+    private var activeConnector: (account: String, module: WhatsAppModule)?
+    private let root = URL.applicationSupportDirectory.appending(path: "WhatsApp")
+
+    private init() {
+        if let accountID, let data = UserDefaults.standard.data(forKey: "whatsAppDraftChats:" + accountID) {
+            draftChats = (try? JSONDecoder().decode([String: WhatsAppChat].self, from: data)) ?? [:]
+        }
+        termination = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
+    }
+
+    private func configure(_ id: String) throws -> WhatsAppModule {
+        let store = root.appending(path: id)
+        try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let connector = WhatsAppModule(executable: Bundle.main.bundleURL.appending(path: "Contents/Helpers/wacli"),
+                                      store: try WhatsAppModule.socketStore(store))
+        activeConnector = (id, connector)
+        return connector
+    }
+
+    func resume() {
+        if process == nil, let accountID, connection == .idle {
+            if UserDefaults.standard.string(forKey: "whatsAppRevoked") == accountID { connection = .revoked }
+            else { launch(id: accountID, pairing: false) }
+        }
+    }
+
+    func connect() {
+        scope = .whatsApp
+        draftsOnly = false
+        if process != nil && connection != .revoked { return }
+        if let accountID, connection != .revoked { launch(id: accountID, pairing: false) }
+        else { launch(id: UUID().uuidString, pairing: true) }
+    }
+
+    func cancelPairing() {
+        stop()
+        connection = .idle
+        scope = .all
+    }
+
+    private func stop() {
+        if let process, process.isRunning { process.terminate() }
+        process = nil
+        activeConnector = nil
+    }
+
+    private func launch(id: String, pairing: Bool) {
+        stop()
+        do {
+            let connector = try configure(id)
+            let worker = try connector.process(for: pairing ? .pairInApp : .sync)
+            let pipe = Pipe()
+            worker.standardError = pipe
+            worker.standardOutput = FileHandle.nullDevice
+            try worker.run()
+            try? pipe.fileHandleForWriting.close()
+            process = worker
+            connection = .linking
+            Task {
+                do {
+                    for try await line in pipe.fileHandleForReading.bytes.lines {
+                        guard process === worker else { break }
+                        guard let event = try? JSONDecoder().decode(Event.self, from: Data(line.utf8)) else { continue }
+                        switch event.event {
+                        case "qr_code":
+                            if let code = event.data?["code"] { connection = .qr(code) }
+                        case "connected":
+                            if accountID != id {
+                                selected = nil
+                                chats = []
+                                previews = [:]
+                                listLimit = 50
+                                draftChats = [:]
+                                lastCheckpoint = nil
+                            }
+                            accountID = id
+                            UserDefaults.standard.set(id, forKey: "whatsAppAccount")
+                            connection = pairing ? .linking : .online
+                        case "disconnected", "stream_replaced": connection = .offline
+                        case "logged_out":
+                            connection = .revoked
+                            UserDefaults.standard.set(id, forKey: "whatsAppRevoked")
+                        default: break
+                        }
+                    }
+                } catch {}
+                if process === worker {
+                    await Task.detached { worker.waitUntilExit() }.value
+                    guard process === worker else { return }
+                    process = nil
+                    if pairing && accountID == id && worker.terminationStatus == 0 && connection != .revoked {
+                        launch(id: id, pairing: false)
+                    } else if connection != .revoked { connection = .failed }
+                }
+            }
+        } catch { connection = .failed }
+    }
+
+    private struct Event: Decodable {
+        let event: String
+        let data: [String: String]?
+        enum CodingKeys: String, CodingKey { case event, data }
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            event = try values.decode(String.self, forKey: .event)
+            data = try? values.decode([String: String].self, forKey: .data)
+        }
+    }
+
+    func read(_ action: WhatsAppAction, account: String) async throws -> Data {
+        guard accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
+        let command = try activeConnector.module.process(for: action)
+        return try await Task.detached(priority: .utility) {
+            let pipe = Pipe()
+            command.standardOutput = pipe
+            command.standardError = FileHandle.nullDevice
+            try command.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            command.waitUntilExit()
+            guard command.terminationStatus == 0 else { throw WhatsAppInbox.Failure.invalidResponse }
+            return data
+        }.value
+    }
+
+    func recordDraft(_ chat: WhatsAppChat, account: String, hasText: Bool) {
+        guard account == accountID, (draftChats[chat.id] != nil) != hasText else { return }
+        draftChats[chat.id] = hasText ? chat : nil
+        UserDefaults.standard.set(try? JSONEncoder().encode(draftChats), forKey: "whatsAppDraftChats:" + account)
+    }
+
+    func send(_ text: String, to jid: String, account: String) async {
+        let key = account + ":" + jid
+        let reply = WhatsAppReply(account: account, jid: jid)
+        guard connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin() else { return }
+        sendingThreads.insert(key)
+        defer { sendingThreads.remove(key) }
+        do {
+            let data = try await read(.send(jid, text), account: account)
+            guard try WhatsAppInbox.accepted(data, in: jid) else { return }
+            if reply.accepted(text: text), let chat = draftChats[jid] {
+                recordDraft(chat, account: account, hasText: false)
+            }
+            refreshID += 1
+        } catch {
+            return
+        }
+    }
+
+    private struct ChatCount: Decodable {
+        struct Row: Decodable {}
+        let data: [Row]?
+    }
+
+    func refresh(account: String, force: Bool = false) async {
+        do {
+            struct Journal: Decodable {
+                struct Page: Decodable { let next_checkpoint: String; let changes: [Change]? }
+                struct Change: Decodable {}
+                let data: Page
+            }
+            let checkpoint = lastCheckpoint
+            let changes = try await read(.changes(checkpoint: checkpoint), account: account)
+            let page = try JSONDecoder().decode(Journal.self, from: changes).data
+            guard accountID == account, !Task.isCancelled else { return }
+            if force || checkpoint == nil || !(page.changes ?? []).isEmpty || readFailed {
+                let chatData = try await read(.inboxChats(listLimit), account: account)
+                let updated = try WhatsAppInbox.chats(chatData)
+                let rawCount = try JSONDecoder().decode(ChatCount.self, from: chatData).data?.count ?? 0
+                let recent = try WhatsAppInbox.previews(await read(.recentTexts(100), account: account))
+                guard accountID == account, !Task.isCancelled else { return }
+                moreChats = rawCount >= listLimit
+                if recent != previews { previews = recent }
+                if updated != chats { chats = updated }
+                refreshID += 1
+            }
+            lastCheckpoint = page.next_checkpoint
+            readFailed = false
+        } catch {
+            if accountID == account && !Task.isCancelled { readFailed = true }
+        }
+    }
+}
+#endif

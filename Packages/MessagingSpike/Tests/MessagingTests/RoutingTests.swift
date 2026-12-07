@@ -49,3 +49,9 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(try command(.changes(checkpoint: nil)) == ["--read-only", "--json", "messages", "changes", "--checkpoint"])
     #expect(try command(.changes(checkpoint: "cursor")) == ["--read-only", "--json", "messages", "changes", "--since", "cursor"])
 }
+
+@Test func appPairsBeforeStartingTheSendCapableSyncProcess() throws {
+    #expect(try command(.pairInApp) == ["--events", "auth", "--qr-format", "text", "--idle-exit", "3s"])
+    #expect(try command(.earlier("123@g.us", "cursor")) ==
+        ["--read-only", "--json", "messages", "list", "--chat", "123@g.us", "--cursor", "cursor"])
+}
