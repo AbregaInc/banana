@@ -384,7 +384,7 @@ function synthesisRulesForTools(turnToolNames: ReadonlySet<string>, rawLatest = 
         unquoted,
       );
     parts.push(
-      'For calendar events, state the checked date range and time zone. Report any overlapping events from overlaps[] explicitly (titles, date, and overlapping time window) when checking for conflicts or double-bookings.' +
+      'For calendar events, state the checked date range and time zone. Use the provided local time field as written. Report any overlapping events from overlaps[] explicitly (titles, date, and overlapping time window) when checking for conflicts or double-bookings.' +
         (conflictOnlyQuery
           ? ' If overlaps[] is non-empty, summarize each conflict clearly and do not claim the day has no conflicts.'
           : ' When verifying expected dates and times, check BOTH directions: (1) check each requested date and start time against items[] (Confirmed ONLY if both date and start time match, Wrong time if the date exists at a different time, Missing if absent), AND (2) check EVERY item in items[] — any returned event on an unrequested date or duplicate slot MUST be listed under Extra.') +

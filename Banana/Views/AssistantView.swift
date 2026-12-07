@@ -245,16 +245,12 @@ struct AssistantView: View {
                     workspaceStack
                 }
                 .id(assistant.selected)
+                .defaultScrollAnchor(hasObject ? nil : .bottom, for: .initialOffset)
                 .accessibilityIdentifier("assistant.messages")
                 .scrollDismissesKeyboard(.interactively)
                 .background(DS.Palette.page)
-                .onChange(of: assistant.messages.count) { _, _ in
-                    if !assistant.hasSurface && (assistant.workspace?.allActions.isEmpty ?? true) {
-                        proxy.scrollTo("assistant.bottom", anchor: .bottom)
-                    }
-                }
                 .onChange(of: assistant.messages.last?.id) { _, id in
-                    if let id, assistant.messages.last?.agenda != nil { proxy.scrollTo(id, anchor: .top) }
+                    if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
                 }
                 .onChange(of: assistant.workspace?.allActions.map(\.id) ?? []) { _, ids in
                     if !ids.isEmpty { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
@@ -461,38 +457,7 @@ struct AssistantView: View {
 
     @ViewBuilder private func messageView(_ message: AssistantMessage) -> some View {
         if let agenda = message.agenda {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(agenda.heading).font(.headline)
-                Text(agenda.zoneLabel + (agenda.sampleData == true ? " · Sample data" : ""))
-                    .font(.caption).foregroundStyle(.secondary)
-                if agenda.items.isEmpty { Text("Nothing scheduled for this day.").foregroundStyle(.secondary) }
-                ForEach(Array(agenda.items.enumerated()), id: \.offset) { index, item in
-                    if index > 0 { Divider() }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(agenda.time(item)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                        Text(item.title).font(.body.weight(.medium))
-                        if let origin = item.startTimeZone, let destination = item.endTimeZone,
-                           !origin.isEmpty, !destination.isEmpty, origin != destination {
-                            if let start = agenda.sourceTime(item.start, zoneID: origin) {
-                                Text("Departure: " + start).font(.caption).foregroundStyle(.secondary)
-                            }
-                            if let end = agenda.sourceTime(item.end, zoneID: destination) {
-                                Text("Arrival: " + end).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                if let coverageNote = agenda.coverageNote, !coverageNote.isEmpty {
-                    Text(coverageNote).font(.caption).foregroundStyle(.secondary)
-                }
-                if agenda.hasMore { Text("More items are available in Plan.").font(.caption).foregroundStyle(.secondary) }
-                Button("Open Plan") { AssistantWorkspace.open(.plan) }
-            }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-            .textSelection(.enabled)
-            .accessibilityIdentifier("assistant.agenda")
+            AssistantAgendaReply(agenda: agenda).equatable()
         } else if let card = message.card {
             AssistantCardView(card: card, pickSlot: pickSlot)
             .equatable()
@@ -614,14 +579,64 @@ struct AssistantView: View {
 
 }
 
-private struct AssistantReplyText: View {
-    let text: String
+private struct AssistantAgendaReply: View, Equatable {
+    let agenda: AssistantAgenda
+    @Environment(\.locale) private var locale
 
-    init(_ text: String) { self.text = text }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.agenda == rhs.agenda }
 
     var body: some View {
-        Text((try? AttributedString(markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) ?? AttributedString(text))
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            AssistantReplyText(text, markdown: false)
+            Button {
+                AssistantWorkspace.open(.plan)
+            } label: {
+                Text("Open Plan").frame(minHeight: DS.Row.minHeight).contentShape(Rectangle())
+            }
+            .buttonStyle(.inline)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("assistant.agenda")
+    }
+
+    private var text: String {
+        let heading = agenda.heading + " · " + agenda.zoneLabel + (agenda.sampleData == true ? " · Sample data" : "")
+        let lines = agenda.items.map { item in
+            var line = "• \(agenda.time(item, locale: locale)) — \(item.title)"
+            if let origin = item.startTimeZone, let destination = item.endTimeZone, origin != destination,
+               !origin.isEmpty, !destination.isEmpty {
+                if let start = agenda.sourceTime(item.start, zoneID: origin) { line += "\n  Departure: " + start }
+                if let end = agenda.sourceTime(item.end, zoneID: destination) { line += "\n  Arrival: " + end }
+            }
+            return line
+        }
+        var paragraphs = [heading]
+        if !lines.isEmpty {
+            paragraphs.append(lines.joined(separator: "\n"))
+        } else {
+            paragraphs.append(agenda.isComplete == false
+                              ? "No events found in the available calendars." : "Nothing scheduled for this day.")
+        }
+        if let note = agenda.coverageNote, !note.isEmpty { paragraphs.append(note) }
+        if agenda.hasMore { paragraphs.append("More items are available in Plan.") }
+        return paragraphs.joined(separator: "\n\n")
+    }
+
+}
+
+private struct AssistantReplyText: View {
+    let text: String
+    let markdown: Bool
+
+    init(_ text: String, markdown: Bool = true) {
+        self.text = text
+        self.markdown = markdown
+    }
+
+    var body: some View {
+        let styled = markdown ? (try? AttributedString(markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) : nil
+        Text(styled ?? AttributedString(text))
             .font(.body)
             .lineSpacing(3)
             .textSelection(.enabled)

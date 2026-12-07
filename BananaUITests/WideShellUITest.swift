@@ -131,6 +131,29 @@ final class WideShellUITest: XCTestCase {
         shot("pad-land-rail-badge")
     }
 
+    func testDayPagingKeepsItsTargetsUpright() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch(["--tab", "plan", "--plan", "-planMode", "day"])
+        let period = app.descendants(matching: .any)["plan.mode"].firstMatch
+        let previous = app.buttons["plan.previous"]
+        let next = app.buttons["plan.next"]
+        let weather = app.buttons["plan.weather"]
+        let today = app.buttons["plan.today"]
+        let more = app.buttons["mobile.week.more"]
+        XCTAssertTrue(weather.waitForExistence(timeout: 10) && weather.isHittable)
+        let frames = [previous.frame, next.frame, weather.frame, more.frame]
+        let nextPoint = app.pointAtCenter(of: next)
+        let start = period.value as? String
+        for _ in 0..<2 {
+            let previousDate = period.value as? String
+            nextPoint.tap()
+            XCTAssertTrue(waitUntil { today.exists && period.value as? String != previousDate })
+            XCTAssertEqual([previous.frame, next.frame, today.frame, more.frame], frames)
+        }
+        today.tap()
+        XCTAssertTrue(waitUntil { !today.exists && period.value as? String == start })
+    }
+
     func testPagingUprightAndOnItsSide() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch(["--tab", "plan", "--plan", "-planMode", "week"])
@@ -151,11 +174,15 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue((title.value as? String)?.contains("\u{2013}") == true, "the week's dates: \(title.value ?? "")")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show all'")).firstMatch.exists,
                        "no list icon beside the day numbers")
+        let portraitWeather = app.buttons["plan.weather"]
+        XCTAssertTrue(portraitWeather.exists)
+        let portraitFrames = [previous.frame, next.frame, portraitWeather.frame]
         shot("pad-portrait-plan-week")
         next.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { today.exists && (title.value as? String) != start })
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Today' OR label BEGINSWITH 'Return to'")).count, 1)
         XCTAssertLessThanOrEqual(next.frame.maxX, today.frame.minX + 1)
+        XCTAssertEqual([previous.frame, next.frame, today.frame], portraitFrames)
         shot("pad-portrait-plan-next")
         today.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { (title.value as? String) == start && !today.exists && title.label.hasPrefix("Week") })
@@ -166,8 +193,12 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 5) && app.buttons["plan.previous"].exists, "back and forward on its side")
         XCTAssertEqual(next.label, "Next week")
         XCTAssertFalse(today.exists, "no Today on this week")
+        let landscapeWeather = app.buttons["plan.weather"]
+        XCTAssertTrue(landscapeWeather.exists)
+        let landscapeFrames = [previous.frame, next.frame, landscapeWeather.frame]
         next.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { today.exists })
+        XCTAssertEqual([previous.frame, next.frame, today.frame], landscapeFrames)
         today.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { !today.exists })
     }
@@ -247,13 +278,22 @@ final class WideShellUITest: XCTestCase {
         let step = week ? 7 : 1
         XCTAssertTrue(waitUntil(timeout: 5) { shows(0) }, "today on screen to start")
         let start = period.value as? String
-        next.tap()
+        let weather = app.buttons["plan.weather"]
+        XCTAssertTrue(weather.waitForExistence(timeout: 5))
+        let frames = [previous.frame, next.frame, weather.frame, period.frame]
+        let nextPoint = app.pointAtCenter(of: next)
+        nextPoint.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { shows(step) && !shows(0) }, "\u{203A} steps one \(unit)")
         XCTAssertTrue(waitUntil(timeout: 5) { today.exists })
         XCTAssertNotEqual(period.value as? String, start, "the picker names the dates on screen")
         XCTAssertEqual(count("label == 'Today' OR label BEGINSWITH 'Return to'"), 1, "one Today away from now")
-        XCTAssertLessThanOrEqual(previous.frame.maxX, today.frame.minX + 1)
-        XCTAssertLessThanOrEqual(today.frame.maxX, next.frame.minX + 1)
+        XCTAssertLessThanOrEqual(next.frame.maxX, today.frame.minX + 1)
+        XCTAssertEqual([previous.frame, next.frame, today.frame, period.frame], frames)
+        nextPoint.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { shows(2 * step) && !shows(step) })
+        XCTAssertEqual([previous.frame, next.frame, today.frame, period.frame], frames)
+        previous.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { shows(step) })
         previous.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { shows(0) && !today.exists }, "\u{2039} steps back")
         previous.tap()

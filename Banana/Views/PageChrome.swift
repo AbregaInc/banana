@@ -142,15 +142,12 @@ struct DateLine<Trailing: View>: View {
             }
 
             Spacer(minLength: 0)
-            trailing
-            if !isCurrent {
-                Button(home) { toCurrent() }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityLabel("Return to \(home.lowercased())")
-                    .accessibilityIdentifier("dateLine.home")
+            if isCurrent {
+                homeButton.hidden().accessibilityHidden(true)
+            } else {
+                homeButton.accessibilityIdentifier("dateLine.home")
             }
+            trailing
             arrow("chevron.right", "Next \(unit)") { step(1) }
                 .disabled(!canGoForward)
         }
@@ -163,6 +160,14 @@ struct DateLine<Trailing: View>: View {
             let delta = DateLineWording.step(forSwipe: horizontal)
             if delta < 0 || canGoForward { step(delta) }
         })
+    }
+
+    private var homeButton: some View {
+        Button(home) { toCurrent() }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel("Return to \(home.lowercased())")
     }
 
     private func arrow(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> some View {
@@ -512,11 +517,16 @@ struct PageTitleMenu<Items: View>: View {
     var subtitle: String? = nil
     var badge = 0
     var identifier = "page.title"
+    var fills = false
+    var labelWidth: CGFloat?
     @ViewBuilder var items: Items
 
     var body: some View {
         Menu { items } label: {
-            PageTitleLabel(title: title, subtitle: subtitle, badge: badge, chevron: true)
+            PageTitleLabel(title: title, subtitle: subtitle, badge: badge, chevron: true, fitsWidth: fills)
+                .frame(maxWidth: fills ? .infinity : nil)
+                .frame(width: labelWidth)
+                .contentShape(Rectangle())
         }
         .menuIndicator(.hidden)
         .tint(.primary)
@@ -542,6 +552,7 @@ private struct PageTitleLabel: View {
     let subtitle: String?
     let badge: Int
     let chevron: Bool
+    var fitsWidth = false
     @Environment(\.layoutClass) private var layoutClass
 
     var body: some View {
@@ -551,7 +562,10 @@ private struct PageTitleLabel: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.primary)
                 if let subtitle, layoutClass == .compact {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .minimumScaleFactor(fitsWidth ? 0.8 : 1)
                 }
             }
             .lineLimit(1)
@@ -573,7 +587,7 @@ private struct PageTitleLabel: View {
             }
         }
         .padding(.horizontal, DS.Space.xs)
-        .fixedSize()
+        .fixedSize(horizontal: !fitsWidth, vertical: true)
     }
 }
 

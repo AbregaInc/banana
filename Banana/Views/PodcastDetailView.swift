@@ -235,7 +235,12 @@ struct PodcastDetailView: View {
                         if current { player.togglePlayPause() }
                         else { player.playNext(in: podcast) }
                     } label: {
-                        Label(action, systemImage: current && player.isPlaying ? "pause.fill" : "play.fill")
+                        ZStack {
+                            Label("Play next", systemImage: "play.fill").opacity(current ? 0 : 1)
+                            Label("Pause", systemImage: "pause.fill").opacity(current && player.isPlaying ? 1 : 0)
+                            Label("Resume", systemImage: "play.fill").opacity(current && !player.isPlaying ? 1 : 0)
+                        }
+                        .accessibilityHidden(true)
                     }
                     .buttonStyle(.primary)
                     .accessibilityLabel(current ? action + " episode" : "Play next episode")
