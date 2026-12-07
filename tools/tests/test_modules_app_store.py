@@ -175,7 +175,7 @@ class ReleaseCheckTests(unittest.TestCase):
                                    capture_output=True, env={**os.environ, "SRCROOT": str(ROOT),
                                    "CODE_SIGN_ENTITLEMENTS": f"BananaMac/{host}.entitlements",
                                    "ENABLE_APP_SANDBOX": enabled, "EXPANDED_CODE_SIGN_IDENTITY": "-"})
-                    output = subprocess.check_output(["codesign", "-d", "--entitlements", "-", helper],
+                    output = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", helper],
                                                      stderr=subprocess.DEVNULL)
                     entitlements = plistlib.loads(output) if output else {}
                     self.assertEqual(bool(entitlements.get("com.apple.security.inherit")), expected)
