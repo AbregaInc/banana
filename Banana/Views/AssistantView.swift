@@ -562,10 +562,12 @@ struct AssistantView: View {
                     Label("Couldn’t finish", systemImage: "exclamationmark.circle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(DS.Palette.danger)
+                        .accessibilityIdentifier("assistant.message.error")
                     Text(message.text)
                         .textSelection(.enabled)
                 } else {
                     AssistantReplyText(message.text)
+                        .accessibilityIdentifier("assistant.message.\(message.role)")
                     if message.role == "assistant" {
                         AnswerRating(messageID: message.id, canBranch: message.canBranch == true,
                                      branchDisabled: conversationActionsDisabled) {
@@ -577,7 +579,6 @@ struct AssistantView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("assistant.message.\(message.role)")
         }
     }
 
