@@ -261,6 +261,10 @@ private struct ShellSidebarMailPlaces: View {
                     session.switchTo(MailSession.inbox)
                     open()
                 }
+                Button("All Mail") {
+                    messaging.scope = .email
+                    show(.inbox, account: nil)
+                }
                 ForEach(accounts) { account in
                     Button(account.shortName.isEmpty ? account.id : account.shortName) {
                         messaging.scope = .email
@@ -270,12 +274,15 @@ private struct ShellSidebarMailPlaces: View {
                 Divider()
                 if messaging.accountID != nil {
                     Button("WhatsApp") { messaging.scope = .whatsApp; messaging.draftsOnly = false; open() }
-                } else {
-                    Button("Link WhatsApp…") { messaging.connect(); open() }
+                }
+                if let source = session.source as? MailLiveSource {
+                    MessagesAddAccountMenu(source: source)
                 }
             } label: {
-                Text(messaging.scope == .whatsApp ? "WhatsApp" :
-                    (navigation.scope.account.flatMap { id in accounts.first { $0.id == id }?.shortName } ?? "All accounts"))
+                Text(messaging.scope.title(email: navigation.scope.account.map { id in
+                    guard let name = accounts.first(where: { $0.id == id })?.shortName, !name.isEmpty else { return id }
+                    return name
+                }))
             }
             .accessibilityLabel("Account")
             .accessibilityIdentifier("shell.mail.account")
@@ -334,7 +341,7 @@ private struct ShellSidebarMailPlaces: View {
             open()
             return
         }
-        messaging.scope = account == nil && (mailbox == .inbox || mailbox == .drafts) ? .all : .email
+        if mailbox != .inbox && mailbox != .drafts { messaging.scope = .email }
         messaging.draftsOnly = mailbox == .drafts
         #endif
         session.switchTo(MailScope(place: .mailbox(mailbox), account: account))

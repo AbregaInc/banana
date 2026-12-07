@@ -236,6 +236,13 @@ struct BananaApp: App {
     var body: some Scene {
         mainScene
         #if os(macOS)
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        Window("WhatsApp account", id: WhatsAppSetupWindow.id) {
+            WhatsAppSetupWindow()
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
+        #endif
         Settings {
             configured(SettingsView().toastHost())
         }

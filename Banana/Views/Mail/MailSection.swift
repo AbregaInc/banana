@@ -41,14 +41,6 @@ struct MailSection: View {
             }
         }
         .macToolbarActions {
-            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            Button {
-                let account = MacWhatsAppAccount.shared
-                if account.accountID == nil { account.connect() }
-                else { account.scope = .whatsApp; account.draftsOnly = false }
-            } label: { Label("WhatsApp account", systemImage: "bubble.left.and.bubble.right") }
-            .help("Open WhatsApp account")
-            #endif
             if let session = application.session { MailActionsMenu(session: session) }
         }
         #endif
@@ -97,7 +89,11 @@ struct MailAccountsMenuItems: View {
                 }
             }
         }
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        MessagesAddAccountMenu(source: source)
+        #else
         Button("Add account") { MailAccountActions.shared.add(source: source) }
+        #endif
         Button("Check mail") { source.checkNow() }
     }
 }

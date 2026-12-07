@@ -1,6 +1,22 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
+public enum MessagesAccountScope: Equatable {
+    case all, email, whatsApp
+
+    public func showsMailList(whatsAppLinked: Bool) -> Bool {
+        self == .email || (self == .all && !whatsAppLinked)
+    }
+
+    public func title(email: String?) -> String {
+        switch self {
+        case .all: "All accounts"
+        case .email: email ?? "All Mail"
+        case .whatsApp: "WhatsApp"
+        }
+    }
+}
+
 public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     public let jid: String
     public let name: String

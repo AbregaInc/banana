@@ -527,6 +527,9 @@ struct SettingsView: View {
         case .accounts:
             AnyView(Group {
                 googleCalendarSection
+                #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                WhatsAppSettingsSection()
+                #endif
                 bananaAccountSection
                 calendarCoverageSection
             })

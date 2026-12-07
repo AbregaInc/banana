@@ -5,9 +5,8 @@ import Combine
 @MainActor
 final class MacWhatsAppAccount: ObservableObject {
     static let shared = MacWhatsAppAccount()
-    enum Scope: Equatable { case all, email, whatsApp }
     enum Connection: Equatable { case idle, linking, qr(String), online, offline, revoked, failed }
-    @Published var scope: Scope = .all
+    @Published var scope: MessagesAccountScope = .all
     @Published var draftsOnly = false
     @Published private(set) var draftChats: [String: WhatsAppChat] = [:]
     @Published private(set) var connection: Connection = .idle
@@ -46,6 +45,11 @@ final class MacWhatsAppAccount: ObservableObject {
         return connector
     }
 
+    var isPairing: Bool {
+        guard let activeConnector else { return false }
+        return activeConnector.account != accountID
+    }
+
     func resume() {
         if process == nil, let accountID, connection == .idle {
             if UserDefaults.standard.string(forKey: "whatsAppRevoked") == accountID { connection = .revoked }
@@ -56,15 +60,20 @@ final class MacWhatsAppAccount: ObservableObject {
     func connect() {
         scope = .whatsApp
         draftsOnly = false
+        startConnection()
+    }
+
+    func startConnection() {
         if process != nil && connection != .revoked { return }
         if let accountID, connection != .revoked { launch(id: accountID, pairing: false) }
         else { launch(id: UUID().uuidString, pairing: true) }
     }
 
-    func cancelPairing() {
+    func cancelPairing(returnToInbox: Bool = true) {
         stop()
-        connection = .idle
-        scope = .all
+        if let accountID, UserDefaults.standard.string(forKey: "whatsAppRevoked") == accountID { connection = .revoked }
+        else { connection = .idle }
+        if returnToInbox { scope = .all }
     }
 
     private func stop() {

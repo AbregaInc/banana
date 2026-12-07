@@ -10,10 +10,10 @@ struct MacMessagesView: View {
 
     var body: some View {
         Group {
-            if account.scope == .email || (account.scope == .all && account.accountID == nil) {
+            if account.scope.showsMailList(whatsAppLinked: account.accountID != nil) {
                 MailSection()
             } else if account.scope == .whatsApp && account.accountID == nil {
-                WhatsAppLinkView(account: account)
+                WhatsAppLinkView(account: account, retry: account.connect, cancel: { account.cancelPairing() })
                     .macToolbarLeading { PageTitleText(title: "WhatsApp") }
             } else {
                 MacMessagesInbox(account: account, mail: account.scope == .all ? mail.session : nil)
@@ -33,8 +33,67 @@ struct MacMessagesView: View {
     }
 }
 
+struct MessagesAddAccountMenu: View {
+    let source: MailLiveSource
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+
+    var body: some View {
+        Menu("Add account") {
+            Button("Google") { MailAccountActions.shared.add(source: source) }
+            if account.accountID == nil {
+                Button("WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+            }
+        }
+    }
+}
+
+struct WhatsAppSettingsSection: View {
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Section("WhatsApp") {
+            if account.accountID == nil {
+                Button("Add WhatsApp account") { openWindow(id: WhatsAppSetupWindow.id) }
+            } else if account.connection == .revoked || account.connection == .failed {
+                Button("Reconnect WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+            } else {
+                LabeledContent("WhatsApp account", value: "Linked")
+            }
+        }
+        .task { account.resume() }
+    }
+}
+
+struct WhatsAppSetupWindow: View {
+    static let id = "whatsapp-account-setup"
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        WhatsAppLinkView(account: account, retry: account.startConnection, cancel: close)
+            .frame(width: 420, height: 400)
+            .onAppear { account.startConnection() }
+            .onChange(of: account.connection) { _, state in
+                if state == .online { close() }
+            }
+            .onChange(of: account.accountID) { _, id in
+                if id != nil { close() }
+            }
+            .onDisappear {
+                if account.isPairing { account.cancelPairing(returnToInbox: false) }
+            }
+    }
+
+    private func close() { dismissWindow(id: Self.id) }
+}
+
 private struct WhatsAppLinkView: View {
     @ObservedObject var account: MacWhatsAppAccount
+
+    let retry: () -> Void
+    let cancel: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
@@ -45,13 +104,13 @@ private struct WhatsAppLinkView: View {
                         .frame(width: 224, height: 224).padding(16).background(.white)
                 }
                 Text("In WhatsApp on your phone, open Linked Devices and scan this code.")
-                Button("Cancel") { account.cancelPairing() }
+                Button("Cancel", action: cancel)
             case .linking:
                 ProgressView("Connecting to WhatsApp…")
-                Button("Cancel") { account.cancelPairing() }
+                Button("Cancel", action: cancel)
             default:
                 if account.connection == .failed { Text("Couldn’t connect to WhatsApp.") }
-                Button("Link WhatsApp") { account.connect() }
+                Button("Link WhatsApp", action: retry)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,7 +159,7 @@ private struct MacMessagesInbox: View {
             } else if account.connection == .offline || account.connection == .linking {
                 Text("Connecting to WhatsApp…").foregroundStyle(.secondary).padding(8)
             }
-            if case .qr = account.connection { WhatsAppLinkView(account: account) }
+            if case .qr = account.connection { WhatsAppLinkView(account: account, retry: account.connect, cancel: { account.cancelPairing() }) }
             else {
                 if account.readFailed { Text("WhatsApp history couldn’t refresh. Trying again…").font(.caption) }
                 HSplitView {

@@ -73,3 +73,16 @@ import Testing
     #expect(reply.accepted(text: "Revision"))
     #expect(defaults.object(forKey: reply.draftKey) == nil)
 }
+
+@Test func accountFilterDistinguishesAllMailFromMixedMessages() {
+    for linked in [true, false] {
+        #expect(MessagesAccountScope.email.showsMailList(whatsAppLinked: linked))
+        #expect(!MessagesAccountScope.whatsApp.showsMailList(whatsAppLinked: linked))
+    }
+    #expect(!MessagesAccountScope.all.showsMailList(whatsAppLinked: true))
+    #expect(MessagesAccountScope.all.showsMailList(whatsAppLinked: false))
+    #expect(MessagesAccountScope.email.title(email: nil) == "All Mail")
+    #expect(MessagesAccountScope.email.title(email: "Work") == "Work")
+    #expect(MessagesAccountScope.all.title(email: "Work") == "All accounts")
+    #expect(MessagesAccountScope.whatsApp.title(email: "Work") == "WhatsApp")
+}
