@@ -73,12 +73,22 @@ final class MailOvernightDraftScheduler: ObservableObject {
             .merge(with: session.navigation.$composer.dropFirst().map { _ in () }).eraseToAnyPublisher()
         await runPass(night: night, source: source, isEditing: { session.composer?.host == $0 },
             invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider)
+        guard !Task.isCancelled, !accounts.isEmpty, clock() < night.end, ModuleStore.shared.includes(.email) else { return }
+        await MailVoiceAdapterManager.shared.runOvernightMaintenanceIfNeeded(source: source, accounts: accounts.sorted(), now: clock())
+    }
+
+    static func defaultCalendarAuthorized(account: String) -> Bool {
+        let normalized = account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let service = GoogleCalendarService.shared
+        return service.accounts.contains(where: { $0.id.lowercased() == normalized })
+            && !service.accountsNeedingReconnect.contains(normalized)
     }
 
     @available(macOS 26.0, *)
     func runPass(night: MailDraftNight, source: MailLiveSource, isEditing: (MailConversationID) -> Bool,
                  invalidations: AnyPublisher<Void, Never>, moduleEnabled: () -> Bool, makeProvider: () -> (([String: Any]) async throws -> String),
-                 makeWriter: (() -> MailAIModel)? = nil) async {
+                 makeWriter: (() -> MailAIModel)? = nil,
+                 calendarAuthorized: (String) -> Bool = MailOvernightDraftScheduler.defaultCalendarAuthorized) async {
         let suite = suiteName
         let clock = self.clock
         for account in accounts.sorted() {
@@ -107,8 +117,9 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     guard body != .notOnDevice else { continue }
                     func reviewed() { scan.processed.insert(latest.id); persist() }
                     let provider = makeProvider()
+                    let isCalendarAuthorized = calendarAuthorized(account)
                     let decision = try await MailAutomaticReplyEligibility.decide(conversation, ownerAddresses: addresses,
-                        body: body, for: latest.id, generate: { request in
+                        body: body, for: latest.id, calendarAuthorized: isCalendarAuthorized, generate: { request in
                             guard enabled(), !isEditing(conversation.id) else { throw CancellationError() }
                             try source.checkComposerEvidenceAccess(for: conversation.id)
                             let result = try await provider(request)

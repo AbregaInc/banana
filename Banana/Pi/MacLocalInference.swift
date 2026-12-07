@@ -40,6 +40,8 @@ final class MacLocalInference: ObservableObject {
         let topK: Int?
         var server: String? = nil
         var directToolUse: Bool? = nil
+        var loraAdapterDirectory: String? = nil
+        var loraAdapterDigest: String? = nil
         var engine: String { String(serverModel.split(separator: "/", maxSplits: 1).first ?? "") }
         var usesMlxServe: Bool { engine == "mlxserve" }
         var agent: [String: Any] {
@@ -51,7 +53,15 @@ final class MacLocalInference: ObservableObject {
             return dict
         }
     }
+    struct VoiceAdapterSelection: Equatable, Sendable {
+        let directory: String
+        let digest: String
+    }
+
     static let shared = MacLocalInference()
+    var resolveVoiceAdapter: ((_ modelID: String, _ revision: String) -> VoiceAdapterSelection?)?
+    var onVoiceAdapterLoadFailure: ((_ digest: String, _ reason: String) -> Void)?
+    var isGeneratingOrBusy: Bool { activeGenerations > 0 || generationBusy || startInFlight != nil }
     private let currentMemory: () -> MacInferenceMemory?
     private let now: () -> ContinuousClock.Instant
     private var retryAfter: ContinuousClock.Instant?
@@ -79,6 +89,75 @@ final class MacLocalInference: ObservableObject {
     static var supportsMlxServe: Bool {
         ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0))
             && mlxServeExecutable != nil
+    }
+
+    static var loraSupportProbeOverride: ((URL) -> Bool)?
+    private static var loraSupportCache: [String: Bool] = [:]
+
+    static func mlxServeSupportsLoRA(at executable: URL) -> Bool {
+        if let override = loraSupportProbeOverride {
+            return override(executable)
+        }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: executable.path)
+        let size = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let cacheKey = "\(executable.path)|\(mtime)|\(size)"
+        if let cached = loraSupportCache[cacheKey] {
+            return cached
+        }
+        let supported = probeMlxServeLoRA(at: executable)
+        loraSupportCache[cacheKey] = supported
+        return supported
+    }
+
+    static var supportsMlxServeLoRA: Bool {
+        guard supportsMlxServe, let executable = mlxServeExecutable else { return false }
+        return mlxServeSupportsLoRA(at: executable)
+    }
+
+    private static func probeMlxServeLoRA(at executable: URL) -> Bool {
+        let proc = Process()
+        proc.executableURL = executable
+        proc.arguments = ["--help"]
+        proc.environment = [
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "TMPDIR": NSTemporaryDirectory(),
+        ]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        let buffer = OSAllocatedUnfairLock(initialState: Data())
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+            } else {
+                buffer.withLock { $0.append(chunk) }
+            }
+        }
+        do {
+            try proc.run()
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            return false
+        }
+        let deadline = Date().addingTimeInterval(3.0)
+        while proc.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if proc.isRunning {
+            proc.terminate()
+            pipe.fileHandleForReading.readabilityHandler = nil
+            return false
+        }
+        proc.waitUntilExit()
+        pipe.fileHandleForReading.readabilityHandler = nil
+        let remaining = pipe.fileHandleForReading.readDataToEndOfFile()
+        let output = buffer.withLock { data -> String in
+            if !remaining.isEmpty { data.append(remaining) }
+            return String(decoding: data, as: UTF8.self)
+        }
+        return output.contains("--lora ")
     }
 
     static func mlxServeArguments(for config: Configuration, tokenEnv: String = "BANANA_WORKER_TOKEN") -> [String] {
@@ -109,6 +188,9 @@ final class MacLocalInference: ObservableObject {
             } else if modelType.hasPrefix("lfm2") {
                 args += ["--prefill-chunk", "256", "--ssm-checkpoint-stride", "256"]
             }
+        }
+        if let adapterDirectory = config.loraAdapterDirectory, !adapterDirectory.isEmpty {
+            args += ["--lora", adapterDirectory]
         }
         args += ["--api-key-env", tokenEnv, "--api-key-strict"]
         return args
@@ -146,6 +228,14 @@ final class MacLocalInference: ObservableObject {
                              promptCacheGiB: profile.promptCacheGiB, temperature: nil, topP: nil, topK: nil)
         configuration.server = server
         configuration.directToolUse = profile.directToolUse
+        if Self.supportsMlxServe,
+           let executable = Self.mlxServeExecutable,
+           store.tier == .large,
+           Self.mlxServeSupportsLoRA(at: executable),
+           let selection = resolveVoiceAdapter?(profile.modelId, manifest.revision) {
+            configuration.loraAdapterDirectory = selection.directory
+            configuration.loraAdapterDigest = selection.digest
+        }
         return configuration
     }
     struct MemoryUnavailable: LocalizedError, CustomStringConvertible {
@@ -435,6 +525,16 @@ final class MacLocalInference: ObservableObject {
     }
     private var generationQueue: [CancellableWaiter] = []
     private var generationBusy = false
+    private var pendingAdapterReload = false
+
+    func reloadForVoiceAdapterChange() {
+        if activeGenerations == 0 && !generationBusy && startInFlight == nil {
+            pendingAdapterReload = false
+            clearConfiguration()
+        } else {
+            pendingAdapterReload = true
+        }
+    }
 
     private(set) var configuration: Configuration?
     private var process: Process?
@@ -531,6 +631,11 @@ final class MacLocalInference: ObservableObject {
             if next.resume(with: .success(())) { return }
         }
         generationBusy = false
+        if activeGenerations == 0 && pendingAdapterReload {
+            pendingAdapterReload = false
+            clearConfiguration()
+            return
+        }
         if activeGenerations == 0 && process?.isRunning == true {
             scheduleIdleUnload()
         }
@@ -601,7 +706,62 @@ final class MacLocalInference: ObservableObject {
             }
             configuration = candidate
         }
-        guard let config = configuration else { return }
+        var attemptedLoRAFallback = false
+        while true {
+            guard let config = configuration else { return }
+            do {
+                try await launchAndAwaitReadiness(config: config)
+                return
+            } catch {
+                if error is CancellationError || error is MemoryUnavailable || stoppedForMemory || attemptedLoRAFallback {
+                    throw error
+                }
+                guard config.usesMlxServe,
+                      let failedAdapterDir = config.loraAdapterDirectory,
+                      !failedAdapterDir.isEmpty else {
+                    throw error
+                }
+                attemptedLoRAFallback = true
+                let failedDigest = config.loraAdapterDigest ?? failedAdapterDir
+                let reason = recentEngineLogExcerpt()
+                onVoiceAdapterLoadFailure?(failedDigest, reason)
+                logMemoryEvent("lora-fallback", detail: reason, modelId: config.modelId)
+                cleanupFailedChildForFallback()
+                configuration?.loraAdapterDirectory = nil
+                configuration?.loraAdapterDigest = nil
+            }
+        }
+    }
+
+    private func cleanupFailedChildForFallback() {
+        pressureEvents?.cancel()
+        pressureEvents = nil
+        memoryCheck?.cancel()
+        memoryCheck = nil
+        ready = false
+        stopping = false
+        stoppedForMemory = false
+        lastMemoryStopDetail = nil
+        if let old = process {
+            if old.isRunning {
+                kill(old.processIdentifier, SIGKILL)
+                old.waitUntilExit()
+            }
+            process = nil
+        }
+    }
+
+    private func recentEngineLogExcerpt() -> String {
+        let logURL = Self.directory.appendingPathComponent("engine.log")
+        guard let data = try? Data(contentsOf: logURL), !data.isEmpty else {
+            return "mlx-serve failed to start with voice adapter"
+        }
+        let text = String(decoding: data.suffix(512), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return "mlx-serve failed to start with voice adapter" }
+        return text.count <= 200 ? text : String(text.suffix(200))
+    }
+
+    private func launchAndAwaitReadiness(config: Configuration) async throws {
         try checkMemory(config)
         if ready && process?.isRunning == true { return }
         if process?.isRunning != true {
@@ -968,6 +1128,7 @@ final class MacLocalInference: ObservableObject {
     func stop() { stop(immediate: false) }
 
     func clearConfiguration() {
+        pendingAdapterReload = false
         stop(immediate: true)
         configuration = nil
         measuredWeights = nil
@@ -1007,6 +1168,11 @@ final class MacLocalInference: ObservableObject {
         }
     }
     #if DEBUG
+    func setConfigurationForVerification(_ config: Configuration?) {
+        clearConfiguration()
+        configuration = config
+    }
+
     func activeRequestCount() async throws -> Int {
         guard let config = configuration else { return 0 }
         let (data, response) = try await session.data(for: workerRequest(config, "/stats"))

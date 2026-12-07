@@ -10,7 +10,7 @@ extension MailAIModel {
         LocalModel.shared.refreshStatus()
         if let config = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(config) {
             return MailAIModel(provider: "mac-local", modelId: config.modelId, contextWindow: config.contextWindow,
-                         maxTokens: config.maxTokens, includeVoiceExemplars: LocalModel.shared.tier != .compact,
+                         maxTokens: config.maxTokens, includeVoiceExemplars: LocalModel.shared.tier != .compact && config.loraAdapterDirectory == nil,
                          generate: { try await MacLocalInference.shared.generate($0) })
         }
         #endif

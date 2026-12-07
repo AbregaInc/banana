@@ -453,6 +453,48 @@ final class MailComposerTests: XCTestCase {
         XCTAssertFalse(MailAutomaticReplyEligibility.canRevalidate(thread, ownerAddresses: [owner.address], body: body, for: message.id))
     }
 
+    func testAutomaticTriageInstructionsReflectCalendarAvailabilityAndOffThreadAction() async throws {
+        let h = Harness()
+        let loaded = await h.conversation("q3")
+        var thread = try XCTUnwrap(loaded)
+        var message = try XCTUnwrap(thread.messages.last)
+        let owner = try XCTUnwrap(message.to.first(where: { $0.isMe }))
+        message.to = [owner]
+        message.isAutoSubmitted = false
+        message.listName = nil
+        thread.messages = [message]
+        thread.unsubscribe = nil
+        thread.inInbox = true
+        thread.newestIsMine = false
+
+        let body = MailBody.text(
+            MailPlainText.text("Are you free Tuesday at 2pm to test the broken webhook?"),
+            quoteStartsAt: nil,
+            notices: []
+        )
+        var capturedInstructions: [String] = []
+        for authorized in [true, false] {
+            let decision = try await MailAutomaticReplyEligibility.decide(
+                thread,
+                ownerAddresses: [owner.address],
+                body: body,
+                for: message.id,
+                calendarAuthorized: authorized
+            ) { request in
+                capturedInstructions.append(request["instructions"] as? String ?? "")
+                let payload = ["action": authorized ? "draft" : "decision", "quote": authorized ? "Are you free Tuesday at 2pm" : ""]
+                let inner = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+                return String(decoding: try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": inner]]]), as: UTF8.self)
+            }
+            XCTAssertEqual(decision, authorized ? .candidate(message.id) : .abstain)
+        }
+        XCTAssertEqual(capturedInstructions.count, 2)
+        XCTAssertTrue(capturedInstructions[0].contains("a calendar lookup can supply availability when available"))
+        XCTAssertFalse(capturedInstructions[0].contains("Calendar lookup is unavailable right now"))
+        XCTAssertTrue(capturedInstructions[1].contains("Calendar lookup is unavailable right now"))
+        XCTAssertTrue(capturedInstructions[1].contains("off-thread fix, investigation, or external action"))
+    }
+
     func testReplyFromAnOpenImportedDraftLeavesItIntact() async throws {
         let h = Harness()
         let loaded = await h.conversation("q3")

@@ -1011,6 +1011,99 @@ class MailVoiceKTOUnitTests(unittest.TestCase):
         self.assertNotIn("HOLD:", REAL_MAIL_SYSTEM_PROMPT)
         self.assertIn("rough note", REAL_MAIL_SYSTEM_PROMPT)
 
+    def test_pi_voice_trainer_helpers_and_validation_checks(self) -> None:
+        import importlib.util
+
+        trainer_path = REPO_ROOT / "Banana" / "Pi" / "Resources" / "pi-voice-trainer.py"
+        spec = importlib.util.spec_from_file_location("pi_voice_trainer", trainer_path)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        prev_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            sys.dont_write_bytecode = prev_bytecode
+
+        replay = mod.build_tool_replay_records()
+        self.assertEqual(len(replay), 12)
+        for row in replay:
+            parsed = mod.parse_tool_json(row["completion"])
+            self.assertIsNotNone(parsed)
+            self.assertIn(parsed["tool"], mod.ALLOWED_TOOLS)
+
+        class FakeLayer:
+            experts = object()
+
+            def named_modules(self):
+                return [
+                    ("", self),
+                    ("self_attn.q_proj", object()),
+                    ("self_attn.k_proj", object()),
+                    ("self_attn.o_proj", object()),
+                    ("mlp.gate_proj", object()),
+                    ("mlp.up_proj", object()),
+                    ("mlp.down_proj", object()),
+                    ("experts.switch_glu.gate_proj", object()),
+                    ("router.proj", object()),
+                ]
+
+        class FakeModel:
+            layers = [FakeLayer()]
+
+        keys = mod.resolve_lora_keys(FakeModel())
+        self.assertEqual(
+            keys,
+            [
+                "self_attn.q_proj",
+                "self_attn.k_proj",
+                "self_attn.o_proj",
+                "mlp.gate_proj",
+                "mlp.up_proj",
+                "mlp.down_proj",
+            ],
+        )
+        self.assertTrue(all("experts" not in k and "router" not in k for k in keys))
+        self.assertEqual(mod.resolve_lora_keys(FakeModel(), "self_attn.q_proj,router.proj"), ["self_attn.q_proj"])
+
+        cfg = mod.build_adapter_config(num_layers=8, rank=8, scale=2.0, lora_keys=keys)
+        self.assertEqual(cfg["fine_tune_type"], "lora")
+        self.assertEqual(cfg["num_layers"], 8)
+        self.assertEqual(cfg["lora_parameters"]["rank"], 8)
+        self.assertEqual(cfg["lora_parameters"]["keys"], keys)
+
+        ok, reason = mod.check_adapter_weights_finite({"layers.0.self_attn.q_proj.lora_a": [[0.1, -0.2]]})
+        self.assertTrue(ok, reason)
+        bad_nan, bad_reason = mod.check_adapter_weights_finite({"layers.0.self_attn.q_proj.lora_a": [[float("nan"), 0.2]]})
+        self.assertFalse(bad_nan)
+        self.assertIn("non_finite_tensor", bad_reason)
+        bad_empty, empty_reason = mod.check_adapter_weights_finite({})
+        self.assertFalse(bad_empty)
+        self.assertEqual(empty_reason, "empty_adapter_weights")
+
+        good_verdict = mod.evaluate_validation_results(
+            True,
+            "ok",
+            '<|channel>thought\nchecking\n<channel|>{"tool": "check_time", "args": {"day": "wednesday", "start": "14:00"}}',
+            "Hi Sam,\nSounds good, thanks for confirming.",
+        )
+        self.assertTrue(good_verdict["passed"])
+        self.assertEqual(good_verdict["tool_name"], "check_time")
+
+        bad_tool = mod.evaluate_validation_results(True, "ok", "not json", "Hi Sam,\nSounds good.")
+        self.assertFalse(bad_tool["passed"])
+        self.assertIn("invalid_tool_json", bad_tool["reasons"])
+
+        bad_leak = mod.evaluate_validation_results(
+            True,
+            "ok",
+            '{"tool": "check_time", "args": {}}',
+            "Subject: Re: Hi\nWrite the first-person email reply",
+        )
+        self.assertFalse(bad_leak["passed"])
+        self.assertIn("reply_prompt_or_header_leak", bad_leak["reasons"])
+
 
 if __name__ == "__main__":
     unittest.main()

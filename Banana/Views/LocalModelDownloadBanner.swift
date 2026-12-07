@@ -102,6 +102,7 @@ struct LocalModelSettingsSection: View {
     @ObservedObject private var model = LocalModel.shared
     @ObservedObject private var inference = MacLocalInference.shared
     @State private var confirmingRemoval = false
+    @State private var confirmingVoiceReset = false
 
     private var engineLabel: String {
         guard model.preferredChoiceID != LocalModelSelectionPolicy.appleChoiceID,
@@ -194,7 +195,14 @@ struct LocalModelSettingsSection: View {
                 LabeledContent("Last response", value: metricsSummary(metrics))
                     .accessibilityIdentifier("localModel.settings.metrics")
             }
+
+            #if !BANANA_PUBLIC
+            if model.tier == .large && model.isReady {
+                LocalModelVoiceAdapterRows(confirmingVoiceReset: $confirmingVoiceReset)
+            }
+            #endif
         }
+        .modifier(LocalModelVoiceResetDialog(isPresented: $confirmingVoiceReset))
         .confirmationDialog(
             "Remove \(model.manifest?.name ?? "local model")?",
             isPresented: $confirmingRemoval,
@@ -207,6 +215,48 @@ struct LocalModelSettingsSection: View {
                 Text("Frees \(LocalModelDownloadPolicy.formatGigabytes(manifest.totalBytes)) GB. Banana uses Apple Intelligence until you download it again.")
             }
         }
+    }
+}
+
+#if !BANANA_PUBLIC
+private struct LocalModelVoiceAdapterRows: View {
+    @ObservedObject private var voiceAdapter = MailVoiceAdapterManager.shared
+    @Binding var confirmingVoiceReset: Bool
+
+    var body: some View {
+        Toggle("Personalize mail voice", isOn: Binding(
+            get: { voiceAdapter.state.enabled },
+            set: { voiceAdapter.setEnabled($0) }
+        ))
+        .accessibilityIdentifier("localModel.settings.voiceAdapter.toggle")
+        LabeledContent("Mail voice", value: voiceAdapter.statusLabel)
+            .accessibilityIdentifier("localModel.settings.voiceAdapter.status")
+        if voiceAdapter.state.active != nil {
+            Button("Reset Mail Voice…", role: .destructive) { confirmingVoiceReset = true }
+                .accessibilityIdentifier("localModel.settings.voiceAdapter.reset")
+        }
+    }
+}
+#endif
+
+private struct LocalModelVoiceResetDialog: ViewModifier {
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        #if !BANANA_PUBLIC
+        content.confirmationDialog(
+            "Reset personalized mail voice?",
+            isPresented: $isPresented,
+            titleVisibility: .visible
+        ) {
+            Button("Reset", role: .destructive) { MailVoiceAdapterManager.shared.resetAdapter() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes the trained voice adapter and uses the base model.")
+        }
+        #else
+        content
+        #endif
     }
 }
 #endif
