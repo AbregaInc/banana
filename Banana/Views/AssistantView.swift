@@ -57,7 +57,16 @@ struct AssistantView: View {
                         .navigationBarTitleDisplayMode(.inline)
                         #endif
                         .toolbar {
-                            ToolbarItem(placement: .automatic) { conversationControls }
+                            #if os(iOS)
+                            ToolbarItem(placement: .topBarTrailing) {
+                                conversationNavigation
+                            }
+                            .sharedBackgroundVisibility(.hidden)
+                            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                            ToolbarItem(placement: .topBarTrailing) { conversationOptions }
+                            #else
+                            ToolbarItem(placement: .primaryAction) { desktopConversationControls }
+                            #endif
                             if showsDoneButton {
                                 SheetClose { dismiss() }
                             }
@@ -78,6 +87,11 @@ struct AssistantView: View {
                             }
                         } label: {
                             HStack {
+                                if conversation.isBranch == true {
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel("Branched chat")
+                                }
                                 Text(conversation.title).lineLimit(2)
                                 Spacer()
                                 if conversation.id == assistant.selected { Image(systemName: "checkmark") }
@@ -175,24 +189,75 @@ struct AssistantView: View {
         restoreDraft()
     }
 
-    private var conversationControls: some View {
-        Menu {
-            if !assistant.messages.isEmpty || hasObject || !composerText.wrappedValue.isEmpty {
-                Button("New conversation", systemImage: "square.and.pencil") {
-                    Task {
-                        await assistant.newConversation()
-                        composerFocused = true
-                    }
-                }
-                .disabled(assistant.busy || assistant.sending)
-                .accessibilityIdentifier("assistant.new")
+    private var conversationActionsDisabled: Bool {
+        assistant.busy || assistant.sending || assistant.changingConversation
+    }
+
+    private var historyButton: some View {
+        Button { showingConversations = true } label: {
+            conversationLabel("History", icon: "clock.arrow.circlepath")
+        }
+        .disabled(conversationActionsDisabled)
+        .accessibilityIdentifier("assistant.conversations")
+    }
+
+    private var newButton: some View {
+        Button {
+            guard !assistant.messages.isEmpty || hasObject || eventContext != nil || !composerText.wrappedValue.isEmpty else {
+                composerFocused = true
+                return
             }
-            Button("Conversations", systemImage: "clock.arrow.circlepath") { showingConversations = true }
-                .disabled(assistant.busy || assistant.sending)
-                .accessibilityIdentifier("assistant.conversations")
-            Divider()
+            Task {
+                if await assistant.newConversation() { composerFocused = true }
+            }
+        } label: {
+            conversationLabel("New", icon: "square.and.pencil")
+        }
+        .disabled(conversationActionsDisabled)
+        .foregroundStyle(.primary)
+        .accessibilityLabel("New chat")
+        .accessibilityIdentifier("assistant.new")
+    }
+
+    private func conversationLabel(_ title: LocalizedStringKey, icon: String) -> some View {
+        HStack(spacing: DS.Space.xs) {
+            Image(systemName: icon)
+            Text(title)
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, DS.Space.s)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #else
+        .frame(minHeight: 36)
+        #endif
+        .contentShape(Rectangle())
+    }
+
+    private var conversationNavigation: some View {
+        HStack(spacing: 0) {
+            historyButton
+            newButton
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    #if os(macOS)
+    private var desktopConversationControls: some View {
+        HStack(spacing: DS.Space.s) {
+            conversationNavigation
+            conversationOptions
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+    }
+    #endif
+
+    private var conversationOptions: some View {
+        Menu {
             Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
-                .disabled(assistant.busy || !assistant.available || assistant.messages.isEmpty)
+                .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             if !assistant.isDiagnostic && assistant.isDesktopPaired {
                 Menu("Answer on", systemImage: assistant.usesDesktopPeer ? "desktopcomputer" : "iphone") {
@@ -215,12 +280,23 @@ struct AssistantView: View {
                         }
                     }
                 }
-                .disabled(assistant.busy || assistant.sending)
+                .disabled(conversationActionsDisabled)
                 .accessibilityIdentifier("assistant.model.location")
             }
             #endif
             ReportProblemMenuItem()
-        } label: { Image(systemName: "ellipsis") }
+        } label: {
+            Image(systemName: "ellipsis")
+                #if os(macOS)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+                #endif
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        #endif
         .accessibilityLabel("Conversation options")
         .accessibilityIdentifier("assistant.options")
     }
@@ -231,7 +307,12 @@ struct AssistantView: View {
                 HStack(spacing: 12) {
                     Text("Banana").font(.headline)
                     Spacer()
-                    conversationControls
+                    #if os(macOS)
+                    desktopConversationControls
+                    #else
+                    conversationNavigation
+                    conversationOptions
+                    #endif
                     Button(action: panelClose) { Image(systemName: "xmark") }
                         .accessibilityLabel("Close chat")
                         .accessibilityIdentifier("assistant.panel.close")
@@ -494,15 +575,23 @@ struct AssistantView: View {
                     Label("Couldn’t finish", systemImage: "exclamationmark.circle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(DS.Palette.danger)
+                        .accessibilityIdentifier("assistant.message.error")
                     Text(message.text)
                         .textSelection(.enabled)
                 } else {
                     AssistantReplyText(message.text)
-                    if message.role == "assistant" { AnswerRating(messageID: message.id) }
+                        .accessibilityIdentifier("assistant.message.\(message.role)")
+                    if message.role == "assistant" {
+                        AnswerRating(messageID: message.id, canBranch: message.canBranch == true,
+                                     branchDisabled: conversationActionsDisabled) {
+                            Task {
+                                if await assistant.branchConversation(from: message.id) { composerFocused = true }
+                            }
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("assistant.message.\(message.role)")
         }
     }
 
@@ -544,7 +633,7 @@ struct AssistantView: View {
     }
 
     private func submitPendingQuestion() {
-        guard let text = pendingQuestion, assistant.selected != nil, assistant.available, !assistant.busy, !assistant.sending else { return }
+        guard let text = pendingQuestion, assistant.selected != nil, assistant.available, !conversationActionsDisabled else { return }
         pendingQuestion = nil
         let owner = assistant.historyOwner, selection = assistant.selected
         Task {

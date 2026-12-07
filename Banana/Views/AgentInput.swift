@@ -27,7 +27,7 @@ struct AgentInputField: View {
     #endif
 
     private var canSend: Bool {
-        assistant.available && !assistant.sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        assistant.available && !assistant.sending && !assistant.changingConversation && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -112,7 +112,7 @@ struct AgentAskRow: View {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         Task {
-            await assistant.newConversation()
+            guard await assistant.newConversation() else { return }
             if await assistant.send(words) {
                 text = ""
                 focused = false
