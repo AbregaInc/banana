@@ -58,8 +58,11 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         return (display[..<boundary], display[display.index(after: boundary)...])
     }
 
+    public var isSticker: Bool { MediaType == "sticker" && !Revoked && !DeletedForMe }
+
     public var content: String? {
         if Revoked { return "Message deleted" }
+        if isSticker { return "Sticker" }
         let display = embeddedReply.map { String($0.response) } ?? DisplayText
         if let caption = MediaCaption, !caption.isEmpty { return caption }
         if !display.isEmpty && display != "(message)" { return display }
@@ -169,6 +172,10 @@ public enum WhatsAppInbox {
         }
         result.messages.reverse()
         return result
+    }
+
+    public static func isReactionEmoji(_ value: String) -> Bool {
+        value.count == 1 && value.unicodeScalars.contains { $0.properties.isEmoji && ($0.value > 127 || value.unicodeScalars.contains("\u{20E3}")) }
     }
 
     public static func acceptedReaction(_ data: Data, in chat: String, target: String, emoji: String) throws -> Bool {

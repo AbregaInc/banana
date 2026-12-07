@@ -63,3 +63,15 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
         try command(.react(chat: "123@g.us", message: "original", sender: "", emoji: "👍"))
     }
 }
+
+@Test func stickersDownloadTheExactMessageAndRecoverOnExplicitRetry() throws {
+    let direct = ["--json", "media", "download", "--chat", "123@g.us", "--id", "sticker"]
+    #expect(try command(.sticker(chat: "123@g.us", message: "sticker", recover: false)) == direct)
+    #expect(try command(.sticker(chat: "123@g.us", message: "sticker", recover: true)) == direct + ["--retry-on-phone"])
+    #expect(throws: WhatsAppFailure.self) { try command(.sticker(chat: "123@g.us", message: "", recover: false)) }
+}
+
+@Test func reactionsAcceptSingleUnicodeEmojiIncludingComposedSequences() {
+    for emoji in ["💚", "❤️", "👩🏽‍💻", "1️⃣", "🇨🇦"] { #expect(WhatsAppInbox.isReactionEmoji(emoji)) }
+    for text in ["", "1", "ab", "🙌🙌", "#"] { #expect(!WhatsAppInbox.isReactionEmoji(text)) }
+}

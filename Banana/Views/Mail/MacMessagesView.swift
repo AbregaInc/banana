@@ -265,7 +265,11 @@ private struct WhatsAppConversationView: View {
     @State private var reactionNotice: String?
     @State private var cursor: String?
     @State private var earlierPage: String?
-    @State private var loadingOlder = false
+    private struct PageRequest: Hashable { let refresh: Int; let cursor: String? }
+    @State private var newerReactions: [String: [String: String]] = [:]
+    private var recoveryNotices: [WhatsAppRecovery.Notice] {
+        account.recovery.notices.filter { account.names.key($0.chat) == account.names.key(chat.id) }
+    }
     @State private var notice: String?
     private var sending: Bool { account.sendingThreads.contains(accountID + ":" + chat.id) }
     @State private var drafting = false
@@ -286,23 +290,30 @@ private struct WhatsAppConversationView: View {
             Text(account.names.title(chat)).font(.headline)
             Divider()
             if earlierPage != nil {
-                Button("Back to latest") { earlierPage = nil; Task { await load() } }
+                Button("Back to latest") { newerReactions = [:]; earlierPage = nil }
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if let cursor {
                         Button("Earlier messages") {
-                            loadingOlder = true
-                            Task { await load(page: cursor); loadingOlder = false }
-                        }.disabled(loadingOlder)
+                            newerReactions = reactions
+                            earlierPage = cursor
+                        }
                     }
                     ForEach(messages) { message in
                         MacMessageBubble(message: message,
                             sender: message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName)),
                             quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
-                            canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil)) { emoji in
+                            canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
+                            recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
+                            loadSticker: { try await account.sticker(message, account: accountID, recover: $0) }) { emoji in
                                 Task { await react(emoji, to: message) }
                             }
+                    }
+                    if earlierPage == nil {
+                        ForEach(recoveryNotices.filter { notice in !messages.contains { $0.id == notice.id } }) { notice in
+                            WhatsAppRecoveryLabel(notice: notice, online: account.connection == .online)
+                        }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -332,7 +343,7 @@ private struct WhatsAppConversationView: View {
             }
         }
         .padding().frame(minWidth: 260)
-        .task(id: account.refreshID) { if earlierPage == nil { await load() } }
+        .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage)) { await load(page: earlierPage) }
     }
 
     private func load(page: String? = nil) async {
@@ -342,12 +353,11 @@ private struct WhatsAppConversationView: View {
             await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
             guard account.accountID == accountID, !Task.isCancelled else { return }
             account.rememberHistory(records)
-            let history = try WhatsAppInbox.timeline(data, in: chat.id, names: account.names, newer: page == nil ? [:] : reactions)
+            let history = try WhatsAppInbox.timeline(data, in: chat.id, names: account.names, newer: page == nil ? [:] : newerReactions)
             guard !Task.isCancelled else { return }
             cursor = history.cursor
             if quotes != history.quotes { quotes = history.quotes }
             if reactions != history.reactions { reactions = history.reactions }
-            earlierPage = page
             notice = nil
             if messages != history.messages { messages = history.messages }
         } catch { if !Task.isCancelled { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }

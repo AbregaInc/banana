@@ -14,6 +14,7 @@ public enum WhatsAppAction {
     case contacts, groups, linkedAccount
     case identities([String])
     case react(chat: String, message: String, sender: String, emoji: String)
+    case sticker(chat: String, message: String, recover: Bool)
     case send(String, String)
 }
 
@@ -81,6 +82,11 @@ public struct WhatsAppModule {
             guard !message.isEmpty, !chat.hasSuffix("@g.us") || !sender.isEmpty else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--json", "send", "react", "--to", chat, "--id", message, "--reaction", emoji]
             if !sender.isEmpty { arguments += ["--sender", sender] }
+        case let .sticker(chat, message, recover):
+            try validate(chat)
+            guard !message.isEmpty else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json", "media", "download", "--chat", chat, "--id", message]
+            if recover { arguments.append("--retry-on-phone") }
         case let .send(jid, text):
             try validate(jid)
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WhatsAppFailure.emptyReply }

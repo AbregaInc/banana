@@ -2,9 +2,14 @@ import AppKit
 import SwiftUI
 import Vision
 
+@MainActor final class Selection: ObservableObject {
+    @Published var selected = false
+    @Published var wideContent = false
+}
+
 struct Fixture: View {
     let messages: [WhatsAppText]
-    let selected: Bool
+    @ObservedObject var selection: Selection
 
     var body: some View {
         MacMessagesSplit {
@@ -15,7 +20,9 @@ struct Fixture: View {
                                    date: .now, unread: index < 3, isEmail: mail)
             }
         } reader: {
-            if selected {
+            if selection.wideContent {
+                Text(String(repeating: "Wide content ", count: 30)).fixedSize()
+            } else if selection.selected {
                 VStack(alignment: .leading) {
                     Text("Design group").font(.headline)
                     Divider()
@@ -38,7 +45,21 @@ struct Fixture: View {
 }
 
 @main struct Check {
-    @MainActor static func main() throws {
+    @MainActor static func main() async throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let data = Data(base64Encoded: "UklGRoQAAABXRUJQVlA4WAoAAAACAAAADwAADwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAA8AAA8AAHgAAAJWUDhMDwAAAC8PwAMABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAA8AAA8AAPAAAABWUDhMDwAAAC8PwAMABxDR//4HIqL/AQA=")!
+        try data.write(to: url)
+        let frames = try WhatsAppStickerFrames(url: url)
+        precondition(frames.count == 2)
+        let (first, delay) = try await frames.frame(0)
+        let (second, _) = try await frames.frame(1)
+        precondition(abs(delay - 0.12) < 0.005)
+        precondition((first.dataProvider?.data as Data?) != (second.dataProvider?.data as Data?))
+        try checkLayout()
+    }
+
+    @MainActor static func checkLayout() throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let texts = ["The updated screens are ready.", "Thanks, I’ll review them today."]
@@ -49,7 +70,8 @@ struct Fixture: View {
         let messages = try JSONDecoder().decode([WhatsAppText].self, from: JSONSerialization.data(withJSONObject: rows))
         for (width, height, selected) in [(918, 728, false), (918, 728, true), (640, 480, true)] {
             let bounds = NSRect(x: 0, y: 0, width: width, height: height)
-            let host = NSHostingView(rootView: Fixture(messages: messages, selected: selected))
+            let selection = Selection()
+            let host = NSHostingView(rootView: Fixture(messages: messages, selection: selection))
             let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: .darkAqua)
             window.contentView = host
@@ -57,6 +79,18 @@ struct Fixture: View {
             RunLoop.main.run(until: Date().addingTimeInterval(0.25))
             host.layoutSubtreeIfNeeded()
             func descendants(_ node: NSView) -> [NSView] { [node] + node.subviews.flatMap(descendants) }
+            func listWidth() -> CGFloat {
+                descendants(host).compactMap { $0 as? NSScrollView }.first!.bounds.width
+            }
+            let initialWidth = listWidth()
+            for (value, wide) in [(true, false), (true, true), (false, false), (true, true), (selected, false)] {
+                selection.selected = value
+                selection.wideContent = wide
+                RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+                host.layoutSubtreeIfNeeded()
+                precondition(abs(listWidth() - initialWidth) <= 1 && listWidth() <= CGFloat(width) * 0.52,
+                             "Selection moved the divider or squeezed the reader")
+            }
             let views = descendants(host)
             let scrolls = views.compactMap { $0 as? NSScrollView }
             guard let list = scrolls.first, list.bounds.height >= CGFloat(height) - 2 else {

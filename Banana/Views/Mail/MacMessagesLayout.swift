@@ -8,11 +8,11 @@ struct MacMessagesSplit<Conversations: View, Reader: View>: View {
     var body: some View {
         GeometryReader { viewport in
             HSplitView {
-                conversations
-                    .frame(minWidth: 190, idealWidth: MailArrangement.listWidth, maxWidth: .infinity)
+                Color.clear.overlay { conversations }
+                    .frame(minWidth: min(190, viewport.size.width * 0.4), idealWidth: MailArrangement.listWidth, maxWidth: max(1, viewport.size.width * 0.52))
                     .frame(height: viewport.size.height)
-                reader
-                    .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+                Color.clear.overlay { reader.frame(maxWidth: .infinity, maxHeight: .infinity) }.clipped()
+                    .frame(minWidth: max(0, viewport.size.width * 0.48 - 1), maxWidth: .infinity, maxHeight: .infinity)
                     .frame(height: viewport.size.height)
             }
             .frame(width: viewport.size.width, height: viewport.size.height)
@@ -51,63 +51,111 @@ struct MacConversationRow: View {
     }
 }
 
+struct WhatsAppRecoveryLabel: View {
+    let notice: WhatsAppRecovery.Notice
+    let online: Bool
+    var body: some View {
+        TimelineView(.explicit([notice.observed, notice.observed.addingTimeInterval(120)])) { tick in
+            Text(notice.label(online: online, now: tick.date)).italic().foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct MacMessageBubble: View {
     let message: WhatsAppText
     let sender: String
     var quote: WhatsAppInbox.Quote? = nil
     let reactions: [String: String]
     let canReact: Bool
+    var recoveryLabel: WhatsAppRecovery.Notice? = nil
+    var online = false
+    var loadSticker: ((Bool) async throws -> URL)? = nil
     let react: (String) -> Void
+    @State private var hovering = false
+    @FocusState private var reactionFocused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var choosingEmoji = false
+    @State private var customEmoji = ""
+
+    private var choices: some View {
+        Group {
+            ForEach(["👍", "❤️", "😂", "😮", "😢", "🙏"], id: \.self) { emoji in
+                Button(emoji) { react(emoji) }
+            }
+            Button("Choose emoji…") { customEmoji = ""; choosingEmoji = true }
+            if let mine = reactions["me"], !mine.isEmpty {
+                Divider()
+                Button("Remove my reaction") { react("") }
+            }
+        }
+    }
+
+    private var counts: [String: Int] {
+        reactions.values.filter { !$0.isEmpty }.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if message.FromMe { Spacer(minLength: 36) }
             VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 4) {
                 Text(sender).font(.caption).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 6) {
-                    if let quote {
-                        HStack(spacing: 7) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(quote.author ?? "Quoted message").font(.caption.weight(.semibold))
-                                Text(quote.excerpt).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                HStack(alignment: .center, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let quote {
+                            HStack(spacing: 7) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(quote.author ?? "Quoted message").font(.caption.weight(.semibold))
+                                    Text(quote.excerpt).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                .padding(.leading, 8)
                             }
-                            .padding(.leading, 8)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(Color.accentColor).frame(width: 3)
+                            }
+                            .accessibilityElement(children: .combine)
                         }
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(Color.accentColor).frame(width: 3)
+                        if message.isSticker, let loadSticker {
+                            MacWhatsAppSticker(load: loadSticker)
+                        } else if let content = message.content {
+                            Text(content).textSelection(.enabled)
+                        } else if let recoveryLabel {
+                            WhatsAppRecoveryLabel(notice: recoveryLabel, online: online)
+                        } else {
+                            Text(message.body).italic().foregroundStyle(.secondary)
                         }
-                        .accessibilityElement(children: .combine)
                     }
-                    if let content = message.content {
-                        Text(content).textSelection(.enabled)
-                    } else {
-                        Text(message.body).italic().foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(message.isSticker ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
+                                in: RoundedRectangle(cornerRadius: 10))
+                    if !message.Revoked && message.content != nil {
+                        Menu { choices } label: {
+                            Image(systemName: "face.smiling").frame(width: 24, height: 24)
+                        }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .focused($reactionFocused)
+                        .opacity(hovering || reactionFocused || voiceOver || choosingEmoji ? 1 : 0)
+                        .accessibilityLabel("React to message").help("React to message").disabled(!canReact)
+                        .popover(isPresented: $choosingEmoji) {
+                            VStack {
+                                TextField("Emoji", text: $customEmoji).frame(width: 110)
+                                Button("Emoji picker…") { NSApp.orderFrontCharacterPalette(nil) }
+                                Button("React") { react(customEmoji); choosingEmoji = false }
+                                    .disabled(!canReact || !WhatsAppInbox.isReactionEmoji(customEmoji))
+                            }.padding()
+                        }
                     }
                 }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
-                                in: RoundedRectangle(cornerRadius: 10))
-                if !message.Revoked {
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .contextMenu { if canReact && !message.Revoked && message.content != nil { choices } }
+                if !message.Revoked && !counts.isEmpty {
                     HStack(spacing: 5) {
-                        let counts = reactions.values.filter { !$0.isEmpty }.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
                         ForEach(counts.keys.sorted(), id: \.self) { emoji in
                             Button { react(reactions["me"] == emoji ? "" : emoji) } label: {
                                 Text("\(emoji) \(counts[emoji] ?? 0)").font(.caption).monospacedDigit()
                             }
-                            .accessibilityLabel("\(emoji), \(counts[emoji] ?? 0) reactions")
-                            .disabled(!canReact)
+                            .accessibilityLabel("\(emoji), \(counts[emoji] ?? 0) reactions").disabled(!canReact)
                         }
-                        Menu {
-                            ForEach(["👍", "❤️", "😂", "😮", "😢", "🙏"], id: \.self) { emoji in
-                                Button(emoji) { react(emoji) }
-                            }
-                            if let mine = reactions["me"], !mine.isEmpty {
-                                Divider()
-                                Button("Remove my reaction") { react("") }
-                            }
-                        } label: { Image(systemName: "face.smiling") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .accessibilityLabel("React to message").help("React to message").disabled(!canReact)
                     }
                 }
             }

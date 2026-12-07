@@ -22,9 +22,13 @@ final class MacWhatsAppAccount: ObservableObject {
     @Published private(set) var sendingThreads: Set<String> = []
     private var termination: NSObjectProtocol?
     @Published private(set) var names = WhatsAppNames()
+    private var stickerLoads: [String: Task<URL, Error>] = [:]
+    private var stickerLanes: [Task<URL, Error>?] = [nil, nil]
+    private var nextStickerLane = 0
     private var directoryTask: (account: String, task: Task<WhatsAppNames?, Never>)?
     private var checkedIdentities = Set<String>()
     private var lastContactRead = Date.distantPast
+    @Published private(set) var recovery = WhatsAppRecovery()
     private var lastCheckpoint: String?
     private var activeConnector: (account: String, module: WhatsAppModule)?
     private let root = URL.applicationSupportDirectory.appending(path: "WhatsApp")
@@ -102,10 +106,10 @@ final class MacWhatsAppAccount: ObservableObject {
                 do {
                     for try await line in pipe.fileHandleForReading.bytes.lines {
                         guard process === worker else { break }
-                        guard let event = try? JSONDecoder().decode(Event.self, from: Data(line.utf8)) else { continue }
+                        guard let event = try? JSONDecoder().decode(WhatsAppSyncEvent.self, from: Data(line.utf8)) else { continue }
                         switch event.event {
                         case "qr_code":
-                            if let code = event.data?["code"] { connection = .qr(code) }
+                            if let code = event.data?.code { connection = .qr(code) }
                         case "connected":
                             if accountID != id {
                                 selected = nil
@@ -117,10 +121,17 @@ final class MacWhatsAppAccount: ObservableObject {
                                 checkedIdentities.removeAll()
                                 lastContactRead = .distantPast
                                 lastCheckpoint = nil
+                                recovery = WhatsAppRecovery()
                             }
                             accountID = id
                             UserDefaults.standard.set(id, forKey: "whatsAppAccount")
                             connection = pairing ? .linking : .online
+                        case "warning":
+                            if accountID == id {
+                                var next = recovery
+                                next.observe(event, now: .now)
+                                if next != recovery { recovery = next }
+                            }
                         case "disconnected", "stream_replaced": connection = .offline
                         case "logged_out":
                             connection = .revoked
@@ -141,17 +152,6 @@ final class MacWhatsAppAccount: ObservableObject {
         } catch { connection = .failed }
     }
 
-    private struct Event: Decodable {
-        let event: String
-        let data: [String: String]?
-        enum CodingKeys: String, CodingKey { case event, data }
-        init(from decoder: Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            event = try values.decode(String.self, forKey: .event)
-            data = try? values.decode([String: String].self, forKey: .data)
-        }
-    }
-
     func read(_ action: WhatsAppAction, account: String) async throws -> Data {
         guard accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
         let command = try activeConnector.module.process(for: action)
@@ -165,6 +165,36 @@ final class MacWhatsAppAccount: ObservableObject {
             guard command.terminationStatus == 0 else { throw WhatsAppInbox.Failure.invalidResponse }
             return data
         }.value
+    }
+
+    func sticker(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
+        guard accountID == account, message.isSticker else { throw WhatsAppInbox.Failure.invalidResponse }
+        let key = account + ":" + message.ChatJID + ":" + message.id
+        if let pending = stickerLoads[key] { return try await pending.value }
+        let lane = nextStickerLane
+        nextStickerLane = (lane + 1) % stickerLanes.count
+        let previous = stickerLanes[lane]
+        let task = Task {
+            _ = await previous?.result
+            return try await fetchSticker(message, account: account, recover: recover)
+        }
+        stickerLanes[lane] = task
+        stickerLoads[key] = task
+        defer { stickerLoads[key] = nil }
+        return try await task.value
+    }
+
+    private func fetchSticker(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
+        struct Receipt: Decodable {
+            struct File: Decodable { let chat, id, path, media_type: String }
+            let success: Bool
+            let data: File?
+        }
+        let data = try await read(.sticker(chat: message.ChatJID, message: message.id, recover: recover), account: account)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        guard accountID == account, receipt.success, let file = receipt.data, file.chat == message.ChatJID,
+              file.id == message.id, file.media_type == "sticker" else { throw WhatsAppInbox.Failure.invalidResponse }
+        return URL(filePath: file.path)
     }
 
     func recordDraft(_ chat: WhatsAppChat, account: String, hasText: Bool) {
@@ -243,7 +273,16 @@ final class MacWhatsAppAccount: ObservableObject {
         }
     }
 
+    func reconcileRecovery(_ records: [WhatsAppText]) {
+        if !recovery.notices.isEmpty {
+            var next = recovery
+            next.reconcile(records, names: names)
+            if recovery != next { recovery = next }
+        }
+    }
+
     func rememberHistory(_ records: [WhatsAppText]) {
+        reconcileRecovery(records)
         var directory = names
         directory.rememberSenders(records, history: true)
         if directory != names { names = directory }
@@ -277,6 +316,7 @@ final class MacWhatsAppAccount: ObservableObject {
                 var directory = names
                 directory.rememberSenders(records)
                 if names != directory { names = directory }
+                reconcileRecovery(records)
                 let recent = try WhatsAppInbox.previews(recentData, names: names)
                 guard accountID == account, !Task.isCancelled else { return }
                 moreChats = rawCount >= listLimit
