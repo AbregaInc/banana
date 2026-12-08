@@ -4,6 +4,18 @@ import XCTest
 @MainActor
 final class MailComposerRecipientsTests: XCTestCase {
 
+    func testContactCardDraftUsesTheMessageAccountAndSelectedAddress() async throws {
+        let harness = MailWriteHarness()
+        let account = MailFixtureConversations.secondAccount
+        let recipient = MailFixtureConversations.sam
+        harness.session.begin(.new, from: account, recipient: recipient)
+        let composer = try XCTUnwrap(harness.composer)
+        await composer.waitForDraft()
+        XCTAssertEqual(composer.draft?.account, account)
+        XCTAssertEqual(composer.to.map(\.address), [recipient.address])
+        XCTAssertEqual(composer.focusRequest?.field, .subject)
+    }
+
     func testCcAndBccAreHiddenUntilAskedFor() async {
         let h = MailWriteHarness()
         let composer = await h.newMessage()
@@ -125,6 +137,18 @@ final class MailComposerRecipientsTests: XCTestCase {
         composer.cc = [MailFixtureConversations.jane]
         composer.remove(MailFixtureConversations.jane)
         XCTAssertEqual(composer.cc, [])
+    }
+
+    func testContactCardDraftUsesTheMessageAccountAndSelectedAddress() async throws {
+        let harness = MailWriteHarness()
+        let account = MailFixtureConversations.secondAccount
+        let recipient = MailFixtureConversations.sam
+        harness.session.begin(.new, from: account, recipient: recipient)
+        let composer = try XCTUnwrap(harness.composer)
+        await composer.waitForDraft()
+        XCTAssertEqual(composer.draft?.account, account)
+        XCTAssertEqual(composer.to.map(\.address), [recipient.address])
+        XCTAssertEqual(composer.focusRequest?.field, .subject)
     }
 
     func testCcAndBccAreKeptWithTheDraftAndGoOutWithTheMessage() async throws {

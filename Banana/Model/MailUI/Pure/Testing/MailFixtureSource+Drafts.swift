@@ -37,6 +37,10 @@ extension MailFixtureSource {
         draftNumber += 1
         let id = MailDraftID(raw: "draft-\(draftNumber)")
         var identity = accounts[0].identities[0]
+        if case let .new(account) = kind, let account,
+           let sender = accounts.first(where: { $0.id == account })?.identities.first {
+            identity = sender
+        }
         let mine = Set(accounts.flatMap(\.identities).map { $0.address.lowercased() })
         var draft = MailDraft(
             id: id, conversation: MailConversationID(account: identity.account, thread: "local:" + id.raw),

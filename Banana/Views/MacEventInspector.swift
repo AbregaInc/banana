@@ -93,10 +93,18 @@ struct MacEventInspectorView: View {
                             ForEach(attendees) { attendee in
                                 HStack(spacing: DS.Space.s) {
                                     statusIcon(attendee.responseStatus)
+                                    #if os(macOS) && BANANA_UNRELEASED
+                                    EntityNameButton(reference: .guest(email: attendee.email, name: attendee.displayName, organizer: attendee.isOrganizer, response: attendee.responseStatus)) {
+                                        Text(attendee.displayName ?? attendee.email)
+                                        .font(.system(size: 13))
+                                        .lineLimit(1)
+                                    }
+                                    #else
                                     Text(attendee.displayName ?? attendee.email)
                                         .font(.system(size: 13))
                                         .lineLimit(1)
                                         .textSelection(.enabled)
+                                    #endif
                                     if attendee.isOrganizer {
                                         Text("Organizer").font(.caption).foregroundStyle(DS.Palette.quietText)
                                     }

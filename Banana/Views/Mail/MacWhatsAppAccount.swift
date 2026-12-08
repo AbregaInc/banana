@@ -9,6 +9,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
               selected?.id != peer.id else { return nil }
         return { [weak self] in
             guard let self, self.accountID == id else { return }
+            MacNavigator.shared.section = .mail
+            if self.scope == .email { self.scope = .all }
+            self.draftsOnly = false
             self.selected = peer
         }
     }
@@ -16,7 +19,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     static let shared = MacWhatsAppAccount()
     enum Connection: Equatable { case idle, linking, qr(String), online, offline, revoked, failed }
     @Published var scope: MessagesAccountScope = .all
-    @Published var draftsOnly = false
+    @Published var draftsOnly = false { didSet { if draftsOnly != oldValue { selected = nil } } }
     @Published private(set) var draftChats: [String: WhatsAppChat] = [:]
     @Published private(set) var connection: Connection = .idle
     @Published private(set) var chats: [WhatsAppChat] = []

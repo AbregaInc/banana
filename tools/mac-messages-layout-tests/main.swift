@@ -81,13 +81,34 @@ struct Fixture: View {
         let other = WhatsAppMention(range: NSRange(location: 18, length: 12), jid: "999@lid", name: person.name)
         let repeated = MacWhatsAppText.formatted("Hi @Noor Haddad / @Noor Haddad", mentions: [person, other])
         precondition(repeated.runs.compactMap(\.link).compactMap { MacWhatsAppText.contact(for: $0, mentions: [person, other]) } == [person, other])
+        let address = EntityEndpoint.email("noor@plan.example")
+        let number = EntityEndpoint.phone("+1 (555) 010-0123")
+        let record = ContactEntity(id: "one", kind: .person, name: person.name, organization: "Plan",
+                                   methods: [.init(endpoint: address, label: "Work"), .init(endpoint: number, label: "Mobile")], thumbnail: nil)
+        let otherRecord = ContactEntity(id: "two", kind: .organization, name: "Plan", organization: "Plan",
+                                        methods: [.init(endpoint: number, label: "Work")], thumbnail: nil)
+        precondition(ContactEntity.unique([record, otherRecord], matching: .email("NOOR@plan.example")) == record)
+        precondition(ContactEntity.unique([record, otherRecord], matching: .phone("+15550100123")) == nil)
+        precondition(!record.matches(.phone("5550100123")) && EntityEndpoint.normalizedPhone("+1+23") == nil)
+        let guest = EntityReference.guest(email: address.value, name: nil, organizer: false, response: "tentative")
+        let mentioned = EntityReference(endpoint: .whatsApp(person.jid), name: person.name, context: "WhatsApp", phone: number.value)
+        let profiles = [guest, mentioned].map { EntityProfile(reference: $0, contact: record) }
+        precondition(profiles[0].id == profiles[1].id && profiles.allSatisfy { $0.methods.count == 2 })
+        precondition(guest.context == "Guest · Tentative" && mentioned.lookup == number)
+        precondition(EntityProfile(reference: guest, contact: nil).id != EntityProfile(reference: mentioned, contact: nil).id)
+        precondition(EntityProfile(reference: guest, contact: otherRecord).kind == .organization)
+        precondition(EntityContacts.preference(address) == EntityContacts.preference(.email("NOOR@plan.example")))
+        var unverified = guest
+        unverified.allowsMatching = false
+        let unresolved = await EntityContacts.resolve(unverified, override: record.id)
+        precondition(unresolved == nil)
         try checkLayout()
         try checkCard()
     }
 
     @MainActor static func checkCard() throws {
         let person = WhatsAppMention(range: .init(location: 0, length: 12), jid: "15550100123@s.whatsapp.net", name: "Noor Haddad")
-        let host = NSHostingView(rootView: MacContactCard(person: person, openChat: {}).background(Color(nsColor: .windowBackgroundColor)))
+        let host = NSHostingView(rootView: EntityCard(reference: EntityReference(endpoint: .whatsApp(person.jid), name: person.name, context: "WhatsApp", phone: person.phone, allowsMatching: false), openChat: {}).background(Color(nsColor: .windowBackgroundColor)))
         let size = host.fittingSize
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)

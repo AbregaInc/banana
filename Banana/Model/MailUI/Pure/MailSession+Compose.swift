@@ -84,7 +84,7 @@ extension MailSession {
         }
     }
 
-    func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil) {
+    func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil, from account: String? = nil, recipient: MailPerson? = nil) {
         guard allowsComposing else { explainComposingUnavailable(); return }
         let preferredAccount: String?
         switch scope.place {
@@ -92,7 +92,7 @@ extension MailSession {
         default: preferredAccount = scope.account
         }
         let composer = MailComposerModel(start: start, source: source, timers: timers, clock: clock,
-                                         device: deviceName, requestFocus: requestFocus, preferredAccount: preferredAccount,
+                                         device: deviceName, requestFocus: requestFocus, preferredAccount: account ?? preferredAccount,
                                          replyToMessage: replyToMessage)
         var isNew = false
         switch start {
@@ -101,7 +101,7 @@ extension MailSession {
         default: break
         }
         navigation.setComposer(composer, full: isNew)
-        composer.load()
+        composer.load(recipient: recipient)
     }
 
     func leaveNewMessage() {

@@ -205,7 +205,17 @@ struct GoogleCalendarEventView: View {
                     .labelsHidden()
                     .disabled(!canEdit)
                 if let source, source.access == .personalOnly {
+                    #if os(macOS) && BANANA_UNRELEASED
+                    if let organizer = source.attendees.first(where: \.isOrganizer) {
+                        LabeledContent("Organiser") {
+                            EntityNameButton(reference: .guest(email: organizer.email, name: organizer.displayName, organizer: true, response: organizer.responseStatus)) {
+                                Text(organizer.displayName ?? organizer.email)
+                            }
+                        }
+                    } else { LabeledContent("Organiser", value: organizerName ?? "Someone else") }
+                    #else
                     LabeledContent("Organiser", value: organizerName ?? "Someone else")
+                    #endif
                 }
                 if let source, source.canEdit {
                     Picker("Calendar", selection: $destinationCalendarInfoID) {
@@ -364,9 +374,17 @@ struct GoogleCalendarEventView: View {
                 let removed = removedGuests.contains(attendee.email.lowercased())
                 HStack(spacing: DS.Space.m) {
                     VStack(alignment: .leading, spacing: 2) {
+                        #if os(macOS) && BANANA_UNRELEASED
+                        EntityNameButton(reference: .guest(email: attendee.email, name: attendee.displayName, organizer: attendee.isOrganizer, response: attendee.responseStatus)) {
+                            Text(attendee.displayName ?? attendee.email)
+                            .strikethrough(removed)
+                            .foregroundStyle(removed ? .secondary : .primary)
+                        }
+                        #else
                         Text(attendee.displayName ?? attendee.email)
                             .strikethrough(removed)
                             .foregroundStyle(removed ? .secondary : .primary)
+                        #endif
                         if attendee.displayName != nil {
                             Text(attendee.email)
                                 .font(.caption)

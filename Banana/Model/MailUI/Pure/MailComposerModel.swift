@@ -194,7 +194,7 @@ final class MailComposerModel: ObservableObject {
         return .body
     }
 
-    func load() {
+    func load(recipient: MailPerson? = nil) {
         loading = Task { @MainActor [weak self] in
             guard let self else { return }
             let fetched = await self.fetch()
@@ -204,6 +204,7 @@ final class MailComposerModel: ObservableObject {
             }
             let typedWhileLoading = !self.rich.characters.isEmpty
             self.adopt(fetched.draft, fresh: fetched.fresh)
+            if let recipient { self.accept(recipient, into: .to); self.askForFocus(.subject) }
             if typedWhileLoading { self.edited() }
             await self.refreshReplyChoices()
             if self.isClosed { _ = self.finishClosing() }

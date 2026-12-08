@@ -1229,7 +1229,7 @@ targetTemplates:
         BananaPrivateCloudCompute: false
         NSMicrophoneUsageDescription: "Banana Beta records quick voice notes when you ask it to."
         NSCameraUsageDescription: "Banana Beta uses the camera only when you choose to photograph a meal or a supplement label, or scan a barcode."
-        NSContactsUsageDescription: "Banana Beta looks up the people you type when adding guests to an event, so \u201CLunch with Sam\u201D can invite the Sam you mean."
+        NSContactsUsageDescription: "Banana uses Contacts to suggest event guests and show saved contact details when you open a person in mail, calendar, or messages."
         NSRemindersFullAccessUsageDescription: "Banana reads your reminders on-device so it can schedule tasks onto your day."
         NSLocationWhenInUseUsageDescription: "Banana uses your location for your local forecast."
         NSSpeechRecognitionUsageDescription: "Banana transcribes downloaded episodes on your device."
@@ -1344,7 +1344,7 @@ targetTemplates:
         NSHealthUpdateUsageDescription: "Banana saves workouts to Apple Health and updates them when you trim a workout."
         NSMicrophoneUsageDescription: "Banana records quick voice notes when you ask it to."
         NSCameraUsageDescription: "Banana uses the camera only when you choose to photograph a meal or a supplement label, or scan a barcode."
-        NSContactsUsageDescription: "Banana looks up the people you type when adding guests to an event, so \u201CLunch with Sam\u201D can invite the Sam you mean."
+        NSContactsUsageDescription: "Banana uses Contacts to suggest event guests and show saved contact details when you open a person in mail, calendar, or messages."
         NSPhotoLibraryUsageDescription: "Banana looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
         BananaPrivateCloudCompute: false
         NSRemindersFullAccessUsageDescription: "Banana reads your reminders on-device so it can schedule tasks onto your day."

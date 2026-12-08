@@ -24,6 +24,7 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
     var senderIsMe: Bool
     var isSenderUnverified: Bool
     var face: MailFace
+    var to, cc: [MailPerson]
     var recipients: String
     var date: String
     var firstLine: String
@@ -55,6 +56,8 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
         var resolvedFace = MailFace(message.from)
         if message.isSenderUnverified { resolvedFace.address = "" }
         face = resolvedFace
+        to = message.to
+        cc = message.cc
         let names = message.to.map { person -> String in
             if person.isMe { return "me" }
             return person.name?.split(separator: " ").first.map(String.init) ?? person.address

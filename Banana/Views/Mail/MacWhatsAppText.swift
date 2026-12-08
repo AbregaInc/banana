@@ -110,14 +110,6 @@ struct MacWhatsAppRichText: View {
         }
     }
 }
-@MainActor protocol MacWhatsAppChatDirectory: AnyObject {
-    func openDirectChat(for jid: String) -> (() -> Void)?
-}
-
-extension EnvironmentValues {
-    @Entry var whatsAppDirectory: (any MacWhatsAppChatDirectory)?
-}
-
 private struct MacMentionLinks: ViewModifier {
     let mentions: [WhatsAppMention]
     @Environment(\.whatsAppDirectory) private var directory
@@ -147,49 +139,6 @@ extension MacWhatsAppText {
     }
 }
 
-struct MacContactCard: View {
-    let person: WhatsAppMention
-    var openChat: (() -> Void)?
-
-    private var initials: String {
-        guard person.name != "You", person.name != "Unknown contact", person.name != person.phone else { return "" }
-        let words = person.name.split(whereSeparator: \.isWhitespace)
-        return [words.first, words.count > 1 ? words.last : nil].compactMap { $0?.first.map(String.init) }.joined().uppercased()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(Color.accentColor.opacity(0.14))
-                    if initials.isEmpty { Image(systemName: "person.fill") }
-                    else { Text(verbatim: initials).font(.headline) }
-                }
-                .foregroundStyle(Color.accentColor).frame(width: 40, height: 40).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: person.name).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    Text("WhatsApp").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if let phone = person.phone {
-                HStack {
-                    Label(phone, systemImage: "phone").textSelection(.enabled)
-                    Spacer()
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(phone, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(.borderless).help("Copy phone number").accessibilityLabel("Copy phone number")
-                }
-            }
-            if let openChat {
-                Button(action: openChat) { Label("Open chat", systemImage: "bubble.left") }
-            }
-        }
-        .padding(16).frame(width: 252, alignment: .leading)
-    }
-}
-
 private struct MacMentionRequest: Identifiable {
     let id = UUID()
     let person: WhatsAppMention
@@ -214,7 +163,7 @@ private struct MacMentionPresenter: NSViewRepresentable {
         view.popover?.close()
         let popover = NSPopover()
         let action = request.openChat.map { open in { [weak popover] in popover?.close(); open() } }
-        popover.contentViewController = NSHostingController(rootView: MacContactCard(person: request.person, openChat: action))
+        popover.contentViewController = NSHostingController(rootView: EntityCard(reference: EntityReference(endpoint: .whatsApp(request.person.jid), name: request.person.name, context: "WhatsApp", phone: request.person.phone), openChat: action, close: { [weak popover] in popover?.close() }))
         popover.behavior = .transient
         let point = request.screenPoint.map { view.convert(window.convertPoint(fromScreen: $0), from: nil) }
         let rect = point.flatMap { view.bounds.contains($0) ? NSRect(origin: $0, size: NSSize(width: 1, height: 1)) : nil }

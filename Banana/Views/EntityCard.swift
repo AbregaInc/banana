@@ -1,0 +1,173 @@
+#if os(macOS) && BANANA_UNRELEASED
+import SwiftUI
+import ContactsUI
+import Contacts
+
+@MainActor protocol MacWhatsAppChatDirectory: AnyObject {
+    func openDirectChat(for jid: String) -> (() -> Void)?
+}
+
+extension EnvironmentValues {
+    @Entry var whatsAppDirectory: (any MacWhatsAppChatDirectory)?
+}
+
+struct EntityNameButton<Title: View>: View {
+    let reference: EntityReference
+    var email: ((String) -> Void)? = nil
+    @ViewBuilder var title: () -> Title
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: { title() }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows contact card")
+            .popover(isPresented: $showing) {
+                EntityCard(reference: reference, email: email, close: { showing = false })
+                    .id(reference)
+            }
+    }
+}
+
+struct EntityCard: View {
+    let reference: EntityReference
+    var email: ((String) -> Void)? = nil
+    var openChat: (() -> Void)? = nil
+    var close: () -> Void = {}
+    @Environment(\.whatsAppDirectory) private var directory
+    @Environment(\.openURL) private var openURL
+    @State private var entity: ContactEntity?
+    @State private var revision = 0
+    @State private var expanded = false
+    @State private var permission = CNContactStore.authorizationStatus(for: .contacts)
+
+    private var profile: EntityProfile { EntityProfile(reference: reference, contact: entity) }
+
+    private func changeLink(_ id: String?) {
+        UserDefaults.standard.set(id, forKey: EntityContacts.preference(reference.endpoint))
+        entity = nil
+        revision += 1
+    }
+
+    private func sendEmail(_ address: String) {
+        close()
+        if let email { email(address) }
+        else {
+            var components = URLComponents()
+            components.scheme = "mailto"
+            components.percentEncodedPath = address.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "@.-_+"))) ?? ""
+            if let url = components.url { openURL(url) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Group {
+                    if let data = entity?.thumbnail, let image = NSImage(data: data) {
+                        Image(nsImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: profile.kind == .organization ? "building.2.fill" : "person.fill")
+                            .foregroundStyle(Color.accentColor).frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.accentColor.opacity(0.12))
+                    }
+                }.frame(width: 40, height: 40).clipShape(Circle()).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: profile.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    if let entity, entity.kind == .person, !entity.organization.isEmpty {
+                        Text(verbatim: entity.organization).font(.subheadline)
+                    }
+                    Text(verbatim: reference.context).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            let fields = profile.methods
+            if !fields.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 9) {
+                        ForEach(Array(fields.prefix(expanded ? fields.count : 2)), id: \.endpoint.key) { field in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(verbatim: field.label).font(.caption).foregroundStyle(.secondary)
+                                    Text(verbatim: field.endpoint.value).textSelection(.enabled)
+                                }
+                                Spacer()
+                                if case let .email(address) = field.endpoint {
+                                    Button { sendEmail(address) } label: { Image(systemName: "envelope") }
+                                        .help("Email " + address).accessibilityLabel("Email " + address)
+                                }
+                                if openChat == nil, case let .phone(value) = field.endpoint,
+                                   let number = EntityEndpoint.normalizedPhone(value),
+                                   let chat = directory?.openDirectChat(for: String(number.dropFirst()) + "@s.whatsapp.net") {
+                                    Button { close(); chat() } label: { Image(systemName: "bubble.left") }
+                                        .help("Open chat with " + value).accessibilityLabel("Open chat with " + value)
+                                }
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(field.endpoint.value, forType: .string)
+                                } label: { Image(systemName: "doc.on.doc") }
+                                .help("Copy " + field.label).accessibilityLabel("Copy " + field.endpoint.value)
+                            }.buttonStyle(.borderless)
+                        }
+                    }.padding(.vertical, 2)
+                }.frame(maxHeight: 210).fixedSize(horizontal: false, vertical: true)
+                if fields.count > 2 {
+                    Button(expanded ? "Show less" : "Show all contact methods") { expanded.toggle() }
+                }
+            }
+            if let openChat { Button { close(); openChat() } label: { Label("Open chat", systemImage: "bubble.left") } }
+            if reference.allowsMatching {
+                if let entity {
+                    HStack {
+                        Button("Open in Contacts") {
+                            var components = URLComponents()
+                            components.scheme = "addressbook"
+                            components.percentEncodedHost = entity.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-")))
+                            if let url = components.url { openURL(url) }
+                        }
+                        Spacer()
+                        Button("Unlink") { changeLink("") }
+                    }.buttonStyle(.link)
+                } else if permission == .notDetermined {
+                    Button("Use Contacts…") {
+                        Task {
+                            _ = try? await CNContactStore().requestAccess(for: .contacts)
+                            permission = CNContactStore.authorizationStatus(for: .contacts)
+                            revision += 1
+                        }
+                    }
+                } else if permission == .authorized {
+                    EntityContactPicker { changeLink($0) }
+                }
+            }
+        }
+        .padding(16).frame(width: 288, alignment: .leading)
+        .task(id: revision) {
+            let match = await EntityContacts.resolve(reference, override: UserDefaults.standard.string(forKey: EntityContacts.preference(reference.endpoint)))
+            if !Task.isCancelled { entity = match }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .CNContactStoreDidChange)) { _ in
+            permission = CNContactStore.authorizationStatus(for: .contacts)
+            entity = nil
+            revision += 1
+        }
+    }
+}
+
+private struct EntityContactPicker: NSViewRepresentable {
+    let select: (String) -> Void
+    final class Coordinator: NSObject, CNContactPickerDelegate {
+        let picker = CNContactPicker()
+        var select: (String) -> Void
+        init(_ select: @escaping (String) -> Void) { self.select = select }
+        @objc func choose(_ button: NSButton) {
+            picker.delegate = self
+            picker.showRelative(to: button.bounds, of: button, preferredEdge: .minY)
+        }
+        func contactPicker(_ picker: CNContactPicker, didSelect contact: CNContact) { select(contact.identifier) }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(select) }
+    func makeNSView(context: Context) -> NSButton {
+        NSButton(title: "Link to contact…", target: context.coordinator, action: #selector(Coordinator.choose(_:)))
+    }
+    func updateNSView(_ button: NSButton, context: Context) { context.coordinator.select = select }
+}
+#endif

@@ -222,7 +222,6 @@ private struct MacMessagesInbox: View {
             }
         }
         .onChange(of: account.draftsOnly) {
-            account.selected = nil
             selectedEmail = nil
         }
         .task(id: MailSubscription(session: mail.map(ObjectIdentifier.init), drafts: account.draftsOnly, limit: account.listLimit)) {
@@ -250,6 +249,10 @@ private struct MixedEmailReader: View {
             } else {
                 ContentUnavailableView("Select a conversation", systemImage: "envelope")
             }
+        }
+        .sheet(isPresented: Binding(get: { navigation.composer.map { $0.host == nil } ?? false },
+                                    set: { if !$0 { session.closeComposer() } })) {
+            if let composer = navigation.composer { MailComposerSheet(session: session, model: composer) }
         }
         .onChange(of: navigation.open) { _, open in selection = open }
     }

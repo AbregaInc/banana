@@ -495,26 +495,44 @@ struct MailMessageCard: View {
         }
     }
 
+    private var senderLabel: some View {
+        HStack(spacing: DS.Space.xs) {
+            Text(message.sender)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if message.isSenderUnverified {
+                Text("Unverified")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DS.Palette.warning)
+                    .padding(.horizontal, DS.Space.s)
+                    .padding(.vertical, DS.Space.hair)
+                    .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
+                    .accessibilityIdentifier("mail.sender.unverified." + message.id.message)
+            }
+        }
+    }
+
     private var header: some View {
         HStack(spacing: DS.Space.xs) {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline) {
-                    Button { session?.askForDetails(toggles: false) } label: {
-                        HStack(spacing: DS.Space.xs) {
-                            Text(message.sender)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if message.isSenderUnverified {
-                                Text("Unverified")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(DS.Palette.warning)
-                                    .padding(.horizontal, DS.Space.s)
-                                    .padding(.vertical, DS.Space.hair)
-                                    .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
-                                    .accessibilityIdentifier("mail.sender.unverified." + message.id.message)
-                            }
+                    #if os(macOS) && BANANA_UNRELEASED
+                    EntityNameButton(reference: .init(endpoint: .email(message.senderAddress), name: message.sender,
+                        context: message.isSenderUnverified ? "Unverified sender" : "From", allowsMatching: !message.isSenderUnverified),
+                        email: composeContact) {
+                        senderLabel
+                    }
+                    .accessibilityIdentifier("mail.sender." + message.id.message)
+                    .contextMenu {
+                        Button("Message details") { session?.askForDetails(toggles: false) }
+                        if MailAddressRules.isValid(message.senderAddress) {
+                            Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
                         }
+                    }
+                    #else
+                    Button { session?.askForDetails(toggles: false) } label: {
+                        senderLabel
                     }
                     .buttonStyle(.plain)
                     .disabled(session == nil)
@@ -525,6 +543,7 @@ struct MailMessageCard: View {
                             Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
                         }
                     }
+                    #endif
                     Spacer(minLength: DS.Space.s)
                     Text(message.date)
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -532,9 +551,18 @@ struct MailMessageCard: View {
                         .textSelection(.enabled)
                 }
                 HStack {
+                    #if os(macOS) && BANANA_UNRELEASED
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 4) {
+                            recipientNames(message.to, role: "To")
+                            recipientNames(message.cc, role: "Cc")
+                        }
+                    }.scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
+                    #else
                     Text(message.recipients)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         .textSelection(.enabled)
+                    #endif
                     Spacer()
                     if hasOriginal {
                         Button("Original") { showsOriginal = true }
@@ -560,6 +588,28 @@ struct MailMessageCard: View {
             }
         }
     }
+
+    #if os(macOS) && BANANA_UNRELEASED
+    @ViewBuilder private func recipientNames(_ people: [MailPerson], role: String) -> some View {
+        if !people.isEmpty {
+            Text(verbatim: role)
+            ForEach(Array(people.enumerated()), id: \.offset) { index, person in
+                let name = person.name ?? person.address
+                EntityNameButton(reference: .init(endpoint: .email(person.address), name: name, context: role), email: composeContact) {
+                    Text(verbatim: (person.isMe ? "me" : name) + (index < people.count - 1 ? "," : ""))
+                }
+            }
+        }
+    }
+
+    private func composeContact(_ address: String) {
+        guard let session, MailAddressRules.isValid(address) else { return }
+        guard session.allowsComposing else { session.explainComposingUnavailable(); return }
+        session.closeComposer()
+        session.begin(.new, from: message.id.account,
+                      recipient: MailPerson(name: nil, address: address, isMe: false, isKnown: false, fromTheirMail: false))
+    }
+    #endif
 
     private var pictureContext: MailPictureContext {
         let source = session?.source, id = message.id

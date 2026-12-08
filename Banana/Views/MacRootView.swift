@@ -300,6 +300,9 @@ struct MacRootView: View {
                         guard let raw = notice.object as? String, let section = AppSection(rawValue: raw) else { return }
                         if section == .settings { openSettings() } else { nav.section = section }
                     }
+                    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                    .environment(\.whatsAppDirectory, MacWhatsAppAccount.shared)
+                    #endif
                     .environment(\.wideShell, true)
                     .overlay(alignment: .top) { ShellWideResults(section: nav.section) }
                     .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
