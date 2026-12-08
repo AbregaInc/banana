@@ -5,13 +5,12 @@ const bananaChatTail = "SELECT max(ts) FROM messages WHERE chat_jid=NEW.chat_jid
 const bananaOrderTrigger = `CREATE TRIGGER IF NOT EXISTS banana_edit_order_v1 AFTER UPDATE OF ts, edited_ts ON messages
 WHEN NEW.edited=1 AND NEW.ts>0 AND OLD.ts>0 AND NEW.deleted_at IS NULL AND
  (NEW.ts>OLD.ts OR (NEW.edited_ts>0 AND NEW.ts>NEW.edited_ts) OR NEW.ts<OLD.ts OR
-  (NEW.edited_ts>NEW.ts AND NEW.edited_ts=(SELECT last_message_ts FROM chats WHERE jid=NEW.chat_jid)) OR
-  (NEW.content_ts>NEW.ts AND NEW.content_ts=(SELECT last_message_ts FROM chats WHERE jid=NEW.chat_jid)))
+  (NEW.edited_ts>NEW.ts AND NEW.edited_ts=(SELECT last_message_ts FROM chats WHERE jid=NEW.chat_jid)))
 BEGIN
  UPDATE messages SET ts=min(OLD.ts,NEW.ts,CASE WHEN NEW.edited_ts>0 THEN NEW.edited_ts ELSE NEW.ts END)
  WHERE rowid=NEW.rowid AND (NEW.ts>OLD.ts OR (NEW.edited_ts>0 AND NEW.ts>NEW.edited_ts));
  UPDATE chats SET last_message_ts=(` + bananaChatTail + `)
- WHERE jid=NEW.chat_jid AND last_message_ts IN (OLD.ts,NEW.ts,NEW.edited_ts,NEW.content_ts)
+ WHERE jid=NEW.chat_jid AND last_message_ts IN (OLD.ts,NEW.ts,NEW.edited_ts)
  AND last_message_ts>(` + bananaChatTail + `);
 END`
 
