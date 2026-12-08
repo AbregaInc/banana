@@ -5,8 +5,16 @@
 export function r2Blobs(bucket) {
   return {
     /** Streams the body in; R2 checks the hash. false when it didn't match. */
-    async put(key, body, { sha256 }) {
-      try { await bucket.put(key, body, { sha256 }); return true; }
+    async put(key, body, { sha256, length }) {
+      try {
+        if (length !== undefined) {
+          const fixed = new FixedLengthStream(length);
+          await Promise.all([body.pipeTo(fixed.writable), bucket.put(key, fixed.readable, { sha256 })]);
+        } else {
+          await bucket.put(key, body, { sha256 });
+        }
+        return true;
+      }
       catch (error) {
         if (/sha-?256|checksum|digest/i.test(String(error?.message))) return false;
         throw error;

@@ -358,3 +358,22 @@ test("apns: the shared provider token is stored sealed; a plain row from before 
   assert.notEqual(other.calls[0].headers.authorization, "bearer plain.jwt.value");
   assert.equal(`bearer ${(await tokens.read("KEYPLAIN01")).token}`, other.calls[0].headers.authorization, "the fresh token replaced the plain row");
 });
+
+test("secret access monitoring records binding reads and refresh results without credential values", async () => {
+  const { configFrom } = await import("../src/config.js");
+  const points = [];
+  const config = configFrom({
+    GOOGLE_CLIENT_SECRET: "dummy-client-secret",
+    SECRET_ACCESS: { writeDataPoint: point => points.push(point) },
+  }, "worker");
+  const google = createGoogle(config, fakeFetch({ body: { access_token: "dummy-access-token" } }));
+  await google.refresh("dummy-refresh-token");
+  await google.refresh("dummy-refresh-token");
+  const refused = createGoogle(config, fakeFetch({ status: 400, body: { error: "invalid_grant" } }));
+  await assert.rejects(refused.refresh("dummy-refused-token"), GoogleRefused);
+  assert.deepEqual(points, [
+    { blobs: ["worker", "GOOGLE_CLIENT_SECRET", "read_binding", "ok"] },
+    { blobs: ["worker", "google_refresh_token", "token_exchange", "ok"] },
+    { blobs: ["worker", "google_refresh_token", "token_exchange", "failed"] },
+  ]);
+});

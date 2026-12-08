@@ -4,6 +4,7 @@
 //
 // Never logged: record contents, blob hashes, space or device ids.
 
+import { matchesBlobFormat } from "./blob-format.js";
 import { CATALOG } from "./catalog.js";
 import { fromBase64, hmacHex } from "./crypto.js";
 
@@ -204,11 +205,19 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     let size = (await deps.blobs.head(key))?.size;
     const fresh = size == null;
     if (fresh) {
-      const ok = await deps.blobs.put(key, c.req.raw.body ?? new Blob([]).stream(), { sha256: sha });
+      if (!await matchesBlobFormat(type, c.req.raw.clone().body, Number(length))) {
+        await c.req.raw.body?.cancel();
+        return c.json({ error: "unsupported_blob_type" }, 415);
+      }
+      const ok = await deps.blobs.put(key, c.req.raw.body ?? new Blob([]).stream(), { sha256: sha, length: Number(length) });
       if (!ok) return c.json({ error: "sha_mismatch" }, 400);
       size = Number(length);
     } else {
       await c.req.raw.body?.cancel();
+      const stored = await deps.blobs.get(key) ?? await deps.blobs.get(`trash/${space}/${sha}`);
+      if (!stored || !await matchesBlobFormat(type, stored.body, stored.size)) {
+        return c.json({ error: "unsupported_blob_type" }, 415);
+      }
     }
     // Always, even when it was already there: a put whose index write was lost heals on the retry.
     // The space checks the consent again, in case it was withdrawn meanwhile.

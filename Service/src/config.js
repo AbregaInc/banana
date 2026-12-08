@@ -1,8 +1,18 @@
 // Settings and secrets, from environment variables on every host (Worker vars/secrets, process.env).
 
 /** @param {Record<string, string|undefined>} env */
-export function configFrom(env) {
+export function configFrom(env, workload = "node") {
+  // Only fixed, non-user fields enter this dedicated dataset. Cloudflare timestamps each point.
+  const secretAccess = (credential, operation, outcome) => {
+    env.SECRET_ACCESS?.writeDataPoint({ blobs: [workload, credential, operation, outcome] });
+  };
+  function readBinding(name) {
+    const value = env[name] ?? "";
+    if (value) secretAccess(name, "read_binding", "ok");
+    return value;
+  }
   return {
+    secretAccess,
     /** Public archive for this exact deployed Git revision, never a moving branch. */
     sourceRevision: env.SOURCE_REVISION ?? "",
     sourceArchiveUrl: env.SOURCE_ARCHIVE_URL ?? "",
@@ -11,10 +21,10 @@ export function configFrom(env) {
     /** The browser app's own host; OAuth still returns through the API's registered callback. */
     webUrl: String(env.WEB_URL ?? "").replace(/\/+$/, ""),
     /** base64 of 32 bytes; encrypts Google refresh tokens. */
-    tokenKey: env.TOKEN_KEY ?? "",
+    tokenKey: readBinding("TOKEN_KEY"),
     /** The web OAuth client the app names as serverClientID. */
     googleClientId: env.GOOGLE_CLIENT_ID ?? "",
-    googleClientSecret: env.GOOGLE_CLIENT_SECRET ?? "",
+    googleClientSecret: readBinding("GOOGLE_CLIENT_SECRET"),
     /** Empty for codes from iOS Google Sign-In (to be confirmed at the first real sign-in). */
     googleRedirectUri: env.GOOGLE_REDIRECT_URI ?? "",
     /** The app's own OAuth clients (iOS, which the Mac shares), whose Google identity tokens sign
@@ -22,7 +32,7 @@ export function configFrom(env) {
     googleAppClientIds: [...new Set([env.GOOGLE_APP_CLIENT_IDS, env.GOOGLE_DEV_APP_CLIENT_ID]
       .filter(Boolean).flatMap(value => String(value).split(",")).map(value => value.trim()).filter(Boolean))],
     /** The .p8 key's PEM text, its key id, and the team id. */
-    apnsKey: env.APNS_KEY ?? "",
+    apnsKey: readBinding("APNS_KEY"),
     apnsKeyId: env.APNS_KEY_ID ?? "",
     apnsTeamId: env.APNS_TEAM_ID ?? "",
     /** The bundle ids the APNs key may push to (comma-separated, not secret). Set: a device whose
@@ -42,7 +52,7 @@ export function configFrom(env) {
      * Off, the service reads no event and sends no alert; the devices' own alerts carry on. */
     eventAlerts: env.EVENT_ALERTS === "on",
     /** Keys the space ids in the change stream (DATA-PLATFORM.md §9). Unset: derived from TOKEN_KEY. */
-    analyticsKey: env.ANALYTICS_KEY ?? "",
+    analyticsKey: readBinding("ANALYTICS_KEY"),
     /** The booking pages' address (docs/design/BOOKING.md §8): https://book.bananatheapp.com, or the
      * beta's. Unset: no booking routes. Its host is the only one the pages answer on (app.js). */
     bookUrl: String(env.BOOK_URL ?? "").replace(/\/+$/, ""),
@@ -51,7 +61,7 @@ export function configFrom(env) {
     /** Turnstile's site key (public, on the page) and secret. No secret: unknown browsers are refused,
      * unless TURNSTILE_SKIP=1 says this is a local run (dev, tests). */
     turnstileSiteKey: env.TURNSTILE_SITE_KEY ?? "",
-    turnstileSecret: env.TURNSTILE_SECRET ?? "",
+    turnstileSecret: readBinding("TURNSTILE_SECRET"),
     turnstileRequired: env.TURNSTILE_SKIP !== "1",
     /** Node behind a proxy that sets x-forwarded-for: TRUST_FORWARDED_FOR=1. Workers use Cloudflare's header. */
     trustForwardedFor: env.TRUST_FORWARDED_FOR === "1",
