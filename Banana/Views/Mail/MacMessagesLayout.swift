@@ -64,6 +64,7 @@ struct WhatsAppRecoveryLabel: View {
 struct MacMessageBubble: View {
     let message: WhatsAppText
     let sender: String
+    var senderReference: EntityReference? = nil
     var quote: WhatsAppInbox.Quote? = nil
     let reactions: [String: String]
     let canReact: Bool
@@ -132,7 +133,17 @@ struct MacMessageBubble: View {
         HStack(alignment: .top, spacing: 0) {
             if !tile && message.FromMe { Spacer(minLength: 36) }
             VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 4) {
-                if !tile { Text(sender).font(.caption).foregroundStyle(.secondary) }
+                if !tile {
+                    if let senderReference, case let .whatsApp(jid) = senderReference.endpoint {
+                        EntityNameButton(reference: senderReference) {
+                            HStack(spacing: 4) {
+                                WhatsAppProfilePhoto(jid: jid) { Image(systemName: "person.crop.circle.fill").resizable() }
+                                    .frame(width: 16, height: 16).clipShape(Circle()).accessibilityHidden(true)
+                                Text(verbatim: sender)
+                            }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())
+                        }
+                    } else { Text(verbatim: sender).font(.caption).foregroundStyle(.secondary) }
+                }
                 HStack(alignment: .center, spacing: 2) {
                     VStack(alignment: .leading, spacing: 6) {
                         if let quote {

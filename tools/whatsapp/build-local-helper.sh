@@ -11,7 +11,8 @@ case "$platform" in
     x86_64) arch=amd64 ;;
     *) exit 1 ;;
 esac
-key=$(shasum -a 256 "$patchfile" | cut -d' ' -f1)
+profilepatch="$SRCROOT/tools/whatsapp/profile-preview.patch"
+key=$(cat "$patchfile" "$profilepatch" | shasum -a 256 | cut -d' ' -f1)
 binary="$DERIVED_FILE_DIR/wacli-$version-$arch-$key"
 if [ ! -x "$binary" ]; then
     if [ ! -f "$archive" ] || [ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" != "$digest" ]; then
@@ -24,6 +25,7 @@ if [ ! -x "$binary" ]; then
     tar -xzf "$archive" --strip-components=1 -C "$work"
     cd "$work"
     patch -s -p1 < "$patchfile"
+    patch -s -p1 < "$profilepatch"
     GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 go build -mod=readonly -trimpath -tags sqlite_fts5 -ldflags "-s -w -X main.version=$version-banana" -o "$binary.part" ./cmd/wacli
     mv "$binary.part" "$binary"
 fi

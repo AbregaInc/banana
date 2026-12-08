@@ -1,0 +1,81 @@
+--- a/cmd/wacli/profile.go
++++ b/cmd/wacli/profile.go
+@@ -183,5 +183,5 @@
+ func newProfilePictureInfoCmd(flags *rootFlags) *cobra.Command {
+ 	var targetRaw, existingID string
+-	var preview bool
++	var preview, syncOwner bool
+ 	cmd := &cobra.Command{
+ 		Use:   "picture-info --jid <jid-or-phone>",
+@@ -196,4 +196,16 @@
+ 				return err
+ 			}
++			if syncOwner {
++				ctx, cancel := withTimeout(context.Background(), flags)
++				defer cancel()
++				resp, err := delegateSend(ctx, flags, sendDelegateRequest{Kind: "profile-preview", To: target.String()})
++				if err != nil {
++					return err
++				}
++				if resp.Picture == nil || resp.Picture.JID != target.String() {
++					return fmt.Errorf("profile preview identity mismatch")
++				}
++				return out.WriteJSON(os.Stdout, resp.Picture)
++			}
+ 			ctx, cancel, a, lk, err := openLiveProfileApp(flags, true)
+ 			if err != nil {
+@@ -220,4 +232,5 @@
+ 	cmd.Flags().StringVar(&targetRaw, "jid", "", "target JID or phone number")
+ 	cmd.Flags().BoolVar(&preview, "preview", false, "fetch preview picture metadata")
++	cmd.Flags().BoolVar(&syncOwner, "sync-owner-preview", false, "Request a preview through the connected sync owner")
+ 	cmd.Flags().StringVar(&existingID, "existing-id", "", "last known picture ID; unchanged pictures return null metadata")
+ 	return cmd
+--- a/cmd/wacli/send_ipc.go
++++ b/cmd/wacli/send_ipc.go
+@@ -108,4 +108,5 @@
+ 	Contact        *contactSaveResult   `json:"contact,omitempty"`
+ 	Presence       *app.PresenceState   `json:"presence,omitempty"`
++	Picture        *profilePictureInfoOutput `json:"picture,omitempty"`
+ 	Media          *mediaDownloadResult `json:"media,omitempty"`
+ }
+@@ -131,5 +132,5 @@
+ 		deadline = parentDeadline
+ 	}
+-	if req.Kind == mediaDownloadKind {
++	if req.Kind == mediaDownloadKind || req.Kind == "profile-preview" {
+ 		// DialContext alone does not cancel an established socket. Closing it
+ 		// wakes a blocked read and tells the owner to cancel this media request.
+@@ -149,5 +150,5 @@
+ 		var netErr net.Error
+ 		if errors.As(err, &netErr) && netErr.Timeout() {
+-			if req.Kind == mediaDownloadKind {
++			if req.Kind == mediaDownloadKind || req.Kind == "profile-preview" {
+ 				return sendDelegateResponse{}, fmt.Errorf("no recovery reply before the timeout; check the exact verified local file before retrying: %w", err)
+ 			}
+@@ -261,5 +262,5 @@
+ 	_ = conn.SetDeadline(deadline.Add(sendDelegateResponseGrace))
+ 
+-	if req.Kind == mediaDownloadKind {
++	if req.Kind == mediaDownloadKind || req.Kind == "profile-preview" {
+ 		if mediaSlot == nil || req.Version != sendDelegateVersion {
+ 			_ = json.NewEncoder(conn).Encode(sendDelegateResponse{OK: false, Error: "unsupported media recovery delegate"})
+@@ -382,4 +383,19 @@
+ 	case sendStatusKind:
+ 		return executeDelegatedStatus(ctx, a, req)
++	case "profile-preview":
++		target, err := parseProfileTarget(req.To)
++		if err != nil {
++			return sendDelegateResponse{}, err
++		}
++		client := a.WA()
++		if client == nil || !client.IsConnected() {
++			return sendDelegateResponse{}, fmt.Errorf("sync owner is offline")
++		}
++		info, err := client.GetProfilePictureInfo(ctx, target, true, "")
++		if err != nil {
++			return sendDelegateResponse{}, err
++		}
++		picture := formatProfilePictureInfo(target, info)
++		return sendDelegateResponse{OK: true, Picture: &picture}, nil
+ 	case mediaDownloadKind:
+ 		if req.To == "" || req.ID == "" {

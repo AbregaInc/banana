@@ -4,11 +4,32 @@ import ContactsUI
 import Contacts
 
 @MainActor protocol MacWhatsAppChatDirectory: AnyObject {
+    func profilePhoto(for jid: String) async -> CGImage?
     func openDirectChat(for jid: String) -> (() -> Void)?
 }
 
 extension EnvironmentValues {
     @Entry var whatsAppDirectory: (any MacWhatsAppChatDirectory)?
+}
+
+struct WhatsAppProfilePhoto<Placeholder: View>: View {
+    let jid: String
+    @ViewBuilder var placeholder: () -> Placeholder
+    @Environment(\.whatsAppDirectory) private var directory
+    @State private var loaded: (String, CGImage)?
+
+    var body: some View {
+        Group {
+            if let loaded, loaded.0 == jid {
+                Image(decorative: loaded.1, scale: 1).resizable().scaledToFill()
+            } else { placeholder() }
+        }
+        .task(id: jid) {
+            guard let directory else { return }
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            if let image = await directory.profilePhoto(for: jid), !Task.isCancelled { loaded = (jid, image) }
+        }
+    }
 }
 
 struct EntityNameButton<Title: View>: View {
@@ -59,17 +80,23 @@ struct EntityCard: View {
         }
     }
 
+    @ViewBuilder private var fallbackPortrait: some View {
+        if let data = entity?.thumbnail, let image = NSImage(data: data) {
+            Image(nsImage: image).resizable().scaledToFill()
+        } else {
+            Image(systemName: profile.kind == .organization ? "building.2.fill" : "person.fill")
+                .foregroundStyle(Color.accentColor).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.accentColor.opacity(0.12))
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Group {
-                    if let data = entity?.thumbnail, let image = NSImage(data: data) {
-                        Image(nsImage: image).resizable().scaledToFill()
-                    } else {
-                        Image(systemName: profile.kind == .organization ? "building.2.fill" : "person.fill")
-                            .foregroundStyle(Color.accentColor).frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color.accentColor.opacity(0.12))
-                    }
+                    if case let .whatsApp(jid) = reference.endpoint {
+                        WhatsAppProfilePhoto(jid: jid) { fallbackPortrait }
+                    } else { fallbackPortrait }
                 }.frame(width: 40, height: 40).clipShape(Circle()).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: profile.name).font(.headline).fixedSize(horizontal: false, vertical: true)
@@ -94,7 +121,7 @@ struct EntityCard: View {
                                     Button { sendEmail(address) } label: { Image(systemName: "envelope") }
                                         .help("Email " + address).accessibilityLabel("Email " + address)
                                 }
-                                if openChat == nil, case let .phone(value) = field.endpoint,
+                                if case .email = reference.endpoint, case let .phone(value) = field.endpoint,
                                    let number = EntityEndpoint.normalizedPhone(value),
                                    let chat = directory?.openDirectChat(for: String(number.dropFirst()) + "@s.whatsapp.net") {
                                     Button { close(); chat() } label: { Image(systemName: "bubble.left") }
@@ -113,7 +140,12 @@ struct EntityCard: View {
                     Button(expanded ? "Show less" : "Show all contact methods") { expanded.toggle() }
                 }
             }
-            if let openChat { Button { close(); openChat() } label: { Label("Open chat", systemImage: "bubble.left") } }
+            let chatAction: (() -> Void)? = {
+                if let openChat { return openChat }
+                if case let .whatsApp(jid) = reference.endpoint { return directory?.openDirectChat(for: jid) }
+                return nil
+            }()
+            if let chatAction { Button { close(); chatAction() } label: { Label("Open chat", systemImage: "bubble.left") } }
             if reference.allowsMatching {
                 if let entity {
                     HStack {
@@ -127,13 +159,14 @@ struct EntityCard: View {
                         Button("Unlink") { changeLink("") }
                     }.buttonStyle(.link)
                 } else if permission == .notDetermined {
-                    Button("Use Contacts…") {
+                    Button("Allow Contacts access…") {
                         Task {
                             _ = try? await CNContactStore().requestAccess(for: .contacts)
                             permission = CNContactStore.authorizationStatus(for: .contacts)
                             revision += 1
                         }
                     }
+                    .help("Ask macOS for permission to match this person with your saved contacts.")
                 } else if permission == .authorized {
                     EntityContactPicker { changeLink($0) }
                 }

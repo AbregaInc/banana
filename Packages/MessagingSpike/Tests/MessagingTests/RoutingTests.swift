@@ -75,3 +75,14 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     for emoji in ["💚", "❤️", "👩🏽‍💻", "1️⃣", "🇨🇦"] { #expect(WhatsAppInbox.isReactionEmoji(emoji)) }
     for text in ["", "1", "ab", "🙌🙌", "#"] { #expect(!WhatsAppInbox.isReactionEmoji(text)) }
 }
+
+@Test func profilePreviewsRequireTheRequestedIdentityAndAWhatsAppImageHost() throws {
+    let jid = "123@lid"
+    for (peer, address, valid) in [(jid, "https://pps.whatsapp.net/photo", true),
+                                  ("456@lid", "https://pps.whatsapp.net/photo", false),
+                                  (jid, "https://whatsapp.net.example/photo", false)] {
+        let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["jid": peer, "url": address]])
+        #expect((WhatsAppModule.profilePreviewURL(data, for: jid) != nil) == valid)
+    }
+    #expect(WhatsAppModule.profilePreviewURL(Data(#"{"success":true,"data":{"jid":"123@lid"}}"#.utf8), for: jid) == nil)
+}

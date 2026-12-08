@@ -92,6 +92,9 @@ struct Fixture: View {
         precondition(!record.matches(.phone("5550100123")) && EntityEndpoint.normalizedPhone("+1+23") == nil)
         let guest = EntityReference.guest(email: address.value, name: nil, organizer: false, response: "tentative")
         let mentioned = EntityReference(endpoint: .whatsApp(person.jid), name: person.name, context: "WhatsApp", phone: number.value)
+        precondition(EntityReference.whatsAppParticipant("123@lid", name: person.name)?.phone == nil)
+        precondition(EntityReference.whatsAppParticipant("123@s.whatsapp.net", name: person.name)?.phone == "+123")
+        precondition(EntityReference.whatsAppParticipant("123@g.us", name: person.name) == nil)
         let profiles = [guest, mentioned].map { EntityProfile(reference: $0, contact: record) }
         precondition(profiles[0].id == profiles[1].id && profiles.allSatisfy { $0.methods.count == 2 })
         precondition(guest.context == "Guest · Tentative" && mentioned.lookup == number)

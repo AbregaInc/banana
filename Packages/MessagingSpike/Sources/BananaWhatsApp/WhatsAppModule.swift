@@ -12,6 +12,7 @@ public enum WhatsAppAction {
     case changes(checkpoint: String?)
     case history(String)
     case contacts, groups, linkedAccount
+    case profilePreview(String)
     case identities([String])
     case react(chat: String, message: String, sender: String, emoji: String)
     case downloadMedia(chat: String, message: String, recover: Bool)
@@ -50,6 +51,17 @@ public struct WhatsAppModule {
         }
     }
 
+    public static func profilePreviewURL(_ data: Data, for jid: String) -> URL? {
+        struct Preview: Decodable { let jid: String; let url: URL? }
+        struct Response: Decodable { let success: Bool; let data: Preview? }
+        guard let response = try? JSONDecoder().decode(Response.self, from: data), response.success,
+              response.data?.jid == jid, let url = response.data?.url, url.scheme == "https",
+              let host = url.host?.lowercased(),
+              ["whatsapp.net", "whatsapp.com", "fbcdn.net"].contains(where: { host == $0 || host.hasSuffix("." + $0) })
+        else { return nil }
+        return url
+    }
+
     public func process(for action: WhatsAppAction) throws -> Process {
         var arguments = ["--store", store.path]
         switch action {
@@ -74,6 +86,10 @@ public struct WhatsAppModule {
         case .linkedAccount: arguments += ["--read-only", "--json", "auth", "status"]
         case .contacts:
             arguments += ["--read-only", "--json", "contacts", "search", "@", "--limit", "100000"]
+        case let .profilePreview(jid):
+            try validate(jid)
+            guard !jid.hasSuffix("@g.us") else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--timeout", "6s", "--json", "profile", "picture-info", "--sync-owner-preview", "--jid", jid]
         case let .identities(ids):
             for id in ids { try validate(id) }
             arguments += ["--read-only", "--json", "contacts", "resolve"] + ids

@@ -117,7 +117,7 @@ private struct MacMentionLinks: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background { MacMentionPresenter(request: request) }
+            .background { MacMentionPresenter(request: request, directory: directory) }
             .environment(\.openURL, OpenURLAction { url in
                 guard url.scheme == "banana-mention" else {
                     return LinkPolicy.allowed(url) != nil ? .systemAction : .discarded
@@ -149,6 +149,8 @@ private struct MacMentionRequest: Identifiable {
 private struct MacMentionPresenter: NSViewRepresentable {
     let request: MacMentionRequest?
 
+    let directory: (any MacWhatsAppChatDirectory)?
+
     final class Anchor: NSView {
         var last: UUID?
         var popover: NSPopover?
@@ -163,7 +165,7 @@ private struct MacMentionPresenter: NSViewRepresentable {
         view.popover?.close()
         let popover = NSPopover()
         let action = request.openChat.map { open in { [weak popover] in popover?.close(); open() } }
-        popover.contentViewController = NSHostingController(rootView: EntityCard(reference: EntityReference(endpoint: .whatsApp(request.person.jid), name: request.person.name, context: "WhatsApp", phone: request.person.phone), openChat: action, close: { [weak popover] in popover?.close() }))
+        popover.contentViewController = NSHostingController(rootView: EntityCard(reference: EntityReference(endpoint: .whatsApp(request.person.jid), name: request.person.name, context: "WhatsApp", phone: request.person.phone), openChat: action, close: { [weak popover] in popover?.close() }).environment(\.whatsAppDirectory, directory))
         popover.behavior = .transient
         let point = request.screenPoint.map { view.convert(window.convertPoint(fromScreen: $0), from: nil) }
         let rect = point.flatMap { view.bounds.contains($0) ? NSRect(origin: $0, size: NSSize(width: 1, height: 1)) : nil }

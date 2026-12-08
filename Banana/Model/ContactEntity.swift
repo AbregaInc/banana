@@ -35,6 +35,14 @@ struct EntityReference: Hashable, Sendable {
 
     var lookup: EntityEndpoint { phone.map(EntityEndpoint.phone) ?? endpoint }
 
+    static func whatsAppParticipant(_ jid: String, name: String) -> Self? {
+        let parts = jid.components(separatedBy: "@")
+        guard parts.count == 2, ["s.whatsapp.net", "lid"].contains(parts[1]),
+              !parts[0].isEmpty, parts[0].utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return Self(endpoint: .whatsApp(jid), name: name, context: "WhatsApp",
+                    phone: parts[1] == "s.whatsapp.net" ? "+" + parts[0] : nil)
+    }
+
     static func guest(email: String, name: String?, organizer: Bool, response: String?) -> Self {
         let role = organizer ? "Organizer" : "Guest"
         let statuses = ["accepted":"Accepted", "declined":"Declined", "tentative":"Tentative", "needsAction":"Awaiting response"]

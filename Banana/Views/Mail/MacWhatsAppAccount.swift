@@ -1,9 +1,62 @@
 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 import AppKit
 import Combine
+import ImageIO
 
 @MainActor
 final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
+    private final class CachedPortrait {
+        let image: CGImage?
+        let expires: Date
+        init(_ image: CGImage?) {
+            self.image = image
+            expires = Date().addingTimeInterval(image == nil ? 60 : 900)
+        }
+    }
+
+    private let portraits: NSCache<NSString, CachedPortrait> = {
+        let cache = NSCache<NSString, CachedPortrait>()
+        cache.countLimit = 256
+        return cache
+    }()
+    private var portraitRequests: [String: Task<CGImage?, Never>] = [:]
+    private var portraitLanes = [Task<CGImage?, Never>?](repeating: nil, count: 2)
+    private var portraitLane = 0
+    private let portraitSession = URLSession(configuration: .ephemeral)
+
+    func profilePhoto(for jid: String) async -> CGImage? {
+        guard let account = accountID, connection == .online else { return nil }
+        let key = account + ":" + jid
+        if let cached = portraits.object(forKey: key as NSString), cached.expires > Date() { return cached.image }
+        if let pending = portraitRequests[key] { return await pending.value }
+        let previous = portraitLanes[portraitLane]
+        let request = Task<CGImage?, Never> {
+            _ = await previous?.value
+            guard accountID == account, connection == .online,
+                  let data = try? await read(.profilePreview(jid), account: account),
+                  let url = WhatsAppModule.profilePreviewURL(data, for: jid) else { return nil }
+            var request = URLRequest(url: url, timeoutInterval: 6)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            guard let (bytes, response) = try? await portraitSession.data(for: request),
+                  let http = response as? HTTPURLResponse, http.statusCode == 200, bytes.count <= 1024 * 1024 else { return nil }
+            return await Task.detached(priority: .utility) {
+                guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil as CGImage? }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: 96
+                ] as CFDictionary)
+            }.value
+        }
+        portraitRequests[key] = request
+        portraitLanes[portraitLane] = request
+        portraitLane = (portraitLane + 1) % portraitLanes.count
+        let image = await request.value
+        portraitRequests[key] = nil
+        guard accountID == account else { return nil }
+        portraits.setObject(CachedPortrait(image), forKey: key as NSString)
+        return image
+    }
+
     func openDirectChat(for jid: String) -> (() -> Void)? {
         guard let id = accountID, let peer = chats.first(where: { $0.kind == "dm" && names.key($0.jid) == jid }),
               selected?.id != peer.id else { return nil }

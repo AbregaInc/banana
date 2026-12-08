@@ -455,7 +455,14 @@ struct MailMessageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(alignment: .top, spacing: DS.Space.s) {
+                #if os(macOS) && BANANA_UNRELEASED
+                EntityNameButton(reference: senderReference, email: composeContact) {
+                    MailFaceView(face: message.face, size: DS.Mail.face).contentShape(Rectangle())
+                }
+                .accessibilityLabel(message.sender)
+                #else
                 MailFaceView(face: message.face, size: DS.Mail.face)
+                #endif
                 header
             }
             if let delivery = message.deliveryText {
@@ -518,9 +525,7 @@ struct MailMessageCard: View {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline) {
                     #if os(macOS) && BANANA_UNRELEASED
-                    EntityNameButton(reference: .init(endpoint: .email(message.senderAddress), name: message.sender,
-                        context: message.isSenderUnverified ? "Unverified sender" : "From", allowsMatching: !message.isSenderUnverified),
-                        email: composeContact) {
+                    EntityNameButton(reference: senderReference, email: composeContact) {
                         senderLabel
                     }
                     .accessibilityIdentifier("mail.sender." + message.id.message)
@@ -591,6 +596,11 @@ struct MailMessageCard: View {
     }
 
     #if os(macOS) && BANANA_UNRELEASED
+    private var senderReference: EntityReference {
+        .init(endpoint: .email(message.senderAddress), name: message.sender,
+              context: message.isSenderUnverified ? "Unverified sender" : "From", allowsMatching: !message.isSenderUnverified)
+    }
+
     @ViewBuilder private func recipientNames(_ people: [MailPerson], role: String) -> some View {
         if !people.isEmpty {
             Text(verbatim: role)

@@ -396,8 +396,10 @@ private struct WhatsAppConversationView: View {
     }
 
     private func bubble(_ message: WhatsAppText, tile: Bool = false, album: AnyView? = nil) -> MacMessageBubble {
-        MacMessageBubble(message: message,
-            sender: message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName)),
+        let sender = message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName))
+        let participant = message.FromMe ? account.names.linkedJID : (chat.kind == "dm" ? chat.jid : message.SenderJID)
+        let reference = participant.flatMap { EntityReference.whatsAppParticipant(account.names.key($0), name: sender) }
+        return MacMessageBubble(message: message, sender: sender, senderReference: reference,
             quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
             canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
             recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
