@@ -87,6 +87,20 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     @Published private(set) var accountID = UserDefaults.standard.string(forKey: "whatsAppAccount")
     @Published private(set) var previews: [String: String] = [:]
     @Published private(set) var moreChats = false
+    @Published private(set) var unreadChats: [WhatsAppChat] = []
+    @Published private(set) var moreUnreadChats = false
+    private static let routingKey = "messages.inbox.routing"
+    @Published private(set) var inboxRouting = UserDefaults.standard.data(forKey: routingKey)
+        .flatMap { try? JSONDecoder().decode(MessagesInboxRouting.self, from: $0) } ?? MessagesInboxRouting()
+
+    func moveConversation(_ key: MessagesConversationKey, to lane: MessagesInboxLane) {
+        var updated = inboxRouting
+        updated.move(key, to: lane)
+        guard let data = try? JSONEncoder().encode(updated) else { return }
+        UserDefaults.standard.set(data, forKey: Self.routingKey)
+        inboxRouting = updated
+    }
+
     @Published var listLimit = 50
     let activity = MacWhatsAppActivity()
     @Published var selected: WhatsAppChat? {
@@ -190,6 +204,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                             if accountID != id {
                                 selected = nil
                                 chats = []
+                                unreadChats = []
+                                moreUnreadChats = false
                                 previews = [:]
                                 listLimit = 50
                                 draftChats = [:]
@@ -419,7 +435,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let data: [Row]?
     }
 
-    func refresh(account: String, force: Bool = false) async {
+    func refresh(account: String, force: Bool = false, unreadOnly: Bool = false) async {
         do {
             struct Journal: Decodable {
                 struct Page: Decodable { let next_checkpoint: String; let changes: [Change]? }
@@ -430,13 +446,21 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let changes = try await read(.changes(checkpoint: checkpoint), account: account)
             let page = try JSONDecoder().decode(Journal.self, from: changes).data
             guard accountID == account, !Task.isCancelled else { return }
+            var unread: [WhatsAppChat] = []
+            var moreUnread = false
+            if unreadOnly {
+                let data = try await read(.inboxChats(listLimit, unreadOnly: true), account: account)
+                unread = try WhatsAppInbox.chats(data)
+                moreUnread = (try JSONDecoder().decode(ChatCount.self, from: data).data?.count ?? 0) >= listLimit
+            }
+            guard accountID == account, !Task.isCancelled else { return }
             if force || checkpoint == nil || !(page.changes ?? []).isEmpty || readFailed {
                 let chatData = try await read(.inboxChats(listLimit), account: account)
                 let updated = try WhatsAppInbox.chats(chatData)
                 let rawCount = try JSONDecoder().decode(ChatCount.self, from: chatData).data?.count ?? 0
                 let recentData = try await read(.recentTexts(100), account: account)
                 let records = try WhatsAppInbox.records(recentData)
-                let ids = WhatsAppInbox.identities(records).union(updated.map(\.jid))
+                let ids = WhatsAppInbox.identities(records).union(updated.map(\.jid)).union(unread.map(\.jid))
                 await resolveNames(ids, account: account)
                 guard accountID == account, !Task.isCancelled else { return }
                 var directory = names
@@ -450,6 +474,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 if updated != chats { chats = updated }
                 refreshID += 1
             }
+            if unreadChats != unread { unreadChats = unread }
+            if moreUnreadChats != moreUnread { moreUnreadChats = moreUnread }
             lastCheckpoint = page.next_checkpoint
             readFailed = false
         } catch {

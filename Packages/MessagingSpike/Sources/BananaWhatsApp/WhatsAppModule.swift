@@ -6,7 +6,7 @@ public enum WhatsAppAction {
     case pairInApp
     case sync
     case conversations
-    case inboxChats(Int)
+    case inboxChats(Int, unreadOnly: Bool = false)
     case recentTexts(Int)
     case earlier(String, String)
     case changes(checkpoint: String?)
@@ -112,8 +112,9 @@ public struct WhatsAppModule {
         case .pairInApp: arguments += ["--events", "auth", "--qr-format", "text", "--idle-exit", "3s"]
         case .sync: arguments += ["--events", "sync", "--follow", "--presence-mode", "quiet"]
         case .conversations: arguments += ["--read-only", "--json", "chats", "list"]
-        case let .inboxChats(limit):
+        case let .inboxChats(limit, unreadOnly):
             arguments += ["--read-only", "--json", "chats", "list", "--no-archived", "--limit", String(limit)]
+            if unreadOnly { arguments.append("--unread") }
         case let .recentTexts(limit):
             arguments += ["--read-only", "--json", "messages", "list", "--limit", String(limit)]
         case let .earlier(jid, cursor):

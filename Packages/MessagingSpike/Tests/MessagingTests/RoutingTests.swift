@@ -154,3 +154,20 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(!change.acknowledged(data,in: "2@g.us",names: .init()))
     #expect(throws: WhatsAppFailure.self) { try command(.timer(chat: "1@g.us",seconds: 10)) }
 }
+
+@Test func mainAndSecondaryRoutingSurvivesReloadAndIsolatesAccountsAndProviders() throws {
+    let email = MessagesConversationKey.mail(account: "one", thread: "thread")
+    let chat = MessagesConversationKey.whatsApp(account: "one", chat: "thread")
+    let other = MessagesConversationKey.mail(account: "two", thread: "thread")
+    var routing = MessagesInboxRouting()
+    #expect(routing.includes(email, in: .main))
+    routing.move(email, to: .secondary)
+    routing = try JSONDecoder().decode(MessagesInboxRouting.self, from: JSONEncoder().encode(routing))
+    #expect(!routing.includes(email, in: .main))
+    #expect(routing.includes(email, in: .secondary))
+    #expect(routing.includes(chat, in: .main))
+    #expect(routing.includes(other, in: .main))
+    routing.move(email, to: .main)
+    #expect(routing.secondary.isEmpty)
+    #expect(try command(.inboxChats(50, unreadOnly: true)) == command(.inboxChats(50)) + ["--unread"])
+}

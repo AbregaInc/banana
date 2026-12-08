@@ -1,6 +1,24 @@
 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 import SwiftUI
 
+struct MessagesInboxControls: View {
+    @Binding var lane: MessagesInboxLane
+    @Binding var unreadOnly: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Inbox", selection: $lane) {
+                ForEach(MessagesInboxLane.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden()
+            Toggle(isOn: $unreadOnly) {
+                Label("Unread only", systemImage: unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            }
+            .toggleStyle(.button).labelStyle(.iconOnly)
+            .help(unreadOnly ? "Show all conversations" : "Show only unread conversations")
+        }.controlSize(.small).padding(.horizontal, 8).padding(.vertical, 6)
+    }
+}
+
 struct MacMessagesSplit<Conversations: View, Reader: View>: View {
     @ViewBuilder let conversations: Conversations
     @ViewBuilder let reader: Reader

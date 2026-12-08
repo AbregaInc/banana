@@ -1,6 +1,31 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
+enum MessagesInboxLane: String, CaseIterable {
+    case main, secondary
+
+    var title: String { self == .main ? "Main" : "Secondary" }
+    var other: Self { self == .main ? .secondary : .main }
+}
+
+enum MessagesConversationKey: Codable, Hashable {
+    case mail(account: String, thread: String)
+    case whatsApp(account: String, chat: String)
+}
+
+struct MessagesInboxRouting: Codable, Equatable {
+    private(set) var secondary = Set<MessagesConversationKey>()
+
+    func includes(_ key: MessagesConversationKey, in lane: MessagesInboxLane) -> Bool {
+        secondary.contains(key) == (lane == .secondary)
+    }
+
+    mutating func move(_ key: MessagesConversationKey, to lane: MessagesInboxLane) {
+        if lane == .secondary { secondary.insert(key) }
+        else { secondary.remove(key) }
+    }
+}
+
 public enum MessagesAccountScope: Equatable {
     case all, email, whatsApp
 

@@ -111,6 +111,23 @@ struct Fixture: View {
         unverified.allowsMatching = false
         let unresolved = await EntityContacts.resolve(unverified, override: record.id)
         precondition(unresolved == nil)
+        for (lane, unread) in [(MessagesInboxLane.main, false), (.secondary, true)] {
+            let controls = MessagesInboxControls(lane: .constant(lane), unreadOnly: .constant(unread))
+            let host = NSHostingView(rootView: controls.frame(width: 190).background(Color(nsColor: .windowBackgroundColor)))
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: unread ? .darkAqua : .aqua)
+            window.contentView = host
+            window.layoutIfNeeded()
+            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let recognition = VNRecognizeTextRequest()
+            try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([recognition])
+            let text = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            precondition(text.contains("Main") && text.contains("Secondary"), text)
+            if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
+                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: "inbox-filter-" + lane.rawValue + ".png"))
+            }
+        }
         try checkLayout()
         try checkCard()
         try checkPoll()
