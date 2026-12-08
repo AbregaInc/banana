@@ -2,6 +2,13 @@
 import Foundation
 import SQLite3
 
+enum WhatsAppDatabase {
+    static func readOnlyURI(_ file: URL) -> String {
+        let live = ["-wal", "-shm", "-journal"].contains { FileManager.default.fileExists(atPath: file.path + $0) }
+        return file.absoluteString + (live ? "?mode=ro" : "?mode=ro&immutable=1")
+    }
+}
+
 struct WhatsAppSessionContacts {
     struct Name: Equatable, Sendable {
         let text: String
@@ -24,7 +31,7 @@ struct WhatsAppSessionContacts {
               !identities.isEmpty else { return [:] }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK else { return [:] }
+        guard sqlite3_open_v2(WhatsAppDatabase.readOnlyURI(database), &db, SQLITE_OPEN_URI | SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK else { return [:] }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, query(count: identities.count), -1, &statement, nil) == SQLITE_OK else { return [:] }

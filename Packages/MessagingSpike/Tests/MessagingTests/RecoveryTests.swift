@@ -203,3 +203,22 @@ import Testing
     #expect(WhatsAppChatActivity(try event("2@g.us",state:"composing",media:""),chat:"1@g.us") == nil)
     #expect(WhatsAppChatActivity(try event("1@g.us",state:"unknown",media:""),chat:"1@g.us") == nil)
 }
+
+@Test func checkpointedArchiveAndActiveWALBothShowScopedRoster() throws {
+    let directory = URL.temporaryDirectory.appending(path: "QA # " + UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appending(path: "wacli.db")
+    var db: OpaquePointer?
+    try #require(sqlite3_open(file.path,&db) == SQLITE_OK)
+    defer { sqlite3_close(db) }
+    let schema = "PRAGMA journal_mode=WAL;CREATE TABLE group_participants(group_jid TEXT,user_jid TEXT,PRIMARY KEY(group_jid,user_jid));INSERT INTO group_participants VALUES('1@g.us','2@lid');"
+    try #require(sqlite3_exec(db,schema,nil,nil,nil) == SQLITE_OK)
+    let repair = WhatsAppHistoryRepair(store: directory)
+    #expect(!WhatsAppDatabase.readOnlyURI(file).contains("immutable"))
+    #expect(repair.participantIDs(in: "1@g.us") == ["2@lid"])
+    try #require(sqlite3_close(db) == SQLITE_OK)
+    db = nil
+    #expect(WhatsAppDatabase.readOnlyURI(file).contains("immutable=1"))
+    #expect(repair.participantIDs(in: "1@g.us") == ["2@lid"])
+}

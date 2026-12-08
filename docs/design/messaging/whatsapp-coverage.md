@@ -101,6 +101,12 @@ A checked item has a local implementation. Network delivery, microphone capture,
 | Phone-number requests, status mentions, keep-in-chat changes and channel invitations | Identifies the event. Sharing a number, opening a status, changing retention and administering channels remain in WhatsApp. |
 | Business templates and interactive Flows | Stored quick replies and list rows with explicit IDs are actionable. WhatsApp lists Flows among unsupported linked-device features. |
 
+### Live checks on the local Mac
+
+A dedicated group with a verified roster of one received the test messages. WhatsApp acknowledged text, a poll, four successive ballot states, an edit, a quoted reply, deletion of that reply, a document, a voice note, a forward and adding and removing a reaction. The official Mac app independently contained the poll, the edited text, the document, the voice note and the forward. The connector store held the retracted ballot and the edit and deletion flags. A separate live check changed the group timer, read it back from WhatsApp, restored the original duration and read it back again. No existing conversation was used for these mutations.
+
+The closed connector database on this Mac had no SQLite WAL sidecars. The read-only history and identity projections now use the same checkpointed-file handling as wacli. Tests exercise both an active WAL and a closed store.
+
 ### Verification limits
 
 Card actions for vCards, product details, invitations, poll additions, pins and events depend on structured fields. Older rows from a connector that discarded those fields gain actions when the original payload is received again. Plain text alone never authorizes a message mutation. A missing target, message secret, chat permission, or visible portrait remains unavailable.

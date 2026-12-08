@@ -92,8 +92,8 @@ struct WhatsAppHistoryRepair {
     private func withDatabase<T>(_ file: URL, writable: Bool = false, _ body: (OpaquePointer) -> T?) -> T? {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        let mode = writable ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY
-        guard sqlite3_open_v2(file.path, &db, mode | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else { return nil }
+        let mode = writable ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
+        guard sqlite3_open_v2(writable ? file.path : WhatsAppDatabase.readOnlyURI(file), &db, mode | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else { return nil }
         sqlite3_busy_timeout(db, writable ? 2000 : 20)
         return body(db)
     }
