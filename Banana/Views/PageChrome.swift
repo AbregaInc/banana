@@ -500,6 +500,7 @@ struct ReviewToolbarItem: ToolbarContent {
 
 struct MoreMenu<Items: View>: View {
     var identifier = "page.more"
+    var accessibilityName: LocalizedStringKey = "More"
     @ViewBuilder var items: Items
     @Environment(\.addOpensList) private var tabBarShell
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -537,7 +538,7 @@ struct MoreMenu<Items: View>: View {
             Image(systemName: "ellipsis")
         }
         .menuIndicator(.hidden)
-        .accessibilityLabel("More")
+        .accessibilityLabel(Text(accessibilityName))
         .accessibilityIdentifier(identifier)
     }
 }

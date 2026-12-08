@@ -3787,11 +3787,15 @@ struct WeekView: View {
                         PadPlanDetailsButton()
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        MoreMenu(identifier: "mobile.week.more") {
+                        MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
                             if booking.canShare { BookingShareButton() }
                             planMoreItems
                         }
+                        .font(.title3)
+                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                        .glassEffect(.regular.interactive(), in: .circle)
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 } else if !bottomBarShell {
                     ToolbarItem(placement: tabBarPlacement == .topBar ? .topBarLeading : .principal) {
                         PlanModePicker(widest: tabBarPlacement == .topBar ? 120 : 204)

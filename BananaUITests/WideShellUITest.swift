@@ -125,6 +125,12 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.buttons["shell.page.mail"].isSelected)
         XCTAssertTrue(input.isHittable)
+        let mailOptions = app.descendants(matching: .any)["mail.more"].firstMatch
+        let chatOptions = app.descendants(matching: .any)["assistant.options"].firstMatch
+        let panel = app.descendants(matching: .any)["assistant.panel"].firstMatch
+        XCTAssertTrue(mailOptions.isHittable && chatOptions.isHittable)
+        XCTAssertGreaterThanOrEqual(panel.frame.minX - mailOptions.frame.maxX, 4)
+        XCTAssertGreaterThanOrEqual(chatOptions.frame.minX, panel.frame.minX)
         capture("iPad inspector Chat conversation")
     }
 

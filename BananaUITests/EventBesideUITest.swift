@@ -38,6 +38,11 @@ final class EventBesideUITest: XCTestCase {
         XCTAssertLessThan(join.frame.width, window.width * 0.2, "Join should stay fitted to its label")
         XCTAssertLessThan(edit.frame.midX, close.frame.midX)
         XCTAssertGreaterThanOrEqual(close.frame.width, 44)
+        let planOptions = app.descendants(matching: .any)["mobile.week.more"].firstMatch
+        let panel = app.descendants(matching: .any)["shell.details.panel"].firstMatch
+        XCTAssertTrue(planOptions.isHittable)
+        XCTAssertEqual(planOptions.label, "Plan options")
+        XCTAssertGreaterThanOrEqual(panel.frame.minX - planOptions.frame.maxX, 4)
         let replies = ["Yes", "No", "Maybe"].map { app.buttons[$0].firstMatch }
         XCTAssertTrue(replies.allSatisfy(\.isHittable))
         XCTAssertEqual(replies[0].frame.height, replies[2].frame.height, accuracy: 2)

@@ -1049,8 +1049,11 @@ private struct PageChromeHost: ViewModifier {
         content
             .environment(\.showsWorkspaceChat, inspector && chrome.showAssistant)
             .inspector(isPresented: inspectorPresentation) {
-                workspacePanel
-                    .inspectorColumnWidth(min: 320, ideal: 340, max: 420)
+                HStack(spacing: 0) {
+                    Divider().accessibilityHidden(true)
+                    workspacePanel
+                }
+                .inspectorColumnWidth(min: 320, ideal: 340, max: 420)
             }
             .sheet(isPresented: planPanelSheet) {
                 workspacePanel
