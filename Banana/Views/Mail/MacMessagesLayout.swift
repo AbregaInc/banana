@@ -224,7 +224,7 @@ struct MacMessageBubble: View {
                     if let senderReference, case let .whatsApp(jid) = senderReference.endpoint {
                         EntityNameButton(reference: senderReference) {
                             HStack(spacing: 4) {
-                                WhatsAppProfilePhoto(jid: jid, thumbnailSize: 20) { EmptyView() }
+                                WhatsAppProfilePhoto(jid: jid, thumbnailSize: 20) { Color.clear.frame(width: 0, height: 1) }
                                     .clipShape(Circle()).accessibilityHidden(true)
                                 Text(verbatim: sender)
                             }.font(.caption).foregroundStyle(.secondary).contentShape(Rectangle())

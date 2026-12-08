@@ -26,7 +26,7 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
 
     var body: some View {
         let request = Request(session: session, jid: jid, full: full)
-        Group {
+        ZStack {
             if let loaded, loaded.0 == request {
                 Image(decorative: loaded.1, scale: 1).renderingMode(.original).resizable().aspectRatio(contentMode: full ? .fit : .fill)
                     .frame(width: thumbnailSize, height: thumbnailSize).clipped()

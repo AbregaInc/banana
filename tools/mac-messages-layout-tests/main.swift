@@ -137,7 +137,7 @@ struct Fixture: View {
         let directory = PhotoDirectory()
         func portrait(_ session: String?, full: Bool = false) -> some View {
             EntityNameButton(reference: .whatsAppParticipant("123@lid", name: "Noor")!) {
-                WhatsAppProfilePhoto(jid: "123@lid", full: full, thumbnailSize: 20) { EmptyView() }
+                WhatsAppProfilePhoto(jid: "123@lid", full: full, thumbnailSize: 20) { Color.clear.frame(width: 0, height: 1) }
                     .foregroundStyle(.secondary)
             }.frame(width: 32,height: 32).environment(\.whatsAppDirectory,directory).environment(\.whatsAppPhotoSession,session)
         }
