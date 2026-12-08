@@ -444,7 +444,24 @@ final class PageChrome: ObservableObject {
     }
     var pickedAdd: AddKind?
     @Published var showRoutines = false
-    @Published var showAssistant = false
+    @Published var workspacePanel: WorkspacePanel?
+    #if os(iOS)
+    @Published private(set) var inspectedPlanEvent: CalendarEventSheet?
+
+    func inspectPlanEvent(_ event: CalendarEventSheet) {
+        inspectedPlanEvent = event
+        workspacePanel = WorkspacePanel.afterSelectingEvent(current: workspacePanel)
+    }
+    #endif
+
+    var showAssistant: Bool {
+        get { workspacePanel == .chat }
+        set {
+            if newValue { workspacePanel = .chat }
+            else if workspacePanel == .chat { workspacePanel = nil }
+        }
+    }
+
     var assistantDestination: AppSection?
 }
 

@@ -161,6 +161,10 @@ struct MailWideTopRow: View {
 
     var body: some View {
         HStack(spacing: DS.Space.m) {
+            ShellRailToggle()
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
             MailPlaceTitleMenu(session: session)
                 .padding(.horizontal, DS.Space.s)
                 .frame(minHeight: 44)

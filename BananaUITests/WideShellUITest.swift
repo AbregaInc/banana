@@ -31,6 +31,88 @@ final class WideShellUITest: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
     }
 
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    func testWorkspaceSidebarKeepsDestinationsFixedAndChatKeepsItsDraft() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["--tab", "plan", "--plan", "--mail", "--mail-fresh", "--assistant-reset",
+                              "--assistant-test-navigation", "--open-event"])
+        let plan = app.buttons["shell.page.plan"]
+        let mail = app.buttons["shell.page.mail"]
+        let body = app.buttons["shell.page.body"]
+        let notes = app.buttons["shell.page.notes"]
+        let details = app.buttons["shell.details"]
+        let chat = app.buttons["shell.ai"]
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        let event = app.staticTexts["Design review with Sam"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 15) { event.isHittable && details.isHittable && plan.isHittable })
+        XCTAssertTrue(plan.isSelected)
+        capture("iPad-wide-plan-details")
+
+        let frames = [plan, mail, body, notes].map(\.frame)
+        let calendars = app.buttons["shell.expand.plan"]
+        XCTAssertTrue(calendars.isHittable)
+        let expansion = calendars.value as? String
+        calendars.tap()
+        XCTAssertTrue(waitUntil { (calendars.value as? String) != expansion })
+        XCTAssertEqual([plan, mail, body, notes].map(\.frame), frames)
+        calendars.tap()
+
+        details.tap()
+        XCTAssertTrue(waitUntil { !event.exists && chat.isHittable })
+        chat.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText("When is my appointment?")
+        mail.tap()
+        let starred = app.buttons["shell.mail.starred"]
+        XCTAssertTrue(waitUntil(timeout: 15) { starred.isHittable && chat.isHittable })
+        starred.tap()
+        XCTAssertTrue(waitUntil { starred.isSelected && (input.value as? String) == "When is my appointment?" })
+        XCTAssertTrue(app.buttons["shell.railToggle"].isHittable)
+        XCTAssertTrue(app.staticTexts["Chat"].isHittable)
+        XCTAssertEqual([plan, mail, body, notes].map(\.frame), frames)
+        app.buttons["assistant.panel.close"].tap()
+        XCTAssertTrue(waitUntil { !input.exists && chat.isHittable })
+        chat.tap()
+        XCTAssertTrue(waitUntil { (input.value as? String) == "When is my appointment?" })
+        capture("iPad-wide-mail-chat")
+        plan.tap()
+        XCTAssertTrue(waitUntil { details.isHittable })
+        details.tap()
+        XCTAssertTrue(event.waitForExistence(timeout: 5))
+        details.tap()
+        XCTAssertTrue(waitUntil { !event.exists })
+        body.tap()
+        let workouts = app.buttons["shell.body.workouts"]
+        XCTAssertTrue(workouts.waitForExistence(timeout: 5))
+        XCTAssertEqual([plan, mail, body, notes].map(\.frame), frames)
+        capture("iPad-wide-body")
+    }
+
+    func testCompactWorkspaceShowsEventDetailsAndSidebarSeparately() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch(["--tab", "plan", "--plan", "--open-event", "--mail", "--mail-fresh"])
+        let event = app.staticTexts["Design review with Sam"].firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["shell.rail"].exists)
+        capture("iPad-compact-plan-details")
+
+        app.descendants(matching: .any)["sheet.close"].firstMatch.tap()
+        XCTAssertTrue(waitUntil { !event.exists })
+        app.buttons["shell.switcher"].tap()
+        let plan = app.buttons["shell.page.plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 5) && plan.isSelected)
+        capture("iPad-compact-sidebar")
+        app.buttons["shell.page.mail"].tap()
+        XCTAssertTrue(waitUntil { !plan.exists })
+    }
+
     func testSkipNoticeAndUndoClearTheWidePlayer() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = try launch(["--tab", "plan", "--plan", "--sample-episode", "--skip-notice-preview", "--toast-preview"])

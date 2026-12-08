@@ -145,7 +145,12 @@ struct AssistantView: View {
             assistant.activate()
             let opensDirectly = PageChrome.shared.agentPrefill == nil
             consumeShellPrompt()
-            if (opensDirectly && (showsDoneButton && assistant.messages.isEmpty || panelClose != nil)) || eventContext != nil {
+            #if os(macOS)
+            let focusesPanelComposer = panelClose != nil
+            #else
+            let focusesPanelComposer = false
+            #endif
+            if (opensDirectly && (showsDoneButton && assistant.messages.isEmpty || focusesPanelComposer)) || eventContext != nil {
                 composerFocused = true
             }
             #if DEBUG
@@ -153,11 +158,9 @@ struct AssistantView: View {
             await AssistantLifecycleVerification.runIfRequested(assistant)
             #endif
         }
-        #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
             if panelClose != nil { consumeShellPrompt() }
         }
-        #endif
         .onChange(of: assistant.historyOwner) { _, _ in resetComposer() }
         .onChange(of: assistant.selected) { old, _ in
             if old == nil {
@@ -255,7 +258,12 @@ struct AssistantView: View {
     #endif
 
     private var conversationOptions: some View {
-        Menu {
+        #if os(macOS)
+        let controlSize: CGFloat? = panelControlSize
+        #else
+        let controlSize: CGFloat? = panelClose != nil ? panelControlSize : nil
+        #endif
+        return Menu {
             Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
                 .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -287,10 +295,8 @@ struct AssistantView: View {
             ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
-                #if os(macOS)
-                .frame(width: 36, height: 36)
+                .frame(width: controlSize, height: controlSize)
                 .contentShape(Rectangle())
-                #endif
         }
         #if os(macOS)
         .menuStyle(.borderlessButton)
@@ -301,24 +307,40 @@ struct AssistantView: View {
         .accessibilityIdentifier("assistant.options")
     }
 
+    private var panelControlSize: CGFloat {
+        #if os(macOS)
+        36
+        #else
+        44
+        #endif
+    }
+
     private var assistantContent: some View {
         VStack(spacing: 0) {
             if let panelClose {
-                HStack(spacing: 12) {
-                    Text("Banana").font(.headline)
-                    Spacer()
+                HStack(spacing: DS.Space.xs) {
+                    Text("Chat")
+                        .font(.headline)
+                        .fixedSize()
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
                     #if os(macOS)
                     desktopConversationControls
                     #else
                     conversationNavigation
                     conversationOptions
                     #endif
-                    Button(action: panelClose) { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close chat")
-                        .accessibilityIdentifier("assistant.panel.close")
+                    Button(action: panelClose) {
+                        Image(systemName: "xmark")
+                            .frame(width: panelControlSize, height: panelControlSize)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Close chat")
+                    .accessibilityIdentifier("assistant.panel.close")
                 }
                 .buttonStyle(.borderless)
-                .padding(16)
+                .padding(.horizontal, DS.Space.m)
+                .padding(.vertical, DS.Space.s)
                 Divider()
             }
             ScrollViewReader { proxy in

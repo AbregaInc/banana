@@ -32,7 +32,7 @@ final class EventBesideUITest: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
 
-        app.buttons["sheet.close"].firstMatch.tap()
+        app.descendants(matching: .any)["sheet.close"].firstMatch.tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: title)
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "Close didn't close the panel")
     }

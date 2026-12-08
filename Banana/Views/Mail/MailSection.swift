@@ -306,6 +306,7 @@ private struct MailScreen: View {
     @ObservedObject private var navigation: MailNavigation
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.showsWorkspaceChat) private var showsWorkspaceChat
 
     @State private var detailsSheet: MailReaderModel?
     @State private var onScreen = false
@@ -321,7 +322,7 @@ private struct MailScreen: View {
         GeometryReader { proxy in
             let arrangement = MailArrangement.choose(width: proxy.size.width,
                                                      wantsPane: navigation.showsPane,
-                                                     wantsDetails: navigation.showsDetails && !bottomBarShell,
+                                                     wantsDetails: navigation.showsDetails && !bottomBarShell && !showsWorkspaceChat,
                                                      controlColumn: !(bottomBarShell || wideShell))
             ZStack {
                 MailColumns(session: session, arrangement: arrangement, scope: navigation.scope)

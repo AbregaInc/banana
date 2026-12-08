@@ -1,6 +1,10 @@
 import Combine
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var showsWorkspaceChat = false
+}
+
 struct ShellBadgeMark: View {
     let count: Int
 
@@ -68,17 +72,11 @@ struct ShellSidebar: View {
     let current: ShellPage?
     let open: (ShellPage) -> Void
     var dismiss: () -> Void = {}
-    #if os(macOS)
     var bodyPages: [BodyPage] = []
     var bodyCurrent: BodyPage? = nil
     var openBody: (BodyPage) -> Void = { _ in }
-    @SceneStorage("shell.sidebar.bodyExpanded") private var bodyExpanded = true
-    #endif
     @ObservedObject private var badges = ActionBadges.shared
     @SceneStorage("shell.sidebar.planExpanded") private var planExpanded = true
-    #if BANANA_UNRELEASED
-    @SceneStorage("shell.sidebar.mailExpanded") private var mailExpanded = false
-    #endif
     private let scope = ShellCalendarScope.shared
 
     #if os(macOS)
@@ -93,41 +91,9 @@ struct ShellSidebar: View {
         ScrollView {
             VStack(spacing: 2) {
                 ForEach(pages) { page in
-                    HStack(spacing: 0) {
-                        pageButton(page)
-                        if let expansion = expansion(for: page) {
-                            Button {
-                                expansion.wrappedValue.toggle()
-                            } label: {
-                                Image(systemName: expansion.wrappedValue ? "chevron.down" : "chevron.forward")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: Self.rowHeight, height: Self.rowHeight)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(expansion.wrappedValue ? "Collapse \(page.title)" : "Expand \(page.title)")
-                            .accessibilityValue(expansion.wrappedValue ? "Expanded" : "Collapsed")
-                            .accessibilityIdentifier("shell.expand.\(page.rawValue)")
-                        }
-                    }
-                    if page == .plan, planExpanded, !scope.accounts.isEmpty {
-                        planAccounts.padding(.leading, DS.Space.m)
-                    }
-                    #if os(macOS)
-                    if page == .body, bodyExpanded {
-                        ForEach(bodyPages, id: \.self) { bodyPage in
-                            bodyRow(bodyPage).padding(.leading, DS.Space.m)
-                        }
-                    }
-                    #endif
-                    #if BANANA_UNRELEASED
-                    if page == .mail, mailExpanded {
-                        ShellSidebarMail(active: current == .mail, open: { open(.mail) }, dismiss: dismiss)
-                        .padding(.leading, DS.Space.m)
-                    }
-                    #endif
+                    pageButton(page)
                 }
+                contextRows
             }
             .padding(.horizontal, DS.Space.s)
             .padding(.vertical, DS.Space.m)
@@ -137,18 +103,51 @@ struct ShellSidebar: View {
         .accessibilityIdentifier("shell.rail")
     }
 
-    private func expansion(for page: ShellPage) -> Binding<Bool>? {
-        if page == .plan, !scope.accounts.isEmpty { return $planExpanded }
-        #if os(macOS)
-        if page == .body, !bodyPages.isEmpty { return $bodyExpanded }
-        #endif
+    @ViewBuilder private var contextRows: some View {
+        if current == .plan, !scope.accounts.isEmpty {
+            Divider().padding(.vertical, DS.Space.s)
+            Button {
+                planExpanded.toggle()
+            } label: {
+                HStack {
+                    Text("Calendars")
+                    Spacer(minLength: 0)
+                    Image(systemName: planExpanded ? "chevron.down" : "chevron.forward")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, DS.Space.s)
+                .frame(minHeight: Self.rowHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(planExpanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("shell.expand.plan")
+            if planExpanded { planAccounts }
+        } else if current == .body, bodyPages.count > 1 {
+            Divider().padding(.vertical, DS.Space.s)
+            groupTitle("Body")
+            ForEach(bodyPages, id: \.self) { bodyRow($0) }
+        }
         #if BANANA_UNRELEASED
-        if page == .mail { return $mailExpanded }
+        if current == .mail {
+            Divider().padding(.vertical, DS.Space.s)
+            groupTitle("Mailboxes")
+            ShellSidebarMail(active: true, open: { open(.mail) }, dismiss: dismiss)
+        }
         #endif
-        return nil
     }
 
-    #if os(macOS)
+    private func groupTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.Space.s)
+            .padding(.vertical, DS.Space.xs)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private func bodyRow(_ page: BodyPage) -> some View {
         let symbol: String
         let count: Int
@@ -157,12 +156,12 @@ struct ShellSidebar: View {
         case .food: (symbol, count) = (AppSection.nutrition.outlineSymbol, badges.counts.food)
         case .taken: (symbol, count) = ("pills", badges.counts.taken)
         }
-        return Self.row(page.rawValue, symbol: symbol, selected: bodyCurrent == page, count: count) {
+        return Self.row(page.rawValue, symbol: symbol, selected: bodyCurrent == page, count: count, contextual: true) {
             openBody(page)
+            dismiss()
         }
         .accessibilityIdentifier("shell.body.\(page.rawValue.lowercased())")
     }
-    #endif
 
     private var planAccounts: some View {
         VStack(spacing: 2) {
@@ -173,7 +172,7 @@ struct ShellSidebar: View {
 
     private func calendarAccount(_ account: String?) -> some View {
         Self.row(account ?? "All calendars", symbol: account == nil ? "calendar" : "person.crop.circle",
-                 selected: current == .plan && scope.selected == account) {
+                 selected: current == .plan && scope.selected == account, contextual: true) {
             scope.select(account)
             open(.plan)
             dismiss()
@@ -183,7 +182,7 @@ struct ShellSidebar: View {
     }
 
     private func pageButton(_ page: ShellPage) -> some View {
-        let selected = current == page && expansion(for: page)?.wrappedValue != true
+        let selected = current == page
         let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
         return Self.row(page.title, symbol: page.symbol, selected: selected, count: count) {
             open(page)
@@ -192,7 +191,7 @@ struct ShellSidebar: View {
         .accessibilityIdentifier("shell.page.\(page.rawValue)")
     }
 
-    static func row(_ title: String, symbol: String, selected: Bool, count: Int = 0,
+    static func row(_ title: String, symbol: String, selected: Bool, count: Int = 0, contextual: Bool = false,
                     action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: DS.Space.s) {
@@ -210,7 +209,8 @@ struct ShellSidebar: View {
             .padding(.horizontal, DS.Space.s)
             .frame(minHeight: Self.rowHeight)
             .foregroundStyle(.primary)
-            .background(DS.Palette.accent.opacity(selected ? DS.Tint.soft : 0), in: RoundedRectangle(cornerRadius: 6))
+            .background(DS.Palette.accent.opacity(selected ? DS.Tint.soft * (contextual ? 0.65 : 1) : 0),
+                        in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -266,7 +266,7 @@ private struct ShellSidebarMailPlaces: View {
                 .accessibilityIdentifier("shell.mail.account")
             }
             ForEach(MailPlacesModel.all.filter { [.inbox, .starred, .sent, .drafts].contains($0.mailbox) }) { place in
-                ShellSidebar.row(place.title, symbol: place.symbol, selected: active && navigation.scope.mailbox == place.mailbox) {
+                ShellSidebar.row(place.title, symbol: place.symbol, selected: active && navigation.scope.mailbox == place.mailbox, contextual: true) {
                     show(place.mailbox, account: navigation.scope.account)
                     dismiss()
                 }
@@ -306,10 +306,26 @@ struct ShellRailToggle: View {
 }
 
 #if os(iOS)
+struct PadPlanDetailsButton: View {
+    @ObservedObject private var chrome = PageChrome.shared
+
+    var body: some View {
+        let shown = chrome.workspacePanel == .details
+        Button {
+            chrome.workspacePanel = shown ? nil : .details
+        } label: {
+            Label("Details", systemImage: shown ? "info.circle.fill" : "info.circle")
+        }
+        .labelStyle(.iconOnly)
+        .accessibilityLabel(shown ? "Hide details" : "Show details")
+        .accessibilityIdentifier("shell.details")
+    }
+}
+
 struct ShellToolbarField: View {
     var body: some View {
         ShellWideField(search: .shared)
-            .frame(minWidth: 240, idealWidth: 520, maxWidth: 560)
+            .frame(minWidth: 136, idealWidth: 320, maxWidth: 560)
     }
 }
 #endif
@@ -379,14 +395,18 @@ private struct ShellDetailToolbar: ViewModifier {
 
 struct ShellAIButton: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
+    @ObservedObject private var chrome = PageChrome.shared
 
     var body: some View {
         if ShellAssistant.isAvailable {
-            Button { ShellAssistant.open() } label: {
+            Button {
+                if chrome.showAssistant { chrome.showAssistant = false }
+                else { ShellAssistant.open() }
+            } label: {
                 BananaAIIcon(placement: field.mode == .idle ? .topTrailing : .trailing, size: 26)
             }
-            .help("Ask Banana")
-            .accessibilityLabel("Ask Banana")
+            .help(chrome.showAssistant ? "Hide Chat" : "Show Chat")
+            .accessibilityLabel(chrome.showAssistant ? "Hide chat" : "Show chat")
             .accessibilityIdentifier("shell.ai")
         }
     }

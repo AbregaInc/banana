@@ -64,6 +64,7 @@ private struct MailPaneHeader: View {
     let session: MailSession
     let arrangement: MailArrangement
     let hasConversation: Bool
+    @Environment(\.showsWorkspaceChat) private var showsWorkspaceChat
 
     var body: some View {
         HStack(spacing: DS.Space.hair) {
@@ -79,7 +80,7 @@ private struct MailPaneHeader: View {
             button("arrow.up.left.and.arrow.down.right", "Open full width (Return)", MailID.expand) {
                 if let id = session.model.cursor { session.open(id) }
             }
-            if arrangement.canShowDetails {
+            if arrangement.canShowDetails && !showsWorkspaceChat {
                 MailDivider(axis: .vertical).frame(height: DS.Space.l)
                 Button { session.toggleDetails() } label: {
                     Image(systemName: arrangement.showsDetails ? "sidebar.trailing" : "info.circle")

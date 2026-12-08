@@ -1442,7 +1442,7 @@ struct MacWeekView: View {
             if occurrence.pendingWriteID != nil { return }
             if let meeting = occurrence.meeting {
                 #if os(macOS)
-                MacNavigator.shared.inspectedMeeting = meeting
+                MacNavigator.shared.inspect(meeting)
                 #else
                 if GoogleCalendarService.isGoogleEventInfoID(meeting.eventID) {
                     eventSheet = CalendarEventSheet(googleMeeting: meeting)
@@ -1988,7 +1988,7 @@ struct MacWeekView: View {
         }
         guard let meeting else { return }
         if target.start == nil { moveWeek(periodOffset(to: meeting.start) - weekOffset) }
-        MacNavigator.shared.inspectedMeeting = meeting
+        MacNavigator.shared.inspect(meeting)
     }
 
     private func moveToCurrentWeek() {
@@ -3630,8 +3630,6 @@ struct WeekView: View {
     @State private var editingTask: Occurrence?
     @State private var addingExtraFor: Routine?
     @State private var eventSheet: CalendarEventSheet?
-    @State private var planWidth: CGFloat = 0
-    private var eventsOpenBeside: Bool { LayoutClass.opensBeside(width: planWidth) }
     @State private var inspectingCue: Occurrence?
     @State private var afterCueSheet: (() -> Void)?
 
@@ -3786,6 +3784,9 @@ struct WeekView: View {
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
+                        PadPlanDetailsButton()
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
                         MoreMenu(identifier: "mobile.week.more") {
                             if booking.canShare { BookingShareButton() }
                             planMoreItems
@@ -3850,24 +3851,12 @@ struct WeekView: View {
                 }
             }
             .sheet(item: $editing) { RoutineEditorView(draft: $0, isNew: false) }
-            .sheet(item: Binding(get: { eventsOpenBeside ? nil : eventSheet }, set: { eventSheet = $0 })) {
-                eventDetail($0)
-            }
-            .inspector(isPresented: Binding(get: { eventsOpenBeside && eventSheet != nil },
-                                            set: { if !$0 { eventSheet = nil } })) {
-                Group {
-                    if let sheet = eventSheet {
-                        eventDetail(sheet, close: { eventSheet = nil }).id(sheet.id)
-                    }
-                }
-                .inspectorColumnWidth(min: 320, ideal: 380, max: 460)
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { planWidth = $0 }
+            .sheet(item: $eventSheet) { eventDetail($0) }
             #if DEBUG
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--open-event") {
                     try? await Task.sleep(for: .seconds(1))
-                    eventSheet = CalendarEventSheet(googleMeeting: .detailPreview)
+                    presentEvent(CalendarEventSheet(googleMeeting: .detailPreview))
                 }
             }
             #endif
@@ -4066,7 +4055,10 @@ struct WeekView: View {
         }
         .accessibilityIdentifier("mobile.week.briefing")
         CopyBookingLinkButton()
-        Button { showingAvailability = true } label: {
+        Button {
+            if DeviceRole.current == .phone { showingAvailability = true }
+            else { PageChrome.shared.workspacePanel = .availability }
+        } label: {
             Label("Share availability", systemImage: "calendar.badge.checkmark")
         }
         .accessibilityIdentifier("mobile.week.availability")
@@ -5550,20 +5542,25 @@ struct WeekView: View {
         guard occurrence.behavior == .event, let meeting = occurrence.meeting else { return nil }
         return returnLeg(for: meeting)
     }
-    private func eventDetail(_ sheet: CalendarEventSheet, close: (() -> Void)? = nil) -> some View {
+    private func eventDetail(_ sheet: CalendarEventSheet) -> some View {
         CalendarEventSheetView(sheet: sheet, onComplete: {
             Task {
                 await smart.refreshAgenda()
                 await occurrences.recompute()
             }
-        }, close: close)
+        })
     }
 
     private func openEvent(_ meeting: MeetingInfo) {
         guard meeting.eventID != nil else { return }
         if GoogleCalendarService.isGoogleEventInfoID(meeting.eventID) {
-            eventSheet = CalendarEventSheet(googleMeeting: meeting)
+            presentEvent(CalendarEventSheet(googleMeeting: meeting))
         }
+    }
+
+    private func presentEvent(_ event: CalendarEventSheet) {
+        if DeviceRole.current == .phone { eventSheet = event }
+        else { PageChrome.shared.inspectPlanEvent(event) }
     }
 
     private static let weekdayFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE"; return f }()
@@ -5581,7 +5578,7 @@ private struct OfferedSlotsOverlay: View {
 
     var body: some View {
         let dayStart = Calendar.current.startOfDay(for: day)
-        let slots = (nav.rightPanelVisible ? nav.offeredSlots : []).filter { Calendar.current.isDate($0.start, inSameDayAs: day) }
+        let slots = (nav.showsAvailability ? nav.offeredSlots : []).filter { Calendar.current.isDate($0.start, inSameDayAs: day) }
         ZStack(alignment: .topLeading) {
             ForEach(slots, id: \.start) { slot in
                 let y = CGFloat(slot.start.timeIntervalSince(dayStart) / 3600) * hourHeight

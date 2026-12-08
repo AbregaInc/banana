@@ -124,6 +124,7 @@ struct EventDetailView: View {
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .accessibilityIdentifier("sheet.close")
+            Text("Details").font(.headline)
             Spacer()
             if canEdit {
                 Button("Edit") { editing = true }
