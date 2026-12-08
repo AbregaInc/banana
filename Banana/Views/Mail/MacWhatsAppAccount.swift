@@ -155,6 +155,47 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var lastContactRead = Date.distantPast
     @Published private(set) var recovery = WhatsAppRecovery()
     private var lastCheckpoint: String?
+    @Published private(set) var desktopAccessNeeded = false
+    private var desktopFolder: URL?
+
+    func chooseDesktopHistoryFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Group Containers/group.net.whatsapp.WhatsApp.shared")
+        panel.prompt = "Allow import"
+        panel.message = "Choose the WhatsApp Desktop folder containing ChatStorage.sqlite."
+        panel.begin { result in
+            guard result == .OK, let folder = panel.url, let id = self.accountID,
+                  FileManager.default.fileExists(atPath: folder.appending(path: "ChatStorage.sqlite").path),
+                  let bookmark = (try? folder.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil))
+                    ?? (try? folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)) else { return }
+            UserDefaults.standard.set(bookmark,forKey: "whatsAppDesktopFolder")
+            let old = self.process
+            self.stop()
+            Task {
+                if let old { await Task.detached { old.waitUntilExit() }.value }
+                guard self.process == nil, self.accountID == id else { return }
+                self.launch(id: id, pairing: false)
+            }
+        }
+    }
+
+    private func desktopImportEnvironment(id: String) -> [String:String] {
+        var env = ProcessInfo.processInfo.environment
+        env["BANANA_AUTO_HISTORY"] = "1"
+        env["BANANA_ARCHIVE_PATH"] = root.appending(path: id).path
+        var stale = false
+        if let bookmark = UserDefaults.standard.data(forKey: "whatsAppDesktopFolder"),
+           let folder = (try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope,.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale))
+               ?? (try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale)) {
+            if folder.startAccessingSecurityScopedResource() { desktopFolder = folder }
+            env["BANANA_DESKTOP_PATH"] = folder.path
+        }
+        return env
+    }
+
     private var activeConnector: (account: String, module: WhatsAppModule)?
     private let root = URL.applicationSupportDirectory.appending(path: "WhatsApp")
 
@@ -213,6 +254,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if let process, process.isRunning { process.terminate() }
         process = nil
         activeConnector = nil
+        desktopFolder?.stopAccessingSecurityScopedResource()
+        desktopFolder = nil
     }
 
     private func launch(id: String, pairing: Bool) {
@@ -221,7 +264,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let connector = try configure(id)
             let worker = try connector.process(for: pairing ? .pairInApp : .sync)
             let pipe = Pipe()
-            if !pairing { worker.environment = ProcessInfo.processInfo.environment.merging(["BANANA_AUTO_HISTORY":"1","BANANA_ARCHIVE_PATH":root.appending(path: id).path]) { _, value in value } }
+            if !pairing { worker.environment = desktopImportEnvironment(id: id) }
             worker.standardError = pipe
             worker.standardOutput = FileHandle.nullDevice
             try worker.run()
@@ -234,6 +277,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                         guard process === worker else { break }
                         guard let event = try? JSONDecoder().decode(WhatsAppSyncEvent.self, from: Data(line.utf8)) else { continue }
                         switch event.event {
+                        case "desktop_history_permission": desktopAccessNeeded = true
+                        case "desktop_history_ready": desktopAccessNeeded = false
                         case "qr_code":
                             if let code = event.data?.code { connection = .qr(code) }
                         case "connected":

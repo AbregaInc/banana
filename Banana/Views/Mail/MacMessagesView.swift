@@ -70,6 +70,9 @@ struct WhatsAppSettingsSection: View {
                 Button("Reconnect WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
             } else {
                 LabeledContent("WhatsApp account", value: "Linked")
+                if account.desktopAccessNeeded {
+                    Button("Allow Desktop history import…") { account.chooseDesktopHistoryFolder() }
+                }
             }
         }
         .task { account.resume() }

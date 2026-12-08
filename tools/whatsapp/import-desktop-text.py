@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import mimetypes
+import sys
 import tempfile
 import time
 import os
@@ -269,13 +270,23 @@ if __name__ == "__main__":
         actual=pathlib.Path(os.environ.get("BANANA_ARCHIVE_PATH",str(args.store)))
         if actual.samefile(args.store):
             args.store=actual
-        if (args.desktop/"ChatStorage.sqlite").is_file():
-            try:
-                ingest(args.store,args.desktop,True,args.store/"pre-automatic-desktop.sqlite",True)
-            except Exception as failure:
-                import traceback
-                frame=traceback.extract_tb(failure.__traceback__)[-1]
-                (args.store/"banana-desktop-status.json").write_text(json.dumps({"result":type(failure).__name__,"at":frame.name,"line":frame.lineno}))
-                raise
+        if os.environ.get("BANANA_DESKTOP_PATH"):
+            args.desktop=pathlib.Path(os.environ["BANANA_DESKTOP_PATH"])
+        try:
+            (args.desktop/"ChatStorage.sqlite").stat()
+            ingest(args.store,args.desktop,True,args.store/"pre-automatic-desktop.sqlite",True)
+            print(json.dumps({"event":"desktop_history_ready"}),file=sys.stderr)
+            (args.store/"banana-desktop-status.json").unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+        except Exception as failure:
+            import traceback
+            trace=traceback.extract_tb(failure.__traceback__)
+            frame=next((f for f in reversed(trace) if f.filename==__file__),trace[-1])
+            status={"result":type(failure).__name__,"at":frame.name,"line":frame.lineno}
+            (args.store/"banana-desktop-status.json").write_text(json.dumps(status))
+            if isinstance(failure,PermissionError):
+                print(json.dumps({"event":"desktop_history_permission"}),file=sys.stderr)
+            raise
     else:
         print(ingest(args.store, args.desktop, args.apply, args.backup))
