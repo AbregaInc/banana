@@ -70,10 +70,10 @@ struct MailPlaceTitleMenu: View {
 struct MailShellHeaderStatus: View {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
-    var alignment: Alignment
+    var alignment: HorizontalAlignment
     var showsSearchCount: Bool
 
-    init(session: MailSession, alignment: Alignment = .leading, showsSearchCount: Bool = false) {
+    init(session: MailSession, alignment: HorizontalAlignment = .leading, showsSearchCount: Bool = false) {
         self.session = session
         self.alignment = alignment
         self.showsSearchCount = showsSearchCount

@@ -59,7 +59,7 @@ private struct MailListHeader: View {
             if wideShell {
                 Spacer(minLength: 0)
             } else {
-                MailHeaderSyncStatus(source: session.source, scope: scope)
+                MailHeaderSyncStatus(source: session.source, scope: scope, titleFont: titleFont)
             }
             Button { session.compose() } label: {
                 Image(systemName: "square.and.pencil")

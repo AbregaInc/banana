@@ -14,7 +14,9 @@ final class MailSyncProgressUITest: MailUITestCase {
         app.withoutSpaceSync()
         app.launch()
         XCTAssertTrue(app.waitForShell(timeout: 30), app.debugDescription)
-        app.openPage("mail")
+        if !app.collectionViews[MailID.list].firstMatch.waitForExistence(timeout: 3) {
+            app.openPage("mail")
+        }
     }
 
     private var status: XCUIElement {
@@ -29,11 +31,13 @@ final class MailSyncProgressUITest: MailUITestCase {
         XCTAssertTrue(action.exists && list.exists)
         let actionFrame = action.frame
         let listFrame = list.frame
+        assertStatusSharesTitleBaseline()
         snap("mail-header-checking")
 
         app.terminate()
         launchProgress("offline")
         assertStatus("Offline")
+        assertStatusSharesTitleBaseline()
         XCTAssertEqual(app.buttons[isPad ? "mail.more" : MailID.compose].firstMatch.frame, actionFrame)
         XCTAssertEqual(app.collectionViews[MailID.list].firstMatch.frame, listFrame)
         snap("mail-header-offline")
@@ -54,7 +58,7 @@ final class MailSyncProgressUITest: MailUITestCase {
         XCTAssertTrue(title.exists && search.exists)
         XCTAssertGreaterThanOrEqual(status.frame.minX, title.frame.maxX)
         XCTAssertLessThanOrEqual(status.frame.maxX, search.frame.minX)
-        XCTAssertLessThanOrEqual(abs(status.frame.midY - title.frame.midY), 4)
+        assertStatusSharesTitleBaseline()
         XCTAssertTrue(app.buttons[MailID.compose].firstMatch.isHittable)
         snap("mail-header-wide")
     }
@@ -71,6 +75,14 @@ final class MailSyncProgressUITest: MailUITestCase {
                       app.debugDescription)
         XCTAssertTrue(menu.matching(NSPredicate(format: "label BEGINSWITH %@", "Last checked")).firstMatch.exists)
         snap("mail-accounts-older")
+    }
+
+    private func assertStatusSharesTitleBaseline(file: StaticString = #filePath, line: UInt = #line) {
+        let title = app.buttons[MailID.placeMenu].firstMatch
+        XCTAssertTrue(title.exists, file: file, line: line)
+        let difference = status.frame.midY - title.frame.midY
+        XCTAssertGreaterThan(difference, 1, "Caption sits below the larger title’s center", file: file, line: line)
+        XCTAssertLessThanOrEqual(difference, 9, "Caption stays in the title’s line", file: file, line: line)
     }
 
     private func assertStatus(_ label: String, file: StaticString = #filePath, line: UInt = #line) {

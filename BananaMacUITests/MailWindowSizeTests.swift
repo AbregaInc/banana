@@ -67,7 +67,9 @@ final class MailWindowSizeTests: MacMailTestCase {
             XCTAssertTrue(title.exists)
             XCTAssertEqual(status.label, "Checking for new mail…")
             XCTAssertGreaterThanOrEqual(status.frame.minX, title.frame.maxX)
-            XCTAssertLessThanOrEqual(abs(status.frame.midY - title.frame.midY), 4)
+            let difference = status.frame.midY - title.frame.midY
+            XCTAssertGreaterThan(difference, 1)
+            XCTAssertLessThanOrEqual(difference, 9)
             XCTAssertTrue(el(MailID.compose).isHittable)
         }
         shot("mail-sync-status")

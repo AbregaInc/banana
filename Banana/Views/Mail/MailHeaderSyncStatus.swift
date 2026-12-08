@@ -5,17 +5,21 @@ import SwiftUI
 struct MailHeaderSyncStatus: View {
     let source: any MailSource
     let scope: MailScope
-    var alignment: Alignment = .trailing
+    var alignment: HorizontalAlignment = .trailing
+    var titleFont: Font = .title3.weight(.bold)
     @State private var status: MailHeaderStatus?
     @State private var observation: MailObservation?
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        Color.clear
+        Text(verbatim: " ")
+            .font(titleFont)
+            .fixedSize()
+            .hidden()
+            .frame(width: 0, height: 22)
             .frame(minWidth: 22, maxWidth: .infinity)
-            .frame(height: 22)
             .accessibilityHidden(true)
-            .overlay(alignment: alignment) {
+            .overlay(alignment: Alignment(horizontal: alignment, vertical: textSize.isAccessibilitySize ? .center : .firstTextBaseline)) {
                 if let status {
                     ViewThatFits(in: .horizontal) {
                         if !textSize.isAccessibilitySize {
