@@ -293,10 +293,15 @@ public enum WhatsAppInbox {
 
     public static func chatItems(_ messages: [WhatsAppText], names: WhatsAppNames) -> [ChatItem] {
         var items: [ChatItem] = []
+        var latestPollUpdate = [String: String]()
+        for message in messages {
+            if let target = message.BananaPollTarget { latestPollUpdate[target] = message.id }
+        }
         var index = messages.startIndex
         while index < messages.endIndex {
             let message = messages[index]
             index += 1
+            if let target = message.BananaPollTarget, latestPollUpdate[target] != message.id { continue }
             var item = ChatItem(message: message)
             if let count = message.albumPhotoCount {
                 while index < messages.endIndex && item.photos.count < count {

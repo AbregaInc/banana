@@ -16,6 +16,7 @@ extension EnvironmentValues {
 struct WhatsAppProfilePhoto<Placeholder: View>: View {
     let jid: String
     var full = false
+    var thumbnailSize: CGFloat? = nil
     @ViewBuilder var placeholder: () -> Placeholder
     @Environment(\.whatsAppDirectory) private var directory
     @Environment(\.whatsAppPhotoSession) private var session
@@ -27,7 +28,8 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
         let request = Request(session: session, jid: jid, full: full)
         Group {
             if let loaded, loaded.0 == request {
-                Image(decorative: loaded.1, scale: 1).resizable().aspectRatio(contentMode: full ? .fit : .fill)
+                Image(decorative: loaded.1, scale: 1).renderingMode(.original).resizable().aspectRatio(contentMode: full ? .fit : .fill)
+                    .frame(width: thumbnailSize, height: thumbnailSize).clipped()
             } else if full && session != nil && attempted != request { ProgressView() }
             else { placeholder() }
         }

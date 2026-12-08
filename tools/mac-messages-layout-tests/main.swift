@@ -136,8 +136,10 @@ struct Fixture: View {
     @MainActor static func checkPhotoReconnect() async throws {
         let directory = PhotoDirectory()
         func portrait(_ session: String?, full: Bool = false) -> some View {
-            WhatsAppProfilePhoto(jid: "123@lid",full: full) { Color.gray }
-                .frame(width: 32,height: 32).environment(\.whatsAppDirectory,directory).environment(\.whatsAppPhotoSession,session)
+            EntityNameButton(reference: .whatsAppParticipant("123@lid", name: "Noor")!) {
+                WhatsAppProfilePhoto(jid: "123@lid", full: full, thumbnailSize: 20) { EmptyView() }
+                    .foregroundStyle(.secondary)
+            }.frame(width: 32,height: 32).environment(\.whatsAppDirectory,directory).environment(\.whatsAppPhotoSession,session)
         }
         let host = NSHostingView(rootView: portrait(nil))
         let window = NSWindow(contentRect: CGRect(x: 0,y: 0,width: 32,height: 32), styleMask: .borderless, backing: .buffered, defer: false)

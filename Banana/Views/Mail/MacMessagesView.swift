@@ -444,8 +444,10 @@ private struct WhatsAppConversationView: View {
                         case let .message(item):
                             if let notice = item.message.BananaNotice {
                                 if let id = item.message.BananaPollTarget {
-                                    Button(notice) { originalID = id; target = nil; originalError = false; sheet = .original }
-                                        .buttonStyle(.link).accessibilityHint("Opens original poll").frame(maxWidth: .infinity)
+                                    Button("Poll updated") { originalID = id; target = nil; originalError = false; sheet = .original }
+                                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                                        .help(notice).accessibilityLabel(notice).accessibilityHint("Opens original poll")
+                                        .frame(maxWidth: .infinity)
                                 } else {
                                     Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                                 }

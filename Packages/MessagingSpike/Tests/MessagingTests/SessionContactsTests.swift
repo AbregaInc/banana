@@ -35,6 +35,8 @@ import Testing
     var directory = WhatsAppNames()
     let pairs = Data(#"{"success":true,"data":[{"input":"101@s.whatsapp.net","jid":"101@s.whatsapp.net","lid":"202@lid","resolved":true}]}"#.utf8)
     #expect(try directory.mergePairs(pairs) == ["101@s.whatsapp.net", "202@lid"])
+    #expect(directory.portraitIdentities(for: "202:3@lid") == ["101@s.whatsapp.net", "202@lid"])
+    #expect(directory.portraitIdentities(for: "303@lid") == ["303@lid"])
     directory.mergeProfiles(profiles)
     for id in ids.subtracting(["303@lid"]) { #expect(directory.person(id, suggested: "+101") == "Noor Haddad") }
     try directory.replaceContacts(Data(#"{"success":true,"data":[{"jid":"101@s.whatsapp.net","name":"","alias":"Saved contact","system_name":""}]}"#.utf8))

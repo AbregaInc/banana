@@ -26,26 +26,18 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
         guard let account = accountID, connection == .online else { return nil }
-        let key = account + ":" + jid + (full ? ":full" : ":preview")
+        let identities = names.portraitIdentities(for: jid)
+        let key = account + ":" + identities.joined(separator: ",") + (full ? ":full" : ":preview")
         if let cached = portraits.object(forKey: key as NSString), cached.expires > Date() { return cached.image }
         if let pending = portraitRequests[key] { return await pending.value }
         let previous = portraitLanes[portraitLane]
         let request = Task<CGImage?, Never> {
             _ = await previous?.value
-            guard accountID == account, connection == .online,
-                  let data = try? await read(.profilePreview(jid,full: full), account: account),
-                  let url = WhatsAppModule.profilePreviewURL(data, for: jid) else { return nil }
-            var request = URLRequest(url: url, timeoutInterval: 20)
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            guard let (bytes, response) = try? await portraitSession.data(for: request),
-                  let http = response as? HTTPURLResponse, http.statusCode == 200, bytes.count <= (full ? 8 : 1) * 1024 * 1024 else { return nil }
-            return await Task.detached(priority: .utility) {
-                guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil as CGImage? }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: full ? 1280 : 96
-                ] as CFDictionary)
-            }.value
+            for identity in identities {
+                guard accountID == account, connection == .online else { return nil }
+                if let image = await fetchPortrait(identity, full: full, account: account) { return image }
+            }
+            return nil
         }
         portraitRequests[key] = request
         portraitLanes[portraitLane] = request
@@ -55,6 +47,22 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard accountID == account else { return nil }
         portraits.setObject(CachedPortrait(image), forKey: key as NSString)
         return image
+    }
+
+    private func fetchPortrait(_ jid: String, full: Bool, account: String) async -> CGImage? {
+        guard let data = try? await read(.profilePreview(jid,full: full), account: account),
+              let url = WhatsAppModule.profilePreviewURL(data, for: jid) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (bytes, response) = try? await portraitSession.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200, bytes.count <= (full ? 8 : 1) * 1024 * 1024 else { return nil }
+        return await Task.detached(priority: .utility) {
+            guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil as CGImage? }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: full ? 1280 : 96
+            ] as CFDictionary)
+        }.value
     }
 
     func openDirectChat(for jid: String) -> (() -> Void)? {

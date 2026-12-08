@@ -55,6 +55,7 @@ public struct WhatsAppNames: Equatable, Sendable {
     private var groups: [String: String] = [:]
     public private(set) var linkedJID: String?
     private var canonical: [String: String] = [:]
+    private var portraitAliases: [String: String] = [:]
 
     private struct Contact: Decodable { let jid, name, alias, system_name: String }
     private struct Pair: Decodable { let input: String; let jid, lid, name: String?; let resolved: Bool }
@@ -93,7 +94,9 @@ public struct WhatsAppNames: Equatable, Sendable {
         for row in result.data ?? [] where row.resolved {
             guard let jid = row.jid, let lid = row.lid else { continue }
             verified.formUnion([lid, jid])
+            if let previous = canonical[lid], portraitAliases[previous] == lid { portraitAliases[previous] = nil }
             canonical[lid] = jid
+            portraitAliases[jid] = lid
             if senderNames[jid] == nil { senderNames[jid] = senderNames[lid] }
             if names[jid] == nil { names[jid] = names[lid] ?? Self.human(row.name) }
         }
@@ -173,6 +176,12 @@ public struct WhatsAppNames: Equatable, Sendable {
         let device = jid[jid.index(after: colon)..<at]
         guard !device.isEmpty, device.allSatisfy(\.isNumber) else { return jid }
         return String(jid[..<colon]) + jid[at...]
+    }
+
+    public func portraitIdentities(for jid: String) -> [String] {
+        let primary = key(jid)
+        if let alias = portraitAliases[primary] { return [primary, alias] }
+        return [primary]
     }
 
     public func key(_ jid: String) -> String {
