@@ -52,6 +52,9 @@ def verify_composer(helper, store, listener):
     for action, value in [("add_option","Wed"),("event_response","GOING"),("join_invite","")]:
         cases.append((["messages","respond","--id","parent","--action",action,"--value",value],
                       dict(kind="card_response",id="parent",type=action),dict(target="parent",action=action,selected=[value])))
+    for seconds in [0,86400,604800,7776000]:
+        cases.append((["messages","timer","--seconds",str(seconds)],dict(kind="chat_timer",message=str(seconds)),
+                      dict(action="timer",selected=[str(seconds)])))
     for args, expected, receipt in cases:
         flag = "--chat" if args[0] == "messages" else "--to"
         command = [helper,"--store",str(store),"--json","--timeout","4s",*args,flag,chat]
@@ -65,6 +68,9 @@ def verify_composer(helper, store, listener):
             output, error = process.communicate(timeout=5)
             assert process.returncode == 0, error.decode()
             data = json.loads(output)["data"]
+            if expected["kind"] == "chat_timer":
+                assert data == dict(action="timer",to=chat,seconds=int(expected["message"]))
+                continue
             assert data["id"] == "ack" and data["to"] == chat
             assert any(data.get(key) for key in ["sent","edited","forwarded","revoked"])
 

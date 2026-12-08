@@ -341,7 +341,7 @@ private struct WhatsAppConversationView: View {
         return rows
     }
 
-    private enum ComposeSheet: String, Identifiable { case poll, edit, voice, voters, reactions, original, forward, contact, mention, addOption; var id: Self { self } }
+    private enum ComposeSheet: String, Identifiable { case poll, edit, voice, voters, reactions, original, forward, contact, mention, addOption, timer; var id: Self { self } }
     @State private var sheet: ComposeSheet?
     @AppStorage private var mentionData: Data
     @State private var memberIDs: [String] = []
@@ -353,6 +353,7 @@ private struct WhatsAppConversationView: View {
     @State private var importError: String?
     @State private var destination: String?
     @State private var forwardSearch = ""
+    @State private var timerSeconds: Int?
     @State private var newOption = ""
     @State private var confirmJoin = false
     @State private var confirmDelete = false
@@ -395,8 +396,8 @@ private struct WhatsAppConversationView: View {
                 Spacer()
                 WhatsAppActivityLabel(activity: account.activity)
                 Menu {
-                    Button("Open WhatsApp for calls…") { openNativeChat(for: "calls") }
-                    Button("Disappearing messages in WhatsApp…") { openNativeChat(for: "settings") }
+                    Button("Open WhatsApp for calls…") { openNativeChat() }
+                    Button("Disappearing messages…") { timerSeconds = nil; sheet = .timer }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuIndicator(.hidden).fixedSize().accessibilityLabel("Conversation actions")
             }
@@ -544,6 +545,26 @@ private struct WhatsAppConversationView: View {
                 if ok { sheet = nil }
                 return ok
             }
+        case .timer:
+            VStack(alignment: .leading,spacing: 12) {
+                Text("Disappearing messages").font(.headline)
+                Picker("WhatsApp timer",selection: $timerSeconds) {
+                    Text("Choose a duration").tag(nil as Int?)
+                    Text("Off").tag(0 as Int?)
+                    Text("24 hours").tag(86400 as Int?)
+                    Text("7 days").tag(604800 as Int?)
+                    Text("90 days").tag(7776000 as Int?)
+                }
+                Text("Applies to new messages in WhatsApp. Banana keeps its local archive.").font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Button("Cancel") { sheet = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Apply") {
+                        guard let timerSeconds else { return }
+                        Task { if await perform(.timer(chat: chat.id,seconds: timerSeconds)) { sheet = nil; notice = "WhatsApp timer updated." } }
+                    }.disabled(timerSeconds == nil || sending || unconfirmed || account.connection != .online)
+                }
+            }.padding().frame(width: 320)
         case .addOption:
             VStack(alignment: .leading,spacing: 12) {
                 Text(target?.BananaPoll?.question ?? "Poll").font(.headline)
@@ -742,7 +763,7 @@ private struct WhatsAppConversationView: View {
             }
     }
 
-    private func openNativeChat(for purpose: String) {
+    private func openNativeChat() {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "net.whatsapp.WhatsApp") else {
             notice = "WhatsApp for Mac is unavailable."
             return
@@ -753,7 +774,7 @@ private struct WhatsAppConversationView: View {
                 if error != nil { Task { @MainActor in notice = "Couldn’t open this conversation in WhatsApp." } }
             }
         } else {
-            notice = purpose == "calls" ? "Choose this conversation in WhatsApp to call." : "Open this conversation’s info in WhatsApp to change its timer."
+            notice = "Choose this conversation in WhatsApp to call."
             NSWorkspace.shared.openApplication(at: app,configuration: .init()) { _, error in
                 if error != nil { Task { @MainActor in notice = "Couldn’t open WhatsApp." } }
             }

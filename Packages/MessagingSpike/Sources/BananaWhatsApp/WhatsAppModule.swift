@@ -24,6 +24,7 @@ public enum WhatsAppAction {
     public enum CardAction: String { case addOption = "add_option", eventResponse = "event_response", joinInvite = "join_invite" }
     case respond(chat: String, message: String, action: CardAction, value: String)
     case select(chat: String, message: String, type: String, option: String)
+    case timer(chat: String, seconds: Int)
     case profilePreview(String, full: Bool = false)
     case identities([String])
     case react(chat: String, message: String, sender: String, emoji: String)
@@ -35,8 +36,11 @@ extension WhatsAppAction {
     public func acknowledged(_ data: Data, in chat: String, names: WhatsAppNames) -> Bool {
         guard let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               envelope["success"] as? Bool == true, let receipt = envelope["data"] as? [String: Any],
-              let to = receipt["to"] as? String, names.key(to) == names.key(chat),
-              let id = receipt["id"] as? String, !id.isEmpty else { return false }
+              let to = receipt["to"] as? String, names.key(to) == names.key(chat) else { return false }
+        if case let .timer(requested, seconds) = self {
+            return names.key(requested) == names.key(chat) && receipt["action"] as? String == "timer" && receipt["seconds"] as? Int == seconds
+        }
+        guard let id = receipt["id"] as? String, !id.isEmpty else { return false }
         switch self {
         case let .createPoll(_,question,options,_):
             return receipt["sent"] as? Bool == true && receipt["question"] as? String == question && receipt["options"] as? [String] == options
@@ -187,6 +191,10 @@ public struct WhatsAppModule {
             try validate(chat)
             guard !message.isEmpty, !option.isEmpty, ["quick_reply","list_row"].contains(type) else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--json","send","select","--to",chat,"--id",message,"--type",type,"--button-id",option]
+        case let .timer(chat, seconds):
+            try validate(chat)
+            guard [0,86400,604800,7776000].contains(seconds) else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json","messages","timer","--chat",chat,"--seconds",String(seconds)]
         case let .profilePreview(jid, full):
             try validate(jid)
             arguments += ["--timeout", "6s", "--json", "profile", "picture-info", "--sync-owner-preview", "--jid", jid]

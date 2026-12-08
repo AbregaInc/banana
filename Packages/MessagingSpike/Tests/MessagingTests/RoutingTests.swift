@@ -144,3 +144,13 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(!WhatsAppAction.respond(chat: "1@g.us",message: "parent",action: .eventResponse,value: "MAYBE").acknowledged(data,in: "1@g.us",names: .init()))
     #expect(throws: WhatsAppFailure.self) { try command(.respond(chat: "1@g.us",message: "parent",action: .eventResponse,value: "invalid")) }
 }
+
+@Test func timerAcknowledgementMatchesDurationAndChat() throws {
+    let change = WhatsAppAction.timer(chat: "1@g.us",seconds: 86400)
+    #expect(try command(change).suffix(4) == ["--chat","1@g.us","--seconds","86400"])
+    let data = Data(#"{"success":true,"data":{"action":"timer","to":"1@g.us","seconds":86400}}"#.utf8)
+    #expect(change.acknowledged(data,in: "1@g.us",names: .init()))
+    #expect(!WhatsAppAction.timer(chat: "1@g.us",seconds: 0).acknowledged(data,in: "1@g.us",names: .init()))
+    #expect(!change.acknowledged(data,in: "2@g.us",names: .init()))
+    #expect(throws: WhatsAppFailure.self) { try command(.timer(chat: "1@g.us",seconds: 10)) }
+}

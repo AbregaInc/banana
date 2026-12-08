@@ -229,10 +229,12 @@
  	ChatStateAction      string   `json:"chat_state_action,omitempty"`
  	MuteDurationMS       int64    `json:"mute_duration_ms,omitempty"`
  	PostSendWaitMS       int64    `json:"post_send_wait_ms,omitempty"`
-@@ -407,6 +408,19 @@
+@@ -407,6 +408,21 @@
  		return executeDelegatedPresence(ctx, a, req)
  	case presenceSubscribeKind:
  		return executeDelegatedPresenceSubscribe(ctx, a, req)
++	case "chat_timer":
++		return executeTimer(ctx, a, req)
 +	case "card_response":
 +		return executeCardResponse(ctx, a, req)
 +	case "forward":
@@ -323,8 +325,9 @@
 +}
 --- a/cmd/wacli/messages.go
 +++ b/cmd/wacli/messages.go
-@@ -9,0 +10 @@
+@@ -9,0 +10,2 @@
 +	cmd.AddCommand(newCardResponseCmd(flags))
++	cmd.AddCommand(newTimerCmd(flags))
 --- /dev/null
 +++ b/internal/wa/banana_response.go
 @@ -0,0 +1,83 @@
@@ -517,4 +520,85 @@
 +		}
 +	}
 +	return sendDelegateResponse{OK: true, Sent: true, To: chat.String(), ID: id, Target: msg.MsgID, Action: req.Type, Selected: []string{req.Message}}, nil
++}
+--- /dev/null
++++ b/internal/wa/banana_timer.go
+@@ -0,0 +1,18 @@
++package wa
++
++import (
++	"context"
++	"fmt"
++	"go.mau.fi/whatsmeow/types"
++	"time"
++)
++
++func (c *Client) SetConversationTimer(ctx context.Context, chat types.JID, duration time.Duration) error {
++	c.mu.Lock()
++	cli := c.client
++	c.mu.Unlock()
++	if cli == nil || !cli.IsConnected() {
++		return fmt.Errorf("sync owner is offline")
++	}
++	return cli.SetDisappearingTimer(ctx, chat, duration, time.Now())
++}
+--- /dev/null
++++ b/cmd/wacli/banana_timer.go
+@@ -0,0 +1,57 @@
++package main
++
++import (
++	"context"
++	"fmt"
++	"github.com/openclaw/wacli/internal/app"
++	"github.com/openclaw/wacli/internal/out"
++	"github.com/spf13/cobra"
++	"go.mau.fi/whatsmeow/types"
++	"os"
++	"strconv"
++	"time"
++)
++
++func newTimerCmd(flags *rootFlags) *cobra.Command {
++	var chat string
++	var seconds int
++	cmd := &cobra.Command{Use: "timer", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
++		if err := flags.requireWritable(); err != nil {
++			return err
++		}
++		ctx, cancel := withTimeout(context.Background(), flags)
++		defer cancel()
++		req := sendDelegateRequest{Kind: "chat_timer", To: chat, Message: strconv.Itoa(seconds)}
++		resp, err := delegateSend(ctx, flags, req)
++		if err != nil {
++			return err
++		}
++		if resp.Action != "timer" || len(resp.Selected) != 1 || resp.Selected[0] != req.Message || resp.To != chat {
++			return fmt.Errorf("timer change unconfirmed")
++		}
++		return out.WriteJSON(os.Stdout, map[string]any{"action": resp.Action, "to": resp.To, "seconds": seconds})
++	}}
++	cmd.Flags().StringVar(&chat, "chat", "", "Conversation")
++	cmd.Flags().IntVar(&seconds, "seconds", -1, "WhatsApp timer in seconds")
++	return cmd
++}
++func executeTimer(ctx context.Context, a *app.App, req sendDelegateRequest) (sendDelegateResponse, error) {
++	chat, err := types.ParseJID(req.To)
++	if err != nil || chat.User == "" || (chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer && chat.Server != types.GroupServer) {
++		return sendDelegateResponse{}, fmt.Errorf("invalid chat")
++	}
++	seconds, err := strconv.Atoi(req.Message)
++	if err != nil || (seconds != 0 && seconds != 86400 && seconds != 604800 && seconds != 7776000) {
++		return sendDelegateResponse{}, fmt.Errorf("unsupported timer")
++	}
++	client, ok := a.WA().(interface {
++		SetConversationTimer(context.Context, types.JID, time.Duration) error
++	})
++	if !ok {
++		return sendDelegateResponse{}, fmt.Errorf("unavailable client")
++	}
++	if err := client.SetConversationTimer(ctx, chat, time.Duration(seconds)*time.Second); err != nil {
++		return sendDelegateResponse{}, err
++	}
++	return sendDelegateResponse{OK: true, To: chat.String(), Action: "timer", Selected: []string{req.Message}}, nil
 +}

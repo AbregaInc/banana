@@ -83,7 +83,7 @@ A checked item has a local implementation. Network delivery, microphone capture,
 - [x] Show typing and recording activity
 - [ ] Handle call actions — The conversation menu opens the official Mac app. A phone-number chat opens directly. Group and opaque-ID chats require selection there. Banana has no calling engine.
 - [x] Navigate to pinned messages
-- [ ] Control disappearing-message settings — The conversation menu opens WhatsApp for timer changes. Banana does not yet enforce an equivalent expiry policy across its local history, previews, drafts and downloaded files.
+- [x] Change the WhatsApp timer for new messages. The conversation menu offers Off, 24 hours, 7 days and 90 days. The local edition keeps its archive, including existing imports and media, by owner choice.
 
 ### Unavailable history
 
