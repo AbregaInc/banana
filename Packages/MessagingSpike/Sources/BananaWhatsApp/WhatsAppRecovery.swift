@@ -4,10 +4,29 @@ import SQLite3
 
 struct WhatsAppSyncEvent: Decodable {
     struct Payload: Decodable {
+        let state, media, sender_jid: String?
         let code, chat_jid, msg_id, recovery, unavailable_type, fail_mode, payload: String?
     }
     let event: String
     let data: Payload?
+}
+
+struct WhatsAppChatActivity: Equatable {
+    let chat: String
+    let sender: String
+    let recording: Bool
+    let paused: Bool
+
+    init?(_ event: WhatsAppSyncEvent, chat: String) {
+        guard event.event == "chat_presence", let data = event.data, data.chat_jid == chat,
+              ["paused","composing"].contains(data.state),
+              let sender = data.sender_jid ?? (chat.hasSuffix("@g.us") ? nil : chat),
+              !sender.isEmpty, !sender.hasSuffix("@g.us") else { return nil }
+        self.chat = chat
+        self.sender = sender
+        recording = data.media == "audio"
+        paused = data.state == "paused"
+    }
 }
 
 struct WhatsAppRecovery: Equatable {
@@ -131,11 +150,46 @@ struct WhatsAppHistoryRepair {
         }
     }
 
+    static let participantLookup = "SELECT user_jid FROM group_participants WHERE group_jid=? ORDER BY user_jid"
+
+    func participantIDs(in chat: String) -> [String] {
+        withDatabase(store.appending(path: "wacli.db")) { db in
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(db, Self.participantLookup, -1, &statement, nil) == SQLITE_OK,
+                  let statement, bind([chat], statement) else { return nil }
+            var ids = [String]()
+            while sqlite3_step(statement) == SQLITE_ROW {
+                if let id = sqlite3_column_text(statement, 0) { ids.append(String(cString: id)) }
+            }
+            return ids
+        } ?? []
+    }
+
+    static let locationLookup = "SELECT latitude,longitude,name,address,is_live FROM message_locations r WHERE chat_jid=? AND msg_id=? AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=r.chat_jid AND p.msg_id=r.msg_id)"
+
+    private func attachLocations(_ indices: [Int], to rows: inout [[String: Any]], db: OpaquePointer) {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, Self.locationLookup, -1, &statement, nil) == SQLITE_OK, let statement else { return }
+        for index in indices {
+            sqlite3_reset(statement)
+            guard let chat = rows[index]["ChatJID"] as? String, let id = rows[index]["MsgID"] as? String,
+                  bind([chat, id], statement), sqlite3_step(statement) == SQLITE_ROW else { continue }
+            let latitude = sqlite3_column_double(statement, 0), longitude = sqlite3_column_double(statement, 1)
+            guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { continue }
+            rows[index]["BananaLocation"] = ["latitude": latitude, "longitude": longitude,
+                "name": sqlite3_column_text(statement, 2).map { String(cString: $0) } ?? "",
+                "address": sqlite3_column_text(statement, 3).map { String(cString: $0) } ?? "",
+                "live": sqlite3_column_int(statement, 4) != 0] as [String: Any]
+        }
+    }
+
     static let pollLookup = "SELECT question,options_json,selectable_count FROM polls r WHERE chat_jid=? AND msg_id=? AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=r.chat_jid AND p.msg_id=r.msg_id)"
     static let ballotLookup = "SELECT voter_jid,selected_options_json FROM poll_votes v WHERE chat_jid=? AND poll_msg_id=? AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=v.chat_jid AND p.msg_id IN (v.poll_msg_id,v.vote_msg_id)) ORDER BY ts DESC"
     static let voteLookup = "SELECT poll_msg_id FROM poll_votes WHERE chat_jid=? AND vote_msg_id=? LIMIT 1"
 
-    func withPolls(_ data: Data, names: WhatsAppNames) -> Data {
+    func withMessageDetails(_ data: Data, names: WhatsAppNames) -> Data {
         guard var envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               var page = envelope["data"] as? [String: Any], var rows = page["messages"] as? [[String: Any]] else { return data }
         func candidate(_ row: [String: Any]) -> Bool {
@@ -145,13 +199,27 @@ struct WhatsAppHistoryRepair {
                 ((row["PayloadKind"] as? String)?.hasPrefix("poll") == true || text.hasPrefix("Poll: ") ||
                  text == "Poll vote" || text.hasPrefix("Voted: "))
         }
-        guard rows.contains(where: candidate) else { return data }
+        let indices = rows.indices.filter { index in
+            let row = rows[index]
+            return ["location", "live_location"].contains(row["MediaType"] as? String ?? "") &&
+                row["Revoked"] as? Bool == false && row["DeletedForMe"] as? Bool == false &&
+                row["PayloadKind"] as? String != "viewOnce" && row["BananaArchiveNotice"] == nil
+        }
+        let hasPolls = rows.contains(where: candidate)
+        guard hasPolls || !indices.isEmpty else { return data }
         return withDatabase(store.appending(path: "wacli.db")) { db in
+            if !indices.isEmpty { attachLocations(indices, to: &rows, db: db) }
+            func output() -> Data? {
+                page["messages"] = rows
+                envelope["data"] = page
+                return try? JSONSerialization.data(withJSONObject: envelope)
+            }
+            guard hasPolls else { return output() }
             var polls, votes, targets: OpaquePointer?
             defer { sqlite3_finalize(polls); sqlite3_finalize(votes); sqlite3_finalize(targets) }
             guard sqlite3_prepare_v2(db, Self.pollLookup, -1, &polls, nil) == SQLITE_OK, let polls,
                   sqlite3_prepare_v2(db, Self.ballotLookup, -1, &votes, nil) == SQLITE_OK, let votes,
-                  sqlite3_prepare_v2(db, Self.voteLookup, -1, &targets, nil) == SQLITE_OK, let targets else { return nil }
+                  sqlite3_prepare_v2(db, Self.voteLookup, -1, &targets, nil) == SQLITE_OK, let targets else { return indices.isEmpty ? nil : output() }
             func field(_ stmt: OpaquePointer, _ col: Int32) -> String {
                 sqlite3_column_text(stmt, col).map { String(cString: $0) } ?? ""
             }
@@ -187,15 +255,16 @@ struct WhatsAppHistoryRepair {
                     updates.append((i,chat,field(targets, 0)))
                 }
             }
-            guard !displayed.isEmpty || !updates.isEmpty else { return nil }
+            guard !displayed.isEmpty || !updates.isEmpty else { return indices.isEmpty ? nil : output() }
             for (index,chat,id) in updates {
                 if displayed.contains([chat,id]) { rows[index]["PayloadKind"] = "pollUpdateApplied" }
-                else if query(polls, chat, id) { rows[index]["BananaArchiveNotice"] = "Vote updated · " + field(polls, 0) }
+                else if query(polls, chat, id) {
+                    rows[index]["BananaArchiveNotice"] = "Vote updated · " + field(polls, 0)
+                    rows[index]["BananaPollTarget"] = id
+                }
                 else { rows[index]["BananaArchiveNotice"] = "Vote received · Original poll unavailable" }
             }
-            page["messages"] = rows
-            envelope["data"] = page
-            return try? JSONSerialization.data(withJSONObject: envelope)
+            return output()
         } ?? data
     }
 

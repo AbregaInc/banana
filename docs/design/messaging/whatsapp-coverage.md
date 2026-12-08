@@ -1,8 +1,8 @@
 # WhatsApp coverage in Banana Local Beta
 
-This is a source audit of the direct-edition Mac UI. A connector command, a decoded string, and an interactive Banana control are three different levels of support.
+The original audit compared the local Mac edition with wacli, mautrix-whatsapp and whatsapp-web.js. The table records the starting point. The implementation inventory below tracks subsequent changes.
 
-| Area | Available in Banana | Missing from the Mac UI |
+| Area | Available at audit | Missing at audit |
 | --- | --- | --- |
 | Polls | Incoming question, ordered options, counts, select, change and retract a ballot. Attributed updates modify the poll. | Create a poll, add an option, inspect individual voters, jump from a historical update to a poll on another page. |
 | Photos and identity | Incoming images, grouped albums, stickers, participant portraits, person cards and resolved mentions. | Group conversation photos, opening a full-size profile photo, a full-screen album viewer and authoring a structured mention. |
@@ -12,6 +12,90 @@ This is a source audit of the direct-edition Mac UI. A connector command, a deco
 | Interactive messages | Fallback content where supplied by the connector. | Pick from business buttons or lists, respond to a WhatsApp event, inspect payment requests or product cards. |
 | Conversation state | Inbox previews, unread indication, drafts and partial group notices. | Per-message delivery/read receipts, typing and recording indicators, call actions, pinned-message navigation and disappearing-message setting controls. |
 | History and restrictions | Recovery notices, revoked-message text and a phone-only view-once notice. | An old vote whose target and type were both discarded cannot be reliably distinguished from a literal text message. Missing decryption keys and privacy-hidden photos also limit what can be shown. |
+
+## Previously reported regressions
+
+| Report | Regression coverage or remaining uncertainty |
+| --- | --- |
+| Selecting a conversation collapsed the reader or centered the inbox in an empty window | Offscreen split-view tests resize the divider, change selection and measure both panes at two widths. |
+| Incoming group text appeared on the outgoing side under “You” | Group attribution checks the linked identity and verified phone/LID mappings. The layout test checks incoming and outgoing bubble positions. |
+| Participant numbers, raw mentions and broken links appeared in messages and quotes | Directory, alternate identity, rich text and quote fixtures cover unresolved participants, duplicate names, clickable links and contact-card destinations. |
+| Email avatars and WhatsApp senders did not open the contact card | Cards share a typed endpoint. Offscreen tests exercise the card and photo lookup. Live entry-point clicks remain outside the headless test. |
+| Reactions used a separate row or could not be sent | The picker appears on hover or keyboard focus. Counts overlap the bubble, and the action checks the target message. |
+| One two-photo album produced a header plus several “Sent image” rows | Timeline grouping preserves chat, sender and order. The album opens in Quick Look. Missing files retain a retry action. |
+| Stickers, quoted replies, WhatsApp emphasis and raw URLs displayed as ordinary text | Fixtures exercise animated WebP decoding, rich-text spans, punctuation, quoted originals and selection geometry. |
+| Empty payloads displayed “(message)” or implied sync would eventually succeed | Classification distinguishes pending recovery, restricted content, group notices, unavailable history and ordinary text. |
+| An old local build still showed Mail or failed to link and a later build crashed | Linking, account addition and crash-free operation on a real linked session still need smoke testing for each installed build. |
+| Users wanted mail and WhatsApp mixed, an email-only view and familiar account setup | The local module has shared inbox, mail-only and WhatsApp scopes and a WhatsApp entry in Add Account. |
+| Poll vote events appeared as standalone text and portraits were missing | Ballots fold into the exact original poll. Profile requests use the active sync owner, a scoped cache and a fallback. |
+
+## Implementation inventory
+
+A checked item has a local implementation. Network delivery, microphone capture, Contacts import and actions in the official WhatsApp app require separate verification. The helper transport harness uses a temporary store, synthetic message IDs and an isolated sync owner.
+
+### Polls
+
+- [x] Create a poll
+- [x] Add an option to an existing poll when its author allows it
+- [x] Inspect voters and their selections
+- [x] Open the original poll from a historical vote
+
+### Pictures and identity
+
+- [x] Display group portraits
+- [x] Open the full-size profile picture
+- [x] Browse every photo in an album
+- [x] Compose a structured participant mention
+
+### Media
+
+- [x] Play audio and voice notes
+- [x] Play video, GIF video and round video notes
+- [x] Open documents
+- [x] Attach and send files
+- [x] Record and send audio. The local edition uses AVAudioRecorder for capture and the Mac’s FFmpeg installation for Ogg Opus encoding.
+
+### Message actions
+
+- [x] Reply to a specific message
+- [x] Forward a message
+- [x] Edit sent text
+- [x] Delete a sent message for everyone
+- [x] Inspect reaction authors
+
+### Shared content
+
+- [x] Inspect and import shared vCards
+- [x] Open shared coordinates in Maps
+- [ ] Follow live-location updates — Linked devices can show a saved position and its timestamp. Banana directs users to the phone for ongoing updates.
+- [x] Inspect and act on group invites
+
+### Interactive content
+
+- [x] Select business buttons and list rows
+- [x] Respond to a WhatsApp event
+- [x] Inspect payment requests
+- [x] Inspect product cards
+
+### Conversation state
+
+- [x] Show delivery and read receipts
+- [x] Show typing and recording activity
+- [ ] Handle call actions — The conversation menu opens the official Mac app. A phone-number chat opens directly. Group and opaque-ID chats require selection there. Banana has no calling engine.
+- [x] Navigate to pinned messages
+- [ ] Control disappearing-message settings — The conversation menu opens WhatsApp for timer changes. Banana does not yet enforce an equivalent expiry policy across its local history, previews, drafts and downloaded files.
+
+### Unavailable history
+
+- [x] Handle a historical vote without a recoverable target
+- [x] Handle missing decryption keys
+- [x] Respect profile-photo visibility
+
+### Verification limits
+
+Card actions for vCards, product details, invitations, poll additions, pins and events depend on structured fields. Older rows from a connector that discarded those fields gain actions when the original payload is received again. Plain text alone never authorizes a message mutation. A missing target, message secret, chat permission, or visible portrait remains unavailable.
+
+WhatsApp lists live location among the unsupported linked-device features. The official Mac app handles calls. [Linked-device limitations](https://faq.whatsapp.com/378279804439436/) · [Mac calling](https://faq.whatsapp.com/1153602608602452/?cms_platform=mac-desktop)
 
 ## Evidence and regression practice
 

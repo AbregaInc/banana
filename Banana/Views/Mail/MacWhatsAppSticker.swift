@@ -69,7 +69,12 @@ struct MacWhatsAppSticker: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var openWhatsAppAlbum: ((URL) -> Void)?
+}
+
 struct MacWhatsAppPhoto: View {
+    @Environment(\.openWhatsAppAlbum) private var album
     let load: (Bool) async throws -> URL
     var tile = false
     @State private var file: URL?
@@ -93,7 +98,9 @@ struct MacWhatsAppPhoto: View {
     var body: some View {
         ZStack {
             if let image {
-                Button { preview = file } label: {
+                Button {
+                    if let album, let file { album(file) } else { preview = file }
+                } label: {
                     GeometryReader { bounds in
                         Image(image, scale: 2, label: Text("Photo")).resizable()
                             .aspectRatio(contentMode: tile ? .fill : .fit)

@@ -26,6 +26,12 @@ public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     public let unread: Bool
     public var id: String { jid }
     public var title: String { WhatsAppNames().title(self) }
+    public static func nativeChatURL(jid: String) -> URL? {
+        guard jid.hasSuffix("@s.whatsapp.net") else { return nil }
+        let number = jid.dropLast("@s.whatsapp.net".count)
+        guard (1...15).contains(number.count), number.allSatisfy({ ("0"..."9").contains($0) }) else { return nil }
+        return URL(string: "whatsapp://send?phone=" + number)
+    }
 }
 
 public struct WhatsAppPoll: Decodable, Equatable, Sendable {
@@ -45,6 +51,20 @@ public struct WhatsAppPoll: Decodable, Equatable, Sendable {
 
 public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let ChatJID: String
+    public struct Location: Decodable, Equatable, Sendable {
+        public let latitude, longitude: Double
+        public let name, address: String
+        public let live: Bool
+        public var mapsURL: URL? {
+            guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
+            var components = URLComponents(string: "https://maps.apple.com/")
+            components?.queryItems = [URLQueryItem(name: "ll", value: String(latitude) + "," + String(longitude)),
+                                      URLQueryItem(name: "q", value: name.isEmpty ? "Shared location" : name)]
+            return components?.url
+        }
+    }
+    public let BananaLocation: Location?
+    public let BananaPollTarget: String?
     public let BananaPoll: WhatsAppPoll?
     public let BananaArchiveNotice: String?
     public let PayloadKind: String?
@@ -85,6 +105,24 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     }
     public let BananaMediaFile: String?
     public let MsgID: String
+    public struct ButtonChoice: Decodable, Equatable, Sendable {
+        public let type, display_text: String
+        public let id: String?
+    }
+    public let Buttons: [ButtonChoice]?
+    public let ReadBy, DeliveredTo: Int?
+    public let Edited, IsForwarded: Bool?
+    public var canInteract: Bool { !Revoked && !DeletedForMe && PayloadKind != "viewOnce" && BananaNotice == nil }
+    public var canOpenAttachment: Bool {
+        canInteract &&
+            ["document","audio","video","gif"].contains(MediaType)
+    }
+    public var receiptLabel: String? {
+        guard FromMe, !Revoked, !DeletedForMe else { return nil }
+        if let read = ReadBy, read > 0 { return ChatJID.hasSuffix("@g.us") ? "Read by " + String(read) : "Read" }
+        if let delivered = DeliveredTo, delivered > 0 { return ChatJID.hasSuffix("@g.us") ? "Delivered to " + String(delivered) : "Delivered" }
+        return nil
+    }
     public let SenderName: String
     public let SenderJID: String
     public let Timestamp: Date?
@@ -125,8 +163,8 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         albumPhotoCount.map { $0 == 1 ? "1 photo" : "\($0) photos" }
     }
 
-    public var isPhoto: Bool { MediaType == "image" && !Revoked && !DeletedForMe }
-    public var isSticker: Bool { MediaType == "sticker" && !Revoked && !DeletedForMe }
+    public var isPhoto: Bool { MediaType == "image" && canInteract }
+    public var isSticker: Bool { MediaType == "sticker" && canInteract }
 
     public var content: String? {
         if Revoked { return "Message deleted" }

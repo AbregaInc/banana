@@ -33,7 +33,7 @@ struct MacConversationRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             if let portraitJID {
-                WhatsAppProfilePhoto(jid: portraitJID) { Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary) }
+                WhatsAppProfilePhoto(jid: portraitJID) { Image(systemName: portraitJID.hasSuffix("@g.us") ? "person.2.circle.fill" : "person.crop.circle.fill").resizable().foregroundStyle(.secondary) }
                     .frame(width: 20, height: 20).clipShape(Circle()).accessibilityLabel("WhatsApp")
             } else {
                 Image(systemName: isEmail ? "envelope" : "message")
@@ -150,6 +150,8 @@ struct MacMessageBubble: View {
     let canReact: Bool
     var recoveryLabel: WhatsAppRecovery.Notice? = nil
     var online = false
+    var actions: AnyView? = nil
+    var controls: AnyView? = nil
     var ballot: AnyView? = nil
     var album: AnyView? = nil
     var tile = false
@@ -227,6 +229,7 @@ struct MacMessageBubble: View {
                 }
                 HStack(alignment: .center, spacing: 2) {
                     VStack(alignment: .leading, spacing: 6) {
+                        if message.IsForwarded == true { Label("Forwarded",systemImage: "arrowshape.turn.up.right").font(.caption).foregroundStyle(.secondary) }
                         if let quote {
                             HStack(spacing: 7) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -249,6 +252,17 @@ struct MacMessageBubble: View {
                                     if tile && hasReactions { reactionBadge.padding(3) }
                                 }
                             if let caption = message.MediaCaption, !caption.isEmpty { MacWhatsAppRichText(text: caption, mentions: message.mentions ?? []) }
+                        } else if message.canInteract, let location = message.BananaLocation, let url = location.mapsURL {
+                            Link(destination: url) {
+                                Label(location.name.isEmpty ? "Open in Maps" : location.name, systemImage: "mappin.and.ellipse")
+                            }
+                            if !location.address.isEmpty { Text(verbatim: location.address).font(.caption).textSelection(.enabled) }
+                            if location.live { Text("View live updates on your phone").font(.caption).foregroundStyle(.secondary) }
+                            if location.live, let date = message.Timestamp {
+                                Text("Location shared \(date.formatted())").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } else if message.canOpenAttachment, let loadMedia {
+                            MacWhatsAppAttachment(message: message, load: loadMedia)
                         } else if message.isSticker, let loadMedia {
                             MacWhatsAppSticker(load: loadMedia)
                         } else if let title = message.albumTitle {
@@ -261,6 +275,13 @@ struct MacMessageBubble: View {
                         } else {
                             Text(message.body).italic().foregroundStyle(.secondary)
                         }
+                        if !tile {
+                            if let controls { controls }
+                            if message.Edited == true || message.receiptLabel != nil {
+                                Text([message.Edited == true ? "Edited" : nil,message.receiptLabel].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     .padding(.horizontal, tile ? 0 : (album == nil ? 10 : 4)).padding(.vertical, tile ? 0 : (album == nil ? 7 : 4))
                     .background(message.isSticker || tile ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
@@ -269,7 +290,7 @@ struct MacMessageBubble: View {
                     .overlay(alignment: message.FromMe ? .bottomTrailing : .bottomLeading) {
                         if hasReactions && !tile { reactionBadge.padding(.horizontal, 4) }
                     }
-                    if !tile && !message.Revoked && message.content != nil {
+                    if !tile && message.canInteract && message.content != nil {
                         Menu { choices } label: {
                             Image(systemName: "face.smiling").frame(width: 24, height: 24)
                         }
@@ -289,7 +310,7 @@ struct MacMessageBubble: View {
                 }
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
-                .contextMenu { if canReact && !message.Revoked && message.content != nil { choices } }
+                .contextMenu { if let actions { actions }; if canReact && !message.Revoked && message.content != nil { choices } }
 
             }
             if !tile && !message.FromMe { Spacer(minLength: 36) }

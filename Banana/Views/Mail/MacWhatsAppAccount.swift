@@ -24,26 +24,26 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var portraitLane = 0
     private let portraitSession = URLSession(configuration: .ephemeral)
 
-    func profilePhoto(for jid: String) async -> CGImage? {
+    func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
         guard let account = accountID, connection == .online else { return nil }
-        let key = account + ":" + jid
+        let key = account + ":" + jid + (full ? ":full" : ":preview")
         if let cached = portraits.object(forKey: key as NSString), cached.expires > Date() { return cached.image }
         if let pending = portraitRequests[key] { return await pending.value }
         let previous = portraitLanes[portraitLane]
         let request = Task<CGImage?, Never> {
             _ = await previous?.value
             guard accountID == account, connection == .online,
-                  let data = try? await read(.profilePreview(jid), account: account),
+                  let data = try? await read(.profilePreview(jid,full: full), account: account),
                   let url = WhatsAppModule.profilePreviewURL(data, for: jid) else { return nil }
             var request = URLRequest(url: url, timeoutInterval: 20)
             request.cachePolicy = .reloadIgnoringLocalCacheData
             guard let (bytes, response) = try? await portraitSession.data(for: request),
-                  let http = response as? HTTPURLResponse, http.statusCode == 200, bytes.count <= 1024 * 1024 else { return nil }
+                  let http = response as? HTTPURLResponse, http.statusCode == 200, bytes.count <= (full ? 8 : 1) * 1024 * 1024 else { return nil }
             return await Task.detached(priority: .utility) {
                 guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil as CGImage? }
                 return CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: 96
+                    kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: full ? 1280 : 96
                 ] as CFDictionary)
             }.value
         }
@@ -80,7 +80,10 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     @Published private(set) var previews: [String: String] = [:]
     @Published private(set) var moreChats = false
     @Published var listLimit = 50
-    @Published var selected: WhatsAppChat?
+    let activity = MacWhatsAppActivity()
+    @Published var selected: WhatsAppChat? {
+        didSet { if oldValue?.id != selected?.id { activity.clear() } }
+    }
     @Published private(set) var refreshID = 0
     @Published private(set) var readFailed = false
     private var process: Process?
@@ -191,6 +194,11 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                             accountID = id
                             UserDefaults.standard.set(id, forKey: "whatsAppAccount")
                             connection = pairing ? .linking : .online
+                        case "chat_presence":
+                            if accountID == id, let chat = selected?.id, let event = WhatsAppChatActivity(event,chat: chat),
+                               names.key(event.sender) != names.linkedJID {
+                                activity.update(event,name: names.person(event.sender,suggested: ""))
+                            }
                         case "warning":
                             if accountID == id {
                                 let repair = WhatsAppHistoryRepair(store: root.appending(path: id))
@@ -201,8 +209,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                                 next.observe(event, now: .now)
                                 if next != recovery { recovery = next }
                             }
-                        case "disconnected", "stream_replaced": connection = .offline
+                        case "disconnected", "stream_replaced": activity.clear(); connection = .offline
                         case "logged_out":
+                            activity.clear()
                             connection = .revoked
                             UserDefaults.standard.set(id, forKey: "whatsAppRevoked")
                         default: break
@@ -236,14 +245,22 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             command.waitUntilExit()
             guard command.terminationStatus == 0 else { throw WhatsAppInbox.Failure.invalidResponse }
             switch action {
-            case .history, .earlier, .recentTexts: return repair.withPolls(repair.applying(to: data, owner: owner), names: directory)
+            case let .context(chat, message):
+                guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      envelope["success"] as? Bool == true, let rows = envelope["data"] as? [[String: Any]],
+                      let row = rows.first(where: { $0["ChatJID"] as? String == chat && $0["MsgID"] as? String == message }) else {
+                    throw WhatsAppInbox.Failure.invalidResponse
+                }
+                let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]])
+                return repair.withMessageDetails(repair.applying(to: page, owner: owner), names: directory)
+            case .history, .earlier, .recentTexts: return repair.withMessageDetails(repair.applying(to: data, owner: owner), names: directory)
             default: return data
             }
         }.value
     }
 
     func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
-        guard accountID == account, message.isSticker || message.isPhoto else { throw WhatsAppInbox.Failure.invalidResponse }
+        guard accountID == account, message.isSticker || message.isPhoto || message.canOpenAttachment else { throw WhatsAppInbox.Failure.invalidResponse }
         if let path = message.BananaMediaFile { return URL(fileURLWithPath: path) }
         let key = account + ":" + message.ChatJID + ":" + message.id
         if let pending = mediaLoads[key] { return try await pending.value }
@@ -273,6 +290,14 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         return URL(filePath: file.path)
     }
 
+    func roster(in chat: String, account: String) async -> [String] {
+        guard account == accountID else { return [] }
+        let repair = WhatsAppHistoryRepair(store: root.appending(path: account))
+        let ids = await Task.detached(priority: .utility) { repair.participantIDs(in: chat) }.value
+        await resolveNames(Set(ids), account: account)
+        return accountID == account ? ids : []
+    }
+
     func recordDraft(_ chat: WhatsAppChat, account: String, hasText: Bool) {
         guard account == accountID, (draftChats[chat.id] != nil) != hasText else { return }
         draftChats[chat.id] = hasText ? chat : nil
@@ -295,6 +320,23 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         } catch {
             return
         }
+    }
+
+    func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool {
+        let key = account + ":" + chat
+        let pending = WhatsAppReply(account: account,jid: chat)
+        guard connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin() else { return false }
+        sendingThreads.insert(key)
+        defer { sendingThreads.remove(key) }
+        do {
+            let data = try await read(action, account: account)
+            let destination: String
+            if case let .forward(_, _, to) = action { destination = to } else { destination = chat }
+            guard action.acknowledged(data, in: destination, names: names) else { return false }
+            UserDefaults.standard.removeObject(forKey: pending.pendingKey)
+            refreshID += 1
+            return true
+        } catch { return false }
     }
 
     func resolveNames(_ ids: Set<String>, account: String) async {
@@ -405,6 +447,28 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         } catch {
             if accountID == account && !Task.isCancelled { readFailed = true }
         }
+    }
+}
+@MainActor final class MacWhatsAppActivity: ObservableObject {
+    @Published private(set) var labels = [String: String]()
+    private var expires = [String: Task<Void, Never>]()
+
+    func update(_ event: WhatsAppChatActivity, name: String) {
+        expires.removeValue(forKey: event.sender)?.cancel()
+        if event.paused { labels.removeValue(forKey: event.sender); return }
+        let label = name + (event.recording ? " is recording…" : " is typing…")
+        if labels[event.sender] != label { labels[event.sender] = label }
+        expires[event.sender] = Task {
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            labels.removeValue(forKey: event.sender)
+            expires.removeValue(forKey: event.sender)
+        }
+    }
+
+    func clear() {
+        for task in expires.values { task.cancel() }
+        expires.removeAll()
+        if !labels.isEmpty { labels.removeAll() }
     }
 }
 #endif

@@ -1,0 +1,520 @@
+--- a/cmd/wacli/messages_forward.go
++++ b/cmd/wacli/messages_forward.go
+@@ -8,6 +8,7 @@
+ 	"strings"
+ 	"time"
+ 
++	"github.com/openclaw/wacli/internal/app"
+ 	"github.com/openclaw/wacli/internal/out"
+ 	"github.com/openclaw/wacli/internal/store"
+ 	"github.com/spf13/cobra"
+@@ -39,6 +40,13 @@
+ 
+ 			a, lk, err := newApp(ctx, flags, true, false)
+ 			if err != nil {
++				resp, delegated, sendErr := tryDelegateSend(ctx, flags, err, sendDelegateRequest{Kind: "forward", SourceChat: chat, ID: id, To: to, Pick: pick, PostSendWaitMS: durationMillis(postSendWait)})
++				if delegated {
++					if sendErr != nil {
++						return sendErr
++					}
++					return writeMutationOutput(flags, "forwarded", resp)
++				}
+ 				return err
+ 			}
+ 			defer closeApp(a, lk)
+@@ -46,89 +54,11 @@
+ 			if err := a.EnsureAuthed(ctx); err != nil {
+ 				return err
+ 			}
+-			source, _, err := loadMessageMutationTarget(ctx, a, chat, id)
++			resp, err := forwardStoredMessage(ctx, a, chat, id, to, pick, flags.asJSON, false, postSendWait)
+ 			if err != nil {
+ 				return err
+ 			}
+-			if err := validateMessageCanForward(source); err != nil {
+-				return err
+-			}
+-			var mediaInfo *store.MediaDownloadInfo
+-			if strings.TrimSpace(source.MediaType) != "" {
+-				info, err := a.DB().GetMediaDownloadInfo(source.ChatJID, source.MsgID)
+-				if err != nil {
+-					return err
+-				}
+-				mediaInfo = &info
+-			}
+-			toJID, err := resolveRecipient(a, to, recipientOptions{pick: pick, asJSON: flags.asJSON})
+-			if err != nil {
+-				return err
+-			}
+-			if mediaInfo != nil && toJID.Server == types.NewsletterServer {
+-				return fmt.Errorf("media forwarding to channels is not supported")
+-			}
+-			if err := a.Connect(ctx, false, nil); err != nil {
+-				return err
+-			}
+-			toJID = warmupRecipient(ctx, a.WA(), toJID, os.Stderr)
+-			if err := warnRapidSendIfNeeded(a.StoreDir(), time.Now().UTC(), os.Stderr); err != nil {
+-				return err
+-			}
+-			payload, err := buildForwardedMessage(source, mediaInfo)
+-			if err != nil {
+-				return err
+-			}
+-			sentID, err := runSendOperation(ctx, reconnectForSend(a), func(ctx context.Context) (types.MessageID, error) {
+-				return a.WA().SendProtoMessage(ctx, toJID, payload.Message)
+-			})
+-			if err != nil {
+-				return err
+-			}
+-
+-			now := time.Now().UTC()
+-			chatName := a.WA().ResolveChatName(ctx, toJID, "")
+-			var storeErr error
+-			if err := a.DB().UpsertChat(toJID.String(), chatKindFromJID(toJID), chatName, now); err != nil {
+-				storeErr = fmt.Errorf("chat update: %w", err)
+-			}
+-			if err := a.DB().UpsertMessage(store.UpsertMessageParams{
+-				ChatJID:         toJID.String(),
+-				ChatName:        chatName,
+-				MsgID:           string(sentID),
+-				SenderName:      "me",
+-				Timestamp:       now,
+-				FromMe:          true,
+-				Text:            payload.Text,
+-				DisplayText:     payload.Text,
+-				MediaType:       payload.MediaType,
+-				MediaCaption:    payload.MediaCaption,
+-				Filename:        payload.Filename,
+-				MimeType:        payload.MimeType,
+-				DirectPath:      payload.DirectPath,
+-				MediaKey:        payload.MediaKey,
+-				FileSHA256:      payload.FileSHA256,
+-				FileEncSHA256:   payload.FileEncSHA256,
+-				FileLength:      payload.FileLength,
+-				IsForwarded:     true,
+-				ForwardingScore: payload.ForwardingScore,
+-			}); err != nil {
+-				storeErr = errors.Join(storeErr, fmt.Errorf("message update: %w", err))
+-			}
+-			warnSendStoreFailure(os.Stderr, string(sentID), storeErr)
+-
+-			waitForPostSendRetryReceipts(ctx, postSendWait)
+-
+-			if flags.asJSON {
+-				return out.WriteJSON(os.Stdout, addStoreWarning(map[string]any{
+-					"forwarded": true,
+-					"to":        toJID.String(),
+-					"id":        sentID,
+-					"source":    source.MsgID,
+-				}, storeErr))
+-			}
+-			fmt.Fprintf(os.Stdout, "Forwarded message %s to %s (id %s)\n", source.MsgID, toJID.String(), sentID)
+-			return nil
++			return writeMutationOutput(flags, "forwarded", resp)
+ 		},
+ 	}
+ 	cmd.Flags().StringVar(&chat, "chat", "", "source chat JID or phone number")
+@@ -245,3 +175,104 @@
+ 		ForwardingScore: proto.Uint32(forwardingScore),
+ 	}
+ }
++
++func forwardStoredMessage(ctx context.Context, a *app.App, chat, id, to string, pick int, asJSON, connected bool, postSendWait time.Duration) (sendDelegateResponse, error) {
++	source, _, err := loadMessageMutationTarget(ctx, a, chat, id)
++	if err != nil {
++		return sendDelegateResponse{}, err
++	}
++	if err := validateMessageCanForward(source); err != nil {
++		return sendDelegateResponse{}, err
++	}
++	var mediaInfo *store.MediaDownloadInfo
++	if strings.TrimSpace(source.MediaType) != "" {
++		info, err := a.DB().GetMediaDownloadInfo(source.ChatJID, source.MsgID)
++		if err != nil {
++			return sendDelegateResponse{}, err
++		}
++		mediaInfo = &info
++	}
++	toJID, err := resolveRecipient(a, to, recipientOptions{pick: pick, asJSON: asJSON})
++	if err != nil {
++		return sendDelegateResponse{}, err
++	}
++	if mediaInfo != nil && toJID.Server == types.NewsletterServer {
++		return sendDelegateResponse{}, fmt.Errorf("media forwarding to channels is not supported")
++	}
++	if !connected {
++		if err := a.Connect(ctx, false, nil); err != nil {
++			return sendDelegateResponse{}, err
++		}
++	}
++	toJID = warmupRecipient(ctx, a.WA(), toJID, os.Stderr)
++	if err := warnRapidSendIfNeeded(a.StoreDir(), time.Now().UTC(), os.Stderr); err != nil {
++		return sendDelegateResponse{}, err
++	}
++	payload, err := buildForwardedMessage(source, mediaInfo)
++	if err != nil {
++		return sendDelegateResponse{}, err
++	}
++	sentID, err := runSendOperation(ctx, reconnectForSend(a), func(ctx context.Context) (types.MessageID, error) {
++		return a.WA().SendProtoMessage(ctx, toJID, payload.Message)
++	})
++	if err != nil {
++		return sendDelegateResponse{}, err
++	}
++
++	now := time.Now().UTC()
++	chatName := a.WA().ResolveChatName(ctx, toJID, "")
++	var storeErr error
++	if err := a.DB().UpsertChat(toJID.String(), chatKindFromJID(toJID), chatName, now); err != nil {
++		storeErr = fmt.Errorf("chat update: %w", err)
++	}
++	if err := a.DB().UpsertMessage(store.UpsertMessageParams{
++		ChatJID:         toJID.String(),
++		ChatName:        chatName,
++		MsgID:           string(sentID),
++		SenderName:      "me",
++		Timestamp:       now,
++		FromMe:          true,
++		Text:            payload.Text,
++		DisplayText:     payload.Text,
++		MediaType:       payload.MediaType,
++		MediaCaption:    payload.MediaCaption,
++		Filename:        payload.Filename,
++		MimeType:        payload.MimeType,
++		DirectPath:      payload.DirectPath,
++		MediaKey:        payload.MediaKey,
++		FileSHA256:      payload.FileSHA256,
++		FileEncSHA256:   payload.FileEncSHA256,
++		FileLength:      payload.FileLength,
++		IsForwarded:     true,
++		ForwardingScore: payload.ForwardingScore,
++	}); err != nil {
++		storeErr = errors.Join(storeErr, fmt.Errorf("message update: %w", err))
++	}
++	warnSendStoreFailure(os.Stderr, string(sentID), storeErr)
++
++	waitForPostSendRetryReceipts(ctx, postSendWait)
++
++	resp := sendDelegateResponse{OK: true, Sent: true, To: toJID.String(), ID: string(sentID), Target: source.MsgID}
++	if storeErr != nil {
++		resp.StoreWarning = storeErr.Error()
++	}
++	return resp, nil
++}
++
++func writeMutationOutput(flags *rootFlags, action string, resp sendDelegateResponse) error {
++	if !resp.Sent || resp.Target == "" || resp.ID == "" {
++		return fmt.Errorf("unconfirmed message action")
++	}
++	if flags.asJSON {
++		body := map[string]any{action: true, "to": resp.To, "id": resp.ID, "target": resp.Target}
++		if action == "forwarded" {
++			body["source"] = resp.Target
++		}
++		if resp.StoreWarning != "" {
++			body["store_warning"] = resp.StoreWarning
++		}
++		return out.WriteJSON(os.Stdout, body)
++	}
++	fmt.Fprintf(os.Stdout, "%s %s (%s)\n", action, resp.Target, resp.ID)
++	return nil
++}
+--- a/cmd/wacli/send_ipc.go
++++ b/cmd/wacli/send_ipc.go
+@@ -76,6 +76,7 @@
+ 	FirstName            string   `json:"first_name,omitempty"`
+ 	AccountWide          bool     `json:"account_wide,omitempty"`
+ 	Phonebook            bool     `json:"phonebook,omitempty"`
++	SourceChat           string   `json:"source_chat,omitempty"`
+ 	ChatStateAction      string   `json:"chat_state_action,omitempty"`
+ 	MuteDurationMS       int64    `json:"mute_duration_ms,omitempty"`
+ 	PostSendWaitMS       int64    `json:"post_send_wait_ms,omitempty"`
+@@ -407,6 +408,19 @@
+ 		return executeDelegatedPresence(ctx, a, req)
+ 	case presenceSubscribeKind:
+ 		return executeDelegatedPresenceSubscribe(ctx, a, req)
++	case "card_response":
++		return executeCardResponse(ctx, a, req)
++	case "forward":
++		return forwardStoredMessage(ctx, a, req.SourceChat, req.ID, req.To, req.Pick, true, true, millisDuration(req.PostSendWaitMS, 0))
++	case "revoke-stored":
++		msg, chat, err := loadMessageMutationTarget(ctx, a, req.To, req.ID)
++		if err != nil {
++			return sendDelegateResponse{}, err
++		}
++		if err = validateMessageCanRevoke(msg); err != nil {
++			return sendDelegateResponse{}, err
++		}
++		return revokeStoredMessage(ctx, a, msg, chat, millisDuration(req.PostSendWaitMS, 0))
+ 	case "edit":
+ 		return executeDelegatedEdit(ctx, a, req)
+ 	case markReadKind:
+--- a/cmd/wacli/messages_delete.go
++++ b/cmd/wacli/messages_delete.go
+@@ -41,6 +41,15 @@
+ 
+ 			a, lk, err := newApp(ctx, flags, true, false)
+ 			if err != nil {
++				if !forMe {
++					resp, delegated, sendErr := tryDelegateSend(ctx, flags, err, sendDelegateRequest{Kind: "revoke-stored", To: chat, ID: id, PostSendWaitMS: durationMillis(postSendWait)})
++					if delegated {
++						if sendErr != nil {
++							return sendErr
++						}
++						return writeMutationOutput(flags, "revoked", resp)
++					}
++				}
+ 				return err
+ 			}
+ 			defer closeApp(a, lk)
+@@ -109,28 +118,11 @@
+ 				fmt.Fprintf(os.Stdout, "Deleted message %s for me in %s\n", msg.MsgID, chatJID.String())
+ 				return nil
+ 			}
+-			sentID, err := runSendOperation(ctx, reconnectForSend(a), func(ctx context.Context) (types.MessageID, error) {
+-				return a.WA().RevokeMessage(ctx, chatJID, types.MessageID(msg.MsgID))
+-			})
+-			if err != nil {
+-				return err
+-			}
+-			if err := a.DB().MarkMessageRevoked(msg.ChatJID, msg.MsgID); err != nil {
+-				return fmt.Errorf("store deleted message state: %w", err)
+-			}
+-
+-			waitForPostSendRetryReceipts(ctx, postSendWait)
+-
+-			if flags.asJSON {
+-				return out.WriteJSON(os.Stdout, map[string]any{
+-					"revoked": true,
+-					"to":      chatJID.String(),
+-					"id":      sentID,
+-					"target":  msg.MsgID,
+-				})
+-			}
+-			fmt.Fprintf(os.Stdout, "Deleted message %s in %s (id %s)\n", msg.MsgID, chatJID.String(), sentID)
+-			return nil
++			resp, err := revokeStoredMessage(ctx, a, msg, chatJID, postSendWait)
++			if err != nil {
++				return err
++			}
++			return writeMutationOutput(flags, "revoked", resp)
+ 		},
+ 	}
+ 	cmd.Flags().StringVar(&chat, "chat", "", "chat JID, phone number, or contact/group/chat name")
+@@ -303,3 +295,19 @@
+ 		Timestamp: msg.Timestamp,
+ 	}, nil
+ }
++
++func revokeStoredMessage(ctx context.Context, a *app.App, msg store.Message, chatJID types.JID, postSendWait time.Duration) (sendDelegateResponse, error) {
++	sentID, err := runSendOperation(ctx, reconnectForSend(a), func(ctx context.Context) (types.MessageID, error) {
++		return a.WA().RevokeMessage(ctx, chatJID, types.MessageID(msg.MsgID))
++	})
++	if err != nil {
++		return sendDelegateResponse{}, err
++	}
++	if err := a.DB().MarkMessageRevoked(msg.ChatJID, msg.MsgID); err != nil {
++		return sendDelegateResponse{}, fmt.Errorf("store deleted message state: %w", err)
++	}
++
++	waitForPostSendRetryReceipts(ctx, postSendWait)
++
++	return sendDelegateResponse{OK: true, Sent: true, To: chatJID.String(), ID: string(sentID), Target: msg.MsgID}, nil
++}
+--- a/cmd/wacli/messages.go
++++ b/cmd/wacli/messages.go
+@@ -9,0 +10 @@
++	cmd.AddCommand(newCardResponseCmd(flags))
+--- /dev/null
++++ b/internal/wa/banana_response.go
+@@ -0,0 +1,83 @@
++package wa
++
++import (
++	"context"
++	"fmt"
++	"go.mau.fi/whatsmeow"
++	"go.mau.fi/whatsmeow/proto/waCommon"
++	"go.mau.fi/whatsmeow/proto/waE2E"
++	"go.mau.fi/whatsmeow/types"
++	"google.golang.org/protobuf/proto"
++	"strconv"
++	"strings"
++	"time"
++)
++
++func (c *Client) RespondToCard(ctx context.Context, info types.MessageInfo, action, value, invite string) (string, error) {
++	c.mu.Lock()
++	cli := c.client
++	c.mu.Unlock()
++	if cli == nil || !cli.IsConnected() {
++		return "", fmt.Errorf("sync owner is offline")
++	}
++	if action == "join_invite" {
++		parts := strings.Split(invite, " ")
++		if len(parts) != 3 {
++			return "", fmt.Errorf("invalid invitation")
++		}
++		group, err := types.ParseJID(parts[0])
++		if err != nil || group.Server != types.GroupServer {
++			return "", fmt.Errorf("invalid group")
++		}
++		expires, err := strconv.ParseInt(parts[2], 10, 64)
++		if err != nil || expires <= time.Now().Unix() {
++			return "", fmt.Errorf("invitation expired")
++		}
++		if err := cli.JoinGroupWithInvite(ctx, group, info.Sender, parts[1], expires); err != nil {
++			return "", err
++		}
++		return info.ID, nil
++	}
++	info = rewritePollVoteInfoForLID(ctx, cli, info, resolvePNToLID)
++	key := &waCommon.MessageKey{ID: proto.String(info.ID), RemoteJID: proto.String(info.Chat.String()), FromMe: proto.Bool(info.IsFromMe)}
++	if info.IsGroup {
++		key.Participant = proto.String(info.Sender.String())
++	}
++	var payload proto.Message
++	var use whatsmeow.MsgSecretType
++	switch action {
++	case "add_option":
++		payload = &waE2E.Message{PollAddOptionMessage: &waE2E.PollAddOptionMessage{PollCreationMessageKey: key, AddOption: &waE2E.PollCreationMessage_Option{OptionName: proto.String(value)}}}
++		use = whatsmeow.EncSecretPollAddOption
++	case "event_response":
++		choice, ok := waE2E.EventResponseMessage_EventResponseType_value[value]
++		if !ok || choice == 0 {
++			return "", fmt.Errorf("invalid event response")
++		}
++		payload = &waE2E.EventResponseMessage{Response: waE2E.EventResponseMessage_EventResponseType(choice).Enum(), TimestampMS: proto.Int64(time.Now().UnixMilli())}
++		use = whatsmeow.EncSecretEventResponse
++	default:
++		return "", fmt.Errorf("unknown response")
++	}
++	raw, err := proto.Marshal(payload)
++	if err != nil {
++		return "", err
++	}
++	internals := cli.DangerousInternals()
++	own := internals.GetOwnLID()
++	if info.Sender.Server == types.DefaultUserServer {
++		own = internals.GetOwnID()
++	}
++	encrypted, iv, err := internals.EncryptMsgSecret(ctx, own, info.Chat, info.Sender, info.ID, use, raw)
++	if err != nil {
++		return "", err
++	}
++	msg := &waE2E.Message{}
++	if action == "add_option" {
++		msg.SecretEncryptedMessage = &waE2E.SecretEncryptedMessage{TargetMessageKey: key, EncPayload: encrypted, EncIV: iv, SecretEncType: waE2E.SecretEncryptedMessage_POLL_ADD_OPTION.Enum()}
++	} else {
++		msg.EncEventResponseMessage = &waE2E.EncEventResponseMessage{EventCreationMessageKey: key, EncPayload: encrypted, EncIV: iv}
++	}
++	receipt, err := cli.SendMessage(ctx, info.Chat, msg)
++	return receipt.ID, err
++}
+--- /dev/null
++++ b/cmd/wacli/banana_response.go
+@@ -0,0 +1,104 @@
++package main
++
++import (
++	"context"
++	"fmt"
++	"github.com/openclaw/wacli/internal/app"
++	"github.com/openclaw/wacli/internal/out"
++	"github.com/spf13/cobra"
++	"go.mau.fi/whatsmeow/types"
++	"os"
++	"slices"
++	"strings"
++	"unicode/utf8"
++)
++
++func newCardResponseCmd(flags *rootFlags) *cobra.Command {
++	var req sendDelegateRequest
++	req.Kind = "card_response"
++	cmd := &cobra.Command{Use: "respond", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
++		if err := flags.requireWritable(); err != nil {
++			return err
++		}
++		ctx, cancel := withTimeout(context.Background(), flags)
++		defer cancel()
++		resp, err := delegateSend(ctx, flags, req)
++		if err != nil {
++			return err
++		}
++		if !resp.Sent || resp.Target != req.ID || resp.Action != req.Type || resp.ID == "" {
++			return fmt.Errorf("unconfirmed response")
++		}
++		return out.WriteJSON(os.Stdout, map[string]any{"sent": true, "to": resp.To, "id": resp.ID, "target": resp.Target, "action": resp.Action, "value": resp.Selected})
++	}}
++	cmd.Flags().StringVar(&req.To, "chat", "", "Conversation")
++	cmd.Flags().StringVar(&req.ID, "id", "", "Original message")
++	cmd.Flags().StringVar(&req.Type, "action", "", "Response type")
++	cmd.Flags().StringVar(&req.Message, "value", "", "Selected response")
++	return cmd
++}
++
++func executeCardResponse(ctx context.Context, a *app.App, req sendDelegateRequest) (sendDelegateResponse, error) {
++	msg, chat, err := loadMessageMutationTarget(ctx, a, req.To, req.ID)
++	if err != nil {
++		return sendDelegateResponse{}, err
++	}
++	if msg.Revoked || msg.DeletedForMe || msg.PayloadKind == "viewOnce" {
++		return sendDelegateResponse{}, fmt.Errorf("message unavailable")
++	}
++	allowed := false
++	var invite string
++	for _, button := range msg.Buttons {
++		if button.Type == req.Type {
++			allowed = true
++			invite = button.ID
++			break
++		}
++	}
++	if !allowed {
++		return sendDelegateResponse{}, fmt.Errorf("action unavailable")
++	}
++	sender := msg.SenderJID
++	if msg.FromMe {
++		sender = a.WA().LinkedJID()
++	} else if sender == "" && chat.Server != types.GroupServer {
++		sender = chat.String()
++	}
++	author, err := types.ParseJID(sender)
++	if err != nil || author.IsEmpty() || author.Server == types.GroupServer {
++		return sendDelegateResponse{}, fmt.Errorf("original sender unavailable")
++	}
++	info := types.MessageInfo{MessageSource: types.MessageSource{Chat: chat, Sender: author, IsGroup: chat.Server == types.GroupServer, IsFromMe: msg.FromMe}, ID: msg.MsgID, Timestamp: msg.Timestamp}
++	if req.Type == "add_option" {
++		poll, err := a.DB().GetPoll(msg.ChatJID, msg.MsgID)
++		if err != nil {
++			return sendDelegateResponse{}, err
++		}
++		if len(poll.Options) >= 12 || strings.TrimSpace(req.Message) == "" || utf8.RuneCountInString(req.Message) > 100 || slices.Contains(poll.Options, req.Message) {
++			return sendDelegateResponse{}, fmt.Errorf("invalid option")
++		}
++	}
++	client, ok := a.WA().(interface {
++		RespondToCard(context.Context, types.MessageInfo, string, string, string) (string, error)
++	})
++	if !ok {
++		return sendDelegateResponse{}, fmt.Errorf("unavailable client")
++	}
++	id, err := client.RespondToCard(ctx, info, req.Type, req.Message, invite)
++	if err != nil {
++		return sendDelegateResponse{}, err
++	}
++	if req.Type == "add_option" {
++		poll, err := a.DB().GetPoll(msg.ChatJID, msg.MsgID)
++		if err != nil {
++			return sendDelegateResponse{}, err
++		}
++		if !slices.Contains(poll.Options, req.Message) {
++			poll.Options = append(poll.Options, req.Message)
++			if err := a.DB().UpsertPoll(poll); err != nil {
++				return sendDelegateResponse{}, err
++			}
++		}
++	}
++	return sendDelegateResponse{OK: true, Sent: true, To: chat.String(), ID: id, Target: msg.MsgID, Action: req.Type, Selected: []string{req.Message}}, nil
++}

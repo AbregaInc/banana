@@ -133,6 +133,10 @@ import Testing
     defer { sqlite3_close(db) }
     let sql = """
     CREATE TABLE message_payload_purges(chat_jid TEXT,msg_id TEXT,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE group_participants(group_jid TEXT,user_jid TEXT,PRIMARY KEY(group_jid,user_jid));
+    INSERT INTO group_participants VALUES('1@g.us','2@lid');
+    CREATE TABLE message_locations(chat_jid TEXT,msg_id TEXT,latitude REAL,longitude REAL,name TEXT,address TEXT,is_live INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    INSERT INTO message_locations VALUES('1@g.us','place',51,-1,'Meeting place','',0);
     CREATE TABLE polls(chat_jid TEXT,msg_id TEXT,question TEXT,options_json TEXT,selectable_count INTEGER,PRIMARY KEY(chat_jid,msg_id));
     CREATE TABLE poll_votes(chat_jid TEXT,poll_msg_id TEXT,voter_jid TEXT,vote_msg_id TEXT,ts INTEGER,selected_options_json TEXT,PRIMARY KEY(chat_jid,poll_msg_id,voter_jid));
     CREATE INDEX idx_banana_vote_message ON poll_votes(chat_jid,vote_msg_id);
@@ -142,7 +146,7 @@ import Testing
     INSERT INTO poll_votes VALUES('1@g.us','root','4@lid','partial',3,'{"selected":["Tomorrow"],"unknown_hashes":["unknown"]}');
     """
     try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
-    for query in [WhatsAppHistoryRepair.pollLookup, WhatsAppHistoryRepair.ballotLookup, WhatsAppHistoryRepair.voteLookup] {
+    for query in [WhatsAppHistoryRepair.pollLookup, WhatsAppHistoryRepair.ballotLookup, WhatsAppHistoryRepair.voteLookup, WhatsAppHistoryRepair.locationLookup, WhatsAppHistoryRepair.participantLookup] {
         var plan: OpaquePointer?
         defer { sqlite3_finalize(plan) }
         try #require(sqlite3_prepare_v2(db, "EXPLAIN QUERY PLAN " + query, -1, &plan, nil) == SQLITE_OK)
@@ -158,18 +162,36 @@ import Testing
     }
     func timeline(_ rows: [[String: Any]]) throws -> [WhatsAppText] {
         let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":rows]])
-        return try WhatsAppInbox.timeline(repair.withPolls(data, names: .init()), in: "1@g.us", names: .init()).messages
+        return try WhatsAppInbox.timeline(repair.withMessageDetails(data, names: .init()), in: "1@g.us", names: .init()).messages
     }
+    #expect(repair.participantIDs(in: "1@g.us") == ["2@lid"])
+    let place = row("place","").merging(["MediaType":"location"]) { _, new in new }
+    #expect(try timeline([place]).first?.BananaLocation?.mapsURL?.host == "maps.apple.com")
+    #expect(try timeline([place.merging(["PayloadKind":"viewOnce"]) { _, new in new }]).first?.BananaLocation == nil)
+    try #require(sqlite3_exec(db,"INSERT INTO message_payload_purges VALUES('1@g.us','place')",nil,nil,nil) == SQLITE_OK)
+    #expect(try timeline([place]).first?.BananaLocation == nil)
     let vote = row("vote","Poll vote"), root = row("root","Poll: When?")
     let rows = try timeline([vote, row("ordinary","Poll vote"), root])
     #expect(rows.map(\.id) == ["root","ordinary"])
     let poll = try #require(rows.first?.BananaPoll)
     #expect(poll.count(for: "Today") == 1 && poll.count(for: "Tomorrow") == 2)
     #expect(poll.limit == 0 && poll.incomplete)
+    #expect(try timeline([vote]).first?.BananaPollTarget == "root")
     #expect(try timeline([vote]).first?.body == "Vote updated · When?")
     #expect(try timeline([row("missing","Poll vote",kind:"pollVote:other")]).first?.body == "Vote received · Original poll unavailable")
     #expect(try timeline([row("root","Poll: When?",kind:"viewOnce")]).first?.BananaPoll == nil)
     try #require(sqlite3_exec(db,"INSERT INTO message_payload_purges VALUES('1@g.us','vote')",nil,nil,nil) == SQLITE_OK)
     #expect(try timeline([root]).first?.BananaPoll?.count(for: "Today") == 0)
     #expect(try timeline([root.merging(["Revoked":true]) { _,new in new }]).first?.BananaPoll == nil)
+}
+
+@Test func activityTracksOnlyTheViewedConversationAndKnownStates() throws {
+    func event(_ chat: String, state: String, media: String) throws -> WhatsAppSyncEvent {
+        let data = try JSONSerialization.data(withJSONObject: ["event":"chat_presence","data":["chat_jid":chat,"sender_jid":"2@lid","state":state,"media":media]])
+        return try JSONDecoder().decode(WhatsAppSyncEvent.self,from: data)
+    }
+    #expect(WhatsAppChatActivity(try event("1@g.us",state:"composing",media:"audio"),chat:"1@g.us")?.recording == true)
+    #expect(WhatsAppChatActivity(try event("1@g.us",state:"paused",media:""),chat:"1@g.us")?.paused == true)
+    #expect(WhatsAppChatActivity(try event("2@g.us",state:"composing",media:""),chat:"1@g.us") == nil)
+    #expect(WhatsAppChatActivity(try event("1@g.us",state:"unknown",media:""),chat:"1@g.us") == nil)
 }

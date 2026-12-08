@@ -1,7 +1,7 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
-public struct WhatsAppMention: Decodable, Equatable, Sendable {
+public struct WhatsAppMention: Codable, Equatable, Sendable {
     public let range: NSRange
     public let jid: String
     public let name: String
@@ -9,6 +9,41 @@ public struct WhatsAppMention: Decodable, Equatable, Sendable {
         guard jid.hasSuffix("@s.whatsapp.net"), let digits = jid.split(separator: "@").first,
               !digits.isEmpty, digits.allSatisfy({ ("0"..."9").contains(String($0)) }) else { return nil }
         return "+" + digits
+    }
+}
+
+extension WhatsAppMention {
+    public static func afterEditing(_ old: String, to new: String, mentions: [Self]) -> [Self] {
+        guard !mentions.isEmpty else { return [] }
+        let left = old as NSString, right = new as NSString
+        var prefix = 0
+        while prefix < min(left.length, right.length), left.character(at: prefix) == right.character(at: prefix) { prefix += 1 }
+        var suffix = 0
+        while suffix < min(left.length, right.length) - prefix,
+              left.character(at: left.length - suffix - 1) == right.character(at: right.length - suffix - 1) { suffix += 1 }
+        return mentions.compactMap { item in
+            var range = item.range
+            if range.location >= left.length - suffix { range.location += right.length - left.length }
+            else if NSMaxRange(range) > prefix { return nil }
+            guard range.location >= 0, NSMaxRange(range) <= right.length,
+                  right.substring(with: range) == "@" + item.name else { return nil }
+            return Self(range: range, jid: item.jid, name: item.name)
+        }
+    }
+
+    public static func outgoing(_ text: String, mentions: [Self]) -> (String, [String]) {
+        let result = NSMutableString(string: text)
+        var jids = Set<String>()
+        var boundary = result.length
+        for item in mentions.sorted(by: { $0.range.location > $1.range.location }) {
+            guard item.range.location >= 0, item.range.location <= boundary, item.range.length <= boundary - item.range.location,
+                  result.substring(with: item.range) == "@" + item.name,
+                  let number = item.jid.split(separator: "@").first, number.allSatisfy(\.isNumber) else { continue }
+            result.replaceCharacters(in: item.range, with: "@" + number)
+            boundary = item.range.location
+            jids.insert(item.jid)
+        }
+        return (String(result), jids.sorted())
     }
 }
 

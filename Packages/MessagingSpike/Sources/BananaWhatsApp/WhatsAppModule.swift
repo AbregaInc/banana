@@ -10,14 +10,52 @@ public enum WhatsAppAction {
     case recentTexts(Int)
     case earlier(String, String)
     case changes(checkpoint: String?)
+    case context(chat: String, message: String)
     case history(String)
     case contacts, groups, linkedAccount
     case vote(chat: String, poll: String, options: [String])
-    case profilePreview(String)
+    case createPoll(chat: String, question: String, options: [String], multiple: Bool)
+    case attach(chat: String, file: URL, caption: String, quote: String = "", sender: String = "")
+    case voice(chat: String, file: URL)
+    case reply(chat: String, message: String, sender: String, text: String, mentions: [String] = [])
+    case forward(chat: String, message: String, to: String)
+    case revoke(chat: String, message: String)
+    case edit(chat: String, message: String, text: String)
+    public enum CardAction: String { case addOption = "add_option", eventResponse = "event_response", joinInvite = "join_invite" }
+    case respond(chat: String, message: String, action: CardAction, value: String)
+    case select(chat: String, message: String, type: String, option: String)
+    case profilePreview(String, full: Bool = false)
     case identities([String])
     case react(chat: String, message: String, sender: String, emoji: String)
     case downloadMedia(chat: String, message: String, recover: Bool)
-    case send(String, String)
+    case send(String, String, mentions: [String] = [])
+}
+
+extension WhatsAppAction {
+    public func acknowledged(_ data: Data, in chat: String, names: WhatsAppNames) -> Bool {
+        guard let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              envelope["success"] as? Bool == true, let receipt = envelope["data"] as? [String: Any],
+              let to = receipt["to"] as? String, names.key(to) == names.key(chat),
+              let id = receipt["id"] as? String, !id.isEmpty else { return false }
+        switch self {
+        case let .createPoll(_,question,options,_):
+            return receipt["sent"] as? Bool == true && receipt["question"] as? String == question && receipt["options"] as? [String] == options
+        case let .forward(_, target, destination):
+            return names.key(destination) == names.key(chat) && receipt["forwarded"] as? Bool == true && receipt["source"] as? String == target
+        case let .revoke(_, target):
+            return receipt["revoked"] as? Bool == true && receipt["target"] as? String == target
+        case let .edit(_,target,text):
+            return receipt["edited"] as? Bool == true && receipt["target"] as? String == target && receipt["message"] as? String == text
+        case let .respond(_, target, action, value):
+            return receipt["sent"] as? Bool == true && receipt["target"] as? String == target &&
+                receipt["action"] as? String == action.rawValue && receipt["value"] as? [String] == [value]
+        case let .select(_,target,type,option):
+            let selected = receipt["selected"] as? [String: Any]
+            return receipt["sent"] as? Bool == true && receipt["target"] as? String == target && selected?["id"] as? String == option && selected?["type"] as? String == type
+        case .attach, .voice, .reply, .send: return receipt["sent"] as? Bool == true
+        default: return false
+        }
+    }
 }
 
 public enum WhatsAppFailure: Error {
@@ -80,6 +118,10 @@ public struct WhatsAppModule {
         case let .changes(checkpoint):
             arguments += ["--read-only", "--json", "messages", "changes"]
             arguments += checkpoint.map { ["--since", $0] } ?? ["--checkpoint"]
+        case let .context(chat, message):
+            try validate(chat)
+            guard !message.isEmpty else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--read-only", "--json", "messages", "context", "--chat", chat, "--id", message, "--before", "0", "--after", "0"]
         case let .history(jid):
             try validate(jid)
             arguments += ["--read-only", "--json", "messages", "list", "--chat", jid]
@@ -93,10 +135,62 @@ public struct WhatsAppModule {
             arguments += ["--json", "poll", "vote", "--to", chat, "--id", poll]
             if options.isEmpty { arguments.append("--retract") }
             else { arguments += options.flatMap { ["--option", $0] } }
-        case let .profilePreview(jid):
+        case let .createPoll(chat, question, options, multiple):
+            try validate(chat)
+            guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (2...12).contains(options.count), options.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                  Set(options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }).count == options.count else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json","send","poll","--to",chat,"--question",question,"--multi",String(multiple ? options.count : 1)]
+            arguments += options.flatMap { ["--option",$0] }
+        case let .attach(chat, file, caption, quote, sender):
+            try validate(chat)
+            guard file.isFileURL else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json","send","file","--to",chat,"--file",file.path]
+            if !caption.isEmpty { arguments += ["--caption",caption] }
+            if !quote.isEmpty {
+                arguments += ["--reply-to", quote]
+                if !sender.isEmpty { try validate(sender); arguments += ["--reply-to-sender", sender] }
+            }
+        case let .voice(chat,file):
+            try validate(chat)
+            guard file.isFileURL else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json","send","voice","--to",chat,"--file",file.path]
+        case let .reply(chat, message, sender, text, mentions):
+            try validate(chat)
+            guard !message.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WhatsAppFailure.emptyReply }
+            arguments += ["--json","send","text","--to",chat,"--message",text,"--reply-to",message,"--no-preview"]
+            if !sender.isEmpty { try validate(sender); arguments += ["--reply-to-sender",sender] }
+            for jid in mentions { try validate(jid); guard !jid.hasSuffix("@g.us") else { throw WhatsAppFailure.invalidConversation }; arguments += ["--mention",jid] }
+        case let .forward(chat, message, destination):
+            try validate(chat)
+            try validate(destination)
+            guard !message.isEmpty else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json","messages","forward","--chat",chat,"--id",message,"--to",destination]
+        case let .revoke(chat, message):
+            try validate(chat)
+            guard !message.isEmpty else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json","messages","delete","--chat",chat,"--id",message]
+        case let .edit(chat, message, text):
+            try validate(chat)
+            guard !message.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WhatsAppFailure.emptyReply }
+            arguments += ["--json","messages","edit","--chat",chat,"--id",message,"--message",text]
+        case let .respond(chat, message, action, value):
+            try validate(chat)
+            guard !message.isEmpty else { throw WhatsAppFailure.invalidConversation }
+            switch action {
+            case .addOption: guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, value.count <= 100 else { throw WhatsAppFailure.invalidConversation }
+            case .eventResponse: guard ["GOING","NOT_GOING","MAYBE"].contains(value) else { throw WhatsAppFailure.invalidConversation }
+            case .joinInvite: guard value.isEmpty else { throw WhatsAppFailure.invalidConversation }
+            }
+            arguments += ["--json","messages","respond","--chat",chat,"--id",message,"--action",action.rawValue,"--value",value]
+        case let .select(chat, message, type, option):
+            try validate(chat)
+            guard !message.isEmpty, !option.isEmpty, ["quick_reply","list_row"].contains(type) else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json","send","select","--to",chat,"--id",message,"--type",type,"--button-id",option]
+        case let .profilePreview(jid, full):
             try validate(jid)
-            guard !jid.hasSuffix("@g.us") else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--timeout", "6s", "--json", "profile", "picture-info", "--sync-owner-preview", "--jid", jid]
+            if full { arguments.append("--preview=false") }
         case let .identities(ids):
             for id in ids { try validate(id) }
             arguments += ["--read-only", "--json", "contacts", "resolve"] + ids
@@ -110,10 +204,11 @@ public struct WhatsAppModule {
             guard !message.isEmpty else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--json", "media", "download", "--chat", chat, "--id", message]
             if recover { arguments.append("--retry-on-phone") }
-        case let .send(jid, text):
+        case let .send(jid, text, mentions):
             try validate(jid)
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WhatsAppFailure.emptyReply }
             arguments += ["--json", "send", "text", "--to", jid, "--message", text, "--no-preview"]
+            for participant in mentions { try validate(participant); guard !participant.hasSuffix("@g.us") else { throw WhatsAppFailure.invalidConversation }; arguments += ["--mention",participant] }
         }
         let process = Process()
         process.executableURL = executable

@@ -2,12 +2,14 @@
 +++ b/internal/wa/messages.go
 @@ -101,0 +102 @@
 +	PayloadKind      string
-@@ -123,0 +125,4 @@
+@@ -123,0 +125,5 @@
++	extractBananaCards(evt.Message, &msg)
 +	msg.PayloadKind = msg.bananaPayloadKind()
 +	if evt.IsViewOnce {
 +		msg.PayloadKind = "viewOnce"
 +	}
-@@ -166,0 +172,7 @@
+@@ -166,0 +172,8 @@
++		extractBananaCards(evt.Message, &pm)
 +		pm.PayloadKind = pm.bananaPayloadKind()
 +		if evt.IsViewOnce {
 +			pm.PayloadKind = "viewOnce"
@@ -227,4 +229,153 @@
 +		return "pollOption"
 +	}
 +	return pm.UnhandledPayload
++}
+--- /dev/null
++++ b/internal/wa/banana_cards.go
+@@ -0,0 +1,108 @@
++package wa
++
++import (
++	"fmt"
++	"math/big"
++	"strings"
++	"time"
++
++	waProto "go.mau.fi/whatsmeow/binary/proto"
++	"go.mau.fi/whatsmeow/proto/waE2E"
++)
++
++func amountText(value *big.Int, places uint32, currency string) string {
++	if currency == "" {
++		return ""
++	}
++	divisor := big.NewInt(1)
++	if places <= 4 { divisor.Exp(big.NewInt(10), big.NewInt(int64(places)), nil) }
++	if places > 4 {
++		divisor.SetUint64(uint64(places))
++		places = uint32(len(divisor.String()))
++	}
++	amount := new(big.Rat).SetFrac(value, divisor).FloatString(int(places))
++	if places > 0 {
++		amount = strings.TrimRight(strings.TrimRight(amount, "0"), ".")
++	}
++	return currency + " " + amount
++}
++
++func appendDetails(parts ...string) string {
++	var lines []string
++	for _, part := range parts {
++		if strings.TrimSpace(part) != "" {
++			lines = append(lines, part)
++		}
++	}
++	return strings.Join(lines, "\n")
++}
++
++func extractBananaCards(m *waProto.Message, pm *ParsedMessage) {
++	if m == nil {
++		return
++	}
++	if poll := pickPollCreation(m); poll != nil && poll.GetAllowAddOption() {
++		pm.Buttons = append(pm.Buttons, Button{Type:"add_option", DisplayText:"Add option"})
++	}
++	contacts := m.GetContactsArrayMessage().GetContacts()
++	if c := m.GetContactMessage(); c != nil {
++		contacts = []*waE2E.ContactMessage{c}
++	}
++	for _, c := range contacts {
++		if raw := c.GetVcard(); raw != "" && len(raw) <= 1024*1024 {
++			pm.Buttons = append(pm.Buttons, Button{Type: "contact_card", DisplayText: c.GetDisplayName(), ID: raw})
++		}
++	}
++	if product := m.GetProductMessage().GetProduct(); product != nil {
++		price := ""
++		if product.PriceAmount1000 != nil {
++			price = amountText(big.NewInt(product.GetPriceAmount1000()), 3, product.GetCurrencyCode())
++		}
++		pm.Text = appendDetails("Product", product.GetTitle(), price, product.GetDescription(), product.GetURL())
++	}
++	if payment := m.GetRequestPaymentMessage(); payment != nil {
++		price := ""
++		if money := payment.GetAmount(); money != nil && money.Value != nil && money.Offset != nil {
++			price = amountText(big.NewInt(money.GetValue()), money.GetOffset(), money.GetCurrencyCode())
++		} else if payment.Amount1000 != nil {
++			price = amountText(new(big.Int).SetUint64(payment.GetAmount1000()), 3, payment.GetCurrencyCodeIso4217())
++		}
++		note := payment.GetNoteMessage().GetConversation()
++		if note == "" {
++			note = payment.GetNoteMessage().GetExtendedTextMessage().GetText()
++		}
++		pm.Text = appendDetails("Payment request", price, note)
++	}
++	if pin := m.GetPinInChatMessage(); pin != nil {
++		key := pin.GetKey()
++		if pin.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL && key.GetID() != "" && (key.GetRemoteJID() == "" || key.GetRemoteJID() == pm.Chat.String()) {
++			pm.Text = "Message pinned"
++			pm.Buttons = append(pm.Buttons, Button{Type: "open_message", DisplayText: "View message", ID: key.GetID()})
++		} else if pin.GetType() == waE2E.PinInChatMessage_UNPIN_FOR_ALL {
++			pm.Text = "Message unpinned"
++		}
++	}
++	if evt := m.GetEventMessage(); evt != nil {
++		if !evt.GetIsCanceled() { pm.Buttons = append(pm.Buttons, Button{Type:"event_response",DisplayText:"Respond"}) }
++		status := "Event"
++		if evt.GetIsCanceled() {
++			status = "Event canceled"
++		}
++		start := ""
++		if evt.GetStartTime() > 0 {
++			start = time.Unix(evt.GetStartTime(), 0).UTC().Format(time.RFC3339)
++		}
++		pm.Text = appendDetails(status, evt.GetName(), evt.GetDescription())
++		if start != "" {
++			pm.Buttons = append(pm.Buttons, Button{Type: "event_time", DisplayText: start})
++		}
++	}
++	if invite := m.GetGroupInviteMessage(); invite != nil {
++		if invite.GetGroupJID()!="" && invite.GetInviteCode()!="" && invite.GetInviteExpiration()>0 {
++			pm.Buttons=append(pm.Buttons,Button{Type:"join_invite",DisplayText:"Join group",ID:fmt.Sprintf("%s %s %d",invite.GetGroupJID(),invite.GetInviteCode(),invite.GetInviteExpiration())})
++		}
++		if invite.GetInviteExpiration() > 0 {
++			pm.Buttons = append(pm.Buttons, Button{Type: "invite_expiry", DisplayText: fmt.Sprint(invite.GetInviteExpiration())})
++		}
++	}
++}
+--- /dev/null
++++ b/internal/wa/banana_cards_test.go
+@@ -0,0 +1,35 @@
++package wa
++
++import (
++	"go.mau.fi/whatsmeow/proto/waE2E"
++	"google.golang.org/protobuf/proto"
++	"testing"
++)
++
++func TestSharedCardActionsComeOnlyFromTypedPayloads(t *testing.T) {
++	tests := []struct {
++		input *waE2E.Message
++		want  string
++	}{
++		{&waE2E.Message{Conversation: proto.String("Join group")}, ""},
++		{&waE2E.Message{PollCreationMessage: &waE2E.PollCreationMessage{AllowAddOption: proto.Bool(false)}}, ""},
++		{&waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{AllowAddOption: proto.Bool(true)}}, "add_option"},
++		{&waE2E.Message{EventMessage: &waE2E.EventMessage{IsCanceled: proto.Bool(true)}}, ""},
++		{&waE2E.Message{EventMessage: &waE2E.EventMessage{Name: proto.String("Gathering")}}, "event_response"},
++		{&waE2E.Message{ContactMessage: &waE2E.ContactMessage{Vcard: proto.String("BEGIN:VCARD\nVERSION:3.0\nFN:Noor Haddad\nEND:VCARD")}}, "contact_card"},
++		{&waE2E.Message{GroupInviteMessage: &waE2E.GroupInviteMessage{}}, ""},
++	}
++	for _, tc := range tests {
++		var row ParsedMessage
++		extractBananaCards(tc.input, &row)
++		if tc.want == "" && len(row.Buttons) > 0 || tc.want != "" && (len(row.Buttons) == 0 || row.Buttons[0].Type != tc.want) {
++			t.Fatalf("unexpected action for %T", tc.input)
++		}
++	}
++	var payment, product ParsedMessage
++	extractBananaCards(&waE2E.Message{RequestPaymentMessage: &waE2E.RequestPaymentMessage{Amount: &waE2E.Money{Value: proto.Int64(1999), Offset: proto.Uint32(100), CurrencyCode: proto.String("USD")}}}, &payment)
++	extractBananaCards(&waE2E.Message{ProductMessage: &waE2E.ProductMessage{Product: &waE2E.ProductMessage_ProductSnapshot{Title: proto.String("Sample"), PriceAmount1000: proto.Int64(19990), CurrencyCode: proto.String("USD")}}}, &product)
++	if payment.Text != "Payment request\nUSD 19.99" || product.Text != "Product\nSample\nUSD 19.99" {
++		t.Fatal("incorrect amounts", payment.Text, product.Text)
++	}
 +}

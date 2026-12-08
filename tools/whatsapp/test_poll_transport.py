@@ -30,6 +30,45 @@ def verify(helper, store, listener, options):
         assert (receipt.get("selected") or []) == options
 
 
+def verify_composer(helper, store, listener):
+    chat, sender = "1@g.us", "2@lid"
+    media = store / "sample.ogg"
+    media.write_bytes(b"OggS")
+    cases = [
+        (["send", "poll", "--question", "When?", "--option", "Tue", "--option", "Fri", "--multi", "2"],
+         dict(kind="poll", question="When?", options=["Tue","Fri"], selectable=2), dict(question="When?",options=["Tue","Fri"])),
+        (["send","text","--message","Yes","--reply-to","parent","--reply-to-sender",sender,"--no-preview"],
+         dict(kind="text",message="Yes",reply_to="parent",reply_to_sender=sender), {}),
+        (["send","file","--file",str(media),"--caption","Sample","--reply-to","parent"],
+         dict(kind="file",file=str(media),caption="Sample",reply_to="parent"), {}),
+        (["send","voice","--file",str(media)], dict(kind="voice",file=str(media)), {}),
+        (["messages","edit","--id","parent","--message","New"], dict(kind="edit",id="parent",message="New"), dict(target="parent")),
+        (["messages","forward","--to",chat,"--id","parent"],dict(kind="forward",id="parent",source_chat=chat),dict(target="parent")),
+        (["messages","delete","--id","parent"],dict(kind="revoke-stored",id="parent"),dict(target="parent")),
+        (["send","select","--id","parent","--button-id","one","--type","list_row"],
+         dict(kind="button_list_select",id="parent",button_id="one",type="list_row"),
+         dict(target="parent",selected_option=dict(id="one",type="list_row",display_text="First"))),
+    ]
+    for action, value in [("add_option","Wed"),("event_response","GOING"),("join_invite","")]:
+        cases.append((["messages","respond","--id","parent","--action",action,"--value",value],
+                      dict(kind="card_response",id="parent",type=action),dict(target="parent",action=action,selected=[value])))
+    for args, expected, receipt in cases:
+        flag = "--chat" if args[0] == "messages" else "--to"
+        command = [helper,"--store",str(store),"--json","--timeout","4s",*args,flag,chat]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            conn, _ = listener.accept()
+            with conn, conn.makefile("rb") as reader:
+                request = json.loads(reader.readline())
+                assert request["to"] == chat
+                assert all(request.get(k) == v for k,v in expected.items()), request
+                conn.sendall(json.dumps(dict(ok=True,sent=True,to=chat,id="ack",**receipt)).encode() + b"\n")
+            output, error = process.communicate(timeout=5)
+            assert process.returncode == 0, error.decode()
+            data = json.loads(output)["data"]
+            assert data["id"] == "ack" and data["to"] == chat
+            assert any(data.get(key) for key in ["sent","edited","forwarded","revoked"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("helper", type=Path)
@@ -45,7 +84,8 @@ def main():
             listener.listen(1)
             for options in [["Tuesday"], ["Tuesday", "Friday"], ["Friday"], []]:
                 verify(helper, store, listener, options)
-    print("Single, multiple, changed and retracted ballots passed through the installed helper.")
+            verify_composer(helper, store, listener)
+    print("Single, multiple, changed and retracted ballots passed alongside poll creation, quoted replies, attachments, editing, forwarding, deletion, list selections, poll options, RSVPs and group invitations.")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import BananaIMessage
-import BananaWhatsApp
+@testable import BananaWhatsApp
 
 @Test func iMessageReplyRequiresSameConversation() throws {
     let group = "iMessage;+;chat1234"
@@ -58,7 +58,7 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
 
 @Test func groupReactionCarriesTargetAndAuthorEvenWhenRemoving() throws {
     #expect(try command(.profilePreview("456@lid")) == ["--timeout", "6s", "--json", "profile", "picture-info", "--sync-owner-preview", "--jid", "456@lid"])
-    #expect(throws: WhatsAppFailure.self) { try command(.profilePreview("123@g.us")) }
+    #expect(try command(.profilePreview("123@g.us")).last == "123@g.us")
     #expect(try command(.react(chat: "123@g.us", message: "original", sender: "456@lid", emoji: "")) ==
         ["--json", "send", "react", "--to", "123@g.us", "--id", "original", "--reaction", "", "--sender", "456@lid"])
     #expect(throws: WhatsAppFailure.self) {
@@ -97,4 +97,50 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(try WhatsAppInbox.acceptedVote(data,in:"1@g.us",target:"poll",options:["Second"],names:.init()))
     #expect(try !WhatsAppInbox.acceptedVote(data,in:"1@g.us",target:"other",options:["Second"],names:.init()))
     #expect(try !WhatsAppInbox.acceptedVote(data,in:"1@g.us",target:"poll",options:[],names:.init()))
+}
+
+@Test func composerActionsPreserveConversationAndMessageAnchors() throws {
+    let chat = "111@g.us"
+    #expect(try command(.reply(chat:chat,message:"one",sender:"222@lid",text:"yes")).suffix(5) == ["--reply-to","one","--no-preview","--reply-to-sender","222@lid"])
+    #expect(try command(.edit(chat:chat,message:"one",text:"updated")).suffix(4) == ["--id","one","--message","updated"])
+    #expect(try command(.createPoll(chat:chat,question:"When?",options:["Tue","Fri"],multiple:true)).suffix(6) == ["--multi","2","--option","Tue","--option","Fri"])
+    #expect(throws: WhatsAppFailure.self) { try command(.createPoll(chat:chat,question:"When?",options:["Fri"," Fri "],multiple:false)) }
+    #expect(try command(.select(chat:chat,message:"one",type:"list_row",option:"choice")).suffix(4) == ["--type","list_row","--button-id","choice"])
+    let file = URL(filePath: "/tmp/fixture.png")
+    #expect(try command(.attach(chat: chat, file: file, caption: "Photo", quote: "one", sender: "222@lid")).suffix(6) == ["--caption","Photo","--reply-to","one","--reply-to-sender","222@lid"])
+    #expect(try command(.voice(chat: chat, file: file)).suffix(5) == ["voice","--to",chat,"--file",file.path])
+    #expect(try command(.context(chat: chat, message: "one")).suffix(6) == ["--id","one","--before","0","--after","0"])
+    let edit = WhatsAppAction.edit(chat:chat,message:"one",text:"updated")
+    let data = Data(#"{"success":true,"data":{"edited":true,"id":"ack","to":"111@g.us","target":"one","message":"updated"}}"#.utf8)
+    #expect(edit.acknowledged(data,in:chat,names:.init()))
+    #expect(!edit.acknowledged(data,in:"333@g.us",names:.init()))
+}
+
+@Test func composedMentionsKeepExactRecipientThroughDraftEdits() throws {
+    let text = "Hi @Noor @Noor"
+    let first = WhatsAppMention(range: NSRange(location: 3,length: 5),jid: "2@lid",name: "Noor")
+    let second = WhatsAppMention(range: NSRange(location: 9,length: 5),jid: "3@lid",name: "Noor")
+    let next = "📷 Hi @Noor @Noor"
+    let adjusted = WhatsAppMention.afterEditing(text,to: next,mentions: [first,second])
+    #expect(WhatsAppMention.outgoing(next,mentions: adjusted).0 == "📷 Hi @2 @3")
+    let edited = "Hi @new @Noor"
+    let surviving = WhatsAppMention.afterEditing(text,to: edited,mentions: [first,second])
+    #expect(WhatsAppMention.outgoing(edited,mentions: surviving).1 == ["3@lid"])
+    #expect(try command(.send("1@g.us","@2",mentions:["2@lid"])).suffix(2) == ["--mention","2@lid"])
+}
+
+@Test func nativeChatHandoffAcceptsOnlyPhoneIdentities() {
+    #expect(WhatsAppChat.nativeChatURL(jid: "15550100123@s.whatsapp.net")?.query == "phone=15550100123")
+    for jid in ["123@lid","123@g.us","123&x=1@s.whatsapp.net"] {
+        #expect(WhatsAppChat.nativeChatURL(jid: jid) == nil)
+    }
+}
+
+@Test func cardResponsesMatchTheActualActionAndTarget() throws {
+    let action = WhatsAppAction.respond(chat: "1@g.us",message: "parent",action: .eventResponse,value: "GOING")
+    let data = Data(#"{"success":true,"data":{"sent":true,"id":"receipt","to":"1@g.us","target":"parent","action":"event_response","value":["GOING"]}}"#.utf8)
+    #expect(action.acknowledged(data,in: "1@g.us",names: .init()))
+    #expect(!WhatsAppAction.respond(chat: "1@g.us",message: "another",action: .eventResponse,value: "GOING").acknowledged(data,in: "1@g.us",names: .init()))
+    #expect(!WhatsAppAction.respond(chat: "1@g.us",message: "parent",action: .eventResponse,value: "MAYBE").acknowledged(data,in: "1@g.us",names: .init()))
+    #expect(throws: WhatsAppFailure.self) { try command(.respond(chat: "1@g.us",message: "parent",action: .eventResponse,value: "invalid")) }
 }

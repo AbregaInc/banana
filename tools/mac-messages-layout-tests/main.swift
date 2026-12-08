@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 import Vision
 
@@ -110,12 +111,13 @@ struct Fixture: View {
         try checkLayout()
         try checkCard()
         try checkPoll()
+        try await checkMedia()
         try await checkPhotoReconnect()
     }
 
     @MainActor final class PhotoDirectory: MacWhatsAppChatDirectory {
         var requests = 0
-        func profilePhoto(for jid: String) async -> CGImage? {
+        func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
             requests += 1
             let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
@@ -166,6 +168,47 @@ struct Fixture: View {
             precondition(([poll.question] + poll.options).allSatisfy { lines.contains($0) })
             if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
                 try bitmap.representation(using:.png,properties:[:])!.write(to: URL(filePath:path).appending(path:"poll-\(width).png"))
+            }
+        }
+    }
+
+    @MainActor static func checkMedia() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let input = directory.appending(path: "sample.caf")
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+        let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
+        samples.frameLength = samples.frameCapacity
+        samples.floatChannelData![0].initialize(repeating: 0, count: Int(samples.frameLength))
+        try AVAudioFile(forWriting: input, settings: format.settings).write(from: samples)
+        let opus = try await WhatsAppAudio.voiceFile(from: input)
+        defer { try? FileManager.default.removeItem(at: opus) }
+        let opusFile = try Data(contentsOf: opus)
+        precondition(opusFile.starts(with: Data("OggS".utf8)))
+        let source = try await WhatsAppAudio.playableURL(opus,audio: true)
+        defer { if source != opus { try? FileManager.default.removeItem(at: source) } }
+        let playable = try await AVURLAsset(url: source).load(.isPlayable)
+        precondition(playable)
+        for (width, appearance) in [(240,NSAppearance.Name.darkAqua),(330,.aqua)] {
+            let row: [String: Any] = ["ChatJID":"1@g.us","MsgID":"sample","SenderName":"Noor","SenderJID":"2@lid",
+                "FromMe":true,"Text":"","DisplayText":"","MediaType":"document","Filename":"Agenda.pdf","Edited":true,
+                "ReadBy":2,"Revoked":false,"DeletedForMe":false]
+            let message = try JSONDecoder().decode(WhatsAppText.self,from: JSONSerialization.data(withJSONObject: row))
+            let host = NSHostingView(rootView: MacMessageBubble(message: message,sender: "You",reactions: [:],canReact: false,
+                loadMedia: { _ in input }) { _ in }.padding().frame(width: CGFloat(width)).background(Color(nsColor:.windowBackgroundColor)))
+            let window = NSWindow(contentRect: CGRect(origin: .zero,size: host.fittingSize),styleMask: .borderless,backing: .buffered,defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.contentView = host
+            window.layoutIfNeeded()
+            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds,to: bitmap)
+            let request = VNRecognizeTextRequest()
+            try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([request])
+            let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            precondition(text.contains("Agenda.pdf") && text.contains("Read by 2"), text)
+            if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
+                try bitmap.representation(using:.png,properties:[:])!.write(to: URL(filePath:path).appending(path:"attachment-\(width).png"))
             }
         }
     }

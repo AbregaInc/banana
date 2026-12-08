@@ -13,7 +13,7 @@
 +			if syncOwner {
 +				ctx, cancel := withTimeout(context.Background(), flags)
 +				defer cancel()
-+				resp, err := delegateSend(ctx, flags, sendDelegateRequest{Kind: "profile-preview", To: target.String()})
++				resp, err := delegateSend(ctx, flags, sendDelegateRequest{Kind: "profile-preview", To: target.String(), FullPicture: cmd.Flags().Changed("preview") && !preview})
 +				if err != nil {
 +					return err
 +				}
@@ -32,6 +32,8 @@
  	return cmd
 --- a/cmd/wacli/send_ipc.go
 +++ b/cmd/wacli/send_ipc.go
+@@ -55,0 +56 @@
++	FullPicture bool `json:"full_picture,omitempty"`
 @@ -108,4 +108,5 @@
  	Contact        *contactSaveResult   `json:"contact,omitempty"`
  	Presence       *app.PresenceState   `json:"presence,omitempty"`
@@ -71,7 +73,7 @@
 +		if client == nil || !client.IsConnected() {
 +			return sendDelegateResponse{}, fmt.Errorf("sync owner is offline")
 +		}
-+		info, err := client.GetProfilePictureInfo(ctx, target, true, "")
++		info, err := client.GetProfilePictureInfo(ctx, target, !req.FullPicture, "")
 +		if err != nil {
 +			return sendDelegateResponse{}, err
 +		}

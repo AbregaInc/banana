@@ -4,7 +4,7 @@ import ContactsUI
 import Contacts
 
 @MainActor protocol MacWhatsAppChatDirectory: AnyObject {
-    func profilePhoto(for jid: String) async -> CGImage?
+    func profilePhoto(for jid: String, full: Bool) async -> CGImage?
     func openDirectChat(for jid: String) -> (() -> Void)?
 }
 
@@ -15,28 +15,31 @@ extension EnvironmentValues {
 
 struct WhatsAppProfilePhoto<Placeholder: View>: View {
     let jid: String
+    var full = false
     @ViewBuilder var placeholder: () -> Placeholder
     @Environment(\.whatsAppDirectory) private var directory
     @Environment(\.whatsAppPhotoSession) private var session
-    private struct Request: Hashable { let session: String?; let jid: String }
+    private struct Request: Hashable { let session: String?; let jid: String; let full: Bool }
+    @State private var attempted: Request?
     @State private var loaded: (Request, CGImage)?
 
     var body: some View {
-        let request = Request(session: session, jid: jid)
+        let request = Request(session: session, jid: jid, full: full)
         Group {
             if let loaded, loaded.0 == request {
                 Image(decorative: loaded.1, scale: 1).resizable().scaledToFill()
-            } else { placeholder() }
+            } else if full && session != nil && attempted != request { ProgressView() }
+            else { placeholder() }
         }
         .task(id: request) {
             guard session != nil, let directory else { return }
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
             while !Task.isCancelled {
-                if let image = await directory.profilePhoto(for: jid) {
-                    if !Task.isCancelled { loaded = (request, image) }
-                    return
-                }
-                do { try await Task.sleep(for: .seconds(65)) } catch { return }
+                let image = await directory.profilePhoto(for: jid, full: full)
+                guard !Task.isCancelled else { return }
+                attempted = request
+                loaded = image.map { (request, $0) }
+                do { try await Task.sleep(for: .seconds(image == nil ? 65 : 905)) } catch { return }
             }
         }
     }
@@ -69,6 +72,7 @@ struct EntityCard: View {
     @State private var entity: ContactEntity?
     @State private var revision = 0
     @State private var expanded = false
+    @State private var portrait = false
     @State private var permission = CNContactStore.authorizationStatus(for: .contacts)
 
     private var profile: EntityProfile { EntityProfile(reference: reference, contact: entity) }
@@ -105,9 +109,14 @@ struct EntityCard: View {
             HStack(spacing: 10) {
                 Group {
                     if case let .whatsApp(jid) = reference.endpoint {
-                        WhatsAppProfilePhoto(jid: jid) { fallbackPortrait }
+                        Button { portrait = true } label: { WhatsAppProfilePhoto(jid: jid) { fallbackPortrait } }
+                            .buttonStyle(.plain).accessibilityLabel("Open profile photo")
+                            .popover(isPresented: $portrait) {
+                                WhatsAppProfilePhoto(jid: jid,full: true) { Text("Photo unavailable").foregroundStyle(.secondary) }
+                                    .aspectRatio(contentMode: .fit).frame(width: 300,height: 300).clipped()
+                            }
                     } else { fallbackPortrait }
-                }.frame(width: 40, height: 40).clipShape(Circle()).accessibilityHidden(true)
+                }.frame(width: 40, height: 40).clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: profile.name).font(.headline).fixedSize(horizontal: false, vertical: true)
                     if let entity, entity.kind == .person, !entity.organization.isEmpty {
