@@ -49,6 +49,18 @@ struct MacConversationRow<Portrait: View>: View {
     }
 }
 
+struct MacPollUpdateNotice: View {
+    let description: String
+    let open: () -> Void
+
+    var body: some View {
+        Button("Poll updated", action: open)
+            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+            .help(description).accessibilityLabel(description).accessibilityHint("Opens original poll")
+            .frame(maxWidth: .infinity)
+    }
+}
+
 struct WhatsAppRecoveryLabel: View {
     let notice: WhatsAppRecovery.Notice
     let online: Bool

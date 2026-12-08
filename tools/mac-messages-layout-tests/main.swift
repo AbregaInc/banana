@@ -162,6 +162,10 @@ struct Fixture: View {
     }
 
     @MainActor static func checkPoll() throws {
+        let short = NSHostingView(rootView: MacPollUpdateNotice(description: "When?") {}.frame(width: 160))
+        let long = NSHostingView(rootView: MacPollUpdateNotice(description: String(repeating: "Which day works for you? ", count: 10)) {}.frame(width: 160))
+        precondition(short.fittingSize.height == long.fittingSize.height && long.fittingSize.height <= 22)
+
         let data = Data(#"{"question":"Which day works?","options":["Tuesday","Friday"],"limit":1,"ballots":{"1@lid":["Friday"]},"incomplete":false}"#.utf8)
         let poll = try JSONDecoder().decode(WhatsAppPoll.self,from:data)
         for (width, appearance) in [(220,NSAppearance.Name.darkAqua),(300,.aqua)] {
