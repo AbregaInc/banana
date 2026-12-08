@@ -159,6 +159,7 @@ struct WhatsAppHistoryRepair {
                     result["BananaArchiveNotice"] = "Open this view-once message in WhatsApp on your phone"
                 } else if kinds["desktop"] == "deleted" { result["Revoked"] = true }
                 else if let kind = row["PayloadKind"] as? String, !kind.isEmpty { return row }
+                else if kinds["appliedEdit"] != nil { changed = true; return nil }
                 else if kinds["desktop"]?.hasPrefix("group:") == true { result["BananaArchiveNotice"] = "Group update" }
                 else if kinds["desktop"] == "notice" { result["BananaArchiveNotice"] = "WhatsApp notice" }
                 else if kinds["payload"] == nil, let kind = kinds["desktop"], let fields = desktopContent(id: id, chat: chat, owner: owner, kind: kind) {

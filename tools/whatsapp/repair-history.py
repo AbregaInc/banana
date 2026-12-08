@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import sqlite3
 import subprocess
 
@@ -15,6 +16,27 @@ LOOKUP = """SELECT m.ZMESSAGETYPE, m.ZGROUPEVENTTYPE, length(m.ZTEXT),
  i.ZMEDIALOCALPATH FROM ZWAMESSAGE m JOIN ZWACHATSESSION c ON c.Z_PK=m.ZCHATSESSION
  LEFT JOIN ZWAMEDIAITEM i ON i.Z_PK=m.ZMEDIAITEM
  WHERE m.ZSTANZAID=? AND c.ZCONTACTJID=? LIMIT 2"""
+
+
+EDIT_TARGET = """SELECT m.ZTEXT FROM ZWAMESSAGE m JOIN ZWACHATSESSION c ON c.Z_PK=m.ZCHATSESSION
+ WHERE m.ZSTANZAID=? AND c.ZCONTACTJID=? AND m.ZMESSAGETYPE IN (0,7) LIMIT 2"""
+SAVED_EDIT = """SELECT kind FROM history_classification WHERE chat=? AND id=? AND source='appliedEdit'"""
+
+
+def desktop_edits(root):
+    pattern = re.compile(rb"\bmessage/edits/apply/([A-Za-z0-9_-]+)/to([A-Za-z0-9_-]+)/didApply/true\s*$")
+    edits = collections.defaultdict(set)
+    for log in (root / "Logs").glob("WhatsApp*/*.log"):
+        try:
+            with log.open("rb") as stream:
+                for line in stream:
+                    if b"message/edits/apply/" in line and (match := pattern.search(line)):
+                        event, target = (item.decode("ascii") for item in match.groups())
+                        if event != target:
+                            edits[event].add(target)
+        except FileNotFoundError:
+            continue
+    return {event: next(iter(targets)) for event, targets in edits.items() if len(targets) == 1}
 
 
 def desktop_owner(root):
@@ -100,6 +122,13 @@ def repair(store, desktop, owner, pages, apply, verified=None, read=None):
     counts = collections.Counter()
     classified = {}
     seen = set()
+    edit_targets = desktop_edits(desktop)
+    targets = set(edit_targets.values())
+    verified_targets = {}
+    candidates = {}
+    applied_edits = {}
+    index = store / "banana-history.sqlite"
+    previous = sqlite3.connect(index.as_uri() + "?mode=ro", uri=True) if index.is_file() else None
     source.execute("BEGIN")
     try:
         aliases = {}
@@ -108,6 +137,11 @@ def repair(store, desktop, owner, pages, apply, verified=None, read=None):
                 aliases.update(chat_aliases([r for r in rows if r["ChatJID"] not in aliases], read))
             for row in rows:
                 key = row["ChatJID"], row["MsgID"]
+                identity = row.get("SenderJID"), row.get("FromMe")
+                if key[1] in targets and row.get("Edited") and row.get("Text") and identity[0]:
+                    saved = source.execute(EDIT_TARGET, key[::-1]).fetchall()
+                    if saved == [(row["Text"],)]:
+                        verified_targets[key] = identity
                 if key in seen or not empty(row):
                     continue
                 seen.add(key)
@@ -124,10 +158,23 @@ def repair(store, desktop, owner, pages, apply, verified=None, read=None):
                     counts[kind.partition(":")[0]] += 1
                 elif row.get("PayloadKind"):
                     counts["connectorClassified"] += 1
+                elif previous and previous.execute(SAVED_EDIT, key).fetchone():
+                    applied_edits[key] = None
+                    counts["appliedEdit"] += 1
                 else:
                     counts["unknown"] += 1
+                    if key[1] in edit_targets and identity[0]:
+                        candidates[key] = identity
+        for key, identity in candidates.items():
+            target = edit_targets[key[1]]
+            if verified_targets.get((key[0], target)) == identity:
+                applied_edits[key] = target
+                counts["unknown"] -= 1
+                counts["appliedEdit"] += 1
     finally:
         source.close()
+        if previous:
+            previous.close()
     if desktop_owner(desktop) != owner:
         raise ValueError("Desktop account changed during repair.")
     if apply:
@@ -136,7 +183,10 @@ def repair(store, desktop, owner, pages, apply, verified=None, read=None):
             output.execute("DELETE FROM history_classification WHERE source='desktop'")
             output.executemany("INSERT INTO history_classification VALUES (?,?,'desktop',?)",
                                ((chat, mid, kind) for (chat, mid), kind in classified.items()))
+            output.executemany("INSERT OR IGNORE INTO history_classification VALUES (?,?,'appliedEdit',?)",
+                               ((chat, mid, target) for (chat, mid), target in applied_edits.items() if target))
     if verified is not None:
+        verified.update(applied_edits)
         verified.update(classified)
     return dict(placeholders=len(seen), **counts)
 

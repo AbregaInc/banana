@@ -69,6 +69,26 @@ class HistoryRepairTests(unittest.TestCase):
                                   ("1@g.us","message")).fetchone()[-1]
             self.assertIn("USING PRIMARY KEY",plan)
             output.close()
+            log = root / "Logs/WhatsApp_1/events.log"
+            log.parent.mkdir(parents=True)
+            log.write_text("message/edits/apply/edit/tooriginal/didApply/true\n"
+                           "message/edits/apply/failed/tooriginal/didApply/false\n"
+                           "message/edits/apply/foreign/tooriginal/didApply/true\n")
+            with sqlite3.connect(root / "ChatStorage.sqlite") as db:
+                db.execute("INSERT INTO ZWAMESSAGE VALUES(1,'original',7,0,'Revised',NULL)")
+                plans = db.execute("EXPLAIN QUERY PLAN " + repair.EDIT_TARGET, ("original","1@g.us")).fetchall()
+                self.assertTrue(any("USING INDEX stanza" in r[-1] for r in plans))
+            source = dict(rows[0], SenderJID="3@lid", FromMe=False)
+            events = [dict(source, MsgID=i) for i in ["edit","failed","foreign"]]
+            events[-1]["SenderJID"] = "4@lid"
+            original = dict(source, MsgID="original", Edited=True, Text="Revised")
+            for _ in range(2):
+                report = repair.repair(root,root,"1@s.whatsapp.net",[events,[original]],True)
+                self.assertEqual((report["appliedEdit"],report["unknown"]), (1,2))
+                log.unlink(missing_ok=True)
+            with sqlite3.connect(root / "banana-history.sqlite") as db:
+                plan = db.execute("EXPLAIN QUERY PLAN " + repair.SAVED_EDIT, ("1@g.us","edit")).fetchone()[-1]
+                self.assertIn("USING PRIMARY KEY",plan)
 
 
 if __name__ == "__main__":

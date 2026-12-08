@@ -35,10 +35,18 @@ import Testing
     }
     for (kind, label) in [("GROUP_PARTICIPANT_INVITE", "A member joined the group"),
                           ("GROUP_PARTICIPANT_ADD_REQUEST_JOIN", "A member joined the group"),
+                          ("GROUP_PARTICIPANT_LINKED_GROUP_JOIN", "A member joined the group"),
+                          ("GROUP_PARTICIPANT_CHANGE_NUMBER", "Phone number changed"),
+                          ("INDIVIDUAL_CHANGE_NUMBER", "Phone number changed"),
+                          ("CHANGE_LIMIT_SHARING", "Chat sharing settings changed"),
+                          ("E2E_ENCRYPTED", "Messages are end-to-end encrypted"),
+                          ("E2E_ENCRYPTED_NOW", "Messages are end-to-end encrypted"),
                           ("CHANGE_USERNAME", "Username changed"), ("PINNED_MESSAGE_IN_CHAT", "Message pinned")] {
         let message = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row("event","stub:" + kind)))
         #expect(message.BananaNotice == label)
     }
+    let history = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row("event","messageHistoryNotice")))
+    #expect(history.BananaNotice == "Chat history update")
     let rows = [row("control","senderKeyDistributionMessage"),row("member","stub:GROUP_PARTICIPANT_LEAVE"),
                 row("delivered","senderKeyDistributionMessage",text:"Hello"),row("unknown","futurePayload")]
     let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":rows]])
@@ -91,6 +99,9 @@ import Testing
         try WhatsAppInbox.records(repair.applying(to: data, owner: ownerID))
     }
     #expect(try rows(owner).map(\.body) == ["Recovered"])
+    #expect(try rows(owner).map(\.id) == ["one"])
+    try execute("banana-history.sqlite", "DELETE FROM history_classification WHERE id='two'")
+    try execute("banana-history.sqlite", "INSERT INTO history_classification VALUES ('1@g.us','two','appliedEdit','one')")
     #expect(try rows(owner).map(\.id) == ["one"])
     #expect(try rows("9@s.whatsapp.net").first?.content == nil)
     try execute("ChatStorage.sqlite", "UPDATE ZWAMESSAGE SET ZMESSAGETYPE=14")
