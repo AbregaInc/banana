@@ -18,7 +18,10 @@ struct Fixture: View {
                 let mail = index.isMultiple(of: 2)
                 MacConversationRow(title: mail ? "Noor Haddad" : "Design group", subject: mail ? "Website review" : nil,
                                    preview: mail ? "The updated screens are ready." : "Noor reacted 👍",
-                                   date: .now, unread: index < 3, isEmail: mail)
+                                   date: .now, unread: index < 3) {
+                    if mail { Text("N").frame(width: 20, height: 20).background(.blue, in: Circle()) }
+                    else { Image(systemName: "person.2.circle.fill") }
+                }
             }
         } reader: {
             if selection.wideContent {

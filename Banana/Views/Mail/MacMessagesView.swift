@@ -155,6 +155,22 @@ private struct MacMessagesInbox: View {
         }
     }
 
+    @ViewBuilder private func emailPortrait(_ people: [MailPerson]) -> some View {
+        if let person = MailFace.participant(in: people) {
+            let face = MailFace(person)
+            let portrait = MailFaceView(face: face, size: 20)
+            if face.address.isEmpty {
+                portrait.accessibilityLabel("Email")
+            } else {
+                let reference = EntityReference(endpoint: .email(face.address), name: person.name ?? face.address, context: "Email")
+                EntityNameButton(reference: reference) { portrait }
+                    .accessibilityLabel("Email contact, " + reference.name)
+            }
+        } else {
+            Image(systemName: "envelope").foregroundStyle(.secondary).accessibilityLabel("Email")
+        }
+    }
+
     var body: some View {
         let displayedEntries = entries
         VStack(spacing: 0) {
@@ -194,10 +210,18 @@ private struct MacMessagesInbox: View {
                                 switch entry {
                                 case let .email(row):
                                     MacConversationRow(title: MailRowDisplay.who(for: row), subject: row.subject.isEmpty ? "(No subject)" : row.subject,
-                                                       preview: row.snippet, date: row.date, unread: row.isUnread, isEmail: true).tag(entry.id)
+                                                       preview: row.snippet, date: row.date, unread: row.isUnread) {
+                                        emailPortrait(row.people)
+                                    }.tag(entry.id)
                                 case let .chat(chat):
                                     MacConversationRow(title: account.names.title(chat), subject: nil, preview: account.previews[chat.id] ?? "",
-                                                       date: chat.last_message_ts, unread: chat.unread, isEmail: false, portraitJID: account.names.key(chat.jid)).tag(entry.id)
+                                                       date: chat.last_message_ts, unread: chat.unread) {
+                                        let jid = account.names.key(chat.jid)
+                                        WhatsAppProfilePhoto(jid: jid) {
+                                            Image(systemName: jid.hasSuffix("@g.us") ? "person.2.circle.fill" : "person.crop.circle.fill")
+                                                .resizable().foregroundStyle(.secondary)
+                                        }.clipShape(Circle()).accessibilityLabel("WhatsApp")
+                                    }.tag(entry.id)
                                 }
                             }
                             if (!account.draftsOnly && account.moreChats) || (mail != nil && moreMail) {

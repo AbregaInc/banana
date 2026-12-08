@@ -21,25 +21,17 @@ struct MacMessagesSplit<Conversations: View, Reader: View>: View {
     }
 }
 
-struct MacConversationRow: View {
+struct MacConversationRow<Portrait: View>: View {
     let title: String
     let subject: String?
     let preview: String
     let date: Date
     let unread: Bool
-    let isEmail: Bool
-    var portraitJID: String? = nil
+    @ViewBuilder let portrait: () -> Portrait
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            if let portraitJID {
-                WhatsAppProfilePhoto(jid: portraitJID) { Image(systemName: portraitJID.hasSuffix("@g.us") ? "person.2.circle.fill" : "person.crop.circle.fill").resizable().foregroundStyle(.secondary) }
-                    .frame(width: 20, height: 20).clipShape(Circle()).accessibilityLabel("WhatsApp")
-            } else {
-                Image(systemName: isEmail ? "envelope" : "message")
-                .font(.callout).foregroundStyle(.secondary).frame(width: 17)
-                .accessibilityLabel(isEmail ? "Email" : "WhatsApp")
-            }
+            portrait().frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title).font(.callout.weight(unread ? .semibold : .regular))
@@ -53,7 +45,7 @@ struct MacConversationRow: View {
         }
         .lineLimit(1).padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
