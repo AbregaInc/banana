@@ -34,12 +34,15 @@ import Vision
                 let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .fast
+                request.recognitionLevel = list ? .accurate : .fast
                 request.usesLanguageCorrection = false
-                request.regionOfInterest = CGRect(x: list ? 0 : 0.5, y: 0, width: list ? 0.39 : 0.5, height: 1)
+                request.regionOfInterest = CGRect(x: list ? 0 : 0.5, y: 0, width: 0.5, height: 1)
                 try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([request])
                 let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-                if text.contains(expected) && !text.contains(excluding) { return true }
+                if list, let directory = environment["BANANA_MESSAGES_RENDER_DIR"] {
+                    try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: directory).appending(path: lane.rawValue + "-" + expected + ".png"))
+                }
+                if text.localizedCaseInsensitiveContains(expected) && !text.localizedCaseInsensitiveContains(excluding) { return true }
             }
             return false
         }
