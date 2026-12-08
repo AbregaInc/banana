@@ -803,6 +803,7 @@ typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
         _ onChange: @escaping @MainActor (MailConversation?) -> Void
     ) -> MailObservation
     func conversation(_ id: MailConversationID) async -> MailConversation?
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation?
     func body(_ id: MailMessageID) async -> MailBody
     func body(_ id: MailMessageID, onOpening: @escaping MailBodyOpening) async -> MailBody
     func originalHTML(_ id: MailMessageID) async throws -> String?

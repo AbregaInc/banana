@@ -255,6 +255,17 @@ final class MailListModel {
         open != nil && !openIsExternal && neighbour(of: cursorKey, in: direction) != nil
     }
 
+    func neighbourID(of id: MailConversationID, _ direction: MailDirection) -> MailConversationID? {
+        if open?.id == id {
+            guard !openIsExternal else { return nil }
+            return neighbour(of: cursorKey, in: direction).map { rows[$0].id }
+        }
+        guard let index = indexOf(id) else { return nil }
+        let next = direction == .older ? index + 1 : index - 1
+        return rows.indices.contains(next) ? rows[next].id : nil
+    }
+
+
     private let marks = PassthroughSubject<MailMarkChange, Never>()
     private let deviceName: String
     private let timePhrase: (Date) -> String

@@ -382,6 +382,8 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertNil(source.cachedFirstPage(inbox))
         let read = await source.conversation(conversation)
         XCTAssertNil(read)
+        let cached = await source.cachedConversation(conversation)
+        XCTAssertNil(cached)
         let found = await source.draft(draftID)
         XCTAssertNil(found)
         let ofMessage = await source.resource(picture, for: message, presentation: .onScreen)

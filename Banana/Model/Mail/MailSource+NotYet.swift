@@ -121,6 +121,11 @@ extension MailSource {
         return nil
     }
 
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation? {
+        MailNotYet.reached(#function)
+        return nil
+    }
+
     func reportHTML(_ id: MailMessageID) async throws -> String? {
         try await originalHTML(id)
     }
