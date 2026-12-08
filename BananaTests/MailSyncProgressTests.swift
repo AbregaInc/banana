@@ -1,43 +1,45 @@
 import XCTest
-import Combine
 
-@MainActor final class MailSyncProgressTests: XCTestCase {
-    func testPercentageRequiresKnownTotal() {
-        let unknown = MailSyncProgress.Value(completed: 25, pending: 75, checking: true)
-        XCTAssertNil(unknown.fraction)
-        XCTAssertTrue(unknown.isVisible)
-        let known = MailSyncProgress.Value(completed: 25, pending: 75, totalKnown: true)
-        XCTAssertEqual(known.fraction, 0.25)
-        XCTAssertNil(MailSyncProgress.Value(completed: 25, pending: 1_001,
-                                           totalKnown: true, pendingIsAtLeast: true).fraction)
+final class MailSyncProgressTests: XCTestCase {
+    private let inbox = MailScope(place: .mailbox(.inbox))
+
+    private func account(_ id: String = "noor@plan.example", health: MailSyncHealth = .live,
+                         state: MailAccountState = .connected, checking: Bool = false,
+                         older: Bool = false) -> MailAccount {
+        MailAccount(id: id, shortName: id, state: state, health: health, lastSyncAt: nil,
+                    identities: [], keptAfterRemoval: 0, checkingForNewMail: checking, downloadingOlderMail: older)
     }
-    func testIdleAndCompletedWorkDoNotLeaveAProgressIndicator() {
-        XCTAssertFalse(MailSyncProgress.Value().isVisible)
-        XCTAssertFalse(MailSyncProgress.Value(completed: 100, totalKnown: true).isVisible)
-        XCTAssertNil(MailSyncProgress.Value(totalKnown: true).fraction)
-        XCTAssertNil(MailSyncProgress.Value(completed: -1, pending: 20, totalKnown: true).fraction)
+
+    func testFirstOrOverdueCheckShowsStatusUntilItFinishes() {
+        XCTAssertEqual(MailHeaderStatus(accounts: [account(checking: true)], scope: inbox, isOnline: true), .checking)
+        XCTAssertNil(MailHeaderStatus(accounts: [account()], scope: inbox, isOnline: true))
     }
-    func testIdenticalSnapshotsDoNotPublishAgain() {
-        let progress = MailSyncProgress()
-        var deliveries = 0
-        let subscription = progress.$value.dropFirst().sink { _ in deliveries += 1 }
-        let value = MailSyncProgress.Value(completed: 1, pending: 3, totalKnown: true)
-        progress.update(value); progress.update(value)
-        XCTAssertEqual(deliveries, 1)
-        withExtendedLifetime(subscription) {}
+
+    func testArchiveAndProviderPausesStayInAccountDetails() {
+        let accounts = [account(health: .catchingUp, older: true), account("work@plan.example", health: .limited(until: Date()))]
+        XCTAssertNil(MailHeaderStatus(accounts: accounts, scope: inbox, isOnline: true))
     }
-    func testProgressObservationStartsOnceAndStopsAfterTheLastHeader() async {
-        var transitions = 0
-        let progress = MailSyncProgress { transitions += 1 }
-        let first = progress.observe(), second = progress.observe()
-        XCTAssertEqual(transitions, 1)
-        first.cancel()
-        for _ in 0..<100 where progress.observers != 1 { await Task.yield() }
-        XCTAssertEqual(progress.observers, 1)
-        XCTAssertEqual(transitions, 1)
-        second.cancel()
-        for _ in 0..<100 where progress.observers != 0 { await Task.yield() }
-        XCTAssertEqual(progress.observers, 0)
-        XCTAssertEqual(transitions, 2)
+
+    func testOfflineTakesPrecedenceOverCheckingAndRequiresConnectedMail() {
+        XCTAssertEqual(MailHeaderStatus(accounts: [account(checking: true)], scope: inbox, isOnline: false), .offline)
+        XCTAssertNil(MailHeaderStatus(accounts: [account(state: .notConnected)], scope: inbox, isOnline: false))
+        XCTAssertNil(MailHeaderStatus(accounts: [], scope: inbox, isOnline: false))
+    }
+
+    func testProviderFailureDoesNotMakeOtherAccountsLookOffline() {
+        let failed = account(health: .offline)
+        let healthy = account("work@plan.example")
+        XCTAssertEqual(MailHeaderStatus(accounts: [failed], scope: inbox, isOnline: true), .unavailable)
+        XCTAssertNil(MailHeaderStatus(accounts: [failed, healthy], scope: inbox, isOnline: true))
+        let accountInbox = MailScope(place: .mailbox(.inbox), account: failed.id.uppercased())
+        XCTAssertEqual(MailHeaderStatus(accounts: [failed, healthy], scope: accountInbox, isOnline: true), .unavailable)
+        let workLabel = MailScope(place: .label(account: healthy.id, id: "label"))
+        XCTAssertNil(MailHeaderStatus(accounts: [failed, healthy], scope: workLabel, isOnline: true))
+    }
+
+    func testSearchKeepsItsOwnStatus() {
+        let search = MailScope(place: .search("Dentist"))
+        XCTAssertNil(MailHeaderStatus(accounts: [account(checking: true)], scope: search, isOnline: true))
+        XCTAssertNil(MailHeaderStatus(accounts: [account()], scope: search, isOnline: false))
     }
 }

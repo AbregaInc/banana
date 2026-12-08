@@ -1,6 +1,20 @@
 import XCTest
 
 final class ShellRulesTests: XCTestCase {
+    func testEventSelectionKeepsChatUntilDetailsAreRequested() {
+        XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .chat), .chat)
+        XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .chat, explicitlyInspecting: true), .details)
+        XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: nil), .details)
+        XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .availability), .details)
+    }
+
+    func testOnlyChatFollowsWorkspaceNavigation() {
+        XCTAssertEqual(WorkspacePanel.afterLeavingPlan(current: .chat), .chat)
+        XCTAssertNil(WorkspacePanel.afterLeavingPlan(current: .details))
+        XCTAssertNil(WorkspacePanel.afterLeavingPlan(current: .availability))
+        XCTAssertNil(WorkspacePanel.afterLeavingPlan(current: nil))
+    }
+
     func testCalendarCreationUsesAnExplicitCommandAndKeepsThePhrase() {
         guard case .event(let phrase) = ShellSearchRules.creation(" Add Dentist Friday at 4 pm ") else {
             return XCTFail("Expected a native event draft")

@@ -334,10 +334,9 @@ enum ShellAssistant {
     @MainActor static func open() {
         #if BANANA_AI
         #if os(iOS)
-        PageChrome.shared.showAssistant = true
-        #else
-        NotificationCenter.default.post(name: .shellOpenAssistant, object: nil)
+        if !PageChrome.shared.showAssistant { PageChrome.shared.showAssistant = true }
         #endif
+        NotificationCenter.default.post(name: .shellOpenAssistant, object: nil)
         #endif
     }
 

@@ -1,8 +1,8 @@
 import XCTest
 
 final class MailSyncProgressUITest: MailUITestCase {
-    private func launchProgress(_ mode: String, largeText: Bool = false, paging: String? = nil) {
-        XCUIDevice.shared.orientation = .portrait
+    private func launchProgress(_ mode: String, largeText: Bool = false, paging: String? = nil, landscape: Bool = false) {
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--ui-audit", "--disable-icloud", "--dummy-health",
             "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", "everything",
@@ -14,27 +14,82 @@ final class MailSyncProgressUITest: MailUITestCase {
         app.withoutSpaceSync()
         app.launch()
         XCTAssertTrue(app.waitForShell(timeout: 30), app.debugDescription)
-        app.openPage("mail")
+        if !app.collectionViews[MailID.list].firstMatch.waitForExistence(timeout: 3) {
+            app.openPage("mail")
+        }
     }
 
-    func testKnownProgressIsBesideTheCount() {
-        launchProgress("known")
-        let progress = app.descendants(matching: .any)["mail.sync.progress"].firstMatch
-        XCTAssertTrue(progress.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertEqual(progress.value as? String, "25 loaded, 75 queued")
-        let count = app.staticTexts["mail.list.count"].firstMatch
-        XCTAssertTrue(count.exists)
-        XCTAssertGreaterThanOrEqual(progress.frame.minX, count.frame.maxX)
-        XCTAssertLessThanOrEqual(abs(progress.frame.midY - count.frame.midY), 2)
-        snap("mail-header-known-progress")
+    private var status: XCUIElement {
+        app.descendants(matching: .any)[MailID.syncProgress].firstMatch
     }
-    func testUnknownTotalShowsCompletedWorkWithoutInventingAPercentage() {
-        launchProgress("unknown")
-        let progress = app.descendants(matching: .any)["mail.sync.progress"].firstMatch
-        XCTAssertTrue(progress.waitForExistence(timeout: 10))
-        XCTAssertEqual(progress.value as? String, "25 loaded; total still being discovered")
-        XCTAssertFalse(app.progressIndicators["mail.sync.fraction"].exists)
-        snap("mail-header-unknown-progress")
+
+    func testCheckingAndOfflineShareOneHeaderWithoutMovingMail() {
+        launchProgress("checking")
+        assertStatus("Checking for new mail…")
+        let action = app.buttons[isPad ? "mail.more" : MailID.compose].firstMatch
+        let list = app.collectionViews[MailID.list].firstMatch
+        XCTAssertTrue(action.exists && list.exists)
+        let actionFrame = action.frame
+        let listFrame = list.frame
+        assertStatusSharesTitleBaseline()
+        snap("mail-header-checking")
+
+        app.terminate()
+        launchProgress("offline")
+        assertStatus("Offline")
+        assertStatusSharesTitleBaseline()
+        XCTAssertEqual(app.buttons[isPad ? "mail.more" : MailID.compose].firstMatch.frame, actionFrame)
+        XCTAssertEqual(app.collectionViews[MailID.list].firstMatch.frame, listFrame)
+        snap("mail-header-offline")
+
+        app.terminate()
+        launchProgress("done")
+        XCTAssertFalse(status.exists)
+        XCTAssertEqual(app.buttons[isPad ? "mail.more" : MailID.compose].firstMatch.frame, actionFrame)
+        XCTAssertEqual(app.collectionViews[MailID.list].firstMatch.frame, listFrame)
+    }
+
+    func testWidePadShowsStatusBesideTheMailboxTitle() throws {
+        try XCTSkipUnless(isPad)
+        launchProgress("checking", landscape: true)
+        assertStatus("Checking for new mail…")
+        let title = app.buttons[MailID.placeMenu].firstMatch
+        let search = app.textFields["shell.field"].firstMatch
+        XCTAssertTrue(title.exists && search.exists)
+        XCTAssertGreaterThanOrEqual(status.frame.minX, title.frame.maxX)
+        XCTAssertLessThanOrEqual(status.frame.maxX, search.frame.minX)
+        assertStatusSharesTitleBaseline()
+        XCTAssertTrue(app.buttons[MailID.compose].firstMatch.isHittable)
+        snap("mail-header-wide")
+    }
+
+    func testOlderMailAndLastCheckAreInAccounts() {
+        launchProgress("older")
+        XCTAssertFalse(status.exists)
+        app.buttons[MailID.placeMenu].firstMatch.tap()
+        let accounts = app.buttons["mail.accounts"].firstMatch
+        XCTAssertTrue(accounts.waitForExistence(timeout: 5), app.debugDescription)
+        accounts.tap()
+        let menu = app.descendants(matching: .any)
+        XCTAssertTrue(menu.matching(NSPredicate(format: "label == %@", "Downloading older mail…")).firstMatch.waitForExistence(timeout: 5),
+                      app.debugDescription)
+        XCTAssertTrue(menu.matching(NSPredicate(format: "label BEGINSWITH %@", "Last checked")).firstMatch.exists)
+        snap("mail-accounts-older")
+    }
+
+    private func assertStatusSharesTitleBaseline(file: StaticString = #filePath, line: UInt = #line) {
+        let title = app.buttons[MailID.placeMenu].firstMatch
+        XCTAssertTrue(title.exists, file: file, line: line)
+        let difference = status.frame.midY - title.frame.midY
+        XCTAssertGreaterThan(difference, 1, "Caption sits below the larger title’s center", file: file, line: line)
+        XCTAssertLessThanOrEqual(difference, 9, "Caption stays in the title’s line", file: file, line: line)
+    }
+
+    private func assertStatus(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        XCTAssertEqual(status.label, label, file: file, line: line)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: MailID.syncProgress).count, 1, file: file, line: line)
+        XCTAssertFalse(app.staticTexts[MailID.listCount].exists, file: file, line: line)
     }
 
     private func reachFooter() {
@@ -44,18 +99,16 @@ final class MailSyncProgressUITest: MailUITestCase {
     }
 
     func testIdleFooterDoesNotSpinWhileTheHeaderShowsSyncProgress() {
-        launchProgress("known", paging: "idle")
+        launchProgress("checking", paging: "idle")
         reachFooter()
-        let header = app.descendants(matching: .any)[MailID.syncProgress].firstMatch
-        XCTAssertTrue(header.exists)
-        XCTAssertEqual(header.value as? String, "25 loaded, 75 queued")
+        assertStatus("Checking for new mail…")
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Loading more mail")).firstMatch.exists,
                        "More mail being available must not leave a permanent footer spinner")
         snap("mail-footer-idle-header-working")
     }
 
     func testFooterStillShowsAnActualPendingPageRequest() {
-        launchProgress("known", paging: "pending")
+        launchProgress("checking", paging: "pending")
         reachFooter()
         let spinner = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Loading more mail")).firstMatch
         XCTAssertTrue(spinner.waitForExistence(timeout: 10), app.debugDescription)
@@ -65,7 +118,7 @@ final class MailSyncProgressUITest: MailUITestCase {
     }
 
     func testFailedFooterKeepsRetryAboveTheBottomBar() {
-        launchProgress("known", paging: "failed")
+        launchProgress("checking", paging: "failed")
         reachFooter()
         let retry = app.buttons[MailID.listRetry].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: 10), app.debugDescription)
@@ -76,40 +129,38 @@ final class MailSyncProgressUITest: MailUITestCase {
         snap("mail-footer-retry-above-bar")
     }
     func testLargeTextKeepsProgressAndComposeReachable() {
-        launchProgress("known", largeText: true)
-        let progress = app.descendants(matching: .any)["mail.sync.progress"].firstMatch
-        XCTAssertTrue(progress.waitForExistence(timeout: 10), app.debugDescription)
+        launchProgress("checking", largeText: true)
+        assertStatus("Checking for new mail…")
         let action = app.buttons[isPad ? "mail.more" : MailID.compose].firstMatch
         XCTAssertTrue(action.exists, app.debugDescription)
         XCTAssertTrue(action.isHittable)
         XCTAssertGreaterThanOrEqual(action.frame.width + 0.001, 44)
         XCTAssertGreaterThanOrEqual(action.frame.height + 0.001, 44)
-        XCTAssertGreaterThan(progress.frame.width, 24)
-        XCTAssertGreaterThanOrEqual(progress.frame.minX, 0)
-        XCTAssertLessThanOrEqual(progress.frame.maxX, action.frame.minX)
-        if !isPad {
-            let place = app.buttons[MailID.placeMenu].firstMatch
-            let count = app.staticTexts[MailID.listCount].firstMatch
-            XCTAssertLessThanOrEqual(place.frame.height, max(44, count.frame.height * 1.6),
-                                     "The header title must stay on one line at accessibility sizes")
-        }
+        XCTAssertGreaterThan(status.frame.width, 0)
+        XCTAssertGreaterThanOrEqual(status.frame.minX, 0)
+        XCTAssertLessThanOrEqual(status.frame.maxX, action.frame.minX)
         snap("mail-header-large-text-progress")
         if isPad {
             action.tap()
             let newMessage = app.buttons["New message"].firstMatch
-            XCTAssertTrue(newMessage.waitForExistence(timeout: 5))
+            let menu = app.collectionViews.containing(.button, identifier: "Reply").firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
+            let menuFrame = menu.frame
+            let top = app.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: menuFrame.midX - app.frame.minX, dy: menuFrame.minY - app.frame.minY))
+            let start = top.withOffset(CGVector(dx: 0, dy: 420))
+            let end = top.withOffset(CGVector(dx: 0, dy: 75))
+            for _ in 0..<3 where !newMessage.exists || !newMessage.isHittable {
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(newMessage.isHittable, app.debugDescription)
             newMessage.tap()
             XCTAssertTrue(app.descendants(matching: .any)[MailID.composerBody].firstMatch.waitForExistence(timeout: 10),
                           app.debugDescription)
         }
     }
-    func testPausedWorkSaysPausedAndFinishedWorkDisappears() {
-        launchProgress("paused")
-        let progress = app.descendants(matching: .any)["mail.sync.progress"].firstMatch
-        XCTAssertTrue(progress.waitForExistence(timeout: 10))
-        XCTAssertEqual(progress.value as? String, "Paused; 25 loaded, 75 queued")
-        app.terminate()
-        launchProgress("done")
-        XCTAssertTrue(waitUntil { !self.app.descendants(matching: .any)["mail.sync.progress"].firstMatch.exists }, app.debugDescription)
+    func testProviderFailureUsesDifferentWordingFromOffline() {
+        launchProgress("unavailable")
+        assertStatus("Couldn’t check mail")
     }
 }

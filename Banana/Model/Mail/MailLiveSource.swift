@@ -85,10 +85,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var downloads: [Download: Task<Void, Never>] = [:]
     let paceGauge = MailPaceGauge()
     private lazy var cloudPull: MailCloudPull? = cloudFeed.map { [paceGauge] in
-        MailCloudPull(stores: stores, loader: conversationLoader, source: $0, pace: { paceGauge.pace() },
-            stored: { [weak self] account, count in
-                Task { @MainActor in self?.recordSyncCompleted(account: account, count: count) }
-            })
+        MailCloudPull(stores: stores, loader: conversationLoader, source: $0, pace: { paceGauge.pace() })
     }
     private lazy var reprepare = MailReprepare(stores: stores, loader: conversationLoader, pace: { [paceGauge] in paceGauge.pace() })
     private var reprepareTask: Task<Void, Never>?
@@ -139,14 +136,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var lastFinishedAction: UInt64 = 0
     private var projectionNeedsRepair = false
     private var actionTask: Task<Void, Never>?
-    lazy var syncProgress: MailSyncProgress? = MailSyncProgress { [weak self] in self?.refreshSyncProgress() }
-    private var syncCompleted: [String: Int] = [:]
+    private var checkingForNewMail = Set<String>()
+    private var archiveSync = Set<String>()
+    private var cloudArchiveFill: String?
     private var syncEnumerationComplete: [String: Bool] = [:]
     private var syncUsesCloud: [String: Bool] = [:]
-    private var progressReadTask: Task<Void, Never>?
-    private var progressReadToken = UUID()
-    private var progressRevision: UInt64 = 0
-    private var progressReadAgain = false
     private var eventObservers: [UUID: @MainActor (MailEvent) -> Void] = [:]
     private var savedActions: [UInt64: (change: MailChange, applied: MailActionCoordinator.Applied)] = [:]
     private var savedActionOrder: [UInt64] = []
@@ -216,12 +210,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             }
             return MailAccount(id: account, shortName: account.components(separatedBy: "@").first ?? account,
                 state: state, health: syncHealth[account] ?? (failures.contains(account) ? .offline : .catchingUp),
-                lastSyncAt: lastSync[account], identities: [MailIdentity(account: account, address: account, name: nil, isDefault: true, hasSignature: true)], keptAfterRemoval: keptCounts[account] ?? 0)
+                lastSyncAt: lastSync[account], identities: [MailIdentity(account: account, address: account, name: nil, isDefault: true, hasSignature: true)], keptAfterRemoval: keptCounts[account] ?? 0,
+                checkingForNewMail: checkingForNewMail.contains(account),
+                downloadingOlderMail: archiveSync.contains(account) || cloudArchiveFill == account)
         }
     }
     func activate() {
         guard !active else { return }; active = true
-        syncCompleted.removeAll()
         for account in Array(syncRetryAt.keys) {
             if case .limited = syncHealth[account] { continue }
             syncRetryAt[account] = nil
@@ -1712,7 +1707,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
     private func committed(_ change: MailStoreChange) {
-        refreshSyncProgress()
         if change.labelsChanged { refreshLabelCatalog() }
         if active, !change.conversations.isEmpty { searchIndexer.kick() }
         guard !change.viewKeys.isEmpty || !change.conversations.isEmpty else { return }
@@ -1887,9 +1881,18 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 self.reportPullProblems(step)
                 for item in step.fallback { self.enqueue(.body(item.id), priority: item.urgent) }
                 if !step.worked { break }
+                let filling = step.tier == .fill ? step.stored.first?.account : nil
+                if self.cloudArchiveFill != filling {
+                    self.cloudArchiveFill = filling
+                    self.publishAccountStatus()
+                }
             }
             guard let self, self.cloudToken == token else { return }
             self.cloudTask = nil
+            if self.cloudArchiveFill != nil {
+                self.cloudArchiveFill = nil
+                self.publishAccountStatus()
+            }
             if !Task.isCancelled, let at = await pull.nextRetry() { self.wakeCloud(at: at) }
         }
     }
@@ -1954,7 +1957,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                             if wire.threadId == nil || wire.threadId == targetID.thread {
                                 if wire.threadId == nil { wire.threadId = targetID.thread }
                                 if try await self.conversationLoader.ingestCloudMessage(wire, text: text, account: account) {
-                                    self.recordSyncCompleted(account: account, count: 1)
                                     await self.refreshOpenConversation(targetID)
                                     if scheduleFollowUp { self.scheduleFollowUpAfterOnDemandLoad(targetID) }
                                     return .loaded
@@ -2011,7 +2013,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                             break
                         }
                     }
-                    self.recordSyncCompleted(account: account, count: 1)
                 }
                 await self.refreshOpenConversation(targetID)
                 if messageIDs.count > prioritized.count {
@@ -2239,7 +2240,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                         }
                     case .body(let id):
                         try await loader.body(id)
-                        if !Task.isCancelled { self?.recordSyncCompleted(account: id.account, count: 1) }
                     case .calendarCopies(let id):
                         try? await loader.verifyCalendarCopies(id)
                     }
@@ -2295,9 +2295,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             let value = places
             for callback in placeObservers.values { callback(value) }
         }
+        publishAccountStatus()
+    }
+
+    private func publishAccountStatus() {
+        guard !accountObservers.isEmpty else { return }
         let value = accounts
         for callback in accountObservers.values { callback(value) }
-        refreshSyncProgress()
     }
 
     private static func account(for scope: MailScope) -> String? {
@@ -2794,9 +2798,12 @@ extension MailLiveSource {
     }
 
     private func stopSync(account: String? = nil) {
+        let wasChecking = checkingForNewMail
         for key in Array(syncTasks.keys) where account == nil || account == key {
             syncTasks[key]?.cancel(); syncTasks[key] = nil; syncOwners[key] = nil
+            checkingForNewMail.remove(key)
         }
+        if wasChecking != checkingForNewMail { publishAccountStatus() }
     }
 
     private func selectSyncSource(cloud: Bool, account: String) {
@@ -2814,8 +2821,9 @@ extension MailLiveSource {
 
     private func acceptSyncProgress(_ progress: GmailMailboxSync.Progress, account: String) {
         syncEnumerationComplete[account] = progress.enumerationComplete ?? !progress.hasMore
+        if progress.downloadingOlderMail { archiveSync.insert(account) }
+        else { archiveSync.remove(account) }
         for id in subscriptions.keys { refresh(id) }
-        refreshSyncProgress()
     }
 
     private func startSync(_ account: String) {
@@ -2838,8 +2846,13 @@ extension MailLiveSource {
                         try await self.clock.sleep(until: retry)
                     }
                     try Task.checkCancellation()
-                    let progress = try await worker.pass(account: account, nowMS: Int64(self.clock.now.timeIntervalSince1970 * 1000))
+                    let now = self.clock.now
+                    let lastCheck = self.lastSync[account] ?? .distantPast
+                    let showCheck = now.timeIntervalSince(lastCheck) >= 60
+                    if showCheck, self.checkingForNewMail.insert(account).inserted { self.publishAccountStatus() }
+                    let progress = try await worker.pass(account: account, nowMS: Int64(now.timeIntervalSince1970 * 1000))
                     try Task.checkCancellation()
+                    self.checkingForNewMail.remove(account)
                     self.pushFeedFailures[account] = nil
                     self.acceptSyncProgress(progress, account: account)
                     if let retry = self.syncRetryAt[account], retry > self.clock.now {
@@ -2850,6 +2863,7 @@ extension MailLiveSource {
                     self.syncRetryAt[account] = nil
                     let moreFill = try await self.queueSyncFill(account)
                     try Task.checkCancellation()
+                    if moreFill { self.archiveSync.insert(account) }
                     attempts = 0
                     self.failures.remove(account)
                     self.lastSync[account] = self.clock.now
@@ -2861,9 +2875,11 @@ extension MailLiveSource {
                     try await self.clock.sleep(until: self.clock.now.addingTimeInterval(more ? 2 : 30))
                 } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
                     guard !Task.isCancelled else { return }
+                    if self.checkingForNewMail.remove(account) != nil { self.publishAccountStatus() }
                     try? await Task.sleep(for: .seconds(2))
                 } catch {
                     guard !Task.isCancelled else { return }
+                    self.checkingForNewMail.remove(account)
                     switch error {
                     case GmailHistorySync.Failure.wrongAccount, GmailReconcileSync.Failure.wrongAccount,
                          GmailVerificationSync.Failure.wrongAccount:
@@ -3751,56 +3767,4 @@ enum MailInboxCount {
     }
 }
 
-extension MailLiveSource {
-    private func recordSyncCompleted(account: String, count: Int) {
-        guard count > 0 else { return }
-        syncCompleted[account, default: 0] += count
-        refreshSyncProgress()
-    }
-
-    private func refreshSyncProgress() {
-        progressRevision &+= 1
-        guard let progress = syncProgress, progress.observers > 0 else {
-            progressReadTask?.cancel(); progressReadTask = nil; progressReadToken = UUID()
-            return
-        }
-        if progressReadTask != nil { progressReadAgain = true; return }
-        let token = UUID(); progressReadToken = token
-        progressReadTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if self.progressReadToken == token { self.progressReadTask = nil } }
-            repeat {
-                self.progressReadAgain = false
-                let revision = self.progressRevision
-                let accounts = self.accounts.filter { $0.state == .connected }
-                let ids = accounts.map(\.id)
-                let completed = ids.reduce(0) { $0 + (self.syncCompleted[$1] ?? 0) }
-                let known = ids.allSatisfy { self.syncEnumerationComplete[$0] == true }
-                do {
-                    let remaining = try await self.stores.index.read { try MailSyncProgressReader.pending(accounts: ids, in: $0) }
-                    guard !Task.isCancelled, self.progressReadToken == token else { return }
-                    if revision != self.progressRevision { self.progressReadAgain = true; continue }
-                    let involved = accounts.filter { (remaining[$0.id]?.count ?? 0) > 0 || self.syncEnumerationComplete[$0.id] != true }
-                    let paused = !involved.isEmpty && involved.allSatisfy { Self.syncProgressPaused($0.health) }
-                    progress.update(.init(completed: completed, pending: remaining.values.reduce(0) { $0 + $1.count },
-                                          totalKnown: known && remaining.values.allSatisfy(\.isExact),
-                                          pendingIsAtLeast: remaining.values.contains { !$0.isExact }, checking: !known && !accounts.isEmpty && !paused,
-                                          paused: paused))
-                } catch {
-                    guard !Task.isCancelled, self.progressReadToken == token else { return }
-                    progress.update(.init(completed: completed, unavailable: true))
-                }
-            } while self.progressReadAgain && !Task.isCancelled
-        }
-    }
-
-    private static func syncProgressPaused(_ health: MailSyncHealth) -> Bool {
-        switch health {
-        case .offline, .limited, .bytesSpent, .apiDisabled, .notAllowedByAdmin, .wrongAccount: true
-        case .live, .firstSync, .catchingUp, .checking: false
-        }
-    }
-}
-
 #endif
-

@@ -473,6 +473,9 @@ struct ShellSidebarDrawer: View {
     let pages: [ShellPage]
     let current: ShellPage?
     let open: (ShellPage) -> Void
+    let bodyPages: [BodyPage]
+    let bodyCurrent: BodyPage?
+    let openBody: (BodyPage) -> Void
     @ObservedObject private var chrome = ShellChrome.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -485,7 +488,8 @@ struct ShellSidebarDrawer: View {
                     .accessibilityLabel("Close sidebar")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityIdentifier("shell.switcher.dim")
-                ShellSidebar(pages: pages, current: current, open: open, dismiss: close)
+                ShellSidebar(pages: pages, current: current, open: open, dismiss: close,
+                             bodyPages: bodyPages, bodyCurrent: bodyCurrent, openBody: openBody)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                     .clipShape(.rect(cornerRadius: 14))
                     .padding(DS.Space.s)

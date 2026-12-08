@@ -145,7 +145,12 @@ struct AssistantView: View {
             assistant.activate()
             let opensDirectly = PageChrome.shared.agentPrefill == nil
             consumeShellPrompt()
-            if (opensDirectly && (showsDoneButton && assistant.messages.isEmpty || panelClose != nil)) || eventContext != nil {
+            #if os(macOS)
+            let focusesPanelComposer = panelClose != nil
+            #else
+            let focusesPanelComposer = false
+            #endif
+            if (opensDirectly && (showsDoneButton && assistant.messages.isEmpty || focusesPanelComposer)) || eventContext != nil {
                 composerFocused = true
             }
             #if DEBUG
@@ -153,11 +158,9 @@ struct AssistantView: View {
             await AssistantLifecycleVerification.runIfRequested(assistant)
             #endif
         }
-        #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
             if panelClose != nil { consumeShellPrompt() }
         }
-        #endif
         .onChange(of: assistant.historyOwner) { _, _ in resetComposer() }
         .onChange(of: assistant.selected) { old, _ in
             if old == nil {
@@ -255,7 +258,12 @@ struct AssistantView: View {
     #endif
 
     private var conversationOptions: some View {
-        Menu {
+        #if os(macOS)
+        let controlSize: CGFloat? = panelControlSize
+        #else
+        let controlSize: CGFloat? = panelClose != nil ? panelControlSize : nil
+        #endif
+        return Menu {
             Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
                 .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -287,10 +295,8 @@ struct AssistantView: View {
             ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
-                #if os(macOS)
-                .frame(width: 36, height: 36)
+                .frame(width: controlSize, height: controlSize)
                 .contentShape(Rectangle())
-                #endif
         }
         #if os(macOS)
         .menuStyle(.borderlessButton)
@@ -301,24 +307,40 @@ struct AssistantView: View {
         .accessibilityIdentifier("assistant.options")
     }
 
+    private var panelControlSize: CGFloat {
+        #if os(macOS)
+        36
+        #else
+        44
+        #endif
+    }
+
     private var assistantContent: some View {
         VStack(spacing: 0) {
             if let panelClose {
-                HStack(spacing: 12) {
-                    Text("Banana").font(.headline)
-                    Spacer()
+                HStack(spacing: DS.Space.xs) {
+                    Text("Chat")
+                        .font(.headline)
+                        .fixedSize()
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
                     #if os(macOS)
                     desktopConversationControls
                     #else
                     conversationNavigation
                     conversationOptions
                     #endif
-                    Button(action: panelClose) { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close chat")
-                        .accessibilityIdentifier("assistant.panel.close")
+                    Button(action: panelClose) {
+                        Image(systemName: "xmark")
+                            .frame(width: panelControlSize, height: panelControlSize)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Close chat")
+                    .accessibilityIdentifier("assistant.panel.close")
                 }
                 .buttonStyle(.borderless)
-                .padding(16)
+                .padding(.horizontal, DS.Space.m)
+                .padding(.vertical, DS.Space.s)
                 Divider()
             }
             ScrollViewReader { proxy in
@@ -329,7 +351,7 @@ struct AssistantView: View {
                 .defaultScrollAnchor(hasObject ? nil : .bottom, for: .initialOffset)
                 .accessibilityIdentifier("assistant.messages")
                 .scrollDismissesKeyboard(.interactively)
-                .background(DS.Palette.page)
+                .background(conversationBackground)
                 .onChange(of: assistant.messages.last?.id) { _, id in
                     if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
                 }
@@ -348,8 +370,28 @@ struct AssistantView: View {
             #if os(iOS)
             .toastHost()
             #endif
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    #if os(iOS)
+                    if panelClose != nil { Divider() }
+                    #endif
+                    composer
+                }
+            }
         }
+        .background {
+            #if os(iOS)
+            if panelClose != nil { conversationBackground }
+            #endif
+        }
+    }
+
+    private var conversationBackground: Color {
+        #if os(iOS)
+        panelClose != nil ? Color(.secondarySystemGroupedBackground) : DS.Palette.page
+        #else
+        DS.Palette.page
+        #endif
     }
 
     private var composer: some View {
@@ -395,7 +437,7 @@ struct AssistantView: View {
         .padding(.vertical, DS.Space.s)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
-        .background(DS.Palette.page)
+        .background(conversationBackground)
     }
 
     static func settled(_ activity: String) -> String {
@@ -451,7 +493,7 @@ struct AssistantView: View {
         VStack(alignment: .leading, spacing: 20) { workspaceContent }
             .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         #else
-        if hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
+        if panelClose == nil && hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 20) { objectContent(showsRequest: false) }
                     .frame(maxWidth: 640, alignment: .leading)
