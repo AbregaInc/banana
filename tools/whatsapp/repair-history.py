@@ -57,6 +57,8 @@ def classify(row, root):
         return f"group:{event}"
     if kind == 10:
         return "notice"
+    if kind == 75 and event == 2 and not text_length and not relative:
+        return "historyNotice"
     if kind == 14:
         return "deleted"
     if kind in (0, 7) and text_length:

@@ -161,6 +161,7 @@ struct WhatsAppHistoryRepair {
                 else if let kind = row["PayloadKind"] as? String, !kind.isEmpty { return row }
                 else if kinds["appliedEdit"] != nil { changed = true; return nil }
                 else if kinds["desktop"]?.hasPrefix("group:") == true { result["BananaArchiveNotice"] = "Group update" }
+                else if kinds["desktop"] == "historyNotice" { result["PayloadKind"] = "messageHistoryNotice" }
                 else if kinds["desktop"] == "notice" { result["BananaArchiveNotice"] = "WhatsApp notice" }
                 else if kinds["payload"] == nil, let kind = kinds["desktop"], let fields = desktopContent(id: id, chat: chat, owner: owner, kind: kind) {
                     result.merge(fields) { _, new in new }

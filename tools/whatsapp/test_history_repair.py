@@ -11,6 +11,11 @@ spec.loader.exec_module(repair)
 
 
 class HistoryRepairTests(unittest.TestCase):
+    def test_history_notice_requires_verified_shape(self):
+        self.assertEqual(repair.classify((75,2,None,None), Path(".")), "historyNotice")
+        for row in [(75,0,None,None), (75,2,10,None), (75,2,None,"Media/item")]:
+            self.assertIsNone(repair.classify(row,Path(".")))
+
     def test_history_windows_span_pages_and_isolate_chats(self):
         def row(chat, mid, **fields):
             return dict(ChatJID=chat, MsgID=mid, **fields)

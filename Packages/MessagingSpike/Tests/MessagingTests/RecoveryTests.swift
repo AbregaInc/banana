@@ -101,6 +101,8 @@ import Testing
     #expect(try rows(owner).map(\.body) == ["Recovered"])
     #expect(try rows(owner).map(\.id) == ["one"])
     try execute("banana-history.sqlite", "DELETE FROM history_classification WHERE id='two'")
+    try execute("banana-history.sqlite", "INSERT INTO history_classification VALUES ('1@g.us','two','desktop','historyNotice')")
+    #expect(try rows(owner).last?.BananaNotice == "Chat history update")
     try execute("banana-history.sqlite", "INSERT INTO history_classification VALUES ('1@g.us','two','appliedEdit','one')")
     #expect(try rows(owner).map(\.id) == ["one"])
     #expect(try rows("9@s.whatsapp.net").first?.content == nil)
