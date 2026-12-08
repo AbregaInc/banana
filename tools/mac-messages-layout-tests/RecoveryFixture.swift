@@ -11,6 +11,8 @@ import Vision
         let id = environment["FIXTURE_ACCOUNT"]!
         let folder = URL(filePath: environment["FIXTURE_STAGE"]!)
         UserDefaults.standard.set(id, forKey: "whatsAppAccount")
+        UserDefaults.standard.set("secondary", forKey: "messagesInboxLane")
+        UserDefaults.standard.set(true, forKey: "messagesInboxUnreadWhatsApp")
         let account = MacWhatsAppAccount.shared
         defer { account.cancelPairing() }
         let host = NSHostingView(rootView: MacMessagesView().background(Color(nsColor: .windowBackgroundColor)))
@@ -43,6 +45,7 @@ import Vision
         guard let chat = account.chats.first, account.recovery.notices.contains(where: { $0.id == "empty" }) else {
             fatalError("Missing fixture chat or pending delivery")
         }
+        account.moveConversation(.whatsApp(account: id, chat: chat.jid), to: .secondary)
         account.selected = chat
         guard try await readerShows("Message still syncing", excluding: "Recovered text") else {
             fatalError("Pending message did not render")
@@ -58,6 +61,15 @@ import Vision
         guard try await readerShows("Recovered text", excluding: "Message still syncing") else {
             fatalError("Recovered body did not replace the pending notice")
         }
-        print("Redelivery replaced its waiting notice")
+        precondition(!FileManager.default.fileExists(atPath: folder.appending(path: "marked-read").path))
+        let acknowledged = await account.markRead(chat: chat.id, through: "empty", account: id)
+        precondition(acknowledged)
+        await account.refresh(account: id, unreadOnly: true)
+        precondition(account.unreadChats.isEmpty && account.chats.first?.unread == false)
+        precondition(account.selected?.id == chat.id)
+        guard try await readerShows("Recovered text", excluding: "Message still syncing") else {
+            fatalError("Removing the read row closed its conversation")
+        }
+        print("Secondary removed the acknowledged row and kept the conversation open")
     }
 }

@@ -29,8 +29,14 @@ def make_helper(path, stage):
         "contacts resolve": [], "groups list": [], "auth status": dict(linked_jid="100@s.whatsapp.net"),
         "messages changes": dict(next_checkpoint="1", changes=[]),
     }
+    read = shlex.quote(str(stage / "marked-read"))
+    read_chats = fixture_response([dict(commands["chats list"][0], unread=False)])
+    unread_chats = fixture_response(commands["chats list"])
     lines = [
         "#!/bin/sh", 'case " $* " in',
+        f'*" chats mark-read --chat {chat} --through-message-id empty "*) touch {read}; echo {fixture_response(dict(ok=True, action="mark-read", chat=chat))} ;;',
+        f'*" chats list "*" --unread "*) if test -f {read}; then echo {fixture_response([])}; else echo {unread_chats}; fi ;;',
+        f'*" chats list "*) if test -f {read}; then echo {read_chats}; else echo {unread_chats}; fi ;;',
         f'''*" sync "*) echo '{{"event":"connected"}}' >&2; echo {warning} >&2; exec sleep 60 ;;''',
         f'''*" --since "*) test ! -f {shlex.quote(str(stage / "invalidate-checkpoint"))} || exit 2; echo {fixture_response(commands["messages changes"])} ;;''',
         f'''*" messages list "*) if test -f {shlex.quote(str(stage / "delivered"))}; then echo {delivered}; else echo {original}; fi ;;''',
