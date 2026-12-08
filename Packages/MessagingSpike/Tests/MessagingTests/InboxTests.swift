@@ -1,4 +1,4 @@
-import BananaWhatsApp
+@testable import BananaWhatsApp
 import Foundation
 import Testing
 
@@ -232,9 +232,12 @@ import Testing
     #expect(ids.contains("345@lid") && ids.contains("345@s.whatsapp.net"))
     let page = try WhatsAppInbox.timeline(data, in: "1@g.us", names: names)
     #expect(page.messages.last?.body == expected)
-    #expect(page.messages.last?.mentionRanges?.map { (expected as NSString).substring(with: $0) } == ["@Noor Haddad", "@Noor Haddad"])
-    #expect(page.quotes["two"]?.mentionRanges == [NSRange(location: 0, length: 12)])
+    #expect(page.messages.last?.mentions?.map { (expected as NSString).substring(with: $0.range) } == ["@Noor Haddad", "@Noor Haddad"])
+    #expect(page.quotes["two"]?.mentions.map(\.range) == [NSRange(location: 0, length: 12)])
     #expect(page.quotes["two"]?.excerpt == "@Noor Haddad")
+    #expect(page.quotes["two"]?.mentions.first?.jid == "123@s.whatsapp.net")
+    #expect(page.messages.first?.mentions?.first?.phone == "+123")
+    #expect(WhatsAppMention(range: NSRange(location: 0,length: 2), jid: "345@lid", name: "Noor").phone == nil)
     #expect(page.messages.first?.MediaCaption == "@Noor Haddad")
     #expect(try WhatsAppInbox.previews(data, names: names)["1@g.us"] == "Sender: " + expected)
 }

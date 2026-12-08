@@ -71,10 +71,38 @@ struct Fixture: View {
         precondition(rich.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
         precondition(rich.runs.contains { $0.link?.absoluteString == urlText })
         precondition(MacWhatsAppText.formatted(urlText).runs.first?.link?.absoluteString == urlText)
-        let mention = MacWhatsAppText.formatted("Hi @Noor Haddad.", mentions: [NSRange(location: 3, length: 12)])
+        let person = WhatsAppMention(range: NSRange(location: 3, length: 12), jid: "123@s.whatsapp.net", name: "Noor Haddad")
+        let mention = MacWhatsAppText.formatted("Hi @Noor Haddad.", mentions: [person])
+        let destination = mention.runs.compactMap(\.link).first!
+        precondition(MacWhatsAppText.contact(for: destination, mentions: [person]) == person)
+        precondition(MacWhatsAppText.contact(for: URL(string: "banana-mention://contact/1")!, mentions: [person]) == nil)
         let highlighted = mention.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
         precondition(highlighted.count == 1 && String(mention[highlighted[0].range].characters) == "@Noor Haddad")
+        let other = WhatsAppMention(range: NSRange(location: 18, length: 12), jid: "999@lid", name: person.name)
+        let repeated = MacWhatsAppText.formatted("Hi @Noor Haddad / @Noor Haddad", mentions: [person, other])
+        precondition(repeated.runs.compactMap(\.link).compactMap { MacWhatsAppText.contact(for: $0, mentions: [person, other]) } == [person, other])
         try checkLayout()
+        try checkCard()
+    }
+
+    @MainActor static func checkCard() throws {
+        let person = WhatsAppMention(range: .init(location: 0, length: 12), jid: "15550100123@s.whatsapp.net", name: "Noor Haddad")
+        let host = NSHostingView(rootView: MacContactCard(person: person, openChat: {}).background(Color(nsColor: .windowBackgroundColor)))
+        let size = host.fittingSize
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.layoutIfNeeded()
+        host.layoutSubtreeIfNeeded()
+        let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let recognition = VNRecognizeTextRequest()
+        try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([recognition])
+        let labels = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        precondition(labels.contains(person.name) && labels.contains("Open chat") && labels.contains("5550100123"), "Contact card contents missing")
+        if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
+            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: "contact-card.png"))
+        }
     }
 
     @MainActor static func checkLayout() throws {

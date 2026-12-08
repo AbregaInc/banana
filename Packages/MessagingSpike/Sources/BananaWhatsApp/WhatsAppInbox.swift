@@ -84,7 +84,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let MediaType: String
     public let Revoked: Bool
     public let DeletedForMe: Bool
-    public fileprivate(set) var mentionRanges: [NSRange]?
+    public fileprivate(set) var mentions: [WhatsAppMention]?
     public var id: String { MsgID }
     fileprivate var embeddedReply: (quote: Substring, response: Substring)? {
         guard let quoted_msg_id, !quoted_msg_id.isEmpty, DisplayText.hasPrefix("> ") else { return nil }
@@ -129,7 +129,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         guard [Text, DisplayText, MediaCaption ?? ""].contains(where: { $0.contains("@") }) else { return row }
         let body = content ?? ""
         let resolved = names.mentionText(body)
-        row.mentionRanges = resolved.ranges
+        row.mentions = resolved.mentions
         row.Text = Text == body ? resolved.text : names.resolvingMentions(in: Text)
         row.DisplayText = DisplayText == Text ? row.Text : names.resolvingMentions(in: DisplayText)
         row.MediaCaption = MediaCaption.map { $0 == body ? resolved.text : names.resolvingMentions(in: $0) }
@@ -207,7 +207,7 @@ public enum WhatsAppInbox {
     public struct Quote: Equatable, Sendable {
         public let author: String?
         public let excerpt: String
-        public var mentionRanges: [NSRange] = []
+        public var mentions: [WhatsAppMention] = []
     }
 
     public struct Timeline: Sendable {
@@ -280,7 +280,7 @@ public enum WhatsAppInbox {
                     else if let snapshot, !snapshot.isEmpty, snapshot != "message", snapshot != "(message)" { excerpt = snapshot }
                     else { excerpt = original?.content ?? "Original message unavailable" }
                     let resolved = names.mentionText(excerpt)
-                    result.quotes[row.id] = Quote(author: author, excerpt: resolved.text, mentionRanges: resolved.ranges)
+                    result.quotes[row.id] = Quote(author: author, excerpt: resolved.text, mentions: resolved.mentions)
                 }
             }
         }

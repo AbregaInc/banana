@@ -3,7 +3,16 @@ import AppKit
 import Combine
 
 @MainActor
-final class MacWhatsAppAccount: ObservableObject {
+final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
+    func openDirectChat(for jid: String) -> (() -> Void)? {
+        guard let id = accountID, let peer = chats.first(where: { $0.kind == "dm" && names.key($0.jid) == jid }),
+              selected?.id != peer.id else { return nil }
+        return { [weak self] in
+            guard let self, self.accountID == id else { return }
+            self.selected = peer
+        }
+    }
+
     static let shared = MacWhatsAppAccount()
     enum Connection: Equatable { case idle, linking, qr(String), online, offline, revoked, failed }
     @Published var scope: MessagesAccountScope = .all

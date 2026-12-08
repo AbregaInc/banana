@@ -139,14 +139,14 @@ struct MacMessageBubble: View {
                             HStack(spacing: 7) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(quote.author ?? "Quoted message").font(.caption.weight(.semibold))
-                                    MacWhatsAppRichText(text: quote.excerpt, mentions: quote.mentionRanges).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                                    MacWhatsAppRichText(text: quote.excerpt, mentions: quote.mentions).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 .padding(.leading, 8)
                             }
                             .overlay(alignment: .leading) {
                                 Capsule().fill(Color.accentColor).frame(width: 3)
                             }
-                            .accessibilityElement(children: .combine)
+                            .accessibilityElement(children: quote.mentions.isEmpty ? .combine : .contain)
                         }
                         if let album {
                             album
@@ -155,14 +155,14 @@ struct MacMessageBubble: View {
                                 .overlay(alignment: .bottomTrailing) {
                                     if tile && hasReactions { reactionBadge.padding(3) }
                                 }
-                            if let caption = message.MediaCaption, !caption.isEmpty { MacWhatsAppRichText(text: caption, mentions: message.mentionRanges ?? []) }
+                            if let caption = message.MediaCaption, !caption.isEmpty { MacWhatsAppRichText(text: caption, mentions: message.mentions ?? []) }
                         } else if message.isSticker, let loadMedia {
                             MacWhatsAppSticker(load: loadMedia)
                         } else if let title = message.albumTitle {
                             Label(title, systemImage: "photo.stack")
                                 .font(.callout).foregroundStyle(.secondary)
                         } else if let content = message.content {
-                            MacWhatsAppRichText(text: content, mentions: message.mentionRanges ?? [])
+                            MacWhatsAppRichText(text: content, mentions: message.mentions ?? [])
                         } else if let recoveryLabel {
                             WhatsAppRecoveryLabel(notice: recoveryLabel, online: online)
                         } else {

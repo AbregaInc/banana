@@ -1,6 +1,17 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
+public struct WhatsAppMention: Decodable, Equatable, Sendable {
+    public let range: NSRange
+    public let jid: String
+    public let name: String
+    public var phone: String? {
+        guard jid.hasSuffix("@s.whatsapp.net"), let digits = jid.split(separator: "@").first,
+              !digits.isEmpty, digits.allSatisfy({ ("0"..."9").contains(String($0)) }) else { return nil }
+        return "+" + digits
+    }
+}
+
 public struct WhatsAppNames: Equatable, Sendable {
     public init() {}
     private var names: [String: String] = [:]
@@ -88,11 +99,11 @@ public struct WhatsAppNames: Equatable, Sendable {
         mentionText(text).text
     }
 
-    func mentionText(_ text: String) -> (text: String, ranges: [NSRange]) {
+    func mentionText(_ text: String) -> (text: String, mentions: [WhatsAppMention]) {
         let matches = Self.mentions(in: text)
         guard !matches.isEmpty else { return (text, []) }
         let result = NSMutableString(string: text)
-        var ranges = [NSRange]()
+        var mentions = [WhatsAppMention]()
         var offset = 0
         for (range, digits) in matches {
             let lid = digits + "@lid"
@@ -108,10 +119,10 @@ public struct WhatsAppNames: Equatable, Sendable {
             let start = range.location + offset
             let length = replacement.utf16.count
             result.replaceCharacters(in: NSRange(location: start, length: range.length), with: replacement)
-            ranges.append(NSRange(location: start, length: length))
+            mentions.append(WhatsAppMention(range: NSRange(location: start, length: length), jid: id, name: label))
             offset += length - range.length
         }
-        return (result as String, ranges)
+        return (result as String, mentions)
     }
 
     public func isOutgoing(chat: String, sender: String, reported: Bool) -> Bool {

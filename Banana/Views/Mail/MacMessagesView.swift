@@ -210,6 +210,7 @@ private struct MacMessagesInbox: View {
                 } reader: {
                     if let chat = account.selected, let id = account.accountID {
                         WhatsAppConversationView(account: account, accountID: id, chat: chat)
+                            .environment(\.whatsAppDirectory, account)
                             .id(id + ":" + chat.id)
                     } else if let mail, selectedEmail != nil {
                         MixedEmailReader(session: mail, navigation: mail.navigation, selection: $selectedEmail)
