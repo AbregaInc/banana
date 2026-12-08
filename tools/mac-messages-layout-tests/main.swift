@@ -30,6 +30,8 @@ struct Fixture: View {
                         VStack(spacing: 12) {
                             ForEach(messages) { message in
                                 MacMessageBubble(message: message, sender: message.FromMe ? "You" : "Noor Haddad",
+                                    senderReference: EntityReference.whatsAppParticipant(message.FromMe ? "123@s.whatsapp.net" : "456@lid",
+                                                                                           name: message.FromMe ? "You" : "Noor Haddad"),
                                     reactions: message.FromMe ? [:] : ["me": "👍", "member": "👍"], canReact: true) { _ in }
                             }
                         }

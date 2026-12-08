@@ -57,6 +57,8 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
 }
 
 @Test func groupReactionCarriesTargetAndAuthorEvenWhenRemoving() throws {
+    #expect(try command(.profilePreview("456@lid")) == ["--timeout", "6s", "--json", "profile", "picture-info", "--sync-owner-preview", "--jid", "456@lid"])
+    #expect(throws: WhatsAppFailure.self) { try command(.profilePreview("123@g.us")) }
     #expect(try command(.react(chat: "123@g.us", message: "original", sender: "456@lid", emoji: "")) ==
         ["--json", "send", "react", "--to", "123@g.us", "--id", "original", "--reaction", "", "--sender", "456@lid"])
     #expect(throws: WhatsAppFailure.self) {
