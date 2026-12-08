@@ -82,7 +82,7 @@ struct MacPollView: View {
         self.mine = mine
         self.online = online
         self.submit = submit
-        _pending = AppStorage(wrappedValue: nil, ballotKey)
+        _pending = AppStorage(ballotKey)
     }
 
     private func reconcile() {
