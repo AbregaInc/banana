@@ -23,9 +23,12 @@ struct MacWhatsAppAttachment: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let player {
-                PlayerControls(player: player, audio: audio)
-                    .frame(idealWidth: 240,maxWidth: 280).frame(height: audio ? 36 : 160)
-                    .onDisappear { player.pause() }
+                Group {
+                    if audio { AudioControls(player: player) }
+                    else { PlayerControls(player: player).frame(height: 160) }
+                }
+                .frame(idealWidth: 220, maxWidth: 280)
+                .onDisappear { player.pause() }
             } else {
                 Button { request = UUID() } label: {
                     if loading { ProgressView().controlSize(.small) }
@@ -64,13 +67,62 @@ struct MacWhatsAppAttachment: View {
         }
     }
 
+    private struct AudioControls: View {
+        let player: AVPlayer
+        @State private var seconds = 0.0
+        @State private var duration = 0.0
+        @State private var observer: Any?
+        @State private var scrubbing = false
+        @State private var playing = false
+
+        var body: some View {
+            HStack(spacing: 8) {
+                Button {
+                    if playing { player.pause() }
+                    else {
+                        if duration > 0 && seconds >= duration - 0.1 { player.seek(to: .zero) }
+                        player.play()
+                    }
+                } label: {
+                    Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill").font(.title2)
+                }
+                .buttonStyle(.plain).accessibilityLabel(playing ? "Pause audio" : "Play audio")
+                Slider(value: Binding(get: { min(seconds, max(duration, 0.1)) }, set: { value in
+                    seconds = value
+                    if !scrubbing { player.seek(to: CMTime(seconds: value, preferredTimescale: 600)) }
+                }), in: 0...max(duration, 0.1)) { editing in
+                    scrubbing = editing
+                    if !editing { player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
+                }
+                .controlSize(.small).disabled(duration <= 0).accessibilityLabel("Playback position")
+                Text(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond)))
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            }
+            .onReceive(player.publisher(for: \.timeControlStatus)) { playing = $0 != .paused }
+            .task {
+                guard let item = player.currentItem, let length = try? await item.asset.load(.duration).seconds,
+                      !Task.isCancelled, length.isFinite, length > 0 else { return }
+                duration = length
+            }
+            .onAppear {
+                observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { time in
+                    MainActor.assumeIsolated {
+                        if !scrubbing, time.seconds.isFinite { seconds = max(0, time.seconds) }
+                    }
+                }
+            }
+            .onDisappear {
+                if let observer { player.removeTimeObserver(observer); self.observer = nil }
+            }
+        }
+    }
+
     private struct PlayerControls: NSViewRepresentable {
         let player: AVPlayer
-        let audio: Bool
         func makeNSView(context: Context) -> AVPlayerView {
             let view = AVPlayerView()
-            view.controlsStyle = audio ? .inline : .floating
-            view.showsFullScreenToggleButton = !audio
+            view.controlsStyle = .floating
+            view.showsFullScreenToggleButton = true
             view.player = player
             return view
         }

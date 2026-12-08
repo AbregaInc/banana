@@ -34,6 +34,9 @@ import Vision
             precondition(!draft.matching("Friday works for me").isEmpty)
         }
         for suffix in ["-dark","-light"] {
+            let audio = try Screen(after,"audio-controls" + suffix)
+            let clock = try required(audio.matching("0:00").first)
+            precondition(clock.minX > 0.7, "Audio clock overlaps playback controls")
             let shared = try Screen(after,"contact" + suffix)
             precondition(!shared.matching("Noor Haddad").isEmpty && !shared.matching("plan.example").isEmpty)
             let mention = try Screen(after,"mention" + suffix)
