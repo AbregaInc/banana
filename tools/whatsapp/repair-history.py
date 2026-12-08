@@ -18,7 +18,7 @@ LOOKUP = """SELECT m.ZMESSAGETYPE, m.ZGROUPEVENTTYPE, length(m.ZTEXT),
  WHERE m.ZSTANZAID=? AND c.ZCONTACTJID=? LIMIT 2"""
 
 
-EDIT_TARGET = """SELECT m.ZTEXT FROM ZWAMESSAGE m JOIN ZWACHATSESSION c ON c.Z_PK=m.ZCHATSESSION
+EDIT_TARGET = """SELECT m.ZTEXT,m.ZISFROMME FROM ZWAMESSAGE m JOIN ZWACHATSESSION c ON c.Z_PK=m.ZCHATSESSION
  WHERE m.ZSTANZAID=? AND c.ZCONTACTJID=? AND m.ZMESSAGETYPE IN (0,7) LIMIT 2"""
 SAVED_EDIT = """SELECT kind FROM history_classification WHERE chat=? AND id=? AND source='appliedEdit'"""
 
@@ -142,8 +142,8 @@ def repair(store, desktop, owner, pages, apply, verified=None, read=None):
                 identity = row.get("SenderJID"), row.get("FromMe")
                 if key[1] in targets and row.get("Edited") and row.get("Text") and identity[0]:
                     saved = source.execute(EDIT_TARGET, key[::-1]).fetchall()
-                    if saved == [(row["Text"],)]:
-                        verified_targets[key] = identity
+                    if len(saved) == 1 and saved[0][0] == row["Text"] and saved[0][1] in (0, 1):
+                        verified_targets[key] = (row["SenderJID"], bool(saved[0][1]))
                 if key in seen or not empty(row):
                     continue
                 seen.add(key)

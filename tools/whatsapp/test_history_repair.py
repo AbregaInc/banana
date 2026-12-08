@@ -80,13 +80,14 @@ class HistoryRepairTests(unittest.TestCase):
                            "message/edits/apply/failed/tooriginal/didApply/false\n"
                            "message/edits/apply/foreign/tooriginal/didApply/true\n")
             with sqlite3.connect(root / "ChatStorage.sqlite") as db:
-                db.execute("INSERT INTO ZWAMESSAGE VALUES(1,'original',7,0,'Revised',NULL)")
+                db.execute("ALTER TABLE ZWAMESSAGE ADD COLUMN ZISFROMME INTEGER DEFAULT 0")
+                db.execute("INSERT INTO ZWAMESSAGE VALUES(1,'original',7,0,'Revised',NULL,0)")
                 plans = db.execute("EXPLAIN QUERY PLAN " + repair.EDIT_TARGET, ("original","1@g.us")).fetchall()
                 self.assertTrue(any("USING INDEX stanza" in r[-1] for r in plans))
             source = dict(rows[0], SenderJID="3@lid", FromMe=False)
             events = [dict(source, MsgID=i) for i in ["edit","failed","foreign"]]
             events[-1]["SenderJID"] = "4@lid"
-            original = dict(source, MsgID="original", Edited=True, Text="Revised")
+            original = dict(source, MsgID="original", FromMe=True, Edited=True, Text="Revised")
             for _ in range(2):
                 report = repair.repair(root,root,"1@s.whatsapp.net",[events,[original]],True)
                 self.assertEqual((report["appliedEdit"],report["unknown"]), (1,2))
