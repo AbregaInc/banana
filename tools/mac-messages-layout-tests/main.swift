@@ -112,7 +112,7 @@ struct Fixture: View {
         let unresolved = await EntityContacts.resolve(unverified, override: record.id)
         precondition(unresolved == nil)
         for (lane, unread) in [(MessagesInboxLane.main, false), (.secondary, true)] {
-            let controls = MessagesInboxControls(lane: .constant(lane), unreadOnly: .constant(unread))
+            let controls = MessagesInboxControls(lane: .constant(lane), showsMail: true, unreadMail: .constant(false), unreadWhatsApp: .constant(unread))
             let host = NSHostingView(rootView: controls.frame(width: 190).background(Color(nsColor: .windowBackgroundColor)))
             let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: unread ? .darkAqua : .aqua)

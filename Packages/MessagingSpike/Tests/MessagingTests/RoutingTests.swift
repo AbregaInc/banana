@@ -171,3 +171,14 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(routing.secondary.isEmpty)
     #expect(try command(.inboxChats(50, unreadOnly: true)) == command(.inboxChats(50)) + ["--unread"])
 }
+
+@Test func unreadFiltersApplyIndependentlyByProvider() {
+    let mail = MessagesConversationKey.mail(account: "one", thread: "thread")
+    let chat = MessagesConversationKey.whatsApp(account: "two", chat: "group")
+    for hideReadMail in [false, true] {
+        for hideReadChats in [false, true] {
+            #expect(mail.requiresUnread(mail: hideReadMail, whatsApp: hideReadChats) == hideReadMail)
+            #expect(chat.requiresUnread(mail: hideReadMail, whatsApp: hideReadChats) == hideReadChats)
+        }
+    }
+}

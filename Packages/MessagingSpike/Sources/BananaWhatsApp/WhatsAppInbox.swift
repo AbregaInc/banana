@@ -11,6 +11,13 @@ enum MessagesInboxLane: String, CaseIterable {
 enum MessagesConversationKey: Codable, Hashable {
     case mail(account: String, thread: String)
     case whatsApp(account: String, chat: String)
+
+    func requiresUnread(mail: Bool, whatsApp: Bool) -> Bool {
+        switch self {
+        case .mail: mail
+        case .whatsApp: whatsApp
+        }
+    }
 }
 
 struct MessagesInboxRouting: Codable, Equatable {

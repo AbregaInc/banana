@@ -10,9 +10,11 @@ struct MacMessagesView: View {
     @ObservedObject private var account = MacWhatsAppAccount.shared
     @ObservedObject private var mail = MailApplication.shared
 
-    @AppStorage("messagesInboxUnreadOnly") private var unreadOnly = false
+    private static let previousUnreadOnly = UserDefaults.standard.bool(forKey: "messagesInboxUnreadOnly")
+    @AppStorage("messagesInboxUnreadMail") private var unreadMail = previousUnreadOnly
+    @AppStorage("messagesInboxUnreadWhatsApp") private var unreadWhatsApp = previousUnreadOnly
     private struct RefreshKey: Equatable { let account: String?; let limit: Int; let unread: Bool }
-    private var needsUnreadChats: Bool { unreadOnly && !account.draftsOnly && account.scope != .email }
+    private var needsUnreadChats: Bool { unreadWhatsApp && !account.draftsOnly && account.scope != .email }
 
     var body: some View {
         Group {
@@ -22,7 +24,7 @@ struct MacMessagesView: View {
                 WhatsAppLinkView(account: account, retry: account.connect, cancel: { account.cancelPairing() })
                     .macToolbarLeading { PageTitleText(title: "WhatsApp") }
             } else {
-                MacMessagesInbox(account: account, mail: account.scope == .all ? mail.session : nil, unreadOnly: $unreadOnly)
+                MacMessagesInbox(account: account, mail: account.scope == .all ? mail.session : nil, unreadMail: $unreadMail, unreadWhatsApp: $unreadWhatsApp)
                     .macToolbarLeading { PageTitleText(title: account.draftsOnly ? "Drafts" : (account.scope == .all ? "Inbox" : "WhatsApp")) }
             }
         }
@@ -135,7 +137,8 @@ private struct WhatsAppLinkView: View {
 private struct MacMessagesInbox: View {
     @ObservedObject var account: MacWhatsAppAccount
     let mail: MailSession?
-    @Binding var unreadOnly: Bool
+    @Binding var unreadMail: Bool
+    @Binding var unreadWhatsApp: Bool
     @AppStorage("messagesInboxLane") private var lane = MessagesInboxLane.main
     @State private var rows: [MailRow] = []
     @State private var moreMail = false
@@ -162,20 +165,20 @@ private struct MacMessagesInbox: View {
     }
 
     private var entries: [Entry] {
-        let chats = account.draftsOnly ? Array(account.draftChats.values) : (unreadOnly ? account.unreadChats : account.chats)
+        let chats = account.draftsOnly ? Array(account.draftChats.values) : (unreadWhatsApp ? account.unreadChats : account.chats)
         return ((mail == nil ? [] : rows.map(Entry.email)) + chats.map(Entry.chat)).filter { entry in
             if account.draftsOnly { return true }
             guard let key = entry.key(account: account.accountID) else { return false }
-            return (!unreadOnly || entry.unread) && account.inboxRouting.includes(key, in: lane)
+            return (!key.requiresUnread(mail: unreadMail, whatsApp: unreadWhatsApp) || entry.unread) && account.inboxRouting.includes(key, in: lane)
         }.sorted {
             $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
         }
     }
 
     private var hasMore: Bool {
-        let moreWhatsApp = !account.draftsOnly && (unreadOnly ? account.moreUnreadChats : account.moreChats)
+        let moreWhatsApp = !account.draftsOnly && (unreadWhatsApp ? account.moreUnreadChats : account.moreChats)
         if account.draftsOnly || lane == .main { return (mail != nil && moreMail) || moreWhatsApp }
-        let chats = unreadOnly ? account.unreadChats : account.chats
+        let chats = unreadWhatsApp ? account.unreadChats : account.chats
         guard !account.inboxRouting.secondary.isEmpty && (moreMail || moreWhatsApp) else { return false }
         let loadedMail = Set(rows.map(\.id))
         let loadedChats = Set(chats.map(\.id))
@@ -237,7 +240,7 @@ private struct MacMessagesInbox: View {
                 MacMessagesSplit {
                     VStack(spacing: 0) {
                         if !account.draftsOnly {
-                            MessagesInboxControls(lane: $lane, unreadOnly: $unreadOnly)
+                            MessagesInboxControls(lane: $lane, showsMail: account.scope == .all, unreadMail: $unreadMail, unreadWhatsApp: $unreadWhatsApp)
                             Divider()
                         }
                         List(selection: Binding(get: {
@@ -293,7 +296,7 @@ private struct MacMessagesInbox: View {
                         .overlay {
                             if displayedEntries.isEmpty && !hasMore && !account.readFailed {
                                 if account.refreshID == 0 && !account.draftsOnly { ProgressView("Loading conversations…") }
-                                else { Text(account.draftsOnly ? "No drafts" : unreadOnly ? "No unread conversations" : lane == .secondary ? "No secondary conversations" : "No conversations").foregroundStyle(.secondary) }
+                                else { Text(account.draftsOnly ? "No drafts" : unreadWhatsApp && (account.scope == .whatsApp || unreadMail) ? "No unread conversations" : lane == .secondary ? "No secondary conversations" : "No conversations").foregroundStyle(.secondary) }
                             }
                         }
 
@@ -316,12 +319,12 @@ private struct MacMessagesInbox: View {
         .onChange(of: account.draftsOnly) {
             selectedEmail = nil
         }
-        .task(id: MailSubscription(session: mail.map(ObjectIdentifier.init), drafts: account.draftsOnly, limit: account.listLimit, unread: !account.draftsOnly && unreadOnly)) {
+        .task(id: MailSubscription(session: mail.map(ObjectIdentifier.init), drafts: account.draftsOnly, limit: account.listLimit, unread: !account.draftsOnly && unreadMail)) {
             guard let mail else { rows = []; moreMail = false; return }
             let screen = UUID()
             mail.enter(screen: screen)
             let subscription = mail.source.observeList(MailScope(place: .mailbox(account.draftsOnly ? .drafts : .inbox),
-                                                                      filters: !account.draftsOnly && unreadOnly ? [.unread] : []),
+                                                                      filters: !account.draftsOnly && unreadMail ? [.unread] : []),
                                                        limit: max(account.listLimit, mail.windowRows)) { rows = $0.rows; moreMail = $0.hasMore }
             defer { subscription.cancel(); mail.leave(screen: screen) }
             while !Task.isCancelled { do { try await Task.sleep(for: .seconds(3600)) } catch { return } }
