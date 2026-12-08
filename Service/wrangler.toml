@@ -21,6 +21,10 @@ compatibility_flags = ["nodejs_compat"]
 # Routes sit above the first table, or wrangler reads them as part of it and skips them.
 routes = [{ pattern = "api.bananatheapp.com", custom_domain = true }, { pattern = "book.bananatheapp.com", custom_domain = true }, { pattern = "app.bananatheapp.com", custom_domain = true }]
 
+[[analytics_engine_datasets]]
+binding = "SECRET_ACCESS"
+dataset = "banana_secret_access"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "banana-service"
@@ -145,6 +149,10 @@ run_worker_first = ["/*", "!/book/*", "!/app/assets/*"]
 [env.beta]
 name = "banana-service-beta"
 routes = [{ pattern = "beta-api.bananatheapp.com", custom_domain = true }, { pattern = "beta-book.bananatheapp.com", custom_domain = true }, { pattern = "beta-app.bananatheapp.com", custom_domain = true }]
+
+[[env.beta.analytics_engine_datasets]]
+binding = "SECRET_ACCESS"
+dataset = "banana_beta_secret_access"
 
 [[env.beta.d1_databases]]
 binding = "DB"
