@@ -557,7 +557,8 @@ struct MailMessageCard: View {
                             recipientNames(message.to, role: "To")
                             recipientNames(message.cc, role: "Cc")
                         }
-                    }.scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
+                    }.fixedSize(horizontal: false, vertical: true)
+                    .scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
                     #else
                     Text(message.recipients)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)

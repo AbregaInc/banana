@@ -108,10 +108,19 @@ struct Fixture: View {
 
     @MainActor static func checkCard() throws {
         let person = WhatsAppMention(range: .init(location: 0, length: 12), jid: "15550100123@s.whatsapp.net", name: "Noor Haddad")
-        let host = NSHostingView(rootView: EntityCard(reference: EntityReference(endpoint: .whatsApp(person.jid), name: person.name, context: "WhatsApp", phone: person.phone, allowsMatching: false), openChat: {}).background(Color(nsColor: .windowBackgroundColor)))
+        let mention = EntityReference(endpoint: .whatsApp(person.jid), name: person.name, context: "WhatsApp", phone: person.phone, allowsMatching: false)
+        let guest = EntityReference(endpoint: .email("noor@plan.example"), name: person.name, context: "Guest · Accepted", allowsMatching: false)
+        try renderCard(mention, appearance: .darkAqua, filename: "contact-card", labels: [person.name, "Open chat", "5550100123"], openChat: {})
+        try renderCard(guest, appearance: .aqua, filename: "guest-card", labels: [person.name, "Accepted", "noor@plan.example"])
+    }
+
+    @MainActor static func renderCard(_ reference: EntityReference, appearance: NSAppearance.Name, filename: String,
+                                      labels expected: [String], openChat: (() -> Void)? = nil) throws {
+        let host = NSHostingView(rootView: EntityCard(reference: reference, openChat: openChat).background(Color(nsColor: .windowBackgroundColor)))
         let size = host.fittingSize
+        precondition(size.width == 288 && (70...320).contains(size.height))
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: appearance)
         window.contentView = host
         window.layoutIfNeeded()
         host.layoutSubtreeIfNeeded()
@@ -120,9 +129,9 @@ struct Fixture: View {
         let recognition = VNRecognizeTextRequest()
         try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([recognition])
         let labels = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-        precondition(labels.contains(person.name) && labels.contains("Open chat") && labels.contains("5550100123"), "Contact card contents missing")
+        precondition(expected.allSatisfy { labels.contains($0) }, "Contact card contents missing")
         if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
-            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: "contact-card.png"))
+            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: filename + ".png"))
         }
     }
 
