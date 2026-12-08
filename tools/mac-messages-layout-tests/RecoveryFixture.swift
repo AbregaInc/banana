@@ -15,7 +15,10 @@ import Vision
         UserDefaults.standard.set(true, forKey: "messagesInboxUnreadWhatsApp")
         let account = MacWhatsAppAccount.shared
         defer { account.cancelPairing() }
-        let host = NSHostingView(rootView: MacMessagesView().background(Color(nsColor: .windowBackgroundColor)))
+        func inbox(_ activity: ControlActiveState) -> some View {
+            MacMessagesView().environment(\.controlActiveState, activity).background(Color(nsColor: .windowBackgroundColor))
+        }
+        let host = NSHostingView(rootView: inbox(.inactive))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 918, height: 728),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
@@ -62,14 +65,26 @@ import Vision
             fatalError("Recovered body did not replace the pending notice")
         }
         precondition(!FileManager.default.fileExists(atPath: folder.appending(path: "marked-read").path))
-        let acknowledged = await account.markRead(chat: chat.id, through: "empty", account: id)
-        precondition(acknowledged)
+        host.rootView = inbox(.key)
+        for _ in 0..<50 where account.readRevision == 0 {
+            window.layoutIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        precondition(account.readRevision > 0, "The foreground reader must acknowledge its inbound message")
         await account.refresh(account: id, unreadOnly: true)
         precondition(account.unreadChats.isEmpty && account.chats.first?.unread == false)
         precondition(account.selected?.id == chat.id)
         guard try await readerShows("Recovered text", excluding: "Message still syncing") else {
             fatalError("Removing the read row closed its conversation")
         }
+        host.rootView = inbox(.inactive)
+        try FileManager.default.removeItem(at: folder.appending(path: "marked-read"))
+        await account.refresh(account: id, unreadOnly: true)
+        precondition(account.unreadChats.contains(where: { $0.id == chat.id }))
+        try Data().write(to: folder.appending(path: "marked-read"))
+        await account.refresh(account: id, unreadOnly: true)
+        precondition(account.unreadChats.isEmpty && account.chats.first?.unread == false)
         print("Secondary removed the acknowledged row and kept the conversation open")
     }
 }
