@@ -59,6 +59,10 @@ struct RootView: View {
                 #endif
             } else if ProcessInfo.processInfo.arguments.contains("--morning") {
                 MorningBriefingView()
+            } else if ProcessInfo.processInfo.arguments.contains("--assistant-card-alignment") {
+                #if BANANA_AI
+                AssistantCardAlignmentPreview()
+                #endif
             } else if ProcessInfo.processInfo.arguments.contains("--ui-preview") {
                 if visibility.rendersContent {
                     mainTabs

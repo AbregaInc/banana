@@ -44,21 +44,31 @@ private struct MailListHeader: View {
 
     private var header: some View {
         HStack(alignment: headerAlignment, spacing: DS.Space.s) {
-            if !wideShell { title }
-            if bottomBarShell, case .search = scope.place {
-                Button { session.show(.inbox) } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Close search")
-                .accessibilityIdentifier("mail.search.close")
-            }
             if case .search = scope.place {
-                MailSearchResultCount(feed: session.feed)
-            }
-            if wideShell {
+                if wideShell {
+                    MailSearchResultCount(feed: session.feed)
+                } else {
+                    MailSearchHeading(feed: session.feed, titleFont: titleFont) { title }
+                }
+                Spacer(minLength: 0)
+                if bottomBarShell {
+                    Button { session.show(.inbox) } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            #if os(iOS)
+                            .font(.system(size: 20))
+                            #endif
+                            .foregroundStyle(.secondary)
+                            .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Close search")
+                    .accessibilityIdentifier("mail.search.close")
+                }
+            } else if wideShell {
                 Spacer(minLength: 0)
             } else {
+                title
                 MailHeaderSyncStatus(source: session.source, scope: scope, titleFont: titleFont)
             }
             Button { session.compose() } label: {
@@ -122,15 +132,56 @@ private struct MailListHeader: View {
     }
 }
 
+struct MailSearchHeading<Title: View>: View {
+    let feed: MailListFeed
+    var titleFont: Font = .title3.weight(.bold)
+    @ViewBuilder var title: Title
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 0) {
+                title
+                MailSearchResultCount(feed: feed, reservesLine: true)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        } else {
+            HStack(spacing: DS.Space.s) {
+                title
+                MailSearchResultCount(feed: feed, titleFont: titleFont)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
 struct MailSearchResultCount: View {
     @ObservedObject var feed: MailListFeed
+    var titleFont: Font?
+    var reservesLine = false
 
     var body: some View {
         if feed.shown.hasDelivered {
-            Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
-                .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                .accessibilityIdentifier(MailID.listCount)
+            if let titleFont {
+                label.hidden()
+                    .overlay {
+                        MailTitleBaseline(font: titleFont)
+                            .overlay(alignment: Alignment(horizontal: .center, vertical: .firstTextBaseline)) {
+                                label.fixedSize()
+                            }
+                    }
+            } else {
+                label
+            }
+        } else if reservesLine {
+            Text(verbatim: " ").font(.subheadline).hidden().accessibilityHidden(true)
         }
+    }
+
+    private var label: some View {
+        Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
+            .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            .accessibilityIdentifier(MailID.listCount)
     }
 }
 

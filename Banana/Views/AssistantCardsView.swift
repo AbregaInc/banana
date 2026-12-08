@@ -143,6 +143,7 @@ struct AssistantCard: Decodable, Equatable {
 struct AssistantCardView: View, Equatable {
     let card: AssistantCard
     var pickSlot: ((AssistantCard.FreeSlot) -> Void)? = nil
+    @ScaledMetric(relativeTo: .headline) private var headingLineHeight: CGFloat = 20
     @Environment(\.locale) private var locale
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -167,28 +168,47 @@ struct AssistantCardView: View, Equatable {
     }
 
     private var header: some View {
-        HStack(spacing: DS.Space.s) {
+        HStack(alignment: .top, spacing: DS.Space.s) {
             Image(systemName: symbolName)
                 .foregroundStyle(DS.Palette.accent)
-            Text(card.kind == "free_slots" ? "Free time" : card.title)
-                .font(.headline)
-            Spacer(minLength: DS.Space.s)
-            if card.kind != "free_slots", let summaryBadge {
-                Text(summaryBadge)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+                .frame(minHeight: headingLineHeight)
+            heading
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let section = targetSection {
                 Button {
                     AssistantWorkspace.open(section)
                 } label: {
                     Image(systemName: "arrow.up.right")
                         .font(.caption.weight(.semibold))
+                        .frame(minHeight: headingLineHeight)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Open \(section.title)")
                 .accessibilityIdentifier("assistant.card.\(card.kind).open")
             }
+        }
+    }
+
+    @ViewBuilder private var heading: some View {
+        let title = Text(card.kind == "free_slots" ? "Free time" : card.title).font(.headline)
+        if card.kind != "free_slots", let summaryBadge {
+            let summary = Text(summaryBadge)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                    title.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: DS.Space.s)
+                    summary.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                    title
+                    summary
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            title.fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -685,4 +705,23 @@ struct AssistantCardView: View, Equatable {
         return m == 0 ? "\(h)h asleep" : "\(h)h \(m)m asleep"
     }
 }
+
+#if DEBUG && os(iOS)
+struct AssistantCardAlignmentPreview: View {
+    var body: some View {
+        ScrollView {
+            VStack(spacing: DS.Space.m) {
+                AssistantCardView(card: AssistantCard(kind: "tasks", title: "Tasks", openCount: 3))
+                AssistantCardView(card: AssistantCard(kind: "tasks",
+                                                     title: "Tasks to finish before the end of the week",
+                                                     openCount: 6, overdueCount: 2))
+            }
+            .padding()
+            .frame(maxWidth: 360)
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+#endif
+
 #endif

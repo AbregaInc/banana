@@ -12,13 +12,8 @@ struct MailHeaderSyncStatus: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        Text(verbatim: " ")
-            .font(titleFont)
-            .fixedSize()
-            .hidden()
-            .frame(width: 0, height: 22)
+        MailTitleBaseline(font: titleFont)
             .frame(minWidth: 22, maxWidth: .infinity)
-            .accessibilityHidden(true)
             .overlay(alignment: Alignment(horizontal: alignment, vertical: textSize.isAccessibilitySize ? .center : .firstTextBaseline)) {
                 if let status {
                     ViewThatFits(in: .horizontal) {
@@ -62,6 +57,18 @@ struct MailHeaderSyncStatus: View {
         case .offline: "wifi.slash"
         case .unavailable: "exclamationmark.circle"
         }
+    }
+}
+struct MailTitleBaseline: View {
+    let font: Font
+
+    var body: some View {
+        Text(verbatim: " ")
+            .font(font)
+            .fixedSize()
+            .hidden()
+            .frame(width: 0, height: 22)
+            .accessibilityHidden(true)
     }
 }
 #endif

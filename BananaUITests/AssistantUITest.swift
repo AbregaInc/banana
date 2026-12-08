@@ -219,6 +219,31 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         }
     }
 
+    func testResultCardPlacesSummaryBelowAWrappingTitle() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--assistant-card-alignment", "--disable-icloud"]
+        app.launch()
+        let title = app.staticTexts["Tasks"]
+        let summary = app.staticTexts["3 open"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(summary.exists)
+        XCTAssertGreaterThan(summary.frame.midY, title.frame.midY)
+        XCTAssertLessThan(summary.frame.midY, title.frame.maxY)
+
+        let wrapped = app.staticTexts["Tasks to finish before the end of the week"]
+        let wrappedSummary = app.staticTexts["6 · 2 overdue"]
+        XCTAssertTrue(wrapped.exists && wrappedSummary.exists, app.debugDescription)
+        XCTAssertGreaterThanOrEqual(wrappedSummary.frame.minY, wrapped.frame.maxY)
+        XCTAssertEqual(wrappedSummary.frame.minX, wrapped.frame.minX, accuracy: 1)
+        let actions = app.buttons.matching(NSPredicate(format: "label == %@", "Open Plan"))
+        XCTAssertEqual(actions.count, 2)
+        XCTAssertEqual(actions.element(boundBy: 0).frame.midX, actions.element(boundBy: 1).frame.midX, accuracy: 1)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Assistant card heading alignment"
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
     func testFreeTimeQuestionOpensAnEventDraft() {
         let app = launch()
         let field = app.textFields["shell.field"]

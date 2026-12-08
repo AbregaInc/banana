@@ -27,7 +27,7 @@ struct MailPlaceTitleMenu: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(MailID.placeMenu)
             } else {
-                PageTitleMenu(title: title, identifier: MailID.placeMenu) { items }
+                PageTitleMenu(title: title, identifier: MailID.placeMenu, fitLabel: isSearch) { items }
             }
         }
         .onAppear {
@@ -36,6 +36,11 @@ struct MailPlaceTitleMenu: View {
             }
         }
         .onDisappear { observation?.cancel(); observation = nil }
+    }
+
+    private var isSearch: Bool {
+        if case .search = navigation.scope.place { return true }
+        return false
     }
 
     private var showsAccounts: Bool {
@@ -70,23 +75,14 @@ struct MailPlaceTitleMenu: View {
 struct MailShellHeaderStatus: View {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
-    var alignment: HorizontalAlignment
-    var showsSearchCount: Bool
 
-    init(session: MailSession, alignment: HorizontalAlignment = .leading, showsSearchCount: Bool = false) {
+    init(session: MailSession) {
         self.session = session
-        self.alignment = alignment
-        self.showsSearchCount = showsSearchCount
         _navigation = ObservedObject(wrappedValue: session.navigation)
     }
 
     var body: some View {
-        if showsSearchCount, case .search = navigation.scope.place {
-            MailSearchResultCount(feed: session.feed)
-            Spacer(minLength: DS.Space.m)
-        } else {
-            MailHeaderSyncStatus(source: session.source, scope: navigation.scope, alignment: alignment)
-        }
+        MailHeaderSyncStatus(source: session.source, scope: navigation.scope, alignment: .leading)
     }
 }
 
@@ -135,11 +131,17 @@ struct MailActionsMenu: View {
 #if os(iOS)
 struct MailShellTopRow: View {
     let session: MailSession
+    let scope: MailScope
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            MailPlaceTitleMenu(session: session)
-            MailShellHeaderStatus(session: session, alignment: .trailing, showsSearchCount: true)
+            if case .search = scope.place {
+                MailSearchHeading(feed: session.feed) { MailPlaceTitleMenu(session: session) }
+                Spacer(minLength: DS.Space.m)
+            } else {
+                MailPlaceTitleMenu(session: session)
+                MailHeaderSyncStatus(source: session.source, scope: scope)
+            }
             MailActionsMenu(session: session)
                 .font(.title3)
                 .frame(width: 44, height: 44)

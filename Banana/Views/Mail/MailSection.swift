@@ -400,7 +400,7 @@ private struct MailColumns: View {
         VStack(spacing: 0) {
             if session.isSample && !bottomBarShell && !wideShell { MailSampleNote(); MailDivider(axis: .horizontal) }
             #if os(iOS)
-            if bottomBarShell && arrangement.showsPane { MailShellTopRow(session: session) }
+            if bottomBarShell && arrangement.showsPane { MailShellTopRow(session: session, scope: scope) }
             #endif
             HStack(spacing: 0) {
                 if arrangement.showsControl {
