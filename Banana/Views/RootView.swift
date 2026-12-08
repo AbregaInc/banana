@@ -1129,7 +1129,7 @@ private struct PageChromeHost: ViewModifier {
                         await smart.store?.refreshAgenda()
                         await OccurrenceStore.shared.recompute()
                     }
-                }, close: { setWorkspacePanel(nil) }, inspector: inspector)
+                }, close: { setWorkspacePanel(nil) })
                 .id(event.id)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("shell.details.panel")

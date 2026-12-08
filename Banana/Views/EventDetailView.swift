@@ -5,7 +5,7 @@ struct EventDetailView: View {
     let meeting: MeetingInfo
     var onChange: (() -> Void)? = nil
     var close: (() -> Void)? = nil
-    var inspector = false
+    private var usesWorkspaceLayout: Bool { close != nil }
     @ScaledMetric(relativeTo: .subheadline) private var inspectorIconWidth: CGFloat = 18
 
     @EnvironmentObject private var settings: AppSettings
@@ -35,13 +35,13 @@ struct EventDetailView: View {
 
     var body: some View {
         Group {
-            if close != nil {
+            if usesWorkspaceLayout {
                 VStack(spacing: 0) {
                     panelBar
                     Divider()
-                    if inspector { inspectorPage } else { page }
+                    inspectorPage
                 }
-                .background(inspector ? Color(.secondarySystemGroupedBackground) : DS.Palette.page)
+                .background(DS.Palette.card)
             } else {
                 NavigationStack {
                     page
@@ -174,51 +174,35 @@ struct EventDetailView: View {
     private var askAction: some View {
         Button { asking = true } label: {
             Label("Ask about this event", systemImage: "sparkle")
-                .frame(minHeight: inspector ? DS.Row.minHeight : nil)
+                .frame(minHeight: usesWorkspaceLayout ? DS.Row.minHeight : nil)
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier("eventDetail.ask")
     }
     #endif
 
-    @ViewBuilder private var panelBar: some View {
-        if inspector {
-            HStack(spacing: DS.Space.xs) {
-                Text("Details").font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if canEdit { editAction.padding(.horizontal, DS.Space.s) }
-                Button(role: .close) { finish() } label: {
-                    Label("Close", systemImage: "xmark")
-                        .labelStyle(.iconOnly)
-                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("sheet.close")
+    private var panelBar: some View {
+        HStack(spacing: DS.Space.xs) {
+            Text("Details").font(.headline).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if canEdit { editAction.padding(.horizontal, DS.Space.s) }
+            Button(role: .close) { finish() } label: {
+                Label("Close", systemImage: "xmark")
+                    .labelStyle(.iconOnly)
+                    .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, DS.Space.m)
-            .padding(.vertical, DS.Space.s)
-        } else {
-            HStack {
-                Button(role: .close) { finish() } label: {
-                    Label("Close", systemImage: "xmark").labelStyle(.iconOnly)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityIdentifier("sheet.close")
-                Text("Details").font(.headline)
-                Spacer()
-                if canEdit { editAction }
-            }
-            .padding(.horizontal, DS.Space.l)
-            .padding(.vertical, DS.Space.m)
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("sheet.close")
         }
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.s)
     }
 
     private var editAction: some View {
         Button { editing = true } label: {
             Text("Edit")
-                .frame(minHeight: inspector ? DS.Row.minHeight : nil)
+                .frame(minHeight: usesWorkspaceLayout ? DS.Row.minHeight : nil)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.inline)
@@ -270,21 +254,21 @@ struct EventDetailView: View {
         if let url = meeting.joinURL {
             Button { openURL(url) } label: {
                 Label(meeting.platform.map { "Join \($0.label)" } ?? "Join meeting", systemImage: "video.fill")
-                    .frame(minHeight: inspector ? DS.Row.minHeight : nil)
+                    .frame(minHeight: usesWorkspaceLayout ? DS.Row.minHeight : nil)
             }
-            .buttonStyle(inspector ? .primary : .primaryPage)
+            .buttonStyle(usesWorkspaceLayout ? .primary : .primaryPage)
             .contextMenu {
                 Button { UIPasteboard.general.url = url } label: {
                     Label("Copy link", systemImage: "doc.on.doc")
                 }
             }
             .accessibilityIdentifier("eventDetail.join")
-        } else if meeting.hasPhysicalLocation, !inspector || Self.place(meeting.address) == nil {
+        } else if meeting.hasPhysicalLocation, !usesWorkspaceLayout || Self.place(meeting.address) == nil {
             Button { directions() } label: {
                 Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
-                    .frame(minHeight: inspector ? DS.Row.minHeight : nil)
+                    .frame(minHeight: usesWorkspaceLayout ? DS.Row.minHeight : nil)
             }
-            .buttonStyle(inspector ? .primary : .primaryPage)
+            .buttonStyle(usesWorkspaceLayout ? .primary : .primaryPage)
             .accessibilityIdentifier("eventDetail.directions")
         }
     }
@@ -346,7 +330,7 @@ struct EventDetailView: View {
                 rsvpActions(current)
             }
         }
-        .font(inspector ? .subheadline : .body)
+        .font(usesWorkspaceLayout ? .subheadline : .body)
     }
 
     private func rsvpActions(_ current: MeetingResponse?) -> some View {
@@ -377,7 +361,7 @@ struct EventDetailView: View {
         } label: {
             rsvpLabel("No", selected: declined)
         }
-        .buttonStyle(inspector ? .inline : .secondarySmall)
+        .buttonStyle(usesWorkspaceLayout ? .inline : .secondarySmall)
         .tint(declined ? DS.Palette.accent : .primary)
         .disabled(declined)
         .accessibilityIdentifier("event.rsvp.no")
@@ -393,12 +377,12 @@ struct EventDetailView: View {
         } label: {
             rsvpLabel(title, selected: selected)
         }
-        .buttonStyle(inspector ? .inline : .secondarySmall)
+        .buttonStyle(usesWorkspaceLayout ? .inline : .secondarySmall)
         .tint(selected ? DS.Palette.accent : .primary)
     }
 
     @ViewBuilder private func rsvpLabel(_ title: String, selected: Bool) -> some View {
-        if inspector {
+        if usesWorkspaceLayout {
             Text(title)
                 .font(.subheadline.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? DS.Palette.accent : Color.primary)
@@ -446,7 +430,7 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder private func detailSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        if inspector {
+        if usesWorkspaceLayout {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
@@ -459,7 +443,7 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder private func row(_ symbol: String, title: String, detail: String? = nil, opens: Bool = false) -> some View {
-        if inspector {
+        if usesWorkspaceLayout {
             inspectorRow(symbol) {
                 VStack(alignment: .leading, spacing: DS.Space.hair) {
                     Text(title).foregroundStyle(opens ? DS.Palette.accent : .primary)

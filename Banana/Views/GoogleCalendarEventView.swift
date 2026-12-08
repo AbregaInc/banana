@@ -13,11 +13,10 @@ struct CalendarEventSheetView: View {
     let sheet: CalendarEventSheet
     var onComplete: (() -> Void)? = nil
     var close: (() -> Void)? = nil
-    var inspector = false
 
     var body: some View {
         #if os(iOS)
-        EventDetailView(meeting: sheet.googleMeeting, onChange: onComplete, close: close, inspector: inspector)
+        EventDetailView(meeting: sheet.googleMeeting, onChange: onComplete, close: close)
         #else
         GoogleCalendarEventView(meeting: sheet.googleMeeting, onComplete: onComplete)
         #endif

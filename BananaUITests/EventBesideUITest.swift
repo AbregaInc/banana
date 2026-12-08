@@ -61,7 +61,13 @@ final class EventBesideUITest: XCTestCase {
         let join = app.descendants(matching: .any)["eventDetail.join"].firstMatch
         let location = app.descendants(matching: .any)["eventDetail.location"].firstMatch
         XCTAssertTrue(join.isHittable && location.isHittable)
-        XCTAssertLessThan(join.frame.maxY, location.frame.minY)
+        XCTAssertLessThan(location.frame.midY, join.frame.midY)
+        XCTAssertLessThan(join.frame.width, window.width * 0.2)
+        let edit = app.descendants(matching: .any)["eventDetail.edit"].firstMatch
+        let close = app.descendants(matching: .any)["sheet.close"].firstMatch
+        XCTAssertTrue(edit.isHittable && close.isHittable)
+        XCTAssertLessThan(edit.frame.midX, close.frame.midX)
+        XCTAssertGreaterThanOrEqual(close.frame.width, 44)
         let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = "iPad compact Details"
         image.lifetime = .keepAlways
