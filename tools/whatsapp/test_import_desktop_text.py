@@ -57,7 +57,7 @@ class HistoryImportTests(unittest.TestCase):
             self.assertIn("INDEX", str(plan))
         plan = desktop.execute("EXPLAIN QUERY PLAN " + module["HISTORY"]).fetchall()
         self.assertEqual(sum("SCAN" in step[-1] for step in plan), 1)
-        desktop.executescript("ALTER TABLE ZWAMESSAGE ADD COLUMN ZGROUPEVENTTYPE; ALTER TABLE ZWAMESSAGE ADD COLUMN ZMEDIAITEM; CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY,ZMEDIALOCALPATH,ZTITLE,ZVCARDSTRING)")
+        desktop.executescript("ALTER TABLE ZWAMESSAGE ADD COLUMN ZGROUPEVENTTYPE; ALTER TABLE ZWAMESSAGE ADD COLUMN ZMEDIAITEM; CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY,ZMEDIALOCALPATH,ZTITLE,ZVCARDSTRING,ZVCARDNAME,ZLATITUDE,ZLONGITUDE)")
         plan=desktop.execute("EXPLAIN QUERY PLAN "+module["NATIVE_ROWS"]).fetchall()
         self.assertEqual(sum("SCAN" in step[-1] for step in plan),1)
 

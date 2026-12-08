@@ -69,7 +69,7 @@ EVENTS = {(6,2):"stub:GROUP_PARTICIPANT_ADD", (6,7):"stub:GROUP_PARTICIPANT_REMO
           (10,2):"stub:E2E_ENCRYPTED", (10,58):"stub:PINNED_MESSAGE_IN_CHAT",
           (10,69):"stub:CHANGE_USERNAME", (10,91):"stub:CHANGE_LIMIT_SHARING"}
 NATIVE_ROWS = """SELECT c.ZCONTACTJID,m.ZSTANZAID,m.ZISFROMME,m.ZMESSAGEDATE,g.ZMEMBERJID,m.ZPUSHNAME,
-m.ZMESSAGETYPE,m.ZGROUPEVENTTYPE,i.ZMEDIALOCALPATH,i.ZTITLE,i.ZVCARDSTRING
+m.ZMESSAGETYPE,m.ZGROUPEVENTTYPE,i.ZMEDIALOCALPATH,i.ZTITLE,i.ZVCARDSTRING,i.ZVCARDNAME,i.ZLATITUDE,i.ZLONGITUDE
 FROM ZWAMESSAGE m JOIN ZWACHATSESSION c ON c.Z_PK=m.ZCHATSESSION
 LEFT JOIN ZWAGROUPMEMBER g ON g.Z_PK=m.ZGROUPMEMBER AND g.ZCHATSESSION=c.Z_PK
 LEFT JOIN ZWAMEDIAITEM i ON i.Z_PK=m.ZMEDIAITEM
@@ -119,10 +119,28 @@ def stash(source, folder, key, expected):
             temp.unlink(missing_ok=True)
 
 
+def update_detail(archive,chat,mid,kind,vcard,card_name,lat,lon):
+    if kind==4 and (vcard or "").startswith("BEGIN:VCARD"):
+        label = card_name or "Shared contact"
+        buttons = json.dumps([{"type":"contact_card","display_text":card_name or "","id":vcard}])
+        archive.execute("UPDATE messages SET text=?,display_text=?,buttons=?,banana_payload_kind=NULL WHERE chat_jid=? AND msg_id=?",
+                        (label,label,buttons,chat,mid))
+    elif kind==5 and lat is not None and lon is not None and -90<=lat<=90 and -180<=lon<=180:
+        archive.execute("INSERT OR IGNORE INTO message_locations(chat_jid,msg_id,latitude,longitude) VALUES(?,?,?,?)",(chat,mid,lat,lon))
+        archive.execute("UPDATE messages SET media_type='location',banana_payload_kind=NULL WHERE chat_jid=? AND msg_id=?",(chat,mid))
+    elif kind in (28,59):
+        label="protocolMessage:EPHEMERAL_SETTING" if kind==28 else "desktopCall"
+        archive.execute("UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=? AND banana_payload_kind IS NOT ?",
+                        (label,chat,mid,label))
+    else:
+        return False
+    return True
+
+
 def import_attachments(archive, source, history, owner, alternate, root, store, counts):
     chats = dict(archive.execute("SELECT jid,name FROM chats WHERE kind IN ('dm','group')"))
     media = (root/"Message/Media").resolve()
-    for jid,mid,mine,stamp,member,push,kind,event,path,caption,vcard in source.execute(NATIVE_ROWS):
+    for jid,mid,mine,stamp,member,push,kind,event,path,caption,vcard,card_name,lat,lon in source.execute(NATIVE_ROWS):
         keys = [k for k in (jid,alternate.get(jid)) if k]
         targets = [k for k in keys if k in chats]
         if len(targets)!=1:
@@ -134,6 +152,12 @@ def import_attachments(archive, source, history, owner, alternate, root, store, 
             continue
         existing = [(k,r) for k in keys if (r := archive.execute(EXISTING_MEDIA,(k,mid)).fetchone())]
         mt = MEDIA.get(kind,"")
+        if existing and len(existing)==1 and (existing[0][1][-1] or "").startswith("desktop") and kind in (4,5,28,59):
+            target,details=existing[0]
+            if not any(details[3:6]):
+                if update_detail(archive,target,mid,kind,vcard,card_name,lat,lon):
+                    counts["enriched"]+=1
+            continue
         if existing:
             if len(existing)!=1:
                 continue
@@ -155,6 +179,7 @@ def import_attachments(archive, source, history, owner, alternate, root, store, 
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (target,chats[target],mid,sender,push,stamp,stamp,mine,
                 text,text,mt,caption if mt else None,caption if kind==8 else None,
                 mimetypes.guess_type(path or "")[0] if mt else None,None if mt else label,int(kind==14)))
+            update_detail(archive,target,mid,kind,vcard,card_name,lat,lon)
             counts["additional_records"]+=1
         if mt and path and store:
             file = (root/"Message"/path).resolve()
@@ -188,7 +213,8 @@ def ingest(store, desktop, apply, backup, automatic=False):
     with (store / "LOCK").open("r") as lock, contextlib.ExitStack() as stack:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         connect = lambda path, mode: stack.enter_context(database(path, mode))
-        session = connect(store / "session.db", "ro")
+        session = connect(store / "session.db", "rw")
+        session.execute("PRAGMA query_only=ON")
         owners = list(session.execute("SELECT jid FROM whatsmeow_device"))
         native = plistlib.loads((desktop / "Library/Preferences/group.net.whatsapp.WhatsApp.shared.plist").read_bytes()).get("OwnJabberID")
         if len(owners) != 1 or not native or re.sub(r":\d+(?=@)", "", owners[0][0]) != native:
@@ -196,7 +222,7 @@ def ingest(store, desktop, apply, backup, automatic=False):
         pairs = [(p + "@s.whatsapp.net", l + "@lid") for l, p in session.execute("SELECT lid,pn FROM whatsmeow_lid_map")]
         archive = connect(store / "wacli.db", "rw")
         archive.execute("PRAGMA foreign_keys=ON")
-        marker=store/"banana-desktop-import-v2.json"
+        marker=store/"banana-desktop-import-v3.json"
         if automatic and marker.exists() and time.time()-marker.stat().st_mtime < 86400:
             return {"already_checked":1}
         if apply and not (automatic and backup.is_file()):
@@ -240,7 +266,16 @@ if __name__ == "__main__":
     parser.add_argument("--backup", type=pathlib.Path)
     args = parser.parse_args()
     if args.automatic:
+        actual=pathlib.Path(os.environ.get("BANANA_ARCHIVE_PATH",str(args.store)))
+        if actual.samefile(args.store):
+            args.store=actual
         if (args.desktop/"ChatStorage.sqlite").is_file():
-            ingest(args.store,args.desktop,True,args.store/"pre-automatic-desktop.sqlite",True)
+            try:
+                ingest(args.store,args.desktop,True,args.store/"pre-automatic-desktop.sqlite",True)
+            except Exception as failure:
+                import traceback
+                frame=traceback.extract_tb(failure.__traceback__)[-1]
+                (args.store/"banana-desktop-status.json").write_text(json.dumps({"result":type(failure).__name__,"at":frame.name,"line":frame.lineno}))
+                raise
     else:
         print(ingest(args.store, args.desktop, args.apply, args.backup))

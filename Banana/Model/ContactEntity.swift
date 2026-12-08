@@ -43,6 +43,11 @@ struct EntityReference: Hashable, Sendable {
                     phone: parts[1] == "s.whatsapp.net" ? "+" + parts[0] : nil)
     }
 
+    static func whatsAppChat(_ jid: String, name: String) -> Self? {
+        if jid.hasSuffix("@g.us") { return Self(endpoint: .whatsApp(jid),name: name,context: "WhatsApp group",allowsMatching: false) }
+        return whatsAppParticipant(jid,name: name)
+    }
+
     static func guest(email: String, name: String?, organizer: Bool, response: String?) -> Self {
         let role = organizer ? "Organizer" : "Guest"
         let statuses = ["accepted":"Accepted", "declined":"Declined", "tentative":"Tentative", "needsAction":"Awaiting response"]
@@ -52,7 +57,7 @@ struct EntityReference: Hashable, Sendable {
 }
 
 struct ContactEntity: Identifiable, Equatable, Sendable {
-    enum Kind { case person, organization }
+    enum Kind { case person, organization, group }
     struct Method: Equatable, Hashable, Sendable {
         let endpoint: EntityEndpoint
         let label: String
@@ -80,10 +85,24 @@ struct EntityProfile: Identifiable {
     let contact: ContactEntity?
 
     var id: String { contact.map { "contacts:" + $0.id } ?? reference.endpoint.key }
-    var kind: ContactEntity.Kind { contact?.kind ?? .person }
+    var kind: ContactEntity.Kind {
+        if case let .whatsApp(jid) = reference.endpoint, jid.hasSuffix("@g.us") { return .group }
+        return contact?.kind ?? .person
+    }
     var name: String {
         if let contact, !contact.name.isEmpty { return contact.name }
         return reference.name.isEmpty ? reference.endpoint.value : reference.name
+    }
+
+    var portraitJID: String? {
+        if case let .whatsApp(jid) = reference.endpoint { return jid }
+        guard reference.allowsMatching, kind == .person else { return nil }
+        let numbers = Set(methods.compactMap { method -> String? in
+            guard case let .phone(value) = method.endpoint else { return nil }
+            return EntityEndpoint.normalizedPhone(value)
+        })
+        guard numbers.count == 1, let number = numbers.first else { return nil }
+        return String(number.dropFirst()) + "@s.whatsapp.net"
     }
 
     var methods: [ContactEntity.Method] {

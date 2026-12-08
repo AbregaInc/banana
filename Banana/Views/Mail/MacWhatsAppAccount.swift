@@ -25,6 +25,10 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var portraitLane = 0
     private let portraitSession = URLSession(configuration: .ephemeral)
 
+    var portraitSessionID: String? {
+        connection == .revoked ? nil : accountID.map { $0 + (connection == .online ? ":online" : ":local") }
+    }
+
     func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
         guard let account = accountID, connection != .revoked else { return nil }
         let identities = names.portraitIdentities(for: jid)
@@ -217,7 +221,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let connector = try configure(id)
             let worker = try connector.process(for: pairing ? .pairInApp : .sync)
             let pipe = Pipe()
-            if !pairing { worker.environment = ProcessInfo.processInfo.environment.merging(["BANANA_AUTO_HISTORY":"1"]) { _, value in value } }
+            if !pairing { worker.environment = ProcessInfo.processInfo.environment.merging(["BANANA_AUTO_HISTORY":"1","BANANA_ARCHIVE_PATH":root.appending(path: id).path]) { _, value in value } }
             worker.standardError = pipe
             worker.standardOutput = FileHandle.nullDevice
             try worker.run()

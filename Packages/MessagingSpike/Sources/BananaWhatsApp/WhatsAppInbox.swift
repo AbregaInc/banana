@@ -130,6 +130,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         case "stub:CONTACT_INFO": return "Contact information updated"
         case "desktopNotice": return "Chat settings updated"
         case "desktopAlbum": return "Photo album"
+        case "desktopCall": return "WhatsApp call"
         case "desktopPoll": return "Poll"
         case "desktopContact": return "Shared contact"
         case "desktopLocation": return "Shared location"

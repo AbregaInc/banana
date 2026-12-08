@@ -29,7 +29,7 @@ struct MacMessagesView: View {
             }
         }
         .environment(\.whatsAppDirectory, account)
-        .environment(\.whatsAppPhotoSession, account.connection == .revoked ? nil : account.accountID.map { $0 + (account.connection == .online ? ":online" : ":local") })
+        .environment(\.whatsAppPhotoSession, account.portraitSessionID)
         .task { mail.start(); account.resume() }
         .task(id: RefreshKey(account: account.accountID, limit: account.listLimit, unread: needsUnreadChats)) {
             guard let id = account.accountID else { return }
@@ -498,8 +498,8 @@ private struct WhatsAppConversationView: View {
                     }.frame(width: 24, height: 24).clipShape(Circle()).accessibilityHidden(true)
                     Text(verbatim: title).font(.headline).lineLimit(1)
                 }
-                if let person = EntityReference.whatsAppParticipant(jid, name: title) {
-                    EntityNameButton(reference: person) { header }
+                if let reference = EntityReference.whatsAppChat(jid, name: title) {
+                    EntityNameButton(reference: reference) { header }
                 } else { header }
                 Spacer()
                 WhatsAppActivityLabel(activity: account.activity)

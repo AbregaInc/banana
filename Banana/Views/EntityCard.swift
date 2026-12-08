@@ -4,8 +4,13 @@ import ContactsUI
 import Contacts
 
 @MainActor protocol MacWhatsAppChatDirectory: AnyObject {
+    var portraitSessionID: String? { get }
     func profilePhoto(for jid: String, full: Bool) async -> CGImage?
     func openDirectChat(for jid: String) -> (() -> Void)?
+}
+
+extension MacWhatsAppChatDirectory {
+    var portraitSessionID: String? { nil }
 }
 
 extension EnvironmentValues {
@@ -69,6 +74,7 @@ struct EntityCard: View {
     var openChat: (() -> Void)? = nil
     var close: () -> Void = {}
     @Environment(\.whatsAppDirectory) private var directory
+    @Environment(\.whatsAppPhotoSession) private var photoSession
     @Environment(\.openURL) private var openURL
     @State private var entity: ContactEntity?
     @State private var revision = 0
@@ -99,7 +105,7 @@ struct EntityCard: View {
         if let data = entity?.thumbnail, let image = NSImage(data: data) {
             Image(nsImage: image).resizable().scaledToFill()
         } else {
-            Image(systemName: profile.kind == .organization ? "building.2.fill" : "person.fill")
+            Image(systemName: profile.kind == .organization ? "building.2.fill" : profile.kind == .group ? "person.2.fill" : "person.fill")
                 .foregroundStyle(Color.accentColor).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.accentColor.opacity(0.12))
         }
@@ -109,11 +115,13 @@ struct EntityCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Group {
-                    if case let .whatsApp(jid) = reference.endpoint {
-                        Button { portrait = true } label: { WhatsAppProfilePhoto(jid: jid) { fallbackPortrait } }
+                    if let jid = profile.portraitJID, directory != nil {
+                        Button { portrait = true } label: { WhatsAppProfilePhoto(jid: jid, thumbnailSize: 40) { fallbackPortrait } }
                             .buttonStyle(.plain).accessibilityLabel("Open profile photo")
                             .popover(isPresented: $portrait) {
-                                WhatsAppProfilePhoto(jid: jid,full: true) { Text("Photo unavailable").foregroundStyle(.secondary) }
+                                WhatsAppProfilePhoto(jid: jid,full: true) {
+                                    WhatsAppProfilePhoto(jid: jid) { fallbackPortrait }
+                                }
                                     .aspectRatio(contentMode: .fit).frame(width: 300,height: 300).clipped()
                             }
                     } else { fallbackPortrait }
@@ -192,6 +200,7 @@ struct EntityCard: View {
                 }
             }
         }
+        .environment(\.whatsAppPhotoSession, photoSession ?? directory?.portraitSessionID)
         .padding(16).frame(width: 288, alignment: .leading)
         .task(id: revision) {
             let match = await EntityContacts.resolve(reference, override: UserDefaults.standard.string(forKey: EntityContacts.preference(reference.endpoint)))

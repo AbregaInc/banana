@@ -101,7 +101,13 @@ struct Fixture: View {
         precondition(EntityReference.whatsAppParticipant("123@lid", name: person.name)?.phone == nil)
         precondition(EntityReference.whatsAppParticipant("123@s.whatsapp.net", name: person.name)?.phone == "+123")
         precondition(EntityReference.whatsAppParticipant("123@g.us", name: person.name) == nil)
+        let group = EntityReference.whatsAppChat("123@g.us",name: "Design group")!
+        let groupProfile = EntityProfile(reference: group, contact: nil)
+        precondition(!group.allowsMatching && groupProfile.kind == .group && groupProfile.portraitJID == "123@g.us")
         let profiles = [guest, mentioned].map { EntityProfile(reference: $0, contact: record) }
+        precondition(profiles[1].portraitJID == person.jid)
+        precondition(profiles[0].portraitJID == EntityEndpoint.normalizedPhone(number.value).map { String($0.dropFirst()) + "@s.whatsapp.net" })
+        precondition(EntityProfile(reference: guest, contact: nil).portraitJID == nil)
         precondition(profiles[0].id == profiles[1].id && profiles.allSatisfy { $0.methods.count == 2 })
         precondition(guest.context == "Guest · Tentative" && mentioned.lookup == number)
         precondition(EntityProfile(reference: guest, contact: nil).id != EntityProfile(reference: mentioned, contact: nil).id)
