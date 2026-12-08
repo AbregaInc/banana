@@ -82,6 +82,27 @@ SAVE_MEDIA = """UPDATE messages SET local_path=?,file_sha256=?,file_length=?,dow
 WHERE chat_jid=? AND msg_id=?"""
 
 
+ORIGINAL_DATE = """SELECT m.ZMESSAGEDATE FROM ZWAMESSAGE m JOIN ZWACHATSESSION c ON c.Z_PK=m.ZCHATSESSION
+WHERE m.ZSTANZAID=? AND c.ZCONTACTJID IN (?,?) AND m.ZISFROMME=? AND m.ZMESSAGEDATE>0
+AND c.ZHIDDEN=0 AND c.ZREMOVED=0 AND c.ZSESSIONTYPE IN (0,1)"""
+
+
+def repair_edited_dates(archive, desktop, alternate):
+    revised = 0
+    for chat, mid, mine, stamp in archive.execute(
+            "SELECT chat_jid,msg_id,from_me,ts FROM messages WHERE edited=1 AND deleted_at IS NULL"):
+        dates = {int(value + 978307200) for value, in desktop.execute(
+            ORIGINAL_DATE, (mid, chat, alternate.get(chat, chat), mine))}
+        if len(dates) == 1 and (original := dates.pop()) < stamp:
+            archive.execute("UPDATE messages SET ts=? WHERE chat_jid=? AND msg_id=? AND ts=?",
+                            (original, chat, mid, stamp))
+            archive.execute("""UPDATE chats SET last_message_ts=(
+                SELECT max(ts) FROM messages WHERE chat_jid=? AND deleted_for_me=0)
+                WHERE jid=? AND last_message_ts=?""", (chat, chat, stamp))
+            revised += 1
+    return revised
+
+
 def seed_chats(archive, source, alternate):
     chats = {j for j, in archive.execute("SELECT jid FROM chats")}
     rows = source.execute("""SELECT ZCONTACTJID,ZPARTNERNAME,ZARCHIVED,ZUNREADCOUNT,ZLASTMESSAGEDATE
@@ -223,7 +244,7 @@ def ingest(store, desktop, apply, backup, automatic=False):
         pairs = [(p + "@s.whatsapp.net", l + "@lid") for l, p in session.execute("SELECT lid,pn FROM whatsmeow_lid_map")]
         archive = connect(store / "wacli.db", "rw")
         archive.execute("PRAGMA foreign_keys=ON")
-        marker=store/"banana-desktop-import-v3.json"
+        marker=store/"banana-desktop-import-v4.json"
         if automatic and marker.exists() and time.time()-marker.stat().st_mtime < 86400:
             return {"already_checked":1}
         if apply and not (automatic and backup.is_file()):
@@ -243,6 +264,7 @@ def ingest(store, desktop, apply, backup, automatic=False):
         alternate = dict(pairs + [(b,a) for a,b in pairs])
         seed_chats(archive,source,alternate)
         counts = import_rows(archive, source, history, native, pairs)
+        counts["edited_dates"] = repair_edited_dates(archive, source, alternate)
         import_attachments(archive,source,history,native,alternate,desktop,store if apply else None,counts)
         if archive.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ValueError("Archive integrity check failed")

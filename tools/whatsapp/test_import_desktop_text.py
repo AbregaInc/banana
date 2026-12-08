@@ -9,6 +9,31 @@ module = runpy.run_path(str(Path(__file__).with_name("import-desktop-text.py")))
 
 
 class HistoryImportTests(unittest.TestCase):
+    def test_desktop_can_supply_original_date_without_replacing_edited_text(self):
+        archive = sqlite3.connect(":memory:")
+        desktop = sqlite3.connect(":memory:")
+        archive.executescript("""
+            CREATE TABLE messages(chat_jid,msg_id,from_me,ts,edited,deleted_at,text,PRIMARY KEY(chat_jid,msg_id));
+            INSERT INTO messages VALUES('1@lid','first',0,978307500,1,NULL,'Edited');
+            INSERT INTO messages VALUES('1@lid','second',0,978307400,0,NULL,'Next');
+        """)
+        desktop.executescript("""
+            CREATE TABLE ZWACHATSESSION(Z_PK INTEGER PRIMARY KEY,ZCONTACTJID,ZHIDDEN,ZREMOVED,ZSESSIONTYPE);
+            CREATE TABLE ZWAMESSAGE(ZSTANZAID,ZCHATSESSION,ZISFROMME,ZMESSAGEDATE);
+            CREATE INDEX by_id ON ZWAMESSAGE(ZSTANZAID);
+            INSERT INTO ZWACHATSESSION VALUES(1,'2@s.whatsapp.net',0,0,0);
+            INSERT INTO ZWAMESSAGE VALUES('first',1,0,100);
+        """)
+        archive.executescript("CREATE TABLE chats(jid PRIMARY KEY,last_message_ts); INSERT INTO chats VALUES('1@lid',978307500); ALTER TABLE messages ADD COLUMN deleted_for_me DEFAULT 0")
+        plan = desktop.execute("EXPLAIN QUERY PLAN " + module["ORIGINAL_DATE"], ("first","1@lid","2@s.whatsapp.net",0)).fetchall()
+        self.assertIn("USING INDEX by_id", str(plan))
+        self.assertEqual(module["repair_edited_dates"](archive, desktop, {}), 0)
+        aliases = {"1@lid":"2@s.whatsapp.net"}
+        self.assertEqual(module["repair_edited_dates"](archive, desktop, aliases), 1)
+        self.assertEqual(module["repair_edited_dates"](archive, desktop, aliases), 0)
+        self.assertEqual(archive.execute("SELECT last_message_ts FROM chats").fetchone(), (978307400,))
+        self.assertEqual(list(archive.execute("SELECT text FROM messages ORDER BY ts")), [("Edited",), ("Next",)])
+
     def test_preserve_local_media_and_scope_portraits_to_verified_paths(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

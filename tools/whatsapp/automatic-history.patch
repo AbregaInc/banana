@@ -64,3 +64,12 @@
 +			}
  			a, lk, err := newApp(ctx, flags, true, false)
  			if err != nil {
+--- a/internal/store/db.go
++++ b/internal/store/db.go
+@@ -84,2 +84,6 @@
+ 		s.payloadKinds = true
++		if err := s.installBananaEditOrdering(); err != nil {
++			db.Close()
++			return nil, err
++		}
+ 	}
