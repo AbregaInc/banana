@@ -47,6 +47,26 @@ private extension WhatsAppConversationView {
         person.familyName = "Haddad"
         person.emailAddresses = [CNLabeledValue(label: CNLabelWork, value: "noor@plan.example" as NSString)]
         view._sharedContact = State(initialValue: person)
+        let media = URL(filePath: CommandLine.arguments[2])
+        switch mode {
+        case "hover":
+            if let message { return AnyView(view.bubble(message).showingReactionButton().padding()) }
+        case "vote-change", "vote-retract", "vote-pending":
+            if let poll = message?.BananaPoll {
+                let ballot = MacPollView(poll: poll, mine: ["Friday"], online: true, ballotKey: "gallery.ballot") { _ in }
+                return AnyView(ballot.editingBallot(mode == "vote-retract" ? [] : ["Tuesday"]).padding())
+            }
+        case "voice-recording", "voice-review":
+            let sample = mode == "voice-review" ? media.appending(path: UUID().uuidString + ".wav") : nil
+            if let sample { try? FileManager.default.copyItem(at: media.appending(path: "note.wav"), to: sample) }
+            return AnyView(WhatsAppVoiceNote { _ in false }.previewRecording(file: sample, recording: sample == nil))
+        case "video-controls", "audio-controls":
+            if let message {
+                let file = media.appending(path: mode == "video-controls" ? "clip.mp4" : "note.wav")
+                return AnyView(MacWhatsAppAttachment(message: message) { _ in file }.previewPlayback(file).padding())
+            }
+        default: break
+        }
         view.gallerySheet = mode
         if mode == "history-page" {
             view._earlierPage = State(initialValue: "page-2")
@@ -91,8 +111,14 @@ private extension WhatsAppConversationView {
         screens += added
         let conversations = Set(screens.map { $0.0 })
         for sheet in ["poll","edit","voice","voters","reactions","original","forward","contact","mention","addOption","timer","link","linking","qr","link-failed"] { screens.append((sheet,[poll])) }
+        for mode in ["vote-change","vote-retract","vote-pending","voice-recording","voice-review","hover"] {
+            screens.append((mode, mode == "hover" ? chat : [poll]))
+        }
+        screens.append(("video-controls",[media("video","clip.mp4")]))
+        screens.append(("audio-controls",[media("audio","note.wav")]))
         NSApplication.shared.setActivationPolicy(.prohibited)
-        for (mode, rows) in screens {
+        let selected = ProcessInfo.processInfo.environment["BANANA_GALLERY_STATES"].map { Set($0.split(separator: ",").map(String.init)) }
+        for (mode, rows) in screens where selected?.contains(mode) != false {
             let suite = "gallery." + UUID().uuidString
             let defaults = UserDefaults(suiteName: suite)!
             defer { defaults.removePersistentDomain(forName: suite) }
@@ -103,6 +129,7 @@ private extension WhatsAppConversationView {
                 defaults.set("Noor Haddad", forKey: reply.draftKey + ".quoteName")
                 defaults.set("The updated screens are ready.", forKey: reply.draftKey + ".quotePreview")
             }
+            if mode == "vote-pending" { defaults.set(try JSONEncoder().encode(["Tuesday"]), forKey:"gallery.ballot") }
             defaults.set(mode == "send-unconfirmed", forKey: reply.pendingKey)
             account.activity.labels = mode == "typing" ? ["456":"Noor is typing…"] : mode == "recording-indicator" ? ["456":"Noor is recording…"] : [:]
             account.olderData = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[row("Earlier review notes.")],"page":[:]]])

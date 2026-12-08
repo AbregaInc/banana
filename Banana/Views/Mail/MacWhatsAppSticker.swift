@@ -102,8 +102,10 @@ struct MacWhatsAppPhoto: View {
                     if let album, let file { album(file) } else { preview = file }
                 } label: {
                     if !tile {
+                        let ratio = CGFloat(image.width) / CGFloat(image.height)
                         Image(image, scale: 2, label: Text("Photo")).renderingMode(.original).resizable()
-                            .scaledToFit().frame(maxWidth: 280, maxHeight: 240)
+                            .aspectRatio(ratio, contentMode: .fit)
+                            .frame(maxWidth: min(280, 240 * ratio), alignment: .leading)
                     } else {
                         GeometryReader { bounds in
                             Image(image, scale: 2, label: Text("Photo")).resizable()
