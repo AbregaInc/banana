@@ -30,11 +30,20 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
+        await portrait(for: jid, full: full, savedOnly: false)
+    }
+
+    func savedProfilePhoto(for jid: String, full: Bool) async -> CGImage? {
+        await portrait(for: jid, full: full, savedOnly: true)
+    }
+
+    private func portrait(for jid: String, full: Bool, savedOnly: Bool) async -> CGImage? {
         guard let account = accountID, connection != .revoked else { return nil }
         let identities = names.portraitIdentities(for: jid)
         let key = account + ":" + identities.joined(separator: ",") + (full ? ":full" : ":preview")
         if let cached = portraits.object(forKey: key as NSString), cached.expires > Date() { return cached.image }
-        if let pending = portraitRequests[key] { return await pending.value }
+        let requestKey = key + (savedOnly ? ":local" : "")
+        if let pending = portraitRequests[requestKey] { return await pending.value }
         let folder = root.appending(path: account).appending(path: "portraits")
         let files = identities.map { identity in
             let hash = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -44,12 +53,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             if let image = await Task.detached(priority: .userInitiated, operation: {
                 for file in files {
                     guard let attributes = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
-                          let date = attributes.contentModificationDate, Date().timeIntervalSince(date) < 86400,
+                          let date = attributes.contentModificationDate, savedOnly || Date().timeIntervalSince(date) < 86400,
                           let data = try? Data(contentsOf: file), let image = Self.decodePortrait(data, full: full) else { continue }
                     return image
                 }
                 return nil as CGImage?
             }).value { return image }
+            if savedOnly { return nil }
             let lane = portraitLane
             portraitLane = (portraitLane + 1) % portraitLanes.count
             let previous = portraitLanes[lane]
@@ -64,11 +74,11 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             portraitLanes[lane] = remote
             return await remote.value
         }
-        portraitRequests[key] = request
+        portraitRequests[requestKey] = request
         let image = await request.value
-        portraitRequests[key] = nil
+        portraitRequests[requestKey] = nil
         guard accountID == account else { return nil }
-        if image != nil || connection == .online { portraits.setObject(CachedPortrait(image), forKey: key as NSString) }
+        if image != nil || (!savedOnly && connection == .online) { portraits.setObject(CachedPortrait(image), forKey: key as NSString) }
         return image
     }
 

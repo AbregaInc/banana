@@ -6,11 +6,13 @@ import Contacts
 @MainActor protocol MacWhatsAppChatDirectory: AnyObject {
     var portraitSessionID: String? { get }
     func profilePhoto(for jid: String, full: Bool) async -> CGImage?
+    func savedProfilePhoto(for jid: String, full: Bool) async -> CGImage?
     func openDirectChat(for jid: String) -> (() -> Void)?
 }
 
 extension MacWhatsAppChatDirectory {
     var portraitSessionID: String? { nil }
+    func savedProfilePhoto(for jid: String, full: Bool) async -> CGImage? { nil }
 }
 
 extension EnvironmentValues {
@@ -21,16 +23,17 @@ extension EnvironmentValues {
 struct WhatsAppProfilePhoto<Placeholder: View>: View {
     let jid: String
     var full = false
+    var savedOnly = false
     var thumbnailSize: CGFloat? = nil
     @ViewBuilder var placeholder: () -> Placeholder
     @Environment(\.whatsAppDirectory) private var directory
     @Environment(\.whatsAppPhotoSession) private var session
-    private struct Request: Hashable { let session: String?; let jid: String; let full: Bool }
+    private struct Request: Hashable { let session: String?; let jid: String; let full: Bool; let savedOnly: Bool }
     @State private var attempted: Request?
     @State private var loaded: (Request, CGImage)?
 
     var body: some View {
-        let request = Request(session: session, jid: jid, full: full)
+        let request = Request(session: session, jid: jid, full: full, savedOnly: savedOnly)
         ZStack {
             if let loaded, loaded.0 == request {
                 Image(decorative: loaded.1, scale: 1).renderingMode(.original).resizable().aspectRatio(contentMode: full ? .fit : .fill)
@@ -41,7 +44,7 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
         .task(id: request) {
             guard session != nil, let directory else { return }
             while !Task.isCancelled {
-                let image = await directory.profilePhoto(for: jid, full: full)
+                let image = savedOnly ? await directory.savedProfilePhoto(for: jid, full: full) : await directory.profilePhoto(for: jid, full: full)
                 guard !Task.isCancelled else { return }
                 attempted = request
                 loaded = image.map { (request, $0) }
@@ -84,6 +87,11 @@ struct EntityCard: View {
 
     private var profile: EntityProfile { EntityProfile(reference: reference, contact: entity) }
 
+    private var usesSavedPhoto: Bool {
+        if case .whatsApp = reference.endpoint { return false }
+        return true
+    }
+
     private func changeLink(_ id: String?) {
         UserDefaults.standard.set(id, forKey: EntityContacts.preference(reference.endpoint))
         entity = nil
@@ -116,11 +124,11 @@ struct EntityCard: View {
             HStack(spacing: 10) {
                 Group {
                     if let jid = profile.portraitJID, directory != nil {
-                        Button { portrait = true } label: { WhatsAppProfilePhoto(jid: jid, thumbnailSize: 40) { fallbackPortrait } }
+                        Button { portrait = true } label: { WhatsAppProfilePhoto(jid: jid, savedOnly: usesSavedPhoto, thumbnailSize: 40) { fallbackPortrait } }
                             .buttonStyle(.plain).accessibilityLabel("Open profile photo")
                             .popover(isPresented: $portrait) {
-                                WhatsAppProfilePhoto(jid: jid,full: true) {
-                                    WhatsAppProfilePhoto(jid: jid) { fallbackPortrait }
+                                WhatsAppProfilePhoto(jid: jid, full: true, savedOnly: usesSavedPhoto) {
+                                    WhatsAppProfilePhoto(jid: jid, savedOnly: usesSavedPhoto) { fallbackPortrait }
                                 }
                                     .aspectRatio(contentMode: .fit).frame(width: 300,height: 300).clipped()
                             }
