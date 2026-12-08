@@ -20,6 +20,8 @@ struct MacMessagesView: View {
                     .macToolbarLeading { PageTitleText(title: account.draftsOnly ? "Drafts" : (account.scope == .all ? "Inbox" : "WhatsApp")) }
             }
         }
+        .environment(\.whatsAppDirectory, account)
+        .environment(\.whatsAppPhotoSession, account.connection == .online ? account.accountID : nil)
         .task { mail.start(); account.resume() }
         .task(id: RefreshKey(account: account.accountID, limit: account.listLimit)) {
             guard let id = account.accountID else { return }
@@ -191,7 +193,7 @@ private struct MacMessagesInbox: View {
                                                        preview: row.snippet, date: row.date, unread: row.isUnread, isEmail: true).tag(entry.id)
                                 case let .chat(chat):
                                     MacConversationRow(title: account.names.title(chat), subject: nil, preview: account.previews[chat.id] ?? "",
-                                                       date: chat.last_message_ts, unread: chat.unread, isEmail: false).tag(entry.id)
+                                                       date: chat.last_message_ts, unread: chat.unread, isEmail: false, portraitJID: chat.kind == "dm" ? account.names.key(chat.jid) : nil).tag(entry.id)
                                 }
                             }
                             if (!account.draftsOnly && account.moreChats) || (mail != nil && moreMail) {
@@ -403,7 +405,16 @@ private struct WhatsAppConversationView: View {
             quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
             canReact: account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
             recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
-            album: album, tile: tile, loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) }) { emoji in
+            ballot: message.BananaPoll.map { poll in
+                AnyView(MacPollView(poll: poll, mine: poll.selection(names: account.names), online: account.connection == .online,
+                                    ballotKey: "whatsApp.pendingVote." + accountID + ":" + message.ChatJID + ":" + message.id) { options in
+                    let result = try await account.read(.vote(chat: message.ChatJID, poll: message.id, options: options), account: accountID)
+                    guard try WhatsAppInbox.acceptedVote(result, in: message.ChatJID, target: message.id, options: options, names: account.names) else {
+                        throw WhatsAppInbox.Failure.invalidResponse
+                    }
+                    await load(page: earlierPage)
+                })
+            }, album: album, tile: tile, loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) }) { emoji in
                 Task { await react(emoji, to: message) }
             }
     }

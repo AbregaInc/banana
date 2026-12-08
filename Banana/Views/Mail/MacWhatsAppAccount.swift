@@ -35,7 +35,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             guard accountID == account, connection == .online,
                   let data = try? await read(.profilePreview(jid), account: account),
                   let url = WhatsAppModule.profilePreviewURL(data, for: jid) else { return nil }
-            var request = URLRequest(url: url, timeoutInterval: 6)
+            var request = URLRequest(url: url, timeoutInterval: 20)
             request.cachePolicy = .reloadIgnoringLocalCacheData
             guard let (bytes, response) = try? await portraitSession.data(for: request),
                   let http = response as? HTTPURLResponse, http.statusCode == 200, bytes.count <= 1024 * 1024 else { return nil }
@@ -225,6 +225,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
         let command = try activeConnector.module.process(for: action)
         let repair = WhatsAppHistoryRepair(store: root.appending(path: account))
+        let directory = names
         let owner = names.linkedJID
         return try await Task.detached(priority: .utility) {
             let pipe = Pipe()
@@ -235,7 +236,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             command.waitUntilExit()
             guard command.terminationStatus == 0 else { throw WhatsAppInbox.Failure.invalidResponse }
             switch action {
-            case .history, .earlier, .recentTexts: return repair.applying(to: data, owner: owner)
+            case .history, .earlier, .recentTexts: return repair.withPolls(repair.applying(to: data, owner: owner), names: directory)
             default: return data
             }
         }.value

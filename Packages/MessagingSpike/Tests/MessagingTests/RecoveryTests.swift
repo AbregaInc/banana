@@ -123,3 +123,53 @@ import Testing
     let timeline = try WhatsAppInbox.timeline(data, in: "1@g.us", names: .init())
     #expect(timeline.quotes["reply"]?.excerpt == "Open this view-once message in WhatsApp on your phone")
 }
+
+@Test func archivedPollUsesPerVoterSelectionsAndFoldsOnlyVerifiedVoteMessages() throws {
+    let store = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    var db: OpaquePointer?
+    try #require(sqlite3_open(store.appending(path: "wacli.db").path, &db) == SQLITE_OK)
+    defer { sqlite3_close(db) }
+    let sql = """
+    CREATE TABLE message_payload_purges(chat_jid TEXT,msg_id TEXT,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE polls(chat_jid TEXT,msg_id TEXT,question TEXT,options_json TEXT,selectable_count INTEGER,PRIMARY KEY(chat_jid,msg_id));
+    CREATE TABLE poll_votes(chat_jid TEXT,poll_msg_id TEXT,voter_jid TEXT,vote_msg_id TEXT,ts INTEGER,selected_options_json TEXT,PRIMARY KEY(chat_jid,poll_msg_id,voter_jid));
+    CREATE INDEX idx_banana_vote_message ON poll_votes(chat_jid,vote_msg_id);
+    INSERT INTO polls VALUES('1@g.us','root','When?','["Today","Tomorrow"]',0);
+    INSERT INTO poll_votes VALUES('1@g.us','root','2@lid','vote',1,'["Today","Tomorrow"]');
+    INSERT INTO poll_votes VALUES('1@g.us','root','3@lid','retracted',2,'[]');
+    INSERT INTO poll_votes VALUES('1@g.us','root','4@lid','partial',3,'{"selected":["Tomorrow"],"unknown_hashes":["unknown"]}');
+    """
+    try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    for query in [WhatsAppHistoryRepair.pollLookup, WhatsAppHistoryRepair.ballotLookup, WhatsAppHistoryRepair.voteLookup] {
+        var plan: OpaquePointer?
+        defer { sqlite3_finalize(plan) }
+        try #require(sqlite3_prepare_v2(db, "EXPLAIN QUERY PLAN " + query, -1, &plan, nil) == SQLITE_OK)
+        var details = [String]()
+        while sqlite3_step(plan) == SQLITE_ROW { details.append(String(cString: sqlite3_column_text(plan, 3))) }
+        #expect(details.contains { $0.contains("SEARCH") && $0.contains("INDEX") })
+        #expect(!details.contains { $0.contains("SCAN") })
+    }
+    let repair = WhatsAppHistoryRepair(store: store)
+    func row(_ id: String, _ text: String, kind: String = "") -> [String: Any] {
+        ["ChatJID":"1@g.us","MsgID":id,"SenderJID":"2@lid","SenderName":"","FromMe":false,
+         "Text":text,"DisplayText":text,"MediaType":"","Revoked":false,"DeletedForMe":false,"PayloadKind":kind]
+    }
+    func timeline(_ rows: [[String: Any]]) throws -> [WhatsAppText] {
+        let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":rows]])
+        return try WhatsAppInbox.timeline(repair.withPolls(data, names: .init()), in: "1@g.us", names: .init()).messages
+    }
+    let vote = row("vote","Poll vote"), root = row("root","Poll: When?")
+    let rows = try timeline([vote, row("ordinary","Poll vote"), root])
+    #expect(rows.map(\.id) == ["root","ordinary"])
+    let poll = try #require(rows.first?.BananaPoll)
+    #expect(poll.count(for: "Today") == 1 && poll.count(for: "Tomorrow") == 2)
+    #expect(poll.limit == 0 && poll.incomplete)
+    #expect(try timeline([vote]).first?.body == "Vote updated · When?")
+    #expect(try timeline([row("missing","Poll vote",kind:"pollVote:other")]).first?.body == "Vote received · Original poll unavailable")
+    #expect(try timeline([row("root","Poll: When?",kind:"viewOnce")]).first?.BananaPoll == nil)
+    try #require(sqlite3_exec(db,"INSERT INTO message_payload_purges VALUES('1@g.us','vote')",nil,nil,nil) == SQLITE_OK)
+    #expect(try timeline([root]).first?.BananaPoll?.count(for: "Today") == 0)
+    #expect(try timeline([root.merging(["Revoked":true]) { _,new in new }]).first?.BananaPoll == nil)
+}

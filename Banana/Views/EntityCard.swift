@@ -9,6 +9,7 @@ import Contacts
 }
 
 extension EnvironmentValues {
+    @Entry var whatsAppPhotoSession: String?
     @Entry var whatsAppDirectory: (any MacWhatsAppChatDirectory)?
 }
 
@@ -16,18 +17,27 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
     let jid: String
     @ViewBuilder var placeholder: () -> Placeholder
     @Environment(\.whatsAppDirectory) private var directory
-    @State private var loaded: (String, CGImage)?
+    @Environment(\.whatsAppPhotoSession) private var session
+    private struct Request: Hashable { let session: String?; let jid: String }
+    @State private var loaded: (Request, CGImage)?
 
     var body: some View {
+        let request = Request(session: session, jid: jid)
         Group {
-            if let loaded, loaded.0 == jid {
+            if let loaded, loaded.0 == request {
                 Image(decorative: loaded.1, scale: 1).resizable().scaledToFill()
             } else { placeholder() }
         }
-        .task(id: jid) {
-            guard let directory else { return }
+        .task(id: request) {
+            guard session != nil, let directory else { return }
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-            if let image = await directory.profilePhoto(for: jid), !Task.isCancelled { loaded = (jid, image) }
+            while !Task.isCancelled {
+                if let image = await directory.profilePhoto(for: jid) {
+                    if !Task.isCancelled { loaded = (request, image) }
+                    return
+                }
+                do { try await Task.sleep(for: .seconds(65)) } catch { return }
+            }
         }
     }
 }

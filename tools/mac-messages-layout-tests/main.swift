@@ -109,6 +109,64 @@ struct Fixture: View {
         precondition(unresolved == nil)
         try checkLayout()
         try checkCard()
+        try await checkPhotoReconnect()
+        try checkPoll()
+    }
+
+    @MainActor final class PhotoDirectory: MacWhatsAppChatDirectory {
+        var requests = 0
+        func profilePhoto(for jid: String) async -> CGImage? {
+            requests += 1
+            let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0,y: 0,width: 4,height: 4))
+            return context.makeImage()
+        }
+        func openDirectChat(for jid: String) -> (() -> Void)? { nil }
+    }
+
+    @MainActor static func checkPhotoReconnect() async throws {
+        let directory = PhotoDirectory()
+        func portrait(_ session: String?) -> some View {
+            WhatsAppProfilePhoto(jid: "123@lid") { Color.gray }
+                .frame(width: 32,height: 32).environment(\.whatsAppDirectory,directory).environment(\.whatsAppPhotoSession,session)
+        }
+        let host = NSHostingView(rootView: portrait(nil))
+        let window = NSWindow(contentRect: CGRect(x: 0,y: 0,width: 32,height: 32), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(directory.requests == 0)
+        host.rootView = portrait("linked")
+        for _ in 0..<80 where directory.requests == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        try await Task.sleep(for: .milliseconds(60))
+        let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds,to: bitmap)
+        let color = bitmap.colorAt(x: bitmap.pixelsWide / 2,y: bitmap.pixelsHigh / 2)!.usingColorSpace(.deviceRGB)!
+        precondition(directory.requests == 1 && color.greenComponent > 0.8 && color.redComponent < 0.2)
+    }
+
+    @MainActor static func checkPoll() throws {
+        let data = Data(#"{"question":"Which day works?","options":["Tuesday","Friday"],"limit":1,"ballots":{"1@lid":["Friday"]},"incomplete":false}"#.utf8)
+        let poll = try JSONDecoder().decode(WhatsAppPoll.self,from:data)
+        for (width, appearance) in [(220,NSAppearance.Name.darkAqua),(300,.aqua)] {
+            let host = NSHostingView(rootView: MacPollView(poll: poll,mine: ["Friday"],online: true,ballotKey: "fixture.vote") { _ in }.padding(10)
+                .frame(width: CGFloat(width)).background(Color(nsColor: .windowBackgroundColor)))
+            let window = NSWindow(contentRect: CGRect(origin: .zero,size: host.fittingSize),styleMask: .borderless,backing: .buffered,defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.contentView = host
+            window.layoutIfNeeded()
+            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds,to: bitmap)
+            let request = VNRecognizeTextRequest()
+            try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([request])
+            let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            precondition(([poll.question] + poll.options).allSatisfy { lines.contains($0) })
+            if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
+                try bitmap.representation(using:.png,properties:[:])!.write(to: URL(filePath:path).appending(path:"poll-\(width).png"))
+            }
+        }
     }
 
     @MainActor static func checkCard() throws {

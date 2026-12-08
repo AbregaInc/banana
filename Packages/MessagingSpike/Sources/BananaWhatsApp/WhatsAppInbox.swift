@@ -28,8 +28,24 @@ public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     public var title: String { WhatsAppNames().title(self) }
 }
 
+public struct WhatsAppPoll: Decodable, Equatable, Sendable {
+    public let question: String
+    public let options: [String]
+    public let limit: Int
+    public let ballots: [String: [String]]
+    public let incomplete: Bool
+
+    public func count(for option: String) -> Int { ballots.values.filter { $0.contains(option) }.count }
+
+    public func selection(names: WhatsAppNames) -> Set<String> {
+        guard let owner = names.linkedJID else { return [] }
+        return Set(ballots.first { names.key($0.key) == names.key(owner) }?.value ?? [])
+    }
+}
+
 public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let ChatJID: String
+    public let BananaPoll: WhatsAppPoll?
     public let BananaArchiveNotice: String?
     public let PayloadKind: String?
 
@@ -40,6 +56,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     }
 
     public var isProtocolOnly: Bool {
+        if PayloadKind == "pollUpdateApplied" { return true }
         guard BananaArchiveNotice == nil, let kind = missingPayloadKind else { return false }
         return ["senderKeyDistributionMessage", "protocolMessage:APP_STATE_SYNC_KEY_SHARE", "protocolMessage:HISTORY_SYNC_NOTIFICATION"].contains(kind)
     }
@@ -114,6 +131,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public var content: String? {
         if Revoked { return "Message deleted" }
         if let BananaNotice { return BananaNotice }
+        if let poll = BananaPoll { return "Poll: " + poll.question }
         if isSticker { return "Sticker" }
         if let albumTitle { return albumTitle }
         let display = embeddedReply.map { String($0.response) } ?? DisplayText
@@ -290,6 +308,12 @@ public enum WhatsAppInbox {
 
     public static func isReactionEmoji(_ value: String) -> Bool {
         value.count == 1 && value.unicodeScalars.contains { $0.properties.isEmoji && ($0.value > 127 || value.unicodeScalars.contains("\u{20E3}")) }
+    }
+
+    public static func acceptedVote(_ data: Data, in chat: String, target: String, options: [String], names: WhatsAppNames) throws -> Bool {
+        struct Vote: Decodable { let sent: Bool; let to, target, id: String; let selected: [String]? }
+        guard let result = try decode(Vote.self, data) else { return false }
+        return result.sent && !result.id.isEmpty && names.key(result.to) == names.key(chat) && result.target == target && Set(result.selected ?? []) == Set(options)
     }
 
     public static func acceptedReaction(_ data: Data, in chat: String, target: String, emoji: String) throws -> Bool {

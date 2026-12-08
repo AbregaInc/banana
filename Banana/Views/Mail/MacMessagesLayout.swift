@@ -28,12 +28,18 @@ struct MacConversationRow: View {
     let date: Date
     let unread: Bool
     let isEmail: Bool
+    var portraitJID: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: isEmail ? "envelope" : "message")
+            if let portraitJID {
+                WhatsAppProfilePhoto(jid: portraitJID) { Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary) }
+                    .frame(width: 20, height: 20).clipShape(Circle()).accessibilityLabel("WhatsApp")
+            } else {
+                Image(systemName: isEmail ? "envelope" : "message")
                 .font(.callout).foregroundStyle(.secondary).frame(width: 17)
                 .accessibilityLabel(isEmail ? "Email" : "WhatsApp")
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title).font(.callout.weight(unread ? .semibold : .regular))
@@ -61,6 +67,80 @@ struct WhatsAppRecoveryLabel: View {
     }
 }
 
+struct MacPollView: View {
+    let poll: WhatsAppPoll
+    let mine: Set<String>
+    let online: Bool
+    let submit: ([String]) async throws -> Void
+    @State private var draft: Set<String>?
+    @State private var submitting = false
+    @AppStorage private var pending: Data?
+
+    init(poll: WhatsAppPoll, mine: Set<String>, online: Bool, ballotKey: String,
+         submit: @escaping ([String]) async throws -> Void) {
+        self.poll = poll
+        self.mine = mine
+        self.online = online
+        self.submit = submit
+        _pending = AppStorage(wrappedValue: nil, ballotKey)
+    }
+
+    private func reconcile() {
+        guard let pending, let selection = try? JSONDecoder().decode([String].self, from: pending),
+              Set(selection) == mine else { return }
+        self.pending = nil
+        draft = nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label("Poll", systemImage: "chart.bar").font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: poll.question).font(.headline)
+            ForEach(Array(poll.options.enumerated()), id: \.offset) { _, option in
+                let selected = draft ?? mine
+                Button {
+                    var next = selected
+                    if next.contains(option) { next.remove(option) }
+                    else if poll.limit == 1 { next = [option] }
+                    else { next.insert(option) }
+                    draft = next
+                } label: {
+                    HStack {
+                        Image(systemName: selected.contains(option) ? "checkmark.circle.fill" : "circle")
+                        Text(verbatim: option)
+                        Spacer(minLength: 10)
+                        Text(String(poll.count(for: option))).monospacedDigit().foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue("\(poll.count(for: option)) votes")
+                .accessibilityAddTraits(selected.contains(option) ? .isSelected : [])
+                .disabled(!online || pending != nil || submitting || (poll.limit > 1 && selected.count >= poll.limit && !selected.contains(option)))
+            }
+            if poll.incomplete { Text("Some votes could not be decoded").font(.caption).foregroundStyle(.secondary) }
+            if pending != nil && !submitting {
+                Text("Vote awaiting confirmation").font(.caption)
+                Button("I’ve checked the results") { pending = nil }
+            }
+            if let draft, draft != mine, pending == nil || submitting {
+                Button(submitting ? "Submitting…" : (draft.isEmpty ? "Remove vote" : "Submit vote")) {
+                    submitting = true
+                    let choices = poll.options.filter(draft.contains)
+                    pending = try? JSONEncoder().encode(choices)
+                    Task {
+                        defer { submitting = false }
+                        do {
+                            try await submit(choices)
+                            self.draft = nil
+                        } catch { return }
+                    }
+                }.disabled(!online || submitting)
+            }
+        }.frame(idealWidth: 240, maxWidth: 300, alignment: .leading)
+        .onChange(of: mine, initial: true) { reconcile() }
+    }
+}
+
 struct MacMessageBubble: View {
     let message: WhatsAppText
     let sender: String
@@ -70,6 +150,7 @@ struct MacMessageBubble: View {
     let canReact: Bool
     var recoveryLabel: WhatsAppRecovery.Notice? = nil
     var online = false
+    var ballot: AnyView? = nil
     var album: AnyView? = nil
     var tile = false
     var loadMedia: ((Bool) async throws -> URL)? = nil
@@ -159,7 +240,8 @@ struct MacMessageBubble: View {
                             }
                             .accessibilityElement(children: quote.mentions.isEmpty ? .combine : .contain)
                         }
-                        if let album {
+                        if let ballot { ballot }
+                        else if let album {
                             album
                         } else if message.isPhoto, let loadMedia {
                             MacWhatsAppPhoto(load: loadMedia, tile: tile)

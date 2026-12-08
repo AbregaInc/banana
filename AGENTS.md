@@ -17,6 +17,8 @@ the reported case passing as one instance. If the general fix changes behaviour 
 Mail parser layout fixes follow the [replay review workflow](tools/reports/mail-review/README.md#verify-every-parser-layout-change),
 with before/after screenshots inspected at the reported and phone widths.
 
+WhatsApp changes follow the [message coverage and regression workflow](docs/design/messaging/whatsapp-coverage.md).
+
 ## The shared Mac
 
 - Compile only through `banana_xcode` (`tools/config.sh`) or `tools/agents/xcode-lock.sh`; never a bare

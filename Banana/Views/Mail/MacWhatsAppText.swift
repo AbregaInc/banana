@@ -113,11 +113,12 @@ struct MacWhatsAppRichText: View {
 private struct MacMentionLinks: ViewModifier {
     let mentions: [WhatsAppMention]
     @Environment(\.whatsAppDirectory) private var directory
+    @Environment(\.whatsAppPhotoSession) private var session
     @State private var request: MacMentionRequest?
 
     func body(content: Content) -> some View {
         content
-            .background { MacMentionPresenter(request: request, directory: directory) }
+            .background { MacMentionPresenter(request: request, directory: directory, session: session) }
             .environment(\.openURL, OpenURLAction { url in
                 guard url.scheme == "banana-mention" else {
                     return LinkPolicy.allowed(url) != nil ? .systemAction : .discarded
@@ -150,6 +151,7 @@ private struct MacMentionPresenter: NSViewRepresentable {
     let request: MacMentionRequest?
 
     let directory: (any MacWhatsAppChatDirectory)?
+    let session: String?
 
     final class Anchor: NSView {
         var last: UUID?
@@ -165,7 +167,7 @@ private struct MacMentionPresenter: NSViewRepresentable {
         view.popover?.close()
         let popover = NSPopover()
         let action = request.openChat.map { open in { [weak popover] in popover?.close(); open() } }
-        popover.contentViewController = NSHostingController(rootView: EntityCard(reference: EntityReference(endpoint: .whatsApp(request.person.jid), name: request.person.name, context: "WhatsApp", phone: request.person.phone), openChat: action, close: { [weak popover] in popover?.close() }).environment(\.whatsAppDirectory, directory))
+        popover.contentViewController = NSHostingController(rootView: EntityCard(reference: EntityReference(endpoint: .whatsApp(request.person.jid), name: request.person.name, context: "WhatsApp", phone: request.person.phone), openChat: action, close: { [weak popover] in popover?.close() }).environment(\.whatsAppDirectory, directory).environment(\.whatsAppPhotoSession, session))
         popover.behavior = .transient
         let point = request.screenPoint.map { view.convert(window.convertPoint(fromScreen: $0), from: nil) }
         let rect = point.flatMap { view.bounds.contains($0) ? NSRect(origin: $0, size: NSSize(width: 1, height: 1)) : nil }

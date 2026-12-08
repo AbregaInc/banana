@@ -88,3 +88,13 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     }
     #expect(WhatsAppModule.profilePreviewURL(Data(#"{"success":true,"data":{"jid":"123@lid"}}"#.utf8), for: jid) == nil)
 }
+
+@Test func ballotsRespectTheTargetAndExplicitRetraction() throws {
+    let base = ["--json","poll","vote","--to","1@g.us","--id","poll"]
+    #expect(try command(.vote(chat: "1@g.us", poll: "poll", options: ["First","Second"])) == base + ["--option","First","--option","Second"])
+    #expect(try command(.vote(chat: "1@g.us", poll: "poll", options: [])) == base + ["--retract"])
+    let data = Data(#"{"success":true,"data":{"sent":true,"to":"1@g.us","id":"v","target":"poll","selected":["Second"]}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedVote(data,in:"1@g.us",target:"poll",options:["Second"],names:.init()))
+    #expect(try !WhatsAppInbox.acceptedVote(data,in:"1@g.us",target:"other",options:["Second"],names:.init()))
+    #expect(try !WhatsAppInbox.acceptedVote(data,in:"1@g.us",target:"poll",options:[],names:.init()))
+}

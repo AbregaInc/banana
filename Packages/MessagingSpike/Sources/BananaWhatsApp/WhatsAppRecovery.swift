@@ -131,6 +131,74 @@ struct WhatsAppHistoryRepair {
         }
     }
 
+    static let pollLookup = "SELECT question,options_json,selectable_count FROM polls r WHERE chat_jid=? AND msg_id=? AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=r.chat_jid AND p.msg_id=r.msg_id)"
+    static let ballotLookup = "SELECT voter_jid,selected_options_json FROM poll_votes v WHERE chat_jid=? AND poll_msg_id=? AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=v.chat_jid AND p.msg_id IN (v.poll_msg_id,v.vote_msg_id)) ORDER BY ts DESC"
+    static let voteLookup = "SELECT poll_msg_id FROM poll_votes WHERE chat_jid=? AND vote_msg_id=? LIMIT 1"
+
+    func withPolls(_ data: Data, names: WhatsAppNames) -> Data {
+        guard var envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var page = envelope["data"] as? [String: Any], var rows = page["messages"] as? [[String: Any]] else { return data }
+        func candidate(_ row: [String: Any]) -> Bool {
+            let text = row["Text"] as? String ?? ""
+            return row["DeletedForMe"] as? Bool == false && row["Revoked"] as? Bool == false &&
+                row["PayloadKind"] as? String != "viewOnce" && row["BananaArchiveNotice"] == nil &&
+                ((row["PayloadKind"] as? String)?.hasPrefix("poll") == true || text.hasPrefix("Poll: ") ||
+                 text == "Poll vote" || text.hasPrefix("Voted: "))
+        }
+        guard rows.contains(where: candidate) else { return data }
+        return withDatabase(store.appending(path: "wacli.db")) { db in
+            var polls, votes, targets: OpaquePointer?
+            defer { sqlite3_finalize(polls); sqlite3_finalize(votes); sqlite3_finalize(targets) }
+            guard sqlite3_prepare_v2(db, Self.pollLookup, -1, &polls, nil) == SQLITE_OK, let polls,
+                  sqlite3_prepare_v2(db, Self.ballotLookup, -1, &votes, nil) == SQLITE_OK, let votes,
+                  sqlite3_prepare_v2(db, Self.voteLookup, -1, &targets, nil) == SQLITE_OK, let targets else { return nil }
+            func field(_ stmt: OpaquePointer, _ col: Int32) -> String {
+                sqlite3_column_text(stmt, col).map { String(cString: $0) } ?? ""
+            }
+            func query(_ stmt: OpaquePointer, _ chat: String, _ id: String) -> Bool {
+                sqlite3_reset(stmt)
+                return bind([chat, id], stmt) && sqlite3_step(stmt) == SQLITE_ROW
+            }
+            var displayed = Set<[String]>()
+            var updates = [(Int, String, String)]()
+            for i in rows.indices where candidate(rows[i]) {
+                guard let chat = rows[i]["ChatJID"] as? String, let id = rows[i]["MsgID"] as? String else { continue }
+                if query(polls, chat, id),
+                   let options = try? JSONDecoder().decode([String].self, from: Data(field(polls, 1).utf8)) {
+                    var ballots = [String: [String]]()
+                    var incomplete = false
+                    if query(votes, chat, id) {
+                        repeat {
+                            let voter = names.key(field(votes, 0))
+                            guard ballots[voter] == nil else { continue }
+                            let value = try? JSONSerialization.jsonObject(with: Data(field(votes, 1).utf8))
+                            if let selected = value as? [String] { ballots[voter] = selected }
+                            else {
+                                ballots[voter] = (value as? [String: Any])?["selected"] as? [String] ?? []
+                                incomplete = true
+                            }
+                        } while sqlite3_step(votes) == SQLITE_ROW
+                    }
+                    rows[i]["BananaPoll"] = ["question": field(polls, 0), "options": options, "limit": Int(sqlite3_column_int(polls, 2)), "ballots": ballots, "incomplete": incomplete] as [String: Any]
+                    displayed.insert([chat,id])
+                } else if let kind = rows[i]["PayloadKind"] as? String, kind.hasPrefix("pollVote:") {
+                    updates.append((i,chat,String(kind.dropFirst(9))))
+                } else if query(targets, chat, id) {
+                    updates.append((i,chat,field(targets, 0)))
+                }
+            }
+            guard !displayed.isEmpty || !updates.isEmpty else { return nil }
+            for (index,chat,id) in updates {
+                if displayed.contains([chat,id]) { rows[index]["PayloadKind"] = "pollUpdateApplied" }
+                else if query(polls, chat, id) { rows[index]["BananaArchiveNotice"] = "Vote updated · " + field(polls, 0) }
+                else { rows[index]["BananaArchiveNotice"] = "Vote received · Original poll unavailable" }
+            }
+            page["messages"] = rows
+            envelope["data"] = page
+            return try? JSONSerialization.data(withJSONObject: envelope)
+        } ?? data
+    }
+
     func applying(to data: Data, owner: String?) -> Data {
         let database = store.appending(path: "banana-history.sqlite")
         guard FileManager.default.fileExists(atPath: database.path) else { return data }

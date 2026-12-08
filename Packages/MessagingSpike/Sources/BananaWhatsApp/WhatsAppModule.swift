@@ -12,6 +12,7 @@ public enum WhatsAppAction {
     case changes(checkpoint: String?)
     case history(String)
     case contacts, groups, linkedAccount
+    case vote(chat: String, poll: String, options: [String])
     case profilePreview(String)
     case identities([String])
     case react(chat: String, message: String, sender: String, emoji: String)
@@ -86,6 +87,12 @@ public struct WhatsAppModule {
         case .linkedAccount: arguments += ["--read-only", "--json", "auth", "status"]
         case .contacts:
             arguments += ["--read-only", "--json", "contacts", "search", "@", "--limit", "100000"]
+        case let .vote(chat, poll, options):
+            try validate(chat)
+            guard !poll.isEmpty, options.allSatisfy({ !$0.isEmpty }), Set(options).count == options.count else { throw WhatsAppFailure.invalidConversation }
+            arguments += ["--json", "poll", "vote", "--to", chat, "--id", poll]
+            if options.isEmpty { arguments.append("--retract") }
+            else { arguments += options.flatMap { ["--option", $0] } }
         case let .profilePreview(jid):
             try validate(jid)
             guard !jid.hasSuffix("@g.us") else { throw WhatsAppFailure.invalidConversation }

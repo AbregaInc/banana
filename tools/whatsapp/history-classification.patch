@@ -3,12 +3,12 @@
 @@ -101,0 +102 @@
 +	PayloadKind      string
 @@ -123,0 +125,4 @@
-+	msg.PayloadKind = msg.UnhandledPayload
++	msg.PayloadKind = msg.bananaPayloadKind()
 +	if evt.IsViewOnce {
 +		msg.PayloadKind = "viewOnce"
 +	}
 @@ -166,0 +172,7 @@
-+		pm.PayloadKind = pm.UnhandledPayload
++		pm.PayloadKind = pm.bananaPayloadKind()
 +		if evt.IsViewOnce {
 +			pm.PayloadKind = "viewOnce"
 +		}
@@ -210,4 +210,21 @@
 +	if _, err := a.BackfillHistory(context.Background(), opts); err != nil || !slices.Equal(anchors, []string{"selected"}) {
 +		t.Fatalf("Explicit anchor not honored: %v %v", anchors, err)
 +	}
++}
+--- /dev/null
++++ b/internal/wa/banana_poll_kind.go
+@@ -0,0 +1,14 @@
++package wa
++
++func (pm ParsedMessage) bananaPayloadKind() string {
++	if pm.Poll != nil {
++		return "poll"
++	}
++	if pm.PollVote != nil {
++		return "pollVote:" + pm.PollVote.PollMessageID
++	}
++	if pm.PollAdd != nil {
++		return "pollOption"
++	}
++	return pm.UnhandledPayload
 +}
