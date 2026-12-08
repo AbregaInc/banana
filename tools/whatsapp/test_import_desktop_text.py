@@ -2,11 +2,29 @@ from pathlib import Path
 import runpy
 import sqlite3
 import unittest
+import tempfile
+import hashlib
 
 module = runpy.run_path(str(Path(__file__).with_name("import-desktop-text.py")))
 
 
 class HistoryImportTests(unittest.TestCase):
+    def test_preserve_local_media_and_scope_portraits_to_verified_paths(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root/"Media/Profile").mkdir(parents=True)
+            photo=root/"Media/Profile/photo.thumb"
+            photo.write_bytes(b"picture")
+            (root/"outside.thumb").write_bytes(b"private")
+            db=sqlite3.connect(":memory:")
+            db.executescript("""CREATE TABLE ZWAPROFILEPICTUREITEM(ZJID,ZPATH);
+                 INSERT INTO ZWAPROFILEPICTUREITEM VALUES('1@lid','Media/Profile/photo'),('2@lid','outside');""")
+            self.assertEqual(module["seed_portraits"](db,root,root,{"1@lid":"3@s.whatsapp.net"}),1)
+            self.assertEqual(len(list((root/"portraits").iterdir())),2)
+            self.assertIsNone(module["stash"](photo,root/"copies","one",b"different"))
+            saved=module["stash"](photo,root/"copies","one",hashlib.sha256(b"picture").digest())
+            self.assertEqual(Path(saved[0]).read_bytes(),b"picture")
+
     def test_import_preserves_identity_restrictions_and_existing_messages(self):
         archive = sqlite3.connect(":memory:")
         desktop = sqlite3.connect(":memory:")
@@ -39,6 +57,9 @@ class HistoryImportTests(unittest.TestCase):
             self.assertIn("INDEX", str(plan))
         plan = desktop.execute("EXPLAIN QUERY PLAN " + module["HISTORY"]).fetchall()
         self.assertEqual(sum("SCAN" in step[-1] for step in plan), 1)
+        desktop.executescript("ALTER TABLE ZWAMESSAGE ADD COLUMN ZGROUPEVENTTYPE; ALTER TABLE ZWAMESSAGE ADD COLUMN ZMEDIAITEM; CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY,ZMEDIALOCALPATH,ZTITLE,ZVCARDSTRING)")
+        plan=desktop.execute("EXPLAIN QUERY PLAN "+module["NATIVE_ROWS"]).fetchall()
+        self.assertEqual(sum("SCAN" in step[-1] for step in plan),1)
 
 
 if __name__ == "__main__":

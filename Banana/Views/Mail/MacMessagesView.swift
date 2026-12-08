@@ -29,7 +29,7 @@ struct MacMessagesView: View {
             }
         }
         .environment(\.whatsAppDirectory, account)
-        .environment(\.whatsAppPhotoSession, account.connection == .online ? account.accountID : nil)
+        .environment(\.whatsAppPhotoSession, account.connection == .revoked ? nil : account.accountID)
         .task { mail.start(); account.resume() }
         .task(id: RefreshKey(account: account.accountID, limit: account.listLimit, unread: needsUnreadChats)) {
             guard let id = account.accountID else { return }
@@ -532,6 +532,8 @@ private struct WhatsAppConversationView: View {
                                     MacPollUpdateNotice(description: notice) {
                                         originalID = id; target = nil; originalError = false; sheet = .original
                                     }
+                                } else if item.message.PayloadKind == "desktopUnavailable" {
+                                    Button(notice) { openNativeChat() }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                                 } else {
                                     Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                                 }

@@ -303,7 +303,7 @@ struct WhatsAppHistoryRepair {
                 else if kinds["payload"] == nil, let kind = kinds["desktop"], let fields = desktopContent(id: id, chat: chat, owner: owner, kind: kind) {
                     result.merge(fields) { _, new in new }
                 } else if row["PayloadKind"] as? String == nil, let payload = kinds["payload"] {
-                    let controls: Set<String> = ["senderKeyDistributionMessage","protocolMessage:APP_STATE_SYNC_KEY_SHARE","protocolMessage:HISTORY_SYNC_NOTIFICATION"]
+                    let controls: Set<String> = ["senderKeyDistributionMessage","protocolMessage:APP_STATE_SYNC_KEY_SHARE","protocolMessage:HISTORY_SYNC_NOTIFICATION","protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"]
                     if controls.contains(payload) { changed = true; return nil }
                     result["PayloadKind"] = payload
                 } else { return row }

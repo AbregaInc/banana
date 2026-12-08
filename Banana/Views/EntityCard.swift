@@ -35,7 +35,6 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
         }
         .task(id: request) {
             guard session != nil, let directory else { return }
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
             while !Task.isCancelled {
                 let image = await directory.profilePhoto(for: jid, full: full)
                 guard !Task.isCancelled else { return }

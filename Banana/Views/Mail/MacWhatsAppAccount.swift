@@ -1,6 +1,7 @@
 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 import AppKit
 import Combine
+import CryptoKit
 import ImageIO
 
 @MainActor
@@ -25,31 +26,49 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private let portraitSession = URLSession(configuration: .ephemeral)
 
     func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
-        guard let account = accountID, connection == .online else { return nil }
+        guard let account = accountID, connection != .revoked else { return nil }
         let identities = names.portraitIdentities(for: jid)
         let key = account + ":" + identities.joined(separator: ",") + (full ? ":full" : ":preview")
         if let cached = portraits.object(forKey: key as NSString), cached.expires > Date() { return cached.image }
         if let pending = portraitRequests[key] { return await pending.value }
-        let previous = portraitLanes[portraitLane]
+        let folder = root.appending(path: account).appending(path: "portraits")
+        let files = identities.map { identity in
+            let hash = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+            return folder.appending(path: hash + (full ? ".full" : ".thumb"))
+        }
         let request = Task<CGImage?, Never> {
-            _ = await previous?.value
-            for identity in identities {
-                guard accountID == account, connection == .online else { return nil }
-                if let image = await fetchPortrait(identity, full: full, account: account) { return image }
+            if let image = await Task.detached(priority: .userInitiated, operation: {
+                for file in files {
+                    guard let attributes = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
+                          let date = attributes.contentModificationDate, Date().timeIntervalSince(date) < 86400,
+                          let data = try? Data(contentsOf: file), let image = Self.decodePortrait(data, full: full) else { continue }
+                    return image
+                }
+                return nil as CGImage?
+            }).value { return image }
+            let lane = portraitLane
+            portraitLane = (portraitLane + 1) % portraitLanes.count
+            let previous = portraitLanes[lane]
+            let remote = Task<CGImage?, Never> {
+                _ = await previous?.value
+                for (identity, file) in zip(identities, files) {
+                    guard accountID == account, connection == .online else { return nil }
+                    if let image = await fetchPortrait(identity, full: full, account: account, file: file) { return image }
+                }
+                return nil
             }
-            return nil
+            portraitLanes[lane] = remote
+            return await remote.value
         }
         portraitRequests[key] = request
-        portraitLanes[portraitLane] = request
-        portraitLane = (portraitLane + 1) % portraitLanes.count
         let image = await request.value
         portraitRequests[key] = nil
         guard accountID == account else { return nil }
-        portraits.setObject(CachedPortrait(image), forKey: key as NSString)
+        if image != nil || connection == .online { portraits.setObject(CachedPortrait(image), forKey: key as NSString) }
         return image
     }
 
-    private func fetchPortrait(_ jid: String, full: Bool, account: String) async -> CGImage? {
+    private func fetchPortrait(_ jid: String, full: Bool, account: String, file: URL) async -> CGImage? {
         guard let data = try? await read(.profilePreview(jid,full: full), account: account),
               let url = WhatsAppModule.profilePreviewURL(data, for: jid) else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 20)
@@ -62,7 +81,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: full ? 1280 : 96
             ] as CFDictionary)
-        }.value
     }
 
     func openDirectChat(for jid: String) -> (() -> Void)? {
@@ -191,6 +209,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let connector = try configure(id)
             let worker = try connector.process(for: pairing ? .pairInApp : .sync)
             let pipe = Pipe()
+            if !pairing { worker.environment = ProcessInfo.processInfo.environment.merging(["BANANA_AUTO_HISTORY":"1"]) { _, value in value } }
             worker.standardError = pipe
             worker.standardOutput = FileHandle.nullDevice
             try worker.run()

@@ -37,6 +37,11 @@ import Testing
                           ("GROUP_PARTICIPANT_ADD_REQUEST_JOIN", "A member joined the group"),
                           ("GROUP_PARTICIPANT_LINKED_GROUP_JOIN", "A member joined the group"),
                           ("GROUP_PARTICIPANT_CHANGE_NUMBER", "Phone number changed"),
+                          ("COMMUNITY_LINK_SUB_GROUP", "Group linked to the community"),
+                          ("COMMUNITY_LINK_SIBLING_GROUP", "Group linked to the community"),
+                          ("COMMUNITY_UNLINK_SIBLING_GROUP", "Group unlinked from the community"),
+                          ("COMMUNITY_PARTICIPANT_PROMOTE", "Community admin added"),
+                          ("CAG_MASKED_THREAD_CREATED", "Community chat created"), ("CONTACT_INFO", "Contact information updated"),
                           ("INDIVIDUAL_CHANGE_NUMBER", "Phone number changed"),
                           ("CHANGE_LIMIT_SHARING", "Chat sharing settings changed"),
                           ("E2E_ENCRYPTED", "Messages are end-to-end encrypted"),
@@ -56,7 +61,7 @@ import Testing
     }
     let history = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row("event","messageHistoryNotice")))
     #expect(history.BananaNotice == "Chat history update")
-    let rows = [row("control","senderKeyDistributionMessage"),row("member","stub:GROUP_PARTICIPANT_LEAVE"),
+    let rows = [row("response","protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"),row("control","senderKeyDistributionMessage"),row("member","stub:GROUP_PARTICIPANT_LEAVE"),
                 row("delivered","senderKeyDistributionMessage",text:"Hello"),row("unknown","futurePayload")]
     let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":rows]])
     for _ in 0..<2 {

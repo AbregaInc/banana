@@ -8,7 +8,7 @@ case " ${BANANA_MODULES:-} " in
     *) enabled=NO ;;
 esac
 if [ "$enabled" != YES ]; then
-    rm -f "$helper" "$license"
+    rm -f "$helper" "$license" "$dest/Resources/import-desktop-text.py"
     exit 0
 fi
 case "${TARGET_NAME:-}:${CONFIGURATION:-}:${ACTION:-build}" in
@@ -17,5 +17,6 @@ case "${TARGET_NAME:-}:${CONFIGURATION:-}:${ACTION:-build}" in
 esac
 mkdir -p "$dest/Helpers" "$dest/Resources"
 sh "$SRCROOT/tools/whatsapp/build-local-helper.sh" "$helper" "$license"
+cp "$SRCROOT/tools/whatsapp/import-desktop-text.py" "$dest/Resources/import-desktop-text.py"
 chmod 755 "$helper"
 /bin/sh "$SRCROOT/tools/whatsapp/sign-helper.sh" "$helper"

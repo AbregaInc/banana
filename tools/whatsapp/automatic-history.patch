@@ -1,0 +1,66 @@
+--- a/internal/app/sync.go
++++ b/internal/app/sync.go
+@@ -178,4 +178,12 @@
+ 
+ 	ps := &syncPresence{}
++	var responses chan *events.HistorySync
++	if opts.Mode == SyncModeFollow && os.Getenv("BANANA_AUTO_HISTORY") == "1" {
++		responses = make(chan *events.HistorySync, 8)
++		opts.afterHistorySync = func(event *events.HistorySync) {
++			if event == nil || event.Data == nil || event.Data.GetSyncType().String() != "ON_DEMAND" { return }
++			select { case responses <- event: default: }
++		}
++	}
+ 	handlerID, appStateRecoveries := a.addSyncEventHandler(syncCtx, opts, &messagesStored, &lastEvent, disconnected, loggedOut, staleReconnect, enqueueMedia, enqueueWebhook, limits, ps, mediaQ)
+ 	defer a.wa.RemoveEventHandler(handlerID)
+@@ -239,4 +247,9 @@
+ 	}
+ 
++	if responses != nil {
++		done := make(chan struct{})
++		go func(){ defer close(done); a.bananaHistory(syncCtx, responses) }()
++		defer func(){ cancel(); <-done }()
++	}
+ 	var err error
+ 	if opts.Mode == SyncModeFollow {
+--- a/internal/app/sync_events.go
++++ b/internal/app/sync_events.go
+@@ -100,5 +100,5 @@
+ 			lastEvent.Store(nowUTC().UnixNano())
+ 			if notif := historySyncNotificationFromMessage(v); notif != nil {
+-				if notif.GetSyncType() == waE2E.HistorySyncType_ON_DEMAND {
++				if notif.GetSyncType() == waE2E.HistorySyncType_ON_DEMAND && (opts.Mode != SyncModeFollow || opts.afterHistorySync == nil) {
+ 					return
+ 				}
+@@ -689,5 +689,7 @@
+ 		return
+ 	}
+-	a.handleHistorySync(ctx, opts, &events.HistorySync{Data: data}, messagesStored, lastEvent, enqueueMedia, limits...)
++	event := &events.HistorySync{Data: data}
++	a.handleHistorySync(ctx, opts, event, messagesStored, lastEvent, enqueueMedia, limits...)
++	if opts.Mode == SyncModeFollow && opts.afterHistorySync != nil { opts.afterHistorySync(event) }
+ 	if err := a.wa.DeleteHistorySyncMedia(ctx, notif); err != nil {
+ 		a.emitWarning(
+--- a/cmd/wacli/sync.go
++++ b/cmd/wacli/sync.go
+@@ -5,4 +5,6 @@
+ 	"fmt"
+ 	"os"
++	"os/exec"
++	"path/filepath"
+ 	"time"
+ 
+@@ -69,4 +71,13 @@
+ 			defer stop()
+ 
++			if os.Getenv("BANANA_AUTO_HISTORY") == "1" && follow && !once {
++				if dir, err := resolveStoreDir(flags); err == nil {
++					binary, _ := os.Executable()
++					script := filepath.Join(filepath.Dir(binary), "../Resources/import-desktop-text.py")
++					bootstrap := exec.CommandContext(ctx, "/usr/bin/python3", "-I", script, "--automatic", "--store", dir)
++					bootstrap.Stderr = os.Stderr
++					if err := bootstrap.Run(); err != nil { fmt.Fprintln(os.Stderr, "Desktop history unavailable; continuing phone sync") }
++				}
++			}
+ 			a, lk, err := newApp(ctx, flags, true, false)
+ 			if err != nil {

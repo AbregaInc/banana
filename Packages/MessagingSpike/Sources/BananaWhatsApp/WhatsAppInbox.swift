@@ -110,7 +110,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public var isProtocolOnly: Bool {
         if PayloadKind == "pollUpdateApplied" { return true }
         guard BananaArchiveNotice == nil, let kind = missingPayloadKind else { return false }
-        return ["senderKeyDistributionMessage", "protocolMessage:APP_STATE_SYNC_KEY_SHARE", "protocolMessage:HISTORY_SYNC_NOTIFICATION"].contains(kind)
+        return ["senderKeyDistributionMessage", "protocolMessage:APP_STATE_SYNC_KEY_SHARE", "protocolMessage:HISTORY_SYNC_NOTIFICATION", "protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"].contains(kind)
     }
 
     public var BananaNotice: String? {
@@ -123,6 +123,17 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         case "stub:GROUP_PARTICIPANT_CHANGE_NUMBER", "stub:INDIVIDUAL_CHANGE_NUMBER": return "Phone number changed"
         case "stub:E2E_ENCRYPTED", "stub:E2E_ENCRYPTED_NOW": return "Messages are end-to-end encrypted"
         case "stub:CHANGE_LIMIT_SHARING": return "Chat sharing settings changed"
+        case "stub:COMMUNITY_LINK_SUB_GROUP", "stub:COMMUNITY_LINK_SIBLING_GROUP": return "Group linked to the community"
+        case "stub:COMMUNITY_UNLINK_SUB_GROUP", "stub:COMMUNITY_UNLINK_SIBLING_GROUP": return "Group unlinked from the community"
+        case "stub:COMMUNITY_PARTICIPANT_PROMOTE": return "Community admin added"
+        case "stub:CAG_MASKED_THREAD_CREATED": return "Community chat created"
+        case "stub:CONTACT_INFO": return "Contact information updated"
+        case "desktopNotice": return "Chat settings updated"
+        case "desktopAlbum": return "Photo album"
+        case "desktopPoll": return "Poll"
+        case "desktopContact": return "Shared contact"
+        case "desktopLocation": return "Shared location"
+        case "desktopUnavailable": return "View in WhatsApp"
         case "messageHistoryNotice": return "Chat history update"
         case "stub:CHANGE_USERNAME": return "Username changed"
         case "stub:PINNED_MESSAGE_IN_CHAT": return "Message pinned"
