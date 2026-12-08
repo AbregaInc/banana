@@ -273,6 +273,10 @@ final class MailFixtureSource: MailSource {
         conversationValue(id)
     }
 
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation? {
+        conversationValue(id)
+    }
+
     var canCompose: Bool { true }
     var supportsScheduledSend: Bool { true }
     var supportsAccountSwitching: Bool { true }

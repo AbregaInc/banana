@@ -8,7 +8,7 @@ enum MailSourceProbe {
         "accounts", "canCompose", "supportsScheduledSend", "supportsAccountSwitching", "observeAccounts(_:)", "observePlaces(_:)", "cachedFirstPage(_:)",
         "supportsSenderBlocking", "senderPolicyStatus(account:sender:)", "setSenderBlocked(_:account:sender:)",
         "syncLimit", "setSyncLimit(_:)", "conversationsBeyond(_:)",
-        "observeList(_:limit:_:)", "observeConversation(_:_:)", "conversation(_:)", "body(_:)", "originalHTML(_:)",
+        "observeList(_:limit:_:)", "observeConversation(_:_:)", "conversation(_:)", "cachedConversation(_:)", "body(_:)", "originalHTML(_:)",
         "resource(_:for:presentation:)", "suggestions(for:)", "people(matching:limit:)",
         "queryTokens(_:)", "decideLink(_:in:)", "draft(_:)", "status", "badges",
         "attachmentProgress(_:)", "storageUsed()",
@@ -69,6 +69,7 @@ enum MailSourceProbe {
         ]
         _ = source.cachedFirstPage(inbox)
         _ = await source.conversation(conversation)
+        _ = await source.cachedConversation(conversation)
         _ = await source.body(message)
         _ = await source.body(message, onOpening: { _ in })
         _ = try? await source.originalHTML(message)

@@ -80,13 +80,38 @@ final class MailReaderModel: ObservableObject {
     private var automaticallyRequested = Set<MailMessageID>()
     private var bodyStates: [MailMessageID: MailBodyState] = [:]
 
-    init(id: MailConversationID, source: MailSource) {
+    private var observesLive = false
+
+    init(id: MailConversationID, source: MailSource, prepareOnly: Bool = false) {
         self.id = id
         self.source = source
         opener = MailAttachmentOpener(source: source)
+        if prepareOnly {
+            let task = Task(priority: .utility) { [weak self] in
+                let conversation = await source.cachedConversation(id)
+                guard !Task.isCancelled else { return }
+                self?.received(conversation)
+            }
+            observation = MailObservation { task.cancel() }
+        } else {
+            startObserving()
+        }
+    }
+
+    func startObserving() {
+        guard !observesLive else { return }
+        observesLive = true
+        observation?.cancel()
         observation = source.observeConversation(id) { [weak self] conversation in
             self?.received(conversation)
         }
+    }
+
+    func stopObserving() {
+        guard observesLive else { return }
+        observesLive = false
+        observation?.cancel()
+        observation = nil
     }
 
     func waitForBodies() async {
@@ -100,7 +125,7 @@ final class MailReaderModel: ObservableObject {
     }
 
     private func requestMissingBody(_ message: MailMessageID) {
-        guard revealed.contains(message), bodies[message] == .notOnDevice,
+        guard observesLive, revealed.contains(message), bodies[message] == .notOnDevice,
               automaticallyRequested.insert(message).inserted else { return }
         source.fetchBody(message)
     }

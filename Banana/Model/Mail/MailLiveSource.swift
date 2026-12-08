@@ -1410,6 +1410,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             self?.conversationSubscriptions[token] = nil
         } }
     }
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation? {
+        let through = actionThrough
+        var value = try? await MailConversationReader(stores: stores).conversation(id)
+        value?.appliedThrough = through
+        return value
+    }
+
     func conversation(_ id: MailConversationID) async -> MailConversation? {
         let through = actionThrough
         do {

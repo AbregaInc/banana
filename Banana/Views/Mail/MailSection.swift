@@ -328,10 +328,17 @@ private struct MailScreen: View {
                 MailColumns(session: session, arrangement: arrangement, scope: navigation.scope)
                     .accessibilityHidden(navigation.reader != nil)
                 if let reader = navigation.reader {
+                    #if os(iOS)
+                    MailConversationScreen(session: session, reader: reader,
+                                           inlineComposer: !arrangement.isCompact)
+                        .background(Color.mailBackground)
+                        .modifier(MailEdgeBack(session: session))
+                    #else
                     MailConversationScreen(session: session, reader: reader,
                                            inlineComposer: !arrangement.isCompact)
                         .id(reader.id)
                         .background(Color.mailBackground)
+                    #endif
                 }
             }
             .environment(\.mailSession, session)

@@ -63,6 +63,10 @@ import Combine
         var onChange: (@MainActor (MailConversation?) -> Void)?
         var reads = 0
         var fetched: [MailMessageID] = []
+        var cached: MailConversation?
+        var liveObservations = 0
+
+        func cachedConversation(_ id: MailConversationID) async -> MailConversation? { cached }
         func fetchBody(_ id: MailMessageID) { fetched.append(id) }
         var values: [MailMessageID: MailBody] = [:]
         var prefix: MailBody?
@@ -75,6 +79,7 @@ import Combine
         var waiting: CheckedContinuation<MailBody, Never>?
         var began: (() -> Void)?
         func observeConversation(_ id: MailConversationID, _ change: @escaping @MainActor (MailConversation?) -> Void) -> MailObservation {
+            liveObservations += 1
             onChange = change
             return MailObservation {}
         }
@@ -98,6 +103,31 @@ import Combine
             isImportant: false, isMuted: false, snoozedUntil: nil, system: nil, messages: [message],
             invite: nil, unsubscribe: nil, draft: nil, newestIsMine: false, appliedThrough: 0)
     }
+    func testPreparedReaderLoadsCachedContentAndStartsLiveObservationOnOpen() async {
+        let source = Source()
+        source.cached = conversation(body: .notOnDevice)
+        let reader = MailReaderModel(id: id, source: source, prepareOnly: true)
+        let prepared = expectation(description: "Cached conversation is ready")
+        let title = reader.$title.filter { $0 == "Subject" }.prefix(1).sink { _ in prepared.fulfill() }
+        await fulfillment(of: [prepared], timeout: 2)
+        title.cancel()
+        await reader.waitForBodies()
+
+        XCTAssertEqual(source.liveObservations, 0)
+        reader.revealBody(messageID)
+        XCTAssertTrue(source.fetched.isEmpty)
+
+        reader.startObserving()
+        reader.startObserving()
+        XCTAssertEqual(source.liveObservations, 1)
+        reader.revealBody(messageID)
+        XCTAssertEqual(source.fetched, [messageID])
+
+        reader.stopObserving()
+        reader.startObserving()
+        XCTAssertEqual(source.liveObservations, 2)
+    }
+
     func testOutgoingAliasesAreExcludedFromSenderBlockingBeforeContactRecognition() {
         var message = conversation(body: .text).messages[0]
         message.isMine = true
