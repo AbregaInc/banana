@@ -217,8 +217,13 @@ import Testing
     let repair = WhatsAppHistoryRepair(store: directory)
     #expect(!WhatsAppDatabase.readOnlyURI(file).contains("immutable"))
     #expect(repair.participantIDs(in: "1@g.us") == ["2@lid"])
+    try #require(sqlite3_wal_checkpoint_v2(db,nil,SQLITE_CHECKPOINT_TRUNCATE,nil,nil) == SQLITE_OK)
     try #require(sqlite3_close(db) == SQLITE_OK)
     db = nil
-    #expect(WhatsAppDatabase.readOnlyURI(file).contains("immutable=1"))
-    #expect(repair.participantIDs(in: "1@g.us") == ["2@lid"])
+    let snapshot = directory.appending(path: "checkpoint")
+    try FileManager.default.createDirectory(at: snapshot,withIntermediateDirectories: false)
+    let copied = snapshot.appending(path: "wacli.db")
+    try FileManager.default.copyItem(at: file,to: copied)
+    #expect(WhatsAppDatabase.readOnlyURI(copied).contains("immutable=1"))
+    #expect(WhatsAppHistoryRepair(store: snapshot).participantIDs(in: "1@g.us") == ["2@lid"])
 }
