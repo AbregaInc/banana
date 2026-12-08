@@ -174,6 +174,12 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         canInteract &&
             ["document","audio","video","gif"].contains(MediaType)
     }
+    public var isInboundReadBoundary: Bool {
+        !FromMe && !Revoked && !DeletedForMe && !isProtocolOnly && !id.isEmpty &&
+            (ReactionToID ?? "").isEmpty && (ReactionEmoji ?? "").isEmpty &&
+            (DisplayText != "(message)" || !Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
     public var receiptLabel: String? {
         guard FromMe, !Revoked, !DeletedForMe else { return nil }
         if let read = ReadBy, read > 0 { return ChatJID.hasSuffix("@g.us") ? "Read by " + String(read) : "Read" }

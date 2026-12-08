@@ -13,7 +13,7 @@ struct MacMessagesView: View {
     private static let previousUnreadOnly = UserDefaults.standard.bool(forKey: "messagesInboxUnreadOnly")
     @AppStorage("messagesInboxUnreadMail") private var unreadMail = previousUnreadOnly
     @AppStorage("messagesInboxUnreadWhatsApp") private var unreadWhatsApp = previousUnreadOnly
-    private struct RefreshKey: Equatable { let account: String?; let limit: Int; let unread: Bool }
+    private struct RefreshKey: Equatable { let account: String?; let limit: Int; let unread: Bool; let readRevision: Int }
     private var needsUnreadChats: Bool { unreadWhatsApp && !account.draftsOnly && account.scope != .email }
 
     var body: some View {
@@ -31,7 +31,7 @@ struct MacMessagesView: View {
         .environment(\.whatsAppDirectory, account)
         .environment(\.whatsAppPhotoSession, account.portraitSessionID)
         .task { mail.start(); account.resume() }
-        .task(id: RefreshKey(account: account.accountID, limit: account.listLimit, unread: needsUnreadChats)) {
+        .task(id: RefreshKey(account: account.accountID, limit: account.listLimit, unread: needsUnreadChats, readRevision: account.readRevision)) {
             guard let id = account.accountID else { return }
             var first = true
             while !Task.isCancelled {
@@ -411,6 +411,15 @@ private struct WhatsAppConversationView: View {
     @State private var pageRecords: [WhatsAppText] = []
     @State private var visibleMessage: String?
     @State private var userScrolling = false
+    @Environment(\.controlActiveState) private var windowActivity
+    @State private var atLatest = false
+    private var readBoundary: String? {
+        guard windowActivity == .key, atLatest, earlierPage == nil, !account.draftsOnly, sheet == nil,
+              account.connection == .online, account.selected?.id == chat.id,
+              account.chats.contains(where: { $0.id == chat.id && $0.unread }) ||
+                account.unreadChats.contains(where: { $0.id == chat.id && $0.unread }) else { return nil }
+        return messages.last(where: \.isInboundReadBoundary)?.id
+    }
     private var recoveryNotices: [WhatsAppRecovery.Notice] {
         account.recovery.notices.filter { account.names.key($0.chat) == account.names.key(chat.id) }
     }
@@ -567,6 +576,9 @@ private struct WhatsAppConversationView: View {
                 }.scrollTargetLayout().frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollPosition(id: $visibleMessage, anchor: .top)
+            .onScrollGeometryChange(for: Bool.self) {
+                $0.visibleRect.maxY >= $0.contentSize.height - 1
+            } action: { _, bottom in atLatest = bottom }
             .onScrollPhaseChange { _, phase in userScrolling = phase == .interacting || phase == .decelerating }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 24 } action: { _, nearTop in
                 if nearTop && userScrolling, let cursor { loadEarlier(cursor) }
@@ -675,6 +687,13 @@ private struct WhatsAppConversationView: View {
             originalError = false
             sheet = .original
             account.searchDestination = nil
+        }
+        .task(id: readBoundary) {
+            guard let boundary = readBoundary else { return }
+            while !Task.isCancelled {
+                if await account.markRead(chat: chat.id, through: boundary, account: accountID) { return }
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            }
         }
         .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage)) { await load(page: earlierPage) }
     }

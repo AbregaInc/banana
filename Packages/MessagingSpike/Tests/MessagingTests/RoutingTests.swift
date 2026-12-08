@@ -28,6 +28,8 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
 }
 
 @Test func whatsAppReturnsToSelectedConversationWithUnmodifiedDraft() throws {
+    #expect(try command(.markRead(chat: "1@g.us", through: "visible")) == ["--json","chats","mark-read","--chat","1@g.us","--through-message-id","visible"])
+    #expect(throws: WhatsAppFailure.self) { try command(.markRead(chat: "1@g.us", through: "")) }
     let draft = "  First line\n\u{22}second\u{22} --help"
     for jid in ["1234@g.us", "1234-5678@g.us", "1234@s.whatsapp.net", "1234@lid"] {
         #expect(try command(.history(jid)) == ["--read-only", "--json", "messages", "list", "--chat", jid])

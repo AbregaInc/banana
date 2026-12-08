@@ -24,6 +24,18 @@ import Testing
     #expect(texts.map(\.body) == ["Message deleted", "new"])
 }
 
+@Test func readBoundaryRequiresAReadableIncomingMessage() throws {
+    let kinds = ["inbound", "outgoing", "revoked", "deleted", "reaction", "pending"]
+    let rows = kinds.map { kind in
+        ["ChatJID": "1@g.us", "MsgID": kind, "SenderName": "", "SenderJID": "1@lid",
+         "FromMe": kind == "outgoing", "Text": "", "DisplayText": kind == "pending" ? "(message)" : "Hello",
+         "MediaType": "", "ReactionToID": kind == "reaction" ? "inbound" : "",
+         "DeletedForMe": kind == "deleted", "Revoked": kind == "revoked"] as [String: Any]
+    }
+    let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    #expect(try WhatsAppInbox.records(page).filter(\.isInboundReadBoundary).map(\.id) == ["inbound"])
+}
+
 @Test func replyRequiresProviderAcknowledgementForExactThread() throws {
     for (sent, destination, id, accepted) in [(true, "group", "msg", true), (true, "other", "msg", false),
                                                (true, "group", "", false), (false, "group", "msg", false)] {

@@ -156,6 +156,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if oldValue?.id != selected?.id { activity.clear() } }
     }
     @Published private(set) var refreshID = 0
+    @Published private(set) var readRevision = 0
     @Published private(set) var readFailed = false
     private var process: Process?
     @Published private(set) var sendingThreads: Set<String> = []
@@ -510,6 +511,18 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         }
     }
 
+    func markRead(chat: String, through message: String, account: String) async -> Bool {
+        do {
+            let data = try await read(.markRead(chat: chat, through: message), account: account)
+            guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let result = envelope["data"] as? [String: Any], envelope["success"] as? Bool == true,
+                  result["ok"] as? Bool == true, result["action"] as? String == "mark-read",
+                  result["chat"] as? String == chat, accountID == account else { return false }
+            readRevision += 1
+            return true
+        } catch { return false }
+    }
+
     func reconcileRecovery(_ records: [WhatsAppText]) {
         if !recovery.notices.isEmpty {
             var next = recovery
@@ -549,10 +562,14 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 moreUnread = (try JSONDecoder().decode(ChatCount.self, from: data).data?.count ?? 0) >= listLimit
             }
             guard accountID == account, !Task.isCancelled else { return }
+            let chatData = try await read(.inboxChats(listLimit), account: account)
+            let updated = try WhatsAppInbox.chats(chatData)
+            let rawCount = try JSONDecoder().decode(ChatCount.self, from: chatData).data?.count ?? 0
+            guard accountID == account, !Task.isCancelled else { return }
+            let hasMore = rawCount >= listLimit
+            if moreChats != hasMore { moreChats = hasMore }
+            if updated != chats { chats = updated }
             if force || checkpoint == nil || !(page.changes ?? []).isEmpty || readFailed {
-                let chatData = try await read(.inboxChats(listLimit), account: account)
-                let updated = try WhatsAppInbox.chats(chatData)
-                let rawCount = try JSONDecoder().decode(ChatCount.self, from: chatData).data?.count ?? 0
                 let recentData = try await read(.recentTexts(100), account: account)
                 let records = try WhatsAppInbox.records(recentData)
                 let ids = WhatsAppInbox.identities(records).union(updated.map(\.jid)).union(unread.map(\.jid))
@@ -564,9 +581,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 reconcileRecovery(records)
                 let recent = try WhatsAppInbox.previews(recentData, names: names)
                 guard accountID == account, !Task.isCancelled else { return }
-                moreChats = rawCount >= listLimit
                 if recent != previews { previews = recent }
-                if updated != chats { chats = updated }
                 refreshID += 1
             }
             if unreadChats != unread { unreadChats = unread }
