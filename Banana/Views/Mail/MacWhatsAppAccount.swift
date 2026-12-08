@@ -50,16 +50,16 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             return folder.appending(path: hash + (full ? ".full" : ".thumb"))
         }
         let request = Task<CGImage?, Never> {
-            if let image = await Task.detached(priority: .userInitiated, operation: {
+            let saved = await Task.detached(priority: .userInitiated) { () -> (image: CGImage, needsRefresh: Bool)? in
                 for file in files {
                     guard let attributes = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
-                          let date = attributes.contentModificationDate, savedOnly || Date().timeIntervalSince(date) < 86400,
+                          let date = attributes.contentModificationDate,
                           let data = try? Data(contentsOf: file), let image = Self.decodePortrait(data, full: full) else { continue }
-                    return image
+                    return (image, Date().timeIntervalSince(date) >= 86400)
                 }
-                return nil as CGImage?
-            }).value { return image }
-            if savedOnly { return nil }
+                return nil
+            }.value
+            if savedOnly || connection != .online || saved?.needsRefresh == false { return saved?.image }
             let lane = portraitLane
             portraitLane = (portraitLane + 1) % portraitLanes.count
             let previous = portraitLanes[lane]
@@ -67,11 +67,15 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 _ = await previous?.value
                 for (identity, file) in zip(identities, files) {
                     guard accountID == account, connection == .online else { return nil }
-                    if let image = await fetchPortrait(identity, full: full, account: account, file: file) { return image }
+                    if let image = await fetchPortrait(identity, full: full, account: account, file: file) {
+                        if accountID == account { portraits.setObject(CachedPortrait(image), forKey: key as NSString) }
+                        return image
+                    }
                 }
                 return nil
             }
             portraitLanes[lane] = remote
+            if let saved { return saved.image }
             return await remote.value
         }
         portraitRequests[requestKey] = request
