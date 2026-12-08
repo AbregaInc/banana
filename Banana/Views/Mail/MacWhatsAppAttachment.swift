@@ -30,7 +30,7 @@ struct MacWhatsAppAttachment: View {
                 Button { request = UUID() } label: {
                     if loading { ProgressView().controlSize(.small) }
                     else { Label(failed ? "Retry " + title.lowercased() : title, systemImage: document ? "doc" : "play.circle.fill") }
-                }.disabled(loading)
+                }.buttonStyle(.plain).disabled(loading)
             }
             if let caption = message.MediaCaption, !caption.isEmpty { Text(verbatim: caption).textSelection(.enabled) }
         }.quickLookPreview($preview)

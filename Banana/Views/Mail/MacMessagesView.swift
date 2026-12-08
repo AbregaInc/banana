@@ -338,7 +338,10 @@ private struct WhatsAppConversationView: View {
     @State private var cursor: String?
     @State private var earlierPage: String?
     private struct PageRequest: Hashable { let refresh: Int; let cursor: String? }
-    @State private var newerReactions: [String: [String: String]] = [:]
+    @State private var newerRecords: [WhatsAppText] = []
+    @State private var pageRecords: [WhatsAppText] = []
+    @State private var visibleMessage: String?
+    @State private var userScrolling = false
     private var recoveryNotices: [WhatsAppRecovery.Notice] {
         account.recovery.notices.filter { account.names.key($0.chat) == account.names.key(chat.id) }
     }
@@ -394,6 +397,10 @@ private struct WhatsAppConversationView: View {
     @AppStorage private var quoteName: String
     @AppStorage private var quoteSender: String
     @AppStorage private var quotePreview: String
+    private var canSend: Bool {
+        account.connection == .online && !sending && !unconfirmed &&
+            (attachment != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
     private var sending: Bool { account.sendingThreads.contains(accountID + ":" + chat.id) }
     @State private var drafting = false
     @AppStorage private var draft: String
@@ -416,32 +423,44 @@ private struct WhatsAppConversationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(account.names.title(chat)).font(.headline)
+                let title = account.names.title(chat)
+                let jid = account.names.key(chat.jid)
+                let header = HStack(spacing: 7) {
+                    WhatsAppProfilePhoto(jid: jid) {
+                        Image(systemName: chat.kind == "group" ? "person.2.circle.fill" : "person.crop.circle.fill")
+                            .resizable().foregroundStyle(.secondary)
+                    }.frame(width: 24, height: 24).clipShape(Circle()).accessibilityHidden(true)
+                    Text(verbatim: title).font(.headline).lineLimit(1)
+                }
+                if let person = EntityReference.whatsAppParticipant(jid, name: title) {
+                    EntityNameButton(reference: person) { header }
+                } else { header }
                 Spacer()
                 WhatsAppActivityLabel(activity: account.activity)
                 Menu {
                     Button("Open WhatsApp for calls…") { openNativeChat() }
                     Button("Disappearing messages…") { timerSeconds = nil; sheet = .timer }
                 } label: { Image(systemName: "ellipsis.circle") }
-                    .menuIndicator(.hidden).fixedSize().accessibilityLabel("Conversation actions")
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Conversation actions")
             }
             Divider()
-            if earlierPage != nil {
-                Button("Back to latest") { newerReactions = [:]; earlierPage = nil }
-            }
+
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if let cursor {
-                        Button("Earlier messages") {
-                            newerReactions = reactions
-                            earlierPage = cursor
-                        }
+                        Button("Earlier messages") { loadEarlier(cursor) }
+                            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
                     }
                     ForEach(chatRows) { row in
                         switch row {
                         case let .waiting(notice):
                             WhatsAppRecoveryLabel(notice: notice, online: account.connection == .online)
                         case let .message(item):
+                            if item.startsDay, let date = item.message.Timestamp {
+                                Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+                                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                            }
                             if let notice = item.message.BananaNotice {
                                 if let id = item.message.BananaPollTarget {
                                     MacPollUpdateNotice(description: notice) {
@@ -451,9 +470,9 @@ private struct WhatsAppConversationView: View {
                                     Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                                 }
                             } else if item.photos.isEmpty {
-                                bubble(item.message)
+                                bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun)
                             } else {
-                                bubble(item.message, album: AnyView(
+                                bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun, album: AnyView(
                                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
                                         ForEach(item.photos) { photo in bubble(photo, tile: true) }
                                     }
@@ -474,7 +493,23 @@ private struct WhatsAppConversationView: View {
                             }
                         }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }.scrollTargetLayout().frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollPosition(id: $visibleMessage, anchor: .top)
+            .onScrollPhaseChange { _, phase in userScrolling = phase == .interacting || phase == .decelerating }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 24 } action: { _, nearTop in
+                if nearTop && userScrolling, let cursor { loadEarlier(cursor) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if earlierPage != nil {
+                    Button {
+                        visibleMessage = messages.last?.id
+                        newerRecords = []
+                        cursor = nil
+                        earlierPage = nil
+                    } label: { Image(systemName: "arrow.down.circle.fill").font(.title2) }
+                    .buttonStyle(.plain).help("Back to latest").accessibilityLabel("Back to latest")
+                }
             }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
@@ -501,6 +536,9 @@ private struct WhatsAppConversationView: View {
             }
             HStack {
                 Menu {
+                    Button("Draft reply") { drafting = true; Task { await suggest() } }
+                        .disabled(drafting || !draft.isEmpty || messages.isEmpty)
+                    Divider()
                     Button("Attach file…") { choosingFile = true }.disabled(!draftMentions.isEmpty)
                     if chat.kind == "group", attachment == nil {
                         Button("Mention participant…") { memberSearch = ""; rosterLoaded = false; sheet = .mention }
@@ -508,26 +546,26 @@ private struct WhatsAppConversationView: View {
                     Button("Record voice message…") { sheet = .voice }
                     Button("Create poll…") { sheet = .poll }
                 } label: { Image(systemName: "plus.circle") }
-                .menuIndicator(.hidden).fixedSize().accessibilityLabel("Add to message").disabled(sending)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Add to message").disabled(sending)
                 TextField("Message via WhatsApp", text: Binding(get: { draft }, set: { value in
                     let beginsMention = chat.kind == "group" && attachment == nil && value == draft + "@" && (draft.isEmpty || draft.last?.isWhitespace == true)
                     save(value)
                     if beginsMention { memberSearch = ""; rosterLoaded = false; sheet = .mention }
                 }), axis: .vertical)
-                    .lineLimit(1...8).disabled(sending)
-            }
-            HStack {
-                Button(drafting ? "Drafting…" : "Draft reply") {
-                    drafting = true
-                    Task { await suggest() }
-                }.disabled(drafting || sending || !draft.isEmpty || messages.isEmpty)
-                Spacer()
-                Button(sending ? "Sending…" : "Send") {
+                    .textFieldStyle(.plain).lineLimit(1...8).disabled(sending)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
+                if drafting { ProgressView("Drafting reply").labelsHidden().controlSize(.small) }
+                Button {
                     let text = draft
                     Task { await sendDraft(text) }
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.title2)
                 }
+                .buttonStyle(.plain).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
+                .accessibilityLabel(sending ? "Sending" : "Send").help("Send (⌘Return)")
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(account.connection != .online || sending || unconfirmed || (attachment == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                .disabled(!canSend)
             }
         }
         .padding().frame(minWidth: 260)
@@ -674,6 +712,7 @@ private struct WhatsAppConversationView: View {
             VStack(alignment: .leading) {
                 if let sharedContact {
                     WhatsAppContactPreview(contact: sharedContact)
+                        .frame(maxHeight: 320).fixedSize(horizontal: false, vertical: true)
                     if let importError { Text(importError).font(.caption) }
                     HStack {
                         Button("Done") { sheet = nil }.keyboardShortcut(.cancelAction)
@@ -700,7 +739,7 @@ private struct WhatsAppConversationView: View {
                         }
                     }
                 } else { Text("Contact card unavailable"); Button("Done") { sheet = nil } }
-            }.padding().frame(width: 340,height: 360)
+            }.padding().frame(width: 340)
         case .original:
             VStack(alignment: .leading, spacing: 12) {
                 if let target { ScrollView { bubble(target) }.frame(maxHeight: 420) }
@@ -736,10 +775,17 @@ private struct WhatsAppConversationView: View {
                             }
                         }
                     }.frame(maxWidth: .infinity,alignment: .leading)
-                }
-                Button("Done") { sheet = nil }.keyboardShortcut(.cancelAction)
-            }.padding().frame(width: 300,height: 330)
+                }.frame(maxHeight: 280).fixedSize(horizontal: false, vertical: true)
+                HStack { Spacer(); Button("Done") { sheet = nil }.keyboardShortcut(.cancelAction) }
+            }.padding().frame(width: 300)
         }
+    }
+
+    private func loadEarlier(_ next: String) {
+        guard next == cursor, next != earlierPage else { return }
+        newerRecords.append(contentsOf: pageRecords)
+        cursor = nil
+        earlierPage = next
     }
 
     private func load(page: String? = nil) async {
@@ -749,7 +795,10 @@ private struct WhatsAppConversationView: View {
             await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
             guard account.accountID == accountID, !Task.isCancelled else { return }
             account.rememberHistory(records)
-            let history = try WhatsAppInbox.timeline(data, in: chat.id, names: account.names, newer: page == nil ? [:] : newerReactions)
+            guard page == earlierPage else { return }
+            let next = try WhatsAppInbox.cursor(data)
+            let history = WhatsAppInbox.timeline(records: newerRecords + records, cursor: next, in: chat.id, names: account.names)
+            pageRecords = records
             guard !Task.isCancelled else { return }
             cursor = history.cursor
             if quotes != history.quotes { quotes = history.quotes }
@@ -758,14 +807,14 @@ private struct WhatsAppConversationView: View {
             if messages != history.messages { messages = history.messages }
             let grouped = WhatsAppInbox.chatItems(history.messages, names: account.names)
             if items != grouped { items = grouped }
-        } catch { if !Task.isCancelled { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }
+        } catch { if !Task.isCancelled && page == earlierPage { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }
     }
 
-    private func bubble(_ message: WhatsAppText, tile: Bool = false, album: AnyView? = nil) -> MacMessageBubble {
+    private func bubble(_ message: WhatsAppText, tile: Bool = false, showsSender: Bool = true, showsTime: Bool = true, album: AnyView? = nil) -> MacMessageBubble {
         let sender = message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName))
         let participant = message.FromMe ? account.names.linkedJID : (chat.kind == "dm" ? chat.jid : message.SenderJID)
         let reference = participant.flatMap { EntityReference.whatsAppParticipant(account.names.key($0), name: sender) }
-        return MacMessageBubble(message: message, sender: sender, senderReference: reference,
+        return MacMessageBubble(message: message, sender: sender, senderReference: reference, showsSender: showsSender && !message.FromMe && chat.kind == "group", showsTime: showsTime,
             quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
             canReact: message.canInteract && account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
             recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
@@ -949,15 +998,33 @@ private struct WhatsAppConversationView: View {
     }
 
 }
-private struct WhatsAppContactPreview: NSViewControllerRepresentable {
+private struct WhatsAppContactPreview: View {
     let contact: CNContact
-    func makeNSViewController(context: Context) -> CNContactViewController {
-        let controller = CNContactViewController()
-        controller.contact = contact
-        return controller
+
+    var body: some View {
+        let person = EntityContacts.model(contact)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(person.name.isEmpty ? "Shared contact" : person.name,
+                      systemImage: person.kind == .organization ? "building.2" : "person.crop.circle")
+                    .font(.headline)
+                if !person.organization.isEmpty && person.organization != person.name { Text(person.organization) }
+                ForEach(Array(person.methods.enumerated()), id: \.offset) { _, method in
+                    field(method.label, value: method.endpoint.value)
+                }
+                ForEach(contact.urlAddresses, id: \.identifier) { address in field("Website", value: address.value as String) }
+                ForEach(contact.postalAddresses, id: \.identifier) { address in
+                    field("Address", value: CNPostalAddressFormatter.string(from: address.value, style: .mailingAddress))
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
-    func updateNSViewController(_ controller: CNContactViewController, context: Context) {
-        if controller.contact != contact { controller.contact = contact }
+
+    private func field(_ label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: label).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: value).textSelection(.enabled)
+        }
     }
 }
 private struct WhatsAppActivityLabel: View {

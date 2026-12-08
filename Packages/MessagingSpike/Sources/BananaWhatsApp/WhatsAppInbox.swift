@@ -288,6 +288,9 @@ public enum WhatsAppInbox {
     public struct ChatItem: Identifiable, Equatable, Sendable {
         public let message: WhatsAppText
         public var photos: [WhatsAppText] = []
+        public var startsSenderRun = true
+        public var endsSenderRun = true
+        public var startsDay = false
         public var id: String { message.id }
     }
 
@@ -314,6 +317,17 @@ public enum WhatsAppInbox {
                     index += 1
                 }
             }
+            if let date = message.Timestamp {
+                item.startsDay = items.last?.message.Timestamp.map { !Calendar.current.isDate($0, inSameDayAs: date) } ?? true
+            }
+            if let previous = items.last?.message, message.BananaNotice == nil, previous.BananaNotice == nil,
+               !message.SenderJID.isEmpty, names.key(previous.SenderJID) == names.key(message.SenderJID),
+               previous.ChatJID == message.ChatJID, previous.FromMe == message.FromMe,
+               let start = previous.Timestamp, let end = message.Timestamp,
+               (0..<300).contains(end.timeIntervalSince(start)), Calendar.current.isDate(start, inSameDayAs: end) {
+                items[items.count - 1].endsSenderRun = false
+                item.startsSenderRun = false
+            }
             items.append(item)
         }
         return items
@@ -322,9 +336,15 @@ public enum WhatsAppInbox {
     public static func timeline(_ data: Data, in chat: String, names: WhatsAppNames,
                                 newer: [String: [String: String]] = [:]) throws -> Timeline {
         guard let history = try decode(History.self, data) else { throw Failure.invalidResponse }
-        var result = Timeline(reactions: newer, cursor: history.page?.next_cursor)
-        let rows = (history.messages ?? []).compactMap { record -> WhatsAppText? in
-            guard names.key(record.ChatJID) == names.key(chat) else { return nil }
+        return timeline(records: history.messages ?? [], cursor: history.page?.next_cursor, in: chat, names: names, newer: newer)
+    }
+
+    public static func timeline(records: [WhatsAppText], cursor: String?, in chat: String, names: WhatsAppNames,
+                                newer: [String: [String: String]] = [:]) -> Timeline {
+        var result = Timeline(reactions: newer, cursor: cursor)
+        var seen = Set<String>()
+        let rows = records.compactMap { record -> WhatsAppText? in
+            guard names.key(record.ChatJID) == names.key(chat), seen.insert(record.id).inserted else { return nil }
             var row = record
             row.FromMe = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
             return row

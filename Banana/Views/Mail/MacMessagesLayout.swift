@@ -149,6 +149,8 @@ struct MacMessageBubble: View {
     let message: WhatsAppText
     let sender: String
     var senderReference: EntityReference? = nil
+    var showsSender = true
+    var showsTime = true
     var quote: WhatsAppInbox.Quote? = nil
     let reactions: [String: String]
     let canReact: Bool
@@ -216,11 +218,31 @@ struct MacMessageBubble: View {
         .disabled(!canReact)
     }
 
+    @ViewBuilder private var reactionMenu: some View {
+        if !tile && message.canInteract && message.content != nil {
+            Menu { choices } label: {
+                Image(systemName: "face.smiling").frame(width: 24, height: 24)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .focused($reactionFocused)
+            .opacity(hovering || reactionFocused || voiceOver || choosingEmoji ? 1 : 0)
+            .accessibilityLabel("React to message").help("React to message").disabled(!canReact)
+            .popover(isPresented: $choosingEmoji) {
+                VStack {
+                    TextField("Emoji", text: $customEmoji).frame(width: 110)
+                    Button("Emoji picker…") { NSApp.orderFrontCharacterPalette(nil) }
+                    Button("React") { react(customEmoji); choosingEmoji = false }
+                        .disabled(!canReact || !WhatsAppInbox.isReactionEmoji(customEmoji))
+                }.padding()
+            }
+        }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            if !tile && message.FromMe { Spacer(minLength: 36) }
+            if !tile && message.FromMe { Spacer(minLength: 8) }
             VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 4) {
-                if !tile {
+                if !tile && showsSender {
                     if let senderReference, case let .whatsApp(jid) = senderReference.endpoint {
                         EntityNameButton(reference: senderReference) {
                             HStack(spacing: 4) {
@@ -232,6 +254,7 @@ struct MacMessageBubble: View {
                     } else { Text(verbatim: sender).font(.caption).foregroundStyle(.secondary) }
                 }
                 HStack(alignment: .center, spacing: 2) {
+                    if message.FromMe { reactionMenu }
                     VStack(alignment: .leading, spacing: 6) {
                         if message.IsForwarded == true { Label("Forwarded",systemImage: "arrowshape.turn.up.right").font(.caption).foregroundStyle(.secondary) }
                         if let quote {
@@ -281,43 +304,30 @@ struct MacMessageBubble: View {
                         }
                         if !tile {
                             if let controls { controls }
-                            if message.Edited == true || message.receiptLabel != nil {
-                                Text([message.Edited == true ? "Edited" : nil,message.receiptLabel].compactMap { $0 }.joined(separator: " · "))
+                            if (showsTime && message.Timestamp != nil) || message.Edited == true || message.receiptLabel != nil {
+                                Text([message.Timestamp?.formatted(date: .omitted, time: .shortened),message.Edited == true ? "Edited" : nil,message.receiptLabel].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption2).foregroundStyle(.secondary)
                             }
                         }
                     }
                     .padding(.horizontal, tile ? 0 : (album == nil ? 10 : 4)).padding(.vertical, tile ? 0 : (album == nil ? 7 : 4))
-                    .background(message.isSticker || tile ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
+                    .background(message.isSticker || tile || (message.isPhoto && (message.MediaCaption ?? "").isEmpty) ? Color.clear : (message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12)),
                                 in: RoundedRectangle(cornerRadius: 10))
                     .padding(.bottom, hasReactions && !tile ? 8 : 0)
                     .overlay(alignment: message.FromMe ? .bottomTrailing : .bottomLeading) {
                         if hasReactions && !tile { reactionBadge.padding(.horizontal, 4) }
                     }
-                    if !tile && message.canInteract && message.content != nil {
-                        Menu { choices } label: {
-                            Image(systemName: "face.smiling").frame(width: 24, height: 24)
-                        }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .focused($reactionFocused)
-                        .opacity(hovering || reactionFocused || voiceOver || choosingEmoji ? 1 : 0)
-                        .accessibilityLabel("React to message").help("React to message").disabled(!canReact)
-                        .popover(isPresented: $choosingEmoji) {
-                            VStack {
-                                TextField("Emoji", text: $customEmoji).frame(width: 110)
-                                Button("Emoji picker…") { NSApp.orderFrontCharacterPalette(nil) }
-                                Button("React") { react(customEmoji); choosingEmoji = false }
-                                    .disabled(!canReact || !WhatsAppInbox.isReactionEmoji(customEmoji))
-                            }.padding()
-                        }
-                    }
+                    if !message.FromMe { reactionMenu }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(sender)
+                .help(message.Timestamp?.formatted() ?? sender)
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
                 .contextMenu { if let actions { actions }; if canReact && !message.Revoked && message.content != nil { choices } }
 
             }
-            if !tile && !message.FromMe { Spacer(minLength: 36) }
+            if !tile && !message.FromMe { Spacer(minLength: 8) }
         }
         .frame(maxWidth: .infinity, alignment: message.FromMe ? .trailing : .leading)
     }

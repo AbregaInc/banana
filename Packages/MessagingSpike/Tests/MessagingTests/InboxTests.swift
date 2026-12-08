@@ -241,3 +241,30 @@ import Testing
     #expect(page.messages.first?.MediaCaption == "@Noor Haddad")
     #expect(try WhatsAppInbox.previews(data, names: names)["1@g.us"] == "Sender: " + expected)
 }
+
+@Test func transcriptContinuityUsesVerifiedAuthorTimeAndUniqueMessageIDsAcrossPages() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"123@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    func row(_ id: String, _ sender: String, _ time: String, kind: String = "") throws -> WhatsAppText {
+        let fields: [String: Any] = ["MsgID":id,"ChatJID":"1@g.us","SenderJID":sender,"SenderName":"",
+            "Text":kind.isEmpty ? id : "","DisplayText":"","MediaType":"","PayloadKind":kind,"FromMe":false,
+            "Timestamp":"2026-01-01T" + time + "Z","Revoked":false,"DeletedForMe":false]
+        let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[fields]]])
+        return try #require(WhatsAppInbox.records(data).first)
+    }
+    let first = try row("a","456@lid","12:00:00")
+    let same = try row("b","123@s.whatsapp.net","12:00:30")
+    let later = try row("c","456@lid","12:06:00")
+    let group = try row("d","456@lid","12:06:01",kind:"stub:GROUP_CREATE")
+    let again = try row("e","456@lid","12:06:02")
+    let other = try row("f","789@lid","12:06:03")
+    let newest = [other,again,group]
+    let older = [group,later,same,first]
+    let history = WhatsAppInbox.timeline(records:newest + older,cursor:"older",in:"1@g.us",names:names)
+    let items = WhatsAppInbox.chatItems(history.messages,names:names)
+    #expect(items.map(\.id) == ["a","b","c","d","e","f"])
+    #expect(items.map(\.endsSenderRun) == [false,true,true,true,true,true])
+    #expect(items.map(\.startsDay) == [true,false,false,false,false,false])
+    #expect(items.map(\.startsSenderRun) == [true,false,true,true,true,true])
+    #expect(history.cursor == "older")
+}

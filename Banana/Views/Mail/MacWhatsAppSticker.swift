@@ -101,10 +101,15 @@ struct MacWhatsAppPhoto: View {
                 Button {
                     if let album, let file { album(file) } else { preview = file }
                 } label: {
-                    GeometryReader { bounds in
-                        Image(image, scale: 2, label: Text("Photo")).resizable()
-                            .aspectRatio(contentMode: tile ? .fill : .fit)
-                            .frame(width: bounds.size.width, height: bounds.size.height).clipped()
+                    if !tile {
+                        Image(image, scale: 2, label: Text("Photo")).renderingMode(.original).resizable()
+                            .scaledToFit().frame(maxWidth: 280, maxHeight: 240)
+                    } else {
+                        GeometryReader { bounds in
+                            Image(image, scale: 2, label: Text("Photo")).resizable()
+                                .scaledToFill()
+                                .frame(width: bounds.size.width, height: bounds.size.height).clipped()
+                        }
                     }
                 }.buttonStyle(.plain).accessibilityLabel("Open photo")
             } else if failed {
@@ -116,7 +121,7 @@ struct MacWhatsAppPhoto: View {
                 ProgressView("Loading photo…").controlSize(.small)
             }
         }
-        .frame(maxWidth: 280).frame(height: tile ? 126 : 176)
+        .frame(maxWidth: tile ? 280 : nil).frame(height: tile ? 126 : image == nil && !failed ? 176 : nil)
         .quickLookPreview($preview)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .task(id: attempt) {
