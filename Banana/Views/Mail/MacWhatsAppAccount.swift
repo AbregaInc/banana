@@ -76,11 +76,19 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard let (bytes, response) = try? await portraitSession.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200, bytes.count <= (full ? 8 : 1) * 1024 * 1024 else { return nil }
         return await Task.detached(priority: .utility) {
-            guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil as CGImage? }
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: full ? 1280 : 96
-            ] as CFDictionary)
+            guard let image = Self.decodePortrait(bytes, full: full) else { return nil as CGImage? }
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? bytes.write(to: file, options: .atomic)
+            return image
+        }.value
+    }
+
+    nonisolated private static func decodePortrait(_ data: Data, full: Bool) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: full ? 1280 : 96
+        ] as CFDictionary)
     }
 
     func openDirectChat(for jid: String) -> (() -> Void)? {

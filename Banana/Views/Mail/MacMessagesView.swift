@@ -29,7 +29,7 @@ struct MacMessagesView: View {
             }
         }
         .environment(\.whatsAppDirectory, account)
-        .environment(\.whatsAppPhotoSession, account.connection == .revoked ? nil : account.accountID)
+        .environment(\.whatsAppPhotoSession, account.connection == .revoked ? nil : account.accountID.map { $0 + (account.connection == .online ? ":online" : ":local") })
         .task { mail.start(); account.resume() }
         .task(id: RefreshKey(account: account.accountID, limit: account.listLimit, unread: needsUnreadChats)) {
             guard let id = account.accountID else { return }
