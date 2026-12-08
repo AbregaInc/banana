@@ -27,7 +27,7 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
         let request = Request(session: session, jid: jid, full: full)
         Group {
             if let loaded, loaded.0 == request {
-                Image(decorative: loaded.1, scale: 1).resizable().scaledToFill()
+                Image(decorative: loaded.1, scale: 1).resizable().aspectRatio(contentMode: full ? .fit : .fill)
             } else if full && session != nil && attempted != request { ProgressView() }
             else { placeholder() }
         }

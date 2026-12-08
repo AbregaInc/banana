@@ -117,8 +117,10 @@ struct Fixture: View {
 
     @MainActor final class PhotoDirectory: MacWhatsAppChatDirectory {
         var requests = 0
+        var requestedFullSize = false
         func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
             requests += 1
+            requestedFullSize = full
             let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
             context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
@@ -130,8 +132,8 @@ struct Fixture: View {
 
     @MainActor static func checkPhotoReconnect() async throws {
         let directory = PhotoDirectory()
-        func portrait(_ session: String?) -> some View {
-            WhatsAppProfilePhoto(jid: "123@lid") { Color.gray }
+        func portrait(_ session: String?, full: Bool = false) -> some View {
+            WhatsAppProfilePhoto(jid: "123@lid",full: full) { Color.gray }
                 .frame(width: 32,height: 32).environment(\.whatsAppDirectory,directory).environment(\.whatsAppPhotoSession,session)
         }
         let host = NSHostingView(rootView: portrait(nil))
@@ -148,6 +150,10 @@ struct Fixture: View {
         host.cacheDisplay(in: host.bounds,to: bitmap)
         let color = bitmap.colorAt(x: bitmap.pixelsWide / 2,y: bitmap.pixelsHigh / 2)!.usingColorSpace(.deviceRGB)!
         precondition(directory.requests == 1 && color.greenComponent > max(color.redComponent, color.blueComponent) + 0.35, "Portrait requests \(directory.requests), color \(color)")
+        host.rootView = portrait("linked",full: true)
+        host.layoutSubtreeIfNeeded()
+        for _ in 0..<80 where !directory.requestedFullSize { try await Task.sleep(for: .milliseconds(25)) }
+        precondition(directory.requestedFullSize)
     }
 
     @MainActor static func checkPoll() throws {
