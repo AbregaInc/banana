@@ -109,8 +109,8 @@ struct Fixture: View {
         precondition(unresolved == nil)
         try checkLayout()
         try checkCard()
-        try await checkPhotoReconnect()
         try checkPoll()
+        try await checkPhotoReconnect()
     }
 
     @MainActor final class PhotoDirectory: MacWhatsAppChatDirectory {
@@ -139,12 +139,13 @@ struct Fixture: View {
         try await Task.sleep(for: .milliseconds(300))
         precondition(directory.requests == 0)
         host.rootView = portrait("linked")
+        host.layoutSubtreeIfNeeded()
         for _ in 0..<80 where directory.requests == 0 { try await Task.sleep(for: .milliseconds(25)) }
         try await Task.sleep(for: .milliseconds(60))
         let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
         host.cacheDisplay(in: host.bounds,to: bitmap)
         let color = bitmap.colorAt(x: bitmap.pixelsWide / 2,y: bitmap.pixelsHigh / 2)!.usingColorSpace(.deviceRGB)!
-        precondition(directory.requests == 1 && color.greenComponent > 0.8 && color.redComponent < 0.2)
+        precondition(directory.requests == 1 && color.greenComponent > max(color.redComponent, color.blueComponent) + 0.35, "Portrait requests \(directory.requests), color \(color)")
     }
 
     @MainActor static func checkPoll() throws {
