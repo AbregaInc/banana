@@ -2,7 +2,6 @@
 import Foundation
 import Combine
 
-/// A stable query against an immutable feed snapshot. Preparation and reads run off the UI lane.
 struct PodcastEpisodeQuery {
     private let snapshot: EpisodeSnapshot?
     private let newest: Bool
@@ -46,8 +45,6 @@ struct PodcastEpisodeQuery {
     }
 }
 
-/// The list has stable integer positions; only five decoded pages are kept. Native List owns
-/// row reuse, rather than replacing the entire list on a Next tap or retaining every episode.
 @MainActor
 final class PodcastEpisodeBrowser: ObservableObject {
     nonisolated static let pageSize = 100
@@ -89,8 +86,6 @@ final class PodcastEpisodeBrowser: ObservableObject {
         error = nil
         let requestedPage = focusedPage
         do {
-            // Stage only the viewport and its neighbours. Keep the old bounded snapshot
-            // visible until the replacement is ready, including across played/undo updates.
             let (query, prepared, focus) = try await Task.detached(priority: .userInitiated) {
                 let query = try PodcastEpisodeQuery(podcast: podcast, includingListened: includingListened, voiceOf: voiceOf)
                 let focus = min(requestedPage, max(0, (query.count - 1) / Self.pageSize))
@@ -130,8 +125,6 @@ final class PodcastEpisodeBrowser: ObservableObject {
             pending.removeValue(forKey: key)?.task.cancel()
         }
         await load(page)
-        // Prepare the following page before its first row is visible. Browsing backwards
-        // reloads the prior page on demand; no retained history is truncated.
         if (page + 1) * Self.pageSize < count { await load(page + 1) }
     }
 

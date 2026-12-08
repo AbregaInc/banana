@@ -24,6 +24,7 @@
 # push the three site files; optionally install on this Mac. Output: private/releases/beta-N/.
 # Never deploys the service: that is tools/release/deploy-service.sh.
 set -uo pipefail
+SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; ARGS=("$@")
 cd "$(dirname "$0")/../.."
 . tools/release/lib.sh
 
@@ -44,6 +45,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -f "$notes" ] || die "--notes-file FILE is required"
+release_from_main "$SELF" "${ARGS[@]}"
 version=${version:-$(last_release_version)}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no user version (pass --version)"
 [ -n "$feed_notes" ] || feed_notes=$(grep -v -e '^#' -e '^Source:' -e '^Released:' -e '^[[:space:]]*$' "$notes" | head -1 | sed -E 's/^[-*] +//')
@@ -52,11 +54,10 @@ export DRY_RUN
 if [ "$DRY_RUN" = 1 ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/ship-beta-$build.XXXXXX"); else OUT=private/releases/beta-$build; fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd -P)
 trap 'summary' EXIT
-say "Ship Beta $version ($build) from $(git rev-parse --short HEAD) on $(git branch --show-current)$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
+say "Ship Beta $version ($build) from $(git rev-parse --short HEAD) (origin/main)$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
 say "  feed notes: $feed_notes"
 say "  output: $OUT"
 
-# The build number first: a taken number should not cost a preflight.
 if require_clean_tree; then
   say "  checking build $build is the next free one"
   probe=$(mktemp -d "${TMPDIR:-/tmp}/plan-probe.XXXXXX")

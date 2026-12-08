@@ -1,7 +1,3 @@
-// Include from an ignored override that supplies DEVELOPMENT_TEAM and
-// BANANA_TEST_PROFILE_Banana. Scope development signing to the app: signing
-// resource-only Swift package bundles leaves development signatures behind when
-// Xcode exports the enclosing app with its distribution certificate.
 CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = Apple Development
 BANANA_TEST_SIGN_Banana = YES

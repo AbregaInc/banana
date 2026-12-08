@@ -49,8 +49,6 @@ def token():
 
 
 def image_part(path):
-    # Judges see the picture at about 2x points (long side 1600 px): small text stays legible,
-    # without the downscale blur that once cost a council half a point.
     small = pathlib.Path(tempfile.gettempdir()) / f"design-climb-{os.getpid()}-{path.parent.name}-{path.name}"
     subprocess.run(["sips", "-Z", "1600", str(path), "--out", str(small)], capture_output=True)
     data = base64.b64encode((small if small.exists() else path).read_bytes()).decode()
@@ -73,11 +71,11 @@ def provider_body(model, content, max_tokens):
 
 
 def reply_text(d):
-    if "choices" in d:                                    # chat completions
+    if "choices" in d:
         return d["choices"][0]["message"]["content"]
-    if d.get("type") == "message" and "content" in d:     # Anthropic messages
+    if d.get("type") == "message" and "content" in d:
         return "".join(c.get("text", "") for c in d["content"] if c.get("type") == "text")
-    if "output" in d:                                     # OpenAI responses
+    if "output" in d:
         return "".join(c.get("text", "") for o in d["output"] if o.get("type") == "message" for c in o.get("content", []))
     raise ValueError(str(d)[:400])
 
@@ -94,7 +92,7 @@ def ask(model, content, max_tokens=12000, attempts=3):
                 return reply_text(json.load(r))
         except urllib.error.HTTPError as e:
             last = f"{e.code} {e.read()[:400]!r}"
-        except Exception as e:  # network, timeout, malformed
+        except Exception as e:
             last = repr(e)
         time.sleep(4 * (attempt + 1))
     raise RuntimeError(f"{model}: {last}")
@@ -199,7 +197,7 @@ def pair(before, after, judges, device):
     if not names:
         sys.exit("no state pictured in both runs")
     rng = random.Random()
-    order = {s: rng.random() < 0.5 for s in names}   # True: A is the after picture
+    order = {s: rng.random() < 0.5 for s in names}
     content = [{"type": "text", "text": f"{brief}\n\n## OWNER-CALLS.md\n\n{calls}\n\n"
                 "## Blind comparison\nFor each state you get two versions, A and B, of the same screen in the same state. "
                 "They are in random order; do not assume either is newer. Judge which serves the person and the agent better "

@@ -1,15 +1,4 @@
 #!/bin/bash
-# Build a sandboxed direct-download app. Never installs or publishes it.
-#
-#   build.sh test      the isolated installer-test app
-#   build.sh release   archive and export the planned release (BANANA_RELEASE_PLAN)
-#   build.sh check     the release archive without a plan, checked and exported to a scratch
-#                      folder (tools/preflight.sh). BANANA_CHECK_VERSION / BANANA_CHECK_BUILD
-#                      name the version it stamps. The archive is kept in
-#                      .build/mac-distribution/check-CHANNEL/: `release` adopts it instead of
-#                      archiving again when it is the planned commit, version, build and feed
-#                      (xcodebuild archive starts from empty intermediates every time, so a
-#                      second archive is never incremental).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . tools/config.sh require
@@ -34,7 +23,6 @@ if [[ "$mode" == check ]]; then
   release_build=${BANANA_CHECK_BUILD:-$(sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\(.*\)"/\1/p' project.yml | head -1)}
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/banana-mac-$channel-check.XXXXXX")
   trap 'rm -rf "$scratch"' EXIT
-  # The export is thrown away; the archive and logs stay beside the derived data.
   log_dir=.build/mac-distribution/check-$channel archive=.build/mac-distribution/check-$channel/Banana.xcarchive
   export_dir=$scratch/export
   mkdir -p "$log_dir"
@@ -53,7 +41,6 @@ args=(-project Banana.xcodeproj -scheme "$scheme" -configuration Release
   "BANANA_UPDATE_FEED_URL=$BANANA_UPDATE_FEED_URL"
   "BANANA_UPDATE_PUBLIC_KEY=$BANANA_UPDATE_PUBLIC_KEY")
 if [[ "$mode" == test ]]; then
-  # Separate sandbox, preferences, keychain and URL schemes. No production cloud/service.
   banana_xcode "${args[@]}" build > private/mac-distribution/build-test.log 2>&1
   echo '.build/mac-distribution/Build/Products/Release/Banana Installer Test.app'
 else
@@ -80,7 +67,6 @@ want = {'BananaSourceCommit': sys.argv[2], 'CFBundleShortVersionString': sys.arg
 sys.exit(0 if info and all(info.get(k) == v for k, v in want.items()) else 1)
 PY
   then
-    # The preflight's archive of this exact commit, version, build and feed: the same build.
     python3 tools/mac-distribution/preserve_symbols.py "$archive"
     rm -rf "$archive"; mv "$checked" "$archive"
     echo "Adopted the preflight archive of $source_commit ($release_version, $release_build)" > "$log_dir/build-release.log"

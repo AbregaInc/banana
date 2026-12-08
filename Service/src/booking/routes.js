@@ -1,10 +1,3 @@
-// The booking host's routes (book.bananatheapp.com, beta-book.…), exactly as CONTRACT.md lists them.
-// Pages render through ./pages/index.js; the answers to the page's script are JSON. Every POST is
-// checked for its Origin; a guest cookie's POSTs also carry the page's CSRF token. Every failure of
-// a manage link is a plain 404, never logged.
-//
-// Never logged: names, emails, phone numbers, notes, links, handles.
-
 import { readText, TOO_LARGE } from "../body.js";
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
@@ -19,7 +12,7 @@ import { CONNECT_COOKIE, checkCode, cookieOptions, knownFor, endSession, forgetG
 import { codeEmail } from "./email.js";
 import { accessToken } from "../calendar.js";
 import { GoogleRefused } from "../google.js";
-import { base64url, constantTimeEqual, sha256Hex } from "../crypto.js";
+import { base64url, constantTimeEqual, newSessionToken, sha256Hex } from "../crypto.js";
 
 const DAY = 24 * 60 * MINUTE;
 const FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.events.freebusy";
@@ -29,7 +22,6 @@ const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-
 const HANDLE = /^[a-z0-9-]{3,30}$/;
 const SLUG = /^[a-z0-9-]{1,40}$/;
 
-/** Text as typed, checked: trimmed, control characters gone, at most `most` characters, or null. */
 export function clean(value, most, { lines = false } = {}) {
   if (value == null) return null;
   if (typeof value !== "string") return undefined;
@@ -41,23 +33,16 @@ export const validEmail = (s) => typeof s === "string" && s.length <= 254 && EMA
 
 const withTimeout = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(undefined), ms))]);
 
-/**
- * @param {import("../app.js").Deps & {email: any, limit: Function, turnstile: any, pageCache: any}} deps
- * @param {{vault: any, signer: any, push: Function}} shared
- */
 export function bookingApp(deps, { vault, signer, push }) {
   const config = deps.config;
   const ctx = { deps, vault, signer, config, push };
   const app = new Hono();
-  // The pages load with the first booking request, so nothing in them can stop the API from starting.
   let pages = null;
   app.use("*", async (c, next) => {
     pages ??= await import("./pages/index.js");
     await next();
   });
 
-  // The client's address: Cloudflare's header on Workers; on Node the socket's peer (deps.clientIp),
-  // or x-forwarded-for only where TRUST_FORWARDED_FOR says a proxy in front sets it.
   const ipOf = (c) => deps.clientIp?.(c)
     ?? (config.trustForwardedFor ? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() : null)
     ?? c.req.header("cf-connecting-ip") ?? "local";
@@ -88,8 +73,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     try { const v = JSON.parse(text || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; }
   }
 
-  // POSTs come from our own pages only: the Origin must be the booking host's. With a guest cookie
-  // the page's CSRF token must come too (the cookie is SameSite=Lax as well).
   app.use("*", async (c, next) => {
     if (c.req.method === "POST") {
       const origin = c.req.header("origin");
@@ -103,24 +86,17 @@ export function bookingApp(deps, { vault, signer, push }) {
     }
     await next();
   });
-  /** The browser's guest session, read once per request. */
   const guestFor = async (c) => {
     if (c.get("guest") === undefined) c.set("guest", await guestOf(deps, c));
     return c.get("guest");
   };
 
-  /**
-   * What came from Google (a Banana person's busy times, a free/busy grant) is read only by a
-   * browser that proved that Google account, by its `sub`. The email is not the key: an address
-   * can change hands, and an emailed code proves the address only.
-   */
   const personStillLinked = async (guest) => Boolean(guest.sub && guest.guest?.personAccountId && await deps.db.first(
     "SELECT 1 AS yes FROM google_links WHERE account_id = ? AND sub = ? AND status <> 'unlinked'", guest.guest.personAccountId, guest.sub));
   const grantOf = (guest) => (guest.sub
     ? deps.db.first("SELECT sub, refresh_token, status FROM guest_grants WHERE account_id = ? AND sub = ? AND status = 'ok'", guest.accountId, guest.sub)
     : null);
 
-  /** A verified guest's upcoming times, across hosts. */
   async function upcomingOf(guest) {
     if (!guest?.verifiedAt) return [];
     const rows = await deps.db.all(
@@ -135,11 +111,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     })));
   }
 
-  /**
-   * A connected guest's busy time over the host's horizon: the Banana person's own snapshot, or
-   * their free/busy grant read now (bounded: the page asks /slots again when it isn't back in time),
-   * or the signed busy the connect callback handed over.
-   */
   async function guestBusy(c, guest, horizon, { wait = true } = {}) {
     const sealed = c.req.query("fb");
     if (sealed) {
@@ -166,25 +137,17 @@ export function bookingApp(deps, { vault, signer, push }) {
   }
 
   const hostView = (host) => ({ handle: host.handle, name: host.name, photoUrl: null });
-  /** Whether email can be sent at all: without a provider there are no codes and no "we emailed you". */
   const emailOn = () => deps.email?.enabled === true;
 
-  /** The connect link for a guest who hasn't one working yet. */
   async function connectFor(guest, returnTo) {
     if (!config.googleClientId) return null;
     if (guest?.verifiedAt && (await personStillLinked(guest) || await grantOf(guest))) return null;
     return { url: `/b/connect?return=${encodeURIComponent(returnTo)}` };
   }
 
-  // ---- the pages ----
-
-  // ---- the page cache: for a browser that carries no guest, keyed by the page, the zone, the
-  // locale and the host's version (its snapshot, its types, its latest booking change), so any
-  // booking or edit makes a new key. Looked up before the host is read at all.
   const VERSION_SQL = `SELECT s.computed_at, s.types_at, h.updated_at AS handle_at, (SELECT MAX(b.updated_at) FROM bookings b WHERE b.account_id = h.account_id) AS changed
     FROM booking_handles h LEFT JOIN busy_snapshot s ON s.account_id = h.account_id WHERE h.handle = ?`;
 
-  /** The cache key for this request's page, or null when it isn't one to cache. */
   async function cacheKey(c, handle) {
     if (!deps.pageCache || c.req.query("fb") || (await guestFor(c))) return null;
     const v = await (deps.replica ?? deps.db).first(VERSION_SQL, handle);
@@ -193,7 +156,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     return `${c.req.path}|${zone}|${localeOf(c)}|${v.computed_at}.${v.types_at ?? 0}.${v.handle_at ?? 0}.${v.changed ?? 0}`;
   }
 
-  /** A cached page: fresh is served, stale is served and rendered again after the answer. */
   async function fromCache(c, key, rerender) {
     const entry = key ? await deps.pageCache.get(key).catch(() => null) : null;
     const age = cacheAge(entry, deps.now());
@@ -202,7 +164,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     return page(c, withFreshNonce(entry, deps.random), [`cache;desc=${age}`]);
   }
 
-  /** The times page for one type. */
   async function timesPage(c, host, type, key) {
     const t0 = Date.now();
     const guest = await guestFor(c);
@@ -225,7 +186,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     return out;
   }
 
-  /** The rate limit, then the cache, then the host. {limited} | {cached: Response} | {host, key} | null. */
   async function hostPage(c, handle, { cache = false } = {}) {
     if (!HANDLE.test(handle)) return null;
     if (!(await deps.limit("slots", ipOf(c)))) return { limited: true };
@@ -243,7 +203,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     c.set("dbTime", Date.now() - t0);
     return host ? { host, key } : null;
   }
-  /** The type a page shows: the slug's, or the only active one. */
   const pickType = (host, slug) => {
     if (!host) return null;
     if (slug) return host.types.find((x) => x.slug === slug) ?? null;
@@ -254,7 +213,6 @@ export function bookingApp(deps, { vault, signer, push }) {
   async function notTakingPage(c, host, type) {
     const why = type ? refusal(host, type) : "unknown";
     if (why === "unknown" || why === "no_writer") {
-      // Told once a day: a link Google refused, a calendar Banana can't read, nowhere to write.
       const t = deps.now();
       const told = await deps.db.run("UPDATE busy_snapshot SET told_at = ? WHERE account_id = ? AND (told_at IS NULL OR told_at < ?)", t, host.account, t - DAY);
       if (told.changes) deps.defer(pushHost(ctx, host.account, "Someone tried to book you: reconnect Google Calendar in Banana to take bookings", `bk-refused-${host.account.slice(0, 20)}`));
@@ -278,7 +236,7 @@ export function bookingApp(deps, { vault, signer, push }) {
     }
     if (refusal(host, active[0]) === "unknown") return notTakingPage(c, host, null);
     const guest = await guestFor(c);
-    const types = active.map((x) => typeView(x, refusal(host, x) ? null : slotsOf(host, x)[0] ?? null, host.now));
+    const types = active.map((x) => typeView(x, refusal(host, x) ? null : slotsOf(host, x, {firstOnly:true})[0] ?? null, host.now));
     return page(c, pages.profile({ host: hostView(host), types, guest: await guestView(deps, guest, { upcoming: await upcomingOf(guest) }),
       zone: zoneOfRequest(c, guest) ?? zoneOf(active[0], host.now), locale: localeOf(c), canEmail: emailOn() }), [`db;dur=${c.get("dbTime") ?? 0}`]);
   });
@@ -295,7 +253,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     return timesPage(c, host, type, key);
   });
 
-  // For a page left open: the slots again, and a connected guest's busy (CONTRACT.md).
   app.get("/:handle{[a-z0-9-]{3,30}}/:slug{[a-z0-9-]{1,40}}/slots", async (c) => {
     const found = await hostPage(c, c.req.param("handle"));
     if (!found) return json(c, { error: "not_found" }, 404);
@@ -309,8 +266,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     c.header("cache-control", guest ? "private, no-store" : "public, max-age=30");
     return c.json({ slots: slotsOf(host, type), busy });
   });
-
-  // ---- book ----
 
   app.post("/:handle{[a-z0-9-]{3,30}}/:slug{[a-z0-9-]{1,40}}/book", async (c) => {
     const ip = ipOf(c);
@@ -330,7 +285,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     const type = host?.types.find((x) => x.slug === c.req.param("slug"));
     if (!host || !type) return json(c, { error: "not_found" }, 404);
     const guest = await guestFor(c);
-    // A zone the browser got wrong falls back to the guest's or the request's, then the type's: never UTC.
     const zone = canonicalZone(body.zone) ?? zoneOfRequest(c, guest) ?? zoneOf(type, host.now);
     if (refusal(host, type)) return json(c, { error: "not_taking" }, 409);
     const place = type.places.find((p) => p.id === body.place) ?? (body.place == null ? type.places[0] : null);
@@ -338,16 +292,14 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (place.kind === "phone_host_calls" && !phone) return json(c, { field: "phone", error: "required" }, 400);
 
     const input = { key, start: body.start, email, name, phone: phone ?? null, note: note ?? null, zone, place };
-    // A retry of a post that got through: the same booking, whatever has happened since.
-    const seen = await findRetry(ctx, input);
-    if (seen) return json(c, { booking: await bookingView(ctx, seen) });
+    const retry = async row => (guest?.hash && row.booked_session_hash === guest.hash) || (guest?.verifiedAt && guest.guest?.email === row.guest_email)
+      ? json(c, {booking:await bookingView(ctx,row)}) : json(c,{taken:true,nearest:[]},409);
+    const seen = await findRetry(ctx, host.account, type.id, input);
+    if (seen) return retry(seen);
 
-    // Turnstile is for a browser we don't know; one that booked with this email before books with a
-    // tap. Another email from a remembered browser is a first time again.
     const known = knownFor(guest, email);
     if (!known && !(await deps.turnstile.verify(body.turnstile, ip))) return json(c, { field: "turnstile", error: "turnstile" }, 400);
 
-    // The hourly and daily limits, beyond the binding's minute.
     const t = deps.now();
     const ipHash = await signer.ip(ip);
     const [byIp, byHost] = await Promise.all([
@@ -356,44 +308,34 @@ export function bookingApp(deps, { vault, signer, push }) {
     ]);
     if (Number(byIp?.n) >= 10 || Number(byHost?.n) >= 50) return json(c, { error: "rate" }, 429);
 
-    // A guest who already has a time with this host is asked first (move it here, or book this one
-    // too), but only one who has shown it is them: a browser that proved the email, or the browser
-    // that booked that time. Anyone else who types an address books as anyone does, and the page
-    // says nothing about the address's other times: those go only to the address, in the
-    // confirmation email.
     if (body.also !== true) {
       const mine = await ownUpcoming(guest, host, email);
       if (mine) return json(c, { existing: mine }, 409);
     }
-    const result = await reserve(ctx, host, type, { ...input, guestAccount: null, ipHash });
+    const token = guest ? null : newSessionToken(deps.random);
+    const browserHash = guest?.hash ?? await sha256Hex(token);
+    const result = await reserve(ctx, host, type, { ...input, browserHash, guestAccount: null, ipHash });
     if (result.kind === "taken" || result.kind === "full") return json(c, { taken: true, nearest: result.nearest ?? [] }, 409);
     const row = result.row;
-    if (result.fresh) {
-      // The guest's account only once the time is theirs. Its name and phone change only from a
-      // browser that typed this email before; a stranger typing someone's email changes nothing.
+    if (!result.fresh) return retry(row);
+    {
       const guestId = guest?.verifiedAt && guest.guest?.email === email ? guest.accountId
         : await guestAccount(deps, email, { name, phone, zone, update: Boolean(known) });
       await deps.db.run("UPDATE bookings SET guest_account_id = ? WHERE id = ?", guestId, row.id);
       row.guest_account_id = guestId;
       deps.defer(complete(ctx, row.id, { first: true }).catch((error) => console.log(`booking: complete failed (${error.name})`)));
     }
-    // Remember this browser: what it typed fills the next form.
     const profile = { name, email, phone: phone ?? null, zone };
     if (guest) await rememberProfile(deps, guest.hash, profile);
-    else await startSession(deps, c, row.guest_account_id, { profile, verified: false });
+    else await startSession(deps, c, row.guest_account_id, { profile, verified: false, token });
     return json(c, { booking: await bookingView(ctx, row) });
   });
 
-  /**
-   * The soonest upcoming time this browser may be told about for `email` with `host`, as
-   * {start, end, title, manage}; null when there is none, or the browser hasn't shown it is the
-   * email's owner (proved it, or booked that time itself).
-   */
   async function ownUpcoming(guest, host, email) {
     if (!guest) return null;
     const proved = Boolean(guest.verifiedAt && guest.guest?.email === email);
-    const times = await upcomingWith(ctx, host.account, email);
-    const shown = times.find(({ row }) => proved || (row.guest_account_id === guest.accountId && guest.profile?.email === email));
+    if (!proved && !guest.hash) return null;
+    const [shown] = await upcomingWith(ctx, host.account, email, { browserHash: proved ? null : guest.hash, limit: 1 });
     if (!shown) return null;
     return { start: new Date(Number(shown.row.start_at)).toISOString(), end: new Date(Number(shown.row.end_at)).toISOString(),
       title: shown.row.type_title, manage: shown.ref };
@@ -406,7 +348,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (!id) return json(c, { error: "not_found" }, 404);
     const done = await undo(ctx, id);
     if (done === "undone") return c.body(null, 204);
-    // A move's old time went in the moment between: the new time stands, and the answer says so.
     if (done === "taken") {
       const row = await deps.db.first("SELECT * FROM bookings WHERE manage_id = ?", id);
       return json(c, { error: "taken", kept: true, booking: await bookingView(ctx, row) }, 409);
@@ -414,9 +355,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     return json(c, { error: "too_late" }, 409);
   });
 
-  // ---- manage ----
-
-  /** The booking a manage reference names, or null (any failure is the same 404). */
   async function managed(ref) {
     const id = await signer.openManage(ref);
     if (!id) return null;
@@ -444,7 +382,6 @@ export function bookingApp(deps, { vault, signer, push }) {
       csrf: await signer.csrf(guest?.hash), zone, locale: localeOf(c), canEmail: emailOn() }));
   });
 
-  // The follow-up after a booking: has the invite gone, is the Meet link there (CONTRACT.md).
   app.get("/m/:ref/state", async (c) => {
     const row = await managed(c.req.param("ref"));
     if (!row) return json(c, { error: "not_found" }, 404);
@@ -495,8 +432,6 @@ export function bookingApp(deps, { vault, signer, push }) {
       "cache-control": "no-store", "referrer-policy": "no-referrer" } });
   });
 
-  // ---- guests: the code, Google, Forget me ----
-
   const safeReturn = (r) => (typeof r === "string" && /^\/[A-Za-z0-9/_.-]{0,200}$/.test(r) && !r.startsWith("//") ? r : "/");
 
   app.get("/b/code", async (c) => {
@@ -507,10 +442,6 @@ export function bookingApp(deps, { vault, signer, push }) {
       turnstileSiteKey: config.turnstileSiteKey || null }));
   });
 
-  // Always 204 for a valid email: whether it is known is nobody's business. A code is mail to an
-  // address the request names (and a lookup of its domain by the mail provider), so a browser we
-  // don't know passes Turnstile first, as a booking does; one that booked or proved this email
-  // before asks with a tap. The address's own limit stays silent; the browser's says "rate".
   app.post("/b/code", async (c) => {
     if (!emailOn()) return json(c, { error: "unavailable" }, 404);
     const ip = ipOf(c);
@@ -537,11 +468,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     return c.body(null, 204);
   });
 
-  /**
-   * A guest who is also a Banana person: their own calendars count. Only for a proven Google
-   * account: the person is the one that `sub` belongs to, and when it belongs to none, a link the
-   * guest account carried before goes.
-   */
   async function linkPerson(account, sub) {
     const person = await deps.db.first("SELECT account_id FROM google_links WHERE sub = ? AND status <> 'unlinked'", sub);
     await deps.db.run("UPDATE guests SET person_account_id = ? WHERE account_id = ?", person?.account_id ?? null, account);
@@ -559,7 +485,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     return page(c, pages.forget({ guest: await guestView(deps, guest), upcomingCount: Number(n?.n ?? 0), csrf: await signer.csrf(guest.hash) }));
   });
 
-  // "Not you?": this browser forgets who it was. The guest's account and times stay.
   app.post("/b/not-me", async (c) => {
     const guest = await guestFor(c);
     if (guest) await deps.db.run("DELETE FROM sessions WHERE token_hash = ? AND kind = 'guest'", guest.hash);
@@ -571,7 +496,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     const guest = await guestFor(c);
     if (!guest) return c.body(null, 204);
     if (!guest.verifiedAt) {
-      // Not proven: this browser forgets, the guest's account stays for its owner.
       await deps.db.run("DELETE FROM sessions WHERE token_hash = ? AND kind = 'guest'", guest.hash);
     } else {
       await forgetGuest(deps, vault, guest.accountId);
@@ -580,16 +504,11 @@ export function bookingApp(deps, { vault, signer, push }) {
     return c.body(null, 204);
   });
 
-  // Google: one tap to read the guest's free/busy. Offline access is asked only when no grant is held.
   app.get("/b/connect", async (c) => {
     if (!config.googleClientId) return notFound(c);
     const guest = await guestFor(c);
     const returnTo = safeReturn(c.req.query("return"));
-    // PKCE (S256): the verifier stays in this browser's cookie; the state carries only its hash, so a
-    // code taken from the redirect is useless without the cookie.
     const verifier = base64url(deps.random(32));
-    // A grant is held when this browser's Google account has one, or (not proven yet) the guest
-    // account has any: then Google is asked only who this is, and the callback checks it is them.
     const held = guest?.verifiedAt ? await deps.db.first(
       "SELECT 1 AS x FROM guest_grants WHERE account_id = ? AND status = 'ok' AND (? IS NULL OR sub = ?)", guest.accountId, guest.sub, guest.sub) : null;
     const state = await signer.seal("connect", { r: returnTo, n: await sha256Hex(verifier) }, deps.now() + 10 * MINUTE);
@@ -611,7 +530,7 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (!state || !verifier || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier) || !constantTimeEqual(String(state.n), await sha256Hex(verifier))) return notFound(c);
     const back = safeReturn(state.r);
     const code = c.req.query("code");
-    if (!code || code.length > 2048) return c.redirect(back, 303);   // they said no: back to the times
+    if (!code || code.length > 2048) return c.redirect(back, 303);
     let who;
     try { who = await deps.google.exchangeCode(code, { redirectUri: `${config.bookUrl}/b/connect/callback`, codeVerifier: verifier }); }
     catch (error) { console.log(`booking: connect exchange failed (${error.name})`); return c.redirect(back, 303); }
@@ -628,7 +547,6 @@ export function bookingApp(deps, { vault, signer, push }) {
     }
     const guest = await guestFor(c);
     const hash = await startSession(deps, c, account, { profile: { ...(guest?.profile ?? {}), email: who.email, name: guest?.profile?.name ?? who.name }, verified: true, sub: who.sub });
-    // No grant to keep (Google left the refresh token out): this once, the busy goes back in the link.
     const granted = await deps.db.first("SELECT 1 AS x FROM guest_grants WHERE account_id = ? AND sub = ? AND status = 'ok'", account, who.sub);
     if (!granted && scoped && who.accessToken) {
       try {

@@ -1,10 +1,7 @@
 import XCTest
 
-/// Banana's snooze labels (MAIL-ENGINE 8): the name, its time, and the three rules any device or
-/// Banana Cloud may run. Every rule is a desired end state, so running one twice is one change.
 final class BananaLabelRulesTests: XCTestCase {
     private let account = "noor@plan.example"
-    /// 2026-11-07 09:00:00 UTC.
     private let nine = Date(timeIntervalSince1970: 1_794_042_000)
     private func ms(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
 
@@ -27,8 +24,6 @@ final class BananaLabelRulesTests: XCTestCase {
         }
     }
 
-    // MARK: The name
-
     func testTheTimeIsRoundedUpToFiveMinutesInUTC() {
         XCTAssertEqual(BananaLabelRules.snoozedName(until: nine), "Banana/Snoozed/20261107T0900Z")
         XCTAssertEqual(BananaLabelRules.snoozedName(until: nine.addingTimeInterval(1)), "Banana/Snoozed/20261107T0905Z")
@@ -49,8 +44,6 @@ final class BananaLabelRulesTests: XCTestCase {
         }
     }
 
-    // MARK: State
-
     func testSeveralSnoozesMeanTheLatestAndTheBinIsNotCounted() {
         let early = BananaLabelRules.snoozedName(until: nine), late = BananaLabelRules.snoozedName(until: nine.addingTimeInterval(3600))
         let state = BananaLabelRules.state([
@@ -63,15 +56,11 @@ final class BananaLabelRulesTests: XCTestCase {
         XCTAssertFalse(state.isBack)
     }
 
-    // MARK: Rule 1, wake
-
     func testAWakeIsDueAtItsTimeAndNotBefore() {
         let name = BananaLabelRules.snoozedName(until: nine)
         let thread = [message("a", 1, labels: [], banana: [name: "L1"]), message("b", 2, labels: [], banana: [name: "L1"])]
         XCTAssertTrue(BananaLabelRules.due(thread, account: account, ids: [:], now: ms(nine) - 1).isEmpty)
         let due = BananaLabelRules.due(thread, account: account, ids: ["Banana/Returned": "R"], now: ms(nine))
-        // INBOX (and unread) on the last message, Returned with it in the same request, and on every
-        // other message that carries the snooze: the INBOX message first.
         XCTAssertEqual(due.first?.messageID, "b")
         XCTAssertEqual(Set(due.filter { $0.messageID == "b" }.map(\.labelRef)), ["INBOX", "UNREAD", "R"])
         XCTAssertEqual(due.filter { $0.messageID == "a" }.map(\.labelRef), ["R"])
@@ -93,26 +82,20 @@ final class BananaLabelRulesTests: XCTestCase {
         let first = BananaLabelRules.due(thread, account: account, ids: ["Banana/Returned": "R"], now: ms(nine) + 60_000)
         XCTAssertFalse(first.isEmpty)
         thread = applying(first, to: thread, names: names)
-        // Woken: back, unread, still carrying its time; nothing more is due, now or later.
         XCTAssertTrue(BananaLabelRules.state(thread).isBack)
         XCTAssertEqual(BananaLabelRules.state(thread).returnedAt, ms(nine))
         XCTAssertTrue(BananaLabelRules.due(thread, account: account, ids: ["Banana/Returned": "R"], now: ms(nine) + 600_000).isEmpty)
     }
-
-    // MARK: Rule 2, back early
 
     func testAReplyDuringTheSnoozeEndsIt() {
         let name = BananaLabelRules.snoozedName(until: nine)
         let thread = [message("a", 1, labels: [], banana: [name: "L1"]), message("reply", 2, labels: ["INBOX", "UNREAD"])]
         let due = BananaLabelRules.due(thread, account: account, ids: [:], now: ms(nine) - 3_600_000)
         XCTAssertEqual(due, [Assertion(account: account, messageID: "a", labelRef: "L1", want: false, origin: .rule)])
-        // And at its time nothing wakes: it is already in the inbox.
         let after = applying(due, to: thread, names: ["L1": name])
         XCTAssertTrue(BananaLabelRules.due(after, account: account, ids: [:], now: ms(nine) + 1).isEmpty)
         XCTAssertNil(BananaLabelRules.state(after).wakeAt)
     }
-
-    // MARK: Rule 5, left the inbox after coming back
 
     func testArchivedAfterComingBackLeavesNothingToFire() {
         let name = BananaLabelRules.snoozedName(until: nine)
@@ -128,8 +111,6 @@ final class BananaLabelRulesTests: XCTestCase {
         let due = BananaLabelRules.due(thread, account: account, ids: [:], now: ms(nine) + 1)
         XCTAssertEqual(due, [Assertion(account: account, messageID: "a", labelRef: "L1", want: false, origin: .rule)])
     }
-
-    // MARK: The changes he makes
 
     func testSnoozeNamesTheLabelUntilGmailHasItThenUsesItsID() throws {
         let thread = [message("a", 1, labels: ["INBOX"]), message("b", 2, labels: ["INBOX", "UNREAD"])]
@@ -163,12 +144,9 @@ final class BananaLabelRulesTests: XCTestCase {
             XCTAssertEqual(Set(result.filter { $0.labelRef == "L1" }.map(\.messageID)), ["a", "b"], "\(change)")
             XCTAssertTrue(result.filter { $0.labelRef == "L1" }.allSatisfy { !$0.want })
         }
-        // Marking read touches nothing of the snooze.
         let read = try OutboxRules.assertions(for: .read(true), account: account, messages: thread, asOf: 2)
         XCTAssertFalse(read.contains { $0.labelRef == "L1" })
     }
-
-    // MARK: Where it shows
 
     func testSnoozedIsListedSoonestFirstAndBackFromSnoozeSortsAtItsTime() {
         let soon = BananaLabelRules.snoozedName(until: nine), later = BananaLabelRules.snoozedName(until: nine.addingTimeInterval(3600))

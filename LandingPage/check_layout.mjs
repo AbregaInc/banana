@@ -1,4 +1,3 @@
-// Headless layout/navigation checks; no desktop windows or native app/device work.
 import { chromium } from 'playwright-core';
 import { mkdirSync,writeFileSync } from 'node:fs';
 const base=process.argv[2] || 'http://127.0.0.1:8897';

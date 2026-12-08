@@ -59,7 +59,6 @@ import Foundation
         try await relaunched.acknowledge(first.id)
         check(try await CalendarMoveJournal(directory: root).pending().isEmpty, "ack persists")
 
-        // Concurrent callers serialize through the actor and never replace one another.
         let batch = (1...100).map { intent($0) }
         try await withThrowingTaskGroup(of: Void.self) { group in
             for entry in batch { group.addTask { try await journal.enqueue(entry) } }
@@ -68,7 +67,6 @@ import Foundation
         check(try await journal.pending() == batch, "concurrent enqueue and ordering")
         check(try await CalendarMoveJournal(directory: root).pending() == batch, "batch relaunch")
 
-        // Malformed and identity-mismatched bytes remain intact, including on acknowledge.
         let file = root.appendingPathComponent("pending-calendar-moves/\(first.id.uuidString).json")
         let corrupt = Data("incomplete record".utf8)
         try corrupt.write(to: file)
@@ -82,13 +80,11 @@ import Foundation
         catch CalendarMoveJournal.JournalError.malformedRecord { checks += 1 }
         try FileManager.default.removeItem(at: file)
 
-        // An unavailable storage location must fail before any caller may start a write.
         let blocked = root.appendingPathComponent("not-a-directory")
         try Data([0]).write(to: blocked)
         do { try await CalendarMoveJournal(directory: blocked).enqueue(first); fatalError("accepted unwritten intent") }
         catch { checks += 1 }
 
-        // Record all samples. These are journal costs, not input-to-visible measurements.
         var samples: [Double] = []
         for n in 101...200 {
             let start = ContinuousClock.now

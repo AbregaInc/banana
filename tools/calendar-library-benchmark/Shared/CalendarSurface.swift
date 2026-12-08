@@ -14,8 +14,6 @@ final class TimelineDocument: PlatformView {
     #endif
 }
 
-// Native scroll containers move this surface without recomputing event geometry.
-// Views are retained through an overscan band; scroll ticks inside it perform no reconciliation.
 @MainActor
 final class CalendarSurface: PlatformView {
     static let timelineHeight: CGFloat = 1920
@@ -84,8 +82,6 @@ final class CalendarSurface: PlatformView {
     var onSelect: ((String) -> Void)?
     #if !os(iOS)
     override var isFlipped: Bool { true }
-    // Native bitmap sublayers already own all pixels. The optional AppKit updateLayer
-    // path avoids asking draw(_:) to allocate/clear an otherwise empty backing image.
     override var wantsUpdateLayer: Bool { optimizations.nativeLayerUpdates }
     override func updateLayer() {
         if optimizations.nativeLayerUpdates { surfaceLayerUpdates += 1; layer?.contents = nil }
@@ -131,7 +127,6 @@ final class CalendarSurface: PlatformView {
     }
 
     func expectedVisibleIDs(_ viewport: CGRect) -> Set<String> {
-        // Independent brute-force oracle; used outside measured work, never by rendering.
         Set(days.enumerated().flatMap { day, geometry in
             geometry.placements.filter { frame(for: $0, day: day).intersects(viewport) }
                 .map { "\(day):\($0.id)" }
@@ -184,7 +179,6 @@ final class CalendarSurface: PlatformView {
             return
         }
         if optimizations.renderer == "canvas" {
-            // Reuse prepared glyph runs across viewport updates; retain only this working set.
             if optimizations.textCache {
                 textClock += 1
                 for key in wanted.keys {
@@ -223,7 +217,6 @@ final class CalendarSurface: PlatformView {
             if cell.frame != rect { cell.frame = rect }
         }
         for cell in retired { cell.removeFromSuperview(); pool.append(cell) }
-        // Bound spare view retention independently of how many dense pages were visited.
         if pool.count > 64 { pool.removeLast(pool.count - 64) }
     }
 
@@ -231,11 +224,8 @@ final class CalendarSurface: PlatformView {
         textGeneration += 1; textWork?.cancel(); rasterWork?.cancel()
         pool.removeAll(); textLines.removeAll(); textAges.removeAll()
         retiredAccessibilityPages.removeAll()
-        // Keep the active presentation visible. A memory warning evicts speculative work,
-        // not the user's current page; rebuild on the next install without a blank interval.
         rasterCache.clear(); currentRasterKey = nil
         tiles.evict()
-        // Invalidate cached grid pixels for the recovery probe; the native view redraws them.
         if let gridView { gridView.invalidate(); gridInvalidations += 1 }
     }
     private func trimTextCache() {
@@ -271,8 +261,6 @@ final class CalendarSurface: PlatformView {
                 let duration = next.timeIntervalSince(date)
                 let from = max(0, covered.minY / Self.timelineHeight)
                 let to = min(1, covered.maxY / Self.timelineHeight)
-                // Match the destination's overscan band. Preparing invisible titles can evict
-                // the active/next-page working set before input arrives at high density.
                 let events = store.day(date).filter {
                     !optimizations.viewportTextPreload ||
                     $0.intersects(dayStart: date, duration: duration, from: from, to: to)
@@ -284,7 +272,7 @@ final class CalendarSurface: PlatformView {
             }
         }
         let token = textGeneration
-        let style = preparedTextStyle // Immutable CoreText font + CGColor, prepared on main.
+        let style = preparedTextStyle
         let work = Task.detached(priority: .utility) {
             var prepared: [(String, PreparedText)] = []
             for (key, label) in labels {
@@ -314,13 +302,9 @@ final class CalendarSurface: PlatformView {
         let start = DispatchTime.now().uptimeNanoseconds
         defer { accessibilityWorkMS += Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000 }
         guard optimizations.accessibilityReuse else { rebuildAccessibility(); return }
-        // Never recycle an AX object for another event: assistive clients may retain it.
-        // The optional page cache retains bounded, inactive objects for the same IDs.
         var membershipChanged = false
         if optimizations.accessibilityPageCache, accessibilityPage != days.map(\.date) {
             let dates = days.map(\.date)
-            // Take the requested page before adding the page being retired, so eviction
-            // cannot discard a hit that was already available at the start of this update.
             let restored: [String: NativeAccessibilityEvent]
             if let index = retiredAccessibilityPages.firstIndex(where: { $0.dates == dates }) {
                 restored = retiredAccessibilityPages.remove(at: index).elements
@@ -355,8 +339,6 @@ final class CalendarSurface: PlatformView {
         }
         #if os(iOS)
         if optimizations.accessibilityLazy {
-            // Native UIAccessibilityContainer supplies the same complete ordered element set,
-            // but objects are materialized only when an assistive client requests them.
             for (key, element) in accessibilityByID {
                 if element.activate == nil {
                     element.activate = { [weak self] in self?.selectedID = key; self?.onSelect?(key) }
@@ -398,8 +380,6 @@ final class CalendarSurface: PlatformView {
                 accessibilityCreatedElements += 1
                 membershipChanged = true
             }
-            // A retained reference never changes event identity. Off-page objects are inert;
-            // restoring that same event makes its action available again.
             if element.activate == nil {
                 element.activate = { [weak self] in self?.selectedID = key; self?.onSelect?(key) }
                 if optimizations.accessibilityPageCache {
@@ -461,7 +441,6 @@ final class CalendarSurface: PlatformView {
     private func rebuildAccessibility() {
         for element in virtualElements { element.activate = nil }
         accessibilityCreatedElements += presentations.count
-        // Virtual accessibility children preserve event discoverability without one native view per event.
         #if os(iOS)
         virtualElements = presentations.keys.sorted().map { key in
             let element = NativeAccessibilityEvent(accessibilityContainer: self)
@@ -516,7 +495,6 @@ final class CalendarSurface: PlatformView {
             gridView!.invalidate(); gridInvalidations += 1
         }
     }
-    // Both variants use exactly the same grid drawing implementation.
     func drawGrid(_ dirtyRect: CGRect) {
         let gridStart = DispatchTime.now().uptimeNanoseconds
         #if os(iOS)
@@ -547,8 +525,6 @@ final class CalendarSurface: PlatformView {
     override func draw(_ dirtyRect: CGRect) {
         surfaceDrawPasses += 1
         if optimizations.renderer == "raster" || optimizations.renderer == "tiles" { return }
-        // Transparent native backing is cleared by the framework. Explicit CGContext.clear
-        // would erase the grid underneath when AppKit flattens the hierarchy for capture.
         if !optimizations.splitGrid { drawGrid(dirtyRect) }
         guard optimizations.renderer == "canvas" else { return }
         #if os(iOS)
@@ -564,7 +540,6 @@ final class CalendarSurface: PlatformView {
             drawnIDs.insert(key)
             context.setFillColor(presentationDetails[key].map { FixturePalette.fills[$0.calendarIndex] } ?? fill)
             context.addPath(CGPath(roundedRect: rect, cornerWidth: min(3, rect.width / 2), cornerHeight: min(3, rect.height / 2), transform: nil)); context.fillPath()
-            // Clip exactly as an event cell does, including narrow overlap columns.
             context.saveGState(); context.clip(to: rect)
             context.textMatrix = .identity
             context.translateBy(x: rect.minX + 3, y: rect.minY + 14)
@@ -601,7 +576,6 @@ final class CalendarSurface: PlatformView {
     private func installRasterIfNeeded() {
         let key = RasterKey(dates: days.map(\.date), width: bounds.width, scale: rasterScale)
         if currentRasterKey == key {
-            // install() clears coverage even for a same-date recovery/reselection.
             drawnIDs = currentRasterIDs
             return
         }
@@ -707,8 +681,6 @@ final class NativeEventCell: UIControl {
 #else
 @MainActor
 private final class NativeAccessibilityEvent: NSAccessibilityElement {
-    // Optional native getter implementation avoids writing duplicate framework
-    // property storage. Identity/label remain tied to one event for this object's life.
     var storedProperties = false
     var eventLabel = ""
     override func accessibilityLabel() -> String? { storedProperties ? eventLabel : super.accessibilityLabel() }

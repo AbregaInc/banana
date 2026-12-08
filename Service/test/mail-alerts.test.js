@@ -1,6 +1,3 @@
-// Incoming mail banner APNs alerts (Option A): direct alert pushes from the mailbox worker,
-// eligibility & suppression rules, burst coalescing, cross-device clear, and zero plaintext in SQLite.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, pushToken, HOUR } from "./helpers.js";
@@ -14,7 +11,6 @@ async function setupMailbox({ gmailDate } = {}) {
   s.deps.sleep = async (ms) => s.advance(ms);
   const gmail = fakeGmail({ email: EMAIL });
   if (gmailDate !== undefined) {
-    // Bump fakeGmail's clock forward by overriding add() timestamps after creation below.
   }
   Object.assign(s.google, { mailRead: gmail.mailRead, mailMessage: gmail.mailMessage, mailMutation: gmail.mailMutation });
   s.google.person("noor", "sub-noor", EMAIL);
@@ -164,11 +160,9 @@ test("new email sends alert only to mailAlerts devices, stores zero plaintext, a
   assert.equal(alerts[0].payload.aps.alert.title, "Alex River");
   assert.equal(alerts[0].payload.aps.alert.subtitle, "Confidential Quarter Three Targets");
 
-  // Silent mail wake goes to mail + mailAlerts devices, never stable.
   const silent = sent.filter((p) => p.payload.b?.k === "mail");
   assert.deepEqual(silent.map((p) => p.token).sort(), [pushToken(1), pushToken(2)].sort());
 
-  // Privacy invariant: zero plaintext sender/subject/snippet persisted in mailbox SQLite meta/tables.
   const metaRows = t.s.mailboxes.get("sub-noor") ? JSON.stringify(
     await t.s.db.all("SELECT * FROM mail_mailboxes"),
   ) : "";
@@ -179,7 +173,6 @@ test("new email sends alert only to mailAlerts devices, stores zero plaintext, a
   assert.equal(statusJSON.includes("Alex River"), false);
   assert.equal(statusJSON.includes("Confidential Quarter Three Targets"), false);
 
-  // Marking the email read in Gmail triggers mail-clear push on poll.
   const beforeClear = t.s.apns.sends.length;
   t.gmail.modify("m-secret", [], ["UNREAD"]);
   t.s.advance(12_000);
@@ -199,7 +192,6 @@ test("blocked sender and muted thread suppress alert push; burst >3 coalesces", 
   assert.equal((await t.feed()).status, 200);
   await t.drain();
 
-  // Block bad@example.com
   const { sha256Hex } = await import("../src/crypto.js");
   const blockedKey = await sha256Hex("bad@example.com");
   await t.s.call("POST", "/v1/mail/sender-policy", {
@@ -223,7 +215,6 @@ test("blocked sender and muted thread suppress alert push; burst >3 coalesces", 
   const suppressedAlerts = t.s.apns.sends.slice(beforeSuppressed).filter((p) => p.payload.b?.k === "mail-alert");
   assert.equal(suppressedAlerts.length, 0);
 
-  // Burst of 5 new emails coalesces after 3rd into summary banner.
   const beforeBurst = t.s.apns.sends.length;
   for (let i = 1; i <= 5; i++) {
     t.addFresh(`m-burst-${i}`, { from: `Sender ${i} <s${i}@example.com>`, subject: `Topic ${i}` });

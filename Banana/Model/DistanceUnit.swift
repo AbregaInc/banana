@@ -1,11 +1,5 @@
 import Foundation
 
-/// User-selectable distance unit for fitness readouts.
-///
-/// Split out from AppSettings.swift so it can be sourced into BananaTests (needed transitively by
-/// WorkoutComparison.swift's formatters) without also pulling in AppSettings' LaunchClock/
-/// storage dependencies, which have their own dependency chains the test target
-/// doesn't otherwise need.
 enum DistanceUnit: String, Codable, CaseIterable, Identifiable {
     case kilometers, miles
 

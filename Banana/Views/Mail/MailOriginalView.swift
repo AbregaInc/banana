@@ -2,7 +2,6 @@
 import SwiftUI
 import WebKit
 
-/// One web view, created only when Original is opened. The native reader stays intact.
 struct MailOriginalSheet: View {
     let load: () async throws -> String?
     @Environment(\.dismiss) private var dismiss
@@ -83,7 +82,6 @@ struct MailOriginalSheet: View {
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         if height != nil {
-            // App-owned code in an isolated world measures layout; message scripts remain disabled.
             let script = """
             (()=>{const body=document.body;const report=()=>{const bottom=body.getBoundingClientRect().bottom+window.scrollY+(parseFloat(getComputedStyle(body).marginBottom)||0);window.webkit.messageHandlers.mailHeight.postMessage(Math.ceil(bottom))};new ResizeObserver(report).observe(body);report()})();
             """
@@ -146,7 +144,6 @@ extension MailHTMLWebView: NSViewRepresentable {
     }
 }
 
-/// Visible message layouts share a bounded number of WebKit instances per conversation.
 @MainActor final class MailHTMLSlots: ObservableObject {
     @Published private(set) var messages: [MailMessageID] = []
     func show(_ id: MailMessageID) {

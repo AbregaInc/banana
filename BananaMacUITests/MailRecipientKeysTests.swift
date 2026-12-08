@@ -1,7 +1,5 @@
 import XCTest
 
-/// The recipient rows' keys: Shift-Cmd-C and -B reveal Cc and Bcc with the caret in them, Tab goes
-/// through the fields in order, and completion takes the arrow keys and Return (MAIL-UX 4.2.6, 6.3.3).
 final class MailRecipientKeysTests: MacMailTestCase {
 
     private func newMessage() {

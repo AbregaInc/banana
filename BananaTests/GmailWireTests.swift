@@ -1,27 +1,11 @@
 import XCTest
 
-/// Gmail's JSON, read into the wire models (MAIL-ENGINE 5.1 and Appendix A).
-///
-/// **Every JSON here was written by hand from Gmail's documented shapes; none was captured from
-/// a live mailbox.** What is asserted is what the models do with those shapes, not what Gmail
-/// sends.
-///
-/// The thing that matters is what a field that did not arrive becomes. Gmail sends different
-/// fields for different formats and does not document which (research dossier 2.1, "could not
-/// verify" 2), so every property is optional, and a missing one is *unknown*, never empty
-/// (invariant 1): a message whose `labelIds` were not read must not look like one with no
-/// labels, because the engine removes label memberships on a positive statement only. The tests
-/// are the shapes the unverified behaviours could take, each of which has to decode.
 final class GmailWireTests: XCTestCase {
 
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder().decode(type, from: Data(json.utf8))
     }
 
-    // MARK: - What a read may leave out
-
-    /// `format=minimal`: ids, labels and little else, and no payload at all. Which of the other
-    /// fields Gmail adds is unverified, so the same message is read with and without each.
     func testAMinimalMessageWithNoPayloadDecodesAndLeavesWhatItDidNotCarryUnknown() throws {
         let message = try decode(GmailMessage.self, """
             {"id": "17f0a1", "threadId": "17f0a0", "labelIds": ["INBOX", "UNREAD"]}
@@ -35,7 +19,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertNil(message.internalDate, "a date that was not sent is not 1970")
         XCTAssertNil(message.sizeEstimate)
 
-        // Its headers are unknown, and say so: nothing was read, so nothing is absent.
         let headers = MessageHeaders(payload: message.payload)
         XCTAssertTrue(headers.fields.isEmpty)
         XCTAssertFalse(headers.isComplete)
@@ -53,8 +36,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertNil(message.payload)
     }
 
-    /// `messages.list` sends an id and a thread and nothing else; a history record's message
-    /// sends those and, on a label record, labels.
     func testAMessageListedByItsIdsAloneHasNothingElse() throws {
         let message = try decode(GmailMessage.self, #"{"id": "a", "threadId": "b"}"#)
         XCTAssertEqual(message.id, "a")
@@ -68,7 +49,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertNil(unread.labelIds, "no list was sent: its labels are not known")
     }
 
-    /// `format=metadata`: a payload with headers and a type and no parts and no body.
     func testAMetadataPayloadWithHeadersAndNoPartsOrBodyDecodes() throws {
         let message = try decode(GmailMessage.self, """
             {"id": "a", "threadId": "b", "labelIds": ["INBOX"], "payload": {
@@ -84,7 +64,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(MessageHeaders(payload: payload).value("subject"), "Hello")
     }
 
-    /// The same payload without `mimeType`, and one with only a `partId`.
     func testAPayloadMayLackItsTypeAndItsHeaders() throws {
         let bare = try decode(GmailMessage.self, #"{"id": "a", "payload": {"partId": ""}}"#)
         XCTAssertEqual(bare.payload?.partId, "")
@@ -113,8 +92,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(try decode(GmailSendAsList.self, "{}"), GmailSendAsList())
     }
 
-    // MARK: - Labels
-
     func testAnUnknownSystemLabelIsKeptExactlyAsSent() throws {
         let message = try decode(GmailMessage.self, """
             {"id": "a", "labelIds": ["INBOX", "CHAT", "SNOOZED", "CATEGORY_FUTURE", "Label_17"]}
@@ -133,8 +110,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(label.labelListVisibility, "labelShowIfUnread")
     }
 
-    /// `labels.list` sends no counts; `labels.get` does. A zero is a zero, and a count that was
-    /// not asked for is not.
     func testALabelCountThatWasNotAskedForIsNotZero() throws {
         let listed = try decode(GmailLabel.self, #"{"id": "INBOX", "name": "INBOX", "type": "system"}"#)
         XCTAssertNil(listed.messagesUnread)
@@ -147,8 +122,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(counted.threadsTotal, 80)
         XCTAssertEqual(counted.color, GmailLabelColor(textColor: "#ffffff", backgroundColor: "#16a765"))
     }
-
-    // MARK: - Numbers
 
     func testHistoryIdAndInternalDateArriveAsDecimalStringsAndAreParsed() throws {
         let message = try decode(GmailMessage.self, """
@@ -163,8 +136,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(message.historyId, UInt64.max)
     }
 
-    /// Whether Gmail ever sends these as JSON numbers is not known; if it or a fake does, they
-    /// are read.
     func testHistoryIdAndInternalDateAsJSONNumbersAreReadToo() throws {
         let message = try decode(GmailMessage.self, #"{"id": "a", "historyId": 904001, "internalDate": 1791277920000}"#)
         XCTAssertEqual(message.historyId, 904_001)
@@ -186,7 +157,6 @@ final class GmailWireTests: XCTestCase {
         }
     }
 
-    /// Mail migrated through the API may have a date before 1970 (dossier 2.2).
     func testAnInternalDateBefore1970IsKept() throws {
         let message = try decode(GmailMessage.self, #"{"internalDate": "-86400000"}"#)
         XCTAssertEqual(message.internalDate, -86_400_000)
@@ -202,10 +172,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(profile.historyId, 77)
     }
 
-    // MARK: - What arrives in the wrong shape
-
-    /// One field that is not what it should be must not cost the page or the message it came
-    /// with: it is unknown, and the rest is read.
     func testAFieldOfTheWrongTypeIsUnknownAndDoesNotLoseTheMessage() throws {
         let message = try decode(GmailMessage.self, """
             {"id": "a", "threadId": 7, "labelIds": "INBOX", "snippet": ["x"], "sizeEstimate": {"n": 1},
@@ -231,17 +197,11 @@ final class GmailWireTests: XCTestCase {
         XCTAssertNil(message.payload)
     }
 
-    /// A list that lost one label would look exactly like a message that never had it, and the
-    /// engine takes a missing label for a removed one only on a positive statement.
     func testAListWithOneUnreadableElementIsUnknownNotShorter() throws {
         let message = try decode(GmailMessage.self, #"{"id": "a", "labelIds": ["INBOX", 5, "UNREAD"]}"#)
         XCTAssertNil(message.labelIds)
     }
 
-    /// Gmail leaves a page's list out when it is empty, so a list that is *there* and cannot be
-    /// read is not "nothing happened": the checkpoint would move over it. The page types throw
-    /// (the transport reports `malformed`), and so does a thread's list of messages. Their
-    /// elements stay lenient: an entry whose fields are odd is read with those fields unknown.
     func testAListThatIsThereAndCannotBeReadMakesItsPageThrow() {
         XCTAssertThrowsError(try decode(GmailIDPage.self, #"{"messages": [{"id": "a"}, 7], "nextPageToken": "tok"}"#))
         XCTAssertThrowsError(try decode(GmailIDPage.self, #"{"messages": "none"}"#))
@@ -259,8 +219,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(page.nextPageToken, "tok")
         XCTAssertEqual(page.resultSizeEstimate, 201)
         XCTAssertNil(try decode(GmailHistoryPage.self, #"{"historyId": "9"}"#).history)
-        // Estimates may be unknown. A malformed continuation must never be
-        // interpreted as a final page, which would falsely complete enumeration.
         XCTAssertThrowsError(try decode(GmailIDPage.self, #"{"messages": [], "nextPageToken": 5}"#))
         let odd = try decode(GmailIDPage.self, #"{"messages": [], "nextPageToken": null, "resultSizeEstimate": "many"}"#)
         XCTAssertEqual(odd.messages, [])
@@ -297,8 +255,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertThrowsError(try decode(GmailMessage.self, ""))
     }
 
-    // MARK: - The MIME tree
-
     func testAnAlternativeInsideMixedInsideRelatedDecodesWithEveryPartId() throws {
         let message = try decode(GmailMessage.self, """
             {"id": "a", "payload": {"partId": "", "mimeType": "multipart/mixed", "parts": [
@@ -331,20 +287,11 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(depth, 50)
     }
 
-    /// A tree nested past what the JSON reader allows is not read; the reader refuses it with an
-    /// error rather than recursing, and does not crash. (The walk of P03b limits depth to 20,
-    /// but a response must first be read at all. A message this deep decodes to nothing, so
-    /// the transport must treat the error as a message it cannot read, not as a failure to
-    /// retry for ever.)
     func testATreeNestedPastTheJSONReadersLimitThrowsAndDoesNotCrash() {
         XCTAssertThrowsError(try decode(GmailMessage.self, nestedMessage(depth: 100_000)))
         XCTAssertThrowsError(try decode(GmailMessage.self, nestedMessage(depth: 2_000)))
     }
 
-    // MARK: - Mail's own bound on recursion (L15)
-
-    /// A `GmailPart` deeper than 64 stops the decode by mail's own count, so that what stops a
-    /// hostile tree is not a limit somebody else may raise. The root is depth 0.
     func testAPartTreeSixtyFourDeepDecodesAndSixtyFiveStopsTheDecodeWithMailsOwnError() throws {
         XCTAssertEqual(GmailPart.maxDepth, 64)
         let ok = try decode(GmailMessage.self, nestedMessage(depth: 64))
@@ -352,14 +299,11 @@ final class GmailWireTests: XCTestCase {
         XCTAssertThrowsError(try decode(GmailMessage.self, nestedMessage(depth: 65))) { error in
             XCTAssertEqual(error as? GmailDecodeLimit, .partsTooDeep, "mail's own error, not Foundation's")
         }
-        // Well inside what the JSON reader allows (about 250 levels): the limit is ours.
         XCTAssertThrowsError(try decode(GmailMessage.self, nestedMessage(depth: 100))) { error in
             XCTAssertEqual(error as? GmailDecodeLimit, .partsTooDeep)
         }
     }
 
-    /// It is not forgiven by the layers that forgive everything else: a message's `payload` and a
-    /// thread's messages and a draft's message and a history record's message all let it through.
     func testTheDepthLimitIsNotSwallowedByAnyForgivingLayerAboveIt() throws {
         func part(_ depth: Int) -> String {
             var json = ""
@@ -368,7 +312,6 @@ final class GmailWireTests: XCTestCase {
             for _ in 0..<depth { json += "]}" }
             return json
         }
-        // `PART` stands for the tree.
         let templates: [(String, String, String)] = [
             ("message", "GmailMessage", #"{"id": "a", "payload": PART}"#),
             ("thread", "GmailThread", #"{"messages": [{"id": "a", "payload": PART}]}"#),
@@ -390,7 +333,6 @@ final class GmailWireTests: XCTestCase {
             XCTAssertThrowsError(try decodeAny(kind, tooDeep), name) {
                 XCTAssertEqual($0 as? GmailDecodeLimit, .partsTooDeep, name)
             }
-            // Where the path is longer, a tree of 64 still decodes: only "parts" keys are counted.
             XCTAssertNoThrow(try decodeAny(kind, template.replacingOccurrences(of: "PART", with: part(64))), name)
         }
     }
@@ -402,8 +344,6 @@ final class GmailWireTests: XCTestCase {
         for _ in 0..<depth { json += "]}" }
         return json + "}"
     }
-
-    // MARK: - The other resources
 
     func testAThreadHoldsItsMessagesOldestFirstAndAStubHoldsNone() throws {
         let thread = try decode(GmailThread.self, """
@@ -446,7 +386,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(page.historyId, 110)
     }
 
-    /// A page of no changes: just the current history id, which is the next checkpoint.
     func testAHistoryPageWithNoRecordsStillCarriesTheCurrentHistoryId() throws {
         let page = try decode(GmailHistoryPage.self, #"{"historyId": "9000"}"#)
         XCTAssertNil(page.history)
@@ -490,10 +429,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(profile.historyId, 123_456)
     }
 
-    // MARK: - Writing back, and formats
-
-    /// The fake Gmail and the fixtures write these out, so they must come out as Gmail's own
-    /// shapes: the two big numbers as decimal strings, an absent field not at all.
     func testAMessageEncodesToGmailsShapeAndReadsBackEqual() throws {
         let message = GmailMessage(id: "a", threadId: "b", labelIds: ["INBOX"], snippet: "s",
                                    historyId: UInt64.max, internalDate: 1_791_277_920_000, sizeEstimate: 9,
@@ -526,14 +461,11 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(GmailProfile.self, from: JSONEncoder().encode(profile)), profile)
     }
 
-    /// `header` is Gmail's `metadata`; the others are as they are written.
     func testTheHeaderFormatIsGmailsMetadataFormat() {
         XCTAssertEqual(GmailFormat.minimal.apiValue, "minimal")
         XCTAssertEqual(GmailFormat.header.apiValue, "metadata")
         XCTAssertEqual(GmailFormat.full.apiValue, "full")
     }
-
-    // MARK: - The two envelopes (L9)
 
     func testTheLabelsEnvelopeCarriesTheLabelsOfLabelsList() throws {
         let list = try decode(GmailLabelList.self, """
@@ -559,9 +491,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(GmailSendAsList.self, from: JSONEncoder().encode(list)), list)
     }
 
-    // MARK: - The MIME structure
-
-    /// The whole shape, as appendix A gives it, with every field filled.
     private var wholeStructure: MIMEStructure {
         MIMEStructure(
             root: MIMEStructure.Part(partID: "", mimeType: "multipart/mixed", children: [
@@ -589,8 +518,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(MIMEStructure.self, from: data), structure)
     }
 
-    /// The four fields after `attachments` are optional, so a value stored without them decodes:
-    /// the value of the first version of the type, which had none of them.
     func testAMIMEStructureStoredWithoutTheLaterFieldsDecodes() throws {
         let stored = """
             {"root": {"partID": "", "mimeType": "text/plain", "isInline": false, "children": []},
@@ -605,7 +532,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(structure.attachments.first?.size, 9)
     }
 
-    /// Gmail gave no size for a part: it is not a file of no bytes.
     func testAnAttachmentWithNoSizeHasNoSizeAndNotZero() throws {
         let attachment = try decode(MIMEStructure.Attachment.self, """
             {"partID": "1", "name": "a.pdf", "mimeType": "application/pdf", "isInline": false, "isInvite": false}
@@ -630,8 +556,6 @@ final class GmailWireTests: XCTestCase {
         XCTAssertNil(MIMEStructure.Invite(partID: "2").method)
         XCTAssertNil(MIMEStructure.Invite(partID: "2").uid)
     }
-
-    // MARK: - Helpers
 
     private func jsonString(_ text: String) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: [text], options: [])) ?? Data()

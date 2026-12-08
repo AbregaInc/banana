@@ -21,7 +21,6 @@ struct MailComposerEvidenceItem: Codable, Sendable {
     var recoveredThreadMessage = false
 }
 
-/// All reads are local. Only authenticated callers may deliver this evidence to the composer.
 struct MailComposerEvidenceReader: Sendable {
     let stores: MailStores
 
@@ -101,9 +100,6 @@ struct MailComposerEvidenceReader: Sendable {
                 }
             } else { recent = candidates }
             if rankWithinThread, let audience = threadAudience, let anchor = recent.first, !anchor.mine {
-                // Earlier mail with the same correspondent in other threads, ranked by the distinctive
-                // words it shares with the selected question. Every recipient of the reply must have
-                // been on that message, as for older messages in the thread.
                 let peer = anchor.address.lowercased()
                 if !peer.isEmpty, !ownerAddresses.contains(peer) {
                     let pattern = "%\"" + peer.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: "_", with: "") + "\"%"
@@ -128,8 +124,6 @@ struct MailComposerEvidenceReader: Sendable {
             let peers = anchor.peers.subtracting(ownerAddresses)
             if matchingParticipants && peers.isEmpty { return (recent, []) }
             if exactTitle {
-                // Only an exact subject can resolve a named reference. An incomplete
-                // posting list cannot prove that the title names a unique thread.
                 let headerMatch = words.map { "subject:\"" + $0 + "\"*" }.joined(separator: " AND ")
                 let hits = try Int64.fetchAll(db, sql: """
                     SELECT rowid FROM mail_header_search WHERE mail_header_search MATCH ? LIMIT 401
@@ -149,8 +143,6 @@ struct MailComposerEvidenceReader: Sendable {
                 guard Set(matches.map(\.thread)).count == 1 else { return (recent, []) }
                 return (recent, Array(matches.prefix(3)))
             }
-            // The read-only search connection attaches the header index. Inspect bounded
-            // postings from each index before sorting. A busy mailbox can have more hits.
             let older = try Row.fetchAll(db, sql: """
                 WITH header_hits(pk) AS (
                     SELECT rowid FROM mail_header_search WHERE mail_header_search MATCH ?
@@ -192,7 +184,6 @@ struct MailComposerEvidenceReader: Sendable {
                       text: Self.boundedText(text), coverage: coverage, filename: filename, partID: partID, recoveredThreadMessage: header.recoveredThreadMessage)
             }
             let body = try await stores.blobs.read { db -> String? in
-                // Bound both the SQL result and the decoded envelope before allocation.
                 guard let b = try Data.fetchOne(db, sql: """
                     SELECT p.body FROM prepared p JOIN content c USING(account,gmail_id)
                     WHERE p.account=? AND p.gmail_id=? AND p.prep_version=? AND p.source_rev=c.content_rev
@@ -212,8 +203,6 @@ struct MailComposerEvidenceReader: Sendable {
             let prepared = body.flatMap { $0.isEmpty ? nil : $0 }
             let text = prepared ?? header.snippet
             let isRelated = header.thread != thread && !header.correspondentHistory
-            // Body FTS also indexes quoted material. A posting alone never proves
-            // that the author actually supplied the requested evidence.
             if isRelated {
                 let searchable = [header.subject, header.sender, header.address, header.snippet, text].joined(separator: "\n")
                 guard words.allSatisfy({ searchable.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil }) else { continue }
@@ -252,11 +241,6 @@ struct MailComposerEvidenceReader: Sendable {
         return result
     }
 
-    // Keep the newest turns for amendments. Spend at most two remaining
-    // slots on older messages whose own snippet shares distinctive terms with
-    // the selected question. Only compare messages visible to the draft audience.
-    /// At most two earlier messages with the correspondent whose snippet shares at least two
-    /// distinctive terms with the selected question; nothing when none does.
     private static func correspondentEvidence(_ rows: [Header], question: String) -> [Header] {
         func terms(_ text: String) -> Set<String> {
             Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count >= 4 }.map(String.init))
@@ -306,9 +290,6 @@ struct MailComposerEvidenceReader: Sendable {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
     }
 
-    /// Inspect only a bounded complete history of earlier messages shared with
-    /// this correspondent. A missing download or a second file makes a generic
-    /// reference ambiguous, even when only one of those files is readable.
     private func uniqueEarlierAttachment(in headers: [Header], account: String) async throws -> [MailComposerEvidenceItem] {
         guard !headers.isEmpty, headers.allSatisfy(\.fullyFetched) else { return [] }
         let ids = headers.map(\.message)
@@ -329,8 +310,6 @@ struct MailComposerEvidenceReader: Sendable {
               let name = file.name, !name.isEmpty, name.utf8.count <= 255, let mime = file.mime?.lowercased(),
               ["application/pdf","text/plain","text/csv"].contains(mime), file.state == 1,
               let size = file.bytes, (1...524288).contains(size), let path = file.path else { return [] }
-        // The attachment cache only contains opened files. Consult the actual
-        // MIME manifest as well: an unopened sibling is still an alternative.
         let fileIsUnique = try await stores.blobs.read { db in
             guard let blob = try Data.fetchOne(db, sql: """
                 SELECT structure FROM content WHERE account=? AND gmail_id=? AND length(structure)<=131072
@@ -352,8 +331,6 @@ struct MailComposerEvidenceReader: Sendable {
                       text: text, coverage: "cached attachment excerpt", filename: name, partID: file.part)]
     }
 
-    // Bound encoded output as well as the number of user-perceived characters:
-    // a single grapheme may contain an arbitrary number of combining marks.
     private static func boundedText(_ value: String, maxBytes: Int = 4096) -> String {
         var bytes = value.utf8.prefix(maxBytes)
         while !bytes.isEmpty {
@@ -371,7 +348,6 @@ struct MailComposerEvidenceReader: Sendable {
         let kind = MailAttachmentKind.of(name: filename, mimeType: mime)
         guard !kind.isProgram, kind.nameSays == nil, MailInlinePictures.isSafe(path), !path.utf8.contains(0), pieces.count == 4,
               pieces[0] == owner, pieces[1] == message, pieces[2].hasPrefix("part-"), pieces[3] == filename else { return nil }
-        // Open each component relative to an already-open directory; never follow a symlink or block on a FIFO.
         var fd = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }

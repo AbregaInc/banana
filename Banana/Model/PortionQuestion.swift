@@ -1,13 +1,8 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// The one question worth asking in a day's review: "Rice: 1 cup · 1½ · 2" — for the biggest
-/// foods whose amount was only the model's guess (docs/design/MEAL-LEARNING.md §5). Portion is
-/// where photo estimates go most wrong, and an answer is the best thing Banana can learn from
-/// (`EstimateLedger.Outcome.answered`). Asked sparingly: at most two a day. Pure.
 enum PortionQuestion {
     static let perDay = 2
-    /// Only a food that's at least this much of its meal's calories is worth a question.
     static let share = 0.25
 
     struct Choice: Hashable, Sendable {
@@ -22,7 +17,6 @@ enum PortionQuestion {
         var choices: [Choice]
     }
 
-    /// The day's questions, biggest first. `portions`: a database food's measures (`FoodDatabase`).
     static func questions(_ meals: [MealInboxItem], portions: (String) -> [FoodPortion]) -> [Question] {
         var candidates: [(calories: Double, question: Question)] = []
         for meal in meals where meal.state == .proposed {
@@ -43,21 +37,15 @@ enum PortionQuestion {
         return candidates.sorted { $0.calories > $1.calories }.prefix(perDay).map(\.question)
     }
 
-    /// Three amounts around the guess, in the measure a person counts the food in: "1 cup ·
-    /// 1½ cups · 2 cups" of rice, "¾ miniature · 1 miniature · 1½ miniature" of cucumber. Nil
-    /// when it has no measure a person would answer in.
     static func choices(grams: Double, portions: [FoodPortion]) -> [Choice]? {
         let usable = portions.compactMap { portion -> (unit: String, grams: Double)? in
             guard portion.grams > 0, let unit = unit(portion.label) else { return nil }
             return (unit, portion.grams)
         }
-        // A measure the guess is a sensible number of: a cup of rice, not 40 teaspoons of it.
         let fitting = usable.filter { (0.25...4).contains(grams / $0.grams) }
         func nearestOne(_ measures: [(unit: String, grams: Double)]) -> (unit: String, grams: Double)? {
             measures.min { abs(log(grams / $0.grams)) < abs(log(grams / $1.grams)) }
         }
-        // Something that comes whole is counted whole — a cucumber, not cups of one — in the
-        // size the guess is nearest one of. Otherwise cups, then whatever's nearest one.
         guard let measure = nearestOne(fitting.filter { sizes.contains($0.unit) })
                 ?? fitting.first(where: { $0.unit == "cup" })
                 ?? nearestOne(fitting) else { return nil }
@@ -67,12 +55,9 @@ enum PortionQuestion {
         return nearest.map { Choice(label: label($0, unit: measure.unit), grams: $0 * measure.grams) }
     }
 
-    /// Measures that are the whole food, by size: "1 medium" apple, "1 regular" cucumber.
     static let sizes: Set<String> = ["small", "medium", "large", "extra large", "jumbo", "regular", "miniature",
                                      "mini", "whole"]
 
-    /// The measure a USDA portion is in — "cup" of "1 cup, cooked", "medium" of "1 medium" — or nil
-    /// for weights and odd ones ("1 oz", "1 cubic inch") nobody answers a question in.
     static func unit(_ label: String) -> String? {
         let head = label.lowercased().split(whereSeparator: { $0 == "," || $0 == "(" }).first?
             .trimmingCharacters(in: .whitespaces) ?? ""
@@ -86,7 +71,6 @@ enum PortionQuestion {
         return unit
     }
 
-    /// "1½ cups", "½ cup", "2 medium".
     static func label(_ amount: Double, unit: String) -> String {
         let whole = Int(amount)
         let fraction = amount - Double(whole)

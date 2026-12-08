@@ -5,8 +5,6 @@ struct MailCredentialRefused: Error, Sendable {
     let reason: MailGrantRejection
 }
 
-/// Owns credential generations so an old in-flight refresh cannot resurrect a deleted grant
-/// or reject a replacement. The flight owns token caching; this ledger owns credential state.
 @MainActor
 final class MailGrantLedger {
     typealias Stamp = UInt64
@@ -54,8 +52,6 @@ final class MailGrantLedger {
     func token(for account: String) async throws -> MailAccessToken {
         while true {
             try Task.checkCancellation()
-            // A credential can change while awaiting an earlier operation. Drain the current
-            // chain, not just the task that was current before suspension.
             while let pending = owed[account] {
                 await pending.task.value
                 if owed[account]?.generation == pending.generation {

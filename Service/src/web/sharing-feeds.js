@@ -10,7 +10,6 @@ import { purposeHmac } from '../derived-keys.js';
 const HOUR = 3_600_000;
 const parse = text => { try { return JSON.parse(text); } catch { return null; } };
 
-/** Independent read-only credentials. All content still uses the normal guest projection. */
 export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, body, spaceFor, webOrigin,
   recordsResponse, blobResponse, calendarResponse, checkedPolicy }) {
   const { db, now } = deps;
@@ -18,8 +17,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
   const fail = (c, status = 404, error = 'feed_unavailable') => c.json({ error }, status);
   const published = row => row && ['invited', 'active'].includes(row.status) && row.policy
     && !policyExpired(parse(row.policy), now()) && parse(row.policy)?.allowFeeds === true;
-  // Signatures are made with a key per purpose. Ones made before (with TOKEN_KEY itself) still
-  // verify: feed URLs already handed to subscribers, and blob links for their last hour.
   const sign = (purpose, text) => purposeHmac(deps.config.tokenKey, purpose, text);
   const signedBy = async (purpose, text, sig) => typeof sig === 'string'
     && (constantTimeEqual(sig, await sign(purpose, text)) || constantTimeEqual(sig, await hmacHex(deps.config.tokenKey, text)));
@@ -73,7 +70,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
       if (!result.changes) return fail(c, 409, 'Access changed or the connection limit was reached. Refresh or revoke an old connection.');
       const feed = await db.first('SELECT * FROM web_share_feeds WHERE id = ?', id);
       const url = new URL(baseURL(id)); url.searchParams.set('signature', await urlSignature(feed));
-      // The bearer secret and signed URL are returned only on creation, never in listings.
       return c.json({ ...summary(feed, who), ...issuedURLs(url), token }, 201);
     });
     app.delete(`${prefix}/:feed`, ...(ownerMode ? [owner] : [signedIn, shared]), async c => {
@@ -95,10 +91,9 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     });
   }
 
-  // A person can export their own explicitly selected data without a guest identity.
   app.get('/app/api/feeds', owner, async c => {
     const who = c.get('web');
-    const feeds = await db.all('SELECT * FROM web_personal_feeds WHERE owner_id = ? ORDER BY created_at, id', who.account);
+    const feeds = await db.all('SELECT * FROM web_personal_feed_state WHERE owner_id = ? ORDER BY created_at, id', who.account);
     return c.json({ feeds: feeds.map(f => ({ ...summary(f, who), policy: parse(f.policy) })) });
   });
   app.post('/app/api/feeds', owner, async c => {
@@ -111,8 +106,9 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     catch (error) { return fail(c, 400, error.message); }
     const id = `p_${newId(deps.random)}`, token = newSessionToken(deps.random), hash = await sha256Hex(token);
     const result = await db.run(`INSERT INTO web_personal_feeds (id, owner_id, creator_sub, name, token_hash, policy, created_at)
-      SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM web_personal_feeds WHERE owner_id = ? AND revoked_at IS NULL) < 10`,
-      id, who.account, who.sub, name, hash, JSON.stringify(policy), now(), who.account);
+      SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM web_personal_feed_state WHERE owner_id = ? AND revoked_at IS NULL) < 10
+      AND EXISTS (SELECT 1 FROM google_links WHERE account_id = ? AND sub = ? AND status <> 'unlinked')`,
+      id, who.account, who.sub, name, hash, JSON.stringify(policy), now(), who.account, who.account, who.sub);
     if (!result.changes) return fail(c, 409, 'Revoke an old connection before creating another.');
     const feed = await db.first('SELECT * FROM web_personal_feeds WHERE id = ?', id);
     const url = new URL(baseURL(id)); url.searchParams.set('signature', await urlSignature(feed));
@@ -121,9 +117,9 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
   app.delete('/app/api/feeds/:feed', owner, async c => {
     if (!await body(c)) return fail(c, 403);
     const args = [c.req.param('feed'), c.get('web').account];
-    const result = await db.run('DELETE FROM web_personal_feeds WHERE id = ? AND owner_id = ? AND revoked_at IS NOT NULL', ...args);
+    const result = await db.run('DELETE FROM web_personal_feeds WHERE id IN (SELECT id FROM web_personal_feed_state WHERE id=? AND owner_id=? AND revoked_at IS NOT NULL)', ...args);
     if (result.changes) return c.json({deleted: true});
-    const active = await db.first('SELECT id FROM web_personal_feeds WHERE id = ? AND owner_id = ? AND revoked_at IS NULL', ...args);
+    const active = await db.first('SELECT id FROM web_personal_feed_state WHERE id = ? AND owner_id = ? AND revoked_at IS NULL', ...args);
     return active ? fail(c, 409, 'Revoke this connection before deleting it.') : fail(c);
   });
   app.post('/app/api/feeds/:feed/revoke', owner, async c => {
@@ -137,9 +133,10 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     if (!/^(?:p_)?[A-Za-z0-9_-]{22}$/.test(id ?? '')) return null;
     const personal = id.length === 24;
     const table = personal ? 'web_personal_feeds' : 'web_share_feeds';
-    const feed = await db.first(`SELECT * FROM ${table} WHERE id = ? AND revoked_at IS NULL`, id);
+    const feed = await db.first(`SELECT * FROM ${personal ? 'web_personal_feed_state' : table} WHERE id = ? AND revoked_at IS NULL`, id);
     if (!feed) return null;
     if (personal) {
+      if (!await db.first("SELECT 1 FROM google_links WHERE account_id = ? AND sub = ? AND status <> 'unlinked'", feed.owner_id, feed.creator_sub)) return null;
       let policy;
       try { policy = normalizePolicy(parse(feed.policy)); } catch { return null; }
       if (!policy.allowFeeds || policyExpired(policy, now())) return null;
@@ -235,7 +232,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     for (const [field, value] of Object.entries(fields)) {
       if (!value?.$blob) continue;
       if (type === 'health.snapshot') {
-        // Reuse the bounded, consent-aware, workout/trend-projected blob response.
         const response = await blobResponse(c, { type, id: record.id, field });
         if (!response.ok) throw new Error('blob_unavailable');
         fields[field] = await response.json();
@@ -250,7 +246,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
     }
     return { id: record.id, data, assets };
   }
-  // One bounded stream across the selected datasets. Legacy URLs below remain compatible.
   async function unifiedResponse(c, available) {
     let query;
     try { query = feedQuery(c.req.url, available, now(), { preview: c.get('feed').preview }); }
@@ -332,7 +327,6 @@ export function sharingFeeds(app, deps, { owner, signedIn, shared, ownerRow, bod
       const next = page.records.length > limit ? selected.at(-1).id : page.next;
       const records = []; let bytes = 0;
       try {
-        // Decode one bounded blob at a time, stopping before a page can retain many snapshots.
         for (const raw of selected) {
           const record = await exportRecord(c, type, raw);
           bytes += new TextEncoder().encode(JSON.stringify(record)).byteLength;

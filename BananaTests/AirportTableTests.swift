@@ -1,9 +1,6 @@
 import CoreLocation
 import XCTest
 
-/// The bundled airport table (`Resources/Airports.tsv`, built by `tools/airports/build.py`): it
-/// is whole, every row reads, and the airports people fly through say the city and the zone
-/// people expect.
 final class AirportTableTests: XCTestCase {
     func testTheTableIsThereAndWhole() {
         let all = AirportTable.all
@@ -19,8 +16,6 @@ final class AirportTableTests: XCTestCase {
     }
 
     func testEveryTimeZoneIsOneThisSystemKnows() {
-        // `Airport.timeZone` falls back to the device's zone for a name it can't read: a wrong
-        // zone that looks right. No row may need the fallback.
         let unknown = AirportTable.all.values.filter { TimeZone(identifier: $0.tzIdentifier) == nil }
         XCTAssertEqual(unknown.map { "\($0.code) \($0.tzIdentifier)" }.sorted(), [])
     }
@@ -52,7 +47,6 @@ final class AirportTableTests: XCTestCase {
             XCTAssertNotNil(airport, code)
             XCTAssertEqual(airport?.city, city, code)
             XCTAssertEqual(airport?.country, country, code)
-            // The same zone, whichever of its names the data uses (Asia/Calcutta is Asia/Kolkata).
             let now = Date()
             XCTAssertEqual(airport?.timeZone.secondsFromGMT(for: now), TimeZone(identifier: zone)?.secondsFromGMT(for: now),
                            "\(code) is in \(airport?.tzIdentifier ?? "nothing"), expected \(zone)")
@@ -61,7 +55,6 @@ final class AirportTableTests: XCTestCase {
     }
 
     func testAnAirportThatWasNotInTheHandTypedListIsThere() {
-        // The smaller airports a real trip uses were the ones missing.
         for code in ["CLJ", "TSR", "SPU", "DBV", "TTN", "HPN", "ISP", "BZN", "JAC", "EGE", "FAO", "OPO", "BGY", "KEF", "PUJ", "SJD"] {
             XCTAssertNotNil(AirportTable.lookup(code), code)
         }
@@ -77,7 +70,7 @@ final class AirportTableTests: XCTestCase {
         func nearest(_ latitude: Double, _ longitude: Double) -> Airport? {
             AirportTable.nearest(to: CLLocationCoordinate2D(latitude: latitude, longitude: longitude))?.airport
         }
-        XCTAssertEqual(nearest(40.7580, -73.9855)?.city, "New York")          // Times Square
+        XCTAssertEqual(nearest(40.7580, -73.9855)?.city, "New York")
         XCTAssertEqual(nearest(40.7580, -73.9855)?.tzIdentifier, "America/New_York")
         XCTAssertEqual(nearest(45.8150, 15.9819)?.city, "Zagreb")
         XCTAssertEqual(nearest(37.7749, -122.4194)?.timeZone.identifier, "America/Los_Angeles")

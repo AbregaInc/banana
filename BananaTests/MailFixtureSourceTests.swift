@@ -1,9 +1,6 @@
 #if DEBUG || MAIL_FIXTURES
 import XCTest
 
-/// The in-memory source (`MailFixtureSource`) behaves as the contract says a source does: a change
-/// is applied to the one mailbox, every observer hears of it before the call returns, Undo puts
-/// back exactly what that change changed, and a row that leaves the inbox leaves it.
 @MainActor
 final class MailFixtureSourceTests: XCTestCase {
 
@@ -63,7 +60,6 @@ final class MailFixtureSourceTests: XCTestCase {
     }
 
     private func row(_ source: MailFixtureSource, _ key: String) -> MailRow? {
-        // The whole inbox, not the first page.
         var found: MailRow?
         let observation = source.observeList(inbox, limit: 1_000) { found = $0.rows.first { $0.id == self.id(key) } }
         observation.cancel()
@@ -74,8 +70,6 @@ final class MailFixtureSourceTests: XCTestCase {
         let found = await source.conversation(id(key))
         return try XCTUnwrap(found)
     }
-
-    // MARK: The mailbox
 
     func testTheSampleInboxIsFortyConversationsNewestFirstWithUniqueKeys() {
         let source = MailFixtureSource()
@@ -88,6 +82,19 @@ final class MailFixtureSourceTests: XCTestCase {
         XCTAssertEqual(shown.map(\.key), shown.map(\.key).sorted(by: >), "a list is its rows in descending key order")
         XCTAssertEqual(shown.first?.id, id("q3"))
         XCTAssertTrue(shown.allSatisfy { $0.inInbox })
+    }
+
+    func testRemovingAMiddleThreadPreservesOtherIDsAndReinsertion() throws {
+        let source = MailFixtureSource()
+        let initial = source.threads.values
+        XCTAssertGreaterThan(initial.count, 2)
+        let middle = initial[initial.count / 2], last = try XCTUnwrap(initial.last)
+        source.threads[middle.row.id] = nil
+        XCTAssertNil(source.threads[middle.row.id])
+        XCTAssertEqual(source.threads[last.row.id], last)
+        source.threads[middle.row.id] = middle
+        for stored in initial { XCTAssertEqual(source.threads[stored.row.id], stored) }
+        XCTAssertEqual(source.threads.count, initial.count)
     }
 
     func testStressPagesMatchFullSortAndInvalidateAfterMutation() {
@@ -148,7 +155,6 @@ final class MailFixtureSourceTests: XCTestCase {
                                                     from: MailFixtureConversations.now)
         XCTAssertEqual([parts.year, parts.month, parts.day, parts.weekday, parts.hour, parts.minute],
                        [2026, 10, 5, 2, 9, 41])
-        // Every conversation was written before it.
         XCTAssertTrue(rows(MailFixtureSource()).allSatisfy { $0.date <= MailFixtureConversations.now })
     }
 
@@ -213,8 +219,6 @@ final class MailFixtureSourceTests: XCTestCase {
         XCTAssertEqual(depths, [1, 2, 3, 4, 5])
     }
 
-    // MARK: A change, applied
-
     func testDoneRemovesTheConversationFromTheInboxBeforeTheCallReturns() {
         let source = MailFixtureSource()
         var heard: [MailListSnapshot] = []
@@ -254,7 +258,6 @@ final class MailFixtureSourceTests: XCTestCase {
         XCTAssertEqual(rows(source).map(\.id), before, "marking moves nothing")
         XCTAssertEqual(row(source, "receipt")?.isStarred, true)
         XCTAssertEqual(row(source, "invite")?.isUnread, false)
-        // Back to unread: the newest message is the one he has not read.
         source.apply(.read(false), to: .conversations([id("me-newest")]))
         XCTAssertEqual(row(source, "me-newest")?.isUnread, true)
     }
@@ -275,8 +278,6 @@ final class MailFixtureSourceTests: XCTestCase {
         XCTAssertEqual(receipt.count, 0)
         XCTAssertEqual(rows(source).count, 40)
     }
-
-    // MARK: Undo
 
     func testUndoPutsBackExactlyWhatTheChangeChanged() async throws {
         let source = MailFixtureSource()
@@ -318,8 +319,6 @@ final class MailFixtureSourceTests: XCTestCase {
         XCTAssertNil(row(source, "q3"), "the Done after it stands")
     }
 
-    // MARK: What observers hear
-
     func testAConversationObserverIsToldItsFirstReadingAndEachChange() {
         let source = MailFixtureSource()
         var heard: [MailConversation?] = []
@@ -354,18 +353,13 @@ final class MailFixtureSourceTests: XCTestCase {
         XCTAssertEqual(places.last?.mailboxCounts[.inbox]?.total.value, 40)
         XCTAssertEqual(source.badges.value.unreadInFirstSplit, unread)
 
-        source.apply(.done, to: .conversations([id("q3")]))   // unread, and now Done
+        source.apply(.done, to: .conversations([id("q3")]))
         XCTAssertEqual(places.last?.mailboxCounts[.inbox]?.unread.value, unread - 1)
         XCTAssertEqual(places.last?.mailboxCounts[.inbox]?.total.value, 39)
         XCTAssertEqual(source.badges.value.unreadInFirstSplit, unread - 1)
         withExtendedLifetime(observation) {}
     }
 
-    // MARK: The contract
-
-    /// Every member this source declares is really its own: calling each through the protocol
-    /// reaches no default in `MailSource+NotYet.swift`. (Swift accepts a member declared with a
-    /// slightly wrong signature as a separate overload, and a screen would never reach it.)
     func testNoMemberThisSourceDeclaresIsAnsweredByAStub() async {
         let source: MailSource = MailFixtureSource()
         let reached = await MailSourceProbe.defaultsReached(by: source)
@@ -375,10 +369,8 @@ final class MailFixtureSourceTests: XCTestCase {
             "conversation(_:)", "body(_:)", "originalHTML(_:)", "status",
             "canCompose", "supportsScheduledSend", "supportsAccountSwitching", "onScreen(_:)", "badges", "apply(_:to:)", "undo(_:)",
             "supportsSenderBlocking", "senderPolicyStatus(account:sender:)", "setSenderBlocked(_:account:sender:)",
-            // Drafts and sending (MailFixtureSource+Drafts.swift).
             "people(matching:limit:)", "draft(_:)", "newDraft(_:)", "save(_:)", "discard(_:) draft",
             "send(_:_:)", "cancelSend(_:)", "hasUnfinishedSends", "finishSends(within:)",
-            // Who he can send as (MailFixtureSource+Schedule.swift).
             "changeIdentity(of:to:)",
         ]
         XCTAssertEqual(reached.intersection(declared), [])

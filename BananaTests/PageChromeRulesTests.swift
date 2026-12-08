@@ -1,14 +1,10 @@
 import XCTest
 
-/// One control for each job, and doing kept apart from looking back (10 Oct 2026).
 final class PageChromeRulesTests: XCTestCase {
-    // MARK: - Review
-
     func testATabsChartButtonOpensReviewOnItsOwnSubject() {
         XCTAssertEqual(ReviewSubject.ordered(for: .workouts).first, .fitness)
         XCTAssertEqual(ReviewSubject.ordered(for: .nutrition).first, .food)
         XCTAssertEqual(ReviewSubject.ordered(for: .library).first, .listening)
-        // Plan and Notes have nothing of their own to look back on.
         XCTAssertEqual(ReviewSubject.ordered(for: .plan), ReviewSubject.allCases)
         XCTAssertEqual(ReviewSubject.ordered(for: .notes), ReviewSubject.allCases)
     }
@@ -24,16 +20,13 @@ final class PageChromeRulesTests: XCTestCase {
     func testReviewIsNotATabAndIsTheSidebarsOnePlaceForThePast() {
         XCTAssertFalse(AppSection.iOSTabs.contains(.review))
         XCTAssertTrue(AppSection.sidebar.contains(.review))
-        // Sleep and Trends had rows of their own.
         XCTAssertFalse(AppSection.sidebar.contains(.sleep))
         XCTAssertFalse(AppSection.sidebar.contains(.trends))
-        // The Mac's Settings is its own window, not a sidebar row.
         #if BANANA_AI
         XCTAssertEqual(AppSection.macSidebar, AppSection.sidebar.filter { $0 != .settings && $0 != .assistant })
         #else
         XCTAssertEqual(AppSection.macSidebar, AppSection.sidebar.filter { $0 != .settings })
         #endif
-        // A place kept from before opens Review, not nothing.
         XCTAssertEqual(AppSection.sleep.sidebarHome, .review)
         XCTAssertEqual(AppSection.trends.sidebarHome, .review)
         XCTAssertEqual(AppSection.plan.sidebarHome, .plan)
@@ -50,8 +43,6 @@ final class PageChromeRulesTests: XCTestCase {
         XCTAssertEqual(ReviewSpan.year.trendWindow, .year)
     }
 
-    // MARK: - The date line
-
     func testTheDateLineNamesNowAndShowsOnlyDatesWhenAway() {
         let now = DateLineWording.parts(current: "Today", dates: "Sat, Oct 10", isCurrent: true)
         XCTAssertEqual(now.name, "Today")
@@ -65,8 +56,6 @@ final class PageChromeRulesTests: XCTestCase {
         XCTAssertEqual(DateLineWording.step(forSwipe: -80), 1)
         XCTAssertEqual(DateLineWording.step(forSwipe: 80), -1)
     }
-
-    // MARK: - Review's sums
 
     private let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -104,19 +93,15 @@ final class PageChromeRulesTests: XCTestCase {
         XCTAssertEqual(ReviewMath.clock(minutes: 425), "7h 5m")
         XCTAssertEqual(ReviewMath.clock(minutes: 45), "45m")
         XCTAssertEqual(ReviewMath.clock(minutes: -3), "0m")
-        // The one duration format, shared by sleep, Review and the morning briefing.
         XCTAssertEqual(DS.duration(minutes: 410), "6h 50m")
         XCTAssertEqual(DS.duration(minutes: 360), "6h")
         XCTAssertEqual(DS.duration(minutes: 4), "4m")
         XCTAssertEqual(DS.duration(minutes: 179.6), "3h")
     }
 
-    // MARK: - The + on the tab bar's row
-
     func testTheAddListLeadsWithTheTabBeingLookedAt() {
         XCTAssertEqual(AddKind.groups(for: .nutrition).map(\.section), [.nutrition, .plan, .notes, .library])
         XCTAssertEqual(AddKind.groups(for: .library).first?.section, .library)
-        // Workouts adds nothing of its own, nor does a page with no tab: the bar's order.
         XCTAssertEqual(AddKind.groups(for: .workouts).map(\.section), [.plan, .nutrition, .notes, .library])
         XCTAssertEqual(AddKind.groups(for: .settings).map(\.section), [.plan, .nutrition, .notes, .library])
     }
@@ -140,14 +125,11 @@ final class PageChromeRulesTests: XCTestCase {
         XCTAssertEqual(AddKind.recentMeal.nutritionSection, "Food")
     }
 
-    // MARK: - Body: Workouts and Nutrition under one tab
-
     func testBodyShowsOneSwitchAcrossBothPages() {
         XCTAssertEqual(BodyPage.choices(wide: false), [.workouts, .food, .taken])
         XCTAssertEqual(BodyPage(section: .workouts, nutritionSection: "Taken"), .workouts)
         XCTAssertEqual(BodyPage(section: .nutrition, nutritionSection: nil), .food)
         XCTAssertEqual(BodyPage(section: .nutrition, nutritionSection: "Taken"), .taken)
-        // Review falls back to Workouts where there is only a tab bar.
         XCTAssertEqual(BodyPage(section: .review, nutritionSection: nil), .workouts)
     }
 

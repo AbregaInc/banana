@@ -11,17 +11,12 @@ struct MIMEExtraction: Sendable {
     var structure: MIMEStructure
     var html: String?
     var plain: String?
-    /// Body data can be absent because Gmail requires attachments.get. Do not call that empty mail.
     var missingBodyPartIDs: [String]
     var bodyTooLarge: Bool
     var malformedBody: Bool
 }
 
-/// Gmail supplies the parsed MIME tree; this is body selection, not an RFC message parser.
-/// Decoding uses Foundation and the same charset policy as message headers.
 extension MIMEStructure {
-    /// Keep the original MIME parts for fetching; only the chip projection collapses
-    /// byte-identical calendar representations. Distinct events with the same name stay.
     var displayAttachments: [Attachment] {
         var seen = Set<String>()
         return attachments.filter { attachment in
@@ -258,7 +253,6 @@ extension MIMEStructure {
                 }
             }
             var selectedChildren: [MIMEBodySelection] = []
-            // Attached messages/documents must never replace the enclosing message's body.
             for (index, child) in children.enumerated() {
                 if cut != nil { break }
                 if remaining == 0 { cut = cut ?? .parts; break }
@@ -291,7 +285,6 @@ private struct MIMEBodySelection {
 
     static func combine(_ children: [Self], alternative: Bool) -> Self {
         if alternative {
-            // Later alternatives supersede earlier representations of the same type.
             let html = children.last { $0.html != nil }
             let plain = children.last { $0.plain != nil }
             return Self(html: html?.html, plain: plain?.plain, htmlID: html?.htmlID, plainID: plain?.plainID)

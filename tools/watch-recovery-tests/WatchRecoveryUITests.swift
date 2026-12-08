@@ -1,8 +1,33 @@
 import XCTest
 
-/// Attaches to the installed Watch app. The default smoke test never starts a workout.
-/// Live recording/recovery is a separate, explicitly selected phase with host-side diagnostics.
 final class WatchRecoveryUITests: XCTestCase {
+    func testWorkoutPlaybackTargetsStayPutAsSpeedChanges() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.boris.banana.watchkitapp")
+        app.launchArguments = ["--activeworkout", "--media-page"]
+        app.launch()
+        let speed = app.buttons["watch.speed"]
+        let switchEpisode = app.buttons["watch.workout.switchEpisode"]
+        let note = app.buttons["watch.workout.note"]
+        XCTAssertTrue(speed.waitForExistence(timeout: 10) && speed.isHittable)
+        XCTAssertTrue(switchEpisode.isHittable && note.isHittable)
+        let frames = [speed.frame, switchEpisode.frame, note.frame]
+        let initialSpeed = speed.label
+
+        for _ in 0..<2 {
+            let label = speed.label
+            speed.tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in speed.label != label }, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 5), .completed)
+            XCTAssertEqual([speed.frame, switchEpisode.frame, note.frame], frames)
+        }
+        XCTAssertNotEqual(speed.label, initialSpeed)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Watch workout with fractional speed"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testInstalledWorkoutPicker() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.boris.banana.watchkitapp")
@@ -17,7 +42,6 @@ final class WatchRecoveryUITests: XCTestCase {
     func testRecoveredStrengthControls() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.boris.banana.watchkitapp")
-        // Do not launch/terminate: HealthKit may just have relaunched the active workout.
         app.activate()
         XCTAssertTrue(app.buttons["Start 30 second rest"].waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(app.buttons["Start 1 minute rest"].exists)

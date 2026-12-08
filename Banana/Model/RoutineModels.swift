@@ -1,43 +1,36 @@
 import Foundation
 import SwiftUI
 
-/// How firmly a routine fires — the honest expression of "autonomy where possible,
-/// consent where necessary" given iOS's background limits.
 enum Autonomy: String, Codable, Hashable {
-    case auto      // hands-free (AlarmKit wake, watch workout-start)
-    case nudge     // on the plan at its time; you press Start (iOS won't cold-start audio mid-day)
-    case manual    // no time of its own; you press Start
+    case auto
+    case nudge
+    case manual
 
-    /// The words for it (`RoutineWording`).
     var level: RoutineWording.Level { RoutineWording.Level(rawValue: rawValue) ?? .manual }
     var label: String { RoutineWording.label(level) }
     var tint: Color { self == .auto ? .green : self == .nudge ? .blue : .purple }
 
-    /// What iOS actually permits for a given trigger.
     static func `default`(for kind: RoutineTriggerKind) -> Autonomy {
         switch kind {
         case .earliestMeeting, .workoutStart: return .auto
-        case .time, .calendarMatch, .wakeUp: return .nudge   // iOS won't cold-start audio mid-day
+        case .time, .calendarMatch, .wakeUp: return .nudge
         case .manual: return .manual
         }
     }
 }
 
 enum RoutineTriggerKind: String, Codable, Hashable {
-    case time             // at hour:minute on the given weekdays
-    case earliestMeeting  // before your first calendar event (the smart wake)
-    case workoutStart     // when a workout begins (watch)
-    case wakeUp           // when you wake: the day's wake time, plus `leadMinutes` (`WakeFollowing`)
-    case calendarMatch    // alongside calendar events whose title matches keywords
-    case manual           // on demand
+    case time
+    case earliestMeeting
+    case workoutStart
+    case wakeUp
+    case calendarMatch
+    case manual
 }
 
 extension RoutineTriggerKind {
-    /// The module whose data fires this trigger: a workout starting is Workouts and sleep's.
     var module: AppModule? { self == .workoutStart ? AppModule.owner(of: .workoutStartTrigger) : nil }
 
-    /// Offered, listed and laid out only while its module is on; the routine itself is kept, so
-    /// turning the module back on brings it back as it was.
     func isOn(in choice: ModuleChoice) -> Bool { module.map(choice.includes) ?? true }
 }
 
@@ -57,18 +50,11 @@ enum RoutineGroup: String, Codable, Hashable, CaseIterable {
     var label: String { rawValue.capitalized }
 }
 
-/// What KIND of cue this is — the stable identity the app hooks into (wake alarm arming,
-/// Watch workout audio, …), instead of guessing from the trigger kind. Built-in types
-/// (everything but `.custom`) are **singletons** — one enabled cue each — and double as the
-/// "templates" in the add-cue flow: picking a type instantiates a cue pre-wired for it, so a
-/// deleted Wake/Workout can always be recreated. `.custom` cues have no special hook and may
-/// exist in any number.
 enum CueType: String, Codable, Hashable, CaseIterable {
     case wake, workout, windDown, sleep, custom
 
     var isBuiltIn: Bool { self != .custom }
 
-    /// Its template's trigger needs this module (`RoutineTriggerKind.module`).
     var module: AppModule? { makeRoutine().triggerKind.module }
 
     var title: String {
@@ -81,7 +67,6 @@ enum CueType: String, Codable, Hashable, CaseIterable {
         }
     }
 
-    /// One-line description shown in the template picker.
     var blurb: String {
         switch self {
         case .wake:     return "Wakes you before your first meeting"
@@ -112,7 +97,6 @@ enum CueType: String, Codable, Hashable, CaseIterable {
         }
     }
 
-    /// Build a fresh cue of this type with sensible defaults — this IS the template.
     func makeRoutine() -> Routine {
         switch self {
         case .wake:
@@ -138,8 +122,6 @@ enum CueType: String, Codable, Hashable, CaseIterable {
         }
     }
 
-    /// Infer the type for a routine saved before `cueType` existed, so hooks + singletons
-    /// keep working across the migration.
     static func inferred(trigger: RoutineTriggerKind, slot: SourceSlot?, name: String) -> CueType {
         if trigger == .earliestMeeting { return .wake }
         if trigger == .workoutStart { return .workout }
@@ -149,53 +131,43 @@ enum CueType: String, Codable, Hashable, CaseIterable {
     }
 }
 
-/// An additional time-of-day slot for a `.time` cue, so one cue can fire at different times
-/// on different days (e.g. Gym Tue 5pm AND Thu 6pm). The cue's primary slot stays on
-/// `hour`/`minute`/`weekdays`; these are extras.
 struct CueSlot: Codable, Hashable, Identifiable {
     var id: String = UUID().uuidString
-    var weekdays: [Int] = []   // empty = every day
+    var weekdays: [Int] = []
     var hour: Int
     var minute: Int
 }
 
-/// A rule that plays a source at a moment of the day. Reusable and editable — the
-/// spine of the whole app. (Generalizes the old sleep/wake/workout slots.)
 struct Routine: Identifiable, Codable, Hashable {
     var id = UUID()
     var name: String
-    var icon: String                 // SF Symbol
+    var icon: String
     var color: RoutineColor
     var triggerKind: RoutineTriggerKind
-    var hour: Int = 7                // nominal time — resolves .time, and orders the day
+    var hour: Int = 7
     var minute: Int = 0
-    var weekdays: [Int] = []         // empty = every day; 1=Sun … 7=Sat
+    var weekdays: [Int] = []
     var autonomy: Autonomy
-    var sourceLabel: String          // display: "Huberman Lab", "3 shows"…
-    var podcastIDs: [UUID] = []      // pool → plays your next unfinished episode across them
-    var musicItem: MusicWakeItem?    // Apple Music playlist/album/song (used when no podcasts)
-    var slot: SourceSlot?            // else: wires play to a configured wake/sleep/workout source
+    var sourceLabel: String
+    var podcastIDs: [UUID] = []
+    var musicItem: MusicWakeItem?
+    var slot: SourceSlot?
     var sleepTimerMinutes: Int?
     var group: RoutineGroup = .day
     var enabled: Bool = true
-    var matchKeywords: [String] = [] // .calendarMatch: fire alongside events whose title contains any of these
-    var leadMinutes: Int = 0         // .calendarMatch: minutes BEFORE the event starts; .wakeUp: minutes AFTER you wake
-    var extraSlots: [CueSlot] = []   // .time: additional time slots beyond the primary one
-    var cueType: CueType = .custom   // stable identity the app hooks into (wake/workout/…)
+    var matchKeywords: [String] = []
+    var leadMinutes: Int = 0
+    var extraSlots: [CueSlot] = []
+    var cueType: CueType = .custom
 
-    /// How long this cue actually takes, for cues Re-plan can book a slot for (the workout).
-    /// Re-plan needs a real number to fit it around your day — and how long you train is yours to
-    /// say, not the scheduler's to assume.
     var durationMinutes: Int = 45
 
     var nominalMinutes: Int { hour * 60 + minute }
 
-    /// All time slots for a `.time` cue: the primary (`"main"`) plus any extras.
     var effectiveSlots: [(id: String, weekdays: [Int], hour: Int, minute: Int)] {
         [("main", weekdays, hour, minute)] + extraSlots.map { ($0.id, $0.weekdays, $0.hour, $0.minute) }
     }
 
-    /// Human trigger description for Routines rows.
     var triggerDescription: String {
         switch triggerKind {
         case .time:
@@ -225,8 +197,6 @@ struct Routine: Identifiable, Codable, Hashable {
 extension Routine {
     private enum LegacyKeys: String, CodingKey { case podcastID }
 
-    /// Tolerant decoder: defaults for missing keys + migrates the old single `podcastID`
-    /// into `podcastIDs`, so saved routines survive the pool change.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -254,13 +224,11 @@ extension Routine {
         matchKeywords = try c.decodeIfPresent([String].self, forKey: .matchKeywords) ?? []
         leadMinutes = try c.decodeIfPresent(Int.self, forKey: .leadMinutes) ?? 0
         extraSlots = try c.decodeIfPresent([CueSlot].self, forKey: .extraSlots) ?? []
-        // Migrate pre-cueType saves by inferring the type from the trigger/slot/name.
         cueType = try c.decodeIfPresent(CueType.self, forKey: .cueType)
             ?? CueType.inferred(trigger: triggerKind, slot: slot, name: name)
     }
 }
 
-/// A routine resolved onto today's timeline.
 struct DayMoment: Identifiable {
     let routine: Routine
     let time: Date?

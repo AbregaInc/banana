@@ -41,8 +41,6 @@ def words(text):
 
 
 def sample_tasks(db, as_of_date, seed=73123):
-    # Sample threads independently of retrieval results; each thread contributes at most one
-    # task family. A refined query has a paired first attempt against the very same target.
     as_of = int(
         datetime.datetime.combine(
             as_of_date + datetime.timedelta(days=1), datetime.time(), tzinfo=datetime.UTC

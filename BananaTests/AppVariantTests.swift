@@ -1,8 +1,5 @@
 import XCTest
 
-/// Stable and Beta sit side by side on every device, and Beta changes nothing Stable can see
-/// unless it was marked as Beta's (`AppVariant`; the author, 10 Oct 2026: "no intermingling of any
-/// data").
 final class AppVariantTests: XCTestCase {
     func testTheTwoNeverShareANameOutsideTheirOwnStorage() {
         XCTAssertNotEqual(AppVariant.beta.peerServiceType, AppVariant.production.peerServiceType)
@@ -11,13 +8,11 @@ final class AppVariantTests: XCTestCase {
     }
 
     func testStableKeepsTheNamesItHasAlwaysUsed() {
-        // Changing either would sign Stable out or hide its other devices from it.
         XCTAssertEqual(AppVariant.production.peerServiceType, "banana-audio")
         XCTAssertEqual(AppVariant.production.googleKeychainService, "com.boris.banana.google-accounts")
     }
 
     func testTheMacCarriesSettingsOverFromTheIdItUsedBefore() {
-        // The Mac apps took the iPhone's bundle ids: Stable in July 2026, Beta on 18 Oct 2026.
         XCTAssertEqual(AppVariant.legacyMacBundleID("com.boris.banana"), "com.boris.banana.mac")
         XCTAssertEqual(AppVariant.legacyMacBundleID("com.boris.banana.beta"), "com.boris.banana.mac.beta")
         XCTAssertNil(AppVariant.legacyMacBundleID(nil))
@@ -46,11 +41,8 @@ final class AppVariantTests: XCTestCase {
     }
 
     func testThisBuildIsStable() {
-        // The tests run in the Stable app. A Beta flag leaking into it would select the Beta app identity.
         XCTAssertEqual(AppVariant.current, .production)
     }
-
-    // MARK: - What each app is built with
 
     func testBetaIsBuiltWithNothingOfStables() throws {
         let project = try Self.text("project.yml")
@@ -95,8 +87,6 @@ final class AppVariantTests: XCTestCase {
         return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
     }
 
-    /// What one target is built with: its own block, followed by the block of every template it
-    /// names (`templates: [A, B]`), and theirs in turn, as xcodegen merges them.
     private static func target(_ name: String, in project: String) -> String? {
         guard var built = block(name, in: project) else { return nil }
         var pending = templates(in: built), seen: Set<String> = [name]
@@ -109,7 +99,6 @@ final class AppVariantTests: XCTestCase {
         return built
     }
 
-    /// The templates a block names on its own `templates:` line.
     private static func templates(in block: String) -> [String] {
         block.components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -120,14 +109,11 @@ final class AppVariantTests: XCTestCase {
             .filter { !$0.isEmpty }
     }
 
-    /// One target's or template's block under the last two-space heading of that name: from its
-    /// heading to the next one.
     private static func block(_ name: String, in project: String) -> String? {
         let lines = project.components(separatedBy: "\n")
         guard let start = lines.lastIndex(of: "  \(name):") else { return nil }
         let rest = lines[(start + 1)...]
         let end = rest.firstIndex { $0.hasPrefix("  ") && !$0.hasPrefix("   ") && !$0.hasPrefix("  #") && $0.hasSuffix(":") } ?? lines.endIndex
-        // Comments name the other app freely; only what is built counts.
         return lines[start..<end].filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
             .joined(separator: "\n")
     }

@@ -1,8 +1,5 @@
 import XCTest
 
-/// Plan has one period picker with two options, Day and Week. What's outstanding — every reminder past
-/// its time and not done, whenever it was due — is in Day's reminders line, where it can be
-/// ticked. There was a third position, List, which was the only place they were.
 final class PlanModesUITest: XCTestCase {
     func testPlanIsDayAndWeekAndWhatsOutstandingIsInDay() { checkModes(extra: []) }
 
@@ -13,7 +10,6 @@ final class PlanModesUITest: XCTestCase {
     private func checkModes(extra: [String]) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        // A stored "list" from before: it opens on Day.
         let arguments = ["--ui-preview", "--tab", "plan", "--modules", "everything", "--plan",
                          "--untimed-reminders", "--outstanding-reminders", "--disable-icloud",
                          "--no-space-sync", "--ui-audit", "-onboardingCompleted", "YES"] + extra
@@ -27,7 +23,6 @@ final class PlanModesUITest: XCTestCase {
         XCTAssertTrue(day.waitForExistence(timeout: 10), "a stored List opens on Day\n\(app.debugDescription)")
         XCTAssertTrue(picker.exists)
 
-        // Today's untimed row includes overdue reminders from earlier days.
         let reminders = app.descendants(matching: .any)["mobile.plan.todo"].firstMatch
         XCTAssertTrue(reminders.waitForExistence(timeout: 5), "today's reminders row")
         let plumber = reminders.buttons["Mark Call the plumber done"]
@@ -36,7 +31,6 @@ final class PlanModesUITest: XCTestCase {
         XCTAssertTrue(reminders.buttons["Mark Creatine done"].exists)
         XCTAssertFalse(app.buttons["mobile.reminders.more"].exists)
 
-        // Scroll the current shell's row to reach the later reminders.
         let plants = reminders.buttons["Mark Water the plants done"]
         let window = app.windows.firstMatch
         func plantsAreVisible() -> Bool {
@@ -49,7 +43,6 @@ final class PlanModesUITest: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Take vitamin D")).count, 1,
                        "once, in the reminders row")
 
-        // Relaunch without the argument-domain override so the picker can store a new mode.
         app.terminate()
         app.launchArguments = arguments
         app.launch()
@@ -60,7 +53,6 @@ final class PlanModesUITest: XCTestCase {
             XCTAssertTrue(day.waitForExistence(timeout: 8))
         }
 
-        // To Week and back: Day draws again.
         picker.tap()
         let weekOption = app.buttons["Week"].firstMatch
         XCTAssertTrue(weekOption.waitForExistence(timeout: 5))
@@ -73,7 +65,6 @@ final class PlanModesUITest: XCTestCase {
         XCTAssertTrue(day.waitForExistence(timeout: 8))
         XCTAssertTrue(plumber.waitForExistence(timeout: 5), "Day drew nothing after the switch")
 
-        // The forecast is on the day's header, where the List's stripe was the only weather.
         XCTAssertTrue(app.buttons["plan.weather"].exists, app.debugDescription)
     }
 }

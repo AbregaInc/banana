@@ -1,8 +1,5 @@
 import Foundation
 
-/// Width-independent overlap layout. Input indices address the immutable day snapshot, so a
-/// plan cannot accidentally retain stale titles, completion state or pending-write state.
-/// Production keeps the result with that snapshot, never in a process-wide ID-only cache.
 enum CalendarLanePlan {
     struct Interval: Sendable {
         let id: String
@@ -16,8 +13,126 @@ enum CalendarLanePlan {
         var laneSpan: Int = 1
     }
 
-    /// Preserve the calendar's displayed-minute convention, including the strict boundary:
-    /// a 59-second overlap shares a lane; a 60-second overlap does not.
+    static let mobileTileWidth: CGFloat = 48
+    static func visibleMobileLanes(width: CGFloat, minimumTileWidth: CGFloat = mobileTileWidth) -> Int {
+        let minimum = max(mobileTileWidth, minimumTileWidth)
+        return max(1, Int((max(0, width - 6) + 2) / (minimum + 2)))
+    }
+
+    struct MobileItem: Equatable {
+        let id: String
+        let start: Date
+        let end: Date
+        let lane: Int
+        let laneCount: Int
+        let laneSpan: Int
+    }
+
+    struct MobileSlot: Equatable {
+        let lane: Int
+        let count: Int
+        let span: Int
+    }
+
+    final class MobileHistory {
+        private struct Snapshot {
+            let items: [MobileItem]
+            let capacity: Int
+            let slots: [MobileSlot?]
+        }
+        private var days: [Date: (current: Snapshot, previous: Snapshot?)] = [:]
+
+        func retain(days mounted: [Date]) {
+            for day in days.keys where !mounted.contains(day) { days.removeValue(forKey: day) }
+        }
+
+        func slots(for items: [MobileItem], on day: Date, capacity: Int) -> [MobileSlot?] {
+            let history = days[day]
+            if let current = history?.current, current.capacity == capacity, current.items == items { return current.slots }
+            if let previous = history?.previous, previous.capacity == capacity, previous.items == items {
+                days[day] = (previous, history?.current)
+                return previous.slots
+            }
+            var slots = items.map { item -> MobileSlot? in
+                guard item.lane < capacity else { return nil }
+                return MobileSlot(lane: item.lane, count: min(item.laneCount, capacity),
+                                  span: min(item.laneSpan, capacity - item.lane))
+            }
+            if let current = history?.current, current.capacity == capacity,
+               items.contains(where: { $0.laneCount > capacity }) {
+                var held: [String: (item: MobileItem, lane: Int)] = [:]
+                for (item, slot) in zip(current.items, current.slots) {
+                    if let slot { held[item.id] = (item, slot.lane) }
+                }
+                var first = 0
+                while first < items.count {
+                    var next = first + 1, end = items[first].end
+                    while next < items.count, end.timeIntervalSince(items[next].start) >= 60 {
+                        end = max(end, items[next].end)
+                        next += 1
+                    }
+                    if items[first].laneCount > capacity {
+                        let group = first..<next
+                        var pinned: [Int: Int] = [:]
+                        for index in group {
+                            let item = items[index]
+                            if let old = held[item.id], old.item.start == item.start && old.item.end == item.end {
+                                pinned[index] = old.lane
+                            }
+                        }
+                        if pinned.contains(where: { slots[$0.key]?.lane != $0.value }) {
+                            preserve(group: group, items: items, pinned: pinned, capacity: capacity, slots: &slots)
+                        }
+                    }
+                    first = next
+                }
+            }
+            days[day] = (Snapshot(items: items, capacity: capacity, slots: slots), history?.current)
+            return slots
+        }
+
+        private func preserve(group: Range<Int>, items: [MobileItem], pinned: [Int: Int],
+                              capacity: Int, slots: inout [MobileSlot?]) {
+            var reserved = Array(repeating: [Int](), count: capacity)
+            for index in group {
+                if let lane = pinned[index] { reserved[lane].append(index) }
+            }
+            var cursor = Array(repeating: 0, count: capacity)
+            var occupiedUntil = Array(repeating: Date.distantPast, count: capacity)
+            for index in group {
+                let item = items[index]
+                var chosen = pinned[index]
+                if chosen == nil {
+                    func fits(_ lane: Int) -> Bool {
+                        while cursor[lane] < reserved[lane].count {
+                            let reservation = items[reserved[lane][cursor[lane]]]
+                            if reservation.start > item.start { break }
+                            occupiedUntil[lane] = max(occupiedUntil[lane], reservation.end)
+                            cursor[lane] += 1
+                        }
+                        guard occupiedUntil[lane].timeIntervalSince(item.start) < 60 else { return false }
+                        guard cursor[lane] < reserved[lane].count else { return true }
+                        return item.end.timeIntervalSince(items[reserved[lane][cursor[lane]]].start) < 60
+                    }
+                    if item.lane < capacity, fits(item.lane) { chosen = item.lane }
+                    else { chosen = (0..<capacity).first(where: fits) }
+                }
+                slots[index] = chosen.map { MobileSlot(lane: $0, count: capacity, span: 1) }
+                if let chosen { occupiedUntil[chosen] = max(occupiedUntil[chosen], item.end) }
+            }
+        }
+    }
+
+    static func horizontalSpan(width: CGFloat, inset: CGFloat, lane: Int, lanes: Int, span: Int) -> Range<CGFloat> {
+        let edge = min(inset, max(0, width) / 2)
+        let available = max(0, width - 2 * edge)
+        let gap = min(2, available / (2 * CGFloat(lanes)))
+        let stride = (available + gap) / CGFloat(lanes)
+        let start = edge + CGFloat(lane) * stride
+        let end = min(edge + available, start + CGFloat(span) * stride - gap)
+        return start..<max(start, end)
+    }
+
     static func make(_ intervals: [Interval]) -> [Placement] {
         let sorted = intervals.indices.sorted {
             let a = intervals[$0], b = intervals[$1]
@@ -41,8 +156,6 @@ enum CalendarLanePlan {
             for index in cluster {
                 result[index].laneCount = laneEnds.count
                 let placement = result[index], item = intervals[placement.index]
-                // A lane's prefix maximum answers whether any interval overlaps, including
-                // short/nested inputs, without rescanning the entire overlap cluster.
                 for lane in (placement.lane + 1)..<laneEnds.count {
                     let candidates = lanes[lane]
                     var low = 0, high = candidates.count

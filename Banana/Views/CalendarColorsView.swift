@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// Settings › Accounts & calendars › Calendar colours: the colour each calendar is shown in, and
-/// choosing another (`CalendarColorAssignment`). Automatic is Google's colour unless another
-/// calendar already has it. Banana-only: Google keeps its own.
 struct CalendarColorsView: View {
     @EnvironmentObject private var smart: SmartScheduleStore
 

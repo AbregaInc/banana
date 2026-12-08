@@ -9,25 +9,17 @@ private struct SectionInFrontKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Whether this page's section is the one on screen. The shell keeps the sections it has
-    /// shown alive behind the one in front; a section that is not in front defers its expensive
-    /// rebuilds until it is (the owner's rule, 26 Nov 2026: the screen in front comes first).
     var sectionInFront: Bool {
         get { self[SectionInFrontKey.self] }
         set { self[SectionInFrontKey.self] = newValue }
     }
-    /// Native reusable cells have no SwiftUI scroll ancestor to report visibility.
     var calendarNativeCell: Bool {
         get { self[CalendarNativeCellKey.self] }
         set { self[CalendarNativeCellKey.self] = newValue }
     }
 }
 
-/// Both collection layouts keep one immutable attribute object per index path. A new event
-/// at the same position can reuse that geometry; the adapters separately rebind its content.
 enum CalendarViewportAttributes {
-    /// Descriptors already contain the native frames. Inspect their contiguous values
-    /// and return only the matching native objects, in their original paint order.
     static func visible<Item, Attribute>(_ attributes: [Attribute], items: [Item], rect: CGRect,
                                         active: Int?, frame: (Item) -> CGRect) -> [Attribute] {
         var hits: [Attribute] = []

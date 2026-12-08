@@ -1,6 +1,3 @@
-// A small fetch over HTTP/2 for Node (node:http2), for APNs, which only speaks HTTP/2. Node's own
-// fetch talks HTTP/1.1. One session per origin, reused, reopened when it closes.
-
 import { connect } from "node:http2";
 
 const sessions = new Map();
@@ -17,7 +14,6 @@ function session(origin) {
   return s;
 }
 
-/** fetch(url, {method, headers, body}) → Response, over HTTP/2. */
 export function http2Fetch(url, { method = "GET", headers = {}, body } = {}) {
   const target = new URL(url);
   return new Promise((resolve, reject) => {
@@ -33,12 +29,11 @@ export function http2Fetch(url, { method = "GET", headers = {}, body } = {}) {
       resolve(new Response(status === 204 || status === 304 ? null : Buffer.concat(chunks), { status }));
     });
     request.on("error", reject);
-    request.on("close", () => reject(new Error("http2: closed before an answer"))); // no-op once settled
+    request.on("close", () => reject(new Error("http2: closed before an answer")));
     request.end(body ?? undefined);
   });
 }
 
-/** Closes every open session (tests, shutdown). */
 export function closeHttp2() {
   for (const s of sessions.values()) s.close();
   sessions.clear();

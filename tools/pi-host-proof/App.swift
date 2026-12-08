@@ -48,7 +48,6 @@ final class ProofScene: UIResponder, UIWindowSceneDelegate {
         endBackgroundTask()
         guard lifecycleEnabled, wasBackgrounded, !completed else { return }
         wasBackgrounded = false
-        // If the OS expired cleanup, a new runtime reopens the same Pi database.
         if let context {
             context.setForeground(true) { result, passed in
                 if !passed { print("Pi foreground resume failed: \(result)") }

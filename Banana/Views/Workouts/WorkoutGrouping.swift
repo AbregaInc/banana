@@ -1,9 +1,6 @@
 #if BANANA_MODULE_WORKOUTS
 import Foundation
 
-/// One visual group of workouts in the Mac list — a day, a week, or a month, depending on the
-/// active period's granularity (spec §3.4). `key` is the group's start-of-day/week/month, used
-/// both as stable `Identifiable` identity and as the sort key (newest group first).
 struct WorkoutGroup: Identifiable {
     let key: Date
     let title: String
@@ -11,17 +8,7 @@ struct WorkoutGroup: Identifiable {
     var id: Date { key }
 }
 
-/// Buckets a flat, newest-first `[WorkoutEntry]` (as produced by `WorkoutEntry.merge`) into
-/// `WorkoutGroup`s appropriate to the period being shown, so a week of workouts reads as days,
-/// a quarter reads as weeks, and a year reads as months — instead of one long undifferentiated
-/// list regardless of how wide a window is on screen.
 enum WorkoutGrouping {
-    /// - `.week` granularity groups by day (Today/Yesterday/weekday name, `Calendar.app`).
-    /// - `.month`/`.quarter` groups by week ("Week of Aug 25").
-    /// - `.year` groups by month ("August").
-    /// Entries within a group keep `WorkoutEntry.merge`'s existing newest-first order (this
-    /// function never reorders entries, only partitions them); groups themselves are also
-    /// newest-first, by their bucket key.
     static func grouped(_ entries: [WorkoutEntry], granularity: RhythmGranularity,
                          calendar: Calendar = .app, now: Date = Date()) -> [WorkoutGroup] {
         guard !entries.isEmpty else { return [] }

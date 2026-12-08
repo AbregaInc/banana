@@ -1,26 +1,10 @@
 import XCTest
 
-/// Rules about mail's source files that the compiler does not enforce, checked by reading the
-/// files themselves.
-///
-/// Two of mail's folders are handed to Xcode as whole directories rather than file by file
-/// (`project.yml`), so that adding a file to mail never means editing the project. The price
-/// is that a directory entry takes whatever is in the directory: a `.json` fixture or a note
-/// left beside the Swift files would be copied into all four apps as a resource and shipped,
-/// and nothing would say so. The first test below is what says so.
-///
-/// The others hold the contract file to the rules written at its top, and hold the probe that
-/// finds unbuilt members to the protocol it probes.
-///
-/// These tests read the checkout the tests were built from, found from this file's own path.
-/// On a device, where that checkout is not there, they skip.
 final class MailSourceTreeTests: XCTestCase {
 
-    /// The directories given to Xcode whole. Relative to the repository's root.
     private static let wholeDirectories = ["Banana/Model/Mail", "Banana/Model/MailUI/Pure"]
 
     private func repositoryRoot() throws -> URL {
-        // BananaTests/<this file> — the root is two levels up.
         let root = SourceTree.root
         let contract = root.appendingPathComponent("Banana/Model/Mail/MailContract.swift")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: contract.path),
@@ -47,7 +31,6 @@ final class MailSourceTreeTests: XCTestCase {
                                "\(file.lastPathComponent) in \(directory) would ship inside the app")
                 swiftFiles += 1
             }
-            // A directory entry with no Swift file in it is not a source of anything.
             XCTAssertGreaterThan(swiftFiles, 0, directory)
         }
     }
@@ -60,8 +43,6 @@ final class MailSourceTreeTests: XCTestCase {
     }
 
     func testTheIdentifierFilesImportOnlyFoundation() throws {
-        // They are compiled a second time, into the UI tests, which have nothing else of the
-        // app's. One that named a view or a model would stop the UI tests building.
         let folder = try repositoryRoot().appendingPathComponent("Banana/Model/MailUI/Pure")
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasPrefix("MailIdentifiers") && $0.hasSuffix(".swift") }
@@ -75,10 +56,6 @@ final class MailSourceTreeTests: XCTestCase {
     }
 
     func testTheProbeNamesEveryRequirementOfTheProtocol() throws {
-        // The probe is a list written by hand. A requirement added to the protocol compiles
-        // without it — its default sees to that — so reporting and intentional fallback members
-        // both count against the source. One
-        // more requirement there than names here fails until the probe has grown.
         let contract = try source("Banana/Model/Mail/MailContract.swift")
         let start = try XCTUnwrap(contract.range(of: "@MainActor protocol MailSource: AnyObject {"))
         let rest = start.upperBound..<contract.endIndex

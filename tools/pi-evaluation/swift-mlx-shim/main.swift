@@ -1,5 +1,3 @@
-// An OpenAI-shaped server over Banana Pi's in-app model path, for tools/pi-evaluation:
-// Pi's own Foundation Models bridge (AppleFoundationModel.swift, copied unchanged) on MLXLanguageModel.
 import Foundation
 import FoundationModels
 import MLX
@@ -37,12 +35,10 @@ let model = MLXLanguageModel(configuration: ModelConfiguration(directory: folder
                              weightsLocation: { _ in folder },
                              load: { _, _ in try await loadModelContainer(from: folder, using: Loader()) })
 
-// Load before announcing readiness, so readiness ~ load time.
 let loadStart = Date()
 _ = try await LanguageModelSession(model: model).respond(to: "Say ok.", options: GenerationOptions(maximumResponseTokens: 4))
 FileHandle.standardError.write("loaded in \(Date().timeIntervalSince(loadStart))s\n".data(using: .utf8)!)
 
-/// OpenAI chat payload → Pi's request; Pi's {"content": [...]} → an OpenAI response.
 @MainActor func complete(_ body: [String: Any]) async throws -> [String: Any] {
     let messages = body["messages"] as? [[String: Any]] ?? []
     let instructions = messages.first { $0["role"] as? String == "system" }?["content"] as? String ?? ""

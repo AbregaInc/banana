@@ -9,8 +9,6 @@ if not bundle.endswith('.mac.pi-development'):p.error('Only the isolated Mac Pi 
 root=pathlib.Path(__file__).resolve().parents[2];support=pathlib.Path.home()/'Library/Application Support'
 reports=a.output_directory or root/'docs/research/pi-apple-host-results';name=a.report_prefix+('-workspace' if a.workspace else '-nutrition' if a.nutrition else '-app')
 reports.mkdir(parents=True,exist_ok=True)
-# The app's own model: what MacLocalInference builds from the bundled pin, its PiRuntime and the
-# folder LocalModel downloads into. A candidate profile is passed explicitly instead.
 pin=json.loads((a.app/'Contents/Resources/pi-local-model.json').read_text());profile=pin['profile']
 builtin={'python':str(a.app/'Contents/Resources/PiRuntime/bin/python3'),
  'modelDirectory':str(support/f"Banana Pi/Models/{pin['repo'].split('/')[-1]}@{pin['revision'][:12]}"),
@@ -72,7 +70,6 @@ r['inferenceConfigurationSha256']=hashlib.sha256(config_path.read_bytes()).hexdi
 if trace.exists():
  with trace.open('rb') as f:f.seek(trace_offset);new_trace=f.read()
  turns=[json.loads(line) for line in new_trace.splitlines() if line.strip()]
- # New builds correlate the trace with this verification run; reject mixed evidence.
  if turns and all(t.get('verificationRun')==run for t in turns):
   (reports/(name+'.model-turns.jsonl')).write_bytes(new_trace)
   r['inferenceTurns']=[{'transportMilliseconds':t.get('transportMilliseconds'),'requestBytes':t.get('requestBytes'),'usage':t['response'].get('usage'),'tools':[c['function']['name'] for c in t['response'].get('choices',[{}])[0].get('message',{}).get('tool_calls',[])]} for t in turns]

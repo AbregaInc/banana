@@ -7,11 +7,17 @@ shell-workouts|iphone,ipad|--ui-preview --dummy-health --tab workouts
 shell-nutrition|iphone,ipad|--ui-preview --dummy-health --tab nutrition
 shell-notes|iphone,ipad|--ui-preview --dummy-health --tab notes
 shell-library|iphone,ipad|--ui-preview --dummy-health --tab library
+# On iPad these saved sidebar selections now open Review. Their detail views are measured below.
 shell-sleep|ipad|--ui-preview --dummy-health --tab sleep
 shell-trends|ipad|--ui-preview --dummy-health --tab trends
 shell-routines|ipad|--ui-preview --dummy-health --tab routines
 shell-settings|ipad|--ui-preview --dummy-health --tab settings
-today|iphone,ipad|--today
+shell-review|ipad|--ui-preview --dummy-health --tab review
+shell-search|iphone,ipad|--ui-preview --store-capture --tab plan --search-text travel
+shell-search-results|iphone,ipad|--ui-preview --store-capture --tab plan --plan -planMode day --search-text review
+assistant-sample|iphone,ipad|--ui-preview --store-capture --assistant-canned
+# The old Today list is now the current day in Plan. Enter through the planner.
+today|iphone,ipad|--plan -planMode day -mobileWeekLayout calendar
 day|iphone,ipad|--day
 week|iphone,ipad|--week
 wellness|iphone,ipad|--wellness --nutrition-week

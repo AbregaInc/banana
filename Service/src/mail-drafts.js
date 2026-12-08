@@ -21,7 +21,6 @@ export function parseMailDraftRequest(x) {
 }
 const metadata=draft=>({id:draft.id,message:{id:draft.message.id,threadId:draft.message.threadId}});
 const header=(draft,name)=>draft?.message?.payload?.headers?.find(h=>h.name?.toLowerCase()===name)?.value?.trim();
-/** Gmail holds editable drafts. Banana holds encrypted pending operations and compact receipts. */
 export async function mailDraft(deps,vault,account,request) {
  const link=await mailWriteLink(deps,account,request.email);
  if(!link)return fail(403,'Connect Email with draft access for this account.');
@@ -31,8 +30,6 @@ export async function mailDraft(deps,vault,account,request) {
  const read=()=>deps.google.mailDraftGet(token,request.id);
  const enabled=async()=>{const current=await mailWriteLink(deps,account,request.email);return current?.sub===link.sub&&current?.refresh_token===link.refresh_token;};
  const answer=await providerOperation(deps,vault,{account,operationID,googleSub:link.sub,provider:'mail-draft',
-  // Clients persist one create identity with their local draft before first delivery. Subsequent
-  // edits, deletes and sends from every device serialize on the resulting Gmail draft ID.
   resource:[link.sub,request.id??operationID],request,enabled,
   prepare:async()=>{
    if(request.content&&!await mailPartsReady(deps,account,operationID,request.content.attachments))return fail(409,'Upload all attachment parts before saving this draft.');
@@ -71,12 +68,10 @@ export async function mailDraft(deps,vault,account,request) {
    return draft&&header(draft,'message-id')===context.messageID?{status:200,body:metadata(draft)}:null;
   },
  });
- // Acknowledged content lives in Gmail. Keep only the request hash and metadata needed for
- // idempotent replies. Failed/uncertain edits retain their encrypted pending content for recovery.
  if(answer.status>=200&&answer.status<300) {
   await deps.db.run("UPDATE provider_operations SET request_cipher=? WHERE account_id=? AND operation_id=? AND state='done' AND response_status BETWEEN 200 AND 299",
    await vault.seal('provider-operation:'+account,JSON.stringify({action,id:request.id??null,operationID})),account,operationID);
-  await removeMailParts(deps,account,operationID).catch(()=>{}); // The retention job retries object cleanup.
+  await removeMailParts(deps,account,operationID).catch(()=>{});
   await pokeMailbox(deps,link.sub);
  }
  return answer;

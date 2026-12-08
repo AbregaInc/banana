@@ -1,4 +1,3 @@
-// Standalone explanation/regression check for native color conversion; no timing claims.
 import Foundation
 import CoreGraphics
 

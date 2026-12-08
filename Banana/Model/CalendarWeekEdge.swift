@@ -1,6 +1,5 @@
 import Foundation
 
-/// A deliberate native rubber-band pull, never a projected fling, crosses a week.
 enum CalendarWeekEdge {
     static func page(start: CGFloat, offset: CGFloat, maximum: CGFloat, width: CGFloat,
                      translation: CGPoint) -> Int? {
@@ -14,7 +13,6 @@ enum CalendarWeekEdge {
     }
 }
 
-/// Reuses cached per-day Mac week layouts whose snapshot is unchanged across rebuilds.
 enum MacWeekTimedLayoutCache {
     static func rebuild<Day: Equatable, Layout>(
         days: [Day],

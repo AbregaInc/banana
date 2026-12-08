@@ -1,4 +1,3 @@
-// Synthetic review data only; never loaded by the deployed service.
 export function coachFixture({now,healthPayload,record}) {
   const swift=ms=>ms/1000-978307200;
   const dayAt=(ago,h=0,m=0)=>{const d=new Date(now);d.setDate(d.getDate()-ago);d.setHours(h,m,0,0);return +d;};

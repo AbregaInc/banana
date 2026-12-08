@@ -5,7 +5,6 @@ import AVFoundation
 
 struct DemoEntryButton: View {
     static let isEnabled = ProcessInfo.processInfo.arguments.contains("--demo-test-session")
-    /// The first run says it as plain words under its main button ("Explore an example").
     var plainTitle: String? = nil
     @State private var showing = false
     var body: some View {
@@ -33,7 +32,6 @@ private extension View {
 private enum DemoSection: String, CaseIterable, Identifiable {
     case plan = "Plan", body = "Body", notes = "Notes", library = "Library"
     var id: String { rawValue }
-    /// The modules a section shows; nil for Plan, which every build has.
     var modules: [AppModule]? {
         switch self {
         case .plan: nil
@@ -42,7 +40,6 @@ private enum DemoSection: String, CaseIterable, Identifiable {
         case .library: [.podcasts]
         }
     }
-    /// The sections of the modules this build carries.
     static var shown: [DemoSection] { allCases.filter { $0.modules?.contains(where: \.isAvailable) ?? true } }
     var symbol: String { switch self { case .plan: AppSection.plan.outlineSymbol; case .body: "heart"; case .notes: AppSection.notes.outlineSymbol; case .library: AppSection.library.outlineSymbol } }
 }
@@ -90,7 +87,6 @@ struct DemoExperienceView: View {
             } else {
                 navigation
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        // One section is no choice: no bar.
                         if DemoSection.shown.count > 1 {
                         HStack {
                             ForEach(DemoSection.shown) { value in

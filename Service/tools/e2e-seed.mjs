@@ -1,13 +1,3 @@
-// A fresh local database for the end-to-end sync check (tools/e2e-sync.sh): every migration
-// applied (opening it does that, as src/node.js does on start), then one account with an iPhone,
-// an iPad and a Mac, each with its own session. No Google, no APNs: the devices carry made-up push
-// tokens, so the sync pushes are tried and fail (no APNs key), which must not get in sync's way.
-//
-//   DATABASE_PATH=/tmp/e2e/banana.db PORT=8787 node tools/e2e-seed.mjs > seed.json
-//
-// Prints {host, account, sessions: {phone, mac, ipad}, devices: {phone, mac, ipad}}. Sessions are
-// random tokens; only their SHA-256 goes in the database, as for real ones.
-
 import { sqlite } from "../src/adapters/sqlite.js";
 import { base64url, sha256Hex } from "../src/crypto.js";
 import { existsSync } from "node:fs";

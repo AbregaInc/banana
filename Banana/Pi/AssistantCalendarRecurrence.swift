@@ -1,7 +1,5 @@
 import Foundation
 
-/// Pure RFC 5545 `RRULE` builder and validator for assistant calendar event drafts and edits.
-/// Kept Foundation-only so standalone unit runners and CLI drivers can execute it directly.
 enum AssistantCalendarRecurrence {
     enum Frequency: String, Equatable, Sendable {
         case daily, weekdays, weekly, monthly, yearly
@@ -31,7 +29,6 @@ enum AssistantCalendarRecurrence {
         "SA": "SA", "SAT": "SA", "SATURDAY": "SA",
     ]
 
-    /// Returns `nil` when `args["recurrence"]` is omitted or `"none"` and no recurrence sub-fields exist.
     static func parse(
         _ args: [String: Any],
         start: Date,
@@ -58,7 +55,6 @@ enum AssistantCalendarRecurrence {
             }
             if hasSubfields {
                 if let list = rawWeekdays as? [String], !list.isEmpty {
-                    // Explicit weekdays imply weekly recurrence.
                     var updated = args
                     updated["recurrence"] = "weekly"
                     return try parse(updated, start: start, isAllDay: isAllDay, now: now, calendar: calendar)
@@ -111,7 +107,7 @@ enum AssistantCalendarRecurrence {
         if freq == .weekdays {
             normalizedDays = ["MO", "TU", "WE", "TH", "FR"]
         } else if freq == .weekly && normalizedDays.isEmpty {
-            let startWeekdayIndex = calendar.component(.weekday, from: start) // 1 = Sun ... 7 = Sat
+            let startWeekdayIndex = calendar.component(.weekday, from: start)
             let codesByCalendar = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
             let fallback = (1...7).contains(startWeekdayIndex) ? codesByCalendar[startWeekdayIndex - 1] : "MO"
             normalizedDays = [fallback]

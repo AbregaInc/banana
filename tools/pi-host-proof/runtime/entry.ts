@@ -37,7 +37,6 @@ globalThis.runPiSmoke = async function () {
   );
   let calls = 0;
   const registry = createRegistry();
-  // Native application capabilities are registered through Pi's public extension API.
   registry.install(
     defineExtension({
       name: 'banana-proof',

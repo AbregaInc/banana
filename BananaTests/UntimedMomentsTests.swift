@@ -1,7 +1,5 @@
 import XCTest
 
-/// A routine moment with no time of its own is above the hours only while it's due
-/// (`UntimedMoments`): today, from its own time, until it's done.
 final class UntimedMomentsTests: XCTestCase {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -18,7 +16,6 @@ final class UntimedMomentsTests: XCTestCase {
     }
 
     func testNotBeforeItsTime() {
-        // Sleep, 10:30 PM: nothing at lunch.
         XCTAssertFalse(due(at(6, 22, 30), now: at(6, 12)))
     }
 
@@ -37,7 +34,6 @@ final class UntimedMomentsTests: XCTestCase {
         XCTAssertFalse(due(at(6, 7), skipped: true, now: at(6, 12)))
     }
 
-    // The Plan rows' rule: a moment marked done leaves at once, not at midnight.
     func testAMomentMarkedDoneLeavesTheRow() {
         let shows = { (completed: Bool, skipped: Bool, workedOut: Bool) in
             UntimedMoments.shows(start: self.at(6, 7), completed: completed, skipped: skipped,

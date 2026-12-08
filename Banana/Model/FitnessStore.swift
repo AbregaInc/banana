@@ -3,35 +3,12 @@ import Foundation
 import SwiftUI
 import os
 
-/// Stores recorded workout sessions from the Watch. Only lightweight per-session
-/// **summaries** are kept in memory (and in a small index file); each session's raw
-/// samples live in a separate compact binary file, read from disk **only when the
-/// session is opened**. This keeps memory flat no matter how much history accrues
-/// (a 1-hour run is ~180k motion samples).
-///
-/// This index/samples split is also this store's central data-safety asymmetry: `summaries.json`
-/// and each `<id>.samples` file are two independent files on disk, and either can go missing
-/// without the other. A summary surviving with no local `.samples` file is a normal, already-
-/// handled state — `hasLocalSamples`/`samples(for:)` below treat it as "not yet downloaded," never
-/// as an error (a CloudKit-synced summary commonly outlives its multi-megabyte asset landing
-/// locally). The other direction is the dangerous one: a `.samples` file surviving with NO
-/// matching summary — which is exactly what happens to a summary that fails to decode and gets
-/// dropped when `init()` loads `summaries.json` (see its doc comment, and
-/// `FitnessSessionSummary.init(from:)`). Nothing here ever deletes that orphaned file, but nothing
-/// automatically reconnects it to the index either; see `logOrphanedSampleFilesIfAny` for how that
-/// loss is at least made discoverable rather than silent.
 @MainActor
 final class FitnessStore: ObservableObject {
     static let shared = FitnessStore()
-    /// Fixed ID used exclusively by the debug screenshot fixture. It must never survive into a
-    /// real profile (an earlier audit build accidentally persisted it into production storage).
     private static let previewSessionID = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
-    /// The screenshot run's gym session: GPS that never left the building.
     private static let previewGymSessionID = UUID(uuidString: "00000000-0000-0000-0000-0000000000AB")!
 
-    // `nonisolated` — `Logger` is inherently thread-safe, and this needs to be usable from both
-    // MainActor call sites and the background decode task in `init()`, which runs off the main
-    // actor by design (see its doc comment).
     private nonisolated static let log = Logger(subsystem: "com.boris.banana", category: "fitness")
 
     @Published private(set) var summaries: [FitnessSessionSummary] = [] {
@@ -66,7 +43,6 @@ final class FitnessStore: ObservableObject {
                 health: workouts.filter { $0.start >= dates.start && $0.start < dates.end })
         }.value
         guard !Task.isCancelled, key == workoutProjectionKey(health: health, dates: dates) else { return nil }
-        // Retain one lifetime projection and a small number of visited periods.
         workoutProjections = workoutProjections.filter { $0.key.summariesRevision == key.summariesRevision
             && $0.key.healthRevision == key.healthRevision && $0.key.healthStore == key.healthStore }
         if workoutProjections.count >= 3, let victim = workoutProjections.keys.first(where: { $0.dates != nil }) {
@@ -77,33 +53,14 @@ final class FitnessStore: ObservableObject {
     }
     private var isLoaded = false
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
-    /// Set when `summaries.json` failed to decode AND could not even be quarantined (copied aside
-    /// for safekeeping) — see `init()`'s decode. In that situation there is no backup
-    /// anywhere, so `saveIndex`/`persistIndexNow` refuse to run rather than risk being the thing
-    /// that actually destroys years of the owner's only copy of his recorded workouts. Stays true
-    /// for the rest of this launch; a relaunch (after the underlying problem — e.g. a full disk —
-    /// is resolved by hand) gets a fresh attempt.
     private var saveIsUnsafe = false
 
-    /// Nesting depth of `applyingCloudBatch`. >0 while a CloudKit fetched-changes batch is being
-    /// applied record-by-record, so `adoptCloudSummary`/`removeCloudSummary` mutate
-    /// `cloudBatchWorking` instead of `summaries` directly — see `applyingCloudBatch`.
     private var cloudBatchDepth = 0
-    /// Working copy of `summaries` mutated in place while a batch is open; `nil` outside a batch.
-    /// Seeded from `summaries` when the outermost batch opens, assigned back — ONE publish — when
-    /// it closes.
     private var cloudBatchWorking: [FitnessSessionSummary]?
-    /// Whether any record inside the current batch actually changed `cloudBatchWorking`, so an
-    /// all-no-op batch (e.g. a re-delivered fetch with nothing new) skips the index write too.
     private var cloudBatchIndexDirty = false
-    /// What a batch found out and tells once `summaries` holds the batch's result: recordings
-    /// replaced by another device's edit, and copies that have to be marked edited again.
     private var cloudBatchRecordingChanges: [(id: UUID, start: Date, end: Date)] = []
     private var cloudBatchRemarks: [UUID] = []
 
-    /// A workout's recording was replaced: trimmed or reverted here, or by an edit that arrived
-    /// from another device. Called with the span it had before. The phone hangs Apple Health's
-    /// copy on this (`WorkoutHealthFollow`); nothing listens on an iPad or the Mac.
     var onRecordingChanged: ((_ id: UUID, _ previousStart: Date, _ previousEnd: Date) -> Void)?
 
     private var dir: URL {
@@ -115,43 +72,20 @@ final class FitnessStore: ObservableObject {
     }
     private var indexURL: URL { dir.appendingPathComponent("summaries.json") }
     private func samplesURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).samples") }
-    /// Where `WorkoutMotionDiskCache` persists its derived-analysis cache for one workout — see
-    /// that type's doc comment (`WorkoutMotionDiskCache.swift`) for why this lives beside the raw
-    /// `.samples` file instead of inside `summaries.json`/CloudKit.
     func motionCacheURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).motion-cache.json") }
     private static let persistenceQueue = DispatchQueue(
         label: "com.boris.banana.fitness-persistence",
         qos: .utility)
 
-    /// The raw `.samples` file's current size in bytes, or `nil` if it isn't on disk.
-    /// `WorkoutMotionDiskCache` uses this as its content fingerprint — see that type's doc comment
-    /// for why a byte count survives a CloudKit re-download where a file timestamp would not.
     func samplesFileSize(_ id: UUID) -> Int? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: samplesURL(id).path) else { return nil }
         return attrs[.size] as? Int
     }
 
-    /// Whether this workout's raw `.samples` file is actually present on disk right now — the
-    /// authoritative "raw data on this Mac" signal for the hero badge, the Replay map's
-    /// full-rate/coarse fork, and the Motion section's gate. `sampleCount > 0` on the summary is
-    /// NOT sufficient by itself: a summary can sync (and report a nonzero sample count) well
-    /// before — or without ever having — its much larger raw `.samples` companion file land here.
     func hasLocalSamples(_ id: UUID) -> Bool {
         FileManager.default.fileExists(atPath: samplesURL(id).path)
     }
 
-    /// A summary `init()`'s decode drops (one corrupt record among many — see `init()` above and
-    /// `FitnessSessionSummary.init(from:)`) leaves its raw `<id>.samples` companion, often
-    /// several MB, sitting on disk with nothing left in `summaries` to reference it. Deliberately
-    /// never deleted (this fix, like the rest of the data-safety sweep, never destroys a file only
-    /// suspected of being orphaned), and — absent the dropped summary's `id`, exactly the field
-    /// decoding failed to recover — not automatically reconnectable here either. This makes the
-    /// loss discoverable instead of silent: every `.samples` file with no matching summary id,
-    /// once the index has finished loading, is logged so a human can decide whether to
-    /// hand-rebuild its summary (`FitnessSessionSummary(session:)` from the raw file — the same
-    /// reconstruction `backfillDerivedSeriesIfPossible`/`migrateLegacyIfNeeded` already do) or
-    /// leave it be. Only called when `init()`'s decode actually dropped something, so an ordinary
-    /// launch never pays for the directory listing.
     private func logOrphanedSampleFilesIfAny() {
         let knownIDs = Set(summaries.map(\.id))
         let directory = dir
@@ -167,25 +101,12 @@ final class FitnessStore: ObservableObject {
         }
     }
 
-    /// Cloud sync must not seed from an empty observable array while the on-disk workout index is
-    /// still decoding. An empty initial seed looks valid but silently omits the whole history.
     func whenLoaded() async {
         if isLoaded { return }
         await withCheckedContinuation { loadWaiters.append($0) }
     }
 
     init() {
-        // Decode + legacy-migration probe off the main thread (they were ~40 ms of first-frame
-        // path and grow with workout count). A Watch workout ingested before the decode lands
-        // is merged, not clobbered.
-        //
-        // `try? JSONDecoder().decode([FitnessSessionSummary].self, ...) ?? []` used to treat ANY
-        // decode failure — one corrupt summary among hundreds, or simply a field added without a
-        // tolerant decoder (see `FitnessSessionSummary.init(from:)`) — as "nothing here," and the
-        // very next `saveIndex()` (any workout ingested from the Watch, any trim) would then have
-        // written that emptiness permanently over `summaries.json`. `FitnessIndexLoader`/
-        // `LossyArray` (`Shared/FitnessModels.swift`) fix that: one bad summary costs one summary,
-        // and a wholly unparseable file is quarantined before anything can overwrite it.
         let url = indexURL
         Task.detached(priority: .userInitiated) { [weak self] in
             var decoded: [FitnessSessionSummary] = []
@@ -199,12 +120,6 @@ final class FitnessStore: ObservableObject {
                 if droppedCount > 0 {
                     Self.log.error("summaries.json: dropped \(droppedCount, privacy: .public) corrupt summary/summaries on load; everything else loaded normally. Each dropped summary's raw <id>.samples file, if it has one, is left on disk — orphaned, not deleted.")
                 }
-                // Same guard `CloudFitnessSync.apply` enforces on the way in from CloudKit (see
-                // `FitnessSessionSummary.hasPlausibleStart`), enforced again here so a phantom
-                // record that somehow already reached this disk — adopted by a build that
-                // predates the guard, or restored from an old backup — cannot repopulate the
-                // in-memory index either. Each rejection is logged by id so the scale of a
-                // recurrence stays visible, matching the cloud side's per-record logging.
                 for id in snapshot.rejectedImplausibleIDs {
                     Self.log.error("summaries.json: rejected workout \(id.uuidString, privacy: .public) — implausible start date; not loaded into the index.")
                 }
@@ -241,10 +156,6 @@ final class FitnessStore: ObservableObject {
         LaunchClock.mark("fitness.init")
     }
 
-    /// Fired once when a genuinely new session is ingested (phone writes it to HealthKit). One
-    /// that arrives before it's set — the Watch's queued workout delivered as the app starts,
-    /// before startup has wired this — is held and handed over when it is, not dropped (it used
-    /// to miss Apple Health, and what's due after a workout never heard of it).
     var onIngest: ((FitnessSession) -> Void)? {
         didSet {
             guard let onIngest, !heldForIngest.isEmpty else { return }
@@ -259,7 +170,6 @@ final class FitnessStore: ObservableObject {
         if let onIngest { onIngest(session) } else { heldForIngest.append(session) }
     }
 
-    /// Called by `PhoneConnectivity` when a session arrives from the Watch.
     @discardableResult
     func ingest(_ session: FitnessSession, stagedSamplesURL: URL? = nil) -> Bool {
         guard let inserted = install(session, stagedSamplesURL: stagedSamplesURL) else { return false }
@@ -271,9 +181,6 @@ final class FitnessStore: ObservableObject {
         return true
     }
 
-    /// Watch receipt has stronger durability semantics than local/debug ingest: the Watch deletes
-    /// its sole copy only after our ACK, so wait until both the raw sample file and summaries.json
-    /// are on disk before returning true.
     func ingestFromWatch(_ session: FitnessSession, stagedSamplesURL: URL?) async -> Bool {
         guard let inserted = install(session, stagedSamplesURL: stagedSamplesURL) else { return false }
         let persisted = await persistIndexNow()
@@ -285,14 +192,10 @@ final class FitnessStore: ObservableObject {
         return true
     }
 
-    /// Install the raw file and, for a genuinely new id, its in-memory summary.
-    /// Returns `true` for a new row, `false` for an already-known row, nil on failure.
     private func install(_ session: FitnessSession, stagedSamplesURL: URL?) -> Bool? {
         let destination = samplesURL(session.id)
         let alreadyKnown = summaries.contains(where: { $0.id == session.id })
 
-        // A retry can arrive after the index persisted but before/without the raw file. Do not
-        // throw away the Watch's retry merely because the lightweight row already exists.
         if alreadyKnown, FileManager.default.fileExists(atPath: destination.path) {
             if let stagedSamplesURL { try? FileManager.default.removeItem(at: stagedSamplesURL) }
             return false
@@ -302,8 +205,6 @@ final class FitnessStore: ObservableObject {
                 try? FileManager.default.removeItem(at: destination)
                 try FileManager.default.moveItem(at: stagedSamplesURL, to: destination)
             } catch {
-                // The decoded session is still available, so a failed temp-file move is
-                // recoverable without dropping the workout.
                 try? FitnessSample.encodeBinary(session.samples).write(to: destination, options: .atomic)
                 try? FileManager.default.removeItem(at: stagedSamplesURL)
             }
@@ -317,7 +218,6 @@ final class FitnessStore: ObservableObject {
         return true
     }
 
-    /// Reconstruct a full session (summary + samples) — for re-saving a trimmed HKWorkout.
     func session(for id: UUID) async -> FitnessSession? {
         guard let s = summaries.first(where: { $0.id == id }) else { return nil }
         let samples = await samples(for: id)
@@ -327,11 +227,6 @@ final class FitnessStore: ObservableObject {
                               laps: s.laps, outdoorConditions: s.outdoorConditions, pauses: s.pauses, samples: samples)
     }
 
-    /// Load a session's raw samples from disk, off the main thread. Call from the
-    /// detail view; never held in `summaries`.
-    /// - Parameter kinds: forwarded to `FitnessSample.decodeBinary(_:kinds:)` — pass the subset a
-    ///   caller actually renders (e.g. `[.heartRate, .location]`) so the retained array doesn't
-    ///   hold the full raw accel/gyro stream when only a couple of series are ever displayed.
     func samples(for id: UUID, kinds: Set<FitnessSample.Kind>? = nil) async -> [FitnessSample] {
         let url = samplesURL(id)
         return await Task.detached {
@@ -340,20 +235,11 @@ final class FitnessStore: ObservableObject {
         }.value
     }
 
-    /// The complete, opaque workout stream is the canonical record for cross-device analysis.
-    /// CloudKit reads this file directly into a CKAsset; callers must never rewrite it while an
-    /// upload is being prepared.
     func samplesFileForCloudSync(_ id: UUID) -> URL? {
         let url = samplesURL(id)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// A remote workout becomes visible only once its companion raw asset is safely local. This
-    /// avoids a summary looking "complete" on the Mac while later analysis has no samples.
-    ///
-    /// An edit made on another device arrives here too (`WorkoutEdits`): the original this device
-    /// holds is kept so it can revert by itself, dropped once the workout is the original again,
-    /// and the phone is told the recording changed so Apple Health follows.
     func adoptCloudWorkout(_ summary: FitnessSessionSummary, samplesAssetURL: URL?) async -> Bool {
         var summary = summary
         let id = summary.id
@@ -364,8 +250,6 @@ final class FitnessStore: ObservableObject {
         let keeping = WorkoutEdits.keeping(local: local, incoming: summary, original: original,
                                            replacesRecording: replacesRecording)
         if keeping == .keepOriginal, let local {
-            // Before the edited recording replaces it. Without the copy the edit still arrives:
-            // this device then asks another one to revert, as one that never had the original does.
             let kept = await keepOriginal(of: local)
             if !kept { Self.log.error("couldn't keep the original of \(id.uuidString, privacy: .public) before another device's edit replaced it") }
         }
@@ -414,8 +298,6 @@ final class FitnessStore: ObservableObject {
         return true
     }
 
-    /// Send a workout's summary once the record that is being applied right now has been dealt
-    /// with (its bookkeeping would otherwise count this as already sent).
     private func sendSoon(_ id: UUID) {
         Task { @MainActor [weak self] in
             await Task.yield()
@@ -433,24 +315,17 @@ final class FitnessStore: ObservableObject {
         MoveOver.deleted(type: Self.spaceType, ids: [id.uuidString])
     }
 
-    // MARK: - The data platform (docs/design/DATA-PLATFORM.md; `WorkoutAdapter`)
-
     static let spaceType = "health.workout"
 
-    /// A workout changed here: iCloud's sync as before (its mode decides whether it writes), and
-    /// the data platform (`MoveOver`).
     private func sendEverywhere(_ summary: FitnessSessionSummary) {
         MoveOver.changed(type: Self.spaceType, ids: [summary.id.uuidString])
     }
 
-    /// Other devices' summaries from the data platform, in one publish and one index write; into an
-    /// iCloud batch's working copy while one is open, as `adoptCloudSummary` does.
     func adoptSpaceSummaries(_ incoming: [FitnessSessionSummary]) {
         guard !incoming.isEmpty else { return }
         applySpaceChange { FitnessSpaceChanges.adopting(incoming, into: $0) }
     }
 
-    /// Other devices' deletes from the data platform, in one publish (`removeCloudSummary`'s rule).
     func removeSpaceWorkouts(_ ids: [UUID]) {
         let gone = Set(ids)
         for id in gone {
@@ -475,8 +350,6 @@ final class FitnessStore: ObservableObject {
         }
     }
 
-    /// A recording that arrived for a workout with none here yet (a move, which is instant on one
-    /// volume). Views waiting on it look again (`samplesArrived`).
     @discardableResult
     func installSpaceSamples(_ id: UUID, from file: URL) -> Bool {
         let destination = samplesURL(id)
@@ -488,58 +361,16 @@ final class FitnessStore: ObservableObject {
         return true
     }
 
-    /// Bumped when a recording arrives from another device.
     @Published private(set) var samplesArrived = 0
 
-    /// Fetches a workout's recording from the data platform (`WorkoutAdapter`, lazy on an iPad or
-    /// a Mac). Set while the engine runs.
     var fetchSpaceSamples: ((UUID) async -> Bool)?
 
-    /// Whether the recording is here, fetching it first if the data platform has it: a detail
-    /// that needs the samples asks this before reading them.
     func ensureSamples(_ id: UUID) async -> Bool {
         if hasLocalSamples(id) { return true }
         guard let fetch = fetchSpaceSamples else { return false }
         return await fetch(id) && hasLocalSamples(id)
     }
 
-    /// Wrap a run of CloudKit-origin summary adoptions/removals (one `.fetchedRecordZoneChanges`
-    /// event) so `summaries` — and therefore every observer, `WeekView` included — republishes
-    /// ONCE for the whole batch instead of once per record. The CKSyncEngine backlog that
-    /// delivered ~200 workout records in under a second (see the storm evidence that motivated
-    /// this) used to mean ~200 `objectWillChange` fires and ~200 re-renders in that window.
-    ///
-    /// `adoptCloudSummary`/`removeCloudSummary` (and, through it, `adoptCloudWorkout`) still run
-    /// their exact per-record logic — id dedup, sort-by-`start` descending, raw-sample file
-    /// install — against a private working copy (`cloudBatchWorking`); only the single `summaries`
-    /// assignment (one publish) and the index write move to batch end. Outside a batch (ingest
-    /// from the Watch, a trim, the derived-series backfill sweep) nothing here changes: those
-    /// paths never call this wrapper and keep publishing per call, exactly as before.
-    ///
-    /// Losslessness: the final `summaries` content and order are byte-for-byte identical to
-    /// applying every record one at a time outside a batch — same dedup-by-id, same final sort,
-    /// same file installs per record (unaffected by this wrapper; `adoptCloudWorkout` still moves
-    /// each asset to disk immediately, per record, before ever touching `cloudBatchWorking`).
-    /// `CloudFitnessSync`'s own per-record bookkeeping (`remember`, `revisions`, `dirty`) is
-    /// untouched — this wrapper only changes when `FitnessStore` publishes and when it writes
-    /// `summaries.json`, never what ends up in either.
-    ///
-    /// Durability: the index write moves from once-per-record to once-per-batch. This is no less
-    /// durable in practice than before: CKSyncEngine only advances its persisted server change
-    /// token after `handleEvent` returns for that fetch event, so a crash mid-batch makes the
-    /// *next* launch's fetch re-deliver the very same un-acknowledged records — identical to a
-    /// crash between two individual per-record saves under the old code, which likewise had to
-    /// rely on redelivery for anything not yet reflected in `summaries.json`. Nothing fetched is
-    /// ever considered durably applied mid-batch, before or after this change.
-    ///
-    /// Actor isolation: `FitnessStore` is `@MainActor`; `adoptCloudWorkout` awaits a file copy, so
-    /// `body` may suspend with a batch open. That is safe because CKSyncEngine calls the
-    /// delegate's `handleEvent` serially — one event fully handled (this `await` included) before
-    /// the next is delivered (Apple's documented CKSyncEngine event-delivery contract) — and this
-    /// wrapper is only ever invoked from inside `CloudFitnessSync.handleEvent`'s
-    /// `.fetchedRecordZoneChanges` case, so no second batch can open concurrently on this actor.
-    /// It is still written to nest (depth counter) rather than assert non-reentrancy, matching the
-    /// same defensive stance `PodcastLibrary.applyingRemoteBatch` takes for the identical reason.
     func applyingCloudBatch(_ body: () async -> Void) async {
         cloudBatchDepth += 1
         if cloudBatchDepth == 1 {
@@ -553,10 +384,9 @@ final class FitnessStore: ObservableObject {
         let dirty = cloudBatchIndexDirty
         cloudBatchIndexDirty = false
         if let working, dirty {
-            summaries = working   // one publish for the whole batch
+            summaries = working
             saveIndex()
         }
-        // Only now does `summaries` hold what the batch brought.
         let changes = cloudBatchRecordingChanges
         cloudBatchRecordingChanges = []
         for change in changes { onRecordingChanged?(change.id, change.start, change.end) }
@@ -565,8 +395,6 @@ final class FitnessStore: ObservableObject {
         remarks.forEach(sendSoon)
     }
 
-    /// Apply a record fetched from another one of the user's devices. This deliberately does not
-    /// call the normal mutation methods: fetching a record must not echo it back to CloudKit.
     func adoptCloudSummary(_ summary: FitnessSessionSummary) {
         guard cloudBatchDepth == 0 else {
             var working = cloudBatchWorking ?? summaries
@@ -589,31 +417,9 @@ final class FitnessStore: ObservableObject {
         saveIndex()
     }
 
-    /// Derivation-code version for the one-shot backfill below; bump when a rebuild would produce
-    /// different derived series for the same samples. Bumped to 2 when `derivedCadenceSeries` was
-    /// added — a summary already marked done at version 1 (e.g. it already had `speedSeries` and
-    /// `insights`) would otherwise never be revisited even though it's missing the new series.
     private static let derivedBackfillVersion = 2
     private var derivedBackfillURL: URL { dir.appendingPathComponent("derived-backfill.json") }
 
-    /// Older summaries predate the compact speed series. The phone still has their raw GPS
-    /// samples, whereas the Mac intentionally only keeps synced summaries, so rebuild them at
-    /// the source and let normal CloudKit sync deliver the upgrade everywhere.
-    ///
-    /// This used to run on the main actor and again on every launch: a summary whose rebuild
-    /// legitimately yields no insights (no speed, no elevation) stayed a candidate forever, so
-    /// each launch decoded every raw 25 Hz file and re-derived every series with the UI frozen
-    /// behind it — minutes on a phone with a season of workouts. Now the decode and derivation
-    /// run off the main actor, each id is attempted once per derivation version (recorded in
-    /// `derived-backfill.json`), the store publishes once, and CloudKit sees only real changes.
-    ///
-    /// A summary `init()`'s decode drops on load (a corrupt record — see `init()` and
-    /// `FitnessSessionSummary.init(from:)`) is simply never a candidate here: `candidates` is
-    /// filtered from `summaries`, and a dropped summary was never added to `summaries` in the
-    /// first place. Its id can be left behind in `derived-backfill.json`'s "done" map from a prior
-    /// successful backfill; that entry just sits inert — nothing ever looks it up again for an id
-    /// absent from `summaries` — rather than causing the every-launch storm described above.
-    /// Dropping a record cannot make it a backfill candidate, let alone a repeating one.
     private func backfillDerivedSeriesIfPossible() {
         let candidates = summaries.filter(Self.needsDerivedBackfill)
         guard !candidates.isEmpty else { return }
@@ -651,14 +457,14 @@ final class FitnessStore: ObservableObject {
                 var changedIDs: [UUID] = []
                 for candidate in rebuilt {
                     guard let index = next.firstIndex(where: { $0.id == candidate.id }),
-                          Self.needsDerivedBackfill(next[index]) else { continue }   // a trim or sync since wins
+                          Self.needsDerivedBackfill(next[index]) else { continue }
                     let upgraded = Self.adoptingDerivedSeries(of: candidate, into: next[index])
                     guard upgraded != next[index] else { continue }
                     next[index] = upgraded
                     changedIDs.append(candidate.id)
                 }
                 guard !changedIDs.isEmpty else { return }
-                self.summaries = next   // one publish for the whole sweep
+                self.summaries = next
                 for id in changedIDs {
                     if let summary = self.summaries.first(where: { $0.id == id }) { self.sendEverywhere(summary) }
                 }
@@ -671,13 +477,9 @@ final class FitnessStore: ObservableObject {
         (summary.speedSeries.isEmpty && (summary.signalCounts[FitnessSample.Kind.location.rawValue] ?? 0) > 1)
             || summary.insights == nil
             || (summary.distanceSeries.isEmpty && (summary.signalCounts[FitnessSample.Kind.distance.rawValue] ?? 0) > 1)
-            // Recordings made before running cadence was derived have raw stride-length samples
-            // (running dynamics have been collected since 17 Aug) but never got the computed series.
             || (summary.derivedCadenceSeries.isEmpty && (summary.signalCounts[FitnessSample.Kind.strideLength.rawValue] ?? 0) > 1)
     }
 
-    /// The derived (from-samples) fields of `fresh`, applied onto `target` — everything else on
-    /// `target` (trims, laps, weather, cloud-adopted metadata) is left as it is.
     private nonisolated static func adoptingDerivedSeries(of fresh: FitnessSessionSummary,
                                                           into target: FitnessSessionSummary) -> FitnessSessionSummary {
         var result = target
@@ -696,7 +498,6 @@ final class FitnessStore: ObservableObject {
         return result
     }
 
-    /// Apply a remote deletion without generating a second deletion operation.
     func removeCloudSummary(_ id: UUID) {
         try? FileManager.default.removeItem(at: samplesURL(id))
         try? FileManager.default.removeItem(at: backupSamplesURL(id))
@@ -712,21 +513,16 @@ final class FitnessStore: ObservableObject {
         saveIndex()
     }
 
-    // MARK: - Trim / cleanup
-
     private func backupSamplesURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).samples.orig") }
     private func backupSummaryURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).summary.orig") }
 
-    /// True if this device holds the original of a session that was trimmed or corrected.
     func hasOriginal(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: backupSamplesURL(id).path) }
 
-    /// The summary of the original this device holds, if it holds one.
     private func originalSummary(_ id: UUID) -> FitnessSessionSummary? {
         guard hasOriginal(id), let data = try? Data(contentsOf: backupSummaryURL(id)) else { return nil }
         return try? JSONDecoder().decode(FitnessSessionSummary.self, from: data)
     }
 
-    /// Keep the recording this device holds as the workout's original: both files, or neither.
     private func keepOriginal(of original: FitnessSessionSummary) async -> Bool {
         let source = samplesURL(original.id)
         let backupSamples = backupSamplesURL(original.id)
@@ -747,8 +543,6 @@ final class FitnessStore: ObservableObject {
 
     private static let editMarksKey = "fitness.editMarksMigrated"
 
-    /// Once per device: a workout trimmed before the summary carried a mark says so now, so the
-    /// other devices offer Revert for it too. (Revert was offered only where the trim was made.)
     private func markEditsMadeBeforeTheMark() {
         guard !UserDefaults.standard.bool(forKey: Self.editMarksKey) else { return }
         let directory = dir
@@ -775,24 +569,17 @@ final class FitnessStore: ObservableObject {
         }
     }
 
-    /// Crop a session to the window [startOffset, endOffset] (seconds since the original
-    /// start). Recomputes distance/energy/HR/route, keeps an undoable backup the first time.
     func trim(_ id: UUID, startOffset: TimeInterval, endOffset: TimeInterval) async {
         guard let idx = summaries.firstIndex(where: { $0.id == id }), endOffset > startOffset else { return }
         let original = summaries[idx]
         let samples = await samples(for: id)
-        guard !samples.isEmpty else { return }   // never destroy a session whose data we can't read
+        guard !samples.isEmpty else { return }
 
-        // A one-hour session can carry ~180k motion samples. Filtering, rebasing, aggregating,
-        // downsampling the route/HR series, binary-encoding, and copying its backup used to happen
-        // on the main actor in one tap — a long UI freeze plus a large memory spike.
         guard let trimmed = await Task.detached(priority: .userInitiated, operation: {
             Self.makeTrim(original: original, samples: samples,
                           startOffset: startOffset, endOffset: endOffset)
         }).value else { return }
 
-        // Back up the original once — and only proceed if we actually have a recoverable
-        // backup, so a failed copy can never lead to unrecoverable data loss.
         if !hasOriginal(id) {
             let source = samplesURL(id)
             let backupSamples = backupSamplesURL(id)
@@ -826,8 +613,6 @@ final class FitnessStore: ObservableObject {
         }.value
         guard wrote, let current = summaries.firstIndex(where: { $0.id == id }) else { return }
         var summary = trimmed.summary
-        // Marked as edited, by what the original looked like: every device offers Revert, and
-        // one that holds that original keeps it (`WorkoutEdits`).
         summary.edit = SessionEdit(original: originalSummary(id) ?? original, at: Date())
         summaries[current] = summary
         saveIndex()
@@ -895,8 +680,6 @@ final class FitnessStore: ObservableObject {
             avgHeartRate: hrCount > 0 ? hrSum / Double(hrCount) : nil,
             totalEnergy: maxEnergy,
             totalDistance: maxDistance,
-            // These used to be dropped, so trimming a pool swim erased its pool length and laps
-            // and re-saved it to Apple Health as open water.
             poolLengthMeters: original.poolLengthMeters,
             laps: TrimmedLaps.kept(original.laps, startOffset: startOffset, endOffset: endOffset),
             outdoorConditions: original.outdoorConditions,
@@ -905,9 +688,6 @@ final class FitnessStore: ObservableObject {
         return TrimResult(samples: kept, summary: FitnessSessionSummary(session: session))
     }
 
-    /// Replace a session's samples and summary with a corrected copy (pool-length fix). The
-    /// original is backed up first, exactly as a trim does, and nothing is written unless the
-    /// backup exists — so the correction can always be reverted.
     @discardableResult
     func replaceSession(_ session: FitnessSession) async -> Bool {
         guard let idx = summaries.firstIndex(where: { $0.id == session.id }) else { return false }
@@ -943,9 +723,6 @@ final class FitnessStore: ObservableObject {
         return true
     }
 
-    /// Restore the original. Here it comes back at once; the other devices get it by sync, and
-    /// the phone puts Apple Health's copy back too (`onRecordingChanged`).
-    /// - Returns: false when this device doesn't hold the original (ask another: `WorkoutRevertInbox`).
     @discardableResult
     func revertTrim(_ id: UUID) -> Bool {
         guard let idx = summaries.firstIndex(where: { $0.id == id }),
@@ -955,7 +732,6 @@ final class FitnessStore: ObservableObject {
         let destination = samplesURL(id)
         let staged = dir.appendingPathComponent(".\(id.uuidString).samples.revert")
         do {
-            // The original is put in place before its kept copy is let go.
             try? files.removeItem(at: staged)
             try files.copyItem(at: backupSamplesURL(id), to: staged)
             if files.fileExists(atPath: destination.path) {
@@ -977,14 +753,12 @@ final class FitnessStore: ObservableObject {
         return true
     }
 
-    /// Detect stationary lead-in / tail-out from an already time-ordered cumulative distance
-    /// track. Pure/nonisolated so a detail view can run it beside route extraction off-main.
     nonisolated static func suggestedTrim(
         from dist: [(t: TimeInterval, meters: Double)],
         duration: TimeInterval
     ) -> (start: TimeInterval, end: TimeInterval)? {
         guard dist.count > 4, let total = dist.last?.meters, total > 100 else { return nil }
-        let epsilon = 1.0   // meters — "moving" if distance is still climbing
+        let epsilon = 1.0
 
         var firstMoving = dist.first!.t
         for i in 1..<dist.count where dist[i].meters - dist[i - 1].meters > epsilon {
@@ -1003,12 +777,7 @@ final class FitnessStore: ObservableObject {
         return (start > 0 || end < duration) ? (start, end) : nil
     }
 
-    // MARK: - Persistence
-
     private func saveIndex() {
-        // See `init()`'s decode / `saveIsUnsafe`: only set when summaries.json failed to decode AND
-        // couldn't be quarantined, i.e. there is no backup of the original anywhere. Writing here
-        // would risk being the actual data-loss event rather than just reflecting an earlier one.
         guard !saveIsUnsafe else {
             Self.log.fault("saveIndex() refused: no backup of a previously-corrupt summaries.json exists yet, so writing now would risk destroying the only copy. Resolve by hand and relaunch.")
             return
@@ -1019,8 +788,6 @@ final class FitnessStore: ObservableObject {
             guard let data = try? JSONEncoder().encode(snapshot) else { return }
             try? data.write(to: url, options: .atomic)
         }
-        // summaries.json is part of the iCloud snapshot payload — mark it dirty so the next
-        // on-background pass includes a workout ingested since the last one.
     }
 
     private func persistIndexNow() async -> Bool {
@@ -1046,7 +813,6 @@ final class FitnessStore: ObservableObject {
         }
     }
 
-    /// Synchronous decode with the same decode-and-quarantine treatment as `init()`.
     private func load() {
         switch FitnessIndexLoader.load(from: indexURL) {
         case .empty:
@@ -1055,8 +821,6 @@ final class FitnessStore: ObservableObject {
             if snapshot.droppedCount > 0 {
                 Self.log.error("summaries.json: dropped \(snapshot.droppedCount, privacy: .public) corrupt summary/summaries on load; everything else loaded normally.")
             }
-            // See the equivalent branch in `init()` above for why this is separate from
-            // `droppedCount`, and `FitnessSessionSummary.hasPlausibleStart` for the rule.
             for id in snapshot.rejectedImplausibleIDs {
                 Self.log.error("summaries.json: rejected workout \(id.uuidString, privacy: .public) — implausible start date; not loaded into the index.")
             }
@@ -1072,54 +836,12 @@ final class FitnessStore: ObservableObject {
     }
 
     private func removeLeakedPreviewFixture() {
-        // Use the normal delete path so a fixture that was already mirrored by an older build is
-        // removed from the shared CloudKit record too, not merely hidden on this Mac.
         for id in [Self.previewSessionID, Self.previewGymSessionID] where summaries.contains(where: { $0.id == id }) {
             delete(id)
         }
     }
 
     #if DEBUG
-    /// The screenshot run: an 8.2 km loop out of and back to 2066 Crist Drive, Los Altos, drawn
-    /// as a banana.
-    ///
-    /// Replaces a Lissajous curve parked at 37.773, -122.418 — a shape with no meaning dropped in
-    /// the middle of San Francisco, which read as exactly what it was. A closed crescent anchored
-    /// on a real address sits on real streets in the map view and is the right length for the
-    /// session it illustrates (8198 m against the 8200 m the summary claims).
-    ///
-    /// Built as two edges of one swept arc: out along the outer edge, back along the inner one,
-    /// with the thickness tapering to nothing at both tips so the ends come to a point. `bulge`
-    /// warps the taper so the fat part sits nearer the start, which is what makes it read as a
-    /// banana rather than a crescent moon.
-    /// The screenshot run: a real loop through the Los Altos streets north-west of the house.
-    ///
-    /// Replaces a smooth synthetic crescent that cut diagonally across I-280 and Route 85 — a
-    /// shape no one could have run, and the tell was obvious on the map. This one is produced by
-    /// map-matching a banana outline onto the OpenStreetMap street graph (Newson & Krumm style
-    /// HMM matching, with a turn penalty so it commits to a street instead of weaving between
-    /// parallel ones), so every segment lies on a road that exists.
-    ///
-    /// It reads as a rough crescent rather than a clean banana, and that is a property of the
-    /// terrain rather than the fit: the streets here are an irregular 1950s cul-de-sac tract with
-    /// 25-150 m spacing, and a Frechet analysis put a hard floor of 252 m on how closely ANY
-    /// closed loop in this network can follow a crescent. Trails at Rancho San Antonio curve far
-    /// better but form branching out-and-backs rather than concentric loops, so no banana-shaped
-    /// circuit exists there either.
-    /// The screenshot run: a real banana-shaped course, drawn in a route planner and exported
-    /// from Garmin as a TCX, rotated so it starts and ends at 2066 Crist Drive.
-    ///
-    /// Every generated attempt at this was worse, and for a reason worth recording. Fitting a
-    /// crescent onto a street graph is a shape-matching problem with no good solution here: a
-    /// Frechet analysis put a hard floor of 252 m on how closely ANY closed loop in the Los Altos
-    /// streets can follow a banana, and Rancho San Antonio's trails branch rather than forming
-    /// circuits, so no banana-shaped loop exists there either. A person with a routing tool solved
-    /// it in one pass by choosing roads that happen to trace the shape — which is what GPS art
-    /// actually is.
-    ///
-    /// Stored as a string rather than an array literal purely for compile time: 2,537 coordinate
-    /// pairs as a Swift array literal makes the type-checker crawl. The data is the export,
-    /// unmodified apart from the rotation.
     static func bananaRoute() -> [(latitude: Double, longitude: Double)] {
         bananaCourse
             .split(separator: ";")
@@ -1757,7 +1479,6 @@ final class FitnessStore: ObservableObject {
         """
         .replacingOccurrences(of: "\n", with: "")
 
-    /// Inject one sample session (with a GPS route + HR) for layout verification.
     func injectSampleForPreview() {
         let id = Self.previewSessionID
         guard !summaries.contains(where: { $0.id == id }) else { return }
@@ -1767,9 +1488,6 @@ final class FitnessStore: ObservableObject {
             samples.append(FitnessSample(t: Double(i) * 12.9, kind: .location,
                                          v1: point.latitude, v2: point.longitude, v3: 3.1))
         }
-        // Preview data must stay process-local. Calling `ingest` here used the production
-        // persistence and CloudKit paths, so a screenshot run could leave a fictional ride in a
-        // person's actual history.
         let session = FitnessSession(id: id, start: Date().addingTimeInterval(-3600 * 3), end: Date(),
                                      activity: "Cycling", avgHeartRate: 138, totalEnergy: 1980,
                                      totalDistance: 82241, samples: samples)
@@ -1777,8 +1495,6 @@ final class FitnessStore: ObservableObject {
         injectGymSampleForPreview()
     }
 
-    /// Strength at a gym yesterday, its GPS wandering ~30 m around the building: drawn as a
-    /// place (a dot), not a route.
     private func injectGymSampleForPreview() {
         let id = Self.previewGymSessionID
         guard !summaries.contains(where: { $0.id == id }) else { return }
@@ -1791,7 +1507,6 @@ final class FitnessStore: ObservableObject {
                                          v1: gym.latitude + sin(wobble * 1.7) * 0.00025,
                                          v2: gym.longitude + cos(wobble * 1.3) * 0.0003, v3: 12))
         }
-        // 6 PM yesterday: clear of the sample Health workouts, which sit at this time of day.
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!
         let start = yesterday.addingTimeInterval(3600 * 18)
         let session = FitnessSession(id: id, start: start, end: start.addingTimeInterval(3600),
@@ -1803,8 +1518,6 @@ final class FitnessStore: ObservableObject {
     }
     #endif
 
-    /// One-time migration: the old single JSON file held full sessions (with samples
-    /// in memory). Split it into the index + per-session binary, then remove it.
     private func migrateLegacyIfNeeded() {
         let legacy = AppSupport.directory
             .appendingPathComponent("fitness_sessions_ios.json")

@@ -1,9 +1,5 @@
 import XCTest
 
-/// Every section, and every Settings page, opens without crashing — run on a real device in the
-/// optimized (Release) build. Settings once needed more stack than an iPhone or iPad main thread
-/// has once optimized, and crashed on open; the Simulator's bigger stack hid it. Only navigates:
-/// nothing is toggled or changed.
 final class ScreensOpenUITest: XCTestCase {
 
     private let sections = ["Plan", "Workouts", "Food", "Notes", "Library",
@@ -11,8 +7,6 @@ final class ScreensOpenUITest: XCTestCase {
     private let settingsPages = ["Accounts & calendars", "Calendar", "Travel", "Wake & bedtime",
                                  "Podcasts", "Workouts", "Apple Watch", "iCloud", "Permissions", "About"]
 
-    /// The rightmost element with this exact label: in the iPad's split view, the one in the
-    /// content column rather than the sidebar's same-named section.
     private func rightmost(_ app: XCUIApplication, _ label: String) -> XCUIElement? {
         let matches = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
@@ -75,13 +69,10 @@ final class ScreensOpenUITest: XCTestCase {
     }
 
     func testEverySectionAndSettingsPageOpens() throws {
-        // The crash this guards against needs an optimized build on a device's smaller stack;
-        // a simulator can't show it, and its iPad lays the sections out as a top bar.
         #if targetEnvironment(simulator)
         throw XCTSkip("for a real device, in the Release build")
         #else
         let app = XCUIApplication()
-        // Past the first run, whatever ran before this on the simulator.
         app.launchArguments = ["--disable-icloud", "--no-space-sync", "-onboardingCompleted", "YES"]
         app.withoutSpaceSync()
         app.launch()
@@ -94,8 +85,6 @@ final class ScreensOpenUITest: XCTestCase {
 
         for section in sections {
             showSidebar(app)
-            // A bar button can carry a section's name too (the chart button is "Review") and sit
-            // under the open sidebar: the row is the one a finger can reach.
             _ = app.staticTexts[section].firstMatch.waitForExistence(timeout: 5)
             guard let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", section))
                 .allElementsBoundByIndex.first(where: { $0.isHittable }) else {
@@ -106,9 +95,7 @@ final class ScreensOpenUITest: XCTestCase {
             assertAlive(app, "opening \(section)")
         }
 
-        // Settings is open last. Walk its pages.
         for page in settingsPages {
-            // The account row is labelled with the account itself.
             let byID = app.descendants(matching: .any)["settings.accounts"].firstMatch
             guard let row = page == "Accounts & calendars" && byID.exists ? byID : rightmost(app, page) else {
                 XCTFail("no \(page) row in Settings"); continue
@@ -116,8 +103,6 @@ final class ScreensOpenUITest: XCTestCase {
             row.tap()
             sleep(2)
             assertAlive(app, "opening Settings › \(page)")
-            // Back to the Settings list.
-            // The first bar button on an iPad is the sidebar's, so name the back button.
             let back = ["Settings", "BackButton"]
                 .flatMap { app.navigationBars.buttons.matching(identifier: $0).allElementsBoundByIndex }
                 .last { $0.isHittable }

@@ -4,34 +4,18 @@ import Charts
 import MapKit
 import CoreLocation
 
-/// Workouts on the Mac — your training, on a screen big enough to see it.
-///
-/// A Watch records the workout and the phone is the hub that aggregates it; the Mac has neither, so
-/// this reads the workout SUMMARIES that sync from the phone via iCloud (small aggregate rows —
-/// activity, duration, distance, average heart rate, energy, and a downsampled route), plus the
-/// portable Health context imported on the phone. A Mac's own HealthKit store is effectively empty;
-/// it renders that synced cache rather than pretending it can query the phone's database.
 struct WideWorkoutsView: View {
     @EnvironmentObject var fitness: FitnessStore
     @EnvironmentObject var health: HealthKitStore
     @EnvironmentObject var settings: AppSettings
-    /// This week. Earlier periods, and how they compare, are Review's (`PageChromeRules`); the
-    /// way to an older workout is "Show all", as on the phone.
     @State private var period = RhythmPeriod.current
     @State private var showAll = false
     @State private var filter = LiveFilter(scope: "workouts")
     @State private var autoOpen: FitnessSessionSummary?
     @State private var prepared: (key: FitnessStore.WorkoutProjectionKey, entries: [WorkoutEntry])?
-    /// A workout deleted a moment ago stays hidden until its Undo window closes.
     @ObservedObject private var toasts = ToastCenter.shared
-    /// Where you are in Workouts, kept with the phone's (`ShellState.workouts`): a full-width
-    /// iPad forgot it whenever the app came back or the window changed width, and the Mac
-    /// whenever you looked at another section.
     @ObservedObject private var shell = ShellNavigation.shared
 
-    /// The page's stack. Its path is the shell's, so it is kept, restored, and shared with the
-    /// narrow layout; one route type for every screen it can open (`WorkoutsRouteScreen`). The
-    /// Mac had its own stack, which could open a workout Banana recorded and nothing else.
     private func stack<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         NavigationStack(path: Binding(get: { shell.state.workouts }, set: { shell.state.workouts = $0 })) {
             content()
@@ -39,8 +23,6 @@ struct WideWorkoutsView: View {
         }
     }
 
-    /// The launch arguments that open this page somewhere, for looking at it and for the
-    /// store's screenshots.
     private func openSampleRoute(_ data: PeriodData) {
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "--mac-workout-period"), i + 1 < args.count,
@@ -55,8 +37,6 @@ struct WideWorkoutsView: View {
             autoOpen = data.entries.compactMap(\.summary).first
         }
         #if DEBUG
-        // `--workouts-route guided-plans|plan|coach|sleep|health-only`: a screen of this
-        // page, to look at and to photograph for the store.
         if let i = args.firstIndex(of: "--workouts-route"), i + 1 < args.count, shell.state.workouts.isEmpty {
             switch args[i + 1] {
             case "guided-plans" where Features.guidedPlans: shell.state.workouts = [.guidedPlans]
@@ -118,11 +98,17 @@ struct WideWorkoutsView: View {
         Button {
             withAnimation { showAll.toggle() }
         } label: {
-            Text(showAll ? "Show week" : "Show all")
-                #if os(macOS)
-                .padding(.horizontal, DS.Space.xs)
-                .frame(minWidth: 88, minHeight: 28)
-                #endif
+            ZStack {
+                Text("Show all").opacity(showAll ? 0 : 1)
+                Text("Show week").opacity(showAll ? 1 : 0)
+            }
+            #if os(macOS)
+            .padding(.horizontal, DS.Space.xs)
+            .frame(minWidth: 88, minHeight: 28)
+            #else
+            .frame(minHeight: DS.Row.minHeight)
+            #endif
+            .contentShape(Rectangle())
         }
         #if os(macOS)
         .buttonStyle(.bordered)
@@ -130,6 +116,7 @@ struct WideWorkoutsView: View {
         .buttonStyle(.inline)
         #endif
         .disabled(!filter.isEmpty)
+        .accessibilityLabel(showAll ? "Show week" : "Show all")
         .accessibilityIdentifier("workouts.showAll")
     }
 
@@ -141,7 +128,6 @@ struct WideWorkoutsView: View {
         let data = makePeriodData(rows ?? [])
         stack {
             GeometryReader { geo in
-                // Controls, summary, and rows share the same readable desktop column.
                 let navInset = max(DS.Space.xl, (geo.size.width - WorkoutMetrics.listContentMaxWidth) / 2)
 
                 VStack(spacing: 0) {
@@ -158,8 +144,6 @@ struct WideWorkoutsView: View {
                     #endif
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: WorkoutMetrics.listRowSpacing) {
-                            // The week's summary heads its card; all workouts, or none, get it
-                            // in a card of its own.
                             LiveFilterSearch(scope: "workouts", filter: $filter).padding(.horizontal, navInset).padding(.top, DS.Space.s)
                             if rows != nil && (showAll || data.workoutCount == 0) {
                                 summaryStrip(data)
@@ -169,8 +153,6 @@ struct WideWorkoutsView: View {
                                     .padding(.horizontal, navInset)
                             }
 
-                            // Guided plans, as the phone's list has: they belong with workouts
-                            // and had no door on the wide page, or on the Mac at all.
                             if Features.guidedPlans {
                             NavigationLink(value: ShellState.WorkoutsRoute.guidedPlans) {
                                 HStack {
@@ -218,7 +200,6 @@ struct WideWorkoutsView: View {
             }
             .navigationDestination(item: $autoOpen) { WideWorkoutDetailView(workout: $0) }
             .onAppear { openSampleRoute(data) }
-            // Inside the stack, where a toolbar belongs to a page.
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -226,7 +207,6 @@ struct WideWorkoutsView: View {
                 ToolbarItem(placement: .automatic) { MoreMenu() }
             }
             .bodySwitch(wide: true)
-            // As the phone's: the + opens the list of everything.
             .addListButton(identifier: "workouts.add")
             #else
             .macToolbarLeading {
@@ -257,17 +237,10 @@ struct WideWorkoutsView: View {
         .pageNavigationTitle("Workouts")
     }
 
-    // MARK: - Summary strip
-
-    /// Selected period at a glance, replacing the old hero-card + `stat` row double statement
-    /// (spec §3.3) with one row of `WorkoutMetricTile`s: workouts (always, "0" not "–" when
-    /// empty), distance (only when any is recorded), moving time (always), and avg BPM (new —
-    /// the mean of every entry's nonzero average heart rate).
     private func summaryStrip(_ data: PeriodData) -> some View {
         let count = data.workoutCount
         let meters = data.entries.compactMap(\.distanceMeters).reduce(0, +)
         let seconds = data.entries.reduce(0.0) { $0 + $1.duration }
-        // Health's own average when Banana didn't record the workout.
         let heartRates = data.entries.compactMap { $0.summary?.avgHeartRate ?? $0.health?.avgHeartRate }.filter { $0 > 0 }
         let avgBPM = heartRates.isEmpty ? nil : heartRates.reduce(0, +) / Double(heartRates.count)
         return HStack(spacing: 0) {
@@ -283,14 +256,10 @@ struct WideWorkoutsView: View {
         .frame(maxWidth: WorkoutMetrics.navColumnMaxWidth)
     }
 
-    /// "5h 48m", "45m": the app's one duration format.
     private static func activeText(_ seconds: TimeInterval) -> String {
         DS.duration(minutes: seconds / 60)
     }
 
-    // MARK: - Groups
-
-    /// A month under its own header when everything is shown; one card per group either way.
     @ViewBuilder
     private func groupSection(_ group: WorkoutGroup) -> some View {
         Section {
@@ -300,8 +269,6 @@ struct WideWorkoutsView: View {
         }
     }
 
-    /// The workouts in one card, a line between rows, as the phone's grouped list. Each row's
-    /// own date line says the day, so a week needs no header per day.
     private func groupCard(_ entries: [WorkoutEntry], summary: PeriodData? = nil) -> some View {
         VStack(spacing: 0) {
             if let summary {
@@ -344,22 +311,12 @@ struct WideWorkoutsView: View {
             .buttonStyle(.plain)
             .contextMenu {
                 Button(role: .destructive) {
-                    // As the phone's list, on every device: gone at once, with Undo, its Health
-                    // half with it (`WorkoutRemoval`). The Mac asked first, and warned that its
-                    // delete couldn't reach the phone's Health copy.
                     WorkoutRemoval.remove(entry, fitness: fitness, health: health)
                 } label: {
                     Label("Delete workout", systemImage: "trash")
                 }
             }
         } else if let workout = entry.health {
-            // Health-only row: no Banana summary to delete, so the menu offers whichever action
-            // is actually legal — a real delete when Banana wrote the HKWorkout, otherwise Hide
-            // (Banana can never delete another source's Health data — see `canDeleteFromHealth`).
-            // On an iPad or the Mac either one hides the copy here and asks the phone, which
-            // owns Health, to do it (`HealthRemovalInbox`).
-            // A workout that's only in Health opens too, as it does in the phone's list: on the
-            // Mac the row went nowhere.
             NavigationLink(value: ShellState.WorkoutsRoute.workout(entry.id)) {
                 HealthWorkoutRow(workout: workout)
             }
@@ -383,9 +340,6 @@ struct WideWorkoutsView: View {
     }
 }
 
-/// One workout, one row, four fixed-width metric columns — every row uses the same column
-/// widths regardless of which fields this particular workout has (spec §3.5), so a pool swim and
-/// a run in the same group stay aligned instead of each row's content dictating its own layout.
 private struct WorkoutRow: View {
     let workout: FitnessSessionSummary
     @EnvironmentObject private var settings: AppSettings
@@ -394,7 +348,6 @@ private struct WorkoutRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            // Its route, or its symbol: the phone's thumbnail (`WorkoutThumbnail`).
             WorkoutThumbnail(activity: workout.activity, route: workout.route, size: WorkoutMetrics.rowGlyphSize)
             titleBlock
             Spacer(minLength: DS.Space.s)
@@ -409,7 +362,6 @@ private struct WorkoutRow: View {
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(workout.activity).font(WorkoutType.rowTitle).lineLimit(1)
-            // The phone's format: no year.
             Text(workout.start, format: .dateTime.weekday().month().day().hour().minute())
                 .font(WorkoutType.rowSubtitle).foregroundStyle(.secondary)
         }
@@ -432,8 +384,6 @@ private struct WorkoutRow: View {
         WorkoutMetricTile(value: value, label: label, alignment: .trailing, size: .row)
             .frame(width: width)
     }
-
-    // MARK: - Column values
 
     private var lapCount: Int? {
         if !workout.laps.isEmpty { return workout.laps.count }
@@ -467,7 +417,7 @@ private struct WorkoutRow: View {
             guard let laps = lapCount, laps > 0 else { return nil }
             return WorkoutComparisons.durationText(averageLapTime)
         }
-        guard kind.usesPace || kind == .cycling,   // running/walking/etc. get pace, cycling gets speed
+        guard kind.usesPace || kind == .cycling,
               let d = workout.totalDistance, d > 0, workout.activeDuration > 0 else { return nil }
         return kind.usesPace
             ? WorkoutComparisons.paceText(distance: d, seconds: workout.activeDuration, unit: settings.distanceUnit)
@@ -480,15 +430,6 @@ private struct WorkoutRow: View {
     }
 }
 
-/// A workout read from the phone's Apple Health cache rather than recorded by Banana. It has the
-/// same list-level facts as iOS, but no local raw route/sample file to open on this Mac.
-///
-/// Shares `WorkoutRow`'s fixed-column skeleton (glyph / title block / mini-visual / four metric
-/// columns) instead of its own free-floating trailing `VStack` — a Health row sits in the same
-/// `ForEach` as Banana-recorded rows (`entryRow(_:)` above), so its Time/Dist values must land
-/// under the same TIME/DIST/PACE/AVG BPM columns as the surrounding rows or the whole group looks
-/// broken rather than merely "less data available" (spec §3.5's column-alignment guarantee,
-/// extended to the one row type that predates it).
 private struct HealthWorkoutRow: View {
     let workout: HealthWorkout
     @EnvironmentObject private var settings: AppSettings
@@ -510,7 +451,6 @@ private struct HealthWorkoutRow: View {
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(workout.activity).font(WorkoutType.rowTitle).lineLimit(1)
-            // The phone's format: no year.
             Text(workout.start, format: .dateTime.weekday().month().day().hour().minute())
                 .font(WorkoutType.rowSubtitle).foregroundStyle(.secondary)
         }

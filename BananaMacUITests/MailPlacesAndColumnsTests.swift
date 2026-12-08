@@ -1,9 +1,5 @@
 import XCTest
 
-/// The five places under the window's "Inbox ⌄" title menu (the control column went with the rail
-/// and one toolbar, docs/design/BOTTOM-BAR-SHELL.md), and the two keys that toggle a column (`\`
-/// the reading pane, `]` the details column, which starts closed). Both toggles are written to the Beta's preferences by the app; every case
-/// here puts back what it changes, and `tools/mac-mail-uitest.sh` restores the keys afterwards.
 final class MailPlacesAndColumnsTests: MacMailTestCase {
 
     func testEachPlaceInTheTitleMenuShowsItsList() {

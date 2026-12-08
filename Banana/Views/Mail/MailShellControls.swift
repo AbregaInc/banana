@@ -1,11 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-// Mail's part of the wide shell's one toolbar (docs/design/BOTTOM-BAR-SHELL.md): "Inbox ⌄" with
-// the places and the accounts under it, and "…" with what can be done to the conversation. The
-// keys (MailKeymap) and the swipes do the same things.
-
-/// The place showing, large, with every place and the accounts under its chevron.
 struct MailPlaceTitleMenu: View {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
@@ -37,8 +32,6 @@ struct MailPlaceTitleMenu: View {
     }
 }
 
-/// "…": the conversation open or under the cursor — reply, archive, star, unread, snooze, spam,
-/// trash, older and newer.
 struct MailActionsMenu: View {
     let session: MailSession
 
@@ -59,7 +52,6 @@ struct MailActionsMenu: View {
                     .disabled(!session.canPerform(.toggleRead))
                 MailSnoozeMenu(session: session)
             }
-            // Spam and Trash too: every reader offers the same disposal actions (MailSpamItems).
             Section { MailSpamItems(session: session) }
             Section {
                 Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
@@ -83,8 +75,6 @@ struct MailActionsMenu: View {
 }
 
 #if os(iOS)
-/// An upright iPad's one top row for Mail, over the list and the reader: the place and its count,
-/// and "…" (the field and the assistant are on the bar at the bottom).
 struct MailShellTopRow: View {
     let session: MailSession
 
@@ -108,7 +98,6 @@ struct MailShellTopRow: View {
     }
 }
 
-/// How many the place holds, beside its name; it watches the feed and nothing else.
 private struct MailFeedCount: View {
     @ObservedObject var feed: MailListFeed
 
@@ -121,8 +110,6 @@ private struct MailFeedCount: View {
     }
 }
 
-/// The wide shell's toolbar for Mail on an iPad, which draws its own: the place's title menu,
-/// "Search or ask", the assistant and "…".
 struct MailWideTopRow: View {
     let session: MailSession
 
@@ -133,7 +120,6 @@ struct MailWideTopRow: View {
                 .frame(minHeight: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
             Spacer(minLength: DS.Space.m)
-            // Beside the assistant and "…", as on every wide page.
             ShellToolbarField()
             if ShellAssistant.isAvailable {
                 ShellAIButton()

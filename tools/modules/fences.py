@@ -20,13 +20,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FOLDERS = ("Banana", "Shared", "BananaMac", "BananaWidget")
-# Conditions no shipping build sets: a developer's (Pi, performance, stress) and the open-source export's
-# (BANANA_PUBLIC). The App Store app, TestFlight and Beta are all built with them off.
 DEVELOPMENT = {"PI_DEVELOPMENT", "BANANA_DEVELOPMENT", "PERFORMANCE_TESTING", "STRESS_DEVICE_AUDIT", "BANANA_PUBLIC"}
 
 
-# Types that exist only with a module but are not in its release-check markers (those are the stores a binary
-# is searched for): the ones the Assistant reaches for. Each is defined inside its module's own fence.
 ALSO = {
     "food": ["MealEntry", "ResolvedFoodItem", "ExtractedFoodItem", "FoodTextExtractor", "FoodTextCaptureView",
              "AssistantNutrition", "AssistantNutritionSurface", "AssistantNutritionView"],
@@ -53,7 +49,6 @@ def owners(root: Path = ROOT) -> dict[str, str]:
 
 def holds(expression: str) -> bool:
     """An `#if` condition with every module condition off and every other one on."""
-    # os(iOS), canImport(X), targetEnvironment(simulator): one atom each, assumed on
     tokens = re.findall(r"&&|\|\||!|\(|\)|[A-Za-z_][A-Za-z0-9_]*\([^()]*\)|[A-Za-z_][A-Za-z0-9_]*|\S", expression)
     position = 0
 
@@ -93,8 +88,8 @@ def holds(expression: str) -> bool:
 def compiled_with_no_module(lines: list[str]) -> list[tuple[int, str]]:
     """(line number, code) for each line a build with every module off still compiles."""
     live: list[tuple[int, str]] = []
-    stack: list[bool] = []      # whether the branch we are in is compiled
-    taken: list[bool] = []      # whether an earlier branch of this #if was
+    stack: list[bool] = []
+    taken: list[bool] = []
     in_block = False
     for number, raw in enumerate(lines, 1):
         text = raw.strip()
@@ -113,12 +108,12 @@ def compiled_with_no_module(lines: list[str]) -> list[tuple[int, str]]:
         if not all(stack):
             continue
         code = raw
-        if in_block:                                   # inside /* ... */ from an earlier line
+        if in_block:
             if "*/" not in code:
                 continue
             code = code.split("*/", 1)[1]
             in_block = False
-        while "/*" in code:                            # a comment that opens (and maybe closes) on this line
+        while "/*" in code:
             before, rest = code.split("/*", 1)
             if "*/" in rest:
                 code = before + rest.split("*/", 1)[1]

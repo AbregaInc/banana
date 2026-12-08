@@ -1,11 +1,10 @@
 import CoreLocation
 import XCTest
 
-/// Learning how long your trips really take.
 final class TripLearningTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
     private let home = CLLocationCoordinate2D(latitude: 40.7438, longitude: -75.1988)
-    private let gym = CLLocationCoordinate2D(latitude: 40.7465, longitude: -75.2086)   // ~870 m away
+    private let gym = CLLocationCoordinate2D(latitude: 40.7465, longitude: -75.2086)
 
     private func visit(_ c: CLLocationCoordinate2D, arrive: Double, leave: Double?) -> VisitRecord {
         VisitRecord(latitude: c.latitude, longitude: c.longitude,
@@ -46,10 +45,8 @@ final class TripLearningTests: XCTestCase {
         let adjusted = TripLearning.adjusted(10 * 60, mode: .walk, placeKey: key, learned: learned)
         XCTAssertEqual(adjusted.seconds, 24 * 60, "the median of what you actually took")
         XCTAssertEqual(adjusted.source, .observed(3))
-        // Elsewhere, the estimate at your pace: 24/20 = 1.2× Apple Maps.
         let elsewhere = TripLearning.adjusted(10 * 60, mode: .walk, placeKey: nil, learned: learned)
         XCTAssertEqual(elsewhere.seconds, 12 * 60, accuracy: 1)
-        // And nothing learned for driving yet.
         XCTAssertEqual(TripLearning.adjusted(600, mode: .drive, placeKey: nil, learned: learned).source, .estimate)
     }
 
@@ -64,7 +61,7 @@ final class TripLearningTests: XCTestCase {
     func testANearbyArrivalFindsTheSamePlace() {
         var learned = LearnedTravel()
         learned.placeMinutes[TripLearning.placeKey(gym)] = ["walk": [22, 24]]
-        let sameDoor = CLLocationCoordinate2D(latitude: gym.latitude + 0.0004, longitude: gym.longitude)   // ~45 m
+        let sameDoor = CLLocationCoordinate2D(latitude: gym.latitude + 0.0004, longitude: gym.longitude)
         XCTAssertEqual(TripLearning.nearestPlaceKey(to: sameDoor, in: learned), TripLearning.placeKey(gym))
         XCTAssertNil(TripLearning.nearestPlaceKey(to: home, in: learned))
     }

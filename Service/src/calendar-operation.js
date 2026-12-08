@@ -1,5 +1,3 @@
-// A durable operation receipt, using the same SQLite/D1 transaction port as booking.
-// Never replay a mutation after an ambiguous outcome without reconciling provider state.
 import {providerOperation,operationFailure as failure} from './provider-operation.js';
 import {featureAllowed,googleCapabilities} from './feature-access.js';
 import {GoogleRefused} from './google.js';
@@ -114,7 +112,6 @@ export async function calendarOperation(deps,vault,account,request) {
    if(request.action==='insert')return event?failure(409,'An event already uses this identity.'):{retry:true};
    if(['patch','delete'].includes(request.action)) {
     if(!event)return failure(404,'This event no longer exists.');
-    // Repeating the same conditional modification cannot overwrite a later event version.
     return event.etag===context.ifMatch?{retry:true}:failure(412,'This event changed elsewhere.');
    }
    if(request.action==='move'&&(!event||event.status==='cancelled')&&context.uid) {

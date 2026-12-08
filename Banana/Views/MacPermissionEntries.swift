@@ -12,8 +12,6 @@ extension MacPermissionGuide {
                     Task { await OccurrenceStore.shared.syncRemindersAuthorization() }
                 }
                 if status == .restricted { return .restricted }
-                // EventKit can still report notDetermined after a real denial.
-                // Honor the same remembered refusal as the existing setup checklist.
                 return switch onboarding.remindersState(authorized: status == .fullAccess) {
                 case .done: .allowed
                 case .todo: .requestable

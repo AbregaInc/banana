@@ -1,18 +1,4 @@
 #!/bin/bash
-# Plays a key script against the Mac's real Mail, offscreen: no window on the screen, no activation,
-# no sound, nothing sent anywhere (docs: Banana/Views/MailKeyDriver.swift).
-#
-#   tools/mac-mail-keydriver.sh <script.keys> <output-dir> [--no-build]
-#
-# It works with the screen locked and alongside a running "Banana Beta", because the copy it runs is
-# not the Beta:
-#   - the app is a COPY of the Debug build, with another bundle identifier (so another
-#     UserDefaults domain), no provisioning profile and no entitlements (so no iCloud, and no
-#     access to the keychain group the Google accounts live in), signed ad hoc;
-#   - HOME is a throwaway folder, so "Application Support/Banana Beta" is a new, empty one;
-#   - sandbox-exec denies it every outbound IP connection, and every write to the real Banana Beta
-#     folder, the real Banana Beta preferences and /Applications/Banana Beta.app.
-# The installed Beta is never started, stopped, signalled or written to.
 set -euo pipefail
 
 script="${1:?usage: mac-mail-keydriver.sh <script.keys> <output-dir> [--no-build]}"
@@ -28,7 +14,7 @@ mkdir -p "$(dirname "$out")"
 
 if [ "$build" = 1 ]; then
   xcodegen generate >/dev/null
-  xcodebuild build -project Banana.xcodeproj -scheme BananaMacBeta -configuration Debug \
+  tools/agents/xcode-lock.sh -l build xcodebuild build -project Banana.xcodeproj -scheme BananaMacBeta -configuration Debug \
     -derivedDataPath "$dd" > "$out.build.log" 2>&1 || { echo "build failed: see $out.build.log"; exit 1; }
 fi
 [ -d "$built" ] || { echo "no Debug build at $built (run without --no-build)"; exit 1; }

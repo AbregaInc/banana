@@ -9,8 +9,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     case failed
 }
 
-/// Production data adapter under integration. Normal app wiring follows conversation/action
-/// coverage; unsupported protocol members still use the explicit not-yet diagnostics.
 @MainActor final class MailLiveSource: MailSource {
     private final class Sink: MailChangeSink, @unchecked Sendable {
         let deliver: @Sendable (MailStoreChange) -> Void
@@ -51,7 +49,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private lazy var conversationLoader = GmailConversationLoader(stores: stores, writer: writer, api: api) { [access] account in
         try await access.mailAccessToken(accountID: account).value
     }
-    /// Gmail's half of a search (MAIL-ENGINE 9.4), and the body index local search reads.
     private lazy var gmailSearch = MailGmailSearch(stores: stores, ranked: MailRankedIndex(stores,writer:writer), dependencies: .init(
         api: api, token: { [access] account in try await access.mailAccessToken(accountID: account).value },
         store: { [writer] fetched, account in
@@ -86,8 +83,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var calendarCheckAfter: [MailMessageID: Date] = [:]
     private var downloadQueue: [Download] = []
     private var downloads: [Download: Task<Void, Never>] = [:]
-    /// Content from Banana Cloud in bulk (MAIL-CLOUD-SYNC §5a); nil without a cloud feed.
-    /// Whether local CPU work may run now, and how fast (invariant 31).
     let paceGauge = MailPaceGauge()
     private lazy var cloudPull: MailCloudPull? = cloudFeed.map { [paceGauge] in
         MailCloudPull(stores: stores, loader: conversationLoader, source: $0, pace: { paceGauge.pace() },
@@ -95,17 +90,14 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 Task { @MainActor in self?.recordSyncCompleted(account: account, count: count) }
             })
     }
-    /// Re-prepares stored originals whose prepared body is missing or stale, newest first.
     private lazy var reprepare = MailReprepare(stores: stores, loader: conversationLoader, pace: { [paceGauge] in paceGauge.pace() })
     private var reprepareTask: Task<Void, Never>?
     private var reprepareToken = UUID()
     private var cloudToken = UUID()
-    /// What the open path had to prepare because nothing prepared was here (tests, diagnostics).
     func preparationCounts() async -> (onRequest: Int, ahead: Int) {
         (await conversationLoader.preparedOnRequest, await conversationLoader.preparedAhead)
     }
     private var cloudTask: Task<Void, Never>?
-    /// The pull's next try, when something waits on a retry time (MailCloudPull.nextRetry).
     private var cloudWake: Task<Void, Never>?
     private var screenWork: Task<Void, Never>?
     private var lastPushAccount: String?
@@ -116,9 +108,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var subscriptions: [UUID: Subscription] = [:]
     private var accountObservers: [UUID: @MainActor ([MailAccount]) -> Void] = [:]
     private var placeObservers: [UUID: @MainActor (MailPlaces) -> Void] = [:]
-    /// The unified Inbox's unread and total, for `places.mailboxCounts[.inbox]` (the shell's Mail
-    /// badge): read off the main thread on the index's queue, at most once a second
-    /// (`refreshInboxCount`), only while someone observes the places.
     private var inboxCount: MailPlaceCount?
     private var inboxCountTask: Task<Void, Never>?
     private var inboxCountAgain = false
@@ -135,8 +124,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var firstPages: [MailScope: MailListSnapshot] = [:]
     private var firstPageOrder: [MailScope] = []
     private var active = false
-    /// Delivery runs once the engine is prepared, whether or not Mail is on screen: what was
-    /// sent or queued goes out without Mail having to stay open. With nothing queued it sleeps.
     private var delivering = false
     private var deliveryRuns: Bool { active || delivering }
     private var mailboxSync: GmailMailboxSync?
@@ -155,7 +142,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     lazy var syncProgress: MailSyncProgress? = MailSyncProgress { [weak self] in self?.refreshSyncProgress() }
     private var syncCompleted: [String: Int] = [:]
     private var syncEnumerationComplete: [String: Bool] = [:]
-    // nil means the first sync pass has not established cloud versus direct ownership yet.
     private var syncUsesCloud: [String: Bool] = [:]
     private var progressReadTask: Task<Void, Never>?
     private var progressReadToken = UUID()
@@ -195,7 +181,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var durablePendingDraftSends = false
     private let deliveryAllowed: @MainActor @Sendable (String) -> Bool
 
-    /// Banana Cloud's shared mailbox feed, when this app's service offers one (MAIL-CLOUD-SYNC).
     let cloudFeed: (any MailCloudFeedSource)?
     private let senderPolicyAPI: (any MailSenderPolicyAPI)?
     private var senderPolicyDriver: MailSenderPolicyDriver?
@@ -237,9 +222,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     func activate() {
         guard !active else { return }; active = true
         syncCompleted.removeAll()
-        // Coming back to Mail: a wait left by a failure that was not a limit (a request the
-        // system suspended with the app, a dropped connection) does not hold the first pass or
-        // the first downloads back. A limit's wait stands.
         for account in Array(syncRetryAt.keys) {
             if case .limited = syncHealth[account] { continue }
             syncRetryAt[account] = nil
@@ -254,8 +236,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         kickDelivery()
     }
 
-    /// Walks stored originals newest first, preparing what the current preparer has not, at the
-    /// work pace: after a `MailHTMLPreparer.version` change no open has to wait for it.
     private func kickReprepare(restart: Bool = false) {
         guard reprepareTask == nil, active || pushCatchUp > 0 else { return }
         let pass = reprepare, token = UUID()
@@ -265,13 +245,10 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             while !Task.isCancelled {
                 guard let step = try? await pass.step(), step.more else { break }
             }
-            // A walk cancelled by hiding Mail must not clear the one started when it came back.
             if self?.reprepareToken == token { self?.reprepareTask = nil }
         }
     }
 
-    /// An open: the conversation's stored originals that have no current prepared body are
-    /// prepared now, ahead of the walk (counted as preparations on request).
     private func prepareOpened(_ id: MailConversationID) {
         let pass = reprepare
         Task(priority: .userInitiated) { [weak self] in
@@ -280,8 +257,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             for message in stale { self.enqueue(.body(message), priority: true) }
         }
     }
-    /// Eligibility can recover while grace keeps the same screen mounted. Resume its work
-    /// without requiring a tab switch; a hidden source only updates account presentation.
     func accessChanged() {
         publishAccounts()
         guard active, accounts.contains(where: { $0.state == .connected }) else { return }
@@ -301,7 +276,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             gmailSearch.cancelAll(); searchIndexer.stop()
             screenWork?.cancel(); screenWork = nil
             active = false
-            // The cloud pull stays where the device may work unseen (a Mac: MailWorkPace).
             if !worksUnseen {
                 cloudTask?.cancel(); cloudTask = nil
                 cloudWake?.cancel(); cloudWake = nil
@@ -331,10 +305,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             labels: labelCatalog.places.filter { readAccounts.contains($0.key.lowercased()) })
     }
 
-    /// Reads the unified Inbox's counts again: no sooner than a second after the last reading,
-    /// and once more after it if anything changed while it ran. The read is the index's
-    /// (`MailIndexReader.counts`, `unread = 1` on its partial index); the main thread only
-    /// compares and publishes.
     private func refreshInboxCount() {
         guard !placeObservers.isEmpty else { return }
         guard inboxCountTask == nil else { inboxCountAgain = true; return }
@@ -354,7 +324,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     self.inboxCount = value
                     if self.badges.value.unreadInFirstSplit != value.unread.value {
                         self.badges.value.unreadInFirstSplit = value.unread.value
-                        // The launch mirror (12.4): the badge has a number before any store opens.
                         self.badges.value.mirror(to: .standard)
                     }
                     let places = self.places
@@ -375,7 +344,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
-    /// The composer receives one account capability fixed by the selected native conversation.
     func composerEvidence(for conversation: MailConversationID, selectedMessageID: String? = nil, query: String? = nil,
                           includeAttachments: Bool = false, matchingParticipants: Bool = false,
                           earlierThreadAttachments: Bool = false, exactTitle: Bool = false,
@@ -554,7 +522,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
-    /// One bounded read of the retained header index. Never asks Gmail or reads message bodies.
     func assistantSearch(_ filter: LiveFilter) async throws -> [IndexRow] {
         let accounts = readAccounts
         guard !accounts.isEmpty else { throw MailAccessError.notGranted }
@@ -858,7 +825,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         let source: String?
     }
 
-    /// Read unambiguous thread(s) or compare up to 4 threads. Raw HTML is never loaded.
     func assistantThreadEvidence(_ filter: LiveFilter, selectionKey: String? = nil) async throws -> AssistantThreadEvidence {
         let query = filter.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = AssistantMailQuery.ThreadRequest(
@@ -1216,8 +1182,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             matches = []
         }
 
-        // If `hasAttachment: true` missed a test/fixture thread whose attachment row wasn't reflected in flags,
-        // fall back once without `hasAttachment` when query/sender/selectionKey was supplied.
         let resolvedMatches: [(row: IndexRow, key: String)]
         if matches.isEmpty && (request.selectionKey != nil || request.query != nil || request.sender != nil) {
             resolvedMatches = try await resolveThreadCandidates(
@@ -1461,7 +1425,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     $0.mimeType == "text/calendar" || ($0.name.lowercased().hasSuffix(".ics") &&
                         ["application/ics", "application/octet-stream"].contains($0.mimeType))
                 }
-                // Resolve invitation metadata and verify copies without delaying the body.
                 let needsCounterUpgrade = value?.invite?.method == .counter && value?.invite?.proposedStart == nil
                 let minimum = (value?.invite == nil || needsCounterUpgrade) ? 1 : 2
                 guard active, downloads.isEmpty, downloadQueue.isEmpty,
@@ -1556,7 +1519,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         await refreshSenderStatus(account: account, sender: sender)
         activate(); kickDelivery()
     }
-    /// One progress object for each attachment, for as long as the app runs: the chip watches it.
     func attachmentProgress(_ id: MailAttachmentID) -> MailProgress {
         if let existing = attachmentProgressByID[id] { return existing }
         let created = MailProgress()
@@ -1564,8 +1526,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         return created
     }
 
-    /// Fetches a received attachment now. It is a person waiting for it, so it does not go through the download
-    /// queue: not behind body prefetch, not held by its two slots or by a read backoff. Asked twice, it is one fetch.
     func fetchAttachment(_ id: MailAttachmentID) {
         if let draft = outgoingDraft(for: id.message) {
             let file = draft.attachments.first { $0.id == id.part }?.file
@@ -1601,14 +1561,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             progress.state = outcome
             if outcome == .done {
                 progress.fraction = 1
-                // The conversation says where the file is now; the chip that asked is waiting for that.
                 for token in self.conversationSubscriptions.keys { self.refreshConversation(token) }
             }
         }
     }
 
-    /// A picture that is a part of the message (`cid:`), from the stored parts. Nothing else is a resource here:
-    /// remote pictures are `MailImageSource`'s.
     func resource(_ url: URL, for message: MailMessageID, presentation: MailPresentation) async -> MailResource? {
         if let draft = outgoingDraft(for: message) { return await resource(url, forDraft: draft.id, presentation: presentation) }
         guard presentation == .onScreen, url.scheme?.lowercased() == "cid" else { return nil }
@@ -1619,8 +1576,14 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         return draft
     }
     func body(_ id: MailMessageID) async -> MailBody {
+        await readBody(id, onOpening: nil)
+    }
+    func body(_ id: MailMessageID, onOpening: @escaping MailBodyOpening) async -> MailBody {
+        await readBody(id, onOpening: onOpening)
+    }
+    private func readBody(_ id: MailMessageID, onOpening: MailBodyOpening?) async -> MailBody {
         if let draft = outgoingDraft(for: id) { return MailOutgoingDraft.body(draft) }
-        do { return try await MailBlobStore(stores: stores).prepared(account: id.account, messageID: id.message)?.body ?? .notOnDevice }
+        do { return try await MailBlobStore(stores: stores).forDisplay(account: id.account, messageID: id.message, at: Int64(Date().timeIntervalSince1970 * 1000), onOpening: onOpening)?.value.body ?? .notOnDevice }
         catch { if !Task.isCancelled { status.value.store = .unavailable(.unavailable) }; return .notOnDevice }
     }
     private func refreshConversation(_ token: UUID) {
@@ -1646,7 +1609,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             guard let self else { return }
             let scope = subscription.scope
             let allowedAccounts = self.readAccounts
-            // Capture before the read; never tag old rows with a newer action's receipt.
             let through = self.actionThrough
             if let driver = self.draftDriver, scope.place == .mailbox(.drafts) || scope.place == .mailbox(.outbox) {
                 do {
@@ -1722,8 +1684,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                         ? self.syncEnumerationComplete[$0.id] != true
                         : !self.completed.contains($0.id)
                 }
-                // Label, sync and delivery failures belong to account health. The list's
-                // Retry control represents an actual failure fetching its next remote page.
                 let failed = connected.contains { self.pagingFailures.contains($0.id) }
                 self.deliver(MailListSnapshot(scope: scope,
                     rows: mapped,
@@ -1825,10 +1785,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     }
 
     private func loadPage(_ account: String) {
-        // The cloud feed already enumerates this mailbox. Starting the legacy list loader here
-        // duplicates that work and keeps a bottom-edge request loading through the whole archive.
-        // Defer until the sync worker establishes whether the feed supports this account; an
-        // unavailable feed explicitly restores the direct path. Searches retain their own loader.
         if cloudFeed != nil, mailboxSync != nil, syncUsesCloud[account] != false {
             startSync(account)
             return
@@ -1863,18 +1819,12 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
         for id in ids.prefix(8) {
             Task { [weak self] in
-                // A conversation this device holds, on an account the cloud mailbox serves: its
-                // text comes from the cloud first, ahead of everything else. The feed keeps its
-                // messages current, so no thread read is needed; anything the cloud lacks comes
-                // the per-message way at once.
                 let cloud = (try? await pull.isCloud(id.account)) ?? false
                 let holds = cloud ? ((try? await pull.holds(id)) ?? false) : false
                 guard let self else { return }
                 guard cloud, holds else { self.enqueue(.thread(id), priority: true); return }
                 let fallback = (try? await pull.open(id)) ?? []
                 for item in fallback { self.enqueue(.body(item.id), priority: true) }
-                // The opened conversation's pull runs now, at the person's priority, beside any
-                // utility-priority batch already in flight.
                 Task(priority: .userInitiated) { [weak self] in
                     guard let step = try? await pull.step(fill: false), let self else { return }
                     self.reportPullProblems(step)
@@ -1886,7 +1836,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     }
 
     func onScreen(_ ids: [MailConversationID]) {
-        // Rows change at scroll speed; the reading happens once things settle, off this thread.
         screenWork?.cancel()
         let pull = cloudPull
         screenWork = Task { [weak self] in
@@ -1898,8 +1847,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 for item in fallback.prefix(16) { self.enqueue(.body(item.id), priority: false) }
                 self.kickCloud()
             } else {
-                // No cloud: the newest message of each visible conversation, the per-message way,
-                // below anything opened. Ids already here cost a local read only.
                 guard let self else { return }
                 let newest = (try? await self.stores.index.read { db in try Self.newestMissing(ids, in: db) }) ?? []
                 guard !Task.isCancelled else { return }
@@ -1908,7 +1855,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
-    /// The newest message of each conversation, where its text is not here.
     nonisolated private static func newestMissing(_ ids: [MailConversationID], in db: Database) throws -> [MailMessageID] {
         try ids.compactMap { conversation in
             let account = conversation.account.lowercased()
@@ -1922,15 +1868,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
-    /// Runs bulk pulls until there is nothing to pull: opened, then on screen, then (while Mail is
-    /// in use or a push's window is open) the rest newest first. One request at a time.
-    /// When something waits on a retry time (an account after a failure, an arrival not here yet),
-    /// the pull comes back then, for as long as Mail is in use: new mail is not left until the next
-    /// push or the next time Mail is opened.
-    /// Background pulls may run now: Mail in use, a push's window open, or a device whose pace lets
-    /// it work with Mail off screen (`MailWorkPace`: a Mac, unless warm or in Low Power Mode). Old
-    /// mail fills in on a Mac whether or not Mail is showing; a phone or iPad works only with Mail
-    /// on screen or in a push's window, as before.
     private var worksUnseen: Bool { active || pushCatchUp > 0 || paceGauge.pace() != .stopped }
 
     private func kickCloud() {
@@ -1967,15 +1904,12 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             self.kickCloud()
         }
     }
-    /// A batch the pull could not store whole: the kinds of failure, never ids or content.
     private func reportPullProblems(_ step: MailCloudPull.Step) {
         guard !step.problems.isEmpty else { return }
         let kinds = Dictionary(grouping: step.problems, by: { $0 }).map { "\($0.key)×\($0.value.count)" }.sorted()
         reportReadFailure("cloud pull " + kinds.joined(separator: ", "))
     }
 
-    /// Loads a specific conversation (and hinted message) immediately on demand, using Banana Cloud
-    /// bulk content first so an incoming push target opens without waiting on a list or archive sync.
     func loadConversationOnDemand(_ id: MailConversationID,
                                   hintMessageID: String? = nil,
                                   scheduleFollowUp: Bool = true) async -> MailOnDemandLoadResult {
@@ -2035,7 +1969,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 } catch is CancellationError {
                     return .failed
                 } catch {
-                    // Fall through to Gmail thread/message loading when bulk content isn't ready or fails.
                 }
             }
 
@@ -2171,9 +2104,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     }
                     self.publishAccounts()
                 } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
-                    // An active sync pass is already running for this account.
                 } catch {
-                    // Background feed refresh is best-effort after on-demand open.
                 }
             }
             guard !Task.isCancelled else { return }
@@ -2184,9 +2115,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
-    /// A silent push said new mail is here (MAIL-CLOUD-SYNC §2a): one feed pass for each account,
-    /// then the new messages' text, within `budget`. Runs inside the push's background window;
-    /// returns whether the pass got through.
     func catchUpFromPush(budget: Duration = .seconds(20), includeContent: Bool = true,
                          account targetAccount: String? = nil,
                          thread targetThread: String? = nil,
@@ -2217,8 +2145,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         paceGauge.enterWindow()
         defer { pushCatchUp -= 1; paceGauge.leaveWindow() }
         defer { publishAccounts() }
-        // However the window ends, what it left goes on where the device may work unseen (a Mac);
-        // elsewhere the pull stops with the window (`worksUnseen`).
         defer { kickCloud() }
         var ok = false
         let normalizedTarget = targetAccount?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -2233,8 +2159,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
         let connected = accounts.filter { $0.state == .connected }
         let split = lastPushAccount.flatMap { last in connected.firstIndex { $0.id == last } }.map { $0 + 1 } ?? 0
-        // Resume after the last attempted account if the previous window expired partway,
-        // putting any pushed account first.
         let rotated = connected[split...] + connected[..<split]
         let ordered: [MailAccount]
         if let normalizedTarget, !normalizedTarget.isEmpty {
@@ -2253,7 +2177,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 acceptSyncProgress(progress, account: account.id)
                 let finished = clock.now
                 lastSync[account.id] = finished
-                // Another simultaneous reader may have installed a longer provider deadline.
                 if (syncRetryAt[account.id] ?? .distantPast) <= finished {
                     syncRetryAt[account.id] = nil
                     failures.remove(account.id)
@@ -2261,7 +2184,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 }
                 ok = true
             } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
-                ok = true   // a pass is running already; it brings the same
+                ok = true
             } catch {
                 guard !Task.isCancelled else { return ok }
                 let attempts = min((pushFeedFailures[account.id] ?? 0) + 1, 7)
@@ -2278,8 +2201,6 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             reportPullProblems(step)
             for item in step.fallback where item.urgent { enqueue(.body(item.id), priority: true) }
             if step.worked { continue }
-            // Nothing to ask now. Something waiting on a retry time (a pull the network dropped, an
-            // arrival not here yet) is tried again inside the window when its time comes in it.
             guard let at = await pull.nextRetry() else { break }
             let wait = Duration.milliseconds(max(0, at - Int64(Date().timeIntervalSince1970 * 1000)))
             guard ContinuousClock.now + wait < deadline else { break }
@@ -2310,19 +2231,16 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                         let messages = try await loader.thread(id)
                         guard !Task.isCancelled, let self else { return }
                         if let pull = self.cloudPull, (try? await pull.isCloud(id.account)) == true {
-                            // The conversation is here now: its text from the cloud, first in line.
                             let fallback = (try? await pull.open(id)) ?? []
                             for item in fallback { self.enqueue(.body(item.id), priority: true) }
                             self.kickCloud()
                         } else {
-                            // Older bodies remain reachable through explicit Load message controls.
                             for message in messages.suffix(8) { self.enqueue(.body(message), priority: false) }
                         }
                     case .body(let id):
                         try await loader.body(id)
                         if !Task.isCancelled { self?.recordSyncCompleted(account: id.account, count: 1) }
                     case .calendarCopies(let id):
-                        // Verification is optional: offline mail and body readiness do not depend on it.
                         try? await loader.verifyCalendarCopies(id)
                     }
                 } catch {
@@ -2330,15 +2248,12 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     self.failures.insert(item.account)
                     if error as? GmailError == .unauthorized { self.access.dropMailAccessToken(accountID: item.account) }
                     if case GmailError.limited(_, let hint) = error {
-                        // The service's own pacing says when (Retry-After, often a second): that,
-                        // not half a minute of every read and the sync for the account waiting.
                         self.recordReadFailure(error, account: item.account,
                                                minimumDelay: hint.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 30)
                     }
                 }
                 guard !Task.isCancelled, let self else { return }
                 self.downloads[item] = nil
-                // Also refresh after a warm cache hit or crash recovery that needed no import.
                 for token in self.conversationSubscriptions.keys { self.refreshConversation(token) }
                 self.publishAccounts(); self.startDownloads()
             }
@@ -2414,9 +2329,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     }
 }
 
-
 extension MailLiveSource {
-    /// Complete before installing a live session; recovery performs no provider writes.
     func prepareActions(intent: MailIntentStore) async throws {
         guard actionCoordinator == nil else { return }
         let coordinator = MailActionCoordinator(stores: stores, intent: intent, writer: writer)
@@ -2462,16 +2375,12 @@ extension MailLiveSource {
         }, relabeled: { [weak self] account, name, id, messages in
             await self?.labelResolved(account: account, name: name, id: id, messages: messages)
         })
-        // What a rule made in an earlier run was derived on state that is no longer fresh: it is
-        // never sent; the rules run again after this run's first pass (MAIL-ENGINE 8.3).
         for account in access.connectedAccountIDs {
             if let purged = try? await intent.discardUndeliveredRuleAssertions(account: account), !purged.isEmpty {
                 try? await coordinator.refresh(account: account, messages: purged)
             }
         }
         refreshRefusals()
-        // Publish recovered review state before this source is handed to the UI.
-        // A background refresh here races the caller's initial status read and activation.
         do { try await loadRemovalStatus() }
         catch {
             if Task.isCancelled { throw error }
@@ -2629,7 +2538,6 @@ extension MailLiveSource {
                 self.savedActionOrder.removeAll { $0 == original.sequence }
                 self.finishedAction(result, receipt: receipt)
             } catch {
-                // Keep the original inverse so Undo can be tried again after a save failure.
                 self.failedAction(error, receipt: receipt)
             }
         }
@@ -2643,7 +2551,6 @@ extension MailLiveSource {
         return await MailUnsubscribeTransport.post(expected)
     }
 
-    /// UI policy only; delivery independently rechecks permission before every provider write.
     func permitsChanges(to target: MailTarget) -> Bool {
         let accounts: Set<String>
         switch target {
@@ -2673,8 +2580,6 @@ extension MailLiveSource {
         guard let delivery, let intentStore else { deliveryTask = nil; return }
         defer {
             deliveryTask = nil
-            // Reactivation can arrive while a cancelled HTTP pass is unwinding.
-            // Its queued wake must survive until this pass releases the worker.
             if deliveryRuns && deliveryDirty { kickDelivery() }
         }
         while deliveryRuns && !Task.isCancelled {
@@ -2692,7 +2597,6 @@ extension MailLiveSource {
                     if outcome != .idle { worked = true }
                     deliveryRetryAt[account] = nil
                     if let due = try await intentStore.nextAttempt(account: account) {
-                        // A paused account is not woken for work that is already due: it would only be refused again.
                         let wake = max(due, await delivery.pausedUntil(account: account) ?? 0)
                         next = min(next ?? wake, wake)
                     }
@@ -2728,7 +2632,6 @@ extension MailLiveSource {
         do {
             try await coordinator.refresh(account: account, messages: [message])
             if outcome == .refused {
-                // A superseded in-flight response cannot refuse a newer user action.
                 let current = try await intentStore.assertions(account: account, messages: [message])
                 let sent = Set(keys.map { "\($0.sentSeq):\($0.labelRef)" })
                 var emitted = Set<Int64>()
@@ -2757,18 +2660,13 @@ extension MailLiveSource {
         }
     }
 
-    /// How long past its time a snooze is left to the cloud mailbox, which wakes it on time with every
-    /// device asleep, before a device that finds it still asleep wakes it itself.
     static let snoozeFallbackGrace: Int64 = 2 * 60 * 1000
 
-    /// After a pass that caught up: the snooze rules on what it left (8.3), and Banana's labels named
-    /// in Gmail's directory if a label this device has no name for has appeared.
     private func afterCaughtUpPass(_ account: String) async {
         guard let coordinator = actionCoordinator, nextActionSequence > 0, nextActionSequence < Int64.max else { return }
         let sequence = nextActionSequence
         nextActionSequence += 1
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        // In line with his actions, so sequences reach the intent store in the order they were taken.
         let prior = actionTask
         let derived = Task { () -> Int in
             await prior?.value
@@ -2818,7 +2716,6 @@ extension MailLiveSource {
         return try await intentStore.refused(after: Int64(receipt?.sequence ?? 0))
     }
 
-    /// The review sheet waits for local persistence, not network delivery.
     func retryAndWait(_ receipt: MailReceipt) async {
         retry(receipt)
         await actionTask?.value
@@ -2861,16 +2758,12 @@ extension MailLiveSource {
 }
 
 extension MailLiveSource {
-    /// In-flight readers can finish out of order. No later error may shorten a
-    /// provider deadline already installed by another reader for this account.
     private func recordReadFailure(_ error: Error, account: String, minimumDelay: TimeInterval? = nil) {
         reportReadFailure(Self.failureDetail(error))
         failures.insert(account)
         if error as? GmailError == .unauthorized { access.dropMailAccessToken(accountID: account) }
         let rateLimited: Bool
         if case GmailError.limited = error { rateLimited = true } else { rateLimited = false }
-        // An unrelated failed page/label read must not stall a usable reader.
-        // Only the sync loop requests transient-error backoff for its own work.
         guard rateLimited || minimumDelay != nil else { return }
         let now = clock.now
         var delay = minimumDelay ?? 5
@@ -2894,7 +2787,6 @@ extension MailLiveSource {
         syncHealth[account] = health
     }
 
-    /// A failure for the log. Never account identifiers, SQL, provider bodies or message content.
     nonisolated static func failureDetail(_ error: Error) -> String {
         if let gmail = error as? GmailError { return String(describing: gmail) }
         if let database = error as? DatabaseError { return "sqlite code=\(database.extendedResultCode.rawValue)" }
@@ -2922,8 +2814,6 @@ extension MailLiveSource {
 
     private func acceptSyncProgress(_ progress: GmailMailboxSync.Progress, account: String) {
         syncEnumerationComplete[account] = progress.enumerationComplete ?? !progress.hasMore
-        // An empty final feed page can complete enumeration without changing a stored row.
-        // Observers must still learn that there is no remote list page left to request.
         for id in subscriptions.keys { refresh(id) }
         refreshSyncProgress()
     }
@@ -2953,8 +2843,6 @@ extension MailLiveSource {
                     self.pushFeedFailures[account] = nil
                     self.acceptSyncProgress(progress, account: account)
                     if let retry = self.syncRetryAt[account], retry > self.clock.now {
-                        // A concurrent body request may have been rate-limited
-                        // while this pass was in flight. Its deadline still wins.
                         self.syncHealth[account] = .limited(until: retry)
                         self.publishAccounts()
                         continue
@@ -2972,8 +2860,6 @@ extension MailLiveSource {
                     self.publishAccounts()
                     try await self.clock.sleep(until: self.clock.now.addingTimeInterval(more ? 2 : 30))
                 } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
-                    // A push's catch-up is running this account's pass: it brings the same. Not a
-                    // failure: no backoff, the account is not marked offline, its reads go on.
                     guard !Task.isCancelled else { return }
                     try? await Task.sleep(for: .seconds(2))
                 } catch {
@@ -2990,16 +2876,12 @@ extension MailLiveSource {
                     let delay = min(300, 5 * pow(2, Double(attempts - 1)))
                     self.recordReadFailure(error, account: account, minimumDelay: delay)
                     self.publishAccounts()
-                    // The next iteration honors this deadline, including after
-                    // hiding/reopening Mail or a manual Check mail request.
                 }
             }
         }
     }
 
     private func queueSyncFill(_ account: String) async throws -> Bool {
-        // An account on the cloud mailbox is filled by the cloud and pulled in bulk; the
-        // per-message fill below is for a service without it.
         if let pull = cloudPull, try await pull.isCloud(account) { kickCloud(); return false }
         let after = fillAfter[account]
         var rows = try await stores.index.read { try MailSyncFill.page(account: account, after: after, in: $0) }
@@ -3026,8 +2908,6 @@ extension MailLiveSource {
 
     func loadRemovalStatus() async throws {
         let counts = try await stores.index.read { db -> ([String: Int], [String: Int]) in
-            // CROSS JOIN keeps SQLite starting from the few held rows. Left to choose, it walked
-            // every message on every start (19 ms at 540,000 messages in the Simulator).
             let rows = try Row.fetchAll(db, sql: """
                 SELECT a.email,h.kept,count(*) FROM held_removal h CROSS JOIN message m ON m.msg_pk=h.msg_pk
                 CROSS JOIN account a ON a.account_pk=m.account_pk GROUP BY a.email,h.kept
@@ -3146,8 +3026,6 @@ extension MailLiveSource {
             }
             return
         }
-        // Review handles refer to exact staged ids; an account-level notice is not
-        // enough authority to include messages that arrived after it was displayed.
         Task { [weak self] in try? await self?.applyRemovalAnswer(question.raw, choice: choice) }
     }
 }
@@ -3171,7 +3049,6 @@ extension MailLiveSource {
             })
         draftDriver = driver
         durablePendingDraftSends = try await driver.hasPendingSends()
-        // Bounded startup window. Additional records remain in the durable store.
         for record in try await driver.records() { draftChanged(record) }
         refreshDrafts()
         resumeDraftDelivery()
@@ -3265,8 +3142,6 @@ extension MailLiveSource {
         for (token, subscription) in conversationSubscriptions where subscription.id == draft.conversation || subscription.id == previousConversation { refreshConversation(token) }
         for token in subscriptions.keys { refresh(token) }
     }
-    /// Called only by the opted-in nightly job. The Inbox view's indexed page bounds
-    /// both the threads visited and the conversations hydrated during a pass.
     func overnightCandidates(since: Date, limit: Int, accounts enabled: Set<String>, before: MailOrderKey?) async throws
         -> (conversations: [MailConversation], next: MailOrderKey?) {
         guard draftDriver != nil, limit > 0 else { return ([], nil) }
@@ -3305,8 +3180,6 @@ extension MailLiveSource {
         return value
     }
 
-    /// No send, delivery or network operations. The local native editing draft remains
-    /// awaiting its first user edit and is visible via the normal Drafts store on restart.
     func saveOvernightDraft(body: String, for id: MailConversationID, anchor: MailMessageID,
                             isEnabled: @escaping @Sendable () -> Bool) async throws -> Bool {
         guard anchor.account == id.account, body.utf8.count <= 16000, isEnabled(),
@@ -3347,8 +3220,6 @@ extension MailLiveSource {
         return true
     }
 
-    /// Questions, a note or a no-reply reason from the overnight pass, kept for the morning under
-    /// the same checks as an overnight draft. No send, delivery or network operations.
     func saveOvernightOutcome(_ payload: Data, for id: MailConversationID, anchor: MailMessageID,
                               isEnabled: @escaping @Sendable () -> Bool) async throws -> Bool {
         guard anchor.account == id.account, payload.count <= 64_000, isEnabled(), let driver = draftDriver,
@@ -3371,13 +3242,11 @@ extension MailLiveSource {
         } onCancel: { permit.invalidate() }
     }
 
-    /// A saved overnight draft's facts, for 👍 / 👎 when the owner opens it.
     func recordOvernightOutcome(_ payload: Data, for id: MailConversationID, anchor: MailMessageID) async throws {
         guard anchor.account == id.account, let driver = draftDriver else { return }
         try await driver.recordOvernightOutcome(payload, conversation: id, anchor: anchor.message)
     }
 
-    /// What the overnight pass left on a conversation, and the message it answers.
     func overnightOutcome(for id: MailConversationID) async -> (anchor: MailMessageID, payload: Data)? {
         guard let driver = draftDriver, accounts.contains(where: { $0.id == id.account && $0.state == .connected }),
               let found = try? await driver.overnightOutcome(conversation: id) else { return nil }
@@ -3456,13 +3325,10 @@ extension MailLiveSource {
             }
             draftCache[id] = draft; draftStates[id] = .editing
         } catch {
-            // The composer retains this value and receives an explicit save failure.
             draftCache[id] = draft; status.value.store = .cannotSave(.unavailable); emit(.draftNotSaved(id, .unavailable))
         }
         return draft
     }
-
-    // MARK: - Assistant Triage & Drafting
 
     struct AssistantTriageTarget: Sendable {
         let conversationID: MailConversationID
@@ -3722,8 +3588,6 @@ extension MailLiveSource {
         return draft
     }
 
-    /// The composer's suggestions: the people in his mail whose name, address or domain begin with
-    /// what is typed, those he has written to first (`MailCorrespondents`), read off the main thread.
     func people(matching text: String, limit: Int) async -> [MailPerson] {
         let mine = Set(accounts.map { $0.id.lowercased() } + accounts.flatMap(\.identities).map { $0.address.lowercased() })
         return (try? await stores.index.read { db in
@@ -3731,8 +3595,6 @@ extension MailLiveSource {
         }) ?? []
     }
 
-    /// The account's identity also restores its default signature. Keep any signature already on
-    /// the draft, including one imported from Gmail.
     func changeIdentity(of id: MailDraftID, to address: String) async -> MailDraft? {
         guard var value = await draft(id), draftStates[id] == nil || draftStates[id] == .editing,
               let identity = accounts.first(where: { $0.id == value.account })?.identities
@@ -3845,14 +3707,13 @@ extension MailLiveSource {
                 repeat {
                     guard !Task.isCancelled, self?.active == true else { return }
                     do { cursor = try await driver.syncPage(account: account, pageToken: cursor, scan: scan) }
-                    catch { complete = false; break } // Preserve cached drafts and local intent on incomplete reads.
+                    catch { complete = false; break }
                     if let cursor, !seen.insert(cursor).inserted { complete = false; break }
                 } while cursor != nil
                 if complete { try? await driver.finishScan(account: account, scan: scan) }
             }
         }
     }
-    /// What the outgoing store says now, for the next launch (`MailOutgoingMirror`).
     private func recordOutgoingWork() async {
         guard let intentStore else { return }
         if let waiting = try? await intentStore.hasOutgoingWork() { MailOutgoingMirror.record(waiting) }
@@ -3866,7 +3727,7 @@ extension MailLiveSource {
             let nextWake: Date?
             do { nextWake = try await driver.deliverPending(at: clock.now) }
             catch is CancellationError { nextWake = nil }
-            catch { nextWake = clock.now.addingTimeInterval(30) } // A failed read cannot establish that the queue is empty.
+            catch { nextWake = clock.now.addingTimeInterval(30) }
             guard let self else { return }
             self.draftDeliveryTask = nil
             if self.draftDeliveryDirty { self.draftDeliveryDirty = false; self.resumeDraftDelivery(); return }
@@ -3882,8 +3743,6 @@ extension MailLiveSource {
     }
 }
 
-/// The Inbox's counts as a place's (`MailPlaceCount`): unread conversations and all of them,
-/// each capped where the index stops counting, "10,000+".
 enum MailInboxCount {
     static let cap = 10_000
 
@@ -3892,7 +3751,6 @@ enum MailInboxCount {
     }
 }
 
-
 extension MailLiveSource {
     private func recordSyncCompleted(account: String, count: Int) {
         guard count > 0 else { return }
@@ -3900,7 +3758,6 @@ extension MailLiveSource {
         refreshSyncProgress()
     }
 
-    /// Coalesce committed batches. Off-screen headers do no counting and no polling is added.
     private func refreshSyncProgress() {
         progressRevision &+= 1
         guard let progress = syncProgress, progress.observers > 0 else {
@@ -3922,7 +3779,6 @@ extension MailLiveSource {
                 do {
                     let remaining = try await self.stores.index.read { try MailSyncProgressReader.pending(accounts: ids, in: $0) }
                     guard !Task.isCancelled, self.progressReadToken == token else { return }
-                    // Never combine a stale queue count with newer completion counters.
                     if revision != self.progressRevision { self.progressReadAgain = true; continue }
                     let involved = accounts.filter { (remaining[$0.id]?.count ?? 0) > 0 || self.syncEnumerationComplete[$0.id] != true }
                     let paused = !involved.isEmpty && involved.allSatisfy { Self.syncProgressPaused($0.health) }

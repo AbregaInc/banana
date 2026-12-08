@@ -3,18 +3,10 @@ import Foundation
 import CryptoKit
 import GRDB
 
-/// A received attachment, here: read from the attachment store if it is there, and otherwise fetched
-/// once from the account's own mailbox (`attachments.get` through the service, 25 MB at most), checked,
-/// kept in `Attachments.noindex` under its own name (so the system viewer knows what it is) and
-/// recorded in the `attachment` row. It shares the part lookup, the fresh-id retry and the file rules with
-/// `MailInlinePictures`.
-///
-/// Never waits behind the body queue: whoever taps an attachment is waiting for it.
 struct MailAttachmentFetcher: Sendable {
     let pictures: MailInlinePictures
 
     static let maximumBytes = 25 * 1024 * 1024
-    /// No bytes for this long is a failure; a bigger file is given the time its size needs at 100 KB/s on top.
     static let stall: TimeInterval = 30
 
     enum Failure: Error, Equatable, Sendable {
@@ -37,7 +29,6 @@ struct MailAttachmentFetcher: Sendable {
 
     private var stores: MailStores { pictures.stores }
 
-    /// The local file for `id`, fetching it when it is not on the device.
     func file(for id: MailAttachmentID, deadline: TimeInterval? = nil,
               progress: @escaping @Sendable (Phase) -> Void = { _ in }) async throws -> URL {
         let account = id.message.account.lowercased(), message = id.message.message
@@ -69,9 +60,6 @@ struct MailAttachmentFetcher: Sendable {
         return nil
     }
 
-    // MARK: Disk
-
-    /// Where an attachment is on this device, if it is: the row says, and the file must still be there.
     func cached(account: String, message: String, part: String) async -> URL? {
         let path: String? = try? await stores.blobs.read { db in
             try String.fetchOne(db, sql: "SELECT path FROM attachment WHERE account=? AND gmail_id=? AND part_id=? AND state=1",

@@ -2,10 +2,6 @@
 import Foundation
 import GRDB
 
-/// Replays positive index tombstones after a crash between the independent stores.
-/// Index transactions must never await the blob writer: blob writes read the index
-/// to reject downloads that finish after deletion. Tombstones remain until a future
-/// coordinated expiry pass can prove no older work is still in flight.
 struct MailRemovalRecovery: Sendable {
     let stores: MailStores
     let intents: MailIntentStore
@@ -29,8 +25,6 @@ struct MailRemovalRecovery: Sendable {
             try await intents.discardForVerifiedRemoval(account: account, messages: ids)
             for id in ids {
                 try Task.checkCancellation()
-                // Leave attachment rows until every file deletion succeeds. Replaying
-                // a partly completed batch treats already absent files as success.
                 let paths = try await stores.blobs.write { db in
                     try db.execute(sql: "DELETE FROM prepared WHERE account=? AND gmail_id=?", arguments: [account, id])
                     try db.execute(sql: "DELETE FROM content WHERE account=? AND gmail_id=?", arguments: [account, id])

@@ -1,20 +1,14 @@
 import CryptoKit
 import Foundation
 
-/// A model's files pinned by revision, size and SHA-256 (`Banana/Pi/Resources/pi-local-model.json`),
-/// and the checks that say they are complete and untampered. Used by Banana Pi's Mac model
-/// (`LocalModel`); nothing here is Mac-only, so iPhone and iPad can use it for a model of their own.
 enum PinnedModelFiles {
     struct Manifest: Decodable {
         struct File: Decodable { let bytes: Int64; let sha256: String }
-        /// How Locals serves it and how Pi sizes its turns.
         struct Profile: Decodable {
             let modelId: String
             let serverModel: String
             let name: String
             let port: Int
-            /// Independently installed apps own separate loopback workers. Pi verification
-            /// keeps the port in the model profile, including its existing benchmark tooling.
             var macWorkerPort: Int {
                 #if PI_DEVELOPMENT
                 port
@@ -40,29 +34,21 @@ enum PinnedModelFiles {
         var name: String { profile.name }
     }
 
-
-    /// One place, shared by every Banana Pi run (tests and verification included), named by its
-    /// revision so a new pin downloads beside the old one rather than over it.
     static func folder(for manifest: Manifest, base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) -> URL {
         let name = manifest.repo.split(separator: "/").last.map(String.init) ?? "model"
         return base.appendingPathComponent("Banana Pi/Models/\(name)@\(manifest.revision.prefix(12))", isDirectory: true)
     }
 
-    /// Every file at its size and the revision stamped as checked: no 3 GB re-hash at launch.
     static func isChecked(_ manifest: Manifest, in folder: URL) -> Bool {
         guard let stamp = try? String(contentsOf: folder.appendingPathComponent(".checked"), encoding: .utf8),
               stamp == manifest.revision else { return false }
         return manifest.files.allSatisfy { name, file in size(of: folder.appendingPathComponent(name)) == file.bytes }
     }
 
-    /// Marks the folder as checked against this revision.
     static func stamp(_ manifest: Manifest, in folder: URL) throws {
         try Data(manifest.revision.utf8).write(to: folder.appendingPathComponent(".checked"), options: .atomic)
     }
 
-    /// Each file's SHA-256 against the pin, read in 8 MB pieces off the caller's actor. A file that
-    /// doesn't match is deleted, so the next try fetches it again. Cancellation stops without
-    /// deleting already downloaded files.
     static func verify(_ manifest: Manifest, in folder: URL) async throws {
         let worker = Task.detached(priority: .utility) {
             for (name, file) in manifest.files {
@@ -101,10 +87,6 @@ struct PinnedModelFailure: LocalizedError, Equatable {
     var errorDescription: String? { message }
 }
 
-/// Which single resident model a Mac runs (docs/design/PI-LOCAL-MODEL.md). On macOS that the
-/// bundled mlx-serve supports, Macs with 32 GiB or more run Gemma 4 26B A4B, 24 GiB Macs run
-/// Nemotron 3.5 Bolt E4B, and smaller Macs (or fallback builds) run Qwen3.5 4B. iPhone and iPad
-/// don't use it.
 enum MacInferenceTier: String, Equatable, CaseIterable, Sendable {
     case compact
     case medium
@@ -136,7 +118,6 @@ enum MacInferenceTier: String, Equatable, CaseIterable, Sendable {
         }
     }
 
-    /// The pinned manifest in the app's resources for this tier.
     var manifestResource: String {
         switch self {
         case .compact: "pi-local-model"
@@ -146,7 +127,6 @@ enum MacInferenceTier: String, Equatable, CaseIterable, Sendable {
     }
 }
 
-/// Pure tier-selection policy (Auto, explicit RAM-eligible local tier, or Apple Intelligence fallback).
 enum LocalModelSelectionPolicy {
     static let automaticChoiceID = "auto"
     static let appleChoiceID = "apple"
@@ -164,7 +144,6 @@ enum LocalModelSelectionPolicy {
     }
 }
 
-/// Pure download sizing, disk-headroom, deferral, and progress-throttling rules for `LocalModel`.
 enum LocalModelDownloadPolicy {
     static let requiredHeadroomBytes: Int64 = 2 << 30
 

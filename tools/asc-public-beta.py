@@ -27,7 +27,7 @@ def _approved_before_anything_is_read():
     if known.apply and known.build:
         spec = importlib.util.spec_from_file_location("approval", Path(__file__).resolve().parent / "release/approval.py")
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-        module.require("beta", known.build)   # nothing goes to Apple until the owner says so
+        module.require("beta", known.build)
 
 
 _approved_before_anything_is_read()
@@ -71,7 +71,7 @@ def main():
     a = ap.parse_args()
     approval = owner_approval()
     if a.apply:
-        approval.require("beta", a.build)   # nothing goes to Apple until the owner says so
+        approval.require("beta", a.build)
     what, notes, description = text(a.what_to_test), text(a.review_notes), text(a.description)
     if what and len(what) > 4000: sys.exit("What to Test is over Apple's 4,000 characters")
     if description and len(description) > 4000: sys.exit("The description is over Apple's 4,000 characters")

@@ -1,8 +1,6 @@
 #if BANANA_AI
 import SwiftUI
 
-/// An answer as a report carries it: the prompt before it, the answer, the conversation up to it
-/// and the tool calls made in it. For an eval case (tools/reports/ai_case.py).
 struct AssistantAnswerReport: Encodable {
     struct Message: Encodable { var role: String; var text: String }
     var conversation: String?
@@ -10,44 +8,46 @@ struct AssistantAnswerReport: Encodable {
     var prompt: String?
     var answer: String
     var messages: [Message]
-    var tools: [AssistantStore.ToolCall]
 }
 
 extension ProblemReportPageContext {
-    /// The answer `id`, or the newest one. `rating` is "down" for a 👎.
     @MainActor
     static func assistant(answer id: String? = nil, rating: String? = nil) -> ProblemReportPageContext? {
         let store = AssistantStore.shared
-        let messages = store.messages
-        let explicit = id.flatMap { id in messages.firstIndex { $0.id == id } }
-        guard let index = explicit ?? messages.indices.last,
-              let user = messages[...index].lastIndex(where: { $0.role == "user" }) else { return nil }
-        let answer = messages[user...index].last(where: { $0.role == "assistant" })
-        let facts = store.reportFacts
+        guard let turn = ReportedAssistantTurn.select(store.messages, answerID: id) else { return nil }
         let report = AssistantAnswerReport(
-            conversation: facts.conversation, model: facts.model,
-            prompt: messages[user].text,
-            answer: answer?.text ?? "",
-            messages: messages[...index].suffix(40).map { AssistantAnswerReport.Message(role: $0.role, text: $0.text) },
-            tools: facts.tools)
-        var context: [String: ProblemReport.Value] = ["tools": .number(Double(facts.tools.count))]
-        if let answer { context["answerId"] = .text(answer.id) }
+            conversation: store.selected, model: store.modelName,
+            prompt: turn.prompt, answer: turn.answer,
+            messages: [.init(role: "user", text: turn.prompt), .init(role: "assistant", text: turn.answer)])
+        var context: [String: ProblemReport.Value] = ["answerId": .text(turn.id)]
         if let rating { context["rating"] = .text(rating) }
-        if let model = facts.model { context["model"] = .text(model) }
+        if let model = store.modelName { context["model"] = .text(model) }
         return ProblemReportPageContext(row: .fixed("Prompt and answer"), context: context,
                                         attachments: { [ProblemReport.Attachment.json(.ai, report)].compactMap { $0 } })
     }
 }
 
-/// A quiet 👍 / 👎 under an answer. 👍 is counted; 👎 opens Report a problem with the answer.
 struct AnswerRating: View {
     let messageID: String
+    let canBranch: Bool
+    let branchDisabled: Bool
+    let branch: () -> Void
     @State private var rated: ProblemReport.Rating?
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
             button(.up, "hand.thumbsup", "Good answer")
             button(.down, "hand.thumbsdown", "Bad answer")
+            if canBranch {
+                Button(action: branch) { actionIcon("arrow.triangle.branch") }
+                    .buttonStyle(.borderless)
+                    .disabled(branchDisabled)
+                    .accessibilityLabel("New chat from here")
+                    .accessibilityIdentifier("assistant.branch.\(messageID)")
+                    #if os(macOS)
+                    .help("New chat from here")
+                    #endif
+            }
         }
         .font(.caption)
         .foregroundStyle(DS.Palette.quietText)
@@ -61,16 +61,20 @@ struct AnswerRating: View {
                 ProblemReportCenter.shared.open(context: ProblemReportPageContext.assistant(answer: messageID, rating: "down"), page: .assistant)
             }
         } label: {
-            Image(systemName: rated == rating ? symbol + ".fill" : symbol)
-                #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                #endif
+            actionIcon(rated == rating ? symbol + ".fill" : symbol)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(label)
         .accessibilityAddTraits(rated == rating ? .isSelected : [])
         .accessibilityIdentifier("assistant.rate.\(rating.rawValue)")
+    }
+
+    private func actionIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            #endif
     }
 }
 #endif

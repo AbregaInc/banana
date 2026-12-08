@@ -1,11 +1,5 @@
 import XCTest
 
-/// Mail's undo history: MAIL-UX T25 to T30, and T44's button.
-///
-/// The stack has no clock and no source, so every rule here sets what time it is and what the
-/// source answered, and reads one answer. What undo does to the screen — rows back, cursor,
-/// selection, open conversation, scroll — is the model's `restore`, and is tested here too,
-/// through the same loop as the cases, because T26 is a statement about what the person sees.
 @MainActor
 final class MailUndoStackTests: XCTestCase {
 
@@ -23,8 +17,6 @@ final class MailUndoStackTests: XCTestCase {
                                             holdEnds: now.addingTimeInterval(holdEnds),
                                             doneSubject: doneSubject))
     }
-
-    // MARK: T25: what is remembered
 
     func testFailedUndoRestoresOriginalPositionBehindNewActions() {
         var stack = MailUndoStack()
@@ -79,7 +71,7 @@ final class MailUndoStackTests: XCTestCase {
 
         let search = TriageHarness(scope: MailScope(place: .search("subject")))
         search.mailbox[0].inInbox = false
-        search.mailbox[0].isUnread = false      // nothing left for Done to change
+        search.mailbox[0].isUnread = false
         search.deliver()
         search.press(.done)
         XCTAssertTrue(search.stack.isEmpty)
@@ -91,8 +83,6 @@ final class MailUndoStackTests: XCTestCase {
         stack.push(entry(2, "Draft discarded", kind: .discard(MailDraftID(raw: "d"))), at: now)
         XCTAssertEqual(stack.count, 2)
     }
-
-    // MARK: T26: what Z does
 
     func testT26_undoPutsEverythingBackInOneTurn() {
         let h = TriageHarness()
@@ -150,8 +140,6 @@ final class MailUndoStackTests: XCTestCase {
         XCTAssertEqual(stack.beginUndo(now: now), .nothingToUndo)
     }
 
-    // MARK: T27: how deep
-
     func testT27_fiftyEntriesTheOldestGoesFirst() {
         var stack = MailUndoStack()
         for sequence in 1...60 { stack.push(entry(UInt64(sequence)), at: now) }
@@ -167,8 +155,6 @@ final class MailUndoStackTests: XCTestCase {
         stack.push(entry(1), at: now)
         XCTAssertNotNil(stack.top, "nothing about the toast takes the entry off")
     }
-
-    // MARK: T28: what cannot be undone
 
     func testT28_aSendWhoseHoldHasEndedIsNotUnsentTheEntryIsDroppedAndTheToastSaysSo() {
         var stack = MailUndoStack()
@@ -205,8 +191,6 @@ final class MailUndoStackTests: XCTestCase {
         }
     }
 
-    // MARK: T29: no redo
-
     func testT29_thereIsNoRedoAnUndoneEntryIsGoneAndTheNextUndoIsTheOneBeforeIt() {
         var stack = MailUndoStack()
         stack.push(entry(1, "Marked Done"), at: now)
@@ -217,8 +201,6 @@ final class MailUndoStackTests: XCTestCase {
         XCTAssertEqual(second.receipt.sequence, 1, "not the one just undone")
         XCTAssertEqual(stack.beginUndo(now: now), .nothingToUndo)
     }
-
-    // MARK: T30: undo meets a changed world
 
     func testT30_aCountOfZeroChangesNothingDropsTheEntryAndSaysThatItCanNoLongerBeUndone() {
         let h = TriageHarness()
@@ -243,14 +225,11 @@ final class MailUndoStackTests: XCTestCase {
         h.send(.toggleSelected(h.id("C")))
         h.send(.toggleSelected(h.id("D")))
         h.press(.done)
-        // D is deleted at Gmail before Undo: the source undoes one conversation, not two.
         h.mailbox.removeAll { $0.id.thread == "D" }
         h.undoTop()
         XCTAssertEqual(h.toasts.last?.text, "Undone")
         XCTAssertEqual(h.shown, "ABCEFGHIJ")
     }
-
-    // MARK: T36's, T44's, and the count of a scope
 
     func testT36_aRefusedEntryIsTakenOffByItsReceipt() {
         var stack = MailUndoStack()

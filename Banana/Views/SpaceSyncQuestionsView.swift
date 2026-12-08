@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The data platform's two questions (`SpaceSyncQuestions`), as system alerts over the app: the
-/// Health consent, and whether to clear this device for another account. Only with the data platform on (`SpaceSyncFlag`).
 struct SpaceSyncQuestionsModifier: ViewModifier {
     @ObservedObject private var questions = SpaceSyncQuestions.shared
 

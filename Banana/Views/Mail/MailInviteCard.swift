@@ -1,15 +1,12 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// Where an invitation's event is found and answered: the calendar's own lookup and reply path.
 struct MailInviteCalendar {
     var find: @MainActor (_ account: String, _ uid: String) async throws -> MailInviteEvent?
     var answer: @MainActor (_ event: MailInviteEvent, _ response: GoogleCalendarRSVP) async throws -> Void
     var decline: @MainActor (_ event: MailInviteEvent) async -> Void
     var acceptProposal: @MainActor (_ event: MailInviteEvent, _ start: Date, _ end: Date?) async throws -> Void
 
-    /// The account's own calendar, looked up by the invitation's identifier; answered as the week
-    /// view answers (`InvitationReply`): Yes and Maybe at once, No with the calendar's Undo.
     static let live = MailInviteCalendar(
         find: { account, uid in
             let service = GoogleCalendarService.shared
@@ -36,8 +33,6 @@ struct MailInviteCalendar {
             try await service.updateEvent(calendarEvent, scope: .occurrence)
         })
 
-    /// Sample mail: an event made up for the invitation, answered nowhere (mail's routes never
-    /// touch a calendar).
     static let sample = MailInviteCalendar(
         find: { _, _ in
             #if DEBUG
@@ -63,9 +58,6 @@ private enum MailInviteProposalError: LocalizedError {
     var errorDescription: String? { "Only the event organizer can move this meeting." }
 }
 
-/// An invitation answered in place (MAIL-UX 9.1): the calendar's event, when, and Yes · No · Maybe,
-/// the current answer filled. It moves nothing in Mail. An invitation whose event the calendar
-/// cannot find keeps an explicit retry state beside the message's original invitation links.
 struct MailInviteCard: View {
     let account: String
     let invite: MailInvite
@@ -73,7 +65,6 @@ struct MailInviteCard: View {
     @StateObject private var lookup = MailInviteLookup()
     @State private var retry = 0
     @State private var completedKey = ""
-    /// The answer as he chose it, shown at once; put back if the calendar refuses it.
     @State private var chosen: GoogleCalendarRSVP?
     @State private var acceptedProposal = false
     @State private var acceptingProposal = false

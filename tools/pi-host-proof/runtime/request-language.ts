@@ -1,5 +1,3 @@
-// Small, bounded language rules for explicit UI commands and literal data.
-// Ambiguous requests still go through the model; this is not an intent/query catalog.
 const quoted = /"(?:\\.|[^"\\])*"|“[^”]*”/g;
 
 export function hideQuotedData(value: string): string {
@@ -18,7 +16,6 @@ const prefix = new Set(['hi', 'hello', 'hey', 'please', 'help', 'with', 'this', 
 const suffix = new Set(['page', 'screen', 'thanks', 'thank', 'you', 'please']);
 
 export function directPageCommand(value: string): string | null {
-  // Quoted commands, negation, and compound requests never use this shortcut.
   if (value.match(quoted)) return null;
   const words = value.toLowerCase().match(/[a-z]+(?:['’][a-z]+)?|\d+/g) ?? [];
   const at = words.findIndex((w) => ['open', 'go', 'take', 'show'].includes(w));
@@ -36,7 +33,6 @@ export function directPageCommand(value: string): string | null {
 
 export function searchWithoutCourtesy(query: string, source: string): string {
   if (typeof query !== 'string') return query;
-  // Quotes request literal search text, even when the title is "Giving Thanks".
   if (source.match(quoted)?.some((q) => q.slice(1, -1).toLowerCase() === query.toLowerCase())) return query;
   const courtesy = source.match(/\b(thanks|thank you|please)[.!?\s]*$/i)?.[1];
   if (!courtesy) return query;
@@ -62,7 +58,6 @@ export function referencesMailbox(value: string): boolean {
 
 export function asksToFindMail(value: string): boolean {
   const words = hideQuotedData(value).trim();
-  // Finding/listing threads is distinct from reading them to answer a question or carrying out an action.
   return /^(?:(?:please|can you|could you)\s+)?(?:find|search|pull up|locate|look (?:for|up)|show|list|do i have)\b/i.test(words)
     && !/\b(?:exact phrase|summari[sz]e|extract|forward|send|reply|delete|delete duplicates|spam|scheduled)\b|[<>$]/i.test(words);
 }

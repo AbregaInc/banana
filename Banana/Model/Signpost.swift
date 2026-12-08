@@ -1,15 +1,6 @@
 import Foundation
 import os.signpost
 
-/// Named intervals for the handful of operations that matter to the energy story — recompute,
-/// progress saves, backup passes. Instruments (os_signpost / Time Profiler / Energy Log) then
-/// shows *which* operation a CPU spike belongs to instead of leaving it to inference.
-///
-/// Usage:
-///     let sp = Signpost.begin("recompute")
-///     defer { Signpost.end(sp) }
-///
-/// Near-zero cost when nothing is recording; safe to ship in release.
 enum Signpost {
     static let log = OSLog(subsystem: "com.boris.banana", category: "perf")
 

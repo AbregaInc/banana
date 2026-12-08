@@ -15,7 +15,6 @@ FIELDS = ["subject", "sender", "recipients", "snippet", "body"]
 
 
 def public_documents(index, collection):
-    # Use exactly the same public document IDs, headers and body truncation as the SQLite replay.
     lookup = {
         k: (pk, date) for k, pk, date in index.execute("SELECT gmail_id,thread_pk,last_date FROM thread")
     }
@@ -166,7 +165,6 @@ def rank(
         query = tantivy.Query.boolean_query([(tantivy.Occur.Should, query), (tantivy.Occur.Should, overlap)])
     if same_field and len(tokens) > 1:
         clauses = [(tantivy.Occur.Should, query)]
-        # A remembered subject or snippet is stronger than the same words scattered through a message.
         for field in ("subject", "snippet", "sender"):
             together = index.parse_query(expression, [field], conjunction_by_default=True)
             clauses.append((tantivy.Occur.Should, together))

@@ -1,8 +1,6 @@
 import Foundation
 import Sparkle
 
-/// Exercises the pinned Sparkle settings implementation without opening the app,
-/// contacting a feed, or touching the installed app's preferences.
 @main
 struct AutomaticUpdateSettingsCheck {
     @MainActor static func main() throws {

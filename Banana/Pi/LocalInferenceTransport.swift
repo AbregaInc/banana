@@ -1,10 +1,7 @@
 #if BANANA_AI
 import Foundation
 
-/// Pure OpenAI chat protocol translation. No native app capability is reachable here.
 enum LocalInferenceTransport {
-    /// Who serves the request: the bundled Python worker reads thinking controls through
-    /// `chat_template_kwargs`; mlx-serve reads them as top-level fields.
     enum Backend { case worker, mlxServe }
 
     enum EmptyResponseError: LocalizedError, Equatable {
@@ -51,8 +48,6 @@ enum LocalInferenceTransport {
         return nil
     }
 
-    /// Bind each request to the paired recipient chosen before generation. This also rejects
-    /// a queued request if the pairing changes between model selection and the actual send.
     static func pairedPayload(_ raw: String, recipient: String) throws -> String {
         guard var input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
               let granted = input.removeValue(forKey: "pairedRecipient") as? String,
@@ -144,7 +139,6 @@ enum LocalInferenceTransport {
                 return ["type": "function", "function": ["name": try string(tool["name"]), "description": try string(tool["description"]), "parameters": parameters]]
             }
             result["tool_choice"] = toolChoice
-            // Multi-draft requests can batch up to 4 workspace drafts cleanly via workspace.ts batch slots.
             result["parallel_tool_calls"] = true
         }
         return result
@@ -325,8 +319,6 @@ enum LocalInferenceTransport {
         return text
     }
 
-    /// Assembles OpenAI-compatible SSE chunks (`mlx-serve --stream`) into a completion dictionary,
-    /// exposing incremental text only until any tool call begins.
     struct StreamAccumulator {
         private struct PartialToolCall {
             var id: String?

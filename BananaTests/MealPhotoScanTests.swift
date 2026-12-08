@@ -1,13 +1,9 @@
 import XCTest
 
 final class MealPhotoClassifierTests: XCTestCase {
-    // Label sets as Vision gave them for real photos (see MealPhotoClassifier's doc comment).
-
     func testDishesCount() {
         XCTAssertTrue(MealPhotoClassifier.isMeal(labels: [("food", 0.93), ("pizza", 0.93), ("tableware", 0.15)]))
-        // The lowest-scoring plate measured: a steak among mushrooms.
         XCTAssertTrue(MealPhotoClassifier.isMeal(labels: [("tableware", 0.88), ("plate", 0.88), ("food", 0.31)]))
-        // A dish on its own counts even when its parent label comes out low.
         XCTAssertTrue(MealPhotoClassifier.isMeal(labels: [("sushi", 0.5), ("food", 0.1)]))
         XCTAssertTrue(MealPhotoClassifier.isMeal(labels: [("dessert", 0.66), ("cookie", 0.54)]))
     }
@@ -16,7 +12,6 @@ final class MealPhotoClassifierTests: XCTestCase {
         XCTAssertTrue(MealPhotoClassifier.isMeal(labels: [("drink", 0.96), ("wine", 0.96), ("food", 0)]))
         XCTAssertTrue(MealPhotoClassifier.isMeal(labels: [("drink", 0.53), ("beer", 0.52)]))
         XCTAssertTrue(MealPhotoClassifier.isMeal(labels: [("cocktail", 0.91), ("martini", 0.91)]))
-        // An espresso cup from above: the lowest drink measured.
         XCTAssertTrue(MealPhotoClassifier.isMeal(labels: [("tableware", 0.99), ("drink", 0.28), ("coffee", 0.26)]))
     }
 
@@ -27,10 +22,8 @@ final class MealPhotoClassifierTests: XCTestCase {
     }
 
     func testFoodNearbyButNotEatenIsNotAMeal() {
-        // A fridge, and a farmers' market: the highest non-meals measured.
         XCTAssertFalse(MealPhotoClassifier.isMeal(labels: [("refrigerator", 0.89), ("food", 0.17), ("fruit", 0.17)]))
         XCTAssertFalse(MealPhotoClassifier.isMeal(labels: [("people", 0.94), ("outdoor", 0.91), ("food", 0.12)]))
-        // A wheat field, a glass of water, herbs in a pot.
         XCTAssertFalse(MealPhotoClassifier.isMeal(labels: [("grain", 0.8), ("agriculture", 0.7)]))
         XCTAssertFalse(MealPhotoClassifier.isMeal(labels: [("drink", 0.9), ("liquid", 0.9), ("drinking_glass", 0.9)]))
         XCTAssertFalse(MealPhotoClassifier.isMeal(labels: [("herb", 0.7), ("plant", 0.8)]))
@@ -79,7 +72,6 @@ final class MealPhotoScanStateTests: XCTestCase {
         state.record(.init(startedAt: passAt, complete: true), since: since)
         XCTAssertEqual(state.windowStart(since: since), passAt.addingTimeInterval(-day), "a day before the last pass")
 
-        // A start moved later than that wins; moved earlier than anything looked at, it starts over.
         let later = since.addingTimeInterval(9.5 * day)
         XCTAssertEqual(state.windowStart(since: later), later)
         let earlier = since.addingTimeInterval(-5 * day)
@@ -106,8 +98,6 @@ final class MealPhotoScanStateTests: XCTestCase {
             classified: ["old": since.addingTimeInterval(2 * day), "recent": passAt.addingTimeInterval(-3_600)],
             food: ["oldMeal": since.addingTimeInterval(2 * day)],
             newMeals: 1, complete: true), since: since)
-        // Seen photos from before the next window go; a photo that became a meal stays while the
-        // start date covers it, so a meal logged or dismissed is never found again.
         XCTAssertEqual(state.seen.keys.sorted(), ["recent"])
         XCTAssertEqual(state.found.keys.sorted(), ["oldMeal"])
         XCTAssertTrue(state.skipping.isSuperset(of: ["recent", "oldMeal"]))
@@ -170,7 +160,6 @@ final class MealPhotoScanMergeTests: XCTestCase {
         let lunch = item([0, 10])
         let dessert = [photo(50)]
         XCTAssertEqual(MealPhotoScanMerge.plan(groups: [dessert], existing: [lunch]), [.join(lunch.id, dessert)])
-        // Before it counts too: the drink ordered before the plate came.
         let drink = [photo(-40)]
         XCTAssertEqual(MealPhotoScanMerge.plan(groups: [drink], existing: [lunch]), [.join(lunch.id, drink)])
     }
@@ -191,7 +180,7 @@ final class MealPhotoScanMergeTests: XCTestCase {
     func testTheNearestWaitingMealWins() {
         let early = item([10])
         let late = item([80])
-        let group = [photo(50)]   // 40 min after one, 30 before the other
+        let group = [photo(50)]
         XCTAssertEqual(MealPhotoScanMerge.plan(groups: [group], existing: [early, late]), [.join(late.id, group)])
     }
 
@@ -206,7 +195,7 @@ final class MealPhotoScanMergeTests: XCTestCase {
     func testAJoinedMealReachesFurtherForTheNextGroup() {
         let lunch = item([0])
         let second = [photo(40)]
-        let third = [photo(84)]   // 84 min after the plate, 44 after the second group
+        let third = [photo(84)]
         XCTAssertEqual(MealPhotoScanMerge.plan(groups: [second, third], existing: [lunch]),
                        [.join(lunch.id, second), .join(lunch.id, third)])
     }
@@ -328,7 +317,6 @@ final class MealPhotoSharingTests: XCTestCase {
 
         let plate = MealPhotoRef(takenAt: now, cloudKey: "aaa")
         let dessert = MealPhotoRef(takenAt: now.addingTimeInterval(600), cloudKey: "bbb")
-        // Named by the earliest photo, whichever order a device found them in.
         XCTAssertEqual(MealPhotoIdentity.mealID(photos: [plate, dessert]), MealPhotoIdentity.mealID(photos: [dessert, plate]))
         XCTAssertNotEqual(MealPhotoIdentity.mealID(photos: [plate]), MealPhotoIdentity.photoID(key: "aaa"),
                           "a meal and its photo never share an id")
@@ -356,7 +344,6 @@ final class MealPhotoSharingTests: XCTestCase {
                                                        except: "phone", now: now))
         let fresh = MealPhotoScanReport(access: .full, checkedAt: now, device: "Mac", onPower: true)
         XCTAssertFalse(MealPhotoScanShare.macKeepingUp(["me": fresh], except: "me", now: now), "not itself")
-        // A report from before power was reported still counts while its heartbeat is fresh.
         XCTAssertTrue(MealPhotoScanShare.macKeepingUp(["mac": .init(access: .full, checkedAt: now, device: "Mac")],
                                                       except: "phone", now: now))
     }

@@ -46,7 +46,6 @@ class TheFlagTests(unittest.TestCase):
         self.assertEqual(modules.refused_for_app_store({"food", "podcasts"}), ["food", "podcasts"])
 
     def test_generating_with_a_module_turned_on_stops(self):
-        # Nothing may reach the disk, even if the refusal were broken: that would rewrite the generated files.
         writes = []
         with unittest.mock.patch.object(modules, "xcconfig", return_value="BANANA_MODULE_NOTES"), \
              unittest.mock.patch.object(Path, "write_bytes", lambda self, data: writes.append(self)), \

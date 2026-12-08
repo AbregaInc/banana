@@ -38,10 +38,12 @@ def compare_case(base, new, policy, redraw=False):
         raise ValueError('metric coverage changed; review the baseline explicitly')
     for name, old in before.items():
         current = after[name]
-        if 'samplesMS' in current:
-            samples = sorted(number(value) for value in current['samplesMS'])
-            if len(samples) != 7 or not math.isclose(samples[3], current['medianMS'], abs_tol=1e-9) or not math.isclose(samples[6], current['p95MS'], abs_tol=1e-9):
-                raise ValueError(f'{name}: raw samples do not match the seven-sample summary')
+        raw = current.get('samplesMS')
+        if not isinstance(raw, list) or len(raw) != 7:
+            raise ValueError(f'{name}: the seven-sample summary requires all seven raw samples')
+        samples = sorted(number(value) for value in raw)
+        if not math.isclose(samples[3], current['medianMS'], abs_tol=1e-9) or not math.isclose(samples[6], current['p95MS'], abs_tol=1e-9):
+            raise ValueError(f'{name}: raw samples do not match the seven-sample summary')
         if current['checksum'] != old['checksum'] or current['budgetMS'] != old['budgetMS']:
             raise ValueError(f'{name}: changed correctness checksum or budget')
         for field, tolerance in policy['latencyTolerance'].items():
@@ -51,7 +53,6 @@ def compare_case(base, new, policy, redraw=False):
                 failures.append(f'{name}.{field}: {n:.3f} > {b:.3f} + {margin:.3f} ms')
         if number(current['medianMS']) > number(current['p95MS']):
             raise ValueError(f'{name}: median exceeds p95')
-        # The current collector takes seven samples: nearest-rank p95 is their maximum.
         if number(current['p95MS']) > min(100, number(old['budgetMS'])):
             failures.append(f'{name}: absolute component latency budget exceeded')
     memory = number(new['residentMB'])
@@ -93,13 +94,12 @@ def evaluate(policy, bundle):
             raise ValueError('missing binary provenance')
         binaries.add(binary)
         errors = compare_case(base, new, policy, case['redraw'])
-        if 'hostMonitor' in new:
-            monitor = new['hostMonitor']
-            if not isinstance(monitor, dict):
-                raise ValueError('invalid host monitoring metadata')
-            if (monitor.get('clean') is not True or number(monitor.get('samples', 0)) < 2
-                    or monitor.get('overlappingDeveloperProcesses') != [] or monitor.get('errors') != []):
-                errors.append('Competing developer workload or incomplete host monitoring; samples retained, clean comparison required')
+        monitor = new.get('hostMonitor')
+        if not isinstance(monitor, dict):
+            raise ValueError(f'{case["name"]}: missing host monitoring for this run')
+        if (monitor.get('clean') is not True or number(monitor.get('samples', 0)) < 2
+                or monitor.get('overlappingDeveloperProcesses') != [] or monitor.get('errors') != []):
+            errors.append('Competing developer workload or incomplete host monitoring; samples retained, clean comparison required')
         if errors:
             failures[case['name']] = errors
     if len(binaries) != 1:
@@ -126,17 +126,15 @@ def collect(args, policy):
                        configuration='Release + DEBUG audit fixtures; arm64')
     if environment != policy['environment']:
         raise ValueError('environment does not match the checked-in reference')
-    dd = (args.derived_data or args.out / 'derived-data').resolve()
+    dd = (args.derived_data or ROOT / '.build/sim').resolve()
     with (args.out / 'build.log').open('w') as log:
         command(['xcodegen', 'generate'], log)
-        command(['xcodebuild', '-project', 'Banana.xcodeproj', '-scheme', 'Banana', '-configuration', 'Release',
+        command(['zsh', '-c', 'source tools/config.sh && banana_xcode "$@"', 'component-build', '-project', 'Banana.xcodeproj', '-scheme', 'Banana', '-configuration', 'Release',
                  '-destination', f'platform=iOS Simulator,id={args.device},arch=arm64', 'ARCHS=arm64',
                  'ONLY_ACTIVE_ARCH=YES', 'BANANA_UNRELEASED=YES', 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG',
                  '-derivedDataPath', str(dd), 'CODE_SIGNING_ALLOWED=NO', '-quiet', 'build'], log)
     if subprocess.run(['pgrep', '-x', 'xcodebuild'], stdout=subprocess.DEVNULL).returncode == 0:
         raise ValueError('another Xcode build/test is running; retain this run and retry on an idle host')
-    # Persistent slimming must never silently change the reference environment.
-    # The helper restores and verifies stock services, irrespective of the UI-test default.
     simulator_env = dict(os.environ, SIMULATOR_UDID=args.device)
     subprocess.run(['tools/simulator-run.sh', 'phone', 'stock', str(args.out / 'simulator')],
                    cwd=ROOT, env=simulator_env, check=True, timeout=1200)
@@ -144,7 +142,6 @@ def collect(args, policy):
     bundle = {'environment': environment, 'cases': {}}
     for case in policy['cases']:
         print(f'Measuring {case["name"]}', flush=True)
-        # Every case is retained even when its absolute gate fails. The aggregate gate still fails.
         with HostMonitor(args.out / f'{case["name"]}-host.json') as host, (args.out / f'{case["name"]}.log').open('w') as log:
             command([sys.executable, 'tools/scale-stress.py', '--device', args.device, '--app', str(app),
                      '--days', str(case['days']), '--route', case['route'], '--idle-seconds',
@@ -164,6 +161,9 @@ def main():
     parser.add_argument('--device', default='6DFFC0F9-AA09-41C8-B868-FB0D9CC28255')
     parser.add_argument('--out', type=Path, help='New artifact directory; never overwritten')
     args = parser.parse_args()
+    if args.mode == 'run' and 'sim-phone' not in os.environ.get('BANANA_LOCKS_HELD', '').split(':'):
+        lock = ROOT / 'tools/agents/xcode-lock.sh'
+        os.execv(str(lock), [str(lock), '-l', 'build', '-l', 'sim-phone', sys.executable, *sys.argv])
     args.out = (args.out or ROOT / '.build/performance-regression' / datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')).resolve()
     args.out.mkdir(parents=True, exist_ok=False)
     policy = json.loads(POLICY.read_text())

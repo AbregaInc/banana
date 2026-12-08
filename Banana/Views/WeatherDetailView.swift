@@ -1,14 +1,10 @@
 import SwiftUI
 
-/// The instant a tap on the weather stripe resolved to. Identifiable so it can drive a sheet.
 struct WeatherFocus: Identifiable, Hashable {
     let id: Date
     var date: Date { id }
 }
 
-/// The full forecast behind the stripe. You arrive here by tapping the stripe beside your day,
-/// and you land on the hour your finger was on — so the question "what's the weather when I'm
-/// doing this?" is answered by pointing at the thing.
 struct WeatherDetailView: View {
     let focus: Date
 
@@ -18,8 +14,6 @@ struct WeatherDetailView: View {
 
     @State private var selected: Date
 
-    /// Resolved ONCE from the tapped instant: which location you were in then, and its whole week.
-    /// So tapping the post-landing stretch of the stripe opens Miami's forecast, not home's.
     private let resolvedDays: [DayForecast]
     private let resolvedPlace: String?
 
@@ -36,7 +30,6 @@ struct WeatherDetailView: View {
     }
     private var hour: HourlyWeather? { day?.hour(at: selected) }
 
-    /// `--scroll-bottom` (DEBUG): opens on the week and Apple Weather's mark, for screenshots.
     private static var startsAtBottom: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("--scroll-bottom")
@@ -77,8 +70,6 @@ struct WeatherDetailView: View {
         #endif
     }
 
-    // MARK: - Hero
-
     private func hero(_ hour: HourlyWeather, in day: DayForecast) -> some View {
         VStack(spacing: 6) {
             Text(label(selected, "EEEE MMM d", day.timeZone))
@@ -105,17 +96,12 @@ struct WeatherDetailView: View {
         .padding(.vertical, 10)
     }
 
-    // MARK: - Hours
-
-    /// Every hour of the day, with the tapped one selected. Tapping another moves the whole page
-    /// to it, so this doubles as the scrubber.
     private func hourStrip(_ day: DayForecast) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(day.hours) { h in
                         let isSelected = h.hour == day.calendar.component(.hour, from: selected)
-                        // A button: VoiceOver reads it as one choice and says which is selected.
                         Button { selected = h.date } label: { VStack(spacing: 6) {
                             Text(label(h.date, "ha", day.timeZone)).font(.caption2)
                                 .foregroundStyle(isSelected ? AnyShapeStyle(DS.Palette.accent) : AnyShapeStyle(.secondary))
@@ -152,8 +138,6 @@ struct WeatherDetailView: View {
         }
     }
 
-    // MARK: - Detail grid
-
     private func details(_ hour: HourlyWeather, in day: DayForecast) -> some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: DS.Space.m) {
             tile("Chance of rain", "\(Int((hour.precip * 100).rounded()))%", "umbrella.fill")
@@ -173,26 +157,21 @@ struct WeatherDetailView: View {
                 .labelStyle(.titleAndIcon)
             Text(value).font(.title3.weight(.medium))
         }
-        // The page's one text edge: the card's inset plus the rows' (`week`).
         .padding(DS.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .dsCard()
     }
 
-    // MARK: - Week
-
     private var week: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("The week").font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-                // Over the rows' words, as a grouped list's header sits.
                 .padding(.horizontal, DS.Space.l + DS.Space.l).padding(.bottom, DS.Space.s)
 
             VStack(spacing: 0) {
                 ForEach(Array(resolvedDays.enumerated()), id: \.element.id) { i, d in
                     if i > 0 { Divider().padding(.leading, DS.Space.l) }
                     Button {
-                        // Keep the hour, move the day — you're usually comparing like for like.
                         selected = sameHour(as: selected, on: d)
                     } label: {
                         weekRow(d)
@@ -233,8 +212,6 @@ struct WeatherDetailView: View {
         .contentShape(Rectangle())
     }
 
-    /// The day's low→high span, coloured on the same absolute scale as the stripe, so a warm day
-    /// reads warm here too.
     private func tempBar(_ d: DayForecast) -> some View {
         LinearGradient(colors: [weatherTempColor(d.lowF), weatherTempColor(d.highF)],
                        startPoint: .leading, endPoint: .trailing)
@@ -242,9 +219,6 @@ struct WeatherDetailView: View {
             .clipShape(Capsule())
     }
 
-    /// Apple Weather's mark and its legal page, as Apple requires wherever its forecast shows:
-    /// always both, with the mark as text until WeatherKit has handed over its images
-    /// (`WeatherAttributionFooter`).
     @ViewBuilder private var footer: some View {
         let a = weather.attribution
         let footer = WeatherAttributionFooter.resolve(markLight: a?.markLight, markDark: a?.markDark,
@@ -270,9 +244,6 @@ struct WeatherDetailView: View {
         .accessibilityIdentifier("weather.attribution")
     }
 
-    // MARK: - Helpers
-
-    /// What VoiceOver says for an hour: "3 PM, 72°, Rain, 20% rain".
     private func hourSpoken(_ h: HourlyWeather, in day: DayForecast) -> String {
         var parts = [label(h.date, "ha", day.timeZone), "\(Int(h.tempF.rounded()))°", h.condition]
         if h.precip > 0.05 { parts.append("\(Int((h.precip * 100).rounded()))% rain") }
@@ -284,12 +255,6 @@ struct WeatherDetailView: View {
         return day.hours.first { $0.hour == hour }?.date ?? day.hours.first?.date ?? day.date
     }
 
-    /// Every label is rendered in the *forecast's* zone. Formatting in the device's would relabel
-    /// 9am as "9 PM" and turn sunrise into an evening whenever the two zones differ.
-    ///
-    /// Formatters are cached by (template, zone): this helper runs ~30–40 times per body pass
-    /// (hour strip + hero + week rows), and constructing a DateFormatter — locale load, template
-    /// resolution — is one of the more expensive Foundation allocations to put in a render path.
     private static let labelFormatters = NSCache<NSString, DateFormatter>()
 
     private func label(_ date: Date, _ template: String, _ zone: TimeZone) -> String {

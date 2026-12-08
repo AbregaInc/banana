@@ -56,7 +56,6 @@ case "$target" in
         [ "$yes_prod" = 1 ] || die "production deploys need --yes-prod" ;;
   *) sed -n '2,21p' "$0"; exit 2 ;;
 esac
-# One deploy per target at a time: a second one waits, then sees what the first put live.
 if [ "$DRY_RUN" != 1 ] && [ -z "${BANANA_DEPLOY_LOCKED:-}" ]; then
   export BANANA_DEPLOY_LOCKED=1
   exec tools/agents/xcode-lock.sh -l "deploy-$target" "$0" "${all_args[@]}"
@@ -102,7 +101,6 @@ else
   die "$why"
 fi
 if [ "$target" = prod ] && [ "$DRY_RUN" != 1 ]; then
-  # The owner's word, for this commit, recorded (tools/release/approval.py): before any work is done.
   python3 tools/release/approval.py require deploy prod --bind-revision || exit 3
 fi
 if [ "$DRY_RUN" != 1 ]; then
@@ -113,7 +111,6 @@ say "  SOURCE_ARCHIVE_URL=$archive"
 step_done
 
 step tests
-# npm runs inside Service/ so a version manager (Volta) picks the Node it pins there.
 (cd Service && run npm ci --no-audit --no-fund) || die "npm ci failed"
 (cd Service && run npm test) || die "service tests failed"
 step_done

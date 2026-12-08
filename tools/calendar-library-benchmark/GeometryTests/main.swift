@@ -18,7 +18,6 @@ check(Set(boundaries.placements.map(\.id)) == ["spill", "start"], "midnight clip
 check(boundaries.placements.allSatisfy { $0.lanes == 1 }, "touching intervals needlessly overlap")
 let nested = DayGeometry(date: day, calendar: calendar, events: [event("long",0,1000),event("a",10,100),event("b",100,200)])
 check(nested.placements.allSatisfy { $0.lanes == 2 }, "lane reuse must use simultaneous concurrency, not group size")
-// Deterministic randomized density; compare indexed lookup with an independent full scan.
 var seed: UInt64 = 1907
 func next() -> UInt64 { seed = seed &* 6364136223846793005 &+ 1; return seed }
 let events = (0..<2000).map { index -> Fixture in

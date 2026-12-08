@@ -1,30 +1,53 @@
 import XCTest
 
-/// Zero-touch on-device verification. Launches the app under `--verify-timeline`, auto-taps
-/// the system permission dialogs (Calendar / Reminders / AlarmKit) via SpringBoard, waits
-/// for the harness to finish, and asserts 0 failures. This is what closes the AlarmKit
-/// runtime gap that the Simulator can't cover.
 final class VerifyTimelineUITest: XCTestCase {
 
-    /// The day grid: the scroll view that carries the grid's identifier. It was found as "the
-    /// third element with that identifier", which counted the strips above it; when the List and
-    /// its weather stripe went, the grid became the second and every test here lost it.
-    /// How long XCTest's own flick and the wait after it may take. A 13-inch iPad's grid is
-    /// three times a phone's, and the synthesized drag crosses it at the same speed: the same
-    /// gesture measures about half a second longer there with nothing in its way.
     private var flickLimit: TimeInterval { UIDevice.current.userInterfaceIdiom == .pad ? 5.5 : 4.5 }
-    /// The same for a sideways page.
     private var pageLimit: TimeInterval { UIDevice.current.userInterfaceIdiom == .pad ? 2.5 : 1.5 }
 
     private func timeGrid(_ app: XCUIApplication) -> XCUIElement {
         app.calendarTimeGrid()
     }
 
+    private func measuredDayScroll(_ grid: XCUIElement, up: Bool) {
+        func scrollOffset() -> Double? {
+            guard let raw = grid.value as? String,
+                  let geometry = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+            else { return nil }
+            return geometry["y"] as? Double
+        }
+        func visibleHours() -> [String: CGFloat] {
+            let viewport = grid.frame
+            let labels = grid.staticTexts.matching(NSPredicate(format: "label MATCHES %@",
+                                                               "\\p{Nd}{1,2}(?::00)?(?:\\s*[\\p{L}.]+)?"))
+            var hours: [String: CGFloat] = [:]
+            for hour in labels.allElementsBoundByIndex {
+                let frame = hour.frame
+                if frame.height > 0 && frame.midY > viewport.minY && frame.midY < viewport.maxY {
+                    hours[hour.label] = frame.midY
+                }
+            }
+            return hours
+        }
+        let start = scrollOffset()
+        let before = start == nil ? visibleHours() : [:]
+        XCTAssertTrue(start != nil || !before.isEmpty, "The measured scroll needs a visible time grid")
+        if up { grid.swipeUp(velocity: .fast) } else { grid.swipeDown(velocity: .fast) }
+        if let start {
+            guard let end = scrollOffset() else { XCTFail("The measured native viewport disappeared"); return }
+            XCTAssertGreaterThan(up ? end - start : start - end, 1)
+            return
+        }
+        let after = visibleHours()
+        XCTAssertFalse(after.isEmpty)
+        let moved = before.contains { label, y in
+            guard let next = after[label] else { return true }
+            return up ? y - next > 1 : next - y > 1
+        }
+        XCTAssertTrue(moved, "Each measured gesture must move the visible hours")
+    }
+
     func testPhysicalBarcodeScannerPresents() throws {
-        // `DataScannerViewController.isSupported` is false without camera hardware, and
-        // `requestBarcodeCameraAccess` correctly refuses to present the sheet in that case — so on
-        // a Simulator this can only ever fail. Skip rather than stay permanently red, which is how
-        // a genuine break here would have been lost in the noise.
         #if targetEnvironment(simulator)
         throw XCTSkip("Barcode scanning needs camera hardware; not available on the Simulator.")
         #endif
@@ -39,16 +62,15 @@ final class VerifyTimelineUITest: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.plus("wellness.add").waitForExistence(timeout: 8))
-        app.plus("wellness.add").tap()
+        app.tapAddChoices("wellness.add")
         let scan = app.buttons["wellness.barcodeMeal"]
         XCTAssertTrue(scan.waitForExistence(timeout: 4))
         scan.tap()
-        // The one scan sheet every device opens; its barcode button starts the camera.
         XCTAssertTrue(app.navigationBars["Scan package"].waitForExistence(timeout: 3))
         let scanner = app.buttons["scan.barcode"]
         XCTAssertTrue(scanner.waitForExistence(timeout: 5))
         scanner.tap()
-        app.tap() // lets XCTest service a first-run camera permission interruption
+        app.tap()
         keepScreenshot(of: app, named: "Wellness - physical barcode scanner")
     }
 
@@ -73,7 +95,7 @@ final class VerifyTimelineUITest: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Taken")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Vitamin D"].waitForExistence(timeout: 1))
         XCTAssertTrue(app.staticTexts["Magnesium"].exists)
-        app.plus("wellness.addSupplement").tap()
+        app.tapAddChoices("wellness.addSupplement")
         let supplement = app.buttons["add.supplement"]
         XCTAssertTrue(supplement.waitForExistence(timeout: 5))
         supplement.tap()
@@ -84,18 +106,15 @@ final class VerifyTimelineUITest: XCTestCase {
         title.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Food")).firstMatch.tap()
 
-        app.plus("wellness.add").tap()
+        app.tapAddChoices("wellness.add")
         let photo = app.buttons["wellness.photoMeal"]
         XCTAssertTrue(photo.waitForExistence(timeout: 4))
         photo.tap()
-        // Photos go to the backlog to be estimated; with none chosen there is nothing to add.
         XCTAssertTrue(app.navigationBars["Add photos & notes"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["mealDump.add"].isEnabled, "Nothing chosen, nothing to add")
         app.buttons["Cancel"].firstMatch.tap()
     }
 
-    /// Guided plans are switched off (`Features.guidedPlans`): the Workouts tab has no row for
-    /// them, however far down it is scrolled.
     func testGuidedPlansAreOffInWorkouts() {
         let app = XCUIApplication()
         app.launchArguments = ["--workout", "--dummy-health", "--ui-audit", "-onboardingCompleted", "YES"]
@@ -108,10 +127,7 @@ final class VerifyTimelineUITest: XCTestCase {
         XCTAssertFalse(app.buttons["workouts.guidedPlans"].exists)
     }
 
-    /// The switcher lists Plan, Body, Notes and Library (and Review, Settings), no "More" overflow:
-    /// Rhythm is gone and Routines is under "…" (docs/design/BOTTOM-BAR-SHELL.md).
     func testTheSwitcherIsPlanBodyNotesLibrary() throws {
-        // An iPad's pages are its rail's: `AdaptiveShellUITest`.
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "the phone's switcher")
         let app = XCUIApplication()
         app.launchArguments = ["--ui-preview", "--ui-audit", "-onboardingCompleted", "YES"]
@@ -128,7 +144,6 @@ final class VerifyTimelineUITest: XCTestCase {
             XCTAssertFalse(app.buttons["shell.page.\(gone)"].exists, "Page should be gone: \(gone)")
         }
 
-        // Workouts and Nutrition share Body, with the others under its title.
         app.buttons["shell.page.body"].tap()
         let title = app.descendants(matching: .any)["body.title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 4), app.debugDescription)
@@ -150,7 +165,6 @@ final class VerifyTimelineUITest: XCTestCase {
         app.withoutSpaceSync()
         app.launch()
 
-        // The show's settings have their own cog beside playback.
         let settings = app.buttons["podcast.settings.button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         XCTAssertFalse(app.descendants(matching: .any)["podcast.settings.autoSkip"].exists)
@@ -166,8 +180,6 @@ final class VerifyTimelineUITest: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@",
             "Automatically skips publisher pre-roll when starting a new episode. Resuming keeps your saved position.")).firstMatch.exists)
 
-        // Exercise the setting instead of treating a visible picker as proof. The value must
-        // survive dismissing and reopening the configuration sheet in the same catalogue session.
         autoSkip.tap()
         let thirtySeconds = app.buttons["30 seconds"]
         XCTAssertTrue(thirtySeconds.waitForExistence(timeout: 3))
@@ -239,18 +251,13 @@ final class VerifyTimelineUITest: XCTestCase {
         app.withoutSpaceSync()
         app.launch()
 
-        // The identifier decorates the header's two labels as well as the container. The third
-        // matching accessibility node is the actual page/grid surface used for the drag.
         let grid = timeGrid(app)
         XCTAssertTrue(grid.waitForExistence(timeout: 8))
-        // The title HStack contains both “Today” and the date; target its visible leading text.
         let title = app.staticTexts.matching(identifier: "mobile.day.title").firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 3))
         let before = title.value as? String
         XCTAssertNotNil(before)
 
-        // This is deliberately blank in the deterministic fixture. The drag has to begin in
-        // the empty grid, not on an event, because that is the interaction users depend on.
         let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.80))
         let end = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.80))
         start.press(forDuration: 0, thenDragTo: end)
@@ -275,8 +282,6 @@ final class VerifyTimelineUITest: XCTestCase {
         XCTAssertTrue(hour.waitForExistence(timeout: 3))
         XCTAssertTrue(hour.isHittable, "Expected the initial hour to be visible")
 
-        // Inject into the visible blank canvas rather than an accessibility proxy: this is the
-        // same target a finger uses and avoids XCTest choosing the nested horizontal scroller.
         let start = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.78))
         let end = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.32))
         start.press(forDuration: 0, thenDragTo: end)
@@ -297,9 +302,6 @@ final class VerifyTimelineUITest: XCTestCase {
         let grid = timeGrid(app)
         XCTAssertTrue(grid.waitForExistence(timeout: 8))
 
-        // The reset route starts at midnight. Hold in the blank early-hours column, then drag
-        // downward to select a duration. This is the interaction the UIKit Day host accidentally
-        // dropped while its single-tap shortcut continued to work.
         grid.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.18))
             .press(
                 forDuration: 0.55,
@@ -374,9 +376,6 @@ final class VerifyTimelineUITest: XCTestCase {
         }) else {
             return XCTFail("Vertical scroll left no visible hour label to compare across pages")
         }
-        // Measured from the top of the grid, not of the screen: a day with something above its
-        // hours (an all-day event, a routine moment that's due) sits lower on the screen than one
-        // without, and that is not the grid losing its place.
         let positionInGrid = { referenceHour.frame.minY - self.timeGrid(app).frame.minY }
         let referenceY = positionInGrid()
 
@@ -390,8 +389,6 @@ final class VerifyTimelineUITest: XCTestCase {
                 thenDragTo: grid.coordinate(
                     withNormalizedOffset: CGVector(dx: forward ? 0.12 : 0.72, dy: 0.80)
                 ),
-                // This measures a page flick, as the vertical checks do. A slow
-                // synthesized drag consumes most of the response limit itself.
                 withVelocity: .fast, thenHoldForDuration: 0
             )
             let deadline = started.addingTimeInterval(pageLimit)
@@ -400,8 +397,6 @@ final class VerifyTimelineUITest: XCTestCase {
                 usleep(20_000)
                 after = surface.value as? String
             }
-            // Stop the clock when the new page is observed. Another accessibility read
-            // inside the assertion measures XCTest's round trip after the page is ready.
             let elapsed = Date().timeIntervalSince(started)
             XCTAssertNotEqual(after, before, "Adjacent-day swipe did not change date")
             XCTAssertLessThan(
@@ -423,7 +418,7 @@ final class VerifyTimelineUITest: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "--day", "--ui-audit", "--dense-day-regression", "--perf-trace",
-            "--reset-day-scroll-offset", "-onboardingCompleted", "YES"
+            "--reset-day-scroll-offset", "--calendar-viewport-audit", "-onboardingCompleted", "YES"
         ]
         app.withoutSpaceSync()
         app.launch()
@@ -432,20 +427,30 @@ final class VerifyTimelineUITest: XCTestCase {
             timeGrid(app)
         }
         XCTAssertTrue(grid().waitForExistence(timeout: 10))
-        let surface = app.descendants(matching: .any)
-            .matching(identifier: "mobile.day.surface.1")
-            .firstMatch
-        XCTAssertTrue(surface.waitForExistence(timeout: 3))
-        let eventIDs = (surface.value as? String ?? "")
-            .split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
-            .last?
-            .split(separator: ",") ?? []
-        XCTAssertGreaterThan(eventIDs.count, 50, "Dense-day route did not load its stress calendar")
+        func snapshot() -> [Substring] {
+            (app.calendarDaySnapshot(referenceID: "mobile.day.surface.1") ?? "")
+                .split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        }
+        let viewport = grid()
+        func displayedDayItemCount() -> Int {
+            if viewport.elementType == .collectionView {
+                guard let value = viewport.value as? String,
+                      let state = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any]
+                else { return 0 }
+                return state["displayedColumnDescriptors"] as? Int ?? 0
+            }
+            let parts = snapshot()
+            return parts.count == 2 ? parts[1].split(separator: ",").count : 0
+        }
+        guard waitUntil(timeout: 10, { displayedDayItemCount() > 50 }) else {
+            return XCTFail("The displayed day did not load its dense calendar")
+        }
+        var sawDenseItem = snapshot().last?.contains("dense-0-") == true
 
         let probe = app.descendants(matching: .any)["day.performance.renderCount"]
-        XCTAssertTrue(probe.waitForExistence(timeout: 2))
-        let renderBaseline = Int(probe.value as? String ?? "") ?? .max
-        XCTAssertNotEqual(renderBaseline, .max)
+        guard probe.waitForExistence(timeout: 2), let renderBaseline = Int(probe.value as? String ?? "") else {
+            return XCTFail("Missing the initial Day render count")
+        }
 
         let options = XCTMeasureOptions()
         options.iterationCount = 6
@@ -454,34 +459,35 @@ final class VerifyTimelineUITest: XCTestCase {
             metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric],
             options: options
         ) {
-            if iteration.isMultiple(of: 2) {
-                grid().swipeUp(velocity: .fast)
-            } else {
-                grid().swipeDown(velocity: .fast)
-            }
+            measuredDayScroll(grid(), up: iteration.isMultiple(of: 2))
+            if !sawDenseItem { sawDenseItem = snapshot().last?.contains("dense-0-") == true }
             iteration += 1
         }
+        XCTAssertTrue(sawDenseItem, "At least one seeded dense-day item must enter the measured viewport")
 
         sleep(2)
-        let renderDelta = (Int(probe.value as? String ?? "") ?? .max) - renderBaseline
+        guard let finalCount = Int(probe.value as? String ?? "") else { return XCTFail("Lost the Day render count") }
+        let renderDelta = finalCount - renderBaseline
+        XCTAssertGreaterThanOrEqual(renderDelta, 0, "The render counter reset during scrolling")
         XCTAssertLessThan(renderDelta, 20, "Dense vertical scrolling rebuilt Day \(renderDelta) times")
 
-        let before = surface.value as? String ?? ""
+        guard let before = snapshot().first, !before.isEmpty else { return XCTFail("Missing the selected date") }
         grid().coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.80))
             .press(
                 forDuration: 0,
                 thenDragTo: grid().coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.80))
             )
-        let deadline = Date().addingTimeInterval(1.5)
-        while Date() < deadline, surface.value as? String == before { usleep(20_000) }
-        XCTAssertNotEqual(surface.value as? String, before, "Dense adjacent day did not appear promptly")
+        XCTAssertTrue(waitUntil(timeout: 1.5) {
+            guard let after = snapshot().first else { return false }
+            return !after.isEmpty && after != before
+        }, "Dense adjacent day did not appear promptly")
         keepScreenshot(of: app, named: "Day - dense calendar after measured scroll and page")
     }
 
     func testMobileDaySparseCalendarScrollPerformanceBaseline() {
         let app = XCUIApplication()
         app.launchArguments = [
-            "--day", "--ui-audit", "--reset-day-scroll-offset",
+            "--day", "--ui-audit", "--reset-day-scroll-offset", "--calendar-viewport-audit",
             "-onboardingCompleted", "YES"
         ]
         app.withoutSpaceSync()
@@ -497,11 +503,7 @@ final class VerifyTimelineUITest: XCTestCase {
             metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric],
             options: options
         ) {
-            if iteration.isMultiple(of: 2) {
-                grid.swipeUp(velocity: .fast)
-            } else {
-                grid.swipeDown(velocity: .fast)
-            }
+            measuredDayScroll(grid, up: iteration.isMultiple(of: 2))
             iteration += 1
         }
     }
@@ -537,9 +539,6 @@ final class VerifyTimelineUITest: XCTestCase {
         }) else {
             return XCTFail("Vertical scroll left no visible hour label to compare across pages")
         }
-        // Measured from the top of the grid, not of the screen: a day with something above its
-        // hours (an all-day event, a routine moment that's due) sits lower on the screen than one
-        // without, and that is not the grid losing its place.
         let positionInGrid = { referenceHour.frame.minY - self.timeGrid(app).frame.minY }
         let referenceY = positionInGrid()
 
@@ -585,7 +584,7 @@ final class VerifyTimelineUITest: XCTestCase {
             accuracy: 2,
             "Backfill changed the visible time position"
         )
-        sleep(1) // Let XCTest's compositor settle after the insertion animation.
+        sleep(1)
         keepScreenshot(of: app, named: "Day - adjacent cache with smooth backfill")
     }
 
@@ -678,9 +677,6 @@ final class VerifyTimelineUITest: XCTestCase {
         waitForExpectations(timeout: 3)
         XCTAssertLessThan(Date().timeIntervalSince(started), flickLimit)
 
-        // The synthetic source publishes for six seconds. In the broken build it invalidated the
-        // root and rebuilt WeekView roughly once per publication; the isolated Plan subtree should
-        // remain in the low single digits.
         sleep(7)
         let probe = app.descendants(matching: .any)["day.performance.renderCount"]
         XCTAssertTrue(probe.exists)
@@ -688,8 +684,6 @@ final class VerifyTimelineUITest: XCTestCase {
         XCTAssertLessThan(renders, 20, "Library changes rebuilt the Day calendar \(renders) times")
     }
 
-    /// The production failure repeatedly invalidated WeekView while a native scroll was in flight.
-    /// A UIKit-owned gesture is not enough if every parent update replaces its hosted SwiftUI grid.
     func testMobileDayScrollStaysResponsiveDuringCalendarPublicationStorm() {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -729,8 +723,6 @@ final class VerifyTimelineUITest: XCTestCase {
         )
     }
 
-    /// Smart Schedule legitimately publishes several non-calendar fields while launch settles.
-    /// Those status-only publications must not rebuild the separately hosted 24-hour Day surface.
     func testMobileDayIgnoresInvisibleSmartSchedulePublications() {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -764,11 +756,6 @@ final class VerifyTimelineUITest: XCTestCase {
         )
     }
 
-    /// Another device rewriting a travel block weeks away made every device recompute about once
-    /// a second; each recompute published a new timeline and planning-window revision with the days
-    /// in view unchanged, and the Mac week drew all seven days again for each. The phone and iPad
-    /// grid may look at each publication (`Calendar.prepareDays`), but must not draw (`WeekView`)
-    /// for one that changes nothing it shows.
     func testCalendarDoesNotRedrawForAnOffscreenRecompute() {
         for mode in ["day", "week"] {
             let app = XCUIApplication()
@@ -785,12 +772,10 @@ final class VerifyTimelineUITest: XCTestCase {
             XCTAssertTrue(waitUntil(timeout: 5) { count("day.performance.renderCount") > 0 }, mode)
             let renders = count("day.performance.renderCount")
             let preparations = count("calendar.performance.preparations")
-            // Twenty publications, 150 ms apart, four seconds after the grid's task starts.
             let examined = waitUntil(timeout: 20) {
                 count("calendar.performance.preparations") - preparations >= 10
             }
             XCTAssertTrue(examined, "\(mode): the publications never reached the grid, so this measured nothing")
-            // The rest of the rounds (fewer, if some ran before the first count was read).
             _ = waitUntil(timeout: 6) { count("calendar.performance.preparations") - preparations >= 20 }
             let redrawn = count("day.performance.renderCount") - renders
             print("offscreen-recompute \(mode): redrawn \(redrawn) for \(count("calendar.performance.preparations") - preparations) publications examined")
@@ -800,9 +785,6 @@ final class VerifyTimelineUITest: XCTestCase {
         }
     }
 
-    /// Unlike the deterministic audit routes, this starts the complete production object graph,
-    /// exercises the visible calendar after launch work has settled, backgrounds the app, and
-    /// verifies the reconstructed tree returns to the saved time. Run on a test phone, never a simulator.
     func testMobileDayProductionStartupBackgroundAndVisualPerformance() {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -814,7 +796,7 @@ final class VerifyTimelineUITest: XCTestCase {
 
         let grid = timeGrid(app)
         XCTAssertTrue(grid.waitForExistence(timeout: 20), "Production startup did not reach Day")
-        sleep(18) // include the full launch publication/service burst in the on-device trace
+        sleep(18)
         keepScreenshot(of: app, named: "Device production Day after startup")
 
         let earlyHour = app.staticTexts["1 AM"]
@@ -844,13 +826,7 @@ final class VerifyTimelineUITest: XCTestCase {
         keepScreenshot(of: app, named: "Device production Day after background return")
     }
 
-    /// Regression for the production-only failure seen on a large real calendar. The old
-    /// 18-second/one-flick test passed while a chain of calendar recomputes was still gathering
-    /// momentum. This keeps the full object graph alive long enough to catch that chain, stresses
-    /// native vertical scrolling repeatedly, then verifies both background and process restoration.
     func testMobileDayProductionSustainedScrollingBackgroundAndRelaunch() {
-        // Startup settling, 45 quiet seconds and a minute in the background already
-        // consume most of three minutes before the gestures and relaunch are counted.
         executionTimeAllowance = 300
         let app = XCUIApplication()
         app.launchArguments = [
@@ -874,8 +850,6 @@ final class VerifyTimelineUITest: XCTestCase {
         let idleBaseline = renderCount()
         XCTAssertNotEqual(idleBaseline, .max, "Missing production render-count probe")
 
-        // Alternate long, fast vertical flicks. The UIScrollView should consume these without
-        // waiting for calendar work or causing WeekView itself to rebuild per frame.
         for index in 0..<12 {
             let down = index.isMultiple(of: 2)
             let startY = down ? 0.78 : 0.25
@@ -895,8 +869,6 @@ final class VerifyTimelineUITest: XCTestCase {
             )
         }
 
-        // The phone failure accumulated five full recomputes and >400 Week bodies in one minute.
-        // Forty-five quiet seconds after the interaction burst must remain genuinely quiet.
         sleep(45)
         let idleRenders = renderCount() - idleBaseline
         XCTAssertLessThan(
@@ -906,8 +878,6 @@ final class VerifyTimelineUITest: XCTestCase {
         )
         keepScreenshot(of: app, named: "Device sustained production Day after repeated flicks")
 
-        // Finish at a clearly non-zero offset, then hold the app in the background long enough
-        // for EventKit/provider echoes and the watchdog's background sample to fire.
         grid().coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.78))
             .press(
                 forDuration: 0,
@@ -935,9 +905,6 @@ final class VerifyTimelineUITest: XCTestCase {
         keepScreenshot(of: app, named: "Device sustained production Day after process relaunch")
     }
 
-    /// The test phone's EventKit store is too small to reproduce a large calendar's multi-second recompute naturally.
-    /// Hold each pass open so launch, wake-plan, and EventKit callbacks overlap exactly as they do
-    /// on a large calendar, then prove the drain is bounded and native scrolling stays available.
     func testMobileDaySlowCalendarRecomputeDoesNotChainOrBlockScrolling() {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -967,7 +934,7 @@ final class VerifyTimelineUITest: XCTestCase {
             "A deliberately slow calendar pass blocked native vertical scrolling"
         )
 
-        sleep(24) // two five-second passes plus both debounce windows would have settled by now
+        sleep(24)
         let probe = app.descendants(matching: .any)["day.performance.recomputeCount"]
         XCTAssertTrue(probe.exists)
         let passes = Int(probe.value as? String ?? "") ?? .max
@@ -978,9 +945,6 @@ final class VerifyTimelineUITest: XCTestCase {
         )
     }
 
-    /// Focused physical-device evidence using the installed app's EventKit store, not fixtures.
-    /// This test is intentionally selected by name in the device validation command rather than
-    /// included in broad screenshot runs, because its contents depend on that phone's calendar.
     func testMobileDayRealCalendarVisualAndInteractionPerformance() throws {
         #if targetEnvironment(simulator)
         throw XCTSkip("Reads the phone's own calendar; a simulator has none.")
@@ -1002,7 +966,6 @@ final class VerifyTimelineUITest: XCTestCase {
             .firstMatch
         XCTAssertTrue(surface.waitForExistence(timeout: 4))
 
-        // Let the normal (non-fixture) EventKit refresh settle before recording its evidence.
         sleep(2)
         let today = surface.value as? String ?? ""
         XCTAssertFalse(today.isEmpty)
@@ -1025,7 +988,7 @@ final class VerifyTimelineUITest: XCTestCase {
         let earlyHour = app.staticTexts["1 AM"]
         expectation(for: NSPredicate(format: "isHittable == false"), evaluatedWith: earlyHour)
         waitForExpectations(timeout: 3)
-        usleep(500_000) // keep screenshot capture outside the measured interaction interval
+        usleep(500_000)
         keepScreenshot(of: app, named: "Device real calendar - after vertical flick")
 
         var pageDurations: [TimeInterval] = []
@@ -1086,7 +1049,6 @@ final class VerifyTimelineUITest: XCTestCase {
 
     func testPlanCanOpenNewReminderSheet() {
         let app = XCUIApplication()
-        // As a person opens it: the Plan tab, whose top bar holds the +.
         app.launchArguments = ["--ui-preview", "--plan", "-planMode", "day", "--tab", "plan", "--ui-audit", "--disable-icloud", "--no-space-sync",
                                "-onboardingCompleted", "YES", "-finishSetupDismissed", "YES"]
         app.withoutSpaceSync()
@@ -1095,6 +1057,7 @@ final class VerifyTimelineUITest: XCTestCase {
         let add = app.plus("mobile.week.newEvent")
         XCTAssertTrue(add.waitForExistence(timeout: 8), "the plan has no creation entry point")
         add.tap()
+        app.tapShellAddIfShown()
         let newTask = app.buttons["mobile.week.newTask"]
         XCTAssertTrue(newTask.waitForExistence(timeout: 3))
         newTask.tap()
@@ -1106,11 +1069,6 @@ final class VerifyTimelineUITest: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["task.priority"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["task.recurrence"].exists)
 
-        // The title field autofocuses on open, so the keyboard covers roughly the bottom half
-        // of the sheet before Notes (the form's last section) is ever laid out. A drag has to
-        // start on real form content above the keyboard — one starting on the keyboard itself
-        // is just a swipe across keys — to both scroll the form and interactively dismiss the
-        // keyboard the way a person's own drag would.
         let formAboveKeyboard = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
         let nearTop = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
         formAboveKeyboard.press(forDuration: 0.05, thenDragTo: nearTop)
@@ -1126,7 +1084,6 @@ final class VerifyTimelineUITest: XCTestCase {
 
     func testPlanCanOpenNewCalendarEventSheet() {
         let app = XCUIApplication()
-        // As a person opens it: the Plan tab, whose top bar holds the +.
         app.launchArguments = ["--ui-preview", "--plan", "-planMode", "day", "--tab", "plan", "--ui-audit", "--disable-icloud", "--no-space-sync",
                                "-onboardingCompleted", "YES", "-finishSetupDismissed", "YES"]
         app.withoutSpaceSync()
@@ -1135,12 +1092,11 @@ final class VerifyTimelineUITest: XCTestCase {
         let add = app.plus("mobile.week.newEvent")
         XCTAssertTrue(add.waitForExistence(timeout: 8), "the plan has no creation entry point")
         add.tap()
+        app.tapShellAddIfShown()
         let newEvent = app.buttons["mobile.week.add.event"]
         XCTAssertTrue(newEvent.waitForExistence(timeout: 3))
         newEvent.tap()
 
-        // The sheet's own fields have their own tests (EventPhrase, EventGuests, EventRepeat,
-        // TimeWheelTap); this one is that the plan opens it.
         XCTAssertTrue(app.navigationBars["New event"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.textFields["event.title"].exists)
         XCTAssertTrue(app.staticTexts["Starts"].exists)
@@ -1167,7 +1123,6 @@ final class VerifyTimelineUITest: XCTestCase {
         XCTAssertTrue(app.buttons["Previous week"].exists)
         XCTAssertTrue(app.buttons["Next week"].exists)
 
-        // The shell's More menu offers Routines. Creation belongs to the Add list.
         app.buttons["mobile.week.more"].tap()
         let routines = app.buttons["page.more.routines"]
         XCTAssertTrue(routines.waitForExistence(timeout: 4))
@@ -1176,12 +1131,11 @@ final class VerifyTimelineUITest: XCTestCase {
                       "More must be dismissed before opening the Add list")
         XCTAssertTrue(app.plus("mobile.week.newEvent").isHittable)
 
-        app.plus("mobile.week.newEvent").tap()
+        app.tapAddChoices("mobile.week.newEvent")
         let newCalendarEvent = app.buttons["mobile.week.add.event"]
         XCTAssertTrue(newCalendarEvent.waitForExistence(timeout: 3), "The + menu should offer an event")
         newCalendarEvent.tap()
         XCTAssertTrue(app.navigationBars["New event"].waitForExistence(timeout: 3))
-        // (It looked for a place field by an identifier the sheet no longer has.)
         XCTAssertTrue(app.textFields["event.title"].exists)
         XCTAssertTrue(app.buttons["event.save"].exists)
         keepScreenshot(of: app, named: "Mobile Week - Full calendar event")
@@ -1206,9 +1160,6 @@ final class VerifyTimelineUITest: XCTestCase {
             "A returning user was sent through the new-user onboarding story"
         )
 
-        // Alarm authorization may or may not survive an app-identity migration. Either way the
-        // returning user lands IN the app — a missing grant is an inline card on Today now, not a
-        // screen in front of the product. Replaying unrelated permission pages is still wrong.
         XCTAssertTrue(waitUntil(timeout: 8) {
             app.buttons["shell.switcher"].exists
                 || app.descendants(matching: .any)["shell.rail"].exists
@@ -1227,8 +1178,6 @@ final class VerifyTimelineUITest: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allowLabels = ["Allow Full Access", "Allow", "Allow While Using App", "OK", "Continue"]
 
-        // The harness waits up to ~45s for the alarm to fire, plus a count-limit sweep — give
-        // it generous headroom. Poll: grant any pending permission dialog, then check for DONE.
         let deadline = Date().addingTimeInterval(180)
         var finished = false
         while Date() < deadline {
@@ -1273,11 +1222,6 @@ final class VerifyTimelineUITest: XCTestCase {
         add(attachment)
     }
 
-    /// Scrolls `app` upward until `element` is hittable, or gives up after `maxAttempts` swipes.
-    /// A single blind swipe assumes a fixed amount of content sits above the target — that
-    /// assumption breaks the moment a card, a chart, or an extra row is inserted upstream of it.
-    /// Below-the-fold content in a scrollable list/form is normal; a real person reaches it by
-    /// scrolling, so the test should too, however many swipes that takes.
     @discardableResult
     private func scrollUntilHittable(
         _ element: XCUIElement,

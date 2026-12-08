@@ -1,22 +1,11 @@
 import SwiftUI
 
-/// The Repeat rows of an event form — new and existing events, iPhone, iPad and Mac alike
-/// (ADAPTIVE-LAYOUT.md rule 5). Rows for a `Section`:
-///
-/// - Repeat: Never, Daily, Weekdays, Weekly, Monthly, Yearly, Custom — one word, so the row
-///   never wraps.
-/// - Under any weekly repeat, a toggle for each day of the week: several days are as easy as
-///   one ("Every week on Mon, Wed and Fri"), and Mon–Fri reads as Every weekday.
-/// - Custom: every N days/weeks/months/years, and for a month the date or the weekday.
-/// - Ends: never, on a date (that day included), or after a number of times.
 struct RepeatPicker: View {
     @Binding var recurrence: EventRecurrence
     let start: Date
     let isAllDay: Bool
-    /// The prefix of the accessibility identifiers, so the new-event form keeps its own.
     var identifier = "event"
 
-    /// Custom keeps its controls open even for a rule a preset could show.
     @State private var customOpen = false
     private let calendar = Calendar.current
 
@@ -51,8 +40,6 @@ struct RepeatPicker: View {
 
         if let value {
             endRows(value)
-            // The whole rule in words, when the Repeat row above doesn't already say it: an end,
-            // an interval, a custom rule.
             if customOpen || value.end != .never || value.interval != 1 {
                 Text(value.summary(start: start, calendar: calendar))
                     .font(.footnote)
@@ -62,13 +49,10 @@ struct RepeatPicker: View {
         }
     }
 
-    // MARK: - Presets
-
     private var presetBinding: Binding<EventRepeatPreset> {
         Binding(
             get: { customOpen ? .custom : EventRepeat.preset(of: recurrence) },
             set: { choice in
-                // Picking the row it's already on keeps the days chosen under it.
                 if choice == EventRepeat.preset(of: recurrence), !customOpen { return }
                 customOpen = choice == .custom
                 switch choice {
@@ -84,7 +68,6 @@ struct RepeatPicker: View {
             })
     }
 
-    /// One word, so the row never wraps: the day chips under a weekly repeat show its days.
     private func title(for preset: EventRepeatPreset) -> String {
         switch preset {
         case .never: return "Never"
@@ -96,8 +79,6 @@ struct RepeatPicker: View {
         case .custom: return "Custom\u{2026}"
         }
     }
-
-    // MARK: - Custom
 
     @ViewBuilder private func customRows(_ value: EventRepeat) -> some View {
         Picker("Frequency", selection: Binding(
@@ -136,7 +117,6 @@ struct RepeatPicker: View {
         }
     }
 
-    /// The start's date, its weekday's place in the month, and — in the month's last week — "the last".
     private var monthlyChoices: [EventRepeat.MonthlyMode] {
         let day = calendar.component(.day, from: start)
         let weekday = EventRepeat.Weekday(of: start, calendar: calendar)
@@ -151,8 +131,6 @@ struct RepeatPicker: View {
         let text = EventRepeat(frequency: .monthly, monthly: mode).summary(start: start, calendar: calendar)
         return text.replacingOccurrences(of: "Every month on ", with: "")
     }
-
-    // MARK: - Ends
 
     private enum EndKind: Hashable { case never, onDate, afterCount }
 
@@ -198,13 +176,11 @@ struct RepeatPicker: View {
         }
     }
 
-    // MARK: - Editing the rule
-
     private var weekdaysBinding: Binding<Set<EventRepeat.Weekday>> {
         Binding(
             get: { value?.weekdays ?? [] },
             set: { days in
-                guard !days.isEmpty else { return }   // a weekly repeat keeps at least one day
+                guard !days.isEmpty else { return }
                 update { $0.weekdays = days }
             })
     }
@@ -216,12 +192,9 @@ struct RepeatPicker: View {
     }
 }
 
-/// The one weekday picker: a toggle for each day of the week, in the order the locale's week
-/// starts.
 struct WeekdayToggleRow: View {
     @Binding var selection: Set<EventRepeat.Weekday>
     var identifier = "event"
-    /// False keeps the last day on (a weekly repeat needs one); true lets every day be off.
     var allowsEmpty = false
     private let calendar = Calendar.current
 

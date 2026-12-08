@@ -18,7 +18,6 @@ final class MailMessageImporterTests: XCTestCase {
     func testArrivalBoundaryImportCostAgainstTriggerAblation() async throws {
         let budget = CostBudget(self)
         let reference = try await stores(), current = try await stores()
-        // Isolated temporary control only: identical importer/schema, arrival triggers off.
         try await reference.index.write {
             try $0.execute(sql: "DROP TRIGGER message_arrival_insert; DROP TRIGGER message_arrival_move")
         }
@@ -210,7 +209,6 @@ final class MailMessageImporterTests: XCTestCase {
         XCTAssertFalse(spoofFlags.contains(.fromMe))
         XCTAssertTrue(spoofFlags.contains(.unverifiedSender))
 
-        // Unverified senders are also excluded from automatic overnight drafts.
         let allowedOvernight = try await stores.index.read { db in
             try MailOvernightDrafts.latestInbound(MailConversationID(account: "a@example.com", thread: "tu1"), in: db)
         }

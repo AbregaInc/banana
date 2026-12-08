@@ -52,8 +52,6 @@ final class MacCalendarController: NSViewController {
         model.preloadAdjacent()
         surface.preloadText(store: model.store, date: model.date, dayCount: model.dayCount)
     }
-    /// Old heading/pixels/accessibility remain coherent while a new page is prepared.
-    /// These timings end at API publication, not at physical display delivery.
     func movePrepared(to date: Date, workers: Int) async -> Bool {
         guard !Task.isCancelled else { return false }
         precondition((1...2).contains(workers))
@@ -68,7 +66,6 @@ final class MacCalendarController: NSViewController {
             let scale = view.window?.backingScaleFactor ?? 1
             guard let prepared = await surface.prepareTiles(layouts, viewport: viewport, workers: workers) else { return false }
             guard !Task.isCancelled, navigationGeneration == token else { return false }
-            // Resizing or scrolling during preparation must not publish a band for old bounds.
             if scroll.contentView.bounds != viewport || scroll.contentView.bounds.width != width || (view.window?.backingScaleFactor ?? 1) != scale { continue }
             let installStart = ProcessInfo.processInfo.systemUptime
             model.move(to: date, prepared: layouts)
@@ -93,7 +90,6 @@ final class MacCalendarController: NSViewController {
                 "tileMainSectionsMS": surface.tiles.foregroundDispatchMS + surface.tiles.foregroundCompletionMS,
                 "date": model.date.timeIntervalSinceReferenceDate, "tileBuilds": surface.tiles.builds,
                 "foregroundBuilds": surface.tiles.foregroundBuilds])
-            // Interactive diagnostic retention is bounded independently of calendar history.
             if asyncNavigationSamples.count > 128 { asyncNavigationSamples.removeFirst(asyncNavigationSamples.count - 128) }
             return true
         }
@@ -119,7 +115,6 @@ final class MacCalendarController: NSViewController {
             moveInteractive(to: model.date)
         } else { clearCache() }
     }
-    /// Controlled cache-recovery component ablation; UI delivery is measured separately.
     func benchmarkInteractiveRecovery() async -> [String: Any] {
         var samples: [[String: Any]] = []
         for index in 0..<21 {
@@ -207,7 +202,6 @@ final class MacCalendarController: NSViewController {
                 "scope": "Native controller cache-recovery correctness, not input/display timing"]
     }
 
-    /// Same supersession/eviction oracle as the UIKit controller, on native AppKit.
     func checkNavigation() async -> [String: Any] {
         var checks = 0, failures: [String] = []
         func check(_ value: Bool, _ message: String) {
@@ -355,8 +349,6 @@ final class MacBenchmark: NSObject, NSApplicationDelegate {
             window.contentViewController = controller
             controller.view.layoutSubtreeIfNeeded()
             let setupMS = (ProcessInfo.processInfo.systemUptime - started) * 1000
-            // A fresh controller/cache; the same full visible band must finish before
-            // this probe records completion. Fixture generation remains separately reported.
             let workers = Int(config.value("--mount-workers", "2"))!
             var result = await foregroundTimed("processColdMount", date: store.anchor, workersOverride: workers)
             result["setupMS"] = setupMS

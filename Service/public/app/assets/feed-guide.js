@@ -8,7 +8,6 @@ const datasets = {
   notes: ['Notes', 'Synced voice notes, recordings and their available transcripts.'],
   listening: ['Listening', 'Synced shows, listening history, progress and available transcripts.'],
 };
-// Descriptions are shared by the request controls and the exhaustive parameter reference.
 export const FEED_TYPES = {
   'plan.routine': ['Routines', 'Synced routine definitions.'],
   'plan.alarm': ['Alarms', 'Synced alarms.'],

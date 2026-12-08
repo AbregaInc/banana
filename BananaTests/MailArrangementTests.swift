@@ -1,8 +1,5 @@
 import XCTest
 
-/// Which columns Mail shows at which width (`MailArrangement`): the control column, the list,
-/// the reading pane and the details, with the details the first to drop and the control column
-/// the second. A table, because the widths are the rule.
 final class MailArrangementTests: XCTestCase {
 
     private func columns(_ width: Double, pane: Bool = true, details: Bool = true) -> String {
@@ -82,11 +79,9 @@ final class MailArrangementTests: XCTestCase {
     }
 
     func testTheListIsThreeLinesBesideAPaneAndOneLineOnlyWhenItHasTheRoom() {
-        // Beside a pane the list is a column of 320, which is three-line rows on a Mac as on a phone.
         let beside = MailArrangement.choose(width: 1_300)
         XCTAssertEqual(beside.listColumnWidth, MailArrangement.listWidth)
         XCTAssertFalse(beside.usesOneLineRows)
-        // Alone, it is one line from 720 (MAIL-UX 6.1.2).
         XCTAssertFalse(MailArrangement.choose(width: 719, wantsPane: false).usesOneLineRows)
         XCTAssertTrue(MailArrangement.choose(width: 720, wantsPane: false).usesOneLineRows)
         XCTAssertFalse(MailArrangement.choose(width: 390).usesOneLineRows, "a phone")
@@ -99,19 +94,13 @@ final class MailArrangementTests: XCTestCase {
     }
 
     func testTheMacsDefaultWindowAndAnIPadGetTheColumnsThatFit() {
-        // The Mac's 1120-point window less the app's sidebar of 210.
         XCTAssertEqual(columns(1_120 - 210), "control list pane")
-        // The same window with the sidebar hidden.
         XCTAssertEqual(columns(1_120), "control list pane details")
-        // An iPad in landscape beside its sidebar, and without it.
         XCTAssertEqual(columns(1_194 - 320), "control list pane")
         XCTAssertEqual(columns(1_194), "control list pane details")
-        // An iPad in portrait, 820 points: a pane and no more.
         XCTAssertEqual(columns(820), "list pane")
     }
 
-    /// In the shells the places are the title's menu: no control column at any width, and the
-    /// details join as soon as the list and the pane have room beside them.
     func testTheShellsHaveNoControlColumn() {
         for width in [700.0, 900.0, 1_200.0, 1_600.0] {
             XCTAssertFalse(MailArrangement.choose(width: width, controlColumn: false).showsControl, "\(width)")
@@ -122,9 +111,6 @@ final class MailArrangementTests: XCTestCase {
         XCTAssertEqual(MailArrangement.choose(width: 1_200, wantsPane: false, controlColumn: false).listColumnWidth, 1_200)
     }
 
-    /// Details: one rule for every layout. A column beside the pane only where the page lays out
-    /// beside itself and has the room; a sheet everywhere else, and over a conversation open full
-    /// width.
     func testDetailsOpenAsAColumnBesideThePaneOnlyWhereThereIsRoomElseAsASheet() {
         let wide = MailArrangement.choose(width: 1_300, controlColumn: false)
         XCTAssertEqual(wide.detailsPlacement(besidePage: true, readerFullWidth: false), .column, "an iPad on its side, the Mac")

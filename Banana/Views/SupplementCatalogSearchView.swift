@@ -1,12 +1,6 @@
 #if BANANA_MODULE_FOOD
 import SwiftUI
 
-/// Search NIH's supplement label database by name, for a bottle with no barcode worth scanning.
-/// Shared by the phone's supplement editor and the Mac's.
-///
-/// The ingredient lines under each result are not decoration: choosing a product here is how the
-/// app learns what is inside a bottle whose name gives nothing away, which is the difference
-/// between spotting a multivitamin's iron against a calcium tablet and missing it entirely.
 struct SupplementCatalogSearchView: View {
     @Environment(\.dismiss) private var dismiss
     let onPick: (SupplementCatalogEntry) -> Void
@@ -86,8 +80,6 @@ struct SupplementCatalogSearchView: View {
         }
     }
 
-    /// The serving size lives on the full label record rather than the search hit, so it is
-    /// fetched only for the one product actually chosen.
     private func pick(_ entry: SupplementCatalogEntry) {
         picking = entry.id
         searchTask = Task {

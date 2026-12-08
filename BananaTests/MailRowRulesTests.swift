@@ -1,26 +1,12 @@
 import XCTest
 
-/// What a change does to a row, cell by cell.
-///
-/// `MailRowRules` is the reason a row moves in the same turn as the key press: the list edits
-/// its own rows through it before the store has committed anything. So a wrong cell here is a
-/// row that vanishes and comes back, or one that stays under his cursor after he has dealt
-/// with it — for the few milliseconds until the store's reading corrects it, every time.
-///
-/// The membership table is written out below as a grid, one line per change and one character
-/// per place, in the shape of the table in MAIL-ENGINE 13.2. It is deliberately a second
-/// spelling of that table rather than a call into the rule's own notion of "kinds of place":
-/// the two are compared, and a slip in either shows.
 final class MailRowRulesTests: XCTestCase {
-
-    // MARK: - Fixtures
 
     private static let account = "me@example.com"
     private static let invoices = MailLabelRef(id: "L1", name: "Invoices", colorHex: "#16a765")
     private static let hiring = MailLabelRef(id: "L2", name: "Hiring", colorHex: nil)
     private static let thursday = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// An unread conversation in the inbox carrying both labels, with nothing pending.
     private func row(account: String = MailRowRulesTests.account,
                      inInbox: Bool = true,
                      isUnread: Bool = true,
@@ -57,19 +43,15 @@ final class MailRowRulesTests: XCTestCase {
         .move(account: Self.account, to: to, from: from)
     }
 
-    /// The row an outcome carries. Every outcome carries one.
     private func carried(_ outcome: MailRowRules.Outcome) -> MailRow {
         switch outcome {
         case .stays(let row), .leaves(let row), .unknown(let row): return row
         }
     }
 
-    /// The row as changed. The same in every place, so it is read in All Mail.
     private func changed(_ row: MailRow, by change: MailChange) -> MailRow {
         carried(MailRowRules.apply(change, to: row, in: scope(.mailbox(.all))))
     }
-
-    // MARK: - The row as changed
 
     func testDoneLeavesTheInboxAndMarksRead() {
         var expected = row()
@@ -88,12 +70,10 @@ final class MailRowRulesTests: XCTestCase {
     }
 
     func testDoneEndsASnoozeAndClearsNoOtherLine() {
-        // The table says Done leaves Snoozed; the row says so too, as unsnooze's does.
         let snoozed = row(inInbox: false, reason: .snoozed(until: Self.thursday, ifNoReply: true))
         XCTAssertNil(changed(snoozed, by: .done).reason)
         XCTAssertEqual(changed(snoozed, by: .done).inInbox, false)
 
-        // A draft's line, a question and a refusal are about something else.
         let withDraft = row(inInbox: false, reason: .draft(firstLine: "Thanks, I will"))
         XCTAssertEqual(changed(withDraft, by: .done).reason, .draft(firstLine: "Thanks, I will"))
         let refused = row(reason: .changeRefused(.labelMissing))
@@ -104,12 +84,9 @@ final class MailRowRulesTests: XCTestCase {
         let snoozed = row(inInbox: false, reason: .snoozed(until: Self.thursday, ifNoReply: true))
         XCTAssertNil(changed(snoozed, by: .unsnooze).reason)
 
-        // A draft's line is about something else, and outranks a snooze; it is not unsnooze's
-        // to remove.
         let withDraft = row(inInbox: false, reason: .draft(firstLine: "Thanks, I will"))
         XCTAssertEqual(changed(withDraft, by: .unsnooze).reason, .draft(firstLine: "Thanks, I will"))
 
-        // Nor does putting a conversation back in the inbox by another route end its snooze.
         XCTAssertEqual(changed(snoozed, by: .notDone).reason,
                        .snoozed(until: Self.thursday, ifNoReply: true))
     }
@@ -131,8 +108,6 @@ final class MailRowRulesTests: XCTestCase {
         expected.hasPendingChange = true
         XCTAssertEqual(changed(row(), by: move(from: "L1")), expected)
 
-        // Moved from the inbox rather than from a label: no label is dropped, and the one it
-        // went to is not drawn yet — the rule has its id and nothing to draw it with.
         expected.labels = [Self.invoices, Self.hiring]
         XCTAssertEqual(changed(row(), by: move(from: nil)), expected)
     }
@@ -171,7 +146,6 @@ final class MailRowRulesTests: XCTestCase {
         expected.hasPendingChange = true
         XCTAssertEqual(changed(row(), by: .mute(true)), expected)
 
-        // Unmuting says only that later replies will show; where this one is, is unchanged.
         expected = row(inInbox: false)
         expected.hasPendingChange = true
         XCTAssertEqual(changed(row(inInbox: false, isMuted: true), by: .mute(false)), expected)
@@ -185,7 +159,6 @@ final class MailRowRulesTests: XCTestCase {
         expected.hasPendingChange = true
         XCTAssertEqual(changed(row(), by: snooze), expected)
 
-        // Snoozed again: the earlier snooze, and "back from snooze", are both replaced.
         let earlier = Date(timeIntervalSince1970: 1_750_000_000)
         for replaced in [MailRowReason.snoozed(until: earlier, ifNoReply: false),
                          .backFromSnooze(due: earlier, wasIfNoReply: false),
@@ -196,8 +169,6 @@ final class MailRowRulesTests: XCTestCase {
     }
 
     func testSnoozeDoesNotReplaceALineThatOutranksIt() {
-        // A row draws one line, the highest-ranking one. A question, a send and a draft all
-        // outrank a snooze, so the snooze shows only as the row leaving the inbox.
         let snooze = MailChange.snooze(until: Self.thursday, ifNoReply: false)
         let draft = MailDraftID(raw: "d1")
         let outranking: [MailRowReason] = [
@@ -238,18 +209,11 @@ final class MailRowRulesTests: XCTestCase {
                        .leaves(expected))
         XCTAssertEqual(MailRowRules.apply(.done, to: row(), in: scope(.mailbox(.all))),
                        .stays(expected))
-        // In a search, where it belongs is not known — but that it is done is, and it shows
-        // at once: the row is drawn without its inbox mark while the reading decides.
         XCTAssertEqual(MailRowRules.apply(.done, to: row(), in: scope(.search("budget"))),
                        .unknown(expected))
     }
 
-    // MARK: - A label's id is one account's
-
     func testALabelChangeForAnotherAccountLeavesTheRowUntouched() {
-        // Gmail numbers labels per mailbox: "L1" in the other account is some other label. A
-        // change that names that account is not about this row, which is neither changed nor
-        // pending — wherever it is being looked at.
         let other = "work@example.com"
         let mine = row()
         let changes: [MailChange] = [
@@ -266,7 +230,6 @@ final class MailRowRulesTests: XCTestCase {
             }
         }
 
-        // And the same change does apply to a row of the account it names.
         let theirs = row(account: other)
         guard case .leaves(let moved) = MailRowRules.apply(changes[1], to: theirs,
                                                            in: scope(.mailbox(.inbox)))
@@ -275,26 +238,15 @@ final class MailRowRulesTests: XCTestCase {
         XCTAssertTrue(moved.hasPendingChange)
     }
 
-    // MARK: - Whether it still belongs
-
-    /// The places, in the order of the grid's columns: one of every kind a list can be, every
-    /// mailbox there is, and each of the built-in splits beside a custom one.
     private static let places: [MailPlace] = [
-        // inbox
         .split(MailSplit.importantID), .split(MailSplit.otherID), .split(MailSplit.calendarID),
         .split("vip"), .mailbox(.inbox),
-        // done
         .mailbox(.done),
-        // label-like
         .mailbox(.all), .mailbox(.sent), .mailbox(.starred), .mailbox(.important),
         .mailbox(.muted), .label(account: account, id: "L1"),
-        // bin
         .mailbox(.trash), .mailbox(.spam),
-        // snoozed
         .mailbox(.snoozed),
-        // search
         .search("budget"),
-        // composed
         .mailbox(.drafts), .mailbox(.outbox), .heldRemoval(account: account),
     ]
 
@@ -306,15 +258,6 @@ final class MailRowRulesTests: XCTestCase {
         .move(account: account, to: "L9", from: from)
     }
 
-    /// S stays, L leaves, ? unknown. Spaces only separate the kinds of place.
-    ///
-    ///     Important, Other, Calendar, a custom split, the whole inbox
-    ///     |     done
-    ///     |     | All Mail, Sent, Starred, Important, Muted, the label L1
-    ///     |     | |      Trash, Spam
-    ///     |     | |      |  Snoozed
-    ///     |     | |      |  | a search
-    ///     |     | |      |  | | Drafts, Outbox, a held removal
     private static let grid: [(change: MailChange, cells: String)] = [
         (.done,                                         "LLLLL S SSSSSS SS L ? ???"),
         (.notDone,                                      "SSS?S L SSSSSS SS ? ? ???"),
@@ -326,8 +269,6 @@ final class MailRowRulesTests: XCTestCase {
         (.read(false),                                  "SSS?S S SSSSSS SS S S ???"),
         (.star(true),                                   "SSS?S S SSSSSS SS S S ???"),
         (.star(false),                                  "SSS?S S SSLSSS SS S S ???"),
-        // Important is "marked important" and Other is the rest, so marking moves a
-        // conversation between them; Calendar holds invitations whatever their marking.
         (.important(true),                              "SLS?S S SSSSSS SS S S ???"),
         (.important(false),                             "LSS?S S SSSLSS SS S S ???"),
         (.mute(true),                                   "LLLLL S SSSSSS SS S ? ???"),
@@ -342,9 +283,6 @@ final class MailRowRulesTests: XCTestCase {
         (move(from: "L1"),                              "LLLLL S SSSSSL SS L ? ???"),
     ]
 
-    /// The name of a change's case. Exhaustive on purpose, with no `default`: a case added to
-    /// `MailChange` does not compile here until it has a name, and then fails the test below
-    /// until it has a line in the grid.
     private static func name(of change: MailChange) -> String {
         switch change {
         case .done: return "done"
@@ -365,7 +303,6 @@ final class MailRowRulesTests: XCTestCase {
     }
 
     func testTheGridCoversEveryMailboxEverySplitAndEveryKindOfChange() {
-        // A mailbox added to the contract must be given a column, not left to a default.
         let mailboxes = Self.places.compactMap { place -> MailMailbox? in
             if case .mailbox(let mailbox) = place { return mailbox }
             return nil
@@ -398,8 +335,6 @@ final class MailRowRulesTests: XCTestCase {
     }
 
     func testACustomSplitIsSureOnlyOfWhatLeavesTheInbox() {
-        // Its query may test flags and labels, and the rule does not have it. So a marking is
-        // drawn at once and placed by the next reading; only leaving the inbox is certain.
         let vip = scope(.split("vip"))
         var starred = row()
         starred.isStarred = true
@@ -416,8 +351,6 @@ final class MailRowRulesTests: XCTestCase {
         XCTAssertEqual(MailRowRules.apply(.done, to: row(), in: narrowed),
                        MailRowRules.apply(.done, to: row(), in: scope(.mailbox(.inbox))))
     }
-
-    // MARK: - Filters
 
     func testARowThatNowFailsAFilterLeaves() {
         let inbox = MailPlace.mailbox(.inbox)
@@ -437,8 +370,6 @@ final class MailRowRulesTests: XCTestCase {
     }
 
     func testDoneLeavesAnUnreadFilterBecauseDoneMarksRead() {
-        // All Mail keeps a conversation that is done. All Mail showing only unread does not:
-        // done marked it read.
         let unreadOnly = scope(.mailbox(.all), [.unread])
         guard case .leaves = MailRowRules.apply(.done, to: row(), in: unreadOnly)
         else { return XCTFail("done under Unread should leave") }
@@ -459,8 +390,6 @@ final class MailRowRulesTests: XCTestCase {
     }
 
     func testAFilterNeverKeepsARowThatHasLeft() {
-        // Marked unread and done at once would pass an Unread filter; it has still left the
-        // inbox. A filter takes rows away and never brings one back.
         let unreadInbox = scope(.mailbox(.inbox), [.unread])
         guard case .leaves = MailRowRules.apply(.snooze(until: Self.thursday, ifNoReply: false),
                                                 to: row(), in: unreadInbox)
@@ -468,8 +397,6 @@ final class MailRowRulesTests: XCTestCase {
     }
 
     func testARowThatFailsAFilterLeavesEvenWhereItsPlaceIsUnknown() {
-        // Whether a done conversation still matches the search is not known. That it is no
-        // longer unread is — done marks read — and a list of unread results does not hold it.
         let unreadResults = scope(.search("budget"), [.unread])
         guard case .leaves(let done) = MailRowRules.apply(.done, to: row(), in: unreadResults)
         else { return XCTFail("done under Unread leaves a search too") }
@@ -479,15 +406,11 @@ final class MailRowRulesTests: XCTestCase {
         guard case .leaves = MailRowRules.apply(.read(true), to: row(), in: unreadDrafts)
         else { return XCTFail("reading under Unread leaves, whatever the place") }
 
-        // A filter it still passes leaves the place as unknown as it was.
         guard case .unknown = MailRowRules.apply(.star(true), to: row(), in: unreadDrafts)
         else { return XCTFail("starring an unread row says nothing new about Drafts") }
     }
 
     func testNoReplyIsNotAskedBecauseNoChangeAltersIt() {
-        // Whether anyone has replied is a fact about the conversation's messages, and nothing
-        // he can do to a row changes it. So a row that was in the list still passes: a star
-        // under "No reply" shows as a star and stays.
         let inbox = MailPlace.mailbox(.inbox)
         var starred = row()
         starred.isStarred = true

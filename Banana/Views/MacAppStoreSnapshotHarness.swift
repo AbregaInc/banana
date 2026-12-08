@@ -3,11 +3,6 @@ import AppKit
 import Darwin
 import SwiftUI
 
-/// Captures the real Mac window backing store without relying on `screencapture`.
-///
-/// This keeps App Store generation deterministic even while the login session is locked:
-/// AppKit lays out the shipping view hierarchy, then the harness writes its backing store
-/// directly and exits.
 @MainActor
 struct MacAppStoreSnapshotHarness: View {
     let outputURL: URL

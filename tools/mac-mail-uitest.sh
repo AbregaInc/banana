@@ -1,23 +1,4 @@
 #!/bin/bash
-# Runs the Mac's Mail UI suite (BananaMacUITests) on THIS Mac's real screen, with real key presses,
-# clicks and window drags. It takes over the keyboard and mouse for about 16 minutes.
-#
-#   tools/mac-mail-uitest.sh                  the whole suite
-#   tools/mac-mail-uitest.sh MailTriageKeysTests [MailSendKeysTests ...]   only those classes
-#   tools/mac-mail-uitest.sh --check          only the checks below; starts nothing
-#
-# What it checks first, so that it never stops at a prompt nobody is there to answer:
-#   - Banana Beta is not running (the tests launch the same app, same bundle identifier, same data
-#     folder). It will not quit it for you.
-#   - the screen is unlocked,
-#   - macOS's Automation Mode is enabled without a password (the first UI test of a session asks for one).
-#
-# What it leaves alone: the installed /Applications/Banana Beta.app is never started or changed. The
-# test app is a Debug build in .build/macuitest-dd, launched with --ui-audit --disable-icloud
-# --mac-section mail --mail --mail-fresh: no production graph, so no calendar sync and no write-back
-# (BananaApp.swift's Mac branch for --ui-audit; the iOS-only VisualAuditRoute is not what protects a
-# Mac launch). The app does write three Mail preferences (pane, details, format bar) and the window's
-# saved frame into the Beta's preferences; this script puts those back afterwards.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -33,21 +14,18 @@ done
 
 refuse() { echo; echo "NOT STARTING: $1"; shift; for line in "$@"; do echo "  $line"; done; echo; exit 2; }
 
-# 1. Banana Beta must not be running.
 if pgrep -x "Banana Beta" >/dev/null 2>&1 || pgrep -f "Banana Beta.app/Contents/MacOS/" >/dev/null 2>&1; then
   refuse '"Banana Beta" is running.' \
     "The tests launch the same app (same bundle identifier, same data folder) and would attach to it" \
     "or fight it. Quit it (Cmd-Q in Banana Beta) and run this again. This script does not quit it."
 fi
 
-# 2. The screen must be unlocked.
 if ioreg -n Root -d1 -l 2>/dev/null | grep -q '"IOConsoleLocked" = Yes'; then
   refuse "the screen is locked." \
     "Nothing can be clicked, typed into or photographed on a locked screen. Unlock the Mac, leave it" \
     "awake, and run this again."
 fi
 
-# 3. Automation Mode must be on without a password.
 automation="$(automationmodetool 2>&1 || true)"
 if echo "$automation" | grep -qi "disabled"; then
   refuse "Automation Mode is disabled, and macOS would ask for your password in the middle of the run." \
@@ -59,7 +37,6 @@ fi
 
 if [ "$check_only" = 1 ]; then echo "Checks passed: Banana Beta is not running, the screen is unlocked, Automation Mode is on."; exit 0; fi
 
-# The warning, and Return.
 cat <<EOF
 
 ================================================================================================
@@ -81,7 +58,6 @@ out="$PWD/.build/macuitest-results/$stamp"
 mkdir -p "$out"
 echo "Results will be in: $out"
 
-# Preferences the app writes: remember them, put them back at the end however it ends.
 defaults export "$BETA_DOMAIN" "$out/prefs-before.plist" >/dev/null 2>&1 || : > "$out/prefs-before.plist"
 restore_prefs() {
   python3 - "$BETA_DOMAIN" "$out/prefs-before.plist" <<'PY'
@@ -108,13 +84,12 @@ trap 'restore_prefs; exit 130' INT TERM
 
 echo "Building for testing (no screen use)..."
 xcodegen generate >/dev/null || { echo "xcodegen failed"; exit 1; }
-if ! xcodebuild build-for-testing -project Banana.xcodeproj -scheme BananaMacBetaUITests \
+if ! tools/agents/xcode-lock.sh -l build xcodebuild build-for-testing -project Banana.xcodeproj -scheme BananaMacBetaUITests \
      -derivedDataPath .build/macuitest-dd > "$out/build.log" 2>&1; then
   echo "Build failed: see $out/build.log"; grep -E "error:" "$out/build.log" | head; exit 1
 fi
 echo "Build succeeded."
 
-# The build took a while: re-check that nothing changed.
 if pgrep -x "Banana Beta" >/dev/null 2>&1; then refuse '"Banana Beta" was started while the build ran. Quit it and run again.'; fi
 
 echo "Starting in 5 seconds. Hands off."
@@ -123,7 +98,6 @@ for i in 5 4 3 2 1; do printf '%s ' "$i"; sleep 1; done; echo
 only=()
 for class in "${classes[@]+"${classes[@]}"}"; do only+=("-only-testing:BananaMacUITests/$class"); done
 
-# caffeinate: the display must not sleep under the test.
 caffeinate -dimsu xcodebuild test-without-building -project Banana.xcodeproj -scheme BananaMacBetaUITests \
   -derivedDataPath .build/macuitest-dd -destination 'platform=macOS' -parallel-testing-enabled NO \
   -resultBundlePath "$out/result.xcresult" "${only[@]+"${only[@]}"}" > "$out/test.log" 2>&1
@@ -132,7 +106,6 @@ status=$?
 echo "Finished. Putting the Beta's preferences back..."
 restore_prefs | tee "$out/prefs-restored.txt"
 
-# Screenshots and the summary.
 mkdir -p "$out/attachments"
 xcrun xcresulttool export attachments --path "$out/result.xcresult" --output-path "$out/attachments" >/dev/null 2>&1 || true
 summary="$(xcrun xcresulttool get test-results summary --path "$out/result.xcresult" --compact 2>/dev/null || true)"

@@ -55,7 +55,6 @@ import UniformTypeIdentifiers
                 let candidate = drawCanvas(request)
                 let duration = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
                 precondition(reference.width == candidate.width && reference.height == candidate.height)
-                // Compare active RGBA pixels independently of any row alignment padding.
                 let a = reference.dataProvider!.data! as Data, b = candidate.dataProvider!.data! as Data
                 var differences = 0, maximumDelta = 0
                 var examples: [[String: Int]] = []

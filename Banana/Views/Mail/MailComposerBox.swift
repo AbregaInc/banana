@@ -1,55 +1,38 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// How the box is drawn, handed down to the rows inside it (the editor's height, the format bar).
 enum MailComposerBoxStyle: Equatable, Sendable {
     case docked, full
-    /// Aa in the box: the format bar is hidden until asked for, and remembered apart from the card's.
     static let formatBarKey = "mailFormatBarShownInBox"
-    /// The docked box grows with the text to this many lines, then the text scrolls.
     static let dockedLines = 4
-    /// What the system editor sets its text in by, top and bottom together.
     static let editorInset: CGFloat = 16
     static let corner: CGFloat = 26
 }
 
 extension EnvironmentValues {
-    /// Set inside the composer's box; nil in the standalone routes' card and sheet.
     @Entry var mailComposerBox: MailComposerBoxStyle? = nil
 }
 
-/// The composer in the app's shells (direction A, chosen 7 Nov 2026): the bottom field grown into a
-/// solid box. Docked, it sits over the keyboard, To and the text growing to four lines with the
-/// tools and Send under them, and the thread scrolls on its own above it; at full height it is an
-/// editor over the thread. A grab handle and ⤢ move it between the two (`MailComposerDock`);
-/// pulled down it folds into the bottom field (`MailComposerFoldedField`) or goes away, the draft
-/// kept either way. Send is one split button: the word sends, the chevron opens send later.
-///
-/// It observes its model and the navigation's dock, nothing else: a keystroke re-evaluates the box,
-/// never the thread above it or the list.
 struct MailComposerBox: View {
+    private static let footerSpace = "mailComposerFooter"
+    @Environment(\.layoutDirection) private var direction
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     @ObservedObject var navigation: MailNavigation
-    /// The full height where the container cannot give it (the shell's bar); nil fills the container.
     var fullHeight: CGFloat?
 
     @FocusState private var focused: MailComposerModel.Field?
     @State private var linking = false
-    /// How far the handle has been pulled, while it is held.
     @State private var pull: CGFloat = 0
-    /// The sparkle turned the tools row into the assistant's line.
     @State private var asking = false
     @State private var instruction = ""
     @State private var assistantTask: Task<Void, Never>?
     @State private var suggestion: String?
     @State private var suggestionContext: MailComposerModel.AssistantDraftContext?
-    /// What the assistant last gave back for this reply, with its 👍 / 👎 and, for questions, the answers.
     @State private var aiDisplay: MailAIDisplay?
     @State private var aiFeedback: MailAIFeedback?
     @State private var aiForm: MailPickerForm?
     @State private var aiKey: AIKey?
-    /// The conversation whose overnight outcome is shown, cleared from the store once dealt with.
     @State private var aiOvernight: MailConversationID?
     private var thinking: Bool { assistantTask != nil }
     @FocusState private var instructing: Bool
@@ -69,7 +52,6 @@ struct MailComposerBox: View {
             }
             if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
             MailRecipientsView(model: model, focused: $focused, compact: true).disabled(model.isForeign)
-            // A new message has a subject to write; a reply and a forward keep theirs.
             if model.host == nil {
                 MailSubjectRow(model: model, focused: $focused).disabled(model.isForeign)
             }
@@ -159,9 +141,6 @@ struct MailComposerBox: View {
             focused = nil
             instructing = false
             #if os(iOS)
-            // Closing a retained draft must also end its native editing session. Otherwise
-            // keyboard state can outlive the removed editor and hide the restored shell bar.
-            // A replacement composer owns its own focus; leave that new editor alone.
             if session.composer == nil { ShellChrome.keyWindow?.endEditing(false) }
             #endif
         }
@@ -170,7 +149,6 @@ struct MailComposerBox: View {
         .accessibilityIdentifier(MailID.composer)
     }
 
-    /// Solid, never glass: content is opaque (the approved images).
     static var surface: Color {
         #if os(iOS)
         Color(uiColor: .systemBackground)
@@ -178,8 +156,6 @@ struct MailComposerBox: View {
         Color(nsColor: .textBackgroundColor)
         #endif
     }
-
-    // MARK: The handle and ⤢
 
     private var handle: some View {
         ZStack(alignment: .trailing) {
@@ -221,8 +197,6 @@ struct MailComposerBox: View {
         .padding(.top, DS.Space.xs)
     }
 
-    // MARK: The tools and Send
-
     @ViewBuilder private var footer: some View {
         Group {
             if asking {
@@ -249,6 +223,7 @@ struct MailComposerBox: View {
                 }
             }
         }
+        .coordinateSpace(name: Self.footerSpace)
         .foregroundStyle(.secondary)
     }
 
@@ -259,9 +234,14 @@ struct MailComposerBox: View {
                 asking = true
                 instructing = true
             } label: {
-                Image(systemName: "sparkle")
-                    .frame(width: DS.Row.minHeight, height: DS.Mail.header)
-                    .contentShape(Rectangle())
+                GeometryReader { proxy in
+                    let x = proxy.size.width / 2
+                    let bounds = proxy.bounds(of: .named(Self.footerSpace))
+                    BananaAIIcon(placement: .bottomEdge(controlX: x, contentBounds: bounds, in: direction))
+                        .position(x: x, y: proxy.size.height / 2)
+                }
+                .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .disabled(model.isForeign)
@@ -276,7 +256,7 @@ struct MailComposerBox: View {
 
     private var assistantLine: some View {
         HStack(spacing: DS.Space.s) {
-            Image(systemName: "sparkle").foregroundStyle(DS.Palette.accent)
+            BananaAIIcon(placement: thinking ? .bottomLeading : .leading)
             TextField(canDraftReplyWithoutInstructions ? "Optional reply instructions" : "Say yes, Friday instead", text: $instruction)
                 .textFieldStyle(.plain)
                 .foregroundStyle(.primary)
@@ -333,13 +313,11 @@ struct MailComposerBox: View {
                        instruction: words.isEmpty ? nil : words, answers: nil, fieldWords: words)
     }
 
-    /// The picker's Write: the answers go back to the assistant as the next instruction.
     private func writeFromPicker() {
         guard let form = aiForm, form.canWrite, !thinking, model.isReady, !model.isForeign else { return }
         startAssistant(task: form.instruction(), instruction: aiFeedback?.instruction, answers: form.summary(), fieldWords: nil)
     }
 
-    /// `fieldWords` is what the assistant's line said when asked; nil when the picker asked.
     private func startAssistant(task: String, instruction shown: String?, answers: String?, fieldWords: String?) {
         let context = model.assistantDraftContext
         let original = model.rich
@@ -385,9 +363,6 @@ struct MailComposerBox: View {
         }
     }
 
-    // MARK: The assistant's outcome
-
-    /// The reply an outcome belongs to: the conversation and the message answered.
     struct AIKey: Equatable {
         var conversation: MailConversationID?
         var selected: MailMessageID?
@@ -430,8 +405,6 @@ struct MailComposerBox: View {
         Task { await source.clearOvernightOutcome(for: conversation) }
     }
 
-    /// What the overnight pass left for this reply: questions, a note or a no-reply line for the
-    /// message being answered, or the facts of the overnight draft open here.
     private func showOvernightOutcome() async {
         let context = model.assistantDraftContext
         guard aiDisplay == nil, !thinking, let source = session.source as? MailLiveSource,
@@ -454,10 +427,6 @@ struct MailComposerBox: View {
         suggestionContext = nil
     }
 
-    // MARK: Keys
-
-    /// Esc puts the box away and keeps the draft; ⇧⌘↩ Send and Done and ⇧⌘, discard, as the card
-    /// had them. Hidden buttons, because a text view may take a key a handler would have had.
     private var keys: some View {
         Group {
             Button("", action: escape).keyboardShortcut(.cancelAction)
@@ -498,14 +467,11 @@ struct MailComposerBox: View {
     }
 }
 
-/// Send, one split button: the word sends (⌘↩); the chevron opens send later (⇧⌘L). Never a round
-/// arrow. A message given a time says Schedule.
 struct MailSendSplitButton: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     var sendIdentifier = MailID.send
     var laterIdentifier = MailID.composerSendLater
-    /// Where the box is folded: the chevron first brings the box back, then opens the times.
     var beforeLater: (() -> Void)?
 
     var body: some View {
@@ -550,8 +516,6 @@ struct MailSendSplitButton: View {
     }
 }
 
-/// The draft folded into the bottom field while he reads: its first line, and Send in the field's
-/// end. A tap anywhere else brings the box back with the caret in the text.
 struct MailComposerFoldedField: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
@@ -591,8 +555,6 @@ struct MailComposerFoldedField: View {
     }
 }
 
-/// A conversation's "…" › Discard draft: the composer open on it, or the draft set aside in it.
-/// Gone at once, with Undo in the toast; never a question.
 struct MailDiscardDraftItem: View {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
@@ -602,7 +564,6 @@ struct MailDiscardDraftItem: View {
         _navigation = ObservedObject(wrappedValue: session.navigation)
     }
 
-    /// The draft set aside in the conversation open, or the one the pane shows.
     private var draft: MailDraftID? {
         (navigation.reader ?? session.pane.reader)?.conversation?.draft
     }

@@ -5,8 +5,6 @@ import UIKit
 import AppKit
 #endif
 
-/// One findable setting: what it's called, the page it lives on, and the words people reach for
-/// when hunting it. Update alongside new settings.
 private struct SettingsSearchEntry: Identifiable {
     let title: String
     let page: SettingsView.SettingsPage
@@ -21,7 +19,6 @@ private struct SettingsSearchEntry: Identifiable {
 }
 
 struct SettingsView: View {
-    /// Trip learning's own entry, only in a build that carries it (Config/Modules.json "features").
     private static let tripLearningEntries: [SettingsSearchEntry] = {
         #if BANANA_FEATURE_TRIP_LEARNING
         [.init(title: "Learn from my trips", page: .travel, keywords: ["learn", "visits", "motion", "real times", "pace"])]
@@ -54,6 +51,7 @@ struct SettingsView: View {
     }()
 
     fileprivate static let searchIndex: [SettingsSearchEntry] = tripLearningEntries + desktopLinkEntries + mailEntries + [
+        .init(title: SettingsPage.appIcon.title, page: .appIcon, keywords: ["app icon", "logo", "appearance", "eyes", "gaze", "dock"]),
         .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off", "food", "workouts", "podcasts", "notes"]),
         .init(title: "Record where I listen", page: .podcasts, keywords: ["location", "gps", "route", "privacy"]),
         .init(title: "Skip ads automatically", page: .podcasts, keywords: ["ads", "advert", "sponsor", "promo", "intro", "skip"]),
@@ -105,7 +103,6 @@ struct SettingsView: View {
         lead == 0 ? "At the start" : "\(lead) minutes before"
     }
 
-    /// Turning the last one off is how event reminders get switched off entirely.
     private func eventLeadBinding(_ lead: Int) -> Binding<Bool> {
         Binding(
             get: { settings.eventAlertLeads.contains(lead) },
@@ -114,10 +111,6 @@ struct SettingsView: View {
                 let wasEmpty = leads.isEmpty
                 if on { leads.insert(lead) } else { leads.remove(lead) }
                 settings.eventAlertLeads = leads.sorted(by: >)
-                // Ask at the moment they are switched on, not at launch. Until now the only thing
-                // requesting notification permission was the smart schedule, so with that off —
-                // its default on the Mac — these would have been scheduled into a queue nothing
-                // was allowed to show.
                 if wasEmpty, !leads.isEmpty {
                     Task { _ = await NotificationService.requestAuthorization() }
                 }
@@ -126,8 +119,6 @@ struct SettingsView: View {
     }
     @EnvironmentObject private var smart: SmartScheduleStore
     #if BANANA_MODULE_PODCASTS
-    // Action-only (the re-sync button) — observing the download manager re-rendered this whole
-    // Form on every download percent tick while Settings was open.
     private var downloads: DownloadManager { WakeCoordinator.shared.downloads }
     #endif
     private var occurrences: OccurrenceStore { .shared }
@@ -145,12 +136,10 @@ struct SettingsView: View {
     @EnvironmentObject private var alarms: AlarmStore
     #endif
     @ObservedObject private var calendarWriteBack = CalendarWriteBack.shared
-    /// What the phone reports about the jobs only it does, shown under their controls here.
     @ObservedObject private var hubStatus = HubStatusStore.shared
     @StateObject private var googleCalendar = GoogleCalendarService.shared
     @ObservedObject private var bananaAccount = BananaAccount.shared
     @ObservedObject private var spaceQuestions = SpaceSyncQuestions.shared
-    /// The move off iCloud on this device, while it's under way (`MoveOver.progress`).
     @ObservedObject private var moveProgress = MoveOver.progress
     @ObservedObject private var modules = ModuleStore.shared
     @ObservedObject private var booking = BookingCenter.shared
@@ -159,7 +148,6 @@ struct SettingsView: View {
     #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
     @AppStorage(LocalTranscriptionEngine.defaultsKey)
     private var transcriptionEngine: LocalTranscriptionEngine = .apple
-    /// Per device, like the engine above (`SpeakerLabelling`).
     @State private var labelsSpeakers = SpeakerLabelling.enabled
     #endif
     @State private var showingHomePicker = false
@@ -171,7 +159,6 @@ struct SettingsView: View {
     @State private var confirmDisableWriteBack = false
     @State private var confirmDisconnectAll = false
     @State private var accountPendingDisconnect: String?
-    /// Permissions whose Connect came back without a yes: their button becomes Open Settings.
     @State private var askedWithoutAnswer: Set<String> = []
     @Environment(\.openURL) private var openURL
     @AppStorage(Telemetry.shareUsageKey) private var sharesUsage = Telemetry.sharesUsageByDefault
@@ -181,11 +168,8 @@ struct SettingsView: View {
     @AppStorage(TripTimeZone.homeKey) private var homeTimeZoneID = ""
     #endif
 
-    /// The room this screen has (docs/design/ADAPTIVE-LAYOUT.md): pages beside their list where
-    /// there's room for both, pushed where there isn't. A sheet on the phone is always the latter.
     @Environment(\.layoutClass) private var layoutClass
 
-    /// Whether the pages sit beside their list (the Mac always; an iPad with the room).
     private var usesTwoPanes: Bool {
         #if os(macOS)
         true
@@ -214,11 +198,12 @@ struct SettingsView: View {
         get { isShown(storedMacPage) ? storedMacPage : .accounts }
         nonmutating set { if let newValue { storedMacPage = newValue } }
     }
+    #elseif DEBUG
+    @State private var selectedPage: SettingsPage? = Self.previewPage ?? .accounts
     #else
     @State private var selectedPage: SettingsPage? = .accounts
     #endif
 
-    /// The pages, account first: the list both two-pane arrangements choose from.
     @ViewBuilder private var pageRows: some View {
         Section {
             #if os(macOS)
@@ -251,14 +236,11 @@ struct SettingsView: View {
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             sidebarRow(.desktopLink)
             #endif
-            // Apple Watch too, as on the phone: here it holds the audio quality the
-            // phone syncs at. It was reachable only through the search field.
-            ForEach([SettingsPage.watch, .permissions].filter(isShown), id: \.self) { sidebarRow($0) }
+            ForEach([SettingsPage.appIcon, .watch, .permissions].filter(isShown), id: \.self) { sidebarRow($0) }
         }
         Section { sidebarRow(.about) }
     }
 
-    /// A stack in the detail pane keeps links within the chosen page.
     private var pagePane: some View {
         NavigationStack {
             if !settingsSearch.isEmpty {
@@ -270,7 +252,6 @@ struct SettingsView: View {
                 #if os(macOS)
                 page(selectedPage)
                 #else
-                // The selected row names the page; preserve room for the iPad's tab bar.
                 page(selectedPage).toolbar(removing: .title)
                 #endif
             }
@@ -279,10 +260,6 @@ struct SettingsView: View {
     }
 
     #if os(iOS)
-    /// The iPad's two panes: the system's own split view, as the Settings app is built. It was
-    /// the Mac's hand-made row of a 240 pt list and a page, which on an iPad came out as a
-    /// squeezed strip with the search field wedged under the status bar. The split view gives
-    /// the list its width, its title and its search field, and keeps clear of the tab bar.
     private var padBody: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             List(selection: $selectedPage) { pageRows }
@@ -291,7 +268,6 @@ struct SettingsView: View {
                 .searchable(text: $settingsSearch, placement: .navigationBarDrawer(displayMode: .always),
                             prompt: "Search settings")
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 400)
-                // Always beside its page: there is nothing to see with the list hidden.
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             pagePane
@@ -341,15 +317,13 @@ struct SettingsView: View {
     }
     #endif
 
-    /// A page that belongs to a module switched off is hidden with it.
     private func isShown(_ page: SettingsPage) -> Bool {
-        // Nothing to switch in a build that carries no module (BANANA_MODULES).
+        if page == .appIcon { return PlatformAppIcon.isSupported }
         if page == .modules, modules.selectable.isEmpty { return false }
         guard page.isCarried(by: AppModule.carried) else { return false }
         return page.module.map(modules.includes) ?? true
     }
 
-    /// The page beside the list went with its module: show Accounts instead.
     private func leaveHiddenPage() {
         if let selectedPage, !isShown(selectedPage) { self.selectedPage = .accounts }
     }
@@ -372,8 +346,6 @@ struct SettingsView: View {
     private var phoneBody: some View {
         NavigationStack {
             Form {
-                // Search replaces the list with a locator: each hit names the setting and the page
-                // it lives on, and opens that page.
                 if !settingsSearch.isEmpty {
                     searchResults
                 } else {
@@ -403,27 +375,30 @@ struct SettingsView: View {
                 HomeLocationPicker()
             }
             #if DEBUG
-            // `--settings --settings-accounts`: opens on the account page, for screenshots.
-            .navigationDestination(isPresented: $previewAccounts) { page(.accounts) }
-            .navigationDestination(isPresented: $previewDesktopLink) { page(.desktopLink) }
+            .navigationDestination(item: $previewDestination) { page($0) }
             #endif
         }
         .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
     #if DEBUG
-    @State private var previewAccounts = ProcessInfo.processInfo.arguments.contains("--settings-accounts")
-    @State private var previewDesktopLink = ProcessInfo.processInfo.arguments.contains("--settings-desktop-link")
-    #endif
-    #endif
+    @State private var previewDestination = Self.previewPage
 
-    // MARK: - Structure
-    //
-    // Account first, then one row per feature showing its current value, then the device-wide
-    // things, then About — the order people look in. Each row opens a page built from the
-    // sections below, so a setting has one home and search can take you straight to it.
+    private static var previewPage: SettingsPage? {
+        let arguments = ProcessInfo.processInfo.arguments
+        if let flag = arguments.firstIndex(of: "--settings-page"), arguments.indices.contains(flag + 1) {
+            return SettingsPage(rawValue: arguments[flag + 1])
+        }
+        if arguments.contains("--settings-accounts") { return .accounts }
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        if arguments.contains("--settings-desktop-link") { return .desktopLink }
+        #endif
+        return nil
+    }
+    #endif
+    #endif
 
     enum SettingsPage: String, Hashable {
-        case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, watch, permissions
+        case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, appIcon, watch, permissions
         #if !BANANA_PUBLIC
         case mail
         #endif
@@ -432,7 +407,6 @@ struct SettingsView: View {
         #endif
         case about
 
-        /// The module a page belongs to, if any.
         var module: AppModule? {
             switch self {
             case .podcasts: .podcasts
@@ -445,8 +419,6 @@ struct SettingsView: View {
             }
         }
 
-        /// Whether a build carrying these modules has this page at all. Apple Watch holds the
-        /// quality episodes are sent to the Watch at, so it is Podcasts' too.
         func isCarried(by modules: Set<AppModule>) -> Bool {
             switch self {
             case .watch: modules.contains(AppModule.owner(of: .watchSettings))
@@ -468,6 +440,12 @@ struct SettingsView: View {
             #if !BANANA_PUBLIC
             case .mail: "Mail"
             #endif
+            case .appIcon:
+                #if os(macOS)
+                "Dock icon"
+                #else
+                "App icon"
+                #endif
             case .watch: "Apple Watch"
             case .permissions: "Permissions"
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -491,6 +469,7 @@ struct SettingsView: View {
             #if !BANANA_PUBLIC
             case .mail: "envelope.fill"
             #endif
+            case .appIcon: "app"
             case .watch: "applewatch"
             case .permissions: "hand.raised.fill"
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -512,7 +491,7 @@ struct SettingsView: View {
             #if !BANANA_PUBLIC
             case .mail: AppModule.email.tint
             #endif
-            case .accounts, .modules, .watch, .permissions, .about: DS.Palette.Feature.system
+            case .accounts, .modules, .appIcon, .watch, .permissions, .about: DS.Palette.Feature.system
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             case .desktopLink: DS.Palette.Feature.system
             #endif
@@ -520,20 +499,14 @@ struct SettingsView: View {
         }
     }
 
-    /// Type-erased on purpose. Built as one `switch` of concrete types, every page's sections
-    /// were one enormous nested view type — repeated inside each row that links to a page — and
-    /// an optimized build evaluated it in a stack frame bigger than an iPhone or iPad main thread
-    /// has: Settings crashed on open (stack overflow). Each page now carries only its own sections.
     private func page(_ page: SettingsPage) -> AnyView {
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         if page == .desktopLink { return AnyView(DesktopLinkSettings()) }
         #endif
         if page == .wake {
-            // Its own screen, with its own list and sheets.
             return AnyView(SmartScheduleView().navigationTitle(page.title))
         }
         if page == .booking {
-            // Its own screen: the link, and the types with their editor.
             return AnyView(BookingSettingsView())
         }
         return AnyView(pageForm(page))
@@ -566,6 +539,8 @@ struct SettingsView: View {
                 macMenuBarSection
                 tripTimeZoneSection
             })
+        case .appIcon:
+            AnyView(AppIconChoices())
         case .modules:
             AnyView(modulesSection)
         case .travel:
@@ -591,7 +566,6 @@ struct SettingsView: View {
         case .food:
             AnyView(Group {
                 MealPhotoScanSettingsSection()
-                // Said once, here, rather than under every list of what you take.
                 Section {} footer: {
                     Text("Taken recommends no supplement or dose.")
                 }
@@ -617,14 +591,14 @@ struct SettingsView: View {
                 creditsSection
             })
         case .wake, .booking:
-            AnyView(EmptyView())   // shown by `page(_:)` as its own screen
+            AnyView(EmptyView())
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         case .desktopLink:
-            AnyView(EmptyView())   // shown by `page(_:)` as its own screen
+            AnyView(EmptyView())
         #endif
         #if !(BANANA_MODULE_PODCASTS && BANANA_MODULE_WORKOUTS && BANANA_MODULE_FOOD && !BANANA_PUBLIC)
         default:
-            AnyView(EmptyView())   // a module's page, in a build without the module (`isShown`)
+            AnyView(EmptyView())
         #endif
         }
     }
@@ -637,7 +611,6 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(hits) { hit in
-                // Beside the list, a hit shows its page on the right; pushed, it opens it.
                 if usesTwoPanes {
                     Button {
                         selectedPage = hit.page
@@ -661,7 +634,6 @@ struct SettingsView: View {
         .contentShape(Rectangle())
     }
 
-    /// The account, first: who Banana is signed in as and whether it's working.
     private var accountSection: some View {
         Section {
             NavigationLink { page(.accounts) } label: {
@@ -702,8 +674,6 @@ struct SettingsView: View {
     }
 
     private var accountStatus: (status: ConnectionStatus, word: String) {
-        // A sign-in the Banana account refused (say, that Google account was disconnected from it):
-        // said on the first screen, where a signed-out person looks; the page says what to do.
         if !bananaAccount.isSignedIn, bananaAccount.lastError != nil { return (.attention, "Couldn\u{2019}t sign in") }
         if !googleCalendar.isConnected { return (.off, "Not connected") }
         if needsBananaSignIn { return (.attention, "Signed out") }
@@ -751,7 +721,6 @@ struct SettingsView: View {
     }
     #endif
 
-    /// Plan, always on, then a switch per module.
     private var modulesSection: some View {
         Section {
             HStack(spacing: DS.Space.m) {
@@ -785,7 +754,7 @@ struct SettingsView: View {
         granted.append(music.isAuthorized)
         #endif
         #if os(iOS)
-        if DeviceRole.current.isHub {   // elsewhere they're the phone's, shown under "Your iPhone"
+        if DeviceRole.current.isHub {
             granted.append(alarms.isAuthorized)
             #if BANANA_MODULE_WORKOUTS
             granted.append(health.setupState == .done)
@@ -795,7 +764,6 @@ struct SettingsView: View {
         return granted.filter { !$0 }.count
     }
 
-    /// The link's name, or nothing yet.
     private var bookingSummary: String? {
         booking.handle.map { "/\($0)" }
     }
@@ -810,7 +778,7 @@ struct SettingsView: View {
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             featureRow(.desktopLink, value: nil)
             #endif
-            // Only with Podcasts, which is what it sends to the Watch (`isShown`).
+            if isShown(.appIcon) { featureRow(.appIcon, value: nil) }
             if isShown(.watch) { featureRow(.watch, value: settings.watchAudioQuality.label) }
             featureRow(.permissions, value: missingPermissions == 0 ? "All allowed" : "\(missingPermissions) off")
         }
@@ -828,7 +796,6 @@ struct SettingsView: View {
         }
     }
 
-    /// Icon tile · title · the setting's current value (DESIGN-SYSTEM.md, "Rows").
     private func settingsRow(_ title: String, symbol: String, tint: Color, value: String?) -> some View {
         HStack(spacing: DS.Space.m) {
             IconTile(systemImage: symbol, tint: tint)
@@ -842,9 +809,6 @@ struct SettingsView: View {
         }
     }
 
-    /// One synced setting, the same toggle on every device (docs/design/ADAPTIVE-LAYOUT.md, rule
-    /// 5). Learning itself is the phone's — it has the visits and the motion sensor — so the phone
-    /// acts on the setting, and says under the toggle, everywhere, how it's going.
     #if BANANA_FEATURE_TRIP_LEARNING
     @ViewBuilder private var learnFromTripsRow: some View {
         let wanted = smart.settings.learnFromTrips
@@ -854,7 +818,6 @@ struct SettingsView: View {
                 set: { on in
                     smart.settings.learnFromTrips = on
                     #if os(iOS)
-                    // Here on the phone, ask iOS for "Always" location right away.
                     if DeviceRole.current.isHub { Task { await TripLearningService.shared.apply(prompting: true) } }
                     #endif
                 }
@@ -882,8 +845,6 @@ struct SettingsView: View {
         return parts.joined(separator: " \u{00B7} ")
     }
 
-    /// How trips are timed. Separate from "Block travel time", which only decides whether the
-    /// trips are also written to your calendars: leave-by nudges use these either way.
     private var travelSection: some View {
         Section {
             Picker(selection: $smart.settings.transitMode) {
@@ -920,8 +881,6 @@ struct SettingsView: View {
                 Text("Block travel time")
             }
             .disabled(!calendarWriteBack.enabled)
-            // "Learn from my trips" asks for Always location and Motion: only in a build that carries
-            // trip learning (not the App Store app), and with it what it has learned.
             #if BANANA_FEATURE_TRIP_LEARNING
             learnFromTripsRow
             if smart.settings.learnedTravel.tripsLearned > 0 {
@@ -937,8 +896,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Sections
-
     #if BANANA_MODULE_PODCASTS
     @ViewBuilder private var podcastsSection: some View {
             Section {
@@ -950,17 +907,12 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("settings.automaticAdSkip")
             } footer: {
-                // Written to be true rather than impressive: the design trades recall for
-                // precision, so "no more ads" is the one claim it is sure to break.
                 Text("Misses some ads. Rewind into a skip to hear it.")
             }
     }
     #endif
     @ViewBuilder private var eventRemindersSection: some View {
             Section {
-                // Several can be on at once, so these are toggles rather than a picker: the
-                // default is two notifications per event, one as it starts and one five
-                // minutes ahead.
                 ForEach(EventAlertPlan.offeredLeads, id: \.self) { lead in
                     Toggle(Self.eventLeadLabel(lead), isOn: eventLeadBinding(lead))
                         .accessibilityIdentifier("settings.eventAlert.\(lead)")
@@ -968,7 +920,6 @@ struct SettingsView: View {
             } header: {
                 Text("Event reminders")
             } footer: {
-                // The obvious worry is being told twice about the same meeting.
                 if let footer = Self.eventReminderFooter(leads: settings.eventAlertLeads) { Text(footer) }
             }
     }
@@ -1039,8 +990,6 @@ struct SettingsView: View {
                     }
                 }
             } footer: {
-                // Set here, not on the Watch: poolside, with water lock about to engage, is the
-                // wrong moment to be asked. The Watch receives it and a swim starts with one hold.
                 Text("Your Apple Watch uses these.")
             }
     }
@@ -1059,20 +1008,11 @@ struct SettingsView: View {
     @ViewBuilder private var googleCalendarSection: some View {
             Section {
                 if googleCalendar.isConnected {
-                    // One row per connected account. Swipe to remove just that one — the old
-                    // single "Disconnect" signed you out of everything, which was the only
-                    // option when only one account could be connected at a time.
                     ForEach(googleCalendar.accounts) { account in
                         let owned = googleCalendar.calendars.filter {
                             $0.accountEmail.lowercased() == account.id
                         }
-                        // Rejected by Google, or the Banana service has no access of its own for it
-                        // yet (it needs one sign-in with a code to read events and send alerts).
                         let needsReconnect = googleCalendar.accountsToSignInAgain.contains(account.id)
-                        // An account card: who, whether it's working (a dot and a word), and
-                        // the actions in one quiet menu. A signed-out account stays listed rather
-                        // than vanishing — silently dropping it is how a calendar stops being
-                        // covered with nothing on screen to explain why.
                         let broken = needsReconnect || owned.isEmpty
                         HStack(spacing: DS.Space.m) {
                             ZStack {
@@ -1098,8 +1038,6 @@ struct SettingsView: View {
                                     .buttonStyle(.secondary)
                             }
                             Menu {
-                                // Available on every account, not just broken ones: a credential
-                                // can start failing between syncs.
                                 Button { reconnect(account.email) } label: {
                                     Label("Reconnect", systemImage: "arrow.clockwise")
                                 }
@@ -1124,9 +1062,6 @@ struct SettingsView: View {
                             }
                         }
                         if needsReconnect, let reason = googleCalendar.reconnectReasons[account.id] {
-                            // Google's own words: "expired or revoked" on a consumer account is
-                            // usually an OAuth app still in Testing (7-day tokens); a Workspace
-                            // domain's session-control policy reads differently.
                             Text("Google said: \(reason)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -1179,9 +1114,6 @@ struct SettingsView: View {
                     } label: {
                         Text("Disconnect all Google accounts")
                     }
-                    // Connected accounts sync through iCloud Keychain, so disconnecting here
-                    // disconnects every device at once — and nothing in Banana can bring an
-                    // account back except signing in again. One stray tap must not do that.
                     .confirmationDialog(
                         "Disconnect every Google account?",
                         isPresented: $confirmDisconnectAll,
@@ -1235,15 +1167,12 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(DS.Palette.danger)
                 } else if !bananaAccount.isSignedIn, !needsBananaSignIn, let error = bananaAccount.lastError {
-                    // The Banana account refused this Google account (disconnected from it): said
-                    // here, beside the sign-in, since the account section shows only once signed in.
                     Text(error)
                         .font(.footnote)
                         .foregroundStyle(DS.Palette.danger)
                         .accessibilityIdentifier("settings.google.accountError")
                 }
             } header: {
-                // Not over a lone Connect button, which already names it.
                 if googleCalendar.isConnected { Text("Google Calendar") }
             }
     }
@@ -1382,8 +1311,6 @@ struct SettingsView: View {
     }
     #endif
     #if BANANA_MODULE_PODCASTS
-    // The Watch sync is a phone↔Watch transfer; a Mac or iPad has neither the Watch nor the
-    // WatchConnectivity link, so away from the phone the page is the one setting that syncs.
     @ViewBuilder private var watchSection: some View {
             if !DeviceRole.current.isHub {
                 Section {
@@ -1444,8 +1371,6 @@ struct SettingsView: View {
                 Text("If audio stops on its own, open this straight after.")
             }
     }
-    /// Optional usage counts (`Telemetry`): on until turned off here. Only the official app has
-    /// anywhere to send them, so a build without one doesn't show the switch.
     @ViewBuilder private var privacySection: some View {
         Section {
             if Telemetry.shared.canSend {
@@ -1472,24 +1397,6 @@ struct SettingsView: View {
             }
     }
 
-    // MARK: - Permissions
-    //
-    // One place that shows every permission and can ask for any of them.
-    //
-    // Before this, onboarding was the only code that requested Reminders, Location or
-    // Notifications. Decline once, or lose a grant to a reinstall, and the feature was gone
-    // with no way back: iOS doesn't even list an app under Settings › Privacy for a permission
-    // whose status is still notDetermined, so there was nothing to toggle there either. The
-    // failures are silent by nature — tasks simply don't appear — so nothing pointed at the cause.
-
-    /// What each device is actually running.
-    ///
-    /// A Watch app arrives by three different routes — Xcode directly, TestFlight via the Watch
-    /// app on iPhone, or as a companion of a phone install — and they do not stay in step. With
-    /// nothing showing the pair, a stale Watch presented as a bug in whatever you tried next:
-    /// missing episodes, a feature that "didn't ship", sync that looked broken. Now the mismatch
-    /// names itself.
-    /// PhoneConnectivity is iOS-only, so the shared version string lives here.
     static var bundleVersion: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "?"
@@ -1499,17 +1406,14 @@ struct SettingsView: View {
 
     private var versionsSection: some View {
         Section {
-            // Named for what it's on: an iPad said "This iPhone".
             LabeledContent("This \(DeviceRole.current.name)", value: Self.bundleVersion)
             #if os(iOS)
-            // Only the phone is paired with the Watch: an iPad has nothing to report here.
             #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
             if !DeviceRole.current.isHub {
                 EmptyView()
             } else if let watch = connectivity.watchVersion {
                 LabeledContent("Apple Watch", value: watch)
                 if watch != Self.bundleVersion {
-                    // The mark warns; the words stay readable (the warning colour is a yellow).
                     Label {
                         Text("The Watch is running a different build. Reinstall it from the Watch app on iPhone so both sides match.")
                     } icon: {
@@ -1530,12 +1434,9 @@ struct SettingsView: View {
         }
     }
 
-    /// Busy-block write-back: where blocks go, whether they are on, and the two moments it needs
-    /// the person — taking over blocks written the old way, and confirming a large removal.
     @ViewBuilder private var availabilitySection: some View {
         Section {
             if !calendarWriteBack.calendarAuthorized {
-                // Connecting is under Accounts, and on the Settings list itself.
                 Text("Needs a Google account")
                     .foregroundStyle(.secondary)
             } else if calendarWriteBack.writableCalendars.isEmpty {
@@ -1559,9 +1460,6 @@ struct SettingsView: View {
         }
     }
 
-    /// Blocks written through Apple Calendar before Banana wrote through Google. Their Google
-    /// copies carry no ownership marker, so they are found once — by the UID Apple Calendar gave
-    /// them — and tagged. Write-back waits for this so new blocks are not stacked on stale ones.
     @ViewBuilder private var legacyAdoptionRows: some View {
         switch calendarWriteBack.adoption {
         case .awaitingConfirmation(let report):
@@ -1606,7 +1504,6 @@ struct SettingsView: View {
         }
     }
 
-    /// A large removal waits for a person. See `MassRemovalGuard`.
     @ViewBuilder private var heldRemovalRows: some View {
         if calendarWriteBack.heldRemovalCount > 0 {
             VStack(alignment: .leading, spacing: 6) {
@@ -1686,8 +1583,6 @@ struct SettingsView: View {
         }
 
         if calendarWriteBack.enabled {
-            // Calendars you own are on unless excluded; someone else's calendar is opt-in, since a
-            // block written to it notifies everyone it is shared with.
             DisclosureGroup {
                 WriteBackCalendarPicker()
             } label: {
@@ -1700,8 +1595,6 @@ struct SettingsView: View {
                 Text("Rebuild busy blocks")
             }
             .accessibilityIdentifier("settings.rebuildBusyBlocks")
-            // Rebuild = remove, then rewrite on the next pass. While write-back is paused for the
-            // older-block takeover there is no next pass, so it would only remove.
             .disabled(!calendarWriteBack.adoptionPermitsWriting)
             .confirmationDialog("Rebuild busy blocks?", isPresented: $confirmPurge,
                                 titleVisibility: .visible) {
@@ -1760,8 +1653,6 @@ struct SettingsView: View {
             if DeviceRole.current.isHub {
             permissionRow(
                 title: "Health", icon: "heart.fill",
-                // Connected only when something proves it. It read "Allowed" as soon as Health's
-                // sheet had been shown, whatever was answered on it.
                 granted: health.setupState == .done,
                 detail: "Workouts, sleep and recovery",
                 asked: health.setupState == .asked
@@ -1812,8 +1703,6 @@ struct SettingsView: View {
         if !DeviceRole.current.isHub { phoneStatusSection }
     }
 
-    /// What the phone reports about the jobs only it does — Health, alarms, its notifications,
-    /// trip learning and the Watch — so they can be checked from here.
     private var phoneStatus: PhoneStatusText { PhoneStatusText(status: hubStatus.status) }
 
     @ViewBuilder private var phoneStatusSection: some View {
@@ -1841,7 +1730,6 @@ struct SettingsView: View {
         asked: Bool = false,
         connect: @escaping () async -> Void
     ) -> some View {
-        // A dot and a word (DESIGN-SYSTEM.md, "Status"): the word carries the meaning.
         HStack(spacing: DS.Space.m) {
             IconTile(systemImage: icon, tint: granted ? DS.Palette.Feature.system : DS.Palette.accent,
                      glyph: granted ? nil : DS.Palette.onAccent)
@@ -1858,14 +1746,11 @@ struct SettingsView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(title) allowed")
             } else if asked {
-                // Health was asked and won't say what was answered: the Health app can.
                 Button("Open Health") {
                     if let url = URL(string: "x-apple-health://") { openURL(url) }
                 }
                 .buttonStyle(.secondary)
             } else if blocked || askedWithoutAnswer.contains(title) {
-                // Asking again can't work once the system says no — and on the Mac a request can
-                // be held back silently (a Focus mode hides the prompt). The settings screen can.
                 Button("Open Settings") {
                     #if os(macOS)
                     if settings != .app { MacPermissionGuide.shared.show(onboarding: onboarding, selected: settings) }
@@ -1893,41 +1778,29 @@ struct SettingsView: View {
         }
     }
 
-    /// The Banana account (docs/design/ACCOUNTS.md): which Google accounts it holds, so their
-    /// calendar changes reach every device at once, and deleting it. Only in a build with the
-    /// Banana service. Shown while Banana is signed in, Google connected or not, so disconnecting
-    /// the last Google account never hides Delete account.
     @ViewBuilder private var bananaAccountSection: some View {
         if BananaService.isAvailable, bananaAccount.isSignedIn {
             Section {
-                // The account and its calendar watches look after themselves (BananaAccount);
-                // there is nothing to turn on. One line says what that gives: changes as they
-                // happen, or at the next ask. Signing out and deleting are the things to do here.
                 LabeledContent("Calendar changes", value: bananaAccount.updatesAreInstant ? "Instant" : "Every 2 minutes")
                     .accessibilityIdentifier("settings.bananaAccount.updates")
-                // The move off iCloud, while it's under way here: one line, nothing to press.
                 if SpaceSyncFlag.isOn, let line = moveProgress.line {
                     Text(line)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("settings.bananaAccount.moving")
                 }
-                // The Health consent (DATA-PLATFORM.md §7): the one switch to give or withdraw it.
                 if SpaceSyncFlag.isOn, spaceQuestions.engineRunning, SpaceSyncQuestions.appliesToBuild() {
                     Toggle("Sync Health", isOn: Binding(get: { spaceQuestions.consentGiven },
                                                         set: { spaceQuestions.setConsent($0) }))
                         .disabled(spaceQuestions.sending)
                         .accessibilityIdentifier("settings.bananaAccount.healthSync")
                 } else if SpaceSyncFlag.isOn, spaceQuestions.declinedChange != nil {
-                    // "Don't sync" for another account, taken back.
                     Button("Sync this device") { spaceQuestions.askAgain() }
                         .accessibilityIdentifier("settings.bananaAccount.syncDevice")
                 }
                 Button("Sign out") { confirmingSignOut = true }
                     .disabled(bananaAccount.working)
                     .accessibilityIdentifier("settings.bananaAccount.signOut")
-                    // One sign-in is shared by the person's devices (iCloud Keychain): signing out
-                    // here signs out the others, so a stray tap must not do it unasked.
                     .confirmationDialog("Sign out of Banana?", isPresented: $confirmingSignOut,
                                         titleVisibility: .visible) {
                         Button("Sign out, on every device", role: .destructive) {
@@ -1986,8 +1859,6 @@ struct SettingsView: View {
         }
     }
 
-    /// Re-read after a Connect, by row title, so a request that came back empty-handed can offer
-    /// the settings screen instead.
     private func permissionGranted(_ title: String) -> Bool {
         switch title {
         case "Notifications": onboarding.notificationsGranted
@@ -1997,7 +1868,7 @@ struct SettingsView: View {
         case "Apple Music": music.isAuthorized
         #endif
         case "Google Calendar": smart.calendarAuthorized
-        default: true   // Health never says; don't send anyone to settings over it
+        default: true
         }
     }
 
@@ -2010,7 +1881,6 @@ struct SettingsView: View {
         }
     }
 
-
     private func hourLabel(_ hour: Int) -> String {
         let date = Calendar.current.date(from: DateComponents(hour: hour, minute: 0)) ?? Date()
         return date.formatted(.dateTime.hour().minute())
@@ -2018,8 +1888,6 @@ struct SettingsView: View {
 }
 
 extension View {
-    /// The Mac's native grouped form at a readable width; iOS keeps its inset-grouped list, as a
-    /// readable column where the screen is wider than one.
     @ViewBuilder func settingsFormStyle() -> some View {
         #if os(macOS)
         self.formStyle(.grouped)

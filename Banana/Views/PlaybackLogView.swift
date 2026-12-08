@@ -3,8 +3,6 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Reads the local incident journal, automatically received Watch snapshots, and the specialized
-/// playback log without requiring Xcode or a tethered device.
 struct PlaybackLogView: View {
     @State private var visibleText = ""
     @State private var visibleLineCount = 0
@@ -30,8 +28,6 @@ struct PlaybackLogView: View {
                             .foregroundStyle(.secondary)
                             .padding(.bottom, 6)
                     }
-                    // One bounded text layout and one selection context. Rendering hundreds of
-                    // independently selectable Text nodes made this screen slow on every device.
                     Text(visibleText)
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
@@ -41,7 +37,7 @@ struct PlaybackLogView: View {
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .defaultScrollAnchor(.bottom)   // the interesting lines are the last ones
+        .defaultScrollAnchor(.bottom)
         .navigationTitle("Diagnostics")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

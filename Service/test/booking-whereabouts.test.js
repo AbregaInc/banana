@@ -1,5 +1,3 @@
-// Hours that follow where the owner is (src/booking/whereabouts.js, BOOKING.md §13). Like the slot
-// engine's own tests, `npm test` runs this under TZ=UTC and TZ=America/New_York.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateSlots, wallString } from "../src/booking/slots.js";
@@ -13,8 +11,6 @@ const WEEKDAYS = hours([1, 2, 3, 4, 5], [[540, 1020]]);
 const starts = (slots) => slots.map((s) => s.start);
 const onDay = (slots, day) => slots.filter((s) => s.start.startsWith(day));
 
-// Thursday 15 Oct 2026, 08:00 in New York. Home is New York. A week in London: out Saturday night,
-// back Wednesday 28th (London's clocks go back on Sunday 25th, New York's not until 1 Nov).
 const NOW = at("2026-10-15T12:00:00Z");
 const OUT = { departs: at("2026-10-17T22:00:00Z"), arrives: at("2026-10-18T07:00:00Z") };
 const BACK = { departs: at("2026-10-28T11:00:00Z"), arrives: at("2026-10-28T19:00:00Z") };
@@ -44,9 +40,7 @@ test("a record older than 14 days is not trusted: the type's zone again", () => 
 
 test("a trip abroad: the same wall hours, in London while there, New York before and after", () => {
   const slots = generateSlots({ type: travelling(), now: NOW });
-  // Friday 16th at home: 09:00 New York.
   assert.equal(onDay(slots, "2026-10-16")[0].start, "2026-10-16T13:00:00.000Z");
-  // Monday 19th in London: 09:00–17:00 BST.
   const monday = onDay(slots, "2026-10-19");
   assert.equal(monday[0].start, "2026-10-19T08:00:00.000Z");
   assert.equal(monday.at(-1).start, "2026-10-19T15:30:00.000Z");
@@ -59,7 +53,6 @@ test("DST inside a stay: London's clocks go back on the 25th and the hours stay 
   const slots = generateSlots({ type: travelling(), now: NOW });
   assert.equal(onDay(slots, "2026-10-23")[0].start, "2026-10-23T08:00:00.000Z", "Friday: 09:00 BST");
   assert.equal(onDay(slots, "2026-10-26")[0].start, "2026-10-26T09:00:00.000Z", "Monday: 09:00 GMT");
-  // Sunday 01:00–03:00 London: 01:00 and 01:30 happen twice, offered once (the first).
   const night = generateSlots({ type: travelling({ hours: hours([0], [[60, 180]]) }), now: NOW });
   assert.deepEqual(starts(onDay(night, "2026-10-25")), ["2026-10-25T00:00:00.000Z", "2026-10-25T00:30:00.000Z", "2026-10-25T02:00:00.000Z", "2026-10-25T02:30:00.000Z"]);
   assert.deepEqual(onDay(night, "2026-10-18"), [], "the 18th's night is spent in the air");
@@ -79,12 +72,9 @@ test("spring forward inside a stay: a wall time that doesn't exist there is no s
 test("a flight day: the morning's hours in London, the afternoon's in New York, nothing in the air", () => {
   const day = onDay(generateSlots({ type: travelling(), now: NOW }), "2026-10-28");
   assert.deepEqual(day.map((s) => s.start), [
-    // 09:00–11:00 in London (GMT): the flight leaves at 11:00.
     "2026-10-28T09:00:00.000Z", "2026-10-28T09:30:00.000Z", "2026-10-28T10:00:00.000Z", "2026-10-28T10:30:00.000Z",
-    // Landed at 15:00 New York (EDT): 15:00–17:00 there.
     "2026-10-28T19:00:00.000Z", "2026-10-28T19:30:00.000Z", "2026-10-28T20:00:00.000Z", "2026-10-28T20:30:00.000Z",
   ]);
-  // The buffers pad the flight like any busy time.
   const padded = onDay(generateSlots({ type: travelling({ bufferBefore: 15, bufferAfter: 15 }), now: NOW }), "2026-10-28");
   assert.deepEqual(padded.map((s) => s.start), ["2026-10-28T09:00:00.000Z", "2026-10-28T09:30:00.000Z", "2026-10-28T10:00:00.000Z",
     "2026-10-28T19:30:00.000Z", "2026-10-28T20:00:00.000Z", "2026-10-28T20:30:00.000Z"]);
@@ -94,11 +84,8 @@ test("perDay on a day that changes zone: one date, counted where the owner is at
   const type = travelling({ perDay: 1 });
   const all = onDay(generateSlots({ type, now: NOW }), "2026-10-28");
   assert.equal(all.length, 8);
-  // A booking in London that morning fills the date, New York's afternoon too.
   assert.deepEqual(onDay(generateSlots({ type, now: NOW, booked: [at("2026-10-28T09:00:00Z")] }), "2026-10-28"), []);
-  // And one in New York that afternoon fills the morning in London.
   assert.deepEqual(onDay(generateSlots({ type, now: NOW, booked: [at("2026-10-28T20:00:00Z")] }), "2026-10-28"), []);
-  // 02:00Z on the 29th is the 28th in New York, where the owner is then: it counts for the 28th.
   assert.deepEqual(onDay(generateSlots({ type, now: NOW, booked: [at("2026-10-29T02:00:00Z")] }), "2026-10-28"), []);
 });
 

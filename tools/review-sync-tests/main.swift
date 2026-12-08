@@ -44,7 +44,6 @@ import Foundation
               "a late Watch summary does not reopen a reviewed Health workout")
 
         var note = VoiceNote(createdAt: end, updatedAt: end, audioFilename: "fixture.m4a")
-        // Exercise the real canonical encoder/decoder, not a rounded test double.
         let echo = try CanonicalJSON.decode(VoiceNote.self, from: CanonicalJSON.value(of: note))
         check(note.syncDate > echo.syncDate, "fixture must reproduce the old kept-own clock decision")
         check(!note.isNewerForSync(than: echo), "canonical echo must be accepted without uploading again")

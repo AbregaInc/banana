@@ -2,8 +2,6 @@
 import SwiftUI
 import Sparkle
 
-/// Sparkle owns downloading, signature validation, installation and recovery.
-/// The direct target alone links it; App Store/TestFlight builds have no updater.
 @MainActor
 final class DirectMacUpdater: ObservableObject {
     static let shared = DirectMacUpdater()
@@ -27,8 +25,6 @@ final class DirectMacUpdater: ObservableObject {
         guard !started else { return }
         started = true
         controller.startUpdater()
-        // Sparkle schedules subsequent checks. On launch, pick up a new release promptly
-        // without overriding a saved opt-out or forcing the app to quit mid-session.
         if controller.updater.automaticallyChecksForUpdates {
             controller.updater.checkForUpdatesInBackground()
         }

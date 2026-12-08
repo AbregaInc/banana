@@ -1,7 +1,5 @@
 import XCTest
 
-/// All-day events (`AllDayEvents`, docs/design/ALL-DAY-EVENTS.md): one shows if it's yours, and
-/// blocks its day if your copy says Busy. Tested against Calendar API payload shapes.
 final class AllDayEventsTests: XCTestCase {
     private let newYork: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -14,7 +12,6 @@ final class AllDayEventsTests: XCTestCase {
         return newYork.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))!
     }
 
-    /// An all-day Google event as the API sends it, decoded through the real model.
     private func allDayEvent(id: String, summary: String = "Sam & Ana Fun Day Trip",
                              from start: String = "2026-10-10", to end: String = "2026-10-11",
                              transparency: String? = "transparent", eventType: String? = "default",
@@ -41,8 +38,6 @@ final class AllDayEventsTests: XCTestCase {
                                         calendar: newYork, allDayCalendarIDs: shown, allDayChoice: choice)
     }
 
-    // MARK: - Which show
-
     func testYoursShowUnlessHiddenOthersOnlyWhenShown() {
         XCTAssertTrue(AllDayEvents.shows(calendarID: "me", isOwner: true, hidden: [], shown: []))
         XCTAssertFalse(AllDayEvents.shows(calendarID: "me", isOwner: true, hidden: ["me"], shown: []))
@@ -60,12 +55,9 @@ final class AllDayEventsTests: XCTestCase {
 
     func testAnEventCoversEachOfItsDaysEvenAcrossTheClockChange() {
         XCTAssertEqual(AllDayEvents.days(from: day("2026-10-10"), to: day("2026-10-11"), calendar: newYork), [day("2026-10-10")])
-        // Clocks go back on Sunday 1 November: still three days, each starting at midnight.
         XCTAssertEqual(AllDayEvents.days(from: day("2026-10-31"), to: day("2026-11-03"), calendar: newYork),
                        [day("2026-10-31"), day("2026-11-01"), day("2026-11-02")])
     }
-
-    // MARK: - What the calendar read makes of them
 
     func testAnAcceptedAllDayInviteShowsButAFreeOneBlocksNothing() throws {
         let result = window([("bbaker@gmail.example", allDayEvent(id: "trip"))], shown: ["bbaker@gmail.example"])
@@ -122,8 +114,6 @@ final class AllDayEventsTests: XCTestCase {
         XCTAssertEqual(result.allDayEvents.first?.alsoOnCalendarIDs.count, 1)
     }
 
-    /// Timeline items are cached on disk: an all-day event must come back one, not as a meeting
-    /// at midnight.
     func testTheAllDayMarkSurvivesTheCache() throws {
         let trip = MeetingInfo(start: day("2026-10-10"), end: day("2026-10-11"), isVirtual: false,
                                title: "Sam & Ana Fun Day Trip", eventID: "g:trip", showsAsFree: false, isAllDay: true)
@@ -136,10 +126,6 @@ final class AllDayEventsTests: XCTestCase {
                                             eventID: trip.eventID, showsAsFree: false))
     }
 
-    // MARK: - Hiding
-
-    /// A birthday can't be deleted (Google Contacts owns it): hidden by title, it's gone every
-    /// year, and a hidden event never blocks a day either.
     func testAHiddenTitleNeitherShowsNorBlocks() {
         let birthday = allDayEvent(id: "b", summary: "Sergio Nunez\u{2019}s birthday", eventType: "birthday", myResponse: nil)
         let trip = allDayEvent(id: "t", transparency: nil)
@@ -164,8 +150,6 @@ final class AllDayEventsTests: XCTestCase {
         XCTAssertFalse(AllDayEvents.isHidden(title: "Anything", eventType: "default", choice: choice))
     }
 
-    // MARK: - A crowded day
-
     func testWhatBlocksTheDayComesFirstAndTheRestKeepTheirOrder() {
         struct Event: Equatable { let title: String; let busy: Bool }
         let day = [Event(title: "Sergio's birthday", busy: false), Event(title: "Day trip", busy: true),
@@ -174,7 +158,6 @@ final class AllDayEventsTests: XCTestCase {
         let ordered = AllDayEvents.busyFirst(day, blocks: \.busy)
         XCTAssertEqual(ordered.map(\.title), ["Day trip", "Out of office", "Sergio's birthday", "Rosh Hashanah", "Bins out"])
 
-        // Where two fit, both are the ones that block: neither is behind "+3 more".
         let fitting = AllDayEvents.fitting(ordered, limit: 2)
         XCTAssertEqual(fitting.shown.map(\.busy), [true, true])
         XCTAssertEqual(fitting.more, 3)
@@ -192,8 +175,6 @@ final class AllDayEventsTests: XCTestCase {
         XCTAssertEqual(AllDayEvents.fitting([String](), limit: 2).shown, [])
         XCTAssertEqual(AllDayEvents.busyFirst(["a", "b"], blocks: { _ in false }), ["a", "b"])
     }
-
-    // MARK: - Writing a blocked day's copy
 
     func testABlockedDaysCopyIsWrittenAsAnAllDayEvent() throws {
         let body = GoogleBusyBlocks.body(title: "Busy", start: day("2026-10-10"), end: day("2026-10-11"),

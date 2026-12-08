@@ -1,18 +1,10 @@
 import XCTest
 
-/// Whether an account's mail can be used on this device, row by row of MAIL-ENGINE 3.4.
-///
-/// The rule answers one word per account, from facts that come from four places. The failures
-/// worth testing for are the two that mislead a person: telling him Mail is connected when
-/// Google has taken the access back, and telling him Mail is not connected when it is working. The
-/// second is the quiet one — a token response that carries no scope list must never be read as
-/// a list that lacks Gmail — so those cases are written out rather than left to the grid.
 final class MailAccountRulesTests: XCTestCase {
 
     private let gmail = MailScopes.gmailModify
     private let calendar = "https://www.googleapis.com/auth/calendar"
 
-    /// The facts of a working, opened, connected account, each overridable.
     private func state(activated: Bool = true,
                        grant: MailGrant = .granted,
                        scopes: Set<String>? = nil,
@@ -22,9 +14,6 @@ final class MailAccountRulesTests: XCTestCase {
                                serverRefusedScope: serverRefused)
     }
 
-    // MARK: - Row 1: not connected
-
-    /// Never connected with Gmail, or Google refused the grant: not connected, whatever else.
     func testAGrantWithoutGmailIsNotConnectedWhateverElseIsTrue() {
         let missing: [MailGrant] = [.none, .rejected(reason: .invalidGrant),
                                     .rejected(reason: .clientRejected), .rejected(reason: .emptyCredential)]
@@ -54,8 +43,6 @@ final class MailAccountRulesTests: XCTestCase {
         XCTAssertEqual(state(activated: false, scopes: [calendar]), .notConnected)
     }
 
-    /// The quiet failure: a response that did not say which scopes the token carries is not a
-    /// response that says it lacks Gmail.
     func testUnknownScopesDoNotDisconnectAWorkingAccount() {
         XCTAssertEqual(state(scopes: nil), .connected)
     }
@@ -64,8 +51,6 @@ final class MailAccountRulesTests: XCTestCase {
         XCTAssertEqual(state(scopes: [gmail]), .connected)
         XCTAssertEqual(state(scopes: [calendar, gmail, "openid"]), .connected)
     }
-
-    // MARK: - Rows 2 and 3: waiting, connected
 
     func testAConnectedAccountThisDeviceHasNotOpenedIsWaitingForTheFirstOpen() {
         XCTAssertEqual(state(activated: false), .waitingForFirstOpen)
@@ -76,9 +61,6 @@ final class MailAccountRulesTests: XCTestCase {
         XCTAssertEqual(state(activated: true), .connected)
     }
 
-    // MARK: - The kind of a rejection
-
-    /// What the minter's summary looks like: Google's code, a colon, Google's sentence.
     func testInvalidGrantReadsAsInvalidGrant() {
         XCTAssertEqual(MailGrantRejection(oauthSummary: "invalid_grant: Token has been expired or revoked."),
                        .invalidGrant)
@@ -105,15 +87,11 @@ final class MailAccountRulesTests: XCTestCase {
         XCTAssertEqual(MailGrantRejection(oauthSummary: ":"), .invalidGrant)
     }
 
-    /// With no description the minter's summary is the code alone: there is no colon, so the
-    /// whole text is the code.
     func testASummaryThatIsOnlyACodeIsReadAsThatCode() {
         XCTAssertEqual(MailGrantRejection(oauthSummary: "invalid_client"), .clientRejected)
         XCTAssertEqual(MailGrantRejection(oauthSummary: "invalid_grant"), .invalidGrant)
     }
 
-    /// Only the text before the first colon is read. Google's sentence may say anything,
-    /// including another code's name.
     func testOnlyTheCodeBeforeTheFirstColonIsRead() {
         XCTAssertEqual(MailGrantRejection(oauthSummary: "invalid_grant: not an invalid_client: really"),
                        .invalidGrant)
@@ -126,7 +104,6 @@ final class MailAccountRulesTests: XCTestCase {
                        "an empty credential is the access object's finding, not Google's")
     }
 
-    /// The kind is kept, so a renamed case would silently change what a stored value means.
     func testTheStoredFormOfARejectionKind() throws {
         XCTAssertEqual(MailGrantRejection.invalidGrant.rawValue, "invalidGrant")
         XCTAssertEqual(MailGrantRejection.clientRejected.rawValue, "clientRejected")

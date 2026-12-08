@@ -62,7 +62,6 @@ def main():
     args = parser.parse_args()
 
     known = truths()
-    # Plates with real food on them: an empty tray or a single condiment says nothing.
     candidates = sorted(d for d in overhead_dishes()
                         if d in known and 80 <= known[d]["calories"] <= 1500 and known[d]["grams"] >= 80)
     chosen = random.Random(args.seed).sample(candidates, min(args.count, len(candidates)))

@@ -1,10 +1,5 @@
 import XCTest
 
-/// The composer's box (direction A, 7 Nov 2026) in the app's own layout on the sample mail: the
-/// bottom-bar shell on a phone, an upright iPad's bar beside the switcher. Reply opens a box docked
-/// over the keyboard that grows as he types; ⤢ opens it to full height and back; pulling the thread
-/// down folds it into the field, and a tap resumes; one "Cc" brings Cc and Bcc; the word Send sends
-/// and its chevron opens send later; pulled all the way down it goes away and the draft is kept.
 final class MailComposerBoxUITest: MailUITestCase {
 
     private func launchShell(booking: Bool? = nil, largeText: Bool = false, providerDraftCopy: Bool = false) {
@@ -25,7 +20,6 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(element(MailID.list).waitForExistence(timeout: 30), "the list came up\n\(app.debugDescription)")
     }
 
-    /// Reply all, from the bar's "Reply or ask" on a phone and the reader's "…" on an upright iPad.
     private func openReply() -> XCUIElement {
         if isPad {
             let more = app.buttons["mail.pane.more"].firstMatch
@@ -39,20 +33,16 @@ final class MailComposerBoxUITest: MailUITestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 10), "Reply or ask\n\(app.debugDescription)")
             field.tap()
         }
-        // The box's top edge is its grab handle: where it is says how tall the box is.
         let handle = element(MailID.composerHandle)
         XCTAssertTrue(element(MailID.composerBody).waitForExistence(timeout: 5), "the box opened\n\(app.debugDescription)")
         XCTAssertTrue(handle.exists)
         return handle
     }
 
-    /// The newest message's text: the message the reply answers, at the thread's top.
     private var answered: XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Good catch, Jane")).firstMatch
     }
 
-    /// The message answered reads above the box: its text on screen, under the reader's top row and
-    /// clear of the box's top edge, and reachable by a finger.
     private func assertAnsweredReads(above handle: XCUIElement, _ moment: String,
                                      file: StaticString = #filePath, line: UInt = #line) {
         let text = answered
@@ -86,8 +76,6 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(body.waitForExistence(timeout: 5))
         XCTAssertTrue(waitUntil { (body.value as? String)?.contains(writing) == true })
         assertAnsweredReads(above: element(MailID.composerHandle), "continuing a saved draft")
-        // The iPad list legitimately previews the saved draft beside the reader. Scope this
-        // check to the thread's scroll view, not the list or the composer.
         let thread = app.scrollViews.containing(.staticText, identifier: answered.label).firstMatch
         XCTAssertTrue(thread.exists)
         XCTAssertFalse(thread.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", writing)).firstMatch.exists,
@@ -242,10 +230,9 @@ final class MailComposerBoxUITest: MailUITestCase {
             XCTAssertTrue(switcher.isHittable, "an upright iPad keeps the switcher")
             XCTAssertGreaterThan(top.frame.minX, switcher.frame.maxX - 1, "the box starts right after the switcher")
         }
-        XCTAssertFalse(app.buttons["shell.ai"].exists, "the sparkle steps away while writing")
+        XCTAssertFalse(app.buttons["shell.ai"].exists, "the shell assistant steps away while writing")
         let one = top.frame.minY
         type("Thanks \u{2014} I'll look at it tonight.")
-        // One line: the body starts right under the people, with no empty line between.
         let gap = element(MailID.composerBody).frame.minY - style.frame.maxY
         XCTAssertLessThan(gap, 36, "the text starts under the To line, \(gap) pt below Reply all")
         assertAnsweredReads(above: top, "one line, keyboard up")
@@ -278,7 +265,6 @@ final class MailComposerBoxUITest: MailUITestCase {
         launchShell()
         _ = openReply()
         type("Thanks \u{2014} I'll look at it tonight.")
-        // The thread above the box shows the message answered: the finger pulls it down from there.
         XCTAssertTrue(answered.waitForExistence(timeout: 5))
         let start = answered.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)))

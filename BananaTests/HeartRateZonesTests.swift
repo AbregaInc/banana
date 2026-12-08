@@ -1,6 +1,5 @@
 import XCTest
 
-/// Time in heart-rate zones, from your own maximum.
 final class HeartRateZonesTests: XCTestCase {
     func testMaxComesFromYourPeaksButNeverSinksTooLow() {
         XCTAssertEqual(HeartRateZones.estimatedMax(peaks: [176, 188, 181]), 188)
@@ -17,7 +16,7 @@ final class HeartRateZonesTests: XCTestCase {
 
     func testTimeAddsUpAndGapsAreCapped() {
         let samples = [HRPoint(t: 0, bpm: 150), HRPoint(t: 10, bpm: 150), HRPoint(t: 20, bpm: 185),
-                       HRPoint(t: 200, bpm: 150)]   // a 180 s dropout after the 185
+                       HRPoint(t: 200, bpm: 150)]
         let totals = HeartRateZones.timeInZones(samples, max: 200)
         XCTAssertEqual(totals[2], 20)
         XCTAssertEqual(totals[4], 30, "the dropout counts only 30 s")

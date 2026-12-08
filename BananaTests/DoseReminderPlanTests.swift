@@ -1,7 +1,5 @@
 import XCTest
 
-/// A Taken reminder is rung a day at a time, so today's can be left out once the dose is marked
-/// (`DoseReminderPlan`). It was one notification repeating daily, which rang regardless.
 final class DoseReminderPlanTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private var later: Date { now.addingTimeInterval(3_600) }
@@ -30,7 +28,6 @@ final class DoseReminderPlanTests: XCTestCase {
         XCTAssertEqual(DoseReminderPlan.daysAhead(reminders: 5), 6)
         XCTAssertEqual(DoseReminderPlan.daysAhead(reminders: 9), 3)
         XCTAssertEqual(DoseReminderPlan.daysAhead(reminders: 30), 2)
-        // Never more than about forty pending, of the 64 iOS keeps.
         for count in 1...40 {
             XCTAssertLessThanOrEqual(count * (DoseReminderPlan.daysAhead(reminders: count) + 1), max(42, count * 3))
         }

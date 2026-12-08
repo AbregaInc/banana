@@ -1,8 +1,5 @@
 import XCTest
 
-/// One shell for every width (docs/design/BOTTOM-BAR-SHELL.md): on an iPad the rail lists every
-/// page the Mac's does; on an iPhone the switcher at the bottom left lists the same pages, with no
-/// tab bar and no "More" overflow.
 final class AdaptiveShellUITest: XCTestCase {
 
     private func launch() -> XCUIApplication {
@@ -17,12 +14,10 @@ final class AdaptiveShellUITest: XCTestCase {
 
     func testTheRailOrSwitcherShowsTheRightPages() throws {
         let app = launch()
-        // The bar's switcher (a phone, an iPad upright) or the rail (an iPad on its side).
         if app.buttons["shell.switcher"].exists { app.buttons["shell.switcher"].tap() }
         for page in ["plan", "body", "notes", "library", "review", "settings"] {
             XCTAssertTrue(app.buttons["shell.page.\(page)"].waitForExistence(timeout: 5), "\(page) missing")
         }
-        // Sleep and Trends had places of their own; both are inside Review.
         for gone in ["Sleep", "Trends"] {
             XCTAssertFalse(app.buttons[gone].firstMatch.exists, "\(gone) is back as a page")
         }

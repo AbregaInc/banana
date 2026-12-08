@@ -1,5 +1,3 @@
-// A whole service on an in-memory SQLite database with fake Google and APNs ports.
-
 import { createApp } from "../src/app.js";
 import { sqlite } from "../src/adapters/sqlite.js";
 import { fsBlobs } from "../src/adapters/blobs-fs.js";
@@ -9,7 +7,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Space files and blobs go in a temporary folder per setup, removed when the test process ends.
 const folders = [];
 process.on("exit", () => { for (const f of folders) rmSync(f, { recursive: true, force: true }); });
 export function tempDir() {
@@ -36,12 +33,10 @@ export function fakeGoogle() {
   const calls = { exchange: 0, refresh: [], watch: [], stop: [], revoke: [] };
   return {
     people, refused, calls, failWatch: false,
-    /** A code the fake will trade for this Google account. */
     person(code, sub, email, refreshToken = `refresh-${sub}`, extra = {}) {
       people.set(code, { sub, email, refreshToken, scopes: "openid email https://www.googleapis.com/auth/calendar", ...extra });
     },
     identities: new Map(),
-    /** An identity token the fake will accept for this Google account. */
     identity(token, sub, email) { this.identities.set(token, { sub, email }); },
     async verifyIdToken(token) {
       const who = this.identities.get(token);
@@ -65,8 +60,6 @@ export function fakeGoogle() {
       return { resourceId: `resource-${options.id}`, expiration: this.clock() + options.ttlSeconds * 1000 };
     },
     async stop(accessToken, channel) { calls.stop.push({ accessToken, ...channel }); },
-    /** Events per calendar: `events.set(calendarId, [...])`; a listing hands them out with a token
-     * `tok-<n>`, and a sync read hands out only `changed.get(calendarId)` (then clears it). */
     events: new Map(), changed: new Map(), listCalls: [], tokenGone: false,
     async listEvents(accessToken, calendarId, params) {
       this.listCalls.push({ calendarId, ...params });
@@ -81,7 +74,6 @@ export function fakeGoogle() {
     async revoke(refreshToken) { calls.revoke.push(refreshToken); },
     clock: () => 0,
 
-    // ---- sender images: the People API's contacts, per kind ("connections", "other") ----
     contactBook: { connections: [], other: [] }, contactCalls: [],
     async contacts(access, kind, pageToken) {
       this.contactCalls.push({ access, kind, pageToken });
@@ -89,12 +81,8 @@ export function fakeGoogle() {
       return { people: structuredClone(this.contactBook[kind] ?? []), next: null };
     },
 
-    // ---- booking: calendar lists, events made, read, moved, deleted, free/busy ----
-    /** Calendars per refresh token; without an entry, one primary calendar `primary-<refresh>`. */
     calendars: new Map(),
-    /** "ready" (the Meet link at once), "pending" (then ready on the next read), or "disabled". */
     meet: "ready",
-    /** Fail this many inserts with a 500; `lostInsert`: the next insert gets through but its answer is lost. */
     failInsert: 0, lostInsert: false,
     failPatch: 0, failList: false, freeBusyAnswer: [], freeBusyCalls: [],
     booking: { insert: [], get: [], patch: [], delete: [] },
@@ -116,7 +104,7 @@ export function fakeGoogle() {
     async insertEvent(access, calendarId, event, { sendUpdates }) {
       const cal = this.resolve(access, calendarId);
       this.booking.insert.push({ calendarId: cal, event: structuredClone(event), sendUpdates });
-      if (this.gate) await this.gate;   // a test holds Google back here
+      if (this.gate) await this.gate;
       if (this.failInsert > 0) { this.failInsert--; throw new GoogleError("insert 500", 500); }
       if (this.findEvent(access, cal, event.id)) throw new GoogleError("insert 409", 409);
       const made = { ...structuredClone(event), status: "confirmed", updated: new Date(this.clock()).toISOString() };
@@ -173,7 +161,6 @@ export function fakeApns() {
   };
 }
 
-/** @param {{config?: object, deps?: object}} [options] booking tests name the booking host and their own ports */
 export function setup(options = {}) {
   let clock = START;
   const pending = [];
@@ -185,19 +172,17 @@ export function setup(options = {}) {
   const apns = fakeApns();
   const dir = tempDir();
   const blobs = fsBlobs(join(dir, "blobs"));
-  const spaces = spacesSqlite(join(dir, "spaces"), { blobs });
+  const spaces = spacesSqlite(join(dir, "spaces"), { blobs, now: () => clock, limits: options.spaceLimits });
   const deps = {
     db, google, apns, blobs, spaces, changes: null,
     config: { publicUrl: "https://service.test", tokenKey: TOKEN_KEY, googleClientId: "web-client", googleClientSecret: "", googleRedirectUri: "", apnsKey: "", apnsKeyId: "", apnsTeamId: "", eventAlerts: true,
               emailFrom: "Banana <book@bananatheapp.com>", turnstileRequired: false, ...(options.config ?? {}) },
     defer: (work) => { pending.push(work); },
     now: () => clock,
-    // A wait (the trailing sync push) ends when settle() moves the test clock past it.
     sleep: (ms) => new Promise((resolve) => { sleeps.push(ms); timers.push({ ms, resolve }); }),
     random: (n) => crypto.getRandomValues(new Uint8Array(n)),
     ...(options.deps ?? {}),
   };
-  // Mailbox alarms run when a test says so (s.mailboxes.due()), on the test clock.
   const mailboxes = deps.mailboxes ?? mailboxesSqlite(join(dir, "mailboxes"), { deps, blobs, timers: false });
   deps.mailboxes = mailboxes;
   const app = createApp(deps);
@@ -218,8 +203,6 @@ export function setup(options = {}) {
     advance(ms) { clock += ms; },
     now: () => clock,
     dir, sleeps,
-    /** Waits for everything handed to defer (and anything that adds), the waits they make (the
-     * clock moves on by each), and the spaces' trash moves. */
     async settle() {
       while (pending.length || timers.length) {
         const timer = timers.shift();

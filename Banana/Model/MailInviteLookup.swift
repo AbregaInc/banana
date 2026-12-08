@@ -2,7 +2,6 @@
 import Foundation
 import Combine
 
-/// One invitation's cancellable lookup. Late replies cannot replace another account's card.
 @MainActor
 final class MailInviteLookup: ObservableObject {
     enum Phase: Equatable {
@@ -27,8 +26,6 @@ final class MailInviteLookup: ObservableObject {
         }
     }
 
-    /// Search only calendars owned by the connected account, never shared calendars belonging
-    /// to somebody else. The authenticated primary calendar remains eligible before its list loads.
     static func calendarIDs(account: String, calendars: [GoogleCalendar]) -> [String] {
         let account = account.lowercased()
         return [account] + Set(calendars.filter {
@@ -50,8 +47,6 @@ final class MailInviteLookup: ObservableObject {
                 failures.append((calendar, error))
             }
         }
-        // Prefer a live match anywhere over a cached one. A successful empty response
-        // is authoritative for that calendar, so only failed reads can use its cache.
         for (calendar, error) in failures {
             try Task.checkCancellation()
             let matches = cachedAfterFailure(calendar, error).filter { $0.iCalUID == uid }

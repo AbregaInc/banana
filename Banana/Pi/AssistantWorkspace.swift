@@ -3,7 +3,6 @@ import Foundation
 import CryptoKit
 #endif
 
-/// Native descriptors persisted by the Pi extension. Models propose fields; native code validates them.
 struct AssistantAction: Codable, Equatable, Identifiable {
     enum Kind: String, Codable {
         case meal, event, eventUpdate, eventCancel, eventRsvp
@@ -43,7 +42,6 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var priority: Int? = nil
     var hasTime: Bool? = nil
 
-    // Calendar creation / edit / cancel / RSVP fields
     var calendarID: String? = nil
     var calendarTitle: String? = nil
     var guests: [String]? = nil
@@ -67,7 +65,6 @@ struct AssistantAction: Codable, Equatable, Identifiable {
     var rsvpResponse: String? = nil
     var originalRsvp: String? = nil
 
-    // Mail draft / reply & triage fields
     var mailDraftMode: String? = nil
     var mailAccount: String? = nil
     var mailConversationID: String? = nil
@@ -163,8 +160,6 @@ enum AssistantWorkspace {
             if !allDay {
                 guard let time = fields["time"] as? String else { throw AssistantFailure(message: "What time should the event start?") }
                 start = try parseLocalTime(time, on: base)
-                // An omitted day means the next occurrence of this clock time.
-                // Explicit dates (including today) retain the user's choice.
                 if fields["day"] == nil && fields["relativeDay"] == nil && start <= now {
                     let cal = AssistantLocalDay.calendar()
                     let comps = cal.dateComponents([.hour, .minute], from: start)
@@ -543,7 +538,6 @@ enum AssistantWorkspace {
         case "tomorrow": return AssistantLocalDay.key(AssistantLocalDay.calendar().date(byAdding: .day, value: 1, to: now)!)
         case "yesterday": return AssistantLocalDay.key(AssistantLocalDay.calendar().date(byAdding: .day, value: -1, to: now)!)
         default:
-            // Weekday names and other day words resolve natively; the model never computes a date.
             let key = AssistantLocalDay.key(requested, now: now, calendar: AssistantLocalDay.calendar())
             _ = try AssistantLocalDay.date(key)
             return key
@@ -684,8 +678,6 @@ enum AssistantWorkspace {
         }
     }
 
-    // MARK: - Explicit User-Confirmed Execution
-
     static func executeEventUpdate(_ action: AssistantAction, scope: GoogleCalendarEventScope) async throws {
         guard action.kind == .eventUpdate,
               let targetID = action.targetEventID,
@@ -760,7 +752,6 @@ enum AssistantWorkspace {
             let input = ExtractedFoodItem(name: food.name, quantityPhrase: food.quantity,
                 estimatedCalories: 0, estimatedProteinGrams: 0, estimatedCarbGrams: 0, estimatedFatGrams: 0)
             var resolved = FoodTextExtractor.resolve(input, learned: WellnessStore.shared.learnedLookup())
-            // An unknown food has editable blanks, not an asserted zero-calorie estimate.
             if resolved.source == .aiEstimate { resolved.source = .manual; resolved.confidence = 0 }
             return resolved
         }
@@ -773,7 +764,6 @@ enum AssistantWorkspace {
     }
     #endif
 
-    /// Where an item opens. `mealDay` finds the day of a meal (only a build with Food has any).
     static func routedState(_ section: AppSection, itemID: String?, from state: ShellState, mealDay: (UUID) -> Date?) -> ShellState {
         var result = state
         if let itemID {
@@ -1107,7 +1097,6 @@ enum AssistantWorkspace {
         #endif
         #if BANANA_MODULE_FOOD
         for meal in WellnessStore.shared.meals.sorted(by: { $0.date > $1.date }) {
-            // A result is named by what it is ("Chicken grain bowl, Greek yogurt"), not by its kind.
             let foods = meal.items.map(\.name).joined(separator: ", ")
             add("meal:\(meal.id)", meal.name.isEmpty ? foods : meal.name,
                 meal.date.formatted(.dateTime.month(.abbreviated).day()) + " · \(Int(meal.totals.calories.rounded())) kcal"

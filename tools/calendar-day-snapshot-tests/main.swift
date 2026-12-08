@@ -1,4 +1,3 @@
-// Appended to the production snapshot initializer by run.py.
 var failures: [String] = []
 var checks = 0
 var samples: [[String: Any]] = []
@@ -15,7 +14,6 @@ for (zone, dateString, dayHours) in [
     NSTimeZone.default = TimeZone(identifier: zone)!
     defer { NSTimeZone.default = previous }
     let day = formatter.date(from: dateString)!
-    // Independent expected boundary, not CalendarDayRange's implementation.
     let end = day.addingTimeInterval(dayHours * 3600)
     let rows = [
         Occurrence(id: "ended-before", start: day.addingTimeInterval(-600), resolvedEnd: day),
@@ -40,7 +38,6 @@ for (zone, dateString, dayHours) in [
             failures.append("\(zone) \(dateString) grid=\(grid): expected \(expected.sorted()), got \(actual.sorted())")
         }
     }
-    // A changed immutable snapshot must replace values even when IDs remain the same.
     let old = snapshot(rows, grid: true)
     let changed = Occurrence(id: "first", start: day.addingTimeInterval(3600), resolvedEnd: end)
     let updated = snapshot([changed], grid: true)

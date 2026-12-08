@@ -8,11 +8,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 #endif
 
-/// A photo of a package, picked from Photos instead of taken live: the barcodes in it, read the
-/// way the camera scanner reads them. A photo with a barcode is that product; one without goes to
-/// its label (`NutritionLabelReader`).
 enum PackagePhoto {
-    /// Upright, no bigger than reading a label or a barcode needs.
     static func image(_ data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -21,8 +17,6 @@ enum PackagePhoto {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// The product barcodes in the photo, each once, in the order Vision found them. The same
-    /// kinds the camera scanner reads (`BarcodeScannerView`).
     static func barcodes(in image: CGImage) async -> [String] {
         var request = DetectBarcodesRequest()
         request.symbologies = [.ean8, .ean13, .upce, .code128, .itf14]
@@ -38,8 +32,6 @@ enum PackagePhoto {
     }
 
     #if DEBUG
-    /// A Code 128 barcode on a white page, as a photo of a package would show one: for tests and
-    /// `--grocery-photo-codes`, where there's no photo library to pick from.
     static func barcodePicture(_ code: String?) -> Data? {
         let context = CIContext()
         let page = CGRect(x: 0, y: 0, width: 900, height: 600)

@@ -116,8 +116,6 @@ struct AssistantSyncEnvelope: Codable, Equatable, Sendable {
     var updatedAt: Int64
 }
 
-/// End-to-end encryption for synced Pi Durable assistant conversations (`assistant.conversation`).
-/// Symmetric keys live solely in iCloud Keychain (or test-injected memory) so the server never sees conversation text.
 final class AssistantSyncCrypto: @unchecked Sendable {
     enum OpenResult: Equatable, Sendable {
         case ok(AssistantSyncedConversation)

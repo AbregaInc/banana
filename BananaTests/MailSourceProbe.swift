@@ -1,30 +1,8 @@
 import Foundation
 
-/// Calls every member of `MailSource`, once each, so that a member a source has not really
-/// built is found whether or not any other test happens to call it.
-///
-/// A source builds a member by declaring it; until it does, a default answers quietly and
-/// reports to `MailNotYet` (MailSource+NotYet.swift). The hazard is the member that was meant
-/// to be built and is not: forgotten, or declared with a slightly different signature — a
-/// wrong label, `async` on a synchronous requirement — which Swift accepts as a separate
-/// overload. The default then stays the one every screen reaches, because screens hold a
-/// `MailSource`, while the source's own tests, which call the concrete type, pass.
-///
-/// So the question "which defaults does this source still reach?" is asked through the
-/// protocol, of every member, in one place:
-///
-/// - `MailContractShapeTests` asks it of a source that has built nothing, and expects all of
-///   `everyMember` — which proves that every default reports, and under which name.
-/// - The gate-F test asks it of the engine **and** of the in-memory source, and expects
-///   nothing but a short named list of members that come after the first release.
-///
-/// `MailSourceTreeTests` counts the protocol's requirements in the source and compares the
-/// count with `everyMember` plus the explicitly tested `fallbackMembers`, so a requirement
-/// added to the contract cannot be left out of here.
 @MainActor
 enum MailSourceProbe {
 
-    /// The name each default reports under, member for member, in the protocol's order.
     nonisolated static let everyMember: Set<String> = [
         "activate()", "setVisible(_:)",
         "accounts", "canCompose", "supportsScheduledSend", "supportsAccountSwitching", "observeAccounts(_:)", "observePlaces(_:)", "cachedFirstPage(_:)",
@@ -49,15 +27,10 @@ enum MailSourceProbe {
         "observeEvents(_:)",
     ]
 
-    /// These requirements have complete, intentional defaults for sources without provider versions,
-    /// background downloads, or a raw diagnostic store.
-    /// They are exercised below but do not report an unfinished implementation.
     nonisolated static let fallbackMembers: Set<String> = [
-        "syncProgress", "reportHTML(_:)", "addAttachment(_:to:basedOn:)", "removeAttachment(_:from:basedOn:)"
+        "syncProgress", "reportHTML(_:)", "body(_:onOpening:)", "addAttachment(_:to:basedOn:)", "removeAttachment(_:from:basedOn:)"
     ]
 
-    /// The defaults `source` still reaches when every member is called: all of `everyMember`
-    /// for a source that has built nothing, none for one that is finished.
     static func defaultsReached(by source: MailSource) async -> Set<String> {
         MailNotYet.reset()
         await touchEveryMember(of: source)
@@ -66,12 +39,6 @@ enum MailSourceProbe {
         return reached
     }
 
-    /// One call of each of the protocol's members, through the protocol.
-    ///
-    /// **Only ever on a source over a throwaway store and a pretend Gmail.** It is not a
-    /// read-only tour: it sends, discards, forgets a permission and removes downloaded mail,
-    /// because those are members too. The arguments name things that do not exist, so a real
-    /// source has nothing to act on — but that is a courtesy, not the safeguard.
     static func touchEveryMember(of source: MailSource) async {
         let account = "probe@example.com"
         let conversation = MailConversationID(account: account, thread: "probe-thread")
@@ -83,11 +50,9 @@ enum MailSourceProbe {
         let picture = URL(string: "https://example.com/probe.png")!
         let receipt = MailReceipt(sequence: 0, count: 0)
 
-        // Life.
         source.activate()
         source.setVisible(false)
 
-        // Reads.
         _ = source.accounts
         _ = source.canCompose
         _ = source.supportsScheduledSend
@@ -105,6 +70,7 @@ enum MailSourceProbe {
         _ = source.cachedFirstPage(inbox)
         _ = await source.conversation(conversation)
         _ = await source.body(message)
+        _ = await source.body(message, onOpening: { _ in })
         _ = try? await source.originalHTML(message)
         _ = try? await source.reportHTML(message)
         _ = await source.resource(picture, for: message, presentation: .warming)
@@ -119,13 +85,11 @@ enum MailSourceProbe {
         _ = source.attachmentProgress(attachment)
         _ = await source.storageUsed()
 
-        // Changes to conversations.
         source.apply(.read(true), to: .conversations([conversation]))
         source.undo(receipt)
         source.retry(receipt)
         source.discard(receipt)
 
-        // Drafts and sending.
         let made = await source.newDraft(.new(account: account))
         source.save(made)
         _ = await source.addAttachment(URL(fileURLWithPath: "/dev/null"), to: draft)
@@ -144,10 +108,8 @@ enum MailSourceProbe {
         _ = source.hasUnfinishedSends
         await source.finishSends(within: 0)
 
-        // Questions.
         source.answer(MailQuestion.ID(raw: "probe-question"), .acknowledge)
 
-        // Fetching.
         source.checkNow()
         _ = source.syncLimit
         source.setSyncLimit(.sixMonths)
@@ -161,7 +123,6 @@ enum MailSourceProbe {
         _ = await source.pictureRules()
         source.removePictureRule(.domain("example.com"))
 
-        // Accounts, splits, labels.
         _ = await source.requestPermission(account: account)
         source.saveSplits([])
         _ = source.createLabel(named: "probe", account: account)

@@ -1,8 +1,3 @@
-// The booking pages (docs/design/BOOKING.md §12, Service/src/booking/CONTRACT.md). Each render
-// function takes a plain view and returns { status, headers, html }: server-rendered in the
-// guest's zone, the CSS and script inline, two preloaded fonts, nothing else from us. The only
-// outside script is Turnstile, loaded after the page has painted.
-
 import { kit } from "./kit.js";
 import { CSS } from "./style.js";
 import { HEAD, SCRIPTS } from "./scripts.gen.js";
@@ -13,7 +8,6 @@ const { esc, href } = K;
 const TURNSTILE = "https://challenges.cloudflare.com";
 const FONTS = ["/book/fonts/IBMPlexMono-400.woff2", "/book/fonts/IBMPlexMono-700.woff2"];
 
-// Compact inline artwork keeps booking pages self-contained.
 import { LOGO, ICON } from "./brand.gen.js";
 
 function nonce() {
@@ -21,7 +15,6 @@ function nonce() {
   return btoa(String.fromCharCode(...b)).replace(/=+$/, "");
 }
 
-/** The security headers every page carries. */
 export function headers(n, extra = {}) {
   return {
     "content-type": "text/html; charset=utf-8",
@@ -48,7 +41,6 @@ export function headers(n, extra = {}) {
   };
 }
 
-/** JSON that is safe inside <script type="application/json">. */
 export const jsonData = (value) => JSON.stringify(value)
   .replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026")
   .replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
@@ -62,23 +54,17 @@ function localeOf(view) {
     return "en-US";
   }
 }
-// The words are English; an English locale names its variant (en-GB), any other is plain "en".
 const langOf = (loc) => (/^en(-|$)/i.test(loc || "") ? loc : "en");
 const known = (g) => g && g.state && g.state !== "none" && g.email && (g.name || g.state === "verified") ? g : null;
 const t = (iso, f, z, loc, now) => {
   const ms = Date.parse(iso);
-  const text = `${f === "w" ? `${K.when(ms, z, loc, now)} ` : `${K.day(ms, z, loc)}, `}${K.time(ms, z, loc)}`;   // "w": today 3:00 pm; "dt": Tue, Oct 21, 3:00 pm
+  const text = `${f === "w" ? `${K.when(ms, z, loc, now)} ` : `${K.day(ms, z, loc)}, `}${K.time(ms, z, loc)}`;
   return `<time datetime="${esc(new Date(ms).toISOString())}" data-f="${f}">${esc(text)}</time>`;
 };
-/** "30 min · Google Meet": the type and where. */
 const metaLine = (type) => [`${type.minutes} min`, ...(type.places || []).map((p) => p.label).filter(Boolean)].filter(Boolean).map(esc).join(" · ");
-/** Who the time is with, over the title, as Calendly and Cal.com lead with the host. A host with no
- * name has no line: the handle is an address, never shown as a name. */
 const hostLine = (host) => (host?.name ? `<p class="host">${esc(host.name)}</p>` : "");
 const zoneLink = (z, label = "Change") =>
   `<p class="zone"><span data-zn>${esc(K.zoneName(z))}</span> · <button type="button" class="lk" id="zc" aria-label="Change time zone">${label}</button></p>`;
-/** The zone picker, with the major cities in order of their offset now; the script adds this device's
- * zone and the host's above them, and searches everything else. */
 function zonesDialog(now) {
   const off = (z) => { const m = K.offset(now, z), a = Math.abs(m); return { m, o: `GMT${m ? `${m < 0 ? "-" : "+"}${Math.floor(a / 60)}${a % 60 ? `:${String(a % 60).padStart(2, "0")}` : ""}` : ""}` }; };
   const list = MAJOR.map((z) => ({ z, ...off(z) })).sort((a, b) => a.m - b.m)
@@ -89,7 +75,6 @@ function zonesDialog(now) {
 const SHEET = `<dialog id="sheet" aria-labelledby="card-t"></dialog>`;
 const page = (handle, slug) => `/${encodeURIComponent(handle || "")}/${encodeURIComponent(slug || "")}`;
 
-/** Verified guests see their next time; any recognised guest sees who is booking. */
 function nextTime(guest, now) {
   const g = known(guest);
   return g && g.state === "verified" ? (g.upcoming || []).filter((u) => Date.parse(u.end || u.start) > now).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0] || null : null;
@@ -105,16 +90,12 @@ function footer(guest) {
   return `<footer><a class="brand" href="https://bananatheapp.com">${LOGO}Banana</a><a class="lk" href="/source">Source code</a>${known(guest) ? '<a class="lk" href="/b/forget">Forget me</a>' : ""}</footer>`;
 }
 
-/** The days: one month at a time, on every width. */
 const dayPicker = (ds, sel, loc) => `<div class="cal" id="cal" role="group" aria-label="Days">${K.cal(ds, sel, loc)}</div>`;
-/** The day's times: two to a row on a phone, three from 768 px, four from 1024 px; the height is
- * set from the count so nothing moves as it fills. */
 const timesGrid = (d, z, loc, cur) => {
   const n = d ? d.s.length : 1;
   return `<div class="grid" id="grid" role="group" aria-labelledby="day" style="--r2:${Math.ceil(n / 2)};--r:${Math.ceil(n / 3)};--r4:${Math.ceil(n / 4)}">${K.grid(d, z, loc, cur)}</div>`;
 };
 
-/** The whole document around a page's body. */
 function shell({ title, body, data, zone, loc, status = 200, extra = {}, head = "", started }) {
   const n = nonce();
   const html = `<!doctype html><html lang="${esc(langOf(loc))}"${zone ? ` data-z="${esc(zone)}" data-l="${esc(loc)}"` : ""}><head><meta charset="utf-8">` +
@@ -131,9 +112,6 @@ function shell({ title, body, data, zone, loc, status = 200, extra = {}, head = 
 
 const typeData = (type) => ({ slug: type.slug, title: type.title, minutes: type.minutes, places: type.places || [], hostZone: type.hostZone });
 
-// ---------- the pages ----------
-
-/** GET /<handle> with several types: one row each, with its next time. */
 export function profile(view) {
   const started = Date.now(), now = Date.now();
   const { host = {}, types = [], guest = null } = view || {};
@@ -148,7 +126,6 @@ export function profile(view) {
     data: { p: "profile", z, l: loc, h: { name: host.name, handle: host.handle }, ty: { hostZone: types[0]?.hostZone }, za: ALIASES } });
 }
 
-/** The times: Soonest first, then the days and the day's times, in the guest's zone. */
 export function times(view) {
   const started = Date.now(), now = Date.now();
   const { host = {}, type = {}, slots = [], guest = null, turnstileSiteKey = null, connect = null, busy = null, csrf = "", canEmail = true } = view || {};
@@ -175,8 +152,6 @@ export function times(view) {
   });
 }
 
-/** The booking form, as a <template> the script fills in: name, email, the place only when there is
- * a choice, the phone only where the host calls them, the note folded away, Turnstile above Book. */
 function bookForm(type) {
   const places = type.places || [];
   const field = (name, label, attrs) => `<label${name === "phone" ? ' id="pl"' : ""}>${label}<input name="${name}" ${attrs} aria-describedby="e-${name}"><span class="err" id="e-${name}" hidden></span></label>`;
@@ -189,7 +164,6 @@ function bookForm(type) {
     `<p class="err" id="e-all" role="alert" hidden></p><div id="ts2"></div><button class="btn book">Book</button></form></template>`;
 }
 
-/** After a booking: the same card the sheet shows, as a page. */
 export function confirmed(view) {
   const started = Date.now(), now = Date.now();
   const { host = {}, type = {}, booking = {}, guest = null, csrf = "", canEmail = true } = view || {};
@@ -203,7 +177,6 @@ export function confirmed(view) {
       c: csrf, u: { undo: "/b/undo" }, bye } });
 }
 
-/** /m/<id>.<sig>: the time they have, other times to move to with one tap, and cancel. */
 export function manage(view) {
   const started = Date.now(), now = Date.now();
   const { host = {}, type = {}, booking = {}, slots = [], guest = null, csrf = "", canEmail = true } = view || {};
@@ -212,8 +185,6 @@ export function manage(view) {
   const starts = [...new Set([...slots.map((s) => Date.parse(s.start)), cur].filter((s) => Number.isFinite(s) && s > now))].sort((a, b) => a - b);
   const ds = K.days(starts, z), first = ds.find((d) => d.s.includes(cur)) || ds[0];
   const url = String(booking.manageUrl || "");
-  // Like the times page: on a phone the card, the month and the times in one column; wider, the
-  // card and the month on the left, the times and Cancel on the right.
   const side = `<div class="side">${hostLine(host)}<h1>${esc(type.title)}</h1><p class="meta">${metaLine(type)}</p>` +
     `<div class="sh card panel" id="mine" data-rl>${K.card({ booking, zone: z, loc, host, type, head: "Your time", mail: canEmail !== false })}</div><div data-rl>${dayPicker(ds, first?.k, loc)}</div></div>`;
   const main = `<div><section class="sec" id="change" data-rl><div class="row"><h2 id="day">${first ? esc(K.dayName(first.k, loc)) : ""}</h2>${zoneLink(z)}</div>` +
@@ -229,7 +200,6 @@ export function manage(view) {
   });
 }
 
-/** After a cancel. */
 export function cancelled(view) {
   const started = Date.now(), now = Date.now();
   const { host = {}, type = {}, booking = {} } = view || {};
@@ -239,20 +209,17 @@ export function cancelled(view) {
   return shell({ title: "Cancelled", body, zone: z, loc, started, extra: { "cache-control": "no-store" }, data: { p: "cancelled", z, l: loc } });
 }
 
-/** A type turned off, or the host's Google link refused. */
 export function notTaking(view) {
   const host = view?.host || {};
   const body = `<main class="w narrow"><h1>${esc(K.firstName(host.name) || "This person")} isn't taking bookings right now</h1></main>${footer(null)}`;
   return shell({ title: host.name || "Not taking bookings", body, started: Date.now() });
 }
 
-/** Any bad handle, slug or manage link. */
 export function notFound() {
   const body = `<main class="w narrow"><h1>Nothing here</h1><p class="meta">Check the link.</p></main>${footer(null)}`;
   return shell({ title: "Nothing here", body, status: 404, started: Date.now() });
 }
 
-/** The 6-digit code: one field (paste and AutoFill work), drawn as six boxes. */
 export function code(view) {
   const { email = "", csrf = "", returnTo = null, turnstileSiteKey = null } = view || {};
   const body = `<main class="w narrow"><h1>Check your email</h1><p class="meta">Code sent to ${esc(email)}</p>` +
@@ -264,7 +231,6 @@ export function code(view) {
     data: { p: "code", email, c: csrf, ts: turnstileSiteKey || null, u: { verify: "/b/code/verify", code: "/b/code", ret } } });
 }
 
-/** Forget me: what it costs, in one line, and the button. */
 export function forget(view) {
   const { guest = null, upcomingCount = 0, csrf = "" } = view || {};
   const n = Number(upcomingCount) || 0;

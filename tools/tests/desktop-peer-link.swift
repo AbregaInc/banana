@@ -58,7 +58,6 @@ struct DesktopPeerLinkTest {
             precondition(invalid == nil)
         }
 
-        // Streaming response and chunk frame round-trip + AAD isolation checks.
         let statusChunk = DesktopPeerLink.Response(payload: "Loading model…", error: nil, kind: "status")
         let deltaChunk = DesktopPeerLink.Response(payload: "Hello", error: nil, kind: "delta")
         let finalChunk = DesktopPeerLink.Response(payload: "Hello world", error: nil, kind: "final")
@@ -73,7 +72,6 @@ struct DesktopPeerLinkTest {
         precondition((try? DesktopCloudRelay.openChunk(frame: sealedChunk, id: DesktopCloudRelay.nonce(), challenge: challenge, pairing: pairing)) == nil)
         precondition((try? DesktopCloudRelay.openChunk(frame: sealedChunk, id: requestID, challenge: DesktopCloudRelay.nonce(), pairing: pairing)) == nil)
         precondition((try? DesktopCloudRelay.openChunk(frame: sealedChunk, id: requestID, challenge: challenge, pairing: DesktopPeerLink.Pairing())) == nil)
-        // A sealed chunk cannot open as a terminal response (context AAD differs and prefix byte differs).
         precondition((try? DesktopCloudRelay.open(DesktopPeerLink.Response.self, frame: sealedChunk, id: requestID, challenge: challenge, pairing: pairing, response: true)) == nil)
 
         let listener = try NWListener(using: pairing.parameters())
@@ -95,7 +93,6 @@ struct DesktopPeerLinkTest {
                     precondition(request.version == 1 && request.operation == "test.echo.v1")
                     try await DesktopPeerLink.send(DesktopPeerLink.Response(payload: request.payload, error: nil), to: connection)
                 } catch {
-                    // The wrong pairing never reaches the application protocol.
                 }
             }
         }

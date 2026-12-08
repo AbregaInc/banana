@@ -1,17 +1,8 @@
 #!/bin/bash
-# Check unreleased modules, the modules a build leaves out, Apple-silicon-only Mac apps, and
-# required Watch slices.
-#
-#   tools/check-release.sh <path to .xcarchive, .app or .ipa folder>
-#
-# AI may ship in signed application channels. Email ships only in the dedicated direct Beta app.
-# Verify resources and native implementation markers before exporting.
-# Archives made in Xcode run this check from local-feature-resources.sh too.
 set -e
 target="${1:?usage: $0 <.xcarchive | .app | folder>}"
 [ -e "$target" ] || { echo "No such path: $target"; exit 2; }
 
-# Derive channel permissions from the actual bundle identity and feed.
 ai_allowed=0
 email_allowed=0
 primary_apps=()
@@ -52,8 +43,6 @@ while IFS= read -r -d '' marker; do
   done < "$marker"
 done < <(find "$target" -name banana-local-features.txt -print0)
 
-# The local feature build phase runs before runtime embedding. Check the sealed Mac
-# archive for the exact inherited sandbox entitlements required by Apple.
 if [[ "$target" == *.xcarchive && "${#primary_apps[@]}" -eq 1 && "${channel:-}" =~ ^(testflight|appstore)$ ]]; then
   for runtime in "${primary_apps[0]}/Contents/Resources/PiRuntime" "${primary_apps[0]}/Contents/Resources/MlxServe"; do
   if [ -d "$runtime" ]; then
@@ -78,9 +67,6 @@ sys.exit(not isinstance(entitlements, dict) or set(entitlements) != expected
   done
 fi
 
-# Reproducible builds: Core ML's compiler writes a model's user-defined metadata in a different
-# order on every build, so a model with more than one entry makes every build differ. Keep such
-# provenance beside the model (docs/publication/voice-model-provenance.json does).
 while IFS= read -r -d '' metadata; do
   entries=$(python3 -c 'import json,sys; print(max([len(m.get("userDefinedMetadata") or {}) for m in json.load(open(sys.argv[1]))] or [0]))' "$metadata")
   if [ "$entries" -gt 1 ]; then
@@ -89,9 +75,6 @@ while IFS= read -r -d '' metadata; do
   fi
 done < <(find "$target" -path '*.mlmodelc/metadata.json' -print0)
 
-# Check nested apps and extensions before export. A global arm64 override also affects
-# Watch targets, which still need arm64_32 when supporting watchOS versions before 27.
-# Native Mac applications are Apple-silicon-only, including with command-line overrides.
 while IFS= read -r -d '' app; do
   flat_info="$app/Info.plist"
   if [ -f "$flat_info" ]; then
@@ -112,7 +95,6 @@ while IFS= read -r -d '' app; do
   fi
   info="$app/Contents/Info.plist"
   [ -f "$info" ] || continue   # iOS and Watch apps have a flat bundle layout.
-  # Sparkle's upstream updater helper is universal; the first-party Mac app stays arm64.
   bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")
   case "$bundle_id" in org.sparkle-project.Sparkle.Updater) continue ;; esac
   executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
@@ -124,7 +106,6 @@ while IFS= read -r -d '' app; do
   fi
 done < <(find "$target" -type d \( -name '*.app' -o -name '*.appex' \) -print0)
 
-# What only an unreleased build carries.
 patterns=''
 if [ "$ai_allowed" -ne 1 ]; then
 patterns="banana-local-ai-built-in
@@ -142,12 +123,9 @@ fi
 
 found=0
 checked=0
-# Every Mach-O file in the bundle: the app, its dylibs, the Watch app, the widgets.
 while IFS= read -r -d '' file; do
   file "$file" | grep -q "Mach-O" || continue
   checked=$((checked + 1))
-  # These weak Foundation imports crash on the review's early 27.2 runtime.
-  # Check every image, including dependencies and embedded extension executables.
   imports=$(xcrun nm -u "$file" 2>/dev/null)
   if grep -Eq '_\$s10Foundation4DateV2(ge|le)oiySbAC_ACtFZ' <<< "$imports"; then
     echo "Not for Apple: runtime-unsafe Foundation Date comparison import in $file"
@@ -172,8 +150,4 @@ if [ "$found" -ne 0 ]; then
 fi
 echo "OK: release checks passed for $checked executable(s) under $target"
 
-# The modules the app's BananaModules leaves out: none of their code, frameworks, entitlements,
-# Info.plist keys, background modes, task identifiers, URL schemes or embedded targets
-# (Config/Modules.json). The App Store app leaves out every module but those
-# BANANA_APP_STORE_MODULES lists; Stable leaves out Email.
 python3 "$(dirname "$0")/modules/modules.py" check "$target"

@@ -1,9 +1,6 @@
 #if BANANA_MODULE_FOOD
 import SwiftUI
 
-/// What you said a meal was, as something you can change: the words under a photo meal waiting
-/// to be logged, tapped to edit. New words estimate it again — your words win over the photo — and
-/// the toast's Undo puts back the words and the estimate it had.
 struct MealWordsButton: View {
     let item: MealInboxItem
     @State private var editing = false
@@ -14,7 +11,6 @@ struct MealWordsButton: View {
                 if item.trimmedNote.isEmpty {
                     Label("Say what it was", systemImage: "text.bubble")
                 } else {
-                    // The pencil follows the last word, however the words wrap.
                     (Text("\u{201C}\(item.trimmedNote)\u{201D} ") + Text(Image(systemName: "pencil")))
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
@@ -85,7 +81,6 @@ struct MealWordsEditor: View {
                 }
             }
         } else if item.state == .proposed || item.state == .failed {
-            // The same words: just estimate it again.
             inbox.retry(item.id)
         }
         dismiss()

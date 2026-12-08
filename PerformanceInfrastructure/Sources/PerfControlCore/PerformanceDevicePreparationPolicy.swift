@@ -13,9 +13,6 @@ public enum PerformanceDevicePreparationPolicyError: Error, Equatable, Sendable 
 }
 
 public enum PerformanceDevicePreparationPolicy {
-    /// Make the physical-device tradeoff explicit. A personal device is supported only for the
-    /// silent scenarios: the instrumented build is installed in place, but no audio fixture is
-    /// copied and the playback graph is never started.
     public static func validate(
         scenarioID: String,
         hasAudioFixture: Bool,

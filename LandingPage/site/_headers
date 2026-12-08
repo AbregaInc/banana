@@ -61,6 +61,9 @@
 /compare/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/compare/>; rel="canonical"
+/blog/building-my-own-agent-harness/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/blog/building-my-own-agent-harness/>; rel="canonical"
 /blog/optimizing-calendar-rendering-with-ai/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/blog/optimizing-calendar-rendering-with-ai/>; rel="canonical"

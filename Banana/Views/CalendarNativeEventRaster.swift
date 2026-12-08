@@ -2,8 +2,6 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-/// Event artwork only: the collection cell retains hit testing, editing and accessibility.
-/// Resolve platform colors/fonts/symbol images before entering this worker-local renderer.
 enum CalendarNativeEventRaster {
     struct Text {
         let value: NSAttributedString
@@ -52,9 +50,6 @@ enum CalendarNativeEventRaster {
         return image
     }
 
-    /// Draw the same artwork into a caller-owned top-left/y-down canvas. Oversized cells
-    /// use the host's drawing surface instead of allocating an over-budget cached CGImage.
-    /// Framework backing-store memory is separate and requires device measurement.
     static func draw(_ request: Request, in context: CGContext) {
         let size = request.size
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
@@ -81,7 +76,6 @@ enum CalendarNativeEventRaster {
             }
         }
         if request.redacted && request.textVisible {
-            // Fixed geometry: neither the text nor its length leaks through redacted images.
             let inset: CGFloat = 8 + (request.ribbons.count > 1 ? 9 : 0)
             let available = max(0, size.width - inset - 4)
             for (index, fraction) in [CGFloat(0.8), 0.6, 0.7].enumerated() {
@@ -131,7 +125,6 @@ enum CalendarNativeEventRaster {
                 context.strokePath(); context.restoreGState()
             }
             y += title.height + 1
-            // Metadata uses the full content width, independently of title icon indentation.
             let metaX: CGFloat = request.rightToLeft ? 4 : inset
             let metaWidth = max(0, size.width - inset - 4)
             for (index, text) in [request.subtitle, request.location].enumerated() {

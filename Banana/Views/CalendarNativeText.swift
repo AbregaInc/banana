@@ -1,9 +1,6 @@
 import CoreText
 import Foundation
 
-/// Worker-local Core Text layout for the production event adapter. Unlike the prototype's
-/// single glyph line, this preserves contextual wrapping, fallback fonts and color emoji.
-/// Create and draw on the same preparation worker; only the resulting CGImage crosses queues.
 struct CalendarNativeText {
     struct Line {
         let value: CTLine
@@ -38,7 +35,6 @@ struct CalendarNativeText {
                     ? tail : tail.attributedSubstring(from: NSRange(location: 0, length: hardBreak.location)))
                 let ellipsis = NSAttributedString(string: "…",
                     attributes: text.attributes(at: offset, effectiveRange: nil))
-                // An explicit newline means content is omitted even when the first line fits.
                 if hardBreak.location != NSNotFound { suffix.append(ellipsis) }
                 let token = CTLineCreateWithAttributedString(ellipsis)
                 let full = CTLineCreateWithAttributedString(suffix)
@@ -57,7 +53,6 @@ struct CalendarNativeText {
         truncated = clipped || offset < text.length
     }
 
-    /// Draw in a top-left/y-down canvas. Clipping also handles widths narrower than ellipsis.
     func draw(in context: CGContext, rect: CGRect, rightAligned: Bool = false) {
         context.saveGState()
         defer { context.restoreGState() }

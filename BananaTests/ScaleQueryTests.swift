@@ -15,9 +15,13 @@ final class ScaleQueryTests: XCTestCase {
             let end = start.addingTimeInterval(100)
             let expected = rows.filter { $0.start < end && $0.end > start }.map(\.id).sorted()
             XCTAssertEqual(index.overlapping(from: start, to: end).map(\.id).sorted(), expected)
+            let started = rows.filter { start <= $0.start && $0.start < end }.sorted { $0.start < $1.start }
+            XCTAssertEqual(index.starting(from: start, to: end).map(\.id), started.map(\.id))
         }
         XCTAssertTrue(index.overlapping(from: base, to: base).isEmpty)
         XCTAssertTrue(index.overlapping(from: base, to: base.addingTimeInterval(-1)).isEmpty)
+        XCTAssertTrue(index.starting(from: base, to: base).isEmpty)
+        XCTAssertTrue(index.starting(from: base, to: base.addingTimeInterval(-1)).isEmpty)
     }
 
     func testIntervalIndexKeepsSourceOrderForEqualStartsAndOwnsItsSnapshot() {
@@ -29,6 +33,7 @@ final class ScaleQueryTests: XCTestCase {
             let index = TimeRangeIndex(input, start: \.start, end: \.end)
             input.removeAll()
             XCTAssertEqual(index.overlapping(from: day, to: late.addingTimeInterval(2)).map(\.id), [4, 3, 1])
+            XCTAssertEqual(index.starting(from: day, to: late).map(\.id), [4, 3])
         }
     }
 
@@ -81,6 +86,11 @@ final class CalendarDayRangeTests: XCTestCase {
             let day = calendar.date(from: parts)!
             let range = CalendarDayRange(day: day, calendar: calendar)
             XCTAssertNotEqual(range.end.timeIntervalSince(range.start), 86_400)
+            let starts = [range.start.addingTimeInterval(-1), range.start, range.start.addingTimeInterval(3600),
+                          range.end.addingTimeInterval(-1), range.end]
+            let index = TimeRangeIndex(starts, start: { $0 }, end: { $0 })
+            XCTAssertEqual(Array(index.starting(from: range.start, to: range.end)),
+                           starts.filter { calendar.isDate($0, inSameDayAs: day) })
             for startOffset in [-86_400.0, -1, 0, 60, 82_800, 86_400, 90_000] {
                 let start = range.start.addingTimeInterval(startOffset)
                 for duration in [-60.0, 0, 60, 86_400, 172_800] {

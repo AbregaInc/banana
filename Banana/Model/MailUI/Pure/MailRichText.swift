@@ -1,30 +1,12 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The body he writes, between the two forms it has: the `AttributedString` the system's text
-/// editor holds, and the contract's `MailText` the draft keeps and the sender serialises
-/// (`MailBodyHTML`).
-///
-/// **What the editor holds.** `TextEditor` over an `AttributedString` edits bold, italic (as the
-/// `font`), underline and links, and keeps the selection and the typing attributes through them.
-/// It has no list or quote model: `PresentationIntent`, paragraph styles and `NSTextList` are kept
-/// and drawn as nothing. So **a list item and a quote line are lines that begin with their mark**:
-/// "• " or "- ", "1. ", ">". The mark is what he sees and edits; it is read back into a list item
-/// or a quote when the draft is made (`text`), and written back when the draft is opened
-/// (`attributed`). Nothing else about a line is kept: paragraphs are lines, and a blank line
-/// separates them.
 enum MailRichText {
 
-    /// What a bullet is written as when the editor is given one.
     static let bullet = "\u{2022} "
 
-    /// The font context that bold and italic are read through. The default one tells the traits of
-    /// a font as well as the view's does: they belong to the font, not to the environment.
     static let fonts = EnvironmentValues().fontResolutionContext
 
-    // MARK: - Marks
-
-    /// What a line begins with that makes it a list item or a quote.
     struct Mark: Equatable {
         enum Kind: Equatable {
             case bullet
@@ -32,12 +14,9 @@ enum MailRichText {
             case quote(Int)
         }
         var kind: Kind
-        /// How many characters the mark takes, white space after it included.
         var length: Int
     }
 
-    /// The mark a line begins with, if it has one: "• x" and "- x" are bullets, "3. x" is the third
-    /// of a numbered list (up to three digits), ">" is a quote and each further ">" a level deeper.
     static func mark(of line: String) -> Mark? {
         let characters = Array(line)
         guard let first = characters.first else { return nil }
@@ -72,11 +51,6 @@ enum MailRichText {
         return nil
     }
 
-    // MARK: - From the editor to the draft
-
-    /// The body as the draft keeps it: one block for each line, with the mark of a list item or a
-    /// quote read off the line, and the runs carrying bold, italic, underline and a safe link.
-    /// Nothing at all is no blocks.
     static func text(_ attributed: AttributedString) -> MailText {
         guard !attributed.characters.isEmpty else { return MailText(blocks: []) }
         var lines: [[MailTextRun]] = [[]]
@@ -84,7 +58,6 @@ enum MailRichText {
             let piece = String(attributed[run.range].characters)
                 .replacingOccurrences(of: "\r\n", with: "\n")
                 .replacingOccurrences(of: "\r", with: "\n")
-                // A picture pasted into the editor leaves the "object" character: it is no text.
                 .replacingOccurrences(of: "\u{FFFC}", with: "")
             let style = style(of: run)
             let link = MailBodyHTML.safeLink(run.link)
@@ -127,7 +100,6 @@ enum MailRichText {
         return MailTextBlock(kind: kind, runs: merged(dropping(mark.length, from: line)))
     }
 
-    /// The runs without their first `count` characters.
     private static func dropping(_ count: Int, from runs: [MailTextRun]) -> [MailTextRun] {
         var left = count
         var out: [MailTextRun] = []
@@ -144,7 +116,6 @@ enum MailRichText {
         return out
     }
 
-    /// Neighbours with one look are one run.
     private static func merged(_ runs: [MailTextRun]) -> [MailTextRun] {
         var out: [MailTextRun] = []
         for run in runs where !run.text.isEmpty {
@@ -158,10 +129,6 @@ enum MailRichText {
         return out
     }
 
-    // MARK: - From the draft to the editor
-
-    /// What the editor is given for a draft's body: each block a line, with its mark written in
-    /// front, and bold, italic, underline and links as the editor draws them.
     static func attributed(_ text: MailText) -> AttributedString {
         var out = AttributedString()
         var numbered = 0
@@ -212,15 +179,11 @@ private extension MailTextBlock {
     }
 }
 
-// MARK: - The two forms a message is sent in, from what the editor holds
-
 extension MailBodyHTML {
-    /// The edited text as clean HTML.
     static func html(from attributed: AttributedString) -> String {
         html(MailRichText.text(attributed))
     }
 
-    /// The edited text as plain text.
     static func plain(from attributed: AttributedString) -> String {
         plain(MailRichText.text(attributed))
     }

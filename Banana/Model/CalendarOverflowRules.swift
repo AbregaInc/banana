@@ -1,7 +1,5 @@
 import Foundation
 
-/// A display-only grouping. The caller supplies IDs omitted by its lane cap;
-/// every omitted event must remain reachable through one of these groups.
 enum CalendarOverflowRules {
     struct Item {
         let id: String
@@ -32,7 +30,6 @@ enum CalendarOverflowRules {
             result.append(Group(start: start, hidden: hidden.count, itemIDs: cluster.map(\.id)))
         }
         for item in sorted {
-            // Match CalendarLaneAllocator's displayed-minute overlap rule.
             if !cluster.isEmpty, clusterEnd.timeIntervalSince(item.start) < 60 {
                 appendCluster()
                 cluster.removeAll(keepingCapacity: true)

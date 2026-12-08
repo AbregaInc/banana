@@ -1,8 +1,6 @@
 import SwiftUI
 
 extension CalendarEventPaint {
-    /// Resolve app semantics before rendering. Rebuilding this value from the current snapshot
-    /// carries edits and provider/write state into both renderers without an ID-only cache.
     init(occurrence: Occurrence, tint: Color, ribbons: [Color], startText: String,
          timeRange: String, returnCaption: String?) {
         self.init(title: occurrence.title, start: occurrence.start, startText: startText,

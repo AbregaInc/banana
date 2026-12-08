@@ -1,9 +1,9 @@
 name: Cloud service
 on:
   pull_request:
-    paths: ['Service/**', 'Shared/LiveFilterRules.json', '.node-version', '.github/workflows/service.yml']
+    paths: ['Service/**', 'Shared/**', 'Banana/PrivacyInfo.xcprivacy', 'tools/app-store/app-privacy.md', 'tools/live-filter-tests/fixtures.json', '.node-version', '.github/workflows/service.yml']
   push:
-    paths: ['Service/**', 'Shared/LiveFilterRules.json', '.node-version', '.github/workflows/service.yml']
+    paths: ['Service/**', 'Shared/**', 'Banana/PrivacyInfo.xcprivacy', 'tools/app-store/app-privacy.md', 'tools/live-filter-tests/fixtures.json', '.node-version', '.github/workflows/service.yml']
 permissions:
   contents: read
 jobs:

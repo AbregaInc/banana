@@ -1,7 +1,5 @@
 import XCTest
 
-/// Who "Sam" is when an event is typed "Lunch with Sam" (`GuestDirectory`): favourites — the
-/// people you meet most, and whoever you picked for that name before — first.
 final class GuestDirectoryTests: XCTestCase {
     private let samLee = GuestPerson(email: "sam.lee@example.com", name: "Sam Lee", met: 6)
     private let samOrtiz = GuestPerson(email: "Sam.Ortiz@example.com", name: "Sam Ortiz", met: 1, inContacts: true)

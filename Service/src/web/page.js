@@ -1,14 +1,13 @@
-// A small shell; all personal content comes from authenticated, non-cacheable reads.
 export function page({ homePath = "/app/" } = {}) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#fbf6ea">
 <meta name="app-home" content="${homePath}">
 <title>Banana</title>
-<link rel="icon" href="/app/assets/favicon-48.png?v=dimensional82"><link rel="preload" href="/book/fonts/IBMPlexMono-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="/app/assets/favicon-48.png?v=cf254d244c07"><link rel="preload" href="/book/fonts/IBMPlexMono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app/assets/app.css"><script type="module" src="/app/assets/app.js"></script>
 </head><body><a class="skip" href="#main">Skip to content</a>
-<header class="topbar"><a class="brand" href="https://bananatheapp.com"><img src="/app/assets/mark.svg?v=dimensional82" width="30" height="30" alt="">Banana</a>
+<header class="topbar"><a class="brand" href="https://bananatheapp.com"><img src="/app/assets/mark.svg?v=cf254d244c07" width="30" height="30" alt="">Banana</a>
 <div id="account-controls" hidden><button class="text-button" id="refresh">Refresh</button><button class="text-button" id="signout">Sign out</button></div></header>
 <div id="login" hidden><main class="welcome" id="welcome"><h1 id="login-title">Sign in to Banana</h1><p id="login-description" hidden></p>
 <a class="button" id="google-signin" href="/app/auth/google">Continue with Google <span aria-hidden="true">↗</span></a><p class="fine" id="login-hint">Use a Google account connected to Banana or invited to a shared view.</p><p class="login-error" id="login-error" role="alert" hidden></p>

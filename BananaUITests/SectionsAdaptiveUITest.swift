@@ -23,9 +23,6 @@ final class SectionsAdaptiveUITest: XCTestCase {
     }
 
     func testWorkoutsPeriodControls() {
-        // The isolated --workout scene has no PageChromeHost to present Review.
-        // ControlRulesWalk covers entry from the real Workouts tab; use Review's
-        // existing fixture here to exercise its period controls and rotation.
         let app = launch(["--review", "--dummy-health"])
         let month = app.buttons["Month"].firstMatch
         XCTAssertTrue(month.waitForExistence(timeout: 5))
@@ -50,8 +47,6 @@ final class SectionsAdaptiveUITest: XCTestCase {
         app.terminate()
         app.launchArguments = ["--trends", "--dummy-health", "--disable-icloud", "--no-space-sync", "-onboardingCompleted", "YES"]
         app.launch()
-        // Historical span selection lives in Review now (covered above). All measures
-        // remains usable as its own landscape list rather than carrying a second picker.
         XCTAssertTrue(app.navigationBars["All measures"].waitForExistence(timeout: 20))
         let heart = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Resting HR")).firstMatch

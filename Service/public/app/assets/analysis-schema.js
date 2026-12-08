@@ -1,5 +1,3 @@
-// Versioned analysis contract shared by the UI, downloadable schema and importer.
-// All columns are scalar and nullable unless marked required. Dates are UTC ISO 8601.
 const col = (type, description, unit = null, references = null) => ({type,description,...(unit?{unit}:{}),...(references?{references}:{})});
 const text = description => col('string', description);
 const date = description => col('string', description, 'ISO 8601 UTC');

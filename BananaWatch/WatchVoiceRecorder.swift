@@ -2,15 +2,6 @@ import Foundation
 import AVFoundation
 import WatchConnectivity
 
-/// Records a voice note ON THE WATCH, and coordinates the podcast.
-///
-/// The model (per the full device matrix): the device you press records locally. So the Watch
-/// records from its own input — the AirPods mic if they're paired to the Watch, the Watch's built-in
-/// mic otherwise — and it broadcasts to the phone so that whichever device is *playing* the podcast
-/// pauses. If the Watch itself is playing local audio, it pauses that too. When you stop, the audio
-/// (with what context the Watch has: the episode + timestamp if it was the one playing) is handed to
-/// the phone, which transcribes it and files it in Reminders. No phone present? WatchConnectivity
-/// queues the transfer until there is one — so a watch-only run still captures the note.
 @MainActor
 final class WatchVoiceRecorder: NSObject, ObservableObject {
     static let shared = WatchVoiceRecorder()
@@ -22,14 +13,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
     private var resumeLocalAudio = false
     private var diagnosticSpan: DiagnosticSpan?
 
-    /// Record on whichever device holds the audio route, wherever this is pressed.
-    ///
-    /// The AirPods (the good mic) are bonded to ONE device — the one playing. So:
-    ///  • Watch is playing → record here (AirPods are on the Watch).
-    ///  • Phone is playing → the PHONE records (AirPods are on the phone); we're just the trigger.
-    ///  • Nothing playing → record here (a standalone note, e.g. a journal).
     func toggle() {
-        // Already recording somewhere → stop it.
         if isRecording { stop(); return }
         if let diagnosticSpan {
             let sent = WatchPhoneRemote.shared.send(
@@ -48,7 +32,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         }
 
         if WatchAudioPlayer.shared.isPlaying {
-            start()                                                   // Watch has the route
+            start()
         } else if WatchPhoneRemote.shared.isActive && WatchPhoneRemote.shared.isPlaying {
             let trace = DiagnosticJournal.shared.startSpan(
                 "voiceNote.remoteCommand",
@@ -65,11 +49,10 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
                 diagnosticSpan = nil
             }
         } else {
-            start()                                                   // standalone note
+            start()
         }
     }
 
-    /// True if a note is being recorded either here or on the phone (for the button's state).
     var anyRecording: Bool {
         isRecording || diagnosticSpan != nil || WatchPhoneRemote.shared.isRecordingNote
     }
@@ -103,7 +86,6 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
             "audio_session_active",
             attributes: Self.audioRouteAttributes())
 
-        // Pause whatever's playing: our own local audio, and — via the phone — a podcast on the phone.
         if WatchAudioPlayer.shared.isPlaying {
             resumeLocalAudio = true
             WatchAudioPlayer.shared.togglePlayPause()
@@ -147,9 +129,6 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         recorder = r
         startedAt = Date()
         isRecording = true
-        // No elapsed-time ticker here, deliberately. One used to run at 5 Hz updating a
-        // @Published `elapsed` that NOTHING displayed — re-rendering the active-workout screen
-        // (six metric tiles + pace math) five times a second for the length of every note.
     }
 
     func stop() {
@@ -161,7 +140,6 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         isRecording = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
 
-        // Resume what we paused.
         if resumeLocalAudio { WatchAudioPlayer.shared.togglePlayPause(); resumeLocalAudio = false }
         WatchPhoneRemote.shared.send("noteStop", parent: diagnosticSpan?.context)
 
@@ -201,8 +179,6 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
             return
         }
 
-        // Hand the note to the phone: audio + whatever context the Watch had (if it was the one
-        // playing). The phone attaches its own context instead when the phone was playing.
         var meta: [String: Any] = [
             "type": "voiceNote",
             "recordedAt": (startedAt ?? Date()).timeIntervalSince1970,
@@ -219,7 +195,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
             meta["timestamp"] = WatchAudioPlayer.shared.currentTime
         }
         if WCSession.isSupported() {
-            WCSession.default.transferFile(url, metadata: meta)   // queues until the phone is reachable
+            WCSession.default.transferFile(url, metadata: meta)
         }
         startedAt = nil
     }

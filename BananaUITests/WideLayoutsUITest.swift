@@ -1,7 +1,5 @@
 import XCTest
 
-/// Notes, Library, Routines and Settings on a screen with room: the list beside what it opens,
-/// a grid, a readable column. (Each was the phone's list stretched across an iPad.) iPad only.
 final class WideLayoutsUITest: XCTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "the wide arrangements need an iPad's width")
@@ -26,10 +24,7 @@ final class WideLayoutsUITest: XCTestCase {
 
     func testSettingsShowsItsPagesBesideItsList() {
         let app = launch(tab: "settings")
-        // The list and a page at once: on the phone a page is pushed over the list.
         XCTAssertTrue(app.staticTexts["Wake & bedtime"].waitForExistence(timeout: 10))
-        // The accounts page, open beside the list (its Connect button; the list's first row is
-        // now named after the page, "Accounts & calendars").
         let connect = NSPredicate(format: "label BEGINSWITH 'Connect Google'")
         XCTAssertTrue(app.buttons.matching(connect).firstMatch.exists
                       || app.staticTexts.matching(connect).firstMatch.exists)
@@ -42,12 +37,8 @@ final class WideLayoutsUITest: XCTestCase {
 
     func testNotesShowsTheListBesideTheNote() {
         let app = launch(tab: "notes")
-        // Adding is the toolbar's field (BOTTOM-BAR-SHELL.md); the list sits in its own column,
-        // beside the note and not over it. (A capture card and a "write instead" row were here:
-        // four ways in to two things.)
         XCTAssertTrue(app.plus("notes.add").waitForExistence(timeout: 10), "Notes has no way to add")
         XCTAssertFalse(app.staticTexts["Capture a thought"].exists)
-        // No empty pane with a second "New note" button: the newest note is open beside the list.
         XCTAssertFalse(app.staticTexts["No note open"].exists)
         XCTAssertFalse(app.buttons["New note"].exists)
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'notes.row.'")).firstMatch
@@ -57,12 +48,11 @@ final class WideLayoutsUITest: XCTestCase {
     }
 
     func testTheLibraryIsAGridOfShows() {
-        let app = launch(tab: "library", ["--routine-start-sample"])   // brings the sample shows in
+        let app = launch(tab: "library", ["--routine-start-sample"])
         let card = app.descendants(matching: .any).matching(identifier: "library.card").firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 12))
         let cards = app.descendants(matching: .any).matching(identifier: "library.card")
         XCTAssertGreaterThan(cards.count, 2)
-        // Side by side, not one under the other.
         XCTAssertEqual(cards.element(boundBy: 0).frame.minY, cards.element(boundBy: 1).frame.minY, accuracy: 2)
         XCTAssertLessThan(cards.element(boundBy: 0).frame.maxX, cards.element(boundBy: 1).frame.minX)
     }

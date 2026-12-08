@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Decode only the stable editor fields; retain the original journal row as evidence.
 struct MailLegacyDraft: Decodable {
     var content: StoredDraft
     var fromName: String?

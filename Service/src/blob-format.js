@@ -1,4 +1,3 @@
-// Prefix and record framing checks for the files written by the six native sync adapters.
 const ascii = new TextDecoder("latin1");
 function matches(type, bytes, size) {
   const header = ascii.decode(bytes);
@@ -39,8 +38,6 @@ export async function matchesBlobFormat(type, stream, size) {
         used += part.length;
       }
     } finally {
-      // A cloned request shares its source with the upload. Its cancellation settles
-      // once the other branch finishes, so it must not block the storage write.
       reader.cancel().catch(() => {});
       reader.releaseLock();
     }

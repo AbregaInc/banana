@@ -1,15 +1,6 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
-/// "Compared with your last 90 days" (spec §4.6) — reachable any time from the Mac, not only in
-/// the moment right after a workout. Builds the same `WorkoutReviewSubject` /
-/// `WorkoutReviewCoordinator.recentPeers` / `WorkoutComparisons.compute` pipeline
-/// `PostWorkoutReviewView` uses and renders the identical card layout, so the numbers here are
-/// byte-identical to what the phone shows.
-///
-/// Standalone — takes only the workout summary. `fitness`/`health`/`settings` arrive via the
-/// ambient environment the composing view (`WideWorkoutDetailView`, Package 7) already provides
-/// (or adds, for `health`, per spec §4.6).
 struct WorkoutComparisonCard: View {
     let workout: FitnessSessionSummary
 
@@ -31,7 +22,6 @@ struct WorkoutComparisonCard: View {
 
     var body: some View {
         let peers = self.peers
-        // Nothing to compare with: no card, rather than a note saying so.
         if !peers.isEmpty {
             card(peers)
         }

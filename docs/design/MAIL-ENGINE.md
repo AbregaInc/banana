@@ -4855,7 +4855,7 @@ enum MailBody: Equatable, Sendable {
     case text(MailText, quoteStartsAt: Int?, notices: [MailBodyNotice])
     /// `document` is a whole HTML document for one web view (10.5). It holds no script and no
     /// reachable remote reference; its pictures come only from `MailSource.resource`.
-    case designed(document: String, pictures: MailPictures, hasQuote: Bool,
+    indirect case designed(document: String, pictures: MailPictures, hasQuote: Bool,
                   plain: MailText, notices: [MailBodyNotice])
 }
 

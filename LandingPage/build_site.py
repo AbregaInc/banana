@@ -14,8 +14,10 @@ tools/app-store/brand.py. Existing social artwork is retained in assets/brand/.
 """
 from __future__ import annotations
 
-import shutil
+import hashlib
 from pathlib import Path
+import re
+import shutil
 
 from PIL import Image
 
@@ -24,9 +26,6 @@ ROOT = HERE.parent
 SHOTS = HERE / "assets/screenshots"
 OUT = HERE / "site/assets/img"
 
-# name on the site, source capture, width in pixels (twice the widest it is shown). The site shows
-# the calendar-only App Store build; swapping a picture is changing its source here and running
-# `python3 LandingPage/build_site.py captures`.
 CAPTURES = [
     ("phone-plan", "calendar-only/iphone/raw/01-plan.png", 780),
     ("ipad-plan", "calendar-only/ipad/raw/01-plan.png", 1500),
@@ -51,7 +50,6 @@ def mark() -> Image.Image:
 def icons(tile: Image.Image) -> None:
     for name, size in [("apple-touch-icon.png", 180), ("favicon-48.png", 48)]:
         target = OUT.parent.parent / name
-        # Touch icons use an opaque full-bleed tile; the OS supplies its corner mask.
         icon = Image.open(ROOT / "Brand/BananaAppIconMaster.png").convert("RGB")
         icon = icon.resize((size, size), Image.LANCZOS)
         icon.save(target)
@@ -61,15 +59,21 @@ def icons(tile: Image.Image) -> None:
 def cloud_brand() -> None:
     """Keep the production/beta cloud app's separate static assets on this same identity."""
     cloud = ROOT / "Service/public/app/assets"
-    # A small embedded image keeps SVG consumers cache-compatible without shipping a
-    # 1254px source raster for a 36px header mark.
-    import base64, io
-    tile = Image.open(ROOT / "Brand/BananaMascotReference.png").convert("RGBA").resize((192, 192), Image.LANCZOS)
-    encoded = io.BytesIO(); tile.save(encoded, "PNG", optimize=True)
-    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><image width="192" height="192" href="data:image/png;base64,' + base64.b64encode(encoded.getvalue()).decode() + '"/></svg>'
-    (cloud / "mark.svg").write_text(svg)
-    (HERE / "site/assets/img/banana-mark.svg").write_text(svg)
+    source = ROOT / "Brand/BananaMascot.svg"
+    shutil.copyfile(source, cloud / "mark.svg")
+    shutil.copyfile(source, HERE / "site/assets/img/banana-mark.svg")
     shutil.copy2(HERE / "site/favicon-48.png", cloud / "favicon-48.png")
+    version = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
+    icon_url = re.compile(
+        r"""(?<=["'])((?:/assets/img|/app/assets)?/(?:mark-192\.webp|(?:banana-)?mark\.svg|favicon-48\.png|apple-touch-icon\.png)\?v=)[\w.-]+"""
+    )
+    shells = [ROOT / "Service/src/web/page.js", *(HERE / "templates").glob("*.html"),
+              *(HERE / "site").rglob("*.html")]
+    for shell in shells:
+        content = shell.read_text()
+        updated = icon_url.sub(lambda match: match[1] + version, content)
+        if updated != content:
+            shell.write_text(updated)
 
 
 def social(tile: Image.Image) -> None:

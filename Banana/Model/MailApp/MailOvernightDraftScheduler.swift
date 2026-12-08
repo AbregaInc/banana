@@ -75,7 +75,6 @@ final class MailOvernightDraftScheduler: ObservableObject {
             invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider)
     }
 
-    /// The same pass is used by timer/wake callbacks and isolated store verification.
     @available(macOS 26.0, *)
     func runPass(night: MailDraftNight, source: MailLiveSource, isEditing: (MailConversationID) -> Bool,
                  invalidations: AnyPublisher<Void, Never>, moduleEnabled: () -> Bool, makeProvider: () -> (([String: Any]) async throws -> String),
@@ -83,8 +82,6 @@ final class MailOvernightDraftScheduler: ObservableObject {
         let suite = suiteName
         let clock = self.clock
         for account in accounts.sorted() {
-            // Store cursors and reviewed anchors per opted-in account. The same thread may
-            // receive a new message later tonight, so the receipt identifies the message.
             let cursors = defaults.dictionary(forKey: progressKey) as? [String: Data] ?? [:]
             var scan = MailOvernightScan.resume(cursors[account], night: night)
             if let next = scan.notBefore, clock() < next { continue }
@@ -108,8 +105,6 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     let addresses = Set(source.accounts.flatMap { $0.identities.map { $0.address.lowercased() } } + [account])
                     let body = await source.body(latest.id)
                     guard body != .notOnDevice else { continue }
-                    // Store definitive abstentions and successful reviews. A failed
-                    // generation or a changing editor leaves the anchor retryable.
                     func reviewed() { scan.processed.insert(latest.id); persist() }
                     let provider = makeProvider()
                     let decision = try await MailAutomaticReplyEligibility.decide(conversation, ownerAddresses: addresses,
@@ -125,8 +120,6 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     let recipients = MailReplyRules.recipients(for: .reply(to: anchor), original: latest, myAddresses: addresses)
                     guard !recipients.to.isEmpty else { reviewed(); continue }
                     let context = Self.context(conversation, latest: latest, identity: identity, recipients: recipients, body: body)
-                    // Overnight drafts think briefly. Questions, a note or a no-reply reason are kept
-                    // for the morning, under the same checks as a draft.
                     let run: MailAIRun
                     do {
                         let writer = makeWriter?() ?? MailAIModel.current()
@@ -135,17 +128,11 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     } catch is MailDraftAssistant.NeedsInput { reviewed(); continue }
                     catch is MailDraftPrompt.UnverifiedLink { reviewed(); continue }
                     guard enabled(), !isEditing(conversation.id) else { continue }
-                    // Reread through the local candidate path; opening a conversation would
-                    // also request calendar preview resources. The store then compares the
-                    // anchor and live draft state transactionally before creating anything.
                     guard let current = try await source.overnightConversation(conversation.id),
                           let last = current.messages.last,
                           last == latest, current.subject == conversation.subject else { continue }
                     let freshBody = await source.body(anchor)
                     guard enabled(), !isEditing(conversation.id), freshBody == body, MailAutomaticReplyEligibility.canRevalidate(current, ownerAddresses: addresses, body: freshBody, for: anchor) else { continue }
-                    // Published UI state belongs to the main actor; the store's transaction
-                    // runs off actor. Revoke this short-lived permit synchronously on a
-                    // module or editor transition while the conditional save is suspended.
                     let permit = OSAllocatedUnfairLock(initialState: true)
                     let observation = invalidations.sink { permit.withLock { $0 = false } }
                     defer { observation.cancel() }
@@ -170,7 +157,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     persist()
                 }
             } catch is CancellationError { return }
-            catch { continue } // A transient store or inference failure can retry in this window.
+            catch { continue }
         }
     }
 

@@ -1,6 +1,5 @@
 import XCTest
 
-/// Selection must survive iPad rotation, with creation actions reachable in both arrangements.
 final class NotesAdaptiveUITest: XCTestCase {
     private var app: XCUIApplication!
     private let second = "99A5F6E1-9D7D-4D98-A8EA-610EF6E13B02"
@@ -50,10 +49,10 @@ final class NotesAdaptiveUITest: XCTestCase {
         shot("notes-portrait-detail")
 
         if UIDevice.current.userInterfaceIdiom == .pad {
-            // Adding is the toolbar's field, tapped with nothing typed (BOTTOM-BAR-SHELL.md).
             let add = app.plus("notes.add")
             XCTAssertTrue(add.isHittable)
             add.tap()
+            app.tapShellAddIfShown()
             XCTAssertTrue(app.buttons["notes.write"].waitForExistence(timeout: 3))
             XCTAssertTrue(app.buttons["notes.capture"].exists)
             app.buttons["shell.field.clear"].firstMatch.tap()
@@ -74,6 +73,7 @@ final class NotesAdaptiveUITest: XCTestCase {
             let add = app.plus("notes.add")
             XCTAssertTrue(add.isHittable)
             add.tap()
+            app.tapShellAddIfShown()
             XCTAssertTrue(app.buttons["notes.write"].waitForExistence(timeout: 3))
             XCTAssertTrue(app.buttons["notes.capture"].exists)
             shot("notes-phone-list")
@@ -82,7 +82,7 @@ final class NotesAdaptiveUITest: XCTestCase {
 
     func testWrittenNoteUsesSharedTextEditorAndSaves() {
         let add = app.plus("notes.add")
-        XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 20)); add.tap(); app.tapShellAddIfShown()
         let write = app.buttons["notes.write"]
         XCTAssertTrue(write.waitForExistence(timeout: 5)); write.tap()
         let editor = app.textViews["notes.composer"]

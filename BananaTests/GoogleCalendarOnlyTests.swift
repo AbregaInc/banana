@@ -1,21 +1,11 @@
 import XCTest
 
-// The Google-only calendar layer, tested against real Calendar API payload shapes.
-//
-// These are the decisions that, when wrong, cost real availability: whether a block Banana wrote
-// reads back as a meeting (and gets mirrored again), whether an unreadable calendar can justify a
-// removal, whether a colleague's calendar receives blocks, and whether an Apple Calendar exclusion
-// survives the move to Google.
-
-// MARK: - Fixtures
-
 private let utc: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC")!
     return calendar
 }()
 
-/// One Google event, built as the API would send it and decoded through the real model.
 private func googleEvent(
     id: String,
     summary: String? = "Meeting",
@@ -84,8 +74,6 @@ private func window(_ events: [(calendar: String, event: GoogleEvent)]) -> Calen
         from: events.map { GoogleFetchedEvent(calendarID: $0.calendar, event: $0.event) },
         calendar: utc)
 }
-
-// MARK: - What a Google event means
 
 final class GoogleEventWindowTests: XCTestCase {
     func testHidingPrivateBusyEntriesPreservesAvailabilityAndDetailedEvents() {
@@ -175,7 +163,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertEqual(result.meetings.map(\.title), ["Busy"])
         XCTAssertEqual(result.meetings.first?.alsoOnCalendarIDs, [GoogleCalendarIDs.calendarInfoID("personal")])
         XCTAssertEqual(result.busyIntervals.count, 3)
-        // If the calendar is hidden, its copies cannot stand in for a visible one.
         let hidden = GoogleEventWindowBuilder.window(
             from: events.map { .init(calendarID: $0.0, event: $0.1) }, calendar: utc, ownedCalendarIDs: [],
             hiddenSharedAvailabilityCalendarIDs: ["fitness"])
@@ -219,8 +206,6 @@ final class GoogleEventWindowTests: XCTestCase {
     func testMirrorFoldsIntoItsOneVisibleSourceWhoeverOwnsEitherCalendar() {
         let dinner = ("personal", googleEvent(id: "dinner", summary: "Dinner", iCalUID: "uid"))
         let mirror = ("fitness", googleEvent(id: "busy", summary: "Busy", ownedBy: "banana", itemID: dinnerMirror))
-        // A writer copies what it can see, calendars shared with it included: the copy's owner
-        // need not own the original's calendar.
         for owners in [["personal": "one", "fitness": "two"], ["personal": "one"], ["fitness": "one"], [:]] {
             let result = sharedWindow([dinner, mirror], owners: owners)
             XCTAssertEqual(result.meetings.map(\.title), ["Dinner"], "\(owners)")
@@ -306,9 +291,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertTrue(primary.isOwnedByAccount)
     }
 
-    /// The account's own calendar is its primary, or one Google names it the data owner of.
-    /// Nothing else, whatever the role: owner is also what manage-sharing access grants, and a
-    /// group calendar (a household's or family's) has no data owner.
     func testOwnershipIsThePrimaryOrTheDataOwnerNeverTheRoleAlone() throws {
         func calendar(_ json: String) throws -> GoogleCalendar {
             var calendar = try JSONDecoder().decode(GoogleCalendar.self, from: Data(json.utf8))
@@ -400,7 +382,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertEqual(first.values.map(\.title), ["Dentist"], "someone else's availability must not set our wake time")
     }
 
-
     func testBusyMirroringKeepsRealAppointmentsAndExcludesFreeEvents() {
         let busy = window([("me@example.com", googleEvent(id: "real", summary: "Dentist"))])
         XCTAssertTrue(busy.meetings.first?.shouldMirrorBusyTime == true)
@@ -417,10 +398,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertEqual(GoogleCalendarIDs.rawEventRoute(from: result.meetings[0].eventID!)?.eventID, "a")
     }
 
-    /// The loop behind duplicate stacking: a block Banana wrote, read back as someone's meeting,
-    /// gets mirrored to every other calendar. A titled block ("Travel home", a task name on the
-    /// task calendar) is exactly what the placeholder filter does not catch — only the ownership
-    /// marker does.
     func testBananasOwnTitledBlockIsNeverAMeeting() {
         let block = googleEvent(id: "b", summary: "Travel home", ownedBy: "banana", itemID: "travel-42")
         let result = window([("me@example.com", block)])
@@ -432,8 +409,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertEqual(result.busyIntervals[0].appItemID, "travel-42")
     }
 
-    /// Our own block is never reused as "someone else already covers this" — that would stop
-    /// write-back from ever updating it.
     func testOwnBlocksAreNotReusableCoverageButForeignOnesAre() {
         let result = window([
             ("me@example.com", googleEvent(id: "own", summary: "Busy", ownedBy: "banana")),
@@ -678,8 +653,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertTrue(result.busyIntervals.isEmpty)
     }
 
-    /// A dinner marked "Show as: Free" is on your day but must never make you busy — and so never
-    /// gets a block written for it.
     func testAFreeEventShowsButIsNotBusy() {
         let result = window([("me@example.com",
                               googleEvent(id: "f", summary: "Dinner", transparency: "transparent"))])
@@ -688,7 +661,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertTrue(result.busyIntervals.isEmpty)
     }
 
-    /// A multi-day hotel stay is the location anchor for travel, but not a meeting.
     func testAnAllDayLocatedStayIsTravelNotAMeeting() {
         let stay = googleEvent(id: "h", summary: "Stay at The Hoxton",
                                allDay: ("2026-10-05", "2026-10-08"), location: "London")
@@ -700,8 +672,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertEqual(result.travelEvents[0].location, "London")
     }
 
-    /// An invitation the owner hasn't answered is someone else's words: it is not where the owner
-    /// is, so it never moves the booking hours. Answered, it counts.
     func testAnUnansweredInvitationIsNotTravel() {
         let flight = { (reply: String) in googleEvent(id: "f-\(reply)", summary: "Flight to Tokyo (NH 7)", location: "SFO",
                                                     myResponse: reply, attendees: 1) }
@@ -710,7 +680,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertEqual(window([("me@example.com", flight("tentative"))]).travelEvents.count, 1)
     }
 
-    /// The same invite reaching two of your accounts is one meeting, and the richer copy wins.
     func testTheSameMeetingOnTwoCalendarsAppearsOnce() {
         let bare = googleEvent(id: "x1", summary: "Board meeting")
         let rich = googleEvent(id: "x2", summary: "Board meeting", location: "HQ 4th floor",
@@ -718,7 +687,6 @@ final class GoogleEventWindowTests: XCTestCase {
         let result = window([("a@example.com", bare), ("b@example.com", rich)])
         XCTAssertEqual(result.meetings.count, 1)
         XCTAssertEqual(result.meetings[0].address, "HQ 4th floor")
-        // Both still occupy their own calendar's slot for coverage purposes.
         XCTAssertEqual(result.busyIntervals.count, 2)
     }
 
@@ -738,8 +706,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertEqual(result.meetings[0].platform, .zoom)
     }
 
-    /// Google adds a Meet link to any event with a guest. A doctor's appointment at a street
-    /// address shared with a partner got no travel time, because the link read as "a call".
     func testAStreetAddressIsSomewhereYouGoEvenWithAMeetLink() {
         let meet = "https://meet.google.com/abc-defg-hij"
         let appointment = googleEvent(id: "a", summary: "Dentist",
@@ -757,7 +723,6 @@ final class GoogleEventWindowTests: XCTestCase {
         }
     }
 
-    /// A travel block the phone wrote to three calendars is ONE block of occupancy on the Mac.
     func testSyncedTravelBlocksGroupAcrossCalendars() {
         let titled = googleEvent(id: "t1", summary: "Travel home", ownedBy: "banana", itemID: "travel-9")
         let mirror = googleEvent(id: "t2", summary: "Busy", ownedBy: "banana", itemID: "travel-9")
@@ -771,8 +736,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertEqual(result.syncedTravelBlocks[0].title, "Travel home")
     }
 
-    /// Each variant's reservation is kept apart: a fresh route is held to what this build already
-    /// reserved, never to another build's copy of the same trip.
     func testSyncedTravelBlocksKeepEachVariantsSpan() {
         let stable = googleEvent(id: "s", summary: "Travel to Gym", start: "2026-10-05T15:40:00Z",
                                  end: "2026-10-05T15:45:00Z", ownedBy: "banana", itemID: "travel-7")
@@ -800,8 +763,6 @@ final class GoogleEventWindowTests: XCTestCase {
         XCTAssertNil(GoogleEventWindowBuilder.ownership(of: googleEvent(id: "o")))
     }
 }
-
-// MARK: - Agenda helpers
 
 final class CalendarAgendaTests: XCTestCase {
 
@@ -842,8 +803,6 @@ final class CalendarAgendaTests: XCTestCase {
     }
 }
 
-// MARK: - Identity
-
 final class GoogleCalendarIDTests: XCTestCase {
     func testIDsRoundTripAndAreRecognisable() {
         let calendar = GoogleCalendarIDs.calendarInfoID("c_abc123@group.calendar.google.com")
@@ -858,13 +817,9 @@ final class GoogleCalendarIDTests: XCTestCase {
     }
 }
 
-// MARK: - Removal safety
-
 final class BlockRemovalGateTests: XCTestCase {
     private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    /// One pass is never enough, however healthy: every mass deletion so far came from a single
-    /// pass that saw less than was really there.
     func testOneHealthyPassOnlyStartsTheClock() {
         var gate = BlockRemovalGate()
         XCTAssertTrue(gate.review(unwanted: ["a"], sourcesHealthy: true, now: t0).isEmpty)
@@ -874,7 +829,6 @@ final class BlockRemovalGateTests: XCTestCase {
                                    now: t0.addingTimeInterval(BlockRemovalGate.confirmationDelay)), ["a"])
     }
 
-    /// A calendar we could not read is not a calendar with no meetings.
     func testAnUnhealthyPassConfirmsNothingAndForgetsNothing() {
         var gate = BlockRemovalGate()
         _ = gate.review(unwanted: ["a"], sourcesHealthy: true, now: t0)
@@ -886,7 +840,6 @@ final class BlockRemovalGateTests: XCTestCase {
                        "b was only seen unwanted once while healthy")
     }
 
-    /// The meeting came back (a blip, or an undo): the block is wanted again and its clock resets.
     func testABlockWantedAgainIsNoLongerPending() {
         var gate = BlockRemovalGate()
         _ = gate.review(unwanted: ["a"], sourcesHealthy: true, now: t0)
@@ -905,7 +858,6 @@ final class BlockRemovalGateTests: XCTestCase {
                                        now: t0.addingTimeInterval(120)), ["a"])
     }
 
-    /// 291 blocks disappearing is something to be asked about, not told about.
     func testLargeRemovalsAreHeld() {
         XCTAssertTrue(MassRemovalGuard.shouldHold(removing: 291, owned: 622))
         XCTAssertTrue(MassRemovalGuard.shouldHold(removing: 30, owned: 40))
@@ -916,8 +868,6 @@ final class BlockRemovalGateTests: XCTestCase {
     }
 }
 
-// MARK: - Destinations and exclusions
-
 final class WriteBackDestinationTests: XCTestCase {
     func testCleanupDoesNotClaimOtherPeoplesMarkedBlocks() {
         XCTAssertTrue(BusyBlockCleanupPolicy.mayDelete(calendarIsOwner: true, recordedEventID: nil, eventID: "copy"))
@@ -926,9 +876,6 @@ final class WriteBackDestinationTests: XCTestCase {
         XCTAssertTrue(BusyBlockCleanupPolicy.mayDelete(calendarIsOwner: false, recordedEventID: "our-copy", eventID: "our-copy"))
     }
 
-    /// A pass reads every writable calendar, a shared household calendar included, and the same
-    /// marker is on everyone's copies: on a calendar the account doesn't own, only copies this app
-    /// recorded or one of this person's accounts created are theirs to update or remove.
     func testOnSharedCalendarsOnlyThisPersonsCopiesAreOurs() {
         let accounts: Set<String> = ["noor@plan.example", "noor.work@plan.example"]
         func ours(_ owner: Bool, _ creator: String?, recorded: Set<String> = []) -> Bool {
@@ -957,8 +904,6 @@ final class WriteBackDestinationTests: XCTestCase {
         infoID: "google-calendar:colleague", titles: ["James Michado"],
         accountEmail: "bo@dewey.example", isOwner: false)
 
-    /// A colleague's calendar you can edit is off unless turned on: every block written to it
-    /// notifies everyone on it.
     func testSomeoneElsesCalendarIsOptIn() {
         let off = WriteBackDestinations.destinations(
             [mine, colleague], excludedIDs: [], excludedIdentities: [], includedShared: [])
@@ -975,8 +920,6 @@ final class WriteBackDestinationTests: XCTestCase {
         XCTAssertTrue(result.isEmpty)
     }
 
-    /// Exclusions made against Apple Calendar named the account the way Apple does: the address
-    /// on the Mac, the address's local part on the iPhone. Both must still exclude.
     func testAppleCalendarExclusionsCarryOver() {
         let fromMac = WriteBackDestinations.Identity(sourceTitle: "bbaker@gmail.example", calendarTitle: "Family")
         let fromPhone = WriteBackDestinations.Identity(sourceTitle: "Bbaker", calendarTitle: "family")
@@ -1005,10 +948,6 @@ final class WriteBackDestinationTests: XCTestCase {
     }
 }
 
-// MARK: - Token rejection
-
-/// Only an answer that means "this grant is dead" may mark an account as signed out. A bare 400
-/// used to be enough, which let a malformed request or a rate limit do it.
 final class GoogleTokenRejectionTests: XCTestCase {
 
     func testOnlyGrantAndClientErrorsAreRejections() {
@@ -1023,8 +962,6 @@ final class GoogleTokenRejectionTests: XCTestCase {
         XCTAssertFalse(GoogleTokenMinter.isCredentialRejection(status: 503, error: nil))
     }
 
-    /// Google's own words are kept, because they name the cause: an OAuth app still in Testing,
-    /// or a Workspace session-control policy.
     func testGooglesReasonIsKept() {
         let body = Data(#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#.utf8)
         let parsed = GoogleTokenMinter.OAuthError.parse(body)
@@ -1034,11 +971,6 @@ final class GoogleTokenRejectionTests: XCTestCase {
     }
 }
 
-// MARK: - Finding Apple-Calendar-written blocks in Google
-
-/// The ledger names each old block by its EventKit identifier, `<store>:<UID>`; Google keeps the
-/// same UID as the event's iCalUID. Matching them is how old blocks are taken over with no Apple
-/// Calendar access at all — and every way it could claim the wrong event must be refused.
 final class LegacyBlockMatcherTests: XCTestCase {
     private let ekID = "54AB09BE-4064-4E2F-8980-2AA33DE31274:FE8DC360-6565-40BC-BAB9-BF3D149FE97E"
     private let uid = "FE8DC360-6565-40BC-BAB9-BF3D149FE97E"
@@ -1066,7 +998,6 @@ final class LegacyBlockMatcherTests: XCTestCase {
                        .otherVariant)
     }
 
-    /// Banana's blocks never have guests. Something with guests is a real meeting, whatever the UID says.
     func testAnEventWithAttendeesIsNeverClaimed() {
         let idx = index([("me@example.com", googleEvent(id: "g1", attendees: 2, iCalUID: uid))])
         XCTAssertEqual(LegacyBlockMatcher.match(eventKitIdentifier: ekID, in: idx, variant: "banana"), .unsafe)
@@ -1078,7 +1009,6 @@ final class LegacyBlockMatcherTests: XCTestCase {
         XCTAssertEqual(LegacyBlockMatcher.match(eventKitIdentifier: ekID, in: idx, variant: "banana"), .unsafe)
     }
 
-    /// A calendar shared between two connected accounts lists the same event twice.
     func testTheSameEventSeenThroughTwoAccountsIsOneMatch() {
         let idx = index([("shared@group", googleEvent(id: "g1", iCalUID: uid)),
                          ("shared@group", googleEvent(id: "g1", iCalUID: uid))])
@@ -1093,8 +1023,6 @@ final class LegacyBlockMatcherTests: XCTestCase {
     }
 }
 
-/// The phone and the Mac must name the same task's block the same way, or each deletes the
-/// other's copy as unwanted.
 final class WriteBackItemIDTests: XCTestCase {
     func testATaskBlockIsNamedByTheSyncedReminderID() {
         XCTAssertEqual(WriteBackItemID.forOccurrence(id: "task:LOCAL-1", reminderID: "LOCAL-1",
@@ -1113,9 +1041,6 @@ final class WriteBackItemIDTests: XCTestCase {
     }
 }
 
-/// A calendar deleted in Google must stop being asked about — every read of it fails, and a failed
-/// read suspends all removals — but a calendar merely missing because its account is signed out
-/// must not be forgotten.
 final class VanishedCalendarTests: XCTestCase {
     func testADeletedCalendarIsForgottenWhenTheListIsComplete() {
         XCTAssertEqual(WriteBackDestinations.vanishedCalendars(
@@ -1131,7 +1056,6 @@ final class VanishedCalendarTests: XCTestCase {
     }
 }
 
-/// The Mac menu bar's headline and the "join next meeting" shortcut.
 final class MenuBarAgendaStateTests: XCTestCase {
     private let base = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private func meeting(_ title: String, from start: Double, to end: Double, link: Bool = false,
@@ -1157,13 +1081,11 @@ final class MenuBarAgendaStateTests: XCTestCase {
         XCTAssertEqual(MenuBarAgendaState.label(for: moment), "Review in 1h 15m")
     }
 
-    /// With a trip to make, the menu bar says when to leave, not when it starts.
     func testTheMenuBarLeadsWithLeavingWhenThereIsATrip() {
         let moment = MenuBarAgendaState.moment(in: [meeting("Lap Swim", from: 40, to: 85)], at: base)
         XCTAssertEqual(MenuBarAgendaState.label(for: moment, leaveBy: base.addingTimeInterval(15 * 60), now: base),
                        "Leave in 15m · Lap Swim")
         XCTAssertEqual(MenuBarAgendaState.label(for: moment, leaveBy: base, now: base), "Leave now · Lap Swim")
-        // An hour or more away, the meeting itself is the news.
         XCTAssertEqual(MenuBarAgendaState.label(for: moment, leaveBy: base.addingTimeInterval(2 * 3600), now: base),
                        "Lap Swim in 40m")
     }
@@ -1174,7 +1096,6 @@ final class MenuBarAgendaStateTests: XCTestCase {
         XCTAssertEqual(moment?.meeting.title, "Call")
     }
 
-    /// Join opens a meeting that has started or starts within the hour, and never one without a link.
     func testJoinPicksTheRightMeeting() {
         XCTAssertEqual(MenuBarAgendaState.joinable(in: [meeting("Call", from: 5, to: 30, link: true)], at: base)?.title, "Call")
         XCTAssertEqual(MenuBarAgendaState.joinable(in: [meeting("Call", from: -20, to: 30, link: true)], at: base)?.title, "Call")
@@ -1188,9 +1109,8 @@ final class MenuBarAgendaStateTests: XCTestCase {
     }
 }
 
-/// "Go to …" in the ⌘K menu: plain-words dates, and never a command mistaken for one.
 final class CommandMenuDateParserTests: XCTestCase {
-    private let now = ISO8601DateFormatter().date(from: "2026-09-24T15:00:00Z")!   // a Thursday
+    private let now = ISO8601DateFormatter().date(from: "2026-09-24T15:00:00Z")!
 
     func testPlainWordDatesAreRead() {
         XCTAssertNotNil(CommandMenuDateParser.date(in: "tomorrow", now: now))
@@ -1211,7 +1131,6 @@ final class CommandMenuDateParserTests: XCTestCase {
     }
 }
 
-/// Replying to an invitation rewrites the attendee list, so everyone else must survive untouched.
 final class GoogleRSVPPatchTests: XCTestCase {
     func testOnlyMyReplyChangesAndEveryOtherFieldSurvives() {
         let attendees: [[String: Any]] = [
@@ -1235,13 +1154,6 @@ final class GoogleRSVPPatchTests: XCTestCase {
     }
 }
 
-// MARK: - Calendars shared between two people
-
-/// Noor and her partner both use Banana and share calendars: a household calendar both manage
-/// (owner role for each, no data owner; Google's family calendar is one of these), and the
-/// partner's own calendars, one shared with Noor to read and one with manage-sharing access.
-/// Noor's walk on the shared calendar was copied as Busy into the partner's Personal calendar,
-/// and Noor saw both.
 final class SharedCalendarBusyCopyTests: XCTestCase {
     private let household = "household@group.calendar.google.com"
     private let partnerPersonal = "partner-personal@group.calendar.google.com"
@@ -1269,9 +1181,6 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
         return GoogleBusyBlocks.mirrorID(title: event.title, start: event.start, end: event.end)
     }
 
-    /// The writer's side: an owner-role calendar that isn't the partner's own (no data owner,
-    /// or someone else's) doesn't block the partner's time, so the partner's Banana does not
-    /// mirror Noor's walk. The partner's own calendars still do.
     func testPartnersBananaCopiesOnlyFromCalendarsThatAreTheirOwnOrSwitchedOn() throws {
         for shared in [#"{"id":"\#(household)","summary":"Household","accessRole":"owner"}"#,
                        #"{"id":"\#(household)","summary":"Household","accessRole":"owner","dataOwner":"noor@plan.example"}"#] {
@@ -1297,8 +1206,6 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(optedIn.meetings.first).shouldMirrorBusyTime, "Blocks my time on the shared calendar copies again")
     }
 
-    /// Copies that should never have been written go whether their event is over or not. The
-    /// pass judges current and future copies; the sweep judges the rest by the events they copy.
     func testCopiesWhoseEventNoLongerCallsForThemAreUnwantedAtAnyDate() throws {
         let list = try calendars("""
         [{"id":"partner@plan.example","summary":"partner@plan.example","accessRole":"owner","primary":true},
@@ -1332,8 +1239,6 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
         XCTAssertEqual(BusyCopySweep.earliestStart(copies: copies, now: later), over.addingTimeInterval(-3600))
     }
 
-    /// The copy as the writer writes it, read back as Google returns it to a reader who can see
-    /// event details.
     private func writtenCopy(id: String, sources: [String]) throws -> GoogleEvent {
         let start = ISO8601DateFormatter().date(from: "2026-10-05T15:00:00Z")!
         var body = GoogleBusyBlocks.body(title: "Busy", start: start, end: start.addingTimeInterval(3600),
@@ -1379,10 +1284,6 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
         XCTAssertEqual(viewer.busyIntervals.count, 3)
     }
 
-    /// Each person chooses per calendar: blocking or visibility. The household calendar blocks
-    /// the partner's time and is only visibility for Noor. The partner's Banana copies Noor's walk
-    /// into the partner's calendars naming its source; Noor, who can see the walk, sees only the
-    /// walk, and the walk says where it blocks time. A free/busy-only reader still sees Busy.
     func testBlockingForOneVisibilityForTheOtherAndCopiesTraceToTheirSource() throws {
         let partnerList = try calendars("""
         [{"id":"partner@plan.example","summary":"partner@plan.example","accessRole":"owner","primary":true},
@@ -1420,12 +1321,9 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
         let bytes = try JSONEncoder().encode(viewer.meetings)
         XCTAssertEqual(try JSONDecoder().decode([MeetingInfo].self, from: bytes), viewer.meetings, "survives the saved window")
 
-        // Free/busy only: Google returns the times and nothing else, so the Busy stays.
         let opaque = googleEvent(id: "opaque", summary: nil)
         let freeBusy = window(noorList, [(household, walk), ("partner@plan.example", opaque)])
         XCTAssertEqual(freeBusy.meetings.count, 2)
-        // A traced copy whose source the viewer can't see stays: it is all she knows (the two
-        // copies of one item on the same person's calendars show as one Busy).
         XCTAssertEqual(window(noorList, copies).meetings.map(\.title), ["Busy"])
     }
 
@@ -1434,7 +1332,6 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
                        "src-c7561de64aec65e9")
     }
 
-    /// Blocking turned off: the copy is no longer called for, upcoming (the pass) or over (the sweep).
     func testTurningBlockingOffRemovesCopiesAtAnyDate() throws {
         let partnerList = try calendars("""
         [{"id":"partner@plan.example","summary":"partner@plan.example","accessRole":"owner","primary":true},
@@ -1452,8 +1349,6 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
                         .unwanted[walkMirror]?.map(\.eventID), ["ahead"])
     }
 
-    /// A copy that already says the same thing is rewritten once if it names none of its sources
-    /// (written before copies named them), and left alone once it names any of them.
     func testUntracedCopiesAreRewrittenOnceThenLeft() {
         let now = Date(timeIntervalSince1970: 0)
         func plan(want: Set<String>, have: Set<String>) -> BusyCopyPlanner.CalendarPlan {
@@ -1468,8 +1363,6 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
         XCTAssertEqual(plan(want: [], have: []).matches.count, 1)
     }
 
-    /// The viewer's side: a copy already written (before this build) folds into the walk it
-    /// mirrors, keeping the Personal calendar as one of the walk's calendars.
     func testNoorSeesOneWalkNotTheWalkAndThePartnersBusyCopy() throws {
         let list = try calendars("""
         [{"id":"noor@plan.example","summary":"noor@plan.example","accessRole":"owner","primary":true},
@@ -1483,7 +1376,6 @@ final class SharedCalendarBusyCopyTests: XCTestCase {
         XCTAssertEqual(result.meetings.first?.alsoOnCalendarIDs, [GoogleCalendarIDs.calendarInfoID(partnerPersonal)])
         XCTAssertFalse(result.meetings.contains { $0.isAvailabilityOnly })
 
-        // Google withholding the copy's private properties leaves nothing that proves it is a copy.
         let redacted = window(list, [(household, walk), (partnerPersonal, googleEvent(id: "copy", summary: "Busy"))])
         XCTAssertEqual(redacted.meetings.map(\.title).sorted(), ["Busy", "Walk in the park"])
     }

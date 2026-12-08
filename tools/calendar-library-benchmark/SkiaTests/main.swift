@@ -1,4 +1,3 @@
-// Offscreen raster-job comparison, not input/display latency.
 import Foundation
 import CoreGraphics
 import CoreText

@@ -1,11 +1,8 @@
 import XCTest
 
-/// Signing out (CASA 2.2.1, `BananaAccount.signOut`): the service is asked to end the session,
-/// and what this device holds goes whatever the service answers.
 @MainActor
 final class BananaSignOutTests: XCTestCase {
     private final class ResponseProtocol: URLProtocol {
-        /// The status to answer with; nil fails the request as if the service were unreachable.
         static var respond: (URLRequest) -> Int? = { _ in nil }
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -58,7 +55,6 @@ final class BananaSignOutTests: XCTestCase {
         defer { transport.invalidateAndCancel() }
 
         for answer in [204, 500, nil] as [Int?] {
-            // What the device holds: `clearLocal` is where `BananaAccount` forgets its keychain items.
             var stored: String? = token
             var sent: [URLRequest] = []
             var storedWhenSent: String?

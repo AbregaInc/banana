@@ -1,19 +1,8 @@
 import XCTest
 
-/// The few things in the contract file that are code rather than shape, and the defaults that
-/// stand in for every member a source has not built.
-///
-/// The contract is almost all declarations, and those are tested by compiling. What is left is
-/// small and each piece is relied on blind: the order of a list is whatever `MailOrderKey`
-/// says it is; "Open in Gmail" opens whatever `gmailURL` builds; the badge drawn at launch is
-/// whatever the mirror reads back, before any store is open to contradict it; a receipt kept
-/// for undo must still be the receipt that comes back in an event; and an observation that
-/// stops twice, or not at all, is a leak or a crash in a screen that did nothing wrong.
 @MainActor
 final class MailContractShapeTests: XCTestCase {
 
-    /// The defaults report into one shared set and hand out two shared objects, so each test
-    /// starts and ends with them clean: what one test reached is never counted against another.
     override func setUp() {
         super.setUp()
         MailNotYet.reset()
@@ -25,13 +14,10 @@ final class MailContractShapeTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - Identity and order
-
     func testAListIsItsKeysInDescendingOrder() {
         let newest = MailOrderKey(group: 0, sortKey: 300, tie: 1)
         let older = MailOrderKey(group: 0, sortKey: 200, tie: 9)
         let olderLowerTie = MailOrderKey(group: 0, sortKey: 200, tie: 2)
-        // Found only by Gmail: after everything this device found, however recent.
         let fromGmail = MailOrderKey(group: 1, sortKey: 900, tie: 5)
         let fromGmailOlder = MailOrderKey(group: 1, sortKey: 100, tie: 5)
 
@@ -47,10 +33,7 @@ final class MailContractShapeTests: XCTestCase {
     func testAConversationsTextIsItsAccountAndThreadAndReadsBack() {
         let ids = [
             MailConversationID(account: "me@example.com", thread: "18c2f"),
-            // Not yet sent: the thread is the draft's.
             MailConversationID(account: "me@example.com", thread: "local:4F2A-99"),
-            // A bar is legal in an address. The thread never holds one, so the last bar is
-            // the join.
             MailConversationID(account: "odd|name@example.com", thread: "18c2f"),
         ]
         XCTAssertEqual(ids[0].text, "me@example.com|18c2f")
@@ -74,8 +57,6 @@ final class MailContractShapeTests: XCTestCase {
     }
 
     func testTheGmailAddressEncodesWhatWouldEndThePath() throws {
-        // An address may legally hold these. Unencoded, the first would end the path early and
-        // the conversation would be lost from the address; the space would make no URL at all.
         let odd = MailConversationID(account: "a b#c?d@example.com", thread: "18c2f")
         let url = try XCTUnwrap(odd.gmailURL)
         XCTAssertEqual(url.absoluteString,
@@ -89,12 +70,7 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertNil(local.gmailURL)
     }
 
-    // MARK: - Receipts
-
     func testAReceiptIsItsSequenceWhateverItsCount() {
-        // A change to a whole scope returns before it has been counted. The receipt the screen
-        // keeps for undo has no count; the one that comes back in the event has. They are one
-        // receipt — equal, and the same dictionary key — or the bulk actions lose their undo.
         let kept = MailReceipt(sequence: 7, count: nil)
         let counted = MailReceipt(sequence: 7, count: 500)
         XCTAssertEqual(kept, counted)
@@ -116,8 +92,6 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertEqual(refused.id, 41)
     }
 
-    // MARK: - What is kept across launches
-
     private func stored<Value: Encodable>(_ value: Value) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -126,11 +100,6 @@ final class MailContractShapeTests: XCTestCase {
     }
 
     func testTheStoredFormOfWhatIsKeptAcrossLaunches() throws {
-        // These are written to disk — the scope and the open conversation in `ShellState`, a
-        // change in the outbox — and read back by a later build. Their coding is the
-        // compiler's, made from the names of cases and labels, so renaming one silently makes
-        // every stored value unreadable. Each form is spelled out here so that a rename fails
-        // a test instead, and is then a decision about the data already on his devices.
         let me = "me@example.com"
         XCTAssertEqual(try stored(MailConversationID(account: me, thread: "18c2f")),
                        #"{"account":"me@example.com","thread":"18c2f"}"#)
@@ -213,9 +182,6 @@ final class MailContractShapeTests: XCTestCase {
     }
 
     func testAFirstPageOfRowsReadsBackAsItWasWritten() throws {
-        // The first page of the last list shown is written to disk and drawn at the next
-        // launch before any store is open. So the whole row family has to survive the trip,
-        // including the line under a subject and the question that line may point at.
         let me = "me@example.com"
         let draft = MailDraftID(raw: "d1")
         let thursday = Date(timeIntervalSince1970: 1_800_000_000)
@@ -254,8 +220,6 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(MailListSnapshot.self, from: data), page)
     }
 
-    // MARK: - The badge mirror
-
     private func throwawayDefaults() throws -> UserDefaults {
         let suite = "MailContractShapeTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -278,7 +242,6 @@ final class MailContractShapeTests: XCTestCase {
     }
 
     func testTheBadgeMirrorIsTwoPlainIntegers() throws {
-        // Read at launch before anything of mail's is loaded, so nothing of mail's is decoded.
         let defaults = try throwawayDefaults()
         MailBadgeCounts(unreadInFirstSplit: 12, needsAnswer: 2).mirror(to: defaults)
         XCTAssertEqual(defaults.array(forKey: MailBadgeCounts.mirrorKey) as? [Int], [12, 2])
@@ -293,8 +256,6 @@ final class MailContractShapeTests: XCTestCase {
             XCTAssertNil(MailBadgeCounts.mirrored(in: defaults), "\(value)")
         }
     }
-
-    // MARK: - Observations
 
     func testLettingGoOfAnObservationStopsItOnce() {
         var stops = 0
@@ -312,14 +273,11 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertEqual(stops, 1)
         observation?.cancel()
         XCTAssertEqual(stops, 1)
-        // And letting go afterwards is not a second stop.
         observation = nil
         XCTAssertEqual(stops, 1)
     }
 
     func testAnObservationCancelledFromManyThreadsAtOnceStopsOnce() {
-        // The engine hands observations between threads. Two cancels arriving together must
-        // not both find the closure still there.
         for _ in 0..<200 {
             let stops = Counter()
             let observation = MailObservation { stops.add() }
@@ -328,8 +286,6 @@ final class MailContractShapeTests: XCTestCase {
         }
     }
 
-    /// A count that is safe to add to from any thread, so that the test above measures the
-    /// observation and not its own counter.
     private final class Counter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
@@ -337,20 +293,13 @@ final class MailContractShapeTests: XCTestCase {
         var value: Int { lock.lock(); defer { lock.unlock() }; return count }
     }
 
-    // MARK: - Until it is built
-
-    /// A source that has built nothing. That it compiles is the first assertion here: every
-    /// requirement of `MailSource` has a default, or this line would not build.
     private final class NothingBuilt: MailSource {}
 
-    /// A source that has built one member, the way every package does: by declaring it.
     private final class OneMemberBuilt: MailSource {
         var checks = 0
         func checkNow() { checks += 1 }
     }
 
-    /// A source that meant to build a member and missed its signature by one parameter. Swift
-    /// accepts this as a method of its own; it is not the protocol's `checkNow()`.
     private final class NearMiss: MailSource {
         var checks = 0
         func checkNow(force: Bool = false) { checks += 1 }
@@ -368,7 +317,6 @@ final class MailContractShapeTests: XCTestCase {
         let receipt = MailReceipt(sequence: 7, count: 1)
         var delivered = 0
 
-        // Nothing happens.
         source.activate()
         source.setVisible(true)
         source.checkNow()
@@ -382,7 +330,6 @@ final class MailContractShapeTests: XCTestCase {
         source.fetchBody(message)
         source.fetchAttachment(attachment)
         source.showPictures(in: message, always: .sender)
-        // What it can do: the defaults claim nothing is missing, so nothing is hidden.
         XCTAssertTrue(source.canCompose)
         XCTAssertTrue(source.supportsScheduledSend)
         XCTAssertTrue(source.supportsAccountSwitching)
@@ -408,7 +355,6 @@ final class MailContractShapeTests: XCTestCase {
         await source.finishSends(within: 5)
         await source.removeDownloadedMail(account: nil)
 
-        // Nothing is ever delivered, and the observation returned does nothing.
         let observations = [
             source.observeAccounts { _ in delivered += 1 },
             source.observePlaces { _ in delivered += 1 },
@@ -420,7 +366,6 @@ final class MailContractShapeTests: XCTestCase {
         observations.forEach { $0.cancel() }
         XCTAssertEqual(delivered, 0)
 
-        // Empty lists.
         XCTAssertEqual(source.accounts, [])
         let suggestions = await source.suggestions(for: "sa")
         XCTAssertEqual(suggestions, [])
@@ -430,12 +375,10 @@ final class MailContractShapeTests: XCTestCase {
         let domains = await source.pictureRules()
         XCTAssertEqual(domains, [])
 
-        // No split is saved, and each is said not to be: an empty answer would mean "all saved".
         let splits = [MailSplit(id: "vip", name: "VIP", query: "from:sam"),
                       MailSplit(id: "bills", name: "Bills", query: "label:invoices")]
         XCTAssertEqual(source.saveSplits(splits), ["vip", "bills"])
 
-        // Nothing here.
         XCTAssertNil(source.cachedFirstPage(inbox))
         let read = await source.conversation(conversation)
         XCTAssertNil(read)
@@ -454,7 +397,6 @@ final class MailContractShapeTests: XCTestCase {
         let reidentified = await source.changeIdentity(of: draftID, to: "other@example.com")
         XCTAssertNil(reidentified)
 
-        // The one safe answer each.
         let body = await source.body(message)
         XCTAssertEqual(body, .notOnDevice)
         let link = await source.decideLink(picture, in: message)
@@ -467,7 +409,6 @@ final class MailContractShapeTests: XCTestCase {
         let unsubscribed = await source.unsubscribe(conversation, expected: URL(string: "https://plan.example/unsubscribe")!)
         XCTAssertEqual(unsubscribed, .unavailable)
 
-        // Status and badges: one shared object each, saying nothing has been opened.
         XCTAssertTrue(source.status === NothingBuilt().status)
         XCTAssertTrue(source.badges === NothingBuilt().badges)
         XCTAssertEqual(source.status.value, MailStatusValue(
@@ -476,14 +417,11 @@ final class MailContractShapeTests: XCTestCase {
             store: .notOpened, questions: []))
         XCTAssertEqual(source.badges.value, MailBadgeCounts(unreadInFirstSplit: 0, needsAnswer: 0))
 
-        // Progress is new each time, at nothing; storage is nothing.
         XCTAssertEqual(source.attachmentProgress(attachment).fraction, 0)
         XCTAssertFalse(source.attachmentProgress(attachment) === source.attachmentProgress(attachment))
         let storage = await source.storageUsed()
         XCTAssertEqual(storage, MailStorage(bodies: 0, attachments: 0, search: 0, index: 0))
 
-        // A change is the receipt of nothing — sequence 0, nothing counted — so no screen
-        // shows a toast for it or offers to undo it.
         let nothings = [
             source.apply(.done, to: .conversations([conversation])),
             source.undo(receipt),
@@ -495,11 +433,9 @@ final class MailContractShapeTests: XCTestCase {
             XCTAssertEqual(nothing.count, 0)
         }
 
-        // A label he can use at once.
         XCTAssertEqual(source.createLabel(named: "Invoices", account: account),
                        MailLabelRef(id: "local:Invoices", name: "Invoices", colorHex: nil))
 
-        // A draft that is only a value.
         let draft = await source.newDraft(.reply(to: message))
         XCTAssertEqual(draft.account, account)
         XCTAssertEqual(draft.conversation, MailConversationID(account: account,
@@ -526,7 +462,6 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertEqual(fromLink.account, "")
         XCTAssertTrue(fromLink.to.isEmpty && fromLink.subject.isEmpty)
 
-        // And every one of them said so, under the name the probe knows it by.
         XCTAssertEqual(MailNotYet.reachedNames, MailSourceProbe.everyMember)
     }
 
@@ -542,10 +477,6 @@ final class MailContractShapeTests: XCTestCase {
     }
 
     func testTheProbeReachesEveryDefaultOfASourceThatHasBuiltNothing() async {
-        // The same probe is run on the engine and on the in-memory source when they are
-        // finished, expecting nothing. Here it is run where everything is a default, which
-        // proves both halves of what that later test relies on: the probe calls every member,
-        // and every default reports.
         let reached = await MailSourceProbe.defaultsReached(by: NothingBuilt())
         XCTAssertEqual(reached, MailSourceProbe.everyMember)
         XCTAssertFalse(MailSourceProbe.everyMember.isEmpty)
@@ -567,8 +498,6 @@ final class MailContractShapeTests: XCTestCase {
     }
 
     func testAMemberDeclaredWithANearMissSignatureIsStillADefaultAndTheProbeSaysSo() async {
-        // The source's own tests call its own method and pass. Every screen holds a
-        // `MailSource` and gets the default. Only asking through the protocol shows it.
         let missed = NearMiss()
         missed.checkNow(force: true)
         XCTAssertEqual(missed.checks, 1, "called as the source's own tests call it, it runs")
@@ -587,7 +516,6 @@ final class MailContractShapeTests: XCTestCase {
         source.checkNow()
         XCTAssertEqual(announced, ["checkNow()", "checkNow()"], "each time, not once per name")
 
-        // Resetting forgets what was reached; the hook is whoever set it's to clear.
         MailNotYet.reset()
         source.activate()
         XCTAssertEqual(announced.last, "activate()")

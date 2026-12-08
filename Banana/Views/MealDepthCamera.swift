@@ -1,24 +1,17 @@
 #if BANANA_MODULE_FOOD
 #if os(iOS)
-// The capture session and its parts aren't marked Sendable; their work is done on the camera's queue.
 @preconcurrency import AVFoundation
 import SwiftUI
 import UIKit
 
-/// Banana's camera for a meal photo with its depth in the file — the LiDAR's on a phone or iPad
-/// that has it, else the two back cameras' — so the plate and the food can be measured
-/// (`MealPhotoDepth`, docs/design/MEAL-LEARNING.md §8). `UIImagePickerController` can't capture
-/// depth. Preview, shutter, Cancel; nothing else.
 @MainActor
 final class MealDepthCamera: NSObject, ObservableObject {
     enum State { case starting, ready, capturing, denied, failed }
 
-    /// The back cameras that can capture depth, best first.
     nonisolated private static let kinds: [AVCaptureDevice.DeviceType] = [
         .builtInLiDARDepthCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInTripleCamera,
     ]
 
-    /// The best depth camera here: nil on the Simulator and on phones with one back camera.
     nonisolated static func device() -> AVCaptureDevice? {
         let found = AVCaptureDevice.DiscoverySession(deviceTypes: kinds, mediaType: .video, position: .back).devices
         for kind in kinds {
@@ -28,13 +21,11 @@ final class MealDepthCamera: NSObject, ObservableObject {
         return nil
     }
 
-    /// Whether "Take a photo" opens this camera or the system's. Looked up once.
     nonisolated static let isAvailable = device() != nil
 
     @Published private(set) var state = State.starting
     let session = AVCaptureSession()
     private let output = AVCapturePhotoOutput()
-    /// The session's work blocks: never on the main thread.
     private let queue = DispatchQueue(label: "com.boris.banana.meal-camera")
     private var device: AVCaptureDevice?
     private var preview: AVCaptureVideoPreviewLayer?
@@ -42,7 +33,6 @@ final class MealDepthCamera: NSObject, ObservableObject {
     private var rotationWatch: NSKeyValueObservation?
     private var onPhoto: ((Data) -> Void)?
 
-    /// Which camera the photos come from, for what's kept of their depth.
     var source: PhotoDepth.Source { device?.deviceType == .builtInLiDARDepthCamera ? .lidar : .portrait }
 
     func start() async {
@@ -79,7 +69,6 @@ final class MealDepthCamera: NSObject, ObservableObject {
         }
     }
 
-    /// The preview on screen, kept level with the horizon however the device is held.
     func attach(_ layer: AVCaptureVideoPreviewLayer) {
         preview = layer
         keepLevel()
@@ -100,7 +89,6 @@ final class MealDepthCamera: NSObject, ObservableObject {
         connection.videoRotationAngle = angle
     }
 
-    /// Takes the photo: HEIC with the depth map inside, upright by its orientation tag.
     func capture(_ onPhoto: @escaping (Data) -> Void) {
         guard state == .ready else { return }
         state = .capturing
@@ -127,8 +115,6 @@ final class MealDepthCamera: NSObject, ObservableObject {
         onPhoto(data)
     }
 
-    /// The camera, a photo output that delivers depth, and a format that has it. False when this
-    /// camera won't give depth after all.
     nonisolated private static func configure(_ session: AVCaptureSession, output: AVCapturePhotoOutput,
                                               device: AVCaptureDevice) -> Bool {
         session.beginConfiguration()
@@ -141,8 +127,6 @@ final class MealDepthCamera: NSObject, ObservableObject {
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
-            // The photo preset may pick a format without depth (the LiDAR camera's does): then the
-            // one with the most depth readings, at least big enough for the copy kept.
             if device.activeFormat.supportedDepthDataFormats.isEmpty {
                 let withDepth = device.formats.filter { !$0.supportedDepthDataFormats.isEmpty }
                 let bigEnough = withDepth.filter { $0.formatDescription.dimensions.width >= 1_920 }
@@ -150,7 +134,6 @@ final class MealDepthCamera: NSObject, ObservableObject {
                 else { return false }
                 device.activeFormat = format
             }
-            // Depth in metres rather than disparity, as large as it comes.
             let metres: Set<FourCharCode> = [kCVPixelFormatType_DepthFloat32, kCVPixelFormatType_DepthFloat16]
             let depths = device.activeFormat.supportedDepthDataFormats
             if let best = depths.filter({ metres.contains($0.formatDescription.mediaSubType.rawValue) })
@@ -181,7 +164,6 @@ extension MealDepthCamera: AVCapturePhotoCaptureDelegate {
     }
 }
 
-/// The camera on screen. Hands back the photo's file, depth inside, and which camera took it.
 struct MealDepthCameraView: View {
     var onPhoto: (Data, PhotoDepth.Source) -> Void
     @StateObject private var camera = MealDepthCamera()
@@ -227,7 +209,6 @@ struct MealDepthCameraView: View {
         case .failed:
             Text("The camera isn't available right now.").font(.callout).foregroundStyle(.white)
         default:
-            // The plate is measured across, so all of it has to be in the photo.
             Text("From above, with the whole plate in view")
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.8))
@@ -267,7 +248,6 @@ struct MealDepthCameraView: View {
 
         final class PreviewView: UIView {
             override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-            /// Always that, by `layerClass`.
             var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
         }
     }

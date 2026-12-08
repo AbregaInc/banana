@@ -3,14 +3,6 @@
 import Foundation
 import AVFoundation
 
-/// `--verify-stall <url>` — play a *streamed* episode and narrate what the player does when the
-/// stream dies underneath it.
-///
-/// This is the walk, reproduced on a desk: a podcast streaming over a link that goes away and
-/// comes back. The interesting question is not whether it stalls — it will — but whether playback
-/// is still dead five minutes later. Run it, kill the HTTP server serving the URL mid-playback,
-/// bring the server back, and read the transcript: `stalled → recovery attempt N → recovered`
-/// means a walk through a tunnel costs you a few seconds instead of the rest of the episode.
 enum PlaybackVerification {
 
     static func runIfRequested() {
@@ -18,8 +10,6 @@ enum PlaybackVerification {
         if ProcessInfo.processInfo.arguments.contains("--verify-seek") { Task { @MainActor in await seekTest() } }
     }
 
-    /// `--verify-seek <local audio path>` — play, jump far ahead, and log the playhead. Before the
-    /// fix the reported time bounced back to the old position for seconds; after, it lands and holds.
     @MainActor
     private static func seekTest() async {
         let args = ProcessInfo.processInfo.arguments
@@ -63,8 +53,6 @@ enum PlaybackVerification {
 
         player.play(episode, in: podcast, autoSleepEligible: false)
 
-        // Narrate once a second for three minutes: long enough to kill the server, watch the
-        // stall, restart it, and see whether we come back on our own.
         var lastTime = -1.0
         var stalledSince: Int?
         for tick in 0..<180 {
@@ -90,7 +78,6 @@ enum PlaybackVerification {
         say("=== done ===")
     }
 
-    /// stdout for the console, and a file the host can pull out of the simulator container.
     private static func say(_ line: String) {
         print(line)
         guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }

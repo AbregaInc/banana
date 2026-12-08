@@ -1,6 +1,5 @@
 import Foundation
 
-/// Conference creation is asynchronous. A saved event is not proof that its Meet link exists.
 enum GoogleMeetCreation {
     enum State: Equatable { case ready, pending, failed }
     enum Failure: LocalizedError {
@@ -32,7 +31,6 @@ enum GoogleMeetCreation {
                          poll: () async throws -> State,
                          pause: () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) async throws {
         var state = initial
-        // A confirmed failure needs a NEW conference request, but never another event.
         if state == .failed { state = try await retryCreation() }
         for _ in 0..<6 {
             if state == .ready { return }

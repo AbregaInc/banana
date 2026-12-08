@@ -1,15 +1,11 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
-/// Sleep at a glance, on the phone and the Mac: last night — how long, and every time you were
-/// up and what for — the week, and how the last two weeks average out. Each wake-up can be
-/// relabelled in a tap, which also teaches the guesses.
 struct SleepView: View {
     @EnvironmentObject private var health: HealthKitStore
     @EnvironmentObject private var smart: SmartScheduleStore
     @State private var expandedNight: Date?
 
-    /// Newest first, with your labels and the baby-duty switch applied.
     private var nights: [NightSummary] {
         SleepNights.classified(health.trends.nights, labels: smart.nightWakeLabelKinds,
                                babyDuty: smart.settings.babyDutyAtNight)
@@ -18,8 +14,6 @@ struct SleepView: View {
 
     var body: some View {
         let _ = RenderStats.note("SleepView")
-        // A grouped list, as Notes and Review are: each part a section under the system's own
-        // header, not rows straight on the page under black titles.
         List {
             let nights = nights
             if let last = nights.first {
@@ -37,7 +31,6 @@ struct SleepView: View {
             let week = Array(health.trends.sleepHours.suffix(7))
             if !week.isEmpty {
                 Section {
-                    // The card is the row: no second card around it.
                     SleepWeekCard(sleep: week)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
@@ -50,14 +43,11 @@ struct SleepView: View {
         #if os(iOS)
         .listStyle(.insetGrouped)
         #endif
-        // A column in the middle of an iPad or a wide window, not rows stretched across it.
         .readableColumn()
         .pageNavigationTitle("Sleep")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        // Health is otherwise only re-read from the Workouts tab. Hand-washing is new since Health
-        // was connected, so this is where it's asked for.
         .task {
             if await health.requestNewReadAccessIfNeeded() {
                 await health.refresh()
@@ -67,8 +57,6 @@ struct SleepView: View {
         }
         .refreshable { await health.refresh() }
     }
-
-    // MARK: - Last night
 
     @ViewBuilder private func lastNight(_ night: NightSummary) -> some View {
         Section {
@@ -103,8 +91,6 @@ struct SleepView: View {
         }
     }
 
-    // MARK: - Two weeks
-
     private func averages(_ nights: [NightSummary]) -> some View {
         let recent = Array(nights.prefix(14))
         return Section("Last \(recent.count) nights") {
@@ -122,13 +108,10 @@ struct SleepView: View {
         }
     }
 
-    /// A number in a row: the row is the card, so the tile has none of its own.
     private func tile(_ label: String, _ value: String?) -> some View {
         StatValue(label: label, value: value ?? DS.placeholder, size: .tile)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
-
-    // MARK: - Earlier nights
 
     private func earlier(_ nights: [NightSummary]) -> some View {
         Section("Earlier") {
@@ -159,8 +142,6 @@ struct SleepView: View {
         }
     }
 
-    // MARK: - Baby duty, and where the numbers come from
-
     private func babyDuty(_ nights: [NightSummary]) -> some View {
         Section {
             Toggle(isOn: Binding(get: { smart.settings.babyDutyAtNight },
@@ -174,9 +155,6 @@ struct SleepView: View {
     }
 }
 
-/// A night's wake-ups: a row for each time you got up and each long stretch awake in bed, and
-/// the brief stretches in bed as one line that opens to show them (so they can still be
-/// relabelled).
 struct WakeList: View {
     let wakes: [NightWake]
     let relabel: (NightWake, NightWakeKind?) -> Void
@@ -184,7 +162,6 @@ struct WakeList: View {
 
     var body: some View {
         let (listed, brief) = SleepNights.split(wakes)
-        // List rows of their own, with the list's insets and separators.
         Group {
             ForEach(listed) { wake in
                 WakeRow(wake: wake) { relabel(wake, $0) }
@@ -220,8 +197,6 @@ struct WakeList: View {
     }
 }
 
-/// One wake-up: when, what it was, how long and how many steps — and a menu to say what it
-/// really was.
 struct WakeRow: View {
     let wake: NightWake
     let relabel: (NightWakeKind?) -> Void
@@ -265,13 +240,10 @@ struct WakeRow: View {
     }
 }
 
-/// Last night in a line — "7 h 12 m · Up 2×: bathroom, baby" — for the Sleep row in Workouts,
-/// Today's morning card and the morning summary. Nothing when there's no recent night.
 struct LastNightLine: View {
     @EnvironmentObject private var health: HealthKitStore
     @EnvironmentObject private var smart: SmartScheduleStore
 
-    /// The newest night, if it ended in the last day.
     static func latest(_ nights: [NightSummary], labels: [String: NightWakeKind], babyDuty: Bool,
                        now: Date = Date()) -> NightSummary? {
         SleepNights.classified(nights, labels: labels, babyDuty: babyDuty)
@@ -287,8 +259,6 @@ struct LastNightLine: View {
     }
 }
 
-/// Last night as a card — time asleep and how many times you were up, and what for — opening
-/// the Sleep page. On Today in the morning, and in the morning summary.
 struct LastNightCard: View {
     @EnvironmentObject private var health: HealthKitStore
     @EnvironmentObject private var smart: SmartScheduleStore
@@ -321,13 +291,10 @@ struct LastNightCard: View {
 }
 
 extension SmartScheduleStore {
-    /// Your night wake-up labels, as kinds.
     var nightWakeLabelKinds: [String: NightWakeKind] {
         settings.nightWakeLabels.compactMapValues(NightWakeKind.init(rawValue:))
     }
 
-    /// Say what a wake-up was (nil: let Banana guess again). Replaces a label on the same stretch
-    /// even if its start has shifted a minute or two, and drops labels older than 60 days.
     func labelNightWake(_ wake: NightWake, as kind: NightWakeKind?) {
         var labels = settings.nightWakeLabels
         let minute = Int(wake.start.timeIntervalSince1970 / 60)

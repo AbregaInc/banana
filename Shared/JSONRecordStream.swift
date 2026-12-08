@@ -1,8 +1,5 @@
 import Foundation
 
-/// A top-level JSON array of objects, one record at a time. Decoders validate each object;
-/// this scanner validates separators, the outer array and end-of-file. Migration callers put
-/// the entire traversal in a transaction, so a malformed tail cannot commit a partial import.
 enum JSONRecordStream {
     static func forEach(at url: URL, _ consume: (Data) throws -> Void) throws {
         guard let stream = InputStream(url: url) else { throw CocoaError(.fileReadUnknown) }

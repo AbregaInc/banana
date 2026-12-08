@@ -1,18 +1,16 @@
 import SwiftUI
 
-/// The forecast's way in from the plan: the temperature and sky for the day shown, opening the
-/// full forecast at that hour. Nothing at all when there is no forecast for that day.
 struct WeatherChip: View {
     let day: Date
+    var buttonSize: CGSize?
+    #if os(iOS)
+    var glass = false
+    #endif
     @ObservedObject private var weather = WeatherStore.shared
     @State private var focus: WeatherFocus?
 
-    /// Where you'll be then, not always where you are: on a day you fly, the afternoon's
-    /// forecast is the city you land in (`WeatherStore.located`), as the full forecast shows it.
     private var hour: HourlyWeather? { Self.hour(on: day, in: weather) }
 
-    /// The hour the chip shows for `day`, or nil when there is no forecast for it (and the chip
-    /// draws nothing, so nothing should make room for it).
     @MainActor static func hour(on day: Date, in weather: WeatherStore) -> HourlyWeather? {
         let now = Date()
         let days = weather.located(at: WeatherGlance.instant(on: day, now: now)).days
@@ -28,14 +26,16 @@ struct WeatherChip: View {
                     WeatherSymbol(hour.symbol)
                     Text("\(Int(hour.tempF.rounded()))\u{00B0}").monospacedDigit()
                 }
-                // The Mac's is a toolbar item, which draws its own; the phone's sits in the date line.
                 #if !os(macOS)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, DS.Space.s)
-                .frame(minHeight: 30)
-                .contentShape(Rectangle())
                 #endif
+                .frame(width: buttonSize?.width, height: buttonSize?.height)
+                #if !os(macOS)
+                .frame(minHeight: 30)
+                #endif
+                .contentShape(Rectangle())
             }
             #if !os(macOS)
             .buttonStyle(.plain)
@@ -43,14 +43,14 @@ struct WeatherChip: View {
             .accessibilityLabel("\(hour.condition), \(Int(hour.tempF.rounded())) degrees")
             .accessibilityHint("Opens the forecast")
             .accessibilityIdentifier("plan.weather")
+            #if os(iOS)
+            .glassEffect(glass ? .regular.interactive() : .identity, in: .capsule)
+            #endif
             #if os(macOS)
             .help("\(hour.condition) \u{2014} open the forecast")
             #endif
             .sheet(item: $focus) { WeatherDetailView(focus: $0.date) }
             #if DEBUG
-            // `--open-weather`: the forecast open as a tap opens it, once for each chip. Not once
-            // per launch: the Mac's toolbar builds its items more than once, and the first copy,
-            // never in the window, used the launch's turn up, so the forecast never opened.
             .task {
                 guard ProcessInfo.processInfo.arguments.contains("--open-weather"), !openedOnLaunch else { return }
                 openedOnLaunch = true
@@ -66,8 +66,6 @@ struct WeatherChip: View {
     #endif
 }
 
-/// Absolute temperature → color (blue cold → red hot). Absolute so colors mean the same
-/// thing day to day.
 func weatherTempColor(_ f: Double) -> Color {
     let stops: [(Double, Color)] = [
         (44, Color(red: 0.35, green: 0.45, blue: 0.90)),

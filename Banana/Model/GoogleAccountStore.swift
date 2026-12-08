@@ -1,11 +1,6 @@
 import Foundation
 import Security
 
-/// One connected Google account: who it is, and the long-lived credential that can mint access
-/// tokens for it.
-///
-/// The refresh token is the only durable secret — access tokens last an hour and are minted on
-/// demand — so this is all that needs storing or syncing.
 struct GoogleAccountCredential: Codable, Equatable, Identifiable, Sendable {
     var email: String
     var refreshToken: String
@@ -14,24 +9,11 @@ struct GoogleAccountCredential: Codable, Equatable, Identifiable, Sendable {
 
     var id: String { email.lowercased() }
 
-    /// Whether this device holds a local Google refresh token capable of minting an ID token.
-    /// Cloud-only accounts intentionally retire local refresh tokens once cloud reads succeed.
     var hasLocalRefreshToken: Bool {
         cloudOnly != true && !refreshToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
-/// Keychain-backed store of every connected Google account.
-///
-/// Replaces `GIDSignIn`'s single `currentUser` as the source of truth for *who is connected*.
-/// The SDK is still used for the interactive consent flow — it handles the platform differences,
-/// PKCE and the redirect properly — but the session it keeps afterwards holds exactly one user,
-/// which is why connecting a second Google account used to disconnect the first.
-///
-/// Stored as one keychain item holding all accounts, marked `kSecAttrSynchronizable` so iCloud
-/// Keychain carries it between this person's devices. That is what makes signing in on the Mac
-/// also sign in on the iPhone; iCloud Keychain is end-to-end encrypted and is the mechanism Apple
-/// provides for exactly this, which is why the tokens are not put anywhere else.
 enum GoogleAccountStore {
     private static let service = AppVariant.current.googleKeychainService
     private static let account = "credentials"
@@ -48,7 +30,6 @@ enum GoogleAccountStore {
         return SyncedKeychain.write(data, service: service, account: account)
     }
 
-    /// Adds or replaces one account, keyed by email. Returns the full set afterwards.
     @discardableResult
     static func upsert(_ credential: GoogleAccountCredential) -> [GoogleAccountCredential] {
         var all = load()
@@ -69,7 +50,6 @@ enum GoogleAccountStore {
         }
     }
 
-    /// Called only after an authenticated cloud provider read succeeds for this linked account.
     static func retireDirectAccess(email: String) -> Bool {
         let previous = load()
         let next = retiringDirectAccess(previous, email: email)
@@ -89,11 +69,7 @@ enum GoogleAccountStore {
     }
 }
 
-/// One keychain item that iCloud Keychain carries between this person's devices, with a
-/// device-local copy in the Data Protection keychain (and legacy keychain fallback on macOS).
-/// Used for the Google credentials and the Banana session (`BananaAccount`).
 enum SyncedKeychain {
-    /// The synced item first, then a device-local one: the first that `decode` can read.
     static func read<Value>(service: String, account: String, _ decode: (Data) -> Value?) -> Value? {
         readSynced(service: service, account: account, decode)
             ?? readLocal(service: service, account: account, decode)
@@ -125,9 +101,6 @@ enum SyncedKeychain {
 
     @discardableResult
     static func write(_ data: Data, service: String, account: String) -> Bool {
-        // Syncing is the point, but it is not worth losing the item over: if the synchronized
-        // item cannot be written — iCloud Keychain off, or an entitlement the build does not
-        // carry — fall back to a device-local item so it still works here.
         if writeSynced(data, service: service, account: account) { return true }
         return writeLocal(data, service: service, account: account)
     }
@@ -165,8 +138,6 @@ enum SyncedKeychain {
         guard status == errSecItemNotFound else { return false }
         var insert = query
         insert[kSecValueData as String] = data
-        // Available once the device has been unlocked after boot. Local items stay on this device
-        // (`ThisDeviceOnly`) so they never mirror or collide with the iCloud Keychain entry.
         insert[kSecAttrAccessible as String] = synchronizable
             ? kSecAttrAccessibleAfterFirstUnlock
             : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -189,9 +160,6 @@ enum SyncedKeychain {
         #endif
     }
 
-    /// Forgets a stored session (`BananaAccount`) under each of `accounts`: the device-local item,
-    /// and the synced one unless `includeSynced` is false. With `refused`, only items still holding
-    /// it go.
     static func forgetSession(service: String, accounts: [String], refused: Data?, includeSynced: Bool) {
         for account in accounts {
             if let refused {
@@ -204,8 +172,6 @@ enum SyncedKeychain {
         }
     }
 
-    /// Deletes the synced and the device-local item only where it still holds `value`: a refused
-    /// copy never takes a newer one with it.
     static func delete(service: String, account: String, ifHolding value: Data) {
         deleteSynced(service: service, account: account, ifHolding: value)
         deleteLocal(service: service, account: account, ifHolding: value)
@@ -242,8 +208,6 @@ enum SyncedKeychain {
     }
 }
 
-/// One keychain item for this device only: never synced, not restored onto another device. Used
-/// for this install's device secret (`BananaAccount`).
 enum DeviceKeychain {
     static func read(service: String, account: String) -> String? {
         var query = baseQuery(service: service, account: account)

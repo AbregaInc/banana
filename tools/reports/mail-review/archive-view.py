@@ -76,8 +76,6 @@ def local_metadata(database, keys):
 
 def template_for(key, meta, before, after, plain):
     subject = meta.get("subject", "")
-    # Drop calendar stamps, such as "for Tue, 11/24". Keep the subject's other
-    # words, the sender identity, and the actual before/after modes.
     label = DATE_IN_SUBJECT.sub(" [date] ", subject)
     label = re.sub(r"\b(?:for|on)\s+\[date\]", "", label, flags=re.I).replace("[date]", "")
     label = " ".join(label.split()).strip(" ,–-")
@@ -144,7 +142,6 @@ def native_body(prepared):
 
 def formatted_body(path):
     content = path.read_text(encoding="utf-8")
-    # This export comes from MailOriginalDocument. Keep authored styles but disable navigation.
     return re.sub(r'(<a\b[^>]*?)\bhref="[^"]*"', r'\1href="#review-link"', content, flags=re.I)
 
 

@@ -1,8 +1,6 @@
 import Darwin
 import Foundation
 
-// MacLocalInference runs its normal native launch, readiness and generation paths. Only
-// the host app environment and the optional Apple model are replaced in this tiny executable.
 enum AppSupport {
     static let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TEST_DIRECTORY"]!)
     static let isPiVerification = true
@@ -86,7 +84,6 @@ enum AppleFoundationModel {
             precondition(!MacInferenceMemory(pressure: 2, headroom: h, physicalBytes: 16 * gib, memorystatusLevel: busyLevel).admits(weightBytes: 3 * gib, resident: false))
         }
 
-        // Exact reported 128 GiB Mac snapshot (pressure=2, 43% kernel-free, 20.3 GiB file cache) admits Gemma 4 cold and resident.
         let gemmaWeights = UInt64(14.29 * Double(gib))
         var reported128VM = vm_statistics64()
         reported128VM.free_count = 19_556
@@ -102,7 +99,6 @@ enum AppleFoundationModel {
         precondition(reported128Mem.admits(weightBytes: gemmaWeights, resident: false))
         precondition(reported128Mem.admits(weightBytes: 0, resident: true))
 
-        // 128 GiB Mac with 18 GiB file cache + healthy kernel memorystatusLevel (55%) admits 14.29 GiB Gemma weights.
         var mac128HealthyVM = vm_statistics64()
         mac128HealthyVM.external_page_count = UInt32((18 * gib) / pageSize)
         let mac128WithoutKernel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib)
@@ -110,13 +106,11 @@ enum AppleFoundationModel {
         let mac128WithKernel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 55)
         precondition(MacInferenceMemory(pressure: 1, headroom: mac128WithKernel, physicalBytes: 128 * gib, memorystatusLevel: 55).admits(weightBytes: gemmaWeights, resident: false))
 
-        // 32 GiB Mac admits Gemma 4 without reserve double-counting at 75% kernel-free and rejects at 65%.
         let mac32AdmitHeadroom = MacInferenceMemory.headroomBytes(from: vm_statistics64(), pageSize: pageSize, physicalBytes: 32 * gib, memorystatusLevel: 75)
         precondition(MacInferenceMemory(pressure: 1, headroom: mac32AdmitHeadroom, physicalBytes: 32 * gib, memorystatusLevel: 75).admits(weightBytes: gemmaWeights, resident: false))
         let mac32DenyHeadroom = MacInferenceMemory.headroomBytes(from: vm_statistics64(), pageSize: pageSize, physicalBytes: 32 * gib, memorystatusLevel: 65)
         precondition(!MacInferenceMemory(pressure: 1, headroom: mac32DenyHeadroom, physicalBytes: 32 * gib, memorystatusLevel: 65).admits(weightBytes: gemmaWeights, resident: false))
 
-        // 128 GiB Mac near warning (30%, 10 GiB file cache) still rejects 14.29 GiB weights with readable GB detail.
         var mac128NearWarningVM = vm_statistics64()
         mac128NearWarningVM.external_page_count = UInt32((10 * gib) / pageSize)
         let mac128NearWarningHeadroom = MacInferenceMemory.headroomBytes(from: mac128NearWarningVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 30)
@@ -125,7 +119,6 @@ enum AppleFoundationModel {
         let reason128 = mac128NearWarningMem.denialReason(weightBytes: gemmaWeights, resident: false) ?? ""
         precondition(reason128.contains("available") && reason128.contains("needed"))
 
-        // WARN at <=20% free rejects cold admission even with a large file cache; WARN at <=15% rejects resident.
         var largeCacheVM = vm_statistics64()
         largeCacheVM.external_page_count = UInt32((30 * gib) / pageSize)
         let lowKernelHeadroom = MacInferenceMemory.headroomBytes(from: largeCacheVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 20)
@@ -133,7 +126,6 @@ enum AppleFoundationModel {
         precondition(!MacInferenceMemory(pressure: 2, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 15).admits(weightBytes: 0, resident: true))
         precondition(MacInferenceMemory(pressure: 2, headroom: 30 * gib, physicalBytes: 128 * gib, memorystatusLevel: 16).admits(weightBytes: 0, resident: true))
 
-        // Critical pressure always rejects cold and resident even when memorystatusLevel is high.
         let criticalHighLevel = MacInferenceMemory.headroomBytes(from: mac128HealthyVM, pageSize: pageSize, physicalBytes: 128 * gib, memorystatusLevel: 80)
         precondition(!MacInferenceMemory(pressure: 4, headroom: criticalHighLevel, physicalBytes: 128 * gib, memorystatusLevel: 80).admits(weightBytes: 3 * gib, resident: false))
         precondition(!MacInferenceMemory(pressure: 4, headroom: criticalHighLevel, physicalBytes: 128 * gib, memorystatusLevel: 80).admits(weightBytes: 0, resident: true))
@@ -179,7 +171,6 @@ enum AppleFoundationModel {
                 from: JSONSerialization.data(withJSONObject: document))
             precondition(legacy.promptCacheArgument == "2")
         }
-        // A smaller prompt cache must not lower the 2 GiB cold allowance or foreground reserve.
         let belowColdFloor = MacInferenceMemory(pressure: 1, headroom: green.reserve + 3 * gib, physicalBytes: green.physicalBytes)
         precondition(!belowColdFloor.admits(weightBytes: 1, resident: false))
         precondition(belowColdFloor.admits(weightBytes: 1, resident: true))
@@ -202,7 +193,7 @@ enum AppleFoundationModel {
         try await host.startIfConfigured()
         precondition(host.status["available"] as? Bool == true)
         sample?.swapoutBytes += outLimit
-        try await host.startIfConfigured() // Idle worker does not claim background swap as its own.
+        try await host.startIfConfigured()
         sample = warm
         precondition(host.memoryAllows(config))
         let expectedCache = ProcessInfo.processInfo.environment["EXPECTED_PROMPT_CACHE"]!
@@ -217,20 +208,16 @@ enum AppleFoundationModel {
             try await Task.sleep(for: .milliseconds(20))
         }
         precondition(FileManager.default.fileExists(atPath: marker.path))
-        // Yellow warning pressure with 43% kernel-free and one-way swapout must NOT stop the running worker.
         sample = MacInferenceMemory(pressure: 2, headroom: 100 * gib, physicalBytes: 16 * gib,
                                     memorystatusLevel: 43, swapoutBytes: (sample?.swapoutBytes ?? 0) + outLimit, swapinBytes: 0)
         try await Task.sleep(for: .milliseconds(1200))
         precondition(host.isProcessReady)
-        // Exhausted warning pressure (15% kernel-free) aborts in-flight generation and reaps the child.
         sample = MacInferenceMemory(pressure: 2, headroom: 100 * gib, physicalBytes: 16 * gib, memorystatusLevel: 15)
         do {
             _ = try await pending.value
             fatalError("Accepted an interrupted generation")
         } catch is MacLocalInference.MemoryUnavailable {}
         precondition(host.status["available"] as? Bool == false)
-        // The fake worker ignored SIGTERM and stalled inside generation; memory stop
-        // must interrupt it. Verify the exact Process was reaped.
         let reap = ContinuousClock.now.advanced(by: .seconds(4))
         while kill(pid, 0) == 0 && ContinuousClock.now < reap { try await Task.sleep(for: .milliseconds(20)) }
         precondition(kill(pid, 0) == -1 && errno == ESRCH)
@@ -248,14 +235,13 @@ enum AppleFoundationModel {
             clock = clock.advanced(by: .seconds(10))
         }
         try await host.startIfConfigured()
-        precondition(memoryStops == 2) // One stop event, despite repeated attempts.
+        precondition(memoryStops == 2)
         let recovered = try await host.generate(request)
         precondition(recovered.contains("fixture answer"))
         let nextPID = Int32(try String(contentsOf: pidFile, encoding: .utf8))!
         precondition(pid != nextPID)
         sample = warm
         precondition(host.memoryAllows(config))
-        // Independent evidence: same HMAC worker survives low headroom and continues generation before pressure arrives.
         let residentAnswer = try await host.generate(request)
         precondition(residentAnswer.contains("fixture answer"))
         let samePID = Int32(try String(contentsOf: pidFile, encoding:.utf8))!
@@ -320,8 +306,6 @@ enum AppleFoundationModel {
         precondition(!memoryLogContents.isEmpty && memoryLogContents.contains("stop-for-memory") && memoryLogContents.contains("ready"))
         print("Passed structured LocalInference/memory.log verification")
 
-        // Verify mlx-serve launch arguments across Gemma, Qwen3.5 hybrid SSM, and LFM2 hybrid SSM,
-        // and verify single-file model.safetensors checkpoints pass weight-file validation.
         let ssmRoot = directory.appendingPathComponent("ssm-args", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: ssmRoot) }
         for (modelType, expectedChunk) in [("gemma4", nil as String?), ("qwen3_5", "512"), ("lfm2", "256")] {

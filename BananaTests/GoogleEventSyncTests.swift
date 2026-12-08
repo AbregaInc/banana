@@ -1,6 +1,5 @@
 import XCTest
 
-/// Incremental reads: when a copy may be continued, how changes land, and what counts as news.
 final class GoogleEventSyncTests: XCTestCase {
     private func event(_ id: String, status: String = "confirmed", updated: String = "2026-09-01T00:00:00Z",
                        start: String = "2026-10-05T15:00:00Z", summary: String = "Meeting") -> GoogleEvent {
@@ -19,8 +18,6 @@ final class GoogleEventSyncTests: XCTestCase {
                                  fullReadAt: fullReadAt, syncToken: token, events: events)
     }
 
-    // MARK: When to start over
-
     func testContinuesTheSameWindowWithAToken() {
         let now = Date(timeIntervalSince1970: 2_000_000 + 3600)
         XCTAssertTrue(GoogleEventSync.canContinue(snapshot(), window: window, now: now))
@@ -34,7 +31,6 @@ final class GoogleEventSyncTests: XCTestCase {
     }
 
     func testANewDaysWindowIsReadInFull() {
-        // Events beyond the old window's end were never listed; continuing would never show them.
         let now = Date(timeIntervalSince1970: 2_000_100)
         let slid = (start: window.start.addingTimeInterval(86_400), end: window.end.addingTimeInterval(86_400))
         XCTAssertFalse(GoogleEventSync.canContinue(snapshot(), window: slid, now: now))
@@ -49,8 +45,6 @@ final class GoogleEventSyncTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_999_000)
         XCTAssertFalse(GoogleEventSync.canContinue(snapshot(), window: window, now: now))
     }
-
-    // MARK: Applying changes
 
     func testChangesReplaceAddAndRemoveByID() {
         let cached = [event("a", summary: "A"), event("b", summary: "B"), event("c", summary: "C")]
@@ -73,8 +67,6 @@ final class GoogleEventSyncTests: XCTestCase {
         XCTAssertEqual(GoogleEventSync.apply([], to: cached).map(\.id), ["a", "b"])
     }
 
-    // MARK: What counts as news
-
     func testAFullReReadFindsWhatChanged() {
         let before = [event("a"), event("b"), event("c")]
         let after = [event("a"), event("b", updated: "2026-09-02T00:00:00Z"), event("d")]
@@ -91,36 +83,27 @@ final class GoogleEventSyncTests: XCTestCase {
     }
 
     func testAnOldOwnWriteIsNewsAgain() {
-        // Someone else editing a block Banana wrote an hour ago is a real change.
         let now = Date()
         let own = ["block-1": now.addingTimeInterval(-3600)]
         XCTAssertTrue(GoogleEventSync.containsNews(["block-1"], ownWrites: own, now: now))
         XCTAssertEqual(GoogleEventSync.pruned(own, now: now), [:])
     }
 
-    // MARK: Calendars that refuse their tokens
-
-    /// The calendar Google refuses every token for (its public holiday calendars do): after the
-    /// second refusal in a row it is read in full without one, at most every ten minutes, and its
-    /// token is tried again after six hours.
     func testACalendarThatRefusesEveryTokenIsReadInFullAtABoundedPace() {
         let t0 = Date(timeIntervalSince1970: 2_000_000)
         var copy = snapshot(fullReadAt: t0)
         XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 60), .incremental(token: "t1"))
 
-        // First refusal: a full read, and the fresh token is still tried next time.
         copy = GoogleEventSync.fullRead(snapshot(token: "t2", fullReadAt: t0 + 60), after: copy, refused: true, now: t0 + 60)
         XCTAssertEqual(copy.tokenRefusals, 1)
         XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 120), .incremental(token: "t2"))
 
-        // The fresh token refused too: no more tokens, and no full read every few seconds.
         copy = GoogleEventSync.fullRead(snapshot(token: "t3", fullReadAt: t0 + 120), after: copy, refused: true, now: t0 + 120)
         XCTAssertEqual(copy.tokenRefusals, 2)
         XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 125), .reuse)
         XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 120 + 9 * 60), .reuse)
         XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 120 + 10 * 60), .full)
 
-        // A full read that wasn't refused keeps the record, so it runs out by time alone.
         copy = GoogleEventSync.fullRead(snapshot(token: "t4", fullReadAt: t0 + 720), after: copy, refused: false, now: t0 + 720)
         XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 725), .reuse)
         XCTAssertEqual(GoogleEventSync.readPlan(copy, window: window, now: t0 + 120 + 6 * 3600), .incremental(token: "t4"))
@@ -132,7 +115,6 @@ final class GoogleEventSyncTests: XCTestCase {
                                                    refused: true, now: t0)
         XCTAssertFalse(GoogleEventSync.refusesTokens(refusedOnce, now: t0 + 1))
         XCTAssertEqual(GoogleEventSync.readPlan(refusedOnce, window: window, now: t0 + 5), .incremental(token: "fresh"))
-        // A moved window is always a full read, refusing or not.
         let slid = (start: window.start.addingTimeInterval(86_400), end: window.end.addingTimeInterval(86_400))
         XCTAssertEqual(GoogleEventSync.readPlan(refusedOnce, window: slid, now: t0 + 5), .full)
         XCTAssertEqual(GoogleEventSync.readPlan(nil, window: window, now: t0), .full)
@@ -145,7 +127,6 @@ final class GoogleEventSyncTests: XCTestCase {
         let decoded = try JSONDecoder().decode(GoogleEventSync.Snapshot.self, from: JSONEncoder().encode(copy))
         XCTAssertEqual(decoded.tokenRefusals, 2)
         XCTAssertEqual(decoded.tokenRefusedAt, copy.tokenRefusedAt)
-        // A copy saved before this field existed.
         var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot())) as? [String: Any])
         old["tokenRefusals"] = nil
         old["tokenRefusedAt"] = nil
@@ -154,8 +135,6 @@ final class GoogleEventSyncTests: XCTestCase {
         XCTAssertEqual(GoogleEventSync.readPlan(legacy, window: window, now: Date(timeIntervalSince1970: 2_000_060)),
                        .incremental(token: "t1"))
     }
-
-    // MARK: Banana's copies written elsewhere
 
     private func copyEvent(_ id: String, privateMarker: Bool = true, sharedSource: Bool = false) -> GoogleEvent {
         var properties: [String: Any] = [:]
@@ -174,7 +153,6 @@ final class GoogleEventSyncTests: XCTestCase {
         let after = [event("meeting", updated: "2026-11-09T10:00:00Z"), copyEvent("moved-copy"),
                      copyEvent("shared-copy", privateMarker: false, sharedSource: true), event("new-meeting")]
         let changed: Set<String> = ["gone-copy", "meeting", "moved-copy", "shared-copy", "new-meeting", "unknown"]
-        // A removed copy is a bare cancelled id in an incremental read: what it was comes from before.
         XCTAssertEqual(GoogleEventSync.bananaCopyIDs(changed, before: before, after: after),
                        ["gone-copy", "moved-copy", "shared-copy"])
         XCTAssertEqual(GoogleEventSync.bananaCopyIDs([], before: before, after: after), [])
@@ -183,16 +161,12 @@ final class GoogleEventSyncTests: XCTestCase {
     func testCopyChurnFromAnotherDeviceRePlansAtABoundedPaceAndIsNeverLost() {
         var gate = GoogleEventSync.NewsGate()
         let t0 = Date(timeIntervalSince1970: 2_000_000)
-        // The first change to copies is told.
         XCTAssertTrue(gate.admit(events: false, copies: true, now: t0))
-        // Another device rewriting its copies every few seconds is held...
         for second in stride(from: 5.0, to: 180, by: 5) {
             XCTAssertFalse(gate.admit(events: false, copies: true, now: t0 + second), "at +\(second)s")
         }
-        // ...and told at the first look past the interval, even when that look found nothing new.
         XCTAssertTrue(gate.admit(events: false, copies: false, now: t0 + 181))
         XCTAssertFalse(gate.admit(events: false, copies: false, now: t0 + 250))
-        // Copies changing again, inside the interval: held. A real event: told at once, with them.
         XCTAssertFalse(gate.admit(events: false, copies: true, now: t0 + 300))
         XCTAssertTrue(gate.copiesHeld)
         XCTAssertTrue(gate.admit(events: true, copies: true, now: t0 + 302))
@@ -200,8 +174,6 @@ final class GoogleEventSyncTests: XCTestCase {
         XCTAssertTrue(gate.admit(events: true, copies: false, now: t0 + 303))
         XCTAssertFalse(gate.admit(events: false, copies: false, now: t0 + 304))
     }
-
-    // MARK: Disk
 
     func testSnapshotsRoundTripAndPruneOnDisk() throws {
         let directory = FileManager.default.temporaryDirectory
@@ -244,26 +216,22 @@ final class GoogleEventSyncTests: XCTestCase {
         var freshness = GoogleEventSync.CoreReadFreshness()
         let token1 = freshness.beginRead(at: t0, context: nil)
 
-        // A write or invalidation lands while the first read is still in flight.
         freshness.invalidate(calendarID: "primary")
         freshness.finishRead(token1, covered: ["primary", "secondary"], succeeded: ["primary", "secondary"])
 
         XCTAssertFalse(freshness.isFresh(for: ["primary", "secondary"], context: nil, now: t0 + 1, lifetime: 45))
         XCTAssertTrue(freshness.dirtyCalendarIDs.contains("primary"))
 
-        // A partial follow-up read keeps failed calendars dirty until they succeed.
         let token2 = freshness.beginRead(at: t0 + 2, context: nil)
         freshness.finishRead(token2, covered: ["primary", "secondary"], succeeded: ["secondary"])
         XCTAssertFalse(freshness.isFresh(for: ["primary", "secondary"], context: nil, now: t0 + 3, lifetime: 45))
         XCTAssertTrue(freshness.dirtyCalendarIDs.contains("primary"))
 
-        // Once the dirty calendar succeeds with no concurrent invalidation, the cache is fresh.
         let token3 = freshness.beginRead(at: t0 + 4, context: nil)
         freshness.finishRead(token3, covered: ["primary", "secondary"], succeeded: ["primary", "secondary"])
         XCTAssertTrue(freshness.isFresh(for: ["primary", "secondary"], context: nil, now: t0 + 5, lifetime: 45))
         XCTAssertTrue(freshness.dirtyCalendarIDs.isEmpty)
 
-        // Switching readContext invalidates freshness immediately.
         XCTAssertFalse(freshness.isFresh(for: ["primary", "secondary"], context: "cloud-ctx", now: t0 + 5, lifetime: 45))
     }
 
@@ -277,9 +245,6 @@ final class GoogleEventSyncTests: XCTestCase {
     }
 }
 
-/// Today's events vanished, then came back: after midnight the rolling window moved, the day's
-/// first (full) read of a calendar failed, and the last good copy — "not covering" the moved
-/// window — was ignored, so the calendar showed nothing until a read succeeded.
 final class IncompleteReadFallbackTests: XCTestCase {
     private let day: TimeInterval = 86_400
     private let yesterday = Date(timeIntervalSince1970: 1_790_000_000)
@@ -336,8 +301,6 @@ final class IncompleteReadFallbackTests: XCTestCase {
     }
 }
 
-/// An account whose calendar list couldn't be read is asked again in half a minute, not in the
-/// ten the list lasts: until it is read, its calendars are in no read at all.
 final class CalendarListRetryTests: XCTestCase {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 

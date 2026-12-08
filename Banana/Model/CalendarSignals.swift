@@ -1,10 +1,6 @@
 import Combine
 import Foundation
 
-/// Two facts the calendar needs, published only when they change: which days you worked out (for
-/// the workout cue) and which routine is playing. The calendar used to observe Health, your
-/// workouts and the player whole — and Health alone publishes a dozen times while it refreshes at
-/// launch (trends, nights, import state), each publish redrawing every day on the grid.
 @MainActor
 final class CalendarSignals: ObservableObject {
     static let shared = CalendarSignals()

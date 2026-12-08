@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Reused by features when provider requirements grow; consent remains an explicit action.
 struct PermissionUpgradePrompt: ViewModifier {
     let provider: String
     let explanation: String
@@ -100,7 +99,6 @@ struct GooglePermissionUpgradePrompt: ViewModifier {
                     await GoogleCalendarService.shared.reconnect(email: email)
                     if GoogleCalendarService.shared.lastError != nil { return .failed }
                     guard await account.refresh() else { return .failed }
-                    // Cancelling or declining one account ends the whole grouped request.
                     if needs.contains(where: { $0.account.lowercased() == email.lowercased() }) { return .cancelled }
                 }
                 return .updated

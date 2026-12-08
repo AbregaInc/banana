@@ -1,10 +1,6 @@
 import XCTest
 
-/// Security audit run-1 (26 Oct 2026): a feed is an untrusted publisher. Its transcript URL is
-/// fetched within bounds, and its cue text is parsed in linear time.
 final class FeedTranscriptParserTests: XCTestCase {
-
-    // MARK: Tag stripping is linear and keeps an unclosed `<`
 
     func testStripTagsDropsSpansAndKeepsText() {
         XCTAssertEqual(FeedTranscriptParser.stripTags("<v Ann>Hi <b>there</b>, 1 < 2"), "Hi there, 1 < 2")
@@ -13,8 +9,6 @@ final class FeedTranscriptParserTests: XCTestCase {
         XCTAssertEqual(FeedTranscriptParser.stripTags("a <unclosed"), "a <unclosed")
     }
 
-    /// Linear, not quadratic: four times the input costs about four times the time (a quadratic
-    /// pass would cost sixteen). Measured as a ratio so Debug and Release builds both pass.
     func testStripTagsOnARunOfOpeningBracketsIsLinear() {
         func timed(_ n: Int) -> Duration {
             let hostile = String(repeating: "<", count: n)
@@ -25,9 +19,8 @@ final class FeedTranscriptParserTests: XCTestCase {
             XCTAssertEqual(out.utf8.count, n)
             return elapsed
         }
-        _ = timed(50_000)   // warm up
+        _ = timed(50_000)
         let small = timed(100_000), large = timed(400_000)
-        // Include whole seconds: the fractional component wraps at each second.
         let smallSeconds = Double(small.components.seconds) + Double(small.components.attoseconds) / 1e18
         let largeSeconds = Double(large.components.seconds) + Double(large.components.attoseconds) / 1e18
         let ratio = largeSeconds / max(Double.leastNonzeroMagnitude, smallSeconds)
@@ -69,12 +62,10 @@ final class FeedTranscriptParserTests: XCTestCase {
         let words = FeedTranscriptParser.interpolateWords(in: (start: 10, end: 14, text: "ab cdef"), speaker: 2)
         XCTAssertEqual(words.map(\.text), ["ab", "cdef"])
         XCTAssertEqual(words[0].start, 10)
-        XCTAssertEqual(words[0].end, 10 + 4.0 * 2 / 6, accuracy: 0.0001)   // 2 of 6 characters
+        XCTAssertEqual(words[0].end, 10 + 4.0 * 2 / 6, accuracy: 0.0001)
         XCTAssertEqual(words[1].end, 14, accuracy: 0.0001)
         XCTAssertEqual(words[1].speaker, 2)
     }
-
-    // MARK: The fetch is web-only, status-checked, size-capped and time-bounded
 
     func testOnlyWebURLsAreFetched() async {
         XCTAssertTrue(FeedTranscriptParser.allowed(URL(string: "https://example.com/t.vtt")!))
@@ -109,7 +100,7 @@ final class FeedTranscriptParserTests: XCTestCase {
         let streamedLarge = await FeedTranscriptParser.fetch(url, session: session)
         XCTAssertNil(streamedLarge, "a body over the cap with no declared size stops at the cap")
 
-        StubProtocol.handler = { _ in (200, nil, nil) }   // never finishes
+        StubProtocol.handler = { _ in (200, nil, nil) }
         let clock = ContinuousClock()
         let start = clock.now
         let hung = await FeedTranscriptParser.fetch(url, session: session, timeout: .seconds(1))
@@ -117,7 +108,6 @@ final class FeedTranscriptParserTests: XCTestCase {
         XCTAssertLessThan(clock.now - start, .seconds(10), "the fetch gives up at its deadline")
     }
 
-    /// Returning nil must also stop an unfinished server response, not just stop reading it.
     func testRejectedHeadersCancelTheUnderlyingTransfer() async {
         await assertTransferStops("server-error")
         await assertTransferStops("declared-too-large")
@@ -154,7 +144,6 @@ final class FeedTranscriptParserTests: XCTestCase {
     }
 }
 
-/// Answers every request from `handler`: (status, body or nil to never finish, declared Content-Length).
 final class StubProtocol: URLProtocol {
     static var handler: ((URLRequest) -> (Int, Data?, Int64?))?
 
@@ -167,7 +156,7 @@ final class StubProtocol: URLProtocol {
         if let declared { headers["Content-Length"] = String(declared) }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        guard let body else { return }   // a server that never finishes
+        guard let body else { return }
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -175,8 +164,6 @@ final class StubProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
-/// Holds each synthetic response open until the production reader cancels its task.
-/// A URL-specific observer prevents cancellation from a previous request satisfying a test.
 private final class HeldTranscriptProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var waiters: [URL: XCTestExpectation] = [:]
@@ -205,7 +192,6 @@ private final class HeldTranscriptProtocol: URLProtocol {
         if url.path.contains("streamed-too-large") {
             client?.urlProtocol(self, didLoad: Data(count: FeedTranscriptParser.mostBytes + 1))
         }
-        // No completion: the app, rather than fixture teardown, must close the connection.
     }
 
     override func stopLoading() {

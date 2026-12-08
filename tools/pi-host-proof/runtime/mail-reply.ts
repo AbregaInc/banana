@@ -1,6 +1,3 @@
-// banana-mail: Banana's mail capabilities as a Pi extension. Pi decides when to read, search, check the
-// calendar and write; Banana's native code reads the mail and the calendar and checks every reply and
-// every question before it is accepted.
 import { defineExtension, defineTool } from '@earendil-works/pi-durable';
 import { Type } from 'typebox';
 import { finishNudge, finishWith, toolBudget, toolText } from './extension-kit.ts';
@@ -43,15 +40,12 @@ export type MailNativeFn = (name: string, args: Record<string, unknown>) => Prom
 const dayWord = Type.String({ description: 'The day as the email or owner says it: today, tomorrow, a weekday name, or YYYY-MM-DD. Banana resolves it.' });
 const clock = (what: string) => Type.String({ description: `${what} as 24-hour HH:mm.` });
 
-/// native(name, args) runs one Banana capability and resolves to its JSON result. outcome is filled by
-/// the finishing tool: {body} | {picker, clarification} | {clarification} (a note).
 export function mailExtension(
   native: MailNativeFn,
   outcome: MailOutcome,
   picker = true,
   { mode = 'reply', exhaustedTools = new Set<string>() }: { mode?: string; exhaustedTools?: Set<string> } = {},
 ) {
-  // Bounded effort per reply: reads, calendar reads and rejected checks have a budget; past it the tool says to finish.
   const isNew = mode === 'new';
   const finishTools = picker && !isNew ? 'submit_reply, ask_owner, or no_reply_needed' : 'submit_reply or ask_owner';
   const finishNow = isNew
@@ -307,7 +301,6 @@ export function mailExtension(
   });
 }
 
-/// The extension's outcome as the host's answer.
 export function mailResult(outcome: MailOutcome) {
   if (outcome.body) return { body: outcome.body };
   if (outcome.picker?.reply === 'none') return { noReply: true, reason: outcome.clarification ?? '' };

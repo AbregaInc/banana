@@ -8,14 +8,12 @@ struct Source {
     let shift: Double
     let lane: Int
     let lanes: Int
+    var laneSpan = 1
     var shown: Date { start.addingTimeInterval(shift) }
     func span(_ width: CGFloat) -> Range<CGFloat> {
-        let w = max(24, (width - 6 - CGFloat(lanes - 1) * 2) / CGFloat(lanes))
-        let x = 3 + CGFloat(lane) * (w + 2)
-        return x..<(x + w)
+        CalendarLanePlan.horizontalSpan(width: width, inset: 3, lane: lane, lanes: lanes, span: laneSpan)
     }
 }
-// Frozen independent production scans. Keep the filtered arrays and date projection here.
 @inline(never) func reference(_ rows: [Source], width: CGFloat, clock: CalendarDayClockGeometry) -> [CalendarMobileNeighbors.Result] {
     let visibleStart = clock.boundary(clock.startHour)
     return rows.map { row in
@@ -36,7 +34,6 @@ struct Source {
             end: row.end.addingTimeInterval(row.shown.timeIntervalSince(row.start)), lane: row.lane,
             span: row.span(width), top: clock.y(max(row.shown, visibleStart)))
     }
-    // Include the production ID index and lookups, not just the arithmetic kernel.
     guard let index = CalendarMobileNeighbors.indexed(inputs) else {
         return reference(rows, width: width, clock: clock)
     }
@@ -56,7 +53,7 @@ struct Source {
             let events = store.day(date)
             let plan = CalendarLanePlan.make(events.map { .init(id: $0.id, start: $0.start, end: $0.end) })
             let rows = plan.map { p in Source(id: events[p.index].id, start: events[p.index].start,
-                end: events[p.index].end, shift: 0, lane: p.lane, lanes: p.laneCount) }
+                end: events[p.index].end, shift: 0, lane: p.lane, lanes: p.laneCount, laneSpan: p.laneSpan) }
             let clock = CalendarDayClockGeometry(day: date, calendar: store.calendar, startHour: 0, hourHeight: 56)
             var samples: [Double] = [], sink = 0.0
             for _ in 0..<13 {
@@ -99,7 +96,6 @@ struct Source {
                 }
             }
         }
-        // Strict starts, five-minute joining boundary, touching spans, repeated wall-clock hour.
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "America/New_York")!
         let day = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1))!
         let clock = CalendarDayClockGeometry(day: day, calendar: calendar, startHour: 0, hourHeight: 56)
@@ -108,8 +104,6 @@ struct Source {
             let b = Source(id: "b", start: a.end.addingTimeInterval(gap), end: a.end.addingTimeInterval(gap+600), shift: 0, lane: 0, lanes: 1)
             check([a,b],390,clock)
         }
-        // A shared source ID can have distinct placement geometry. Never trap or use the
-        // first placement's result for both; the production caller retains its reference scans.
         let duplicateStart = day.addingTimeInterval(9 * 3600)
         let duplicates: [CalendarMobileNeighbors.Input] = [
             .init(id: "same-source", start: duplicateStart, end: duplicateStart.addingTimeInterval(900),
@@ -123,9 +117,6 @@ struct Source {
         precondition(CalendarMobileNeighbors.indexed([duplicates[0]])?["same-source"] ==
                      CalendarMobileNeighbors.make([duplicates[0]])[0])
         checks += 4
-        // Identical start groups never truncate each other's height. Lanes can
-        // contain a zero-duration item or two events with the same start, and the
-        // next strictly later block can project higher during a repeated hour.
         let crowded = (0..<64).map { i in
             let start = day.addingTimeInterval(Double(i / 4) * 300)
             return Source(id: "group-\(i)", start: start,
@@ -148,7 +139,7 @@ struct Source {
                 let events = store.day(date)
                 let plan = CalendarLanePlan.make(events.map { .init(id: $0.id, start: $0.start, end: $0.end) })
                 let rows = plan.map { p in Source(id: events[p.index].id, start: events[p.index].start,
-                    end: events[p.index].end, shift: 0, lane: p.lane, lanes: p.laneCount) }
+                    end: events[p.index].end, shift: 0, lane: p.lane, lanes: p.laneCount, laneSpan: p.laneSpan) }
                 let clock = CalendarDayClockGeometry(day: date, calendar: store.calendar, startHour: 0, hourHeight: 56)
                 check(rows,390,clock)
                 var old: [Double] = [], new: [Double] = []

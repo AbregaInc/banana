@@ -3,12 +3,9 @@ import SwiftUI
 #if os(iOS)
 import UIKit
 #else
-import AppKit   // UIImage is NSImage here (PlatformShim)
+import AppKit
 #endif
 
-/// A show's colour, taken from its artwork, for the player's background and the show name.
-/// Evened out through `CalendarColor` so a neon cover and a pastel one both stay legible and
-/// calm — the same band calendar colours are pulled into.
 @MainActor
 enum ArtworkTint {
     private static var cache: [URL: String] = [:]

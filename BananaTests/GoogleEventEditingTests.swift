@@ -1,7 +1,5 @@
 import XCTest
 
-/// Who may change what, which events a save applies to, and the exact body it sends — the parts
-/// of editing that decide what happens to a real calendar, other people's included.
 final class GoogleEventEditPolicyTests: XCTestCase {
     private func access(writable: Bool = true, locked: Bool = false, organizerIsSelf: Bool? = true,
                         guestsCanModify: Bool = false, type: String? = "default",
@@ -30,8 +28,6 @@ final class GoogleEventEditPolicyTests: XCTestCase {
         XCTAssertFalse(GoogleEventEditPolicy.isBananaBlock(nil))
     }
 
-    /// Google leaves `self` out when it's false: an organizer without it is someone else — read as
-    /// "yours", every invitation would have been fully editable.
     func testTheOrganizerAsGoogleSendsIt() throws {
         func organizer(_ json: String) throws -> Bool? {
             let event = try JSONDecoder().decode(GoogleEvent.self, from: Data(json.utf8))
@@ -90,7 +86,7 @@ final class GoogleEventEditScopeTests: XCTestCase {
 }
 
 final class GoogleEventPatchTests: XCTestCase {
-    private let start = Date(timeIntervalSince1970: 1_791_288_000)   // 2026-10-06 14:00 UTC
+    private let start = Date(timeIntervalSince1970: 1_791_288_000)
 
     private func fields(zone: String? = nil, reminders: GoogleCalendarReminderSelection? = nil,
                         location: String = "") -> GoogleEventPatch.Fields {
@@ -123,7 +119,6 @@ final class GoogleEventPatchTests: XCTestCase {
     }
 
     func testAnEmptyRepeatIsNeverSent() {
-        // It would collapse a series to its first event and delete every other occurrence.
         let body = GoogleEventPatch.body(fields(), access: .full, recurrence: [], isRecurring: true)
         XCTAssertNil(body["recurrence"])
     }
@@ -194,8 +189,6 @@ final class GoogleRecurrenceAllDayTruncationTests: XCTestCase {
                        ["RRULE:FREQ=DAILY;UNTIL=20261006", "EXDATE;VALUE=DATE:20261003"])
     }
 
-    // MARK: - Guests on an event that exists
-
     private var guestList: [[String: Any]] {
         [["email": "me@example.com", "self": true, "organizer": true, "responseStatus": "accepted"],
          ["email": "Sam@Example.com", "displayName": "Sam", "responseStatus": "accepted", "comment": "running late"],
@@ -205,7 +198,6 @@ final class GoogleRecurrenceAllDayTruncationTests: XCTestCase {
     func testAddingAGuestSendsEveryoneElseBackExactlyAsGoogleHasThem() throws {
         let updated = try XCTUnwrap(GoogleGuestPatch.attendees(guestList, change: .init(adding: ["Alex@Example.com "])))
         XCTAssertEqual(updated.count, 4)
-        // A list rebuilt from addresses would reset every reply to "awaiting".
         XCTAssertEqual(updated[1]["responseStatus"] as? String, "accepted")
         XCTAssertEqual(updated[1]["comment"] as? String, "running late")
         XCTAssertEqual(updated[1]["email"] as? String, "Sam@Example.com", "untouched, case and all")
@@ -253,7 +245,6 @@ final class GoogleRecurrenceAllDayTruncationTests: XCTestCase {
     }
 
     func testAGuestChangeIsAlwaysEmailed() {
-        // No other guests yet: an ordinary edit is quiet, an invitation is not.
         XCTAssertFalse(GoogleEventEditPolicy.notifiesGuests(organizerIsSelf: nil, otherGuestCount: 0, guests: .init()))
         XCTAssertTrue(GoogleEventEditPolicy.notifiesGuests(organizerIsSelf: nil, otherGuestCount: 0,
                                                            guests: .init(adding: ["sam@example.com"])))
@@ -270,7 +261,6 @@ final class GoogleRecurrenceAllDayTruncationTests: XCTestCase {
     }
 
     func testASeriesIsNeverSplitWithAGuestChange() {
-        // The editor counts the people being invited, so "This and following" isn't offered.
         XCTAssertEqual(GoogleEventEditScope.question(isRecurring: true, repeatChanged: false, repeatTurnedOff: false,
                                                      otherGuestCount: 0 + 1, usesCount: false), .thisOrAll)
     }

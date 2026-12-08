@@ -1,9 +1,6 @@
 import Foundation
 import CoreGraphics
 
-/// Projection for Day/Week's existing fixed, 24-hour wall-clock ruler. Unlike an
-/// unanchored hour/minute conversion, next midnight is the BOTTOM of this day.
-/// Agenda uses its separate elapsed-time geometry (including repeated DST hours).
 struct CalendarDayClockGeometry {
     let calendar: Calendar
     let start: Date

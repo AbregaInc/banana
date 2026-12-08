@@ -4,13 +4,6 @@ import CoreLocation
 import CoreMotion
 import Foundation
 
-/// Learns how long your trips really take, from iOS's visit service (where you arrived and
-/// left) and the motion sensor (on foot or in a vehicle). Off until "Learn from my trips" is
-/// turned on in Settings › Travel, which is when iOS asks for "Always" location and Motion.
-///
-/// The visits stay in a file on this iPhone (last 60 days). What's learned from them — your pace
-/// per mode, your usual time to each place — goes into `SmartScheduleSettings.learnedTravel`,
-/// which syncs, so the Mac times trips (and writes busy blocks) the same way the phone does.
 @MainActor
 final class TripLearningService: NSObject, CLLocationManagerDelegate {
     static let shared = TripLearningService()
@@ -21,15 +14,11 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
     private var store = Stored()
     private var enableContinuation: CheckedContinuation<Bool, Never>?
     private var settingsObserver: AnyCancellable?
-    /// Turned on from another device while iOS hadn't allowed "Always" location: ask the next
-    /// time the app is in front, where iOS can show the question.
     private var askWhenActive = false
 
     private struct Stored: Codable {
         var visits: [VisitRecord] = []
-        /// Recent observed ÷ estimated ratios per mode, the inputs to the synced medians.
         var ratios: [String: [Double]] = [:]
-        /// Trips already learned from, by departure, so a re-delivered visit isn't counted twice.
         var learnedDepartures: [Date] = []
     }
 
@@ -42,9 +31,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
         load()
     }
 
-    /// At launch — including a background relaunch iOS makes to deliver a visit — and from then
-    /// on whenever "Learn from my trips" changes, here or on another device. The phone learns; an
-    /// iPad's visits would write the synced model a second time.
     func startIfEnabled() {
         guard DeviceRole.current.isHub else { return }
         Task { await apply(prompting: false) }
@@ -57,18 +43,12 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
             }
     }
 
-    /// The app came to the front: if learning was turned on elsewhere and iOS hasn't allowed it
-    /// yet, this is where iOS can ask.
     func appBecameActive() {
         guard askWhenActive else { return }
         askWhenActive = false
         Task { await apply(prompting: true) }
     }
 
-    /// Act on the synced "Learn from my trips": learn when it's on and iOS allows it, stop when
-    /// it's off — and report which on the phone's status, so every device's control can say.
-    /// The setting stays what you chose; missing permission is a status, not a reason to switch
-    /// it off (which, synced, turned it off everywhere).
     func apply(prompting: Bool) async {
         guard DeviceRole.current.isHub else { return }
         guard settings.learnFromTrips else {
@@ -86,8 +66,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
         HubStatusStore.shared.update { $0.tripLearning = allowed ? .running : .needsAlwaysLocation }
     }
 
-    /// Turn learning on: ask for "Always" location (after "While using", as iOS requires) and
-    /// Motion, then start listening for visits. Returns whether it's running.
     func enable() async -> Bool {
         switch manager.authorizationStatus {
         case .notDetermined:
@@ -102,7 +80,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
         default:
             break
         }
-        // Touching the motion history is what makes iOS ask for Motion & Fitness.
         _ = await motionSeconds(from: Date().addingTimeInterval(-300), to: Date())
         let running = manager.authorizationStatus == .authorizedAlways
         if running { manager.startMonitoringVisits() }
@@ -110,7 +87,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
         return running
     }
 
-    /// Turn learning off and forget the visits. What was learned stays until you reset it.
     func disable() {
         manager.stopMonitoringVisits()
         store.visits = []
@@ -124,7 +100,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
     private func waitForAuthorizationChange() async -> Bool {
         await withCheckedContinuation { continuation in
             enableContinuation = continuation
-            // iOS may not call back if nothing changes (e.g. the prompt was suppressed).
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(60))
                 if let pending = enableContinuation { enableContinuation = nil; pending.resume(returning: false) }
@@ -138,13 +113,10 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
                 enableContinuation = nil
                 pending.resume(returning: true)
             } else if DeviceRole.current.isHub, self.settings.learnFromTrips {
-                // Allowed (or taken away) in iOS Settings: learn or stop, and say so everywhere.
                 await self.apply(prompting: false)
             }
         }
     }
-
-    // MARK: - Visits
 
     nonisolated func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
         let record = VisitRecord(
@@ -155,7 +127,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
     }
 
     private func record(_ visit: VisitRecord) async {
-        // The same stay is reported twice: on arrival, then again with its departure.
         if let index = store.visits.firstIndex(where: {
             abs($0.arrival.timeIntervalSince(visit.arrival)) < 60
                 && TripLearning.distance($0.coordinate, visit.coordinate) < TripLearning.placeRadius
@@ -174,7 +145,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
     private func learnFromNewTrips() async {
         let visits = store.visits.sorted { $0.arrival < $1.arrival }
         var modes: [Date: TransitMode] = [:]
-        // Motion is looked up per candidate trip (async), then the pure pairing runs over it.
         for (a, b) in zip(visits, visits.dropFirst()) {
             guard let left = a.departure, !store.learnedDepartures.contains(left),
                   b.arrival > left, b.arrival.timeIntervalSince(left) <= TripLearning.maximumDuration else { continue }
@@ -205,8 +175,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    // MARK: - Motion
-
     private func motionSeconds(from start: Date, to end: Date) async -> [TripLearning.MotionKind: TimeInterval] {
         guard CMMotionActivityManager.isActivityAvailable() else { return [:] }
         let activities: [CMMotionActivity] = await withCheckedContinuation { continuation in
@@ -229,8 +197,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
         return totals
     }
 
-    // MARK: - Storage (this iPhone only)
-
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? JSONDecoder().decode(Stored.self, from: data) else { return }
@@ -239,7 +205,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(store) else { return }
-        // Readable after the first unlock: visits arrive in the background, often while locked.
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

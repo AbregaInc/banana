@@ -24,21 +24,21 @@ tools/perf-gate.sh routes                                       # the merged rou
 
 - **Before a run:** `uptime; pgrep -x xcodebuild | wc -l`. The script records both per route. If the
   1-min load is above ~12, wait; numbers taken under load are normalised by `compare`, but a quiet
-  machine is cheaper than explaining a shifted run. One `xcodebuild` at a time — the script waits if
-  another is running.
+  machine makes the source of a shifted run easier to identify. Builds use the shared build lock.
+  Each simulator stays locked for its installation and measurement.
 - **Options:** `--src DIR` (the source tree to build; default this repo), `--dd DIR` (derived data;
-  default `<src>/.build/mail-perf-dd`), `--out DIR` (results; default `.build/perf-results/`),
-  `--routes-dir` (default `tools/perf-routes.d`), `--iphone/--ipad UDID` (defaults: "Mail iPhone"
-  `E5232BE0-8F82-4E85-A03B-5CA7160571E2`, "Mail iPad" `7CE990BF-066D-4E79-BA7F-B5F285E6A66C` — other
-  simulators belong to other sessions), `--runs 5 --warmup 1 --settle 15 --idle 65 --launch-wait 6`
+  default `<src>/.build/sim`), `--out DIR` (results; default `.build/perf-results/`),
+  `--routes-dir` (default `tools/perf-routes.d`), `--iphone/--ipad UDID` (uses
+  `BANANA_SIM_PHONE` and `BANANA_SIM_PAD` from `tools/config.sh` by default),
+  `--runs 5 --warmup 1 --settle 15 --idle 65 --launch-wait 6`
   (the reference's settings; keep them for comparable numbers), `--sequential`, `--with-tests`.
 - **Routes** live in `tools/perf-routes.d/*.routes`, one file per package: `app.routes` holds the 34
   whole-app route instances (19 lines); a package adds its own file (e.g. `mail.routes`) and never
   edits another's. A route is `name|iphone,ipad|<VisualAuditRoute flags>`; the gate appends
   `--disable-icloud -onboardingCompleted YES`. A flag that is not in `VisualAuditRoute.flags`
   (`BananaApp.swift`) starts the production graph — do not add one.
-- **Build:** Release (`-O`, whole-module) with the `DEBUG` condition added so the audit routes exist;
-  not byte-identical to a shipping Release, same optimiser. `ONLY_ACTIVE_ARCH=YES`. Never judge a
+- **Build:** Release (`-O`, whole-module) with the `DEBUG` condition for audit routes and
+  `BANANA_UNRELEASED=YES` for the fixture Email surface. `ONLY_ACTIVE_ARCH=YES`. Never judge a
   build by `-quiet`; the script greps `BUILD SUCCEEDED`.
 - **A full run** takes ~45 min after the build (both simulators in parallel). A package check with
   `--only` takes ~2.5 min per route.
@@ -47,6 +47,11 @@ tools/perf-gate.sh routes                                       # the merged rou
   touched.
 
 ## Reading `compare`
+
+The `today` workload opens the current Day through Plan. Older captures used a retired Today route.
+A comparison requires matching launch commands and observation windows. A short reachability run
+can be inspected through its saved screen images. Repeated launches and the full idle window
+provide the reference measurements.
 
 ```
 device  route     metric              base     new    delta   noise  verdict

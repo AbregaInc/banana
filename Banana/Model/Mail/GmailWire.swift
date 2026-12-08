@@ -1,51 +1,12 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-// Gmail's REST JSON, as Swift values (MAIL-ENGINE 5.1, Appendix A).
-//
-// Everything the engine learns about a message arrives through these types, and the answer
-// that decides what it does is often *which fields were there*. So they are written to be read
-// the way Gmail's responses are, not the way a schema promises:
-//
-// - Every property is optional. Gmail sends different fields for different formats and does not
-//   document exactly which (research dossier 2.1, "could not verify" 2), and a field it did
-//   not send is *unknown*, not empty (invariant 1): `labelIds` nil is a message whose labels
-//   were not read, which must never be taken for one with none.
-// - An unknown key is ignored.
-// - A key that has the wrong type, or `null`, is nil. It does not fail the object it is in, and
-//   so does not lose the message it came with. (An array is all or nothing: one element that
-//   cannot be read makes the array nil, not shorter, because a label list that lost one label
-//   looks exactly like a message that never had it.) **A page is different**: Gmail leaves a
-//   page's list out when it is empty, so a list that is *there* and cannot be read is not
-//   "nothing happened" — the page types, and a thread's messages, throw, and the transport
-//   reports `malformed`. Their elements stay lenient.
-// - `historyId` and `internalDate` arrive as decimal strings and are parsed to `UInt64` and
-//   `Int64`; a value that does not parse is nil, never zero. A JSON number is read too, in
-//   case a response or a fake ever sends one.
-//
-// What cannot be tolerated is a response that is not JSON, or whose outermost value is not an
-// object, or that nests deeper than the JSON reader allows (about 250 levels, so a MIME tree
-// more than about 120 parts deep): those throw a `DecodingError`, which the transport reports
-// as `GmailError.malformed`. **And mail has a limit of its own**, so that what stops a hostile
-// tree is not a number somebody else may raise: a `GmailPart` nested deeper than
-// `GmailPart.maxDepth` (64) throws `GmailDecodeLimit.partsTooDeep` through every forgiving layer
-// above it. A message stopped there is the undecodable message of 5.6.
-//
-// The fixtures that drive these types are written by hand from the documented shapes. None was
-// captured from a live mailbox.
-
-// MARK: - Reading helpers
-
-/// What stops a hostile response that is not Foundation's own limit (MAIL-ENGINE 5.6).
 enum GmailDecodeLimit: Error, Equatable {
-    /// A `GmailPart` nested deeper than `GmailPart.maxDepth`.
     case partsTooDeep
 }
 
 extension KeyedDecodingContainer {
 
-    /// The value under `key`, or nil when it is missing, `null`, or not the type asked for.
-    /// The one thing that is not forgiven is mail's own depth limit, which stops the decode.
     func gmail<T: Decodable>(_ type: T.Type, _ key: Key) throws -> T? {
         do {
             return try decodeIfPresent(type, forKey: key)
@@ -56,19 +17,16 @@ extension KeyedDecodingContainer {
         }
     }
 
-    /// A 64-bit unsigned number sent as a decimal string, or as a JSON number.
     func gmailUInt64(_ key: Key) -> UInt64? {
         if let text = try? decodeIfPresent(String.self, forKey: key) { return GmailNumber.unsigned(text) }
         return try? decodeIfPresent(UInt64.self, forKey: key)
     }
 
-    /// A 64-bit signed number sent as a decimal string, or as a JSON number.
     func gmailInt64(_ key: Key) -> Int64? {
         if let text = try? decodeIfPresent(String.self, forKey: key) { return GmailNumber.signed(text) }
         return try? decodeIfPresent(Int64.self, forKey: key)
     }
 
-    /// An integer sent as a JSON number, or as a decimal string.
     func gmailInt(_ key: Key) -> Int? {
         if let number = try? decodeIfPresent(Int.self, forKey: key) { return number }
         if let text = try? decodeIfPresent(String.self, forKey: key), let value = GmailNumber.signed(text) {
@@ -79,15 +37,12 @@ extension KeyedDecodingContainer {
 }
 
 enum GmailNumber {
-    /// `text` as an unsigned decimal number: digits only, nothing else, and not out of range.
-    /// Not "0x10", not " 5", not "+5", not "".
     static func unsigned(_ text: String) -> UInt64? {
         guard !text.isEmpty, text.utf8.count <= 20, text.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 })
         else { return nil }
         return UInt64(text)
     }
 
-    /// `text` as a signed decimal number: optional "-", then digits only.
     static func signed(_ text: String) -> Int64? {
         let digits = text.hasPrefix("-") ? text.dropFirst() : Substring(text)
         guard !digits.isEmpty, digits.utf8.count <= 19, digits.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 })
@@ -96,17 +51,9 @@ enum GmailNumber {
     }
 }
 
-// MARK: - Format
-
-/// How much of a message a read asks for (`messages.get` and `threads.get`'s `format`).
-///
-/// `header` is Gmail's `metadata`: ids, labels and the headers asked for. The three cost the same
-/// 20 units (5.6), so which is asked for is a question of bytes and of what is wanted, not of
-/// quota.
 enum GmailFormat: String, Equatable, Hashable, Sendable {
     case minimal, header, full
 
-    /// The value of the `format` query parameter.
     var apiValue: String {
         switch self {
         case .minimal: return "minimal"
@@ -115,8 +62,6 @@ enum GmailFormat: String, Equatable, Hashable, Sendable {
         }
     }
 }
-
-// MARK: - Profile and labels
 
 struct GmailProfile: Codable, Equatable, Sendable {
     var emailAddress: String?
@@ -171,13 +116,9 @@ struct GmailLabelColor: Codable, Equatable, Sendable {
     }
 }
 
-/// A label. `labels.list` sends only the first five fields; the counts come from `labels.get`
-/// (4.2), so a count that is nil is a label whose counts were not asked for, not a label with
-/// none.
 struct GmailLabel: Codable, Equatable, Sendable {
     var id: String?
     var name: String?
-    /// "system" or "user"; other values are kept as sent.
     var type: String?
     var messageListVisibility: String?
     var labelListVisibility: String?
@@ -223,8 +164,6 @@ struct GmailLabel: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Messages
-
 struct GmailHeader: Codable, Equatable, Sendable {
     var name: String?
     var value: String?
@@ -243,9 +182,6 @@ struct GmailHeader: Codable, Equatable, Sendable {
     }
 }
 
-/// A part's body. `data` is base64url and, on a large part, absent: `attachmentId` is then how
-/// it is fetched (`messages.attachments.get`). Neither being present says nothing of the part's
-/// content, only of what this read carried.
 struct GmailPartBody: Codable, Equatable, Sendable {
     var attachmentId: String?
     var size: Int?
@@ -267,13 +203,9 @@ struct GmailPartBody: Codable, Equatable, Sendable {
     }
 }
 
-/// One node of a message's MIME tree, as Gmail has already parsed it (no MIME parser is built;
-/// never `format=raw`). A `metadata` read has a `payload` with headers and a `mimeType` and no
-/// `parts` and no `body` (UNVERIFIED); a `minimal` one has no payload at all.
 struct GmailPart: Codable, Equatable, Sendable {
     var partId: String?
     var mimeType: String?
-    /// Only on attachments.
     var filename: String?
     var headers: [GmailHeader]?
     var body: GmailPartBody?
@@ -293,13 +225,9 @@ struct GmailPart: Codable, Equatable, Sendable {
         case partId, mimeType, filename, headers, body, parts
     }
 
-    /// How deep a tree of parts may be decoded: the root is depth 0, its children 1. Mail's own
-    /// number, well over the walk's 20 and well under Foundation's limit.
     static let maxDepth = 64
 
     init(from decoder: Decoder) throws {
-        // The depth is the number of `parts` keys on the way here: nothing else is counted, and
-        // it costs a pass over a path that is never longer than the limit allows.
         let depth = decoder.codingPath.reduce(0) { $0 + ($1.stringValue == "parts" ? 1 : 0) }
         if depth > Self.maxDepth { throw GmailDecodeLimit.partsTooDeep }
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -312,21 +240,12 @@ struct GmailPart: Codable, Equatable, Sendable {
     }
 }
 
-/// A message, or — in a listing, a history record, a draft's stub — the few fields of one.
-///
-/// Which fields a `minimal` and a `metadata` read carry beyond the ids and labels is not
-/// documented (dossier 2.1) and every one of them is optional here. A field the read did not
-/// carry is nil, which is *unknown*: a nil `labelIds` is not a message with no labels, a nil
-/// `internalDate` is not a message from 1970 (the engine keeps a stub's order until it has
-/// one).
 struct GmailMessage: Codable, Equatable, Sendable {
     var id: String?
     var threadId: String?
     var labelIds: [String]?
     var snippet: String?
-    /// The last history record that modified this message.
     var historyId: UInt64?
-    /// Epoch milliseconds, when Google accepted the message; the order of the inbox.
     var internalDate: Int64?
     var sizeEstimate: Int?
     var payload: GmailPart?
@@ -376,7 +295,6 @@ struct GmailMessage: Codable, Equatable, Sendable {
 struct GmailThread: Codable, Equatable, Sendable {
     var id: String?
     var historyId: UInt64?
-    /// Oldest first. Nil when the read carried none (`threads.list`'s stubs have none).
     var messages: [GmailMessage]?
 
     init(id: String? = nil, historyId: UInt64? = nil, messages: [GmailMessage]? = nil) {
@@ -391,7 +309,6 @@ struct GmailThread: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.gmail(String.self, .id)
         historyId = c.gmailUInt64(.historyId)
-        // Present and unreadable is not "no messages": it throws (see the top of this file).
         messages = try c.decodeIfPresent([GmailMessage].self, forKey: .messages)
     }
 
@@ -403,10 +320,6 @@ struct GmailThread: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Listings
-
-/// What `messages.list` gives for each message: its id and its thread, nothing else (dossier
-/// 14.6; every row of a list needs a `get`).
 struct GmailMessageRef: Codable, Equatable, Sendable {
     var id: String?
     var threadId: String?
@@ -425,7 +338,6 @@ struct GmailMessageRef: Codable, Equatable, Sendable {
     }
 }
 
-/// One page of `messages.list`. `resultSizeEstimate` is an estimate and is never a count.
 struct GmailIDPage: Codable, Equatable, Sendable {
     var messages: [GmailMessageRef]?
     var nextPageToken: String?
@@ -448,11 +360,6 @@ struct GmailIDPage: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - History
-
-/// One entry of a history record's `messagesAdded`, `messagesDeleted`, `labelsAdded` or
-/// `labelsRemoved`. `message` carries only ids and, on a label record, its labels as they now
-/// are or were; `labelIds` is the labels that changed, and only on the two label records.
 struct GmailHistoryChange: Codable, Equatable, Sendable {
     var message: GmailMessage?
     var labelIds: [String]?
@@ -495,8 +402,6 @@ struct GmailHistoryRecord: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.gmailUInt64(.id)
-        // These are change lists, like the outer history page. Forgiving a malformed
-        // list as nil would let a checkpoint advance past changes we never read.
         messagesAdded = try c.decodeIfPresent([GmailHistoryChange].self, forKey: .messagesAdded)
         messagesDeleted = try c.decodeIfPresent([GmailHistoryChange].self, forKey: .messagesDeleted)
         labelsAdded = try c.decodeIfPresent([GmailHistoryChange].self, forKey: .labelsAdded)
@@ -513,13 +418,9 @@ struct GmailHistoryRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// One page of `history.list`. A missing `history` is a page with no records *read*; whether
-/// there were none to read is what `historyId` and the absence of `nextPageToken` say, and
-/// that is the engine's to decide (5.5).
 struct GmailHistoryPage: Codable, Equatable, Sendable {
     var history: [GmailHistoryRecord]?
     var nextPageToken: String?
-    /// The mailbox's current history id.
     var historyId: UInt64?
 
     init(history: [GmailHistoryRecord]? = nil, nextPageToken: String? = nil,
@@ -534,7 +435,6 @@ struct GmailHistoryPage: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         history = try c.decodeIfPresent([GmailHistoryRecord].self, forKey: .history)
-        // An unreadable continuation must not turn a partial page into the final page.
         nextPageToken = try c.decodeIfPresent(String.self, forKey: .nextPageToken)
         historyId = c.gmailUInt64(.historyId)
     }
@@ -547,10 +447,6 @@ struct GmailHistoryPage: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Drafts and aliases
-
-/// A draft: its own id, and the message it holds. A draft's message id changes with every
-/// update, so the draft id is the one to key on (dossier 14.1).
 struct GmailDraft: Codable, Equatable, Sendable {
     var id: String?
     var message: GmailMessage?
@@ -569,7 +465,6 @@ struct GmailDraft: Codable, Equatable, Sendable {
     }
 }
 
-/// One page of `drafts.list`: each draft's id and the ids of its message and thread.
 struct GmailDraftPage: Codable, Equatable, Sendable {
     var drafts: [GmailDraft]?
     var nextPageToken: String?
@@ -588,7 +483,6 @@ struct GmailDraftPage: Codable, Equatable, Sendable {
     }
 }
 
-/// One of the addresses an account may send from (`settings.sendAs`).
 struct GmailSendAs: Codable, Equatable, Sendable {
     var sendAsEmail: String?
     var displayName: String?
@@ -627,8 +521,6 @@ struct GmailSendAs: Codable, Equatable, Sendable {
     }
 }
 
-/// The envelope of `labels.list`: `{"labels": [...]}`. A page of the same kind as the others: an
-/// empty mailbox has no `labels` key, and one that is there and cannot be read throws.
 struct GmailLabelList: Codable, Equatable, Sendable {
     var labels: [GmailLabel]?
 
@@ -642,7 +534,6 @@ struct GmailLabelList: Codable, Equatable, Sendable {
     }
 }
 
-/// The envelope of `settings.sendAs.list`: `{"sendAs": [...]}`.
 struct GmailSendAsList: Codable, Equatable, Sendable {
     var sendAs: [GmailSendAs]?
 
@@ -656,39 +547,15 @@ struct GmailSendAsList: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - MIME structure
-
-/// A message's MIME tree *without its data*: what the engine keeps in `blobs.sqlite`'s
-/// `structure` column (4.7), and what everything that needs to know a message's shape — which
-/// part is the body, what is attached — reads, without reading a part's bytes.
-///
-/// **Its whole shape is declared here, once** (MAIL-ENGINE appendix A), because the packages that
-/// fill and read it (P03b, P07, P16, P20, P21, P23c) can add functions to it by extension and
-/// cannot add a stored field. `MIMEStructure.extract` (P03b) walks Gmail's already-parsed
-/// `payload` under the limits of depth 20 and 1,000 parts, and returns the structure beside the
-/// two decoded bodies in a type of its own: **no decoded text is in this value**, because the two
-/// bodies have columns of their own and a copy here would store every body twice. The four fields
-/// after `attachments` are optional, so a value stored without them decodes.
 struct MIMEStructure: Codable, Equatable, Sendable {
 
-    /// One part of the tree, as Gmail described it.
     struct Part: Codable, Equatable, Sendable {
-        /// Gmail's `partId`: immutable, and the key an attachment is stored under, because its
-        /// `attachmentId` is not stable across reads.
         var partID: String
-        /// As declared, lower case, parameters removed: "text/html", "multipart/alternative".
         var mimeType: String
-        /// As the sender wrote it (cut at 1 KB, as `mimeType` is at 127 bytes and `contentID` at
-        /// 255 — they are his, and as long as he likes). Pass it through `MailFileName.safe`
-        /// before it is shown or written anywhere.
         var filename: String?
-        /// Decoded size in bytes, as Gmail gave it.
         var size: Int?
-        /// Gmail's; not stable across reads, so never a key.
         var attachmentID: String?
-        /// `Content-ID` without its angle brackets, the target of a `cid:` picture.
         var contentID: String?
-        /// `Content-Disposition: inline`.
         var isInline: Bool
         var children: [Part]
 
@@ -706,23 +573,15 @@ struct MIMEStructure: Codable, Equatable, Sendable {
         }
     }
 
-    /// A part that is a file: what a chip shows and what is fetched when it is opened.
     struct Attachment: Codable, Equatable, Sendable {
         var partID: String
-        /// `MailFileName.safe` of what was written: cleaned when stored, so that no screen has
-        /// to remember to, and at most 255 bytes. (The sender's own text is `Part.filename`.)
         var name: String
-        /// As the sender declared it; what the bytes really are is found out when they are
-        /// fetched.
         var mimeType: String
-        /// Nil when Gmail gave none: not a file of no bytes.
         var size: Int?
         var attachmentID: String?
         var contentID: String?
         var isInline: Bool
-        /// A `text/calendar` part: an invitation, to be offered as one.
         var isInvite: Bool
-        /// SHA-256 of fetched bytes, never inferred from the name, size or provider handle.
         var contentSHA256: String?
 
         var isCalendarFile: Bool {
@@ -744,15 +603,10 @@ struct MIMEStructure: Codable, Equatable, Sendable {
         }
     }
 
-    /// The invitation a message carries, read when the message is (10.10): never the event.
     struct Invite: Codable, Equatable, Sendable {
-        /// The `text/calendar` part, a file or an alternative of the body.
         var partID: String
-        /// `METHOD`, upper case: REQUEST, CANCEL, REPLY, COUNTER, …; nil if not found.
         var method: String?
-        /// `UID`; nil if not found within the bound.
         var uid: String?
-        /// Proposed interval on a `METHOD:COUNTER` proposal.
         var proposedStart: Date? = nil
         var proposedEnd: Date? = nil
         var summary: String? = nil
@@ -771,19 +625,14 @@ struct MIMEStructure: Codable, Equatable, Sendable {
         }
     }
 
-    /// Why the walk stopped short of the whole tree.
     enum Cut: String, Codable, Sendable { case depth, parts }
 
     var root: Part
     var attachments: [Attachment]
-    /// The part chosen as the HTML body; its text is `content.html`.
     var htmlPartID: String?
-    /// The part chosen as the plain body; its text is `content.plain`.
     var plainPartID: String?
     var invite: Invite?
-    /// Whether bounded provider reads already checked the calendar parts for an invitation.
     var calendarInvitationChecked: Bool? = nil
-    /// Nil: the tree is whole.
     var cut: Cut?
 
     init(root: Part, attachments: [Attachment] = [], htmlPartID: String? = nil,

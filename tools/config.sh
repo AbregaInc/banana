@@ -1,12 +1,3 @@
-# Sourced by the build scripts, from the repo root:  . tools/config.sh [require]
-#
-# The team, bundle id, iCloud container and Google client a build is made with come from
-# Config/Local.xcconfig, which is not tracked (see Config/Local.example.xcconfig). Keep yours in
-# one place outside the repo, ~/.config/banana/Local.xcconfig (or $BANANA_CONFIG), and this links
-# it into whichever checkout or worktree is building.
-#
-# `require` stops when there is none: a script that installs over an app you use must not build
-# the stand-in one, which has another bundle id and no iCloud.
 _own="${BANANA_CONFIG:-$HOME/.config/banana/Local.xcconfig}"
 if [ "${BANANA_NO_LOCAL_CONFIG:-0}" = 1 ] && { [ -e Config/Local.xcconfig ] || [ -L Config/Local.xcconfig ]; }; then
   echo "Clean-config mode refuses an existing Config/Local.xcconfig. Use an unconfigured checkout."
@@ -21,7 +12,6 @@ if [ "${1:-}" = require ] && [ ! -e Config/Local.xcconfig ]; then
   exit 1
 fi
 
-# banana_setting NAME: the value from your config, else the stand-in.
 banana_setting() {
   for _f in Config/Local.xcconfig Config/Base.xcconfig; do
     [ -e "$_f" ] || continue
@@ -30,12 +20,9 @@ banana_setting() {
   done
 }
 
-# App Store Connect API key, for the scripts that upload or ask Apple about builds:
-# ASC_KEY_ID, ASC_ISSUER_ID and optionally ASC_KEY_PATH, in the environment or in this file.
 _release="${BANANA_RELEASE_ENV:-$HOME/.config/banana/release.env}"
 if [ "${BANANA_NO_LOCAL_CONFIG:-0}" != 1 ] && [ -f "$_release" ]; then . "$_release"; fi
 
-# Cloud Dev must have its own native identity and staging provider/service configuration.
 banana_require_dev() {
   for _dev_key in BANANA_SERVICE_HOST_DEV BANANA_GOOGLE_CLIENT_DEV BANANA_GOOGLE_SERVER_CLIENT_DEV; do
     _dev_value=$(banana_setting "$_dev_key")
@@ -53,41 +40,24 @@ banana_require_dev() {
   esac
 }
 
-# Local installs must identify the source too; a dirty tree must not claim to be the commit.
 banana_source_revision() {
   _banana_revision=$(git rev-parse HEAD) || return 1
   [ -z "$(git status --porcelain)" ] || _banana_revision="$_banana_revision-dirty"
   printf '%s\n' "$_banana_revision"
 }
 
-# The repo's two test simulators (AGENTS.md: reuse them, name them by UDID).
 BANANA_SIM_PHONE="${BANANA_SIM_PHONE:-6DFFC0F9-AA09-41C8-B868-FB0D9CC28255}"
 BANANA_SIM_PAD="${BANANA_SIM_PAD:-43EFC551-5368-4F79-9E52-E3DB87A72F48}"
 
-# Builds use every core. The build lock already lets one build run at a time, so the old
-# `-jobs 2` left eight of ten cores idle (8 Nov 2026). Override with BUILD_JOBS=N.
 : "${BUILD_JOBS:=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 export BUILD_JOBS
 
-# One compilation cache for every worktree and checkout, outside them all. Prefix mapping keys
-# each compile by the source relative to its checkout and derived data, so a new worktree reuses
-# what another one already compiled. Debug and test builds only (BANANA_CACHE_CONFIGS): see
-# docs/performance/build-pipeline.md for the measurements and why Release is not cached. Under
-# the mapping `#filePath` reads /^src/...; tests use SourceTree.root for the checkout.
-# BANANA_CACHE=0 turns it off; tools/clean-builds.sh keeps the folder under its cap.
 BANANA_XCODE_CAS="${BANANA_XCODE_CAS:-$HOME/Library/Caches/banana-xcode-cas}"
 BANANA_CACHE_CONFIGS="${BANANA_CACHE_CONFIGS:-Debug PiDevelopment}"
 BANANA_CACHE_LIMIT_GB="${BANANA_CACHE_LIMIT_GB:-30}"
 _banana_root=$(pwd -P)
 
-# banana_xcode ARGS...: xcodebuild with the shared defaults, under the shared locks.
-#   - `-jobs $BUILD_JOBS` unless the caller passed -jobs;
-#   - the compilation cache settings for a cached -configuration;
-#   - compiling actions hold the `build` lock; every action that writes a -derivedDataPath holds
-#     that folder's guard, so two xcodebuilds never write one folder (tools/agents/xcode-lock.sh).
-# BANANA_NO_LOCK=1 runs it unlocked (a caller that already holds what it needs).
 banana_xcode() {
-  # zsh callers (ui-tests.sh) split the settings string like sh does.
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   _bx_action=none _bx_dd="" _bx_config="" _bx_jobs="" _bx_prev="" _bx_runs=0
   for _bx_arg in "$@"; do
@@ -114,8 +84,6 @@ banana_xcode() {
           _bx_extra="$_bx_extra COMPILATION_CACHE_LIMIT_SIZE=${BANANA_CACHE_LIMIT_GB}G"
           _bx_extra="$_bx_extra SWIFT_ENABLE_PREFIX_MAPPING=YES CLANG_ENABLE_PREFIX_MAPPING=YES"
           _bx_extra="$_bx_extra SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES"
-          # The derived data too: each worktree's package checkouts and generated module maps
-          # live there, and an unmapped path in any input makes every compile that sees it miss.
           if [ -n "$_bx_dd" ] && mkdir -p "$_bx_dd" 2>/dev/null; then
             _bx_dd_abs=$(cd "$_bx_dd" && pwd -P)
             _bx_extra="$_bx_extra SWIFT_OTHER_PREFIX_MAPPINGS=$_bx_dd_abs=/^dd CLANG_OTHER_PREFIX_MAPPINGS=$_bx_dd_abs=/^dd"
@@ -123,11 +91,6 @@ banana_xcode() {
         fi ;;
     esac
   fi
-  # Build tools written in Swift (the App Intents metadata processors) write Sets and
-  # Dictionaries in hash order, which Swift seeds at random per process: the same source gave a
-  # different Metadata.appintents on every build (docs/performance/build-pipeline.md,
-  # "Reproducible builds"). A fixed seed for the tools of a build; never for a run of the tests,
-  # whose processes would inherit it.
   _bx_hash=0
   [ "$_bx_action" != compile ] || [ "$_bx_runs" = 1 ] || _bx_hash=1
   _bx_lock="$_banana_root/tools/agents/xcode-lock.sh"
@@ -147,12 +110,9 @@ banana_xcode() {
   fi
 }
 
-# Use the configured signing key when Xcode has no interactive developer login.
-# Explicit AUTH_ARGS remains available to existing callers.
 banana_xcodebuild() {
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   if [ -n "${AUTH_ARGS:-}" ]; then
-    # Legacy callers supply an argument list, not executable shell code.
     # shellcheck disable=SC2086
     banana_xcode $AUTH_ARGS "$@"
   elif [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ]; then

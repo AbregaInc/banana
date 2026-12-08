@@ -14,6 +14,7 @@ import { createProvider } from '@earendil-works/pi-ai/models';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { getCurrentSystemPrompt, getCurrentTools, type TranscriptMessages } from '@earendil-works/pi-ai/utils/transcript';
 import { routeGeneration } from './capability-routing.ts';
+import { priorDayPlanModelOutput } from './day-plan.ts';
 import { stripHostOnlyToolParams } from './guardrails.ts';
 import type { NativeGenerateFn, NativeMessage, NativeModelRequest, NativeModelResult, NativeToolDefinition } from './types.ts';
 
@@ -32,7 +33,6 @@ type RequestPart = TextContent | ThinkingContent | ImageContent | ToolCall;
 
 export type NativeRequestContext = TranscriptContext | { readonly messages: ReadonlyArray<{ role: string; [key: string]: unknown }> };
 
-// Each native call is one generation. It never executes application capabilities.
 export function requestNativeGeneration(request: NativeModelRequest | Record<string, unknown>, signal?: AbortSignal): Promise<NativeModelResult> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -111,8 +111,6 @@ export function nativeRequest(
       .map((message): NativeMessage => {
         if (message.role === 'assistant') {
           const msg = message as unknown as AssistantMessage;
-          // On a switch back to Apple, keep the other model's answer and tool calls.
-          // Its private reasoning is provider-specific and cannot enter Apple's transcript.
           const content =
             !allowReasoning && msg.provider === 'mac-local'
               ? msg.content.filter((part) => part.type !== 'thinking')
@@ -126,16 +124,16 @@ export function nativeRequest(
           return { role: 'user', text: textContent(message.content as string | ReadonlyArray<RequestPart>) };
         }
         const toolMsg = message as unknown as { toolCallId: string; toolName: string; content: string | ReadonlyArray<RequestPart>; isError?: boolean };
+        const text = textContent(toolMsg.content);
         return {
           role: 'toolResult',
           toolCallId: toolMsg.toolCallId,
           toolName: toolMsg.toolName,
-          text: textContent(toolMsg.content),
+          text: toolMsg.toolName === 'day_plan' && !toolMsg.isError ? priorDayPlanModelOutput(text) : text,
           isError: toolMsg.isError,
         };
       }),
     ...(allowReasoning ? { reasoning: options.reasoning ?? 'off' } : {}),
-    // A task that always ends in a tool: the native model constrains every turn to a tool call.
     ...(options.toolChoice === 'required' ? { toolChoice: 'required' as const } : {}),
     ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
     ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
@@ -168,7 +166,6 @@ export function appleFoundationProvider({
   return nativeModelProvider({ model, generate, buildRequest: appleRequest, name: 'Apple Foundation Models' });
 }
 
-// Banana's application policy is separate from the generic Apple provider used by host proofs.
 export function bananaFoundationProvider({
   generate = requestNativeGeneration,
   ...options
@@ -179,8 +176,6 @@ export function bananaFoundationProvider({
   return appleFoundationProvider({ ...options, generate: (request, signal) => routeGeneration(request, generate, signal) });
 }
 
-// Public Pi provider adapter shared by Apple's model and the separate local Mac engine.
-// toolChoice is a provider-level option: 'required' makes every generation from this provider a tool call.
 export function nativeModelProvider({
   model,
   generate = requestNativeGeneration,
@@ -269,7 +264,6 @@ export function nativeModelProvider({
             events.push({ type: 'toolcall_end', contentIndex: index, toolCall: part as ToolCall, partial: message });
           }
         }
-        // Token usage is unknown on the capture/error path. Zero means unreported, never an estimate.
         const doneReason: Extract<StopReason, 'toolUse' | 'stop'> = ids.size ? 'toolUse' : 'stop';
         message.stopReason = doneReason;
         events.push({ type: 'done', reason: doneReason, message });

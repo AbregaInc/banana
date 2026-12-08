@@ -115,7 +115,7 @@ test('attachment parts are verified, streamed to Gmail, and removed after acknow
  assert.match(raw,/filename=notes.txt/);assert.ok(raw.includes(bytes.toString('base64')));
  assert.equal((await t.s.db.first('SELECT count(*) AS n FROM mail_uploads')).n,0);
  assert.equal((await t.s.deps.blobs.list('mail-pending/')).length,0);
- assert.equal((await upload(t,first,bytes)).status,204); // A late retry cannot recreate discarded parts.
+ assert.equal((await upload(t,first,bytes)).status,204);
  assert.equal((await t.s.deps.blobs.list('mail-pending/')).length,0);
 });
 test('unknown Gmail writes retain attachment parts until read-only reconciliation',async()=>{

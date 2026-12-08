@@ -1,8 +1,6 @@
 import Foundation
 import CoreGraphics
 
-// Measures when prepared pixels become available, not when a display presents them.
-// Offscreen views only: does not create, open or activate a window.
 @main
 @MainActor
 struct PrefetchProbe {

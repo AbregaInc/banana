@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Precious local editor state. Gmail's ID/version and the pending operation are committed with it.
 struct MailDraftRecord: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable { case editing, held, sending, uncertain, failed, sent, deleted }
     struct Part: Codable, Equatable, Sendable {
@@ -62,14 +61,12 @@ struct MailDraftRecord: Codable, Equatable, Sendable {
     var revision: Int = 1
     var acknowledgedRevision: Int = 0
     var remote: GmailDraftReference?
-    /// Provider-confirmed identity, used to replace the local outgoing card without duplication.
     var sentMessage: MailMessageID?
     var pending: GmailDraftMutation?
     var pendingRevision: Int?
     var pendingFiles: [MailDraftAttachment]?
     var deliveryFailed: Bool?
     var awaitingFirstEdit: Bool?
-    /// An older Beta may have submitted this message. Require an explicit keep-as-draft decision.
     var legacyReview: Bool?
     var state: State = .editing
     var sendAt: Date?

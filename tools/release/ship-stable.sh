@@ -25,6 +25,7 @@
 # Output: private/releases/stable-N/. The production service deploy is separate:
 # tools/release/deploy-service.sh prod --yes-prod.
 set -uo pipefail
+SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; ARGS=("$@")
 cd "$(dirname "$0")/../.."
 . tools/release/lib.sh
 
@@ -48,6 +49,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -f "$notes" ] || die "--notes-file FILE is required"
+release_from_main "$SELF" "${ARGS[@]}"
 [ "$public" = 0 ] || { [ -f "$what" ] && [ -f "$review" ]; } || die "--what-to-test and --review-notes files are required with --public-beta"
 version=${version:-$(last_release_version)}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no user version (pass --version)"
@@ -59,11 +61,10 @@ export DRY_RUN
 if [ "$DRY_RUN" = 1 ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/ship-stable-$build.XXXXXX"); else OUT=private/releases/stable-$build; fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd -P)
 trap 'summary' EXIT
-say "Ship Stable $version ($build) from $(git rev-parse --short HEAD) on $(git branch --show-current)$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
+say "Ship Stable $version ($build) from $(git rev-parse --short HEAD) (origin/main)$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
 say "  feed notes: $feed_notes"
 say "  output: $OUT"
 
-# The build number first: a taken number should not cost a preflight.
 if require_clean_tree; then
   say "  checking build $build is the next free one"
   probe=$(mktemp -d "${TMPDIR:-/tmp}/plan-probe.XXXXXX")
@@ -106,7 +107,6 @@ if [ "$public" = 1 ]; then
   if [ "$DRY_RUN" = 1 ]; then
     say "  would wait until App Store Connect has processed $build on both platforms"
   else
-    # Apple processes an upload for several minutes; asc-public-beta.py refuses until it is VALID.
     deadline=$(( $(date +%s) + ${BANANA_ASC_WAIT:-3600} ))
     until attempt=$(python3 tools/asc-public-beta.py "$build" --what-to-test "$what" --review-notes "$review" 2>&1); do
       printf '%s\n' "$attempt" >> "$STEP_LOG"
@@ -124,8 +124,6 @@ mac_release stable "$plan" "$notes" "$feed_notes" "$OUT"
 
 if [ "$devices" = 1 ]; then
   step "Stable on the phone and iPad"
-  # ios-install.sh builds the Stable app with this build number and installs over it (never an
-  # uninstall); it asks before touching the production app, and this rollout is that yes.
   if run python3 tools/release/devices.py run phone ipad --log "$OUT/ios-install-devices.log" -- \
       sh -c 'printf "yes\n" | BUILD_NUMBER="$1" tools/ios-install.sh prod "$2"' _ "$build" '{id}'; then
     step_done

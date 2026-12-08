@@ -49,13 +49,11 @@ enum AssistantFreeTime {
         return value
     }
 
-    /// The formatter normalizes invalid dates and 24-hour values. Round-trip the wall clock
-    /// before a copied time can become a calendar lookup or a draft.
     static func absoluteTime(_ value: String) -> Date? {
         guard value.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})$"#,
                           options: .regularExpression) != nil else { return nil }
         let suffix = value.dropFirst(19)
-        guard suffix != "-00:00" else { return nil }  // The sender's local offset is unknown.
+        guard suffix != "-00:00" else { return nil }
         var offset = 0
         if suffix != "Z" {
             guard let hours = Int(suffix.dropFirst().prefix(2)), let minutes = Int(suffix.suffix(2)),
@@ -69,8 +67,6 @@ enum AssistantFreeTime {
         return date
     }
 
-    /// Clip to the requested window and merge by advancing the cursor to the
-    /// furthest busy end. Touching events and overlapping calendar copies leave no false gap.
     static func slots(in window: DateInterval, busy: [DateInterval], minimum: TimeInterval) -> [DateInterval] {
         var cursor = window.start
         var free: [DateInterval] = []

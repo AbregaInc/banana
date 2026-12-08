@@ -1,8 +1,6 @@
 import XCTest
 import Combine
 
-/// The keys of the first Mail screen, held against the table of MAIL-UX T14 and 4.2, and the
-/// cursor marks that a key moves.
 @MainActor
 final class MailKeymapTests: XCTestCase {
 
@@ -16,7 +14,6 @@ final class MailKeymapTests: XCTestCase {
         XCTAssertEqual(command(.down), .move(.older))
         XCTAssertEqual(command(.character("k")), .move(.newer))
         XCTAssertEqual(command(.up), .move(.newer))
-        // With a conversation open they are the same keys: the model steps to the next one.
         XCTAssertEqual(command(.character("j"), open: true), .move(.older))
     }
 
@@ -35,12 +32,10 @@ final class MailKeymapTests: XCTestCase {
         XCTAssertEqual(command(.character("f"), open: true), .forward)
         XCTAssertEqual(command(.character("c")), .compose)
         XCTAssertEqual(command(.character("c"), open: true), .compose)
-        // A shifted key is another key, and a held one acts once.
         for key in ["r", "f", "c"] {
             XCTAssertNil(command(.character(Character(key)), shift: true), "⇧\(key)")
             XCTAssertNil(command(.character(Character(key)), repeating: true), "\(key) held down")
         }
-        // Reply to all is the one key the design gives it; A is Add to plan's, which comes later.
         XCTAssertNil(command(.character("a")))
         XCTAssertNil(command(.delete), "Backspace is only ever typing")
     }
@@ -57,7 +52,6 @@ final class MailKeymapTests: XCTestCase {
         XCTAssertEqual(command(.character("s")), .act(.toggleStar))
         XCTAssertEqual(command(.character("u")), .act(.toggleRead))
         XCTAssertEqual(command(.character("z")), .undo)
-        // The key each action is documented under is the key that does it.
         XCTAssertEqual(MailAction.done.key, "E")
         XCTAssertEqual(MailAction.toggleStar.key, "S")
         XCTAssertEqual(MailAction.toggleRead.key, "U")
@@ -102,8 +96,6 @@ final class MailKeymapTests: XCTestCase {
             XCTAssertNil(command(key, repeating: true), "\(key) held down acts once (K7)")
         }
     }
-
-    // MARK: The marks
 
     func testMovingTheCursorFlipsTwoMarksAndNothingElse() {
         let h = TriageHarness()

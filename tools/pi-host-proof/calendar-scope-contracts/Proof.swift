@@ -1,5 +1,3 @@
-/// Isolated store boundaries for the real GoogleCalendarService scoped window implementation.
-/// The selected account is a reader of an opted-in shared calendar which another account owns.
 import Foundation
 
 struct GoogleAccountCredential: Equatable {

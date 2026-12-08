@@ -175,7 +175,6 @@ export function summarizeArchivedToolResult(toolName: string, rawText: string, r
   return `[Archived ctx:${refId} ${core} — re-query ${toolName} if exact item details are needed]`;
 }
 
-/** Pass 1 (pi-dcp style): archive old prior-turn errored tool outputs before touching valid reads. */
 export const purgePriorErrorsPass: ContextPrunePass = (state) => {
   for (let i = 0; i < state.lastUserIndex && state.currentChars > state.targetChars; i++) {
     const msg = state.messages[i];
@@ -188,7 +187,6 @@ export const purgePriorErrorsPass: ContextPrunePass = (state) => {
   }
 };
 
-/** Pass 2 (pi-dcp style): archive older superseded results when a newer identical non-error call exists. */
 export const dedupeSupersededToolCallsPass: ContextPrunePass = (state) => {
   const callSignatures = new Map<string, string>();
   for (const msg of state.messages) {
@@ -221,7 +219,6 @@ export const dedupeSupersededToolCallsPass: ContextPrunePass = (state) => {
   }
 };
 
-/** Pass 3: replace oldest remaining prior-turn tool results with structured digests until under target. */
 export const archiveOldestToolResultsPass: ContextPrunePass = (state) => {
   for (let i = 0; i < state.lastUserIndex && state.currentChars > state.targetChars; i++) {
     const msg = state.messages[i];
@@ -238,12 +235,6 @@ export const defaultContextPrunePasses: ReadonlyArray<ContextPrunePass> = [
   archiveOldestToolResultsPass,
 ];
 
-/**
- * Pressure-triggered, turn-boundary compaction (arXiv:2611.34147 + pi-dcp passes):
- * leaves short sessions and the active turn 100% untouched (preserving KV prefix caches
- * and avoiding premature context anxiety), and runs pluggable pruning passes strictly before
- * `lastUserIndex` when estimated prompt size exceeds the pressure threshold.
- */
 export function compactPriorToolResults(
   messages: ReadonlyArray<NativeMessage>,
   contextWindowTokens: number,

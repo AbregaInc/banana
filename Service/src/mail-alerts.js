@@ -1,6 +1,3 @@
-// Ephemeral APNs alert construction & eligibility for incoming mail (Option A).
-// Zero email plaintext (sender names, subjects, snippets) is ever persisted to SQLite/D1:
-// payloads are built in memory from the Gmail message during content fetch and discarded.
 import addressparser from "nodemailer/lib/addressparser/index.js";
 import { MUTED } from "./mail-snooze.js";
 
@@ -167,12 +164,11 @@ function isThreadMuted(port, box, threadId) {
     try {
       const labels = JSON.parse(row.labels);
       if (Array.isArray(labels) && labels.includes(mutedLabelId)) return true;
-    } catch { /* ignore malformed */ }
+    } catch { }
   }
   return false;
 }
 
-/** Evaluates incoming message in memory and returns an APNs alert request if due, else null. */
 export function planMailAlert(port, box, { accountEmail, message, now, isNewMail, background }) {
   const mutedThread = isThreadMuted(port, box, message?.threadId);
   if (!isAlertableNewMail(message, { ownEmail: accountEmail, now, isNewMail, background, mutedThread })) {
@@ -211,8 +207,6 @@ export function planMailAlert(port, box, { accountEmail, message, now, isNewMail
   return { payload, collapseId };
 }
 
-/** Finds previously alerted message IDs that are now read, archived, trashed, or gone, removes them
- * from tracked alert state, and returns `{ id, thread }` entries for silent `mail-clear` pushes. */
 export function consumeClearedAlerts(port, box) {
   const state = loadState(port, box);
   if (!state.recent.length) return [];

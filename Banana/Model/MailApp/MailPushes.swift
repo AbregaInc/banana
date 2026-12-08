@@ -5,7 +5,6 @@ import UserNotifications
 import AppKit
 #endif
 
-/// Incoming email push alerts (`Service/src/mail-alerts.js`) and cross-device clearing.
 @MainActor
 enum MailPushes {
     static let category = NotificationRoute.mailCategory

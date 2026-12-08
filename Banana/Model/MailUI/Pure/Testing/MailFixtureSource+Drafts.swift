@@ -2,49 +2,26 @@
 #if DEBUG || MAIL_FIXTURES
 import Foundation
 
-/// Drafts and sending, in memory, for the sample mailbox: what the contract's "Drafts and sending"
-/// members say, kept as small as a screen that writes mail needs.
-///
-/// **Nothing is ever sent.** A send adds the message to its conversation, marked as a sample
-/// (`MailFixtureSource.sampleMark` in its id, which the card turns into words), holds it for the
-/// undo hold as the contract says, and then lets it go: nowhere. A draft is a value in a
-/// dictionary, and resets with the rest of the sample mail when Banana relaunches.
-///
-/// The marker a kept reply leaves — the conversation's `draft` and its row's reason line — is
-/// published when what it says changes, and not on a save that changes nothing it says.
 extension MailFixtureSource {
 
-    /// The undo hold until Settings says otherwise (MAIL-UX 6.3.7), which is what `hold: nil` means.
     nonisolated static let defaultHold: TimeInterval = 10
 
-    /// In the id of every message this source "sends", between the thread and its number.
     nonisolated static let sampleMark = MailMessageDisplay.sampleMark
 
-    /// What a send did, until its hold ends: enough to take it back, and to say when it is over.
     struct HeldSend {
         var draft: MailDraft
         var receipt: MailReceipt
         var message: MailMessageID
-        /// Where the sent message is: the conversation it answers, or one of its own.
         var target: MailConversationID
-        /// The message made a conversation of its own: a new message, or a forward.
         var ownsConversation: Bool
-        /// The conversation the draft was written in, and as it was before the send, or nil for a
-        /// new message, which was written in none.
         var touched: MailConversationID?
         var previous: Stored?
-        /// That conversation once the message has gone and before any Done: what Undo puts back
-        /// when only the Done is left to undo.
         var afterSend: Stored?
         var until: Date
         var thenDone: Bool
-        /// Waiting for a time he chose (`MailFixtureSource+Schedule.swift`): `until` is that time.
         var isScheduled = false
-        /// A scheduled message whose time passed unsent: it asks, and is never sent unasked.
         var isLate = false
     }
-
-    // MARK: - Making and keeping a draft
 
     func newDraft(_ kind: MailDraftKind) async -> MailDraft {
         let replyTo: MailMessageID?
@@ -76,7 +53,6 @@ extension MailFixtureSource {
             draft.subject = subject ?? ""
         case .reply(let message), .replyAll(let message), .forward(let message):
             guard let found = original(message) else { break }
-            // An answer is from the address the message was sent to (MAIL-UX 6.3.3).
             if let sentTo = found.message.deliveredTo?.lowercased(), let match = Self.identity(address: sentTo) {
                 identity = match
                 draft.from = match
@@ -84,8 +60,6 @@ extension MailFixtureSource {
             let isForward: Bool
             if case .forward = kind { isForward = true } else { isForward = false }
             let recipients = MailReplyRules.recipients(for: kind, original: found.message, myAddresses: mine)
-            // A forward is a conversation of its own once it is sent, but it is written where the
-            // original is, and so it is that conversation's draft.
             draft.conversation = found.stored.conversation.id
             draft.isReply = !isForward
             draft.isForward = isForward
@@ -94,7 +68,6 @@ extension MailFixtureSource {
             draft.cc = recipients.cc
             draft.subject = MailReplyRules.subject(for: kind, original: found.stored.conversation.subject)
             draft.quote = quote(of: found.message, forward: isForward, subject: found.stored.conversation.subject)
-            // A forward carries what the message had; a reply carries nothing (MailFixtureSource+Attachments).
             if isForward {
                 draft.attachments = await forwardedAttachments(of: found.message, in: id)
                 draft.encodedBytes = Self.encodedBytes(of: draft)
@@ -116,8 +89,6 @@ extension MailFixtureSource {
         publishDraftsIfChanged(draft, alreadyTold: told)
     }
 
-    /// Puts the draft's mark on its conversation, or takes it off, and says so to whoever is
-    /// watching only when the words it makes have changed.
     @discardableResult
     func mark(_ draft: MailDraft, shown: Bool) -> Bool {
         guard var stored = threads[draft.conversation] else { return false }
@@ -129,7 +100,6 @@ extension MailFixtureSource {
             stored.conversation.draft = id
             changed = true
         }
-        // A row's reason line is one thing at a time: only a draft's is this one's to change.
         let isDraftReason: Bool
         switch stored.row.reason {
         case nil, .draft?: isDraftReason = true
@@ -161,8 +131,6 @@ extension MailFixtureSource {
         return MailReceipt(sequence: sequence, count: 1)
     }
 
-    // MARK: - People
-
     func people(matching text: String, limit: Int) async -> [MailPerson] {
         let needle = text.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return [] }
@@ -174,8 +142,6 @@ extension MailFixtureSource {
                     let key = person.address.lowercased()
                     guard found[key] == nil, Self.matches(person, needle) else { continue }
                     var offered = person
-                    // He has written to this one, or has only had mail from them: the last are
-                    // offered by address and marked (MAIL-UX 6.3.3).
                     offered.fromTheirMail = !person.isKnown
                     found[key] = offered
                     order.append(key)
@@ -188,18 +154,14 @@ extension MailFixtureSource {
         return Array((known + others).prefix(limit))
     }
 
-    /// The typed text starts a word of the name, or the address.
     private static func matches(_ person: MailPerson, _ needle: String) -> Bool {
         if person.address.lowercased().hasPrefix(needle) { return true }
         guard let name = person.name?.lowercased() else { return false }
         return name.split(separator: " ").contains { $0.hasPrefix(needle) } || name.hasPrefix(needle)
     }
 
-    // MARK: - Sending
-
     @discardableResult
     func send(_ id: MailDraftID, _ options: MailSendOptions) -> MailReceipt {
-        // Send later: held until a time he chose, which is not an undo hold (the schedule file).
         if let at = options.at, at > clock() { return schedule(id, at: at) }
         sequence += 1
         guard var draft = drafts[id], held[id] == nil else {
@@ -210,13 +172,9 @@ extension MailFixtureSource {
         let message = MailMessageID(account: draft.account,
                                     message: draft.conversation.thread + Self.sampleMark + String(sequence))
         let sent = sentMessage(from: draft, id: message, hold: hold > 0 ? until : nil)
-        // What he wrote is the message's body; the quote is not carried into a sample message.
         bodies[message] = .text(draft.body, quoteStartsAt: nil, notices: [])
-        // The two forms it would be sent in, kept so that they can be looked at (MailBodyHTML).
         sentParts[message] = MailBodyHTML.message(body: draft.body, signature: draft.signature, quote: draft.quote)
 
-        // A reply joins the conversation it answers. A new message, and a forward, are
-        // conversations of their own: a forward is written in the original and goes elsewhere.
         let touched = threads[draft.conversation]
         let ownsConversation = touched == nil || draft.isForward
         let target = ownsConversation
@@ -240,7 +198,6 @@ extension MailFixtureSource {
             stored.row.reason = hold > 0 ? .held(until: until) : nil
             afterSend = stored
         }
-        // Send and Done marks done the conversation it was written in.
         if options.thenDone {
             if ownsConversation, var original = afterSend {
                 original = Self.changed(original, by: .done, at: sequence)
@@ -274,11 +231,9 @@ extension MailFixtureSource {
         return receipt
     }
 
-    /// True: it is a draft again. False: it has left, or was never sent.
     func cancelSend(_ id: MailDraftID) async -> Bool {
         if held[id]?.isScheduled == true { return cancelScheduled(id) }
         guard let sent = held[id] else { return false }
-        // The hold is over whether or not the timer that ends it has run yet.
         guard clock() < sent.until else {
             release(id)
             return false
@@ -294,7 +249,6 @@ extension MailFixtureSource {
             threads[sent.target] = nil
             bodies[sent.message] = nil
         }
-        // What it touched is as it was, with the draft's mark: the message, and a Done, are gone.
         if let touched = sent.touched, let previous = sent.previous {
             threads[touched] = previous
             if !sent.ownsConversation { bodies[sent.message] = nil }
@@ -305,7 +259,6 @@ extension MailFixtureSource {
         return true
     }
 
-    /// The hold is over: it is sent, and nothing is left to take back except a Done.
     func release(_ id: MailDraftID) {
         guard let sent = held.removeValue(forKey: id) else { return }
         releases[id]?.cancel()
@@ -321,8 +274,6 @@ extension MailFixtureSource {
             return stored
         }
         if let stored = threads[sent.target] { threads[sent.target] = released(stored) }
-        // After the hold, Undo reverses the Done alone (T28): the conversation as it was once the
-        // message had gone.
         if sent.thenDone, let afterSend = sent.afterSend {
             before[sent.receipt.sequence] = [released(afterSend)]
         } else {
@@ -332,7 +283,6 @@ extension MailFixtureSource {
         emit(.sent(id, sent.target))
     }
 
-    /// A scheduled message is waiting for its time, not for a hold: leaving does not send it.
     var hasUnfinishedSends: Bool {
         held.values.contains { !$0.isScheduled }
     }
@@ -340,8 +290,6 @@ extension MailFixtureSource {
     func finishSends(within limit: TimeInterval) async {
         for (id, sent) in held where !sent.isScheduled { release(id) }
     }
-
-    // MARK: - What a send makes
 
     func sentMessage(from draft: MailDraft, id: MailMessageID, hold: Date?) -> MailMessage {
         let text = MailPlainText.string(draft.body)
@@ -355,7 +303,6 @@ extension MailFixtureSource {
             draft: nil)
     }
 
-    /// A message that is the first of a conversation of its own: a new message, or a forward.
     func newConversation(for draft: MailDraft, target: MailConversationID, message: MailMessage,
                          hold: Date?) -> Stored {
         let subject = draft.subject
@@ -376,8 +323,6 @@ extension MailFixtureSource {
         return Stored(row: row, conversation: conversation)
     }
 
-    // MARK: - Reading what a reply answers
-
     func original(_ id: MailMessageID) -> (stored: Stored, message: MailMessage)? {
         let thread = MailConversationID(account: id.account, thread: String(id.message.prefix { $0 != "~" }))
         guard let stored = threads[thread],
@@ -385,8 +330,6 @@ extension MailFixtureSource {
         return (stored, message)
     }
 
-    /// The quoted original as a draft's part: what it is called, then its text one quote deeper.
-    /// A forward carries the message's own header lines and its text as it was.
     func quote(of message: MailMessage, forward: Bool, subject: String) -> MailDraftPart {
         let text: MailText
         switch bodies[message.id] {
@@ -431,7 +374,6 @@ extension MailFixtureSource {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
-    /// A person typed as an address, with no name.
     nonisolated static func person(address: String) -> MailPerson {
         MailPerson(name: nil, address: address, isMe: false, isKnown: false, fromTheirMail: false)
     }

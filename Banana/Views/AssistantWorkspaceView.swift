@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// Where a workspace object's actions go. Inline in a scrolling page (the default); in the
-/// sheet's own toolbar when the sheet is the draft (the + sheet: Discard and Save always in
-/// reach, the same for every kind); on an answer page, where Back is the only way out.
 enum WorkspaceChrome { case inline, sheetToolbar, answer }
 
 private struct WorkspaceChromeKey: EnvironmentKey { static let defaultValue = WorkspaceChrome.inline }
@@ -14,9 +11,6 @@ extension EnvironmentValues {
 }
 
 #if BANANA_AI
-/// The one header every workspace object uses: what it is, where it stands, and Dismiss at the
-/// top right. Meals, events, search results and copied meals all read the same way, so the
-/// person learns one place to look and one way to close.
 struct WorkspaceObjectHeader: View {
     enum Status {
         case draft, saving, saved, saveFailed, submitted, blocked(String), results
@@ -60,8 +54,6 @@ struct WorkspaceObjectHeader: View {
     let dismiss: () -> Void
     @Environment(\.workspaceChrome) private var chrome
 
-    /// In the + sheet the bar already says "New meal" and the Name field holds the name; on an
-    /// answer page the question heads the page.
     private var showsTitle: Bool {
         switch chrome {
         case .inline: true
@@ -73,8 +65,8 @@ struct WorkspaceObjectHeader: View {
     private var showsButton: Bool {
         switch chrome {
         case .inline: true
-        case .sheetToolbar: !status.isDraft   // the sheet's toolbar has Discard
-        case .answer: status.isDraft          // Back leaves results; a draft still discards
+        case .sheetToolbar: !status.isDraft
+        case .answer: status.isDraft
         }
     }
 
@@ -83,8 +75,6 @@ struct WorkspaceObjectHeader: View {
             HStack(alignment: .firstTextBaseline) {
                 if showsTitle { Text(title).font(.title3.weight(.semibold)).lineLimit(2) }
                 Spacer()
-                // What leaving does, said on the button: a draft is discarded, a saved record or
-                // results only close (the record stays where it was saved).
                 if showsButton {
                     Button(status.isDraft ? "Discard" : "Close", role: status.isDraft ? .destructive : nil, action: dismiss)
                         .accessibilityIdentifier(dismissID)
@@ -97,14 +87,12 @@ struct WorkspaceObjectHeader: View {
                     .accessibilityIdentifier("assistant.workspace.status")
             }
             if let request, !request.isEmpty {
-                // What asked for this object: the agent's work stays traceable to the words.
                 Text("“\(request)”").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
             }
         }
     }
 }
 
-/// Pi selects descriptors; the shared native editors review and save in place.
 struct AssistantWorkspaceView: View {
     let action: AssistantAction
     var request: String? = nil
@@ -142,7 +130,6 @@ struct AssistantWorkspaceView: View {
     private enum ActionPhase: Equatable {
         case draft, saving, saved, failed
     }
-
 
     #if BANANA_MODULE_FOOD
     private var savedMeal: MealEntry? { wellness.meals.first { $0.id == UUID(uuidString: action.id) } }
@@ -220,8 +207,8 @@ struct AssistantWorkspaceView: View {
                     Text(savedNote.transcript ?? "").textSelection(.enabled)
                     Button("Show in Notes") { open("notes", itemID: "note:\(savedNote.id)") }
                 } else {
-                    TextEditor(text: $noteText).frame(minHeight: 140)
-                        .accessibilityLabel("Note text")
+                    draftEditor("Note text", text: $noteText)
+                        .accessibilityIdentifier("assistant.workspace.noteText")
                         .onAppear { noteText = action.notes ?? "" }
                     Button("Save note") {
                         do {
@@ -261,7 +248,6 @@ struct AssistantWorkspaceView: View {
             }
         }
         #if BANANA_MODULE_FOOD
-        // The app's own meal editor, as Nutrition opens it: a correction is one tap from the result.
         .sheet(item: $editingSaved) { meal in
             FoodTextCaptureView(editing: meal).environmentObject(wellness)
         }
@@ -482,6 +468,32 @@ struct AssistantWorkspaceView: View {
         }
     }
 
+    private func draftEditor(_ label: String, text: Binding<String>) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
+        return TextEditor(text: text)
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: 140)
+            .padding(DS.Space.s)
+            .background(.background, in: shape)
+            .overlay { shape.strokeBorder(DS.Palette.separator).allowsHitTesting(false) }
+            .accessibilityLabel(label)
+    }
+
+    private func mailDraftField(_ label: String, text: Binding<String>) -> some View {
+        LabeledContent {
+            TextField(label, text: text)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .foregroundStyle(.primary)
+        } label: {
+            Text(label).foregroundStyle(.secondary)
+        }
+        .font(.body)
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.s)
+    }
+
     @ViewBuilder private var mailDraftContent: some View {
         #if !BANANA_PUBLIC
         if actionPhase == .saved {
@@ -489,30 +501,35 @@ struct AssistantWorkspaceView: View {
                 .accessibilityIdentifier("assistant.workspace.mailDraft.openMail")
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                TextField("To", text: $mailToText)
-                    #if os(iOS)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("assistant.workspace.mailDraft.to")
-                if !(action.mailCc ?? []).isEmpty || !mailCcText.isEmpty {
-                    TextField("Cc", text: $mailCcText)
+                VStack(alignment: .leading, spacing: 0) {
+                    mailDraftField("To", text: $mailToText)
                         #if os(iOS)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("assistant.workspace.mailDraft.cc")
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.to")
+                    if !(action.mailCc ?? []).isEmpty || !mailCcText.isEmpty {
+                        Divider().padding(.leading, DS.Space.m)
+                        mailDraftField("Cc", text: $mailCcText)
+                            #if os(iOS)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("assistant.workspace.mailDraft.cc")
+                    }
+                    Divider().padding(.leading, DS.Space.m)
+                    mailDraftField("Subject", text: $mailSubjectText)
+                        .accessibilityIdentifier("assistant.workspace.mailDraft.subject")
                 }
-                TextField("Subject", text: $mailSubjectText)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("assistant.workspace.mailDraft.subject")
-                TextEditor(text: $mailBodyText)
-                    .frame(minHeight: 140)
-                    .accessibilityLabel("Message body")
+                .background(.background, in: .rect(cornerRadius: DS.Radius.control))
+                .overlay {
+                    RoundedRectangle(cornerRadius: DS.Radius.control)
+                        .strokeBorder(DS.Palette.separator)
+                        .allowsHitTesting(false)
+                }
+                draftEditor("Message body", text: $mailBodyText)
                     .accessibilityIdentifier("assistant.workspace.mailDraft.body")
                 if let actionError {
                     Text(actionError).font(.footnote).foregroundStyle(.orange)
@@ -823,8 +840,6 @@ struct AssistantWorkspaceView: View {
 }
 
 #if BANANA_MODULE_FOOD
-/// What a saved meal is, at a glance, after Pi's draft became a real entry. Undo stays in the
-/// toast above the input; this is the record you can check and open.
 struct SavedMealSummary: View {
     let meal: MealEntry
     let show: () -> Void
@@ -851,8 +866,6 @@ struct SavedMealSummary: View {
     }
 }
 
-/// One line for a meal's totals, rounded the way a person reads them: "800 kcal · 61 g protein".
-/// An estimate says so with "~" instead of a separate caption.
 enum MealTotalsLine {
     static func text(_ meal: MealEntry) -> String {
         let t = meal.totals
@@ -863,7 +876,6 @@ enum MealTotalsLine {
 }
 #endif
 
-/// Read saved records directly; expanding a result never starts inference or changes stores.
 private struct AssistantSearchDetail: View {
     let result: AssistantAction.Result
     #if BANANA_MODULE_FOOD
@@ -874,7 +886,6 @@ private struct AssistantSearchDetail: View {
     #endif
     private var recordID: UUID? { result.id.split(separator: ":", maxSplits: 1).last.flatMap { UUID(uuidString: String($0)) } }
 
-    /// A meal or a note result is read from its store; a build without that module has no such result.
     private var isMeal: Bool {
         #if BANANA_MODULE_FOOD
         result.id.hasPrefix("meal:")

@@ -1,5 +1,3 @@
-// Exact sender and domain rules, scoped by the existing Google-identity mailbox. Addresses are
-// hashed before storage; blocked mail is changed through Gmail and read back.
 import addressparser from "nodemailer/lib/addressparser/index.js";
 import { sha256Hex } from "./crypto.js";
 

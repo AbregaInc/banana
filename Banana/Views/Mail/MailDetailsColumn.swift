@@ -1,10 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The details column: plain facts about the conversation in the pane — who is in it, when, how
-/// many messages, what was attached. A heading and tidy rows, because this is where enrichment
-/// (the calendar, a contact's history, a plan) will go; what it draws now it is handed, prepared
-/// (`MailConversationFacts`).
 struct MailDetailsColumn: View {
     @ObservedObject var pane: MailPaneModel
 
@@ -28,8 +24,6 @@ struct MailDetailsColumn: View {
     }
 }
 
-/// Details as a sheet: the bottom-bar layout's, and over a conversation open full width
-/// (`MailArrangement.detailsPlacement`). Half height to start, pulled to full.
 struct MailDetailsSheet: View {
     @ObservedObject var reader: MailReaderModel
     @Environment(\.dismiss) private var dismiss
@@ -94,7 +88,6 @@ struct MailDetailsContent: View {
     }
 }
 
-/// One group of facts under a small tracked heading, as the app's other panels head theirs.
 private struct MailDetailSection<Content: View>: View {
     let title: String
     let content: Content

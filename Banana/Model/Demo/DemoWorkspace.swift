@@ -1,7 +1,5 @@
 import Foundation
 
-/// A local sample-data profile. It has no account token, service URL, device identifier or
-/// native integration dependency. Production services are deliberately not injectable here.
 struct DemoCalendar: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var title: String
@@ -194,8 +192,6 @@ enum DemoCommand: Codable, Sendable {
     case saveEpisode(DemoEpisode), saveDraft(String, String)
 }
 
-/// Constructor injection keeps file failures reproducible without altering global FileManager,
-/// UserDefaults, URLSession, the user's account or production services.
 struct DemoFileIO: Sendable {
     var read: @Sendable (URL) throws -> Data?
     var write: @Sendable (Data, URL) throws -> Void
@@ -304,7 +300,6 @@ actor DemoRepository {
         let bytes = try JSONEncoder().encode(committed)
         guard bytes.count <= 4_000_000 else { throw DemoFailure.tooLarge }
         try io.write(bytes, file)
-        // Publication follows durability; a failed atomic write leaves the previous state intact.
         current = committed
         return committed
     }

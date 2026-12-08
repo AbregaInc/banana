@@ -1,8 +1,6 @@
 #if BANANA_AI
 import Foundation
 
-/// Pure query parsing and serialization helpers for Tasks, Routines, Weather, and Podcasts.
-/// Keeps zero store singleton imports so unit tests run directly against pure data inputs.
 enum AssistantDailyQuery {
     enum Tasks {
         struct Record: Equatable, Sendable {

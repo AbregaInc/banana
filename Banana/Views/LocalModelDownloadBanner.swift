@@ -1,15 +1,9 @@
 #if os(macOS) && BANANA_AI
 import SwiftUI
 
-/// Explicit inline prompt and progress control for downloading the Mac's pinned local model.
-///
-/// Observes `LocalModel.shared` in this leaf view alone so parent composer/chat trees only invalidate
-/// when download or verification state actually changes.
 struct LocalModelDownloadBanner: View {
     @ObservedObject private var model = LocalModel.shared
 
-    /// A marketing capture of the Assistant (`AssistantStore.injectStoreCaptureConversation`) shows
-    /// the conversation, not a prompt to download a model.
     private static var isStoreCapture: Bool {
         #if DEBUG
         AssistantStore.isStoreCapture
@@ -104,7 +98,6 @@ struct LocalModelDownloadBanner: View {
     }
 }
 
-/// Settings control for selecting, downloading, cancelling, retrying, or removing the Mac's local model.
 struct LocalModelSettingsSection: View {
     @ObservedObject private var model = LocalModel.shared
     @ObservedObject private var inference = MacLocalInference.shared

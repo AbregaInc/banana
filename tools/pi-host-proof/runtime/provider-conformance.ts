@@ -106,7 +106,6 @@ export async function runProviderConformance() {
       expect(await conversationPeerAllowed(owner, root.id, peer, ctx)).to.equal(false);
       expect(await peerAllowed(owner, id, 'another-peer', ctx)).to.equal(false);
       const model = models.getModel('mac-local', 'paired')!;
-      // Compaction/recovery can contain sensitive information with no remaining mail tool call.
       const history: PiContext = {
         messages: [
           {
@@ -133,7 +132,6 @@ export async function runProviderConformance() {
       expect(await run(id)).to.deep.equal([peer]);
       await keepEvidenceOnDevice(owner, conversation.id, ctx);
       expect(await run(id)).to.deep.equal([undefined]);
-      // Reopening reads the durable grant, and retrying new-conversation setup cannot undo revocation.
       await owner.close(ctx);
       owner = await Harness.open(await storage(), { models, registry: createRegistry() }, ctx);
       await grantFreshConversation(owner, conversation.id, peer, ctx);
@@ -270,7 +268,6 @@ export async function runProviderConformance() {
       return { content: [] };
     });
     const result = await stream(input, { signal: AbortSignal.abort('cancelled') }).result();
-    // Upstream Models preserves the pre-aborted stop reason without calling the provider.
     expect(result.stopReason).to.equal('aborted');
     const provider = appleFoundationProvider({
       generate: async () => {

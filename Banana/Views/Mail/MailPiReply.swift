@@ -1,14 +1,10 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// What the mail assistant produced for one reply request.
 enum MailAIOutcome: Equatable {
     case draft(String)
-    /// Questions only the owner can answer, already checked against the email.
     case questions(MailReplyPicker.Picker)
-    /// A private note to the owner instead of a reply.
     case note(String)
-    /// The email needs no reply; the reason is for the owner.
     case noReply(String)
 }
 
@@ -19,7 +15,6 @@ struct MailAIFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// The model Pi generates with: a native request JSON in, a native result JSON out.
 struct MailAIModel {
     var provider: String
     var modelId: String?
@@ -27,7 +22,6 @@ struct MailAIModel {
     var maxTokens: Int?
     var generate: (String) async throws -> String
 
-    /// A same-device model given as a request-dictionary closure (tests, injected providers).
     static func wrapping(_ generate: @escaping ([String: Any]) async throws -> String) -> MailAIModel {
         MailAIModel(provider: "apple-foundation", generate: { raw in
             guard let request = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
@@ -38,30 +32,18 @@ struct MailAIModel {
     }
 }
 
-/// Runs one mail reply on Banana's bundled Pi (pi-mail.js). Pi owns the step loop; Banana supplies the
-/// banana-mail tools (read_thread, search_mail, read_attachments, check_time, find_free_time, check_reply,
-/// check_picker) and a model.
 enum MailPiReply {
     typealias Failure = MailAIFailure
 
-    /// The native side of the banana-mail tools for one reply.
     struct Tools {
-        /// Earlier messages in this thread plus audience-checked mail with the same correspondent.
         var readThread: () async throws -> [MailDraftWorkflow.Evidence]
-        /// Other threads with this correspondent that match a short literal phrase.
         var search: (String) async throws -> [MailDraftWorkflow.Evidence]
         var attachments: () async throws -> [MailDraftWorkflow.Evidence]
-        /// Throws when the body states something the supplied text and the passages read do not support.
         var checkReply: (_ body: String, _ passages: [String]) throws -> Void
-        /// The email text the picker's quotes and options must come from.
         var selectedText: String
-        /// The owner's calendar: check_time and find_free_time, each a JSON result. Nil when no calendar is available.
         var calendar: ((_ name: String, _ arguments: [String: Any]) async throws -> String)? = nil
-        /// Optional sanitizing validator that returns a normalized body or throws a specific Failure / GroundingIssue.
         var sanitizeReply: ((_ body: String, _ passages: [String]) throws -> String)? = nil
-        /// Optional validator receiving both requested passages and explicitly tracked owner texts.
         var sanitizeReplyWithOwnerTexts: ((_ body: String, _ passages: [String], _ ownerTexts: [String]) throws -> String)? = nil
-        /// Optional validator also receiving whether a native calendar lookup authorized availability claims.
         var sanitizeReplyWithContext: ((_ body: String, _ passages: [String], _ ownerTexts: [String], _ calendarAuthorized: Bool) throws -> String)? = nil
     }
 
@@ -80,7 +62,6 @@ enum MailPiReply {
 
     static let maxRecords = 8
 
-    /// Passages the model has read in this reply; check_reply accepts facts from explicitly requested tools.
     final class Passages {
         var requested: [String] = []
         var ownerTexts: [String] = []
@@ -95,7 +76,6 @@ enum MailPiReply {
     private static let headerOrPlaceholderPattern = #"(?im)^\s*(?:subject|cc|bcc|to|from):|\[(?:your name|recipient name|insert [^\]]+)\]"#
     private static let unfinishedTailPattern = #"(?i)\b(?:at|to|on|in|from|by|under|inside|beside|with|about|of|for|through|near|into|over|behind|between|across|around|along|before|after|above|below|against|within|without)\s+(?:the|an|a)$"#
 
-    /// Normalize and verify a proposed draft body before returning control to the model.
     static func validateDraft(body: String, selectedText: String, from: String, fromName: String?,
                               mode: MailDraftPrompt.Envelope.Mode, suppliedText: String,
                               authorInstruction: String, requestedPassages: [String],
@@ -143,7 +123,6 @@ enum MailPiReply {
         return cleaned
     }
 
-    /// One native tool call from pi-mail.js: {name, arguments} → result object.
     static func handle(_ raw: String, tools: Tools, passages: Passages, provider: String = "mac-local") async throws -> [String: Any] {
         let apple = provider == "apple-foundation"
         let recordCap = apple ? 3 : maxRecords
@@ -158,7 +137,6 @@ enum MailPiReply {
                 guard let result = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
                     return ["error": "Banana couldn’t read the calendar."]
                 }
-                // The reply may state the times the calendar returned: they are grounded like mail passages.
                 passages.requested.append(raw)
                 if result["available"] as? Bool == true || !(result["windows"] as? [Any] ?? []).isEmpty {
                     passages.calendarAuthorized = true
@@ -206,7 +184,6 @@ enum MailPiReply {
                     return ["ok": false, "problem": "The reply states a number, date, link, amount or commitment that is not in the email, the mail you read, or the owner's words."]
                 }
             case "check_picker":
-                // Banana's picker validator: quotes and options must come from the email; ungrounded ones are dropped.
                 let rawQuestions = arguments["questions"] as? [[String: Any]] ?? []
                 let reply = arguments["reply"] as? String ?? "needed"
                 let payload = try JSONSerialization.data(withJSONObject: ["reply": reply, "questions": rawQuestions])

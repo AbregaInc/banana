@@ -1,12 +1,5 @@
 import XCTest
 
-/// Backgrounding must stop the work immediately but keep drawing for a beat.
-///
-/// The drawing gate exists because the tree kept re-rendering in a pocket until iOS killed the
-/// process for exceeding the background CPU budget. Blanking the instant the app backgrounded
-/// fixed that and broke something else: iOS takes the app-switcher snapshot *after* backgrounding,
-/// so it photographed the blank, and the app appeared as a black rectangle when swiping between
-/// apps. These tests pin both halves so neither fix can quietly undo the other.
 @MainActor
 final class AppVisibilityTests: XCTestCase {
 
@@ -43,8 +36,6 @@ final class AppVisibilityTests: XCTestCase {
         XCTAssertFalse(visibility.rendersContent, "the pocket case still has to stop rendering")
     }
 
-    /// The regression that would be easiest to introduce: coming straight back and having the
-    /// queued blanking fire over a screen already in front of the user.
     func testReturningBeforeTheGraceElapsesCancelsTheBlank() async throws {
         let visibility = AppVisibility()
         visibility.set(active: false)

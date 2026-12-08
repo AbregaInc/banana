@@ -1,7 +1,5 @@
 import XCTest
 
-/// Crash and performance reports for the service (docs/design/DIAGNOSTICS.md): the batch says
-/// which build and carries MetricKit's own JSON, nothing about the person.
 final class DiagnosticReportsTests: XCTestCase {
     private func report(_ kind: String, _ json: String, signature: String? = nil) -> DiagnosticReports.Report {
         .init(kind: kind, signature: signature, payload: Data(json.utf8))

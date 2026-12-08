@@ -12,20 +12,13 @@ enum MacWeekSpan: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String { isAlignedWeek ? "Week" : "\(rawValue) Days" }
 
-    /// "Week" is the calendar week (honors the configured week start; pages by week).
-    /// Every other span is a rolling window whose anchor puts TODAY in the first
-    /// column — usable on any day, weekend included, and "Today" always lands on today.
     var isAlignedWeek: Bool { self == .sevenDays }
 }
 #endif
 
-/// The primary tab: one timeline at two zoom levels (`PlanMode`). The phone's Day · Week switch
-/// and the Mac's view menu flip between them; the choice persists.
 struct PlannerTab: View, Equatable {
     @AppStorage("planMode") private var mode: PlanMode = .day
     @ObservedObject private var visibility = AppVisibility.shared
-    /// The old "agenda" layout of Week — a "…" setting on the phone, a Calendar/Agenda choice on
-    /// the Mac. It is the List now on both: whoever had picked it starts there.
     @AppStorage(PlannerTab.legacyLayoutKey) private var legacyLayout = "calendar"
     #if os(macOS)
     private static let legacyLayoutKey = "macWeekLayout"
@@ -38,26 +31,8 @@ struct PlannerTab: View, Equatable {
     var body: some View {
         let _ = RenderStats.note("PlannerTab")
 
-        // The timeline does not exist while nobody is looking at it.
-        //
-        // This app plays audio, so it keeps running with the screen off and the phone in a pocket —
-        // and it kept RENDERING there too. The journal caught the whole day: the tree re-rendering
-        // ~7x/second in the background, and once, 154x/second, until iOS killed the process for
-        // burning a core. Three kills in one day.
-        //
-        // I could not find the publisher driving it, and I could not reproduce it on a test rig that
-        // matched every condition I could control. So rather than keep guessing at the cause, remove
-        // the consequence: a backgrounded view has nothing to draw and nobody to draw it for, so
-        // give SwiftUI a body with nothing in it. Whatever is publishing can then invalidate an
-        // empty view as fast as it likes and it costs nothing — the storm still happens, but it
-        // stops being fatal.
-        //
-        // It costs nothing to come back: the view rebuilds on foreground, which is exactly what a
-        // fresh `.task` and a re-read of the occurrence store already do.
         Group {
         if visibility.rendersContent {
-            // What the old agenda setting meant, before `onAppear` has stored it: no frame of
-            // the Week grid first.
             switch mode.retiringAgendaLayout(legacyLayout == "agenda") {
             case .day:
                 #if os(macOS)
@@ -73,7 +48,7 @@ struct PlannerTab: View, Equatable {
                 #endif
             }
         } else {
-            Color.clear   // in your pocket
+            Color.clear
         }
         }
         .onAppear {
@@ -84,14 +59,11 @@ struct PlannerTab: View, Equatable {
     }
 }
 
-/// Plan's period picker: the period's name with a chevron and its dates beside it; under the
-/// chevron Day and Week (the Mac adds 3 and 5 days). The middle of Plan's paging group in every
-/// shell, so no two of them can drift.
 struct PlanPeriodMenu: View {
-    /// The dates on screen (`PlanPaging.dates`): its spoken value, and shown beside the name, or
-    /// under it and then not at all where the row is narrow (`datesPlace`).
     let dates: String
     var datesPlace = DatesPlace.beside
+    var fills = false
+    var labelWidth: CGFloat?
     enum DatesPlace: Hashable { case beside, under, hidden }
     @AppStorage("planMode") private var mode: PlanMode = .day
     #if os(macOS)
@@ -132,16 +104,13 @@ struct PlanPeriodMenu: View {
     }
 
     var body: some View {
-        // What needs attention is in the day's row with the reminders (`PlanAttentionChips`), not
-        // a count or an entry here.
         PageTitleMenu(title: name(choice.wrappedValue), subtitle: datesPlace != .hidden && !dates.isEmpty ? dates : nil,
-                      identifier: Self.identifier) {
+                      identifier: Self.identifier, fills: fills, labelWidth: labelWidth) {
             Picker("View", selection: choice) {
                 ForEach(Self.choices, id: \.self) { Text(name($0)).tag($0) }
             }
             .pickerStyle(.inline)
         }
-        // Beside or under the name as asked, whatever width class the bar reports.
         .environment(\.layoutClass, datesPlace == .under ? .compact : .regular)
         .accessibilityValue(dates)
         #if os(macOS)
@@ -150,8 +119,6 @@ struct PlanPeriodMenu: View {
     }
 }
 
-/// "‹" or "›" of Plan's paging group: a day in Day, the span in Week. `framed` gives it a 44-point
-/// target of its own where no toolbar sizes it (`PlanPagingRow`).
 struct PlanStepButton: View {
     let delta: Int
     let days: Int
@@ -176,16 +143,17 @@ struct PlanStepButton: View {
     }
 }
 
-/// Today of Plan's paging group, shown only away from the current period (`PlanPaging.showsToday`).
 struct PlanTodayButton: View {
     var framed = false
     var showsPlanShortcut = true
+    var width: CGFloat?
     let toCurrent: () -> Void
 
     var body: some View {
         Button { toCurrent() } label: {
             Text("Today")
-                .padding(.horizontal, framed ? DS.Space.m : 0)
+                .padding(.horizontal, framed && width == nil ? DS.Space.m : 0)
+                .frame(width: width)
                 .frame(minHeight: framed ? 44 : nil)
                 #if os(macOS)
                 .frame(minWidth: 44, minHeight: 28)
@@ -198,41 +166,59 @@ struct PlanTodayButton: View {
 }
 
 #if os(macOS)
-/// The same date controls for Plan, Workouts, Food and Taken.
 struct MacPeriodPagingControls<Mode: View>: View {
     let days: Int
     let dates: String
     let isCurrent: Bool
     var canGoForward = true
     var dateIdentifier = "plan.dateRange"
+    var forecastDay: Date?
     let step: (Int) -> Void
     let toCurrent: () -> Void
     @ViewBuilder var mode: Mode
 
     private var showsPlanShortcuts: Bool { dateIdentifier == "plan.dateRange" }
+    private static var shortcutSize: CGSize { CGSize(width: 56, height: 28) }
 
     var body: some View {
-        HStack(spacing: DS.Space.xs) {
-            PlanStepButton(delta: -1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
-            PlanTodayButton(showsPlanShortcut: showsPlanShortcuts, toCurrent: toCurrent).disabled(isCurrent)
-            Text(dates)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .accessibilityIdentifier(dateIdentifier)
-            mode
-            PlanStepButton(delta: 1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
-                .disabled(!canGoForward)
+        HStack(spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.xs) {
+                PlanStepButton(delta: -1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
+                VStack(spacing: 0) {
+                    mode
+                    Text(dates)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .truncationMode(.middle)
+                        .help(dates)
+                        .accessibilityIdentifier(dateIdentifier)
+                }
+                .frame(maxWidth: .infinity)
+                PlanStepButton(delta: 1, days: days, showsPlanShortcut: showsPlanShortcuts, step: step)
+                    .disabled(!canGoForward)
+            }
+            ZStack {
+                Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+                if isCurrent, let forecastDay {
+                    WeatherChip(day: forecastDay, buttonSize: Self.shortcutSize)
+                } else {
+                    PlanTodayButton(showsPlanShortcut: showsPlanShortcuts, width: Self.shortcutSize.width, toCurrent: toCurrent)
+                        .disabled(isCurrent)
+                }
+            }
+            .frame(width: Self.shortcutSize.width, height: Self.shortcutSize.height)
         }
         .buttonStyle(.borderless)
         .accessibilityElement(children: .contain)
     }
 }
 #else
-/// Plan's paging in the landscape iPad toolbar.
 struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     let days: Int
     let dates: String
+    let day: Date
     let isCurrent: Bool
     let step: (Int) -> Void
     let toCurrent: () -> Void
@@ -241,53 +227,57 @@ struct PlanPagingToolbar<Accessory: View>: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
             PlanStepButton(delta: -1, days: days, step: step)
-            if PlanPaging.showsToday(isCurrent: isCurrent) {
-                PlanTodayButton(toCurrent: toCurrent)
-            }
             PlanStepButton(delta: 1, days: days, step: step)
+            PlanPeriodShortcut(day: day, isCurrent: isCurrent, toCurrent: toCurrent)
         }
         ToolbarSpacer(.fixed, placement: .topBarLeading)
         ToolbarItemGroup(placement: .topBarLeading) {
-            PlanPeriodMenu(dates: dates)
+            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true, labelWidth: 152)
             HStack(spacing: DS.Space.s) { accessory }.fixedSize()
         }
     }
 }
 
-/// The same group as a row of its own: the bottom-bar shell's top row (a phone, an iPad upright),
-/// whose hidden bar would fold it into an overflow menu. Glass capsules, as the bar's would be;
-/// what needs attention is in the day's row with the reminders (`PlanAttentionChips`).
-struct PlanPagingRow: View {
+struct PlanPagingRow<Period: View>: View {
     let days: Int
-    let dates: String
-    let isCurrent: Bool
-    var datesPlace = PlanPeriodMenu.DatesPlace.beside
-    /// False where the forecast takes Today's place (`PlanPaging.topRowLayouts`).
-    var showsToday = true
     let step: (Int) -> Void
-    let toCurrent: () -> Void
+    @ViewBuilder var period: Period
 
     var body: some View {
-        HStack(spacing: DS.Space.s) {
-            HStack(spacing: 0) {
-                PlanStepButton(delta: -1, days: days, framed: true, step: step)
-                PlanPeriodMenu(dates: dates, datesPlace: datesPlace)
-                    .frame(minHeight: 44)
-                PlanStepButton(delta: 1, days: days, framed: true, step: step)
-            }
-            .font(.body.weight(.medium))
-            .glassEffect(.regular.interactive(), in: .capsule)
-            if showsToday {
-                PlanTodayButton(framed: true, toCurrent: toCurrent)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+        HStack(spacing: 0) {
+            PlanStepButton(delta: -1, days: days, framed: true, step: step)
+            period.frame(minHeight: 44)
+            PlanStepButton(delta: 1, days: days, framed: true, step: step)
+        }
+        .font(.body.weight(.medium))
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+}
+
+struct PlanPeriodShortcut: View {
+    let day: Date
+    let isCurrent: Bool
+    var glass = false
+    let toCurrent: () -> Void
+
+    private static let size = CGSize(width: 76, height: 44)
+
+    var body: some View {
+        ZStack {
+            Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+            if isCurrent {
+                WeatherChip(day: day, buttonSize: Self.size, glass: glass)
+            } else {
+                PlanTodayButton(framed: true, width: Self.size.width, toCurrent: toCurrent)
+                    .glassEffect(glass ? .regular.interactive() : .identity, in: .capsule)
             }
         }
-        .fixedSize()
+        .buttonStyle(.plain)
+        .frame(width: Self.size.width, height: Self.size.height)
     }
 }
 #endif
 
-/// The Day · Week switch outside both shells: the page switch every main page uses (`PageSwitch`).
 struct PlanModePicker: View {
     var fills = false
     var widest: CGFloat = 204

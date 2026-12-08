@@ -3,21 +3,10 @@ import Foundation
 import UIKit
 #endif
 
-/// Banana's own usage counts (docs/design/TELEMETRY.md): how many copies are opened each day, how
-/// far the first run gets, and which features are used — counted on the device, sent once in a
-/// while as one small batch to the Banana service (`Service/`), never what's in them. No names,
-/// amounts, times, places or health data: an event is one word from a fixed list, sometimes with a
-/// second. The service drops anything else. Signed in to a Banana account (`BananaAccount`), the
-/// batch carries the session and is also counted for the account (docs/design/ACCOUNTS.md).
-///
-/// Only the official app sends: the service's host comes from the private config
-/// (`BANANA_SERVICE_HOST`), so a build without it sends nothing. Share usage in Settings is on
-/// until it is turned off; turned off, nothing is counted or sent, diagnostics included.
 @MainActor
 final class Telemetry {
     static let shared = Telemetry()
 
-    /// One counted thing. The words are the service's allow-list (`Service/src/usage.js`).
     struct Signal: Hashable, Codable, Sendable {
         var event: String
         var name: String = ""
@@ -45,16 +34,12 @@ final class Telemetry {
         enum Failure: String, CaseIterable { case googleSignIn, mealEstimate, labelRead, calendarWrite }
         static func failure(_ failure: Failure) -> Signal { Signal(event: "failure", name: failure.rawValue) }
 
-        /// How the copy is set up, once a day (`TelemetryState`). Each fact is a separate
-        /// count; signed-in batches are also kept per account. No health/food inventory.
         enum Setup: String, CaseIterable {
             case googleAccounts, calendars, busyBlocks, reminders, notifications, location, watch, appleIntelligence
             case routines, podcasts, notes
-            /// Which modules are on (17 Oct 2026): which front door people pick.
             case allModules, workoutsModule, foodModule, notesModule, podcastsModule
             case os, region, language, textSize, appearance
         }
-        /// The answers a setup fact can have; `os`, `region` and `language` are a number or a code.
         enum Answer: String, CaseIterable {
             case zero = "0", one = "1", two = "2", few = "3-5", several = "6-10", many = "11-20", lots = "21+"
             case on, off, granted, denied, notAsked, paired, none
@@ -64,7 +49,6 @@ final class Telemetry {
             Signal(event: "setup", name: fact.rawValue, detail: answer.rawValue)
         }
         static func setup(_ fact: Setup, count: Int) -> Signal { setup(fact, Telemetry.bucket(count)) }
-        /// An OS major version ("27"), a region ("US") or a language ("en").
         static func setup(_ fact: Setup, code: String) -> Signal? {
             let valid: Bool
             switch fact {
@@ -83,8 +67,6 @@ final class Telemetry {
         init?(key: String) {
             let parts = key.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 3 else { return nil }
-            // Old installs may have queued inventory derived from health/food stores.
-            // Never serialize those counts, even after upgrading with a pending batch.
             guard !(parts[0] == "setup" && ["workouts7d", "meals7d", "supplements", "myFoods"].contains(parts[1])) else { return nil }
             (event, name, detail) = (parts[0], parts[1], parts[2])
         }
@@ -96,11 +78,8 @@ final class Telemetry {
 
     private let defaults = UserDefaults.standard
     private let host: String?
-    /// Whether a calendar is connected, asked when a batch is made.
     var calendarConnected: () -> Bool = { false }
-    /// How the copy is set up (`TelemetryState.signals`), counted with the day's first opening.
     var setup: (() async -> [Signal])?
-    /// The Banana account's session, when signed in (`BananaAccount`).
     var session: () -> String? = { nil }
     private var sending = false
 
@@ -108,18 +87,13 @@ final class Telemetry {
         host = BananaService.host
     }
 
-    /// Whether this build has a collector to send to: the official app.
     var canSend: Bool { host != nil }
 
-    /// Share usage is on unless it was turned off: an untouched install shares, a `false` stored
-    /// by the switch stays off. Shared by usage and diagnostic sending through `enabled`;
-    /// account/Health sync has separate consent.
     static let sharesUsageByDefault = true
     static func hasUsageConsent(in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: shareUsageKey) as? Bool ?? sharesUsageByDefault
     }
 
-    /// Whether this copy counts anything at all.
     var enabled: Bool {
         guard host != nil, Self.hasUsageConsent(in: defaults) else { return false }
         #if targetEnvironment(simulator)
@@ -137,8 +111,6 @@ final class Telemetry {
         defaults.set(pending, forKey: "telemetryPending")
     }
 
-    /// Opened today: counted once a day, whenever the app comes forward. Then whatever has piled
-    /// up goes.
     func cameForward(now: Date = Date()) {
         guard enabled else { return }
         if defaults.object(forKey: "telemetryFirstOpened") == nil { defaults.set(now, forKey: "telemetryFirstOpened") }
@@ -152,7 +124,6 @@ final class Telemetry {
         }
     }
 
-    /// Sends what's counted, if anything, and forgets it once the collector has it.
     func send(now: Date = Date()) {
         guard enabled, !sending, let host,
               let pending = defaults.dictionary(forKey: "telemetryPending") as? [String: Int], !pending.isEmpty
@@ -168,19 +139,16 @@ final class Telemetry {
             let sent = (try? await URLSession.shared.data(for: request)).map { ($0.1 as? HTTPURLResponse)?.statusCode == 204 } ?? false
             sending = false
             guard sent else { return }
-            // Only what was sent is taken off: anything counted while it was on its way stays.
             var left = defaults.dictionary(forKey: "telemetryPending") as? [String: Int] ?? [:]
             for (key, count) in pending { left[key] = max(0, (left[key] ?? 0) - count) }
             defaults.set(left.filter { $0.value > 0 }, forKey: "telemetryPending")
         }
     }
 
-    /// Turned off: nothing more is counted, and what's waiting is thrown away.
     func turnedOff() {
         defaults.removeObject(forKey: "telemetryPending")
     }
 
-    /// A number as a range: exact counts would help single a copy out.
     nonisolated static func bucket(_ count: Int) -> Signal.Answer {
         switch count {
         case ..<1: .zero
@@ -193,8 +161,6 @@ final class Telemetry {
         }
     }
 
-    // MARK: - What a batch says about the copy
-
     static var platform: String {
         #if os(macOS)
         return "mac"
@@ -203,12 +169,8 @@ final class Telemetry {
         #endif
     }
 
-    /// Installed from the App Store, from TestFlight, from the direct Mac download, or by a
-    /// developer (Xcode, our own installs).
     static var channel: String {
         #if BANANA_DIRECT
-        // Developer ID signed with its own profile and no App Store receipt, like a developer build,
-        // so the build itself says so.
         return "direct"
         #elseif os(iOS)
         if Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") != nil { return "dev" }
@@ -227,7 +189,6 @@ final class Telemetry {
     }
 }
 
-/// One batch as the collector takes it. Pure, for tests.
 struct TelemetryBatch: Encodable, Equatable {
     struct Event: Encodable, Equatable {
         var event: String
@@ -239,8 +200,6 @@ struct TelemetryBatch: Encodable, Equatable {
     var platform: String
     var channel: String
     var version: String
-    /// The ISO week the copy was first opened ("2026-W42") and the days since: enough to tell how
-    /// many come back, without anything that singles one out.
     var cohort: String
     var since: Int
     var calendar: Bool
@@ -275,6 +234,5 @@ struct TelemetryBatch: Encodable, Equatable {
 }
 
 extension CaseIterable where Self: RawRepresentable, RawValue == String {
-    /// Every word of one of `Telemetry.Signal`'s lists.
     static var allCasesRaw: [String] { allCases.map(\.rawValue) }
 }

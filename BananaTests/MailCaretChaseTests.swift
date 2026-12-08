@@ -1,15 +1,8 @@
 import XCTest
 
-/// The rule that carries a request for the caret to a field that may not exist yet
-/// (`MailCaretChase`): ask, look whether it took, ask again. On the Mac the first assignment made in
-/// the update that creates the field is dropped, so a reply opened by R left the list the first
-/// responder and the keys typed after it were thrown away (K12). Pure: the loop's three questions
-/// and its pause are handed in, and the test's pause is instant.
 @MainActor
 final class MailCaretChaseTests: XCTestCase {
 
-    /// A field that takes the caret on the `takesOn`th ask and not before, as a view that is laid
-    /// out some frames after it was asked for does.
     private final class Field {
         let takesOn: Int
         var asks = 0
@@ -42,7 +35,7 @@ final class MailCaretChaseTests: XCTestCase {
 
     func testTheFirstLookComesAfterAPauseAndAFieldThatTookItAtOnceIsNotAskedAgain() async {
         let field = Field(takesOn: 0)
-        field.there = true                                 // the assignment made with the update took
+        field.there = true
         var wanted = true
         let asks = await MailCaretChase.run(
             isWanted: { wanted }, isThere: { field.there }, ask: { field.asks += 1 },
@@ -55,8 +48,6 @@ final class MailCaretChaseTests: XCTestCase {
     }
 
     func testItStopsWhenTheModelHasHadItsCaretWithoutTheLook() async {
-        // The caret landed through the focus state's own change, which tells the model; the loop
-        // is not wanted any more and does not tell it again.
         let field = Field(takesOn: 1)
         let asks = await chase(field, wanted: { !field.there })
         XCTAssertEqual(asks, 1)
@@ -88,8 +79,6 @@ final class MailCaretChaseTests: XCTestCase {
     }
 
     func testASlowFirstLayoutCostsAsksAndNotTheCaret() async {
-        // The number of asks is a count, not a time: however many frames the first layout takes,
-        // short of the limit, the caret lands.
         let field = Field(takesOn: MailCaretChase.attempts - 1)
         let asks = await chase(field)
         XCTAssertEqual(asks, MailCaretChase.attempts - 1)

@@ -1,12 +1,7 @@
 import XCTest
 
-/// A delete happens at once and Undo puts the thing back exactly: the same id, the same place,
-/// everything inside it. The two ways the app does that (`DeleteUndo`): the store takes it out
-/// and puts it back (`Removed`), or it is only hidden until the Undo window closes.
 @MainActor
 final class DeleteUndoTests: XCTestCase {
-    // MARK: - Put back: routines, guided plans, extras
-
     private func plan(_ title: String, exercises: Int) -> WorkoutPlan {
         WorkoutPlan(title: title, focus: .mixed, targetMinutes: 30,
                     exercises: (0..<exercises).map {
@@ -43,7 +38,6 @@ final class DeleteUndoTests: XCTestCase {
         XCTAssertEqual(plans, original)
     }
 
-    /// Another device's copy arriving inside the Undo window must not leave two of them.
     func testPuttingBackReplacesACopyThatArrivedMeanwhile() {
         let original = [plan("A", exercises: 1), plan("B", exercises: 3)]
         var plans = original
@@ -57,7 +51,6 @@ final class DeleteUndoTests: XCTestCase {
         XCTAssertEqual(plans.count, 2)
     }
 
-    /// The list shrank while the toast was up: the item still comes back, at the end.
     func testPuttingBackIntoAShorterListStaysInBounds() {
         let original = [plan("A", exercises: 1), plan("B", exercises: 1), plan("C", exercises: 1)]
         var plans = original
@@ -66,8 +59,6 @@ final class DeleteUndoTests: XCTestCase {
         plans.putBack(removed)
         XCTAssertEqual(plans, [original[2]])
     }
-
-    // MARK: - Put back: one-off alarms (the list is kept soonest first)
 
     func testACancelledAlarmComesBackWithItsIdTimeAndPlace() {
         let now = Date()
@@ -79,8 +70,6 @@ final class DeleteUndoTests: XCTestCase {
         let restored = OneOffAlarmList.adding(cancelled, to: after)
         XCTAssertEqual(restored, alarms, "the same alarm (its id is what the phone arms) where it was")
     }
-
-    // MARK: - Deferred: notes, shows, the listening history
 
     private func show() -> Podcast {
         var podcast = Podcast(feedURL: URL(string: "https://example.com/feed")!, title: "Show")
@@ -126,7 +115,6 @@ final class DeleteUndoTests: XCTestCase {
         XCTAssertEqual(center.hiddenIDs, [])
     }
 
-    /// Two deletes in a row: the second one's toast replaces the first, which is then final.
     func testASecondDeleteCommitsTheFirstAndCanStillBeUndone() async {
         let center = ToastCenter()
         var notes = ["a", "b", "c"]
@@ -140,8 +128,6 @@ final class DeleteUndoTests: XCTestCase {
         XCTAssertEqual(notes, ["b", "c"])
         XCTAssertEqual(center.hiddenIDs, [])
     }
-
-    // MARK: - Applied, with the files kept until the window closes ("Not a meal")
 
     func testUndoPutsBackAndNeverRunsTheDeferredCleanUp() async {
         let center = ToastCenter()

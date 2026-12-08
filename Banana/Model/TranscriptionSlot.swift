@@ -1,6 +1,5 @@
 import Foundation
 
-/// Only one Parakeet job may load or use the shared model, including while its actor is suspended.
 actor TranscriptionSlot {
     private var occupied = false
     private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []

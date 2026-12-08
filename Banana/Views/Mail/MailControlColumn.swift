@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The control column lists mailboxes with their current counts and selection.
 struct MailControlColumn: View {
     let session: MailSession
     @ObservedObject var places: MailPlacesModel
@@ -22,7 +21,6 @@ struct MailControlColumn: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, DS.Space.xs)
-        // A container, so each place keeps its own identifier under this one.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.control)
     }

@@ -467,11 +467,6 @@ async function synthesizeWithoutTools(
     : textResult(fallbackText);
 }
 
-/**
- * Direct tool-use loop with deterministic structural and security guardrails for
- * large-context models. Keeps `instructions` and `tools` byte-identical across
- * normal rounds so KV prefix caching hits cleanly on every continuation.
- */
 export function isDeferredReadNarration(text: string): boolean {
   const segments = text.split(/(?<=[.!?])\s+|\n+/);
   for (const rawSegment of segments) {
@@ -887,8 +882,6 @@ export async function guardrailedGeneration(
 ): Promise<NativeModelResult> {
   signal?.throwIfAborted();
 
-  // Scrub raw mail tool outputs from earlier user turns while preserving all
-  // tool results within the active turn for pagination and cross-domain joins.
   const lastUserIndex = request.messages.findLastIndex(isUser);
   const scrubbedMessages = request.messages.map((message, index) =>
     index < lastUserIndex && isToolResult(message) && deviceOnlyMailTools.includes(message.toolName)

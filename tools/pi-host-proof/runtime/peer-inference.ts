@@ -1,5 +1,5 @@
 import type { Context } from '@earendil-works/chord/context';
-import { defineDocFamily, ProviderDoc, type ConversationId, type Harness } from '@earendil-works/pi-durable';
+import { defineDocFamily, ProviderDoc, type ConversationId, type ConversationInit, type Harness } from '@earendil-works/pi-durable';
 
 type PeerOwner = Pick<Harness, 'commit' | 'snapshot'>;
 
@@ -8,8 +8,6 @@ type PeerGrantState = {
   lockedLocal?: boolean;
 };
 
-// Durable Pi session IDs identify the actual conversation for both ordinary generation and
-// compaction. A missing grant starts local-only until eligible upgrade or explicit opt-out.
 const PeerGrant = defineDocFamily<PeerGrantState, string | null>({
   kind: 'banana.peer-grant',
   version: 1,
@@ -18,6 +16,18 @@ const PeerGrant = defineDocFamily<PeerGrantState, string | null>({
   initial: (peer: string | null) => ({ peer, lockedLocal: false }),
   checkpointWhen: () => true,
 });
+
+export async function inheritConversationPeer(owner: PeerOwner, source: ConversationId, ctx: Context): Promise<ConversationInit> {
+  const provider = await owner.snapshot(ProviderDoc, source, ctx);
+  const grant = provider && await owner.snapshot(PeerGrant, provider.sessionId, ctx);
+  return async (tx, conversation) => {
+    if (!grant) return;
+    const target = await tx.doc(ProviderDoc, conversation);
+    const inherited = await tx.doc(PeerGrant, target.sessionId, grant.peer);
+    inherited.peer = grant.peer;
+    inherited.lockedLocal = grant.lockedLocal === true;
+  };
+}
 
 export async function grantFreshConversation(
   owner: PeerOwner,
@@ -29,7 +39,6 @@ export async function grantFreshConversation(
   await owner.commit(async (tx) => {
     const providerState = await tx.doc(ProviderDoc, conversationId);
     if (!providerState) return;
-    // Only creates when absent so a persisted revocation / local lock cannot be undone by retry.
     await tx.doc(PeerGrant, providerState.sessionId, peer);
   }, ctx);
 }

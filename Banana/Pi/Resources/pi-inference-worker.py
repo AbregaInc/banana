@@ -51,8 +51,6 @@ def watch_parent():
     while not wait.wait(1):
         if os.getppid() != parent:
             os.kill(os.getpid(), signal.SIGTERM)
-            # A busy native kernel may defer Python's signal handler. The parent can
-            # no longer consume an answer or finish cleanup on our behalf.
             wait.wait(2)
             os._exit(0)
 

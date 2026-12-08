@@ -1,13 +1,5 @@
 import Foundation
 
-/// Show notes and calendar event descriptions, which often arrive as HTML, rendered as text
-/// SwiftUI can draw: paragraphs and line breaks kept, list items as bullets, emphasis kept,
-/// links still links, entities decoded, everything else dropped.
-///
-/// This replaced WebKit's HTML importer (`NSAttributedString` with `.documentType: .html`). That
-/// importer has to run on the main thread and spins a nested run loop while it loads; called from
-/// a view body it ran on every render and froze the app. This is plain string work: fast, and
-/// safe off the main thread.
 enum ShowNotes {
     private static let blockTags: Set<String> = [
         "br", "p", "div", "blockquote", "section", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -20,18 +12,15 @@ enum ShowNotes {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty else { return nil }
         var builder = Builder()
-        // Match real opening/closing/self-closing tags (including custom tags like <html-blob>)
-        // while leaving angle-bracketed addresses (<noor@plan.example>) and URLs (<https://...>) alone.
         let tag = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)(?:(\s+[^>]*)|(\s*\/))?>/
         let matches = source.matches(of: tag)
         if matches.isEmpty {
-            // Plain text: its line breaks are real.
             builder.appendPlain(decodeEntities(source))
             return builder.result()
         }
         let hasBlockMarkup = matches.contains { blockTags.contains($0.output.2.lowercased()) }
         var cursor = source.startIndex
-        var skipping: String?   // inside <script> or <style>
+        var skipping: String?
         for match in matches {
             if skipping == nil {
                 let text = decodeEntities(String(source[cursor..<match.range.lowerBound]))
@@ -86,7 +75,6 @@ enum ShowNotes {
         return builder.result()
     }
 
-    /// The link an `<a>` tag points at — web and mail links only.
     static func href(in attributes: String) -> URL? {
         guard let match = attributes.firstMatch(of: /(?i)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/) else { return nil }
         let raw = String(match.output.1 ?? match.output.2 ?? match.output.3 ?? "")
@@ -116,8 +104,6 @@ enum ShowNotes {
 
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    /// Runs of text, laid out the way a browser would: whitespace collapsed, and breaks between
-    /// blocks owed until the next text arrives, so a closing tag at the end adds nothing.
     private struct Builder {
         struct Run {
             var text: String
@@ -196,12 +182,10 @@ enum ShowNotes {
                 if !intent.isEmpty { piece.inlinePresentationIntent = intent }
                 out += piece
             }
-            // Drop trailing whitespace.
             while let last = out.characters.last, last.isWhitespace {
                 out.removeSubrange(out.index(beforeCharacter: out.endIndex)..<out.endIndex)
             }
             guard !out.characters.isEmpty else { return nil }
-            // Bare addresses in the text become links too.
             let plain = String(out.characters)
             if let detector = ShowNotes.linkDetector {
                 for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {

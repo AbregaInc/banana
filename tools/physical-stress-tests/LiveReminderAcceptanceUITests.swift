@@ -1,8 +1,5 @@
 import XCTest
 
-/// Explicitly selected checks against the installed main app and the owner's real sync.
-/// Creates only the uniquely labeled QA note below; no fixture accounts or calendar invites.
-/// Opt in with TEST_RUNNER_BANANA_LIVE_REMINDER_ACCEPTANCE=1 and select methods explicitly.
 final class LiveReminderAcceptanceUITests: XCTestCase {
     private let marker = "Banana release QA e54dc76a"
     private var edited: String { marker + " updated on iPad" }

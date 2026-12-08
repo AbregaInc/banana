@@ -2,8 +2,6 @@
 import Foundation
 import GRDB
 
-/// Initial offline search: all retained message headers/snippets, not just loaded rows.
-/// Literal word-prefix AND matching; operators belong to a future query-parser layer.
 struct MailLocalSearchQuery: Equatable, Sendable {
     var text: String
     var account: String?
@@ -13,7 +11,6 @@ struct MailLocalSearchQuery: Equatable, Sendable {
     var allowedAccounts: Set<String>? = nil
 
     var excludingThreads: [Int64] = []
-    // A bulk action traverses the ranked results and literal tail once in canonical date order.
     var includingThreads: [Int64] = []
 
     var rankText: String? {
@@ -25,7 +22,6 @@ struct MailLocalSearchQuery: Equatable, Sendable {
     }
 
     var definition: LiveFilter? { LiveFilter.fromSearchExpression(text, scope: "mail") }
-    /// Use the header index's sender tokens for both header and body hits.
     var senderMatch: String? {
         let clauses = (definition?.terms ?? []).filter { $0.field == "person" }.map { term in
             let words = Self.prefixMatch(term.value) ?? "\"\""
@@ -39,7 +35,6 @@ struct MailLocalSearchQuery: Equatable, Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " AND ")
     }
 
-    /// The words alone, for the body index, which has no sender column.
     var bodyMatch: String? {
         Self.prefixMatch(definition?.text ?? text)
     }
@@ -53,8 +48,6 @@ struct MailLocalSearchQuery: Equatable, Sendable {
 enum MailLocalSearchSchema {
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v2-local-header-search") { db in
-            // Atomic with message updates, so a deleted/edited message never leaves a stale hit.
-            // Full prepared bodies retain their separate search-store boundary.
             try db.execute(sql: "CREATE VIRTUAL TABLE mail_header_search USING fts5(subject,snippet,sender,recipients, tokenize='unicode61 remove_diacritics 2')")
             func fields(_ prefix: String) -> String {
                 """
@@ -128,8 +121,6 @@ extension MailIndexReader {
             """, arguments: StatementArguments(arguments)).map(Self.decode)
     }
 
-    /// What a search asks of a conversation besides its words — dates, flags, accounts and the
-    /// list's filters — on `t` (thread) and `a` (account). Shared by the header and body indexes.
     static func conditions(_ query: MailLocalSearchQuery, predicates: inout [String],
                            arguments: inout [(any DatabaseValueConvertible)?]) {
         let definition = query.definition

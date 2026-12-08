@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// An opaque local routing reference, not a Google access token. Only Banana's service authenticates it.
 struct CloudMailReference: Codable, Sendable {
     let email: String
     let context: String
@@ -59,8 +58,6 @@ enum CloudMailRequest {
             request["resource"] = resource
             request["query"] = query.map { ["name": $0.name, "value": $0.value ?? ""] }
         } else if method == "POST", path == ["labels"], query.isEmpty {
-            // Banana's own hidden labels only (the service refuses any other name); the service
-            // returns the label that already has the name, or makes it.
             guard let body, let label = try JSONSerialization.jsonObject(with: body) as? [String: Any],
                   let name = label["name"] as? String, name.hasPrefix("Banana/") else { throw GmailError.refused(.invalidArgument) }
             request["action"] = "createLabel"; request["name"] = name
@@ -79,11 +76,7 @@ enum CloudMailRequest {
         return try JSONSerialization.data(withJSONObject: request, options: .sortedKeys)
     }
 }
-/// Banana Cloud's shared mailbox feed and catch-up check (MAIL-CLOUD-SYNC §4), over the same
-/// account-scoped routing reference as every other cloud Mail request. A service without the
-/// route (404) is `unavailable`; a cursor past the feed's horizon (410) is `expired`.
 struct CloudMailFeed: MailCloudFeedSource {
-    /// (path, routing reference, JSON body) → (body, status). Throws when the request never got an answer.
     typealias Transport = @Sendable (String, String, Data) async throws -> (Data, Int)
     let reference: @Sendable (String) async throws -> String
     let transport: Transport
@@ -109,7 +102,6 @@ struct CloudMailFeed: MailCloudFeedSource {
         }
     }
 
-    /// The answer of `/v1/mail/content`: one entry per id asked.
     struct ContentAnswer: Decodable {
         struct Item: Decodable {
             var id: String

@@ -1,19 +1,4 @@
 #!/bin/bash
-# Prepare a signed archive/export; upload only when explicitly requested.
-# Both platforms use the existing primary app identity and production service.
-# TestFlight carries production features, with Email compiled out. The `appstore` flavour
-# is the App Store app: the same identity, configuration AppStore, only the modules
-# BANANA_APP_STORE_MODULES lists (Config/Base.xcconfig). Without it, Stable as always.
-#
-#   tools/testflight.sh ios|mac BUILD [prepare]   archive, check, export (no upload)
-#   tools/testflight.sh ios|mac BUILD upload      export with destination upload
-#   tools/testflight.sh ios|mac BUILD check       archive and check only (tools/preflight.sh). The
-#                                                 archive stays in the derived data, and prepare
-#                                                 adopts it when it is the same commit and build:
-#                                                 xcodebuild archive starts from empty
-#                                                 intermediates every time, so a second archive of
-#                                                 the same source is never incremental
-#   tools/testflight.sh ios|mac BUILD MODE appstore   the same, for the App Store app
 set -euo pipefail
 cd "$(dirname "$0")/.."
 usage() { echo 'Usage: tools/testflight.sh ios|mac BUILD_NUMBER [prepare|upload|check] [appstore]'; }
@@ -27,8 +12,6 @@ flavour=${4:-stable}
 [[ "$mode" == prepare || "$mode" == upload || "$mode" == check ]] || { usage >&2; exit 2; }
 [[ "$flavour" == stable || "$flavour" == appstore ]] || { usage >&2; exit 2; }
 [[ $# -le 4 ]] || { usage >&2; exit 2; }
-# Nothing goes to Apple until the owner says so, for this build and this commit (tools/release/approval.py).
-# The first thing an upload does, before it touches the tree, a key or an archive.
 if [[ "$mode" == upload ]]; then
   python3 "$(dirname "$0")/release/approval.py" require upload "$platform:$build" --bind-revision || exit 3
 fi
@@ -37,7 +20,6 @@ version=${BANANA_TESTFLIGHT_VERSION:-$(sed -n 's/^ *MARKETING_VERSION: *"\([0-9.
 [[ "$mode" == check || -z "$(git status --porcelain --untracked-files=normal)" ]] || {
   echo 'Commit the reviewed source before preparing a traceable build.' >&2; exit 1;
 }
-# The App Store app carries no optional module: nothing it compiles may name a module's type (seconds, not an archive).
 if [[ "$flavour" == appstore ]]; then python3 tools/modules/fences.py || exit 1; fi
 . tools/config.sh require
 : "${ASC_KEY_ID:?Set ASC_KEY_ID}" "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID}"
@@ -47,7 +29,6 @@ revision=$(git rev-parse HEAD)
 [[ "$mode" != check ]] || revision=$(banana_source_revision)
 team=$(banana_setting DEVELOPMENT_TEAM)
 [[ -n "$team" ]] || { echo 'DEVELOPMENT_TEAM is missing.' >&2; exit 1; }
-# Stable and the App Store app keep their archives apart: one build number can have both.
 lane=testflight configuration=TestFlight channel=testflight
 [[ "$flavour" == stable ]] || { lane=appstore; configuration=AppStore; channel=appstore; }
 root=".build/$platform-$lane"
@@ -55,7 +36,6 @@ archive="$root/Banana-$build.xcarchive"
 export_path="$root/$mode-$build"
 checked=".build/$platform-$lane-check/Banana-$build.xcarchive"
 if [[ "$mode" == check ]]; then
-  # Rechecking a prepared candidate must not rebuild/re-sign it and invalidate its launch proof.
   if [[ ! -d "$archive" ]]; then
     archive=$checked
   fi
@@ -122,11 +102,8 @@ identity_ok "$archive"
 tools/check-release.sh "$archive"
 if [[ "$mode" == check ]]; then printf '%s check passed: %s %s\n' "$configuration" "$platform" "$build"; exit 0; fi
 if [[ "$platform" == mac && "$flavour" == appstore && "$mode" == upload ]]; then
-  # Read-only. Visible tests are a separate, deliberate run on the dedicated test desktop.
   python3 tools/mac-release-tests.py verify "$archive"
 fi
-# Xcode adds a provisioning profile during export. The installer runs as root,
-# so a restrictive umask would leave this file unreadable to the app's users.
 (umask 022
  xcodebuild -exportArchive -archivePath "$archive" -exportPath "$export_path" \
    -exportOptionsPlist "$options" "${auth[@]}")
@@ -135,8 +112,6 @@ if [[ "$platform" == mac && "$flavour" == appstore ]]; then
   [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]] || { echo 'Expected one exported Mac package' >&2; exit 1; }
   python3 tools/check-mac-package.py "${packages[0]}"
   if [[ "$mode" == upload ]]; then
-    # Validate remotely, then upload the exact package inspected above. --wait
-    # surfaces asynchronous ingestion failures instead of treating delivery as acceptance.
     API_PRIVATE_KEYS_DIR="$(dirname "$key_path")" xcrun altool --validate-app "${packages[0]}" \
       --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID"
     API_PRIVATE_KEYS_DIR="$(dirname "$key_path")" xcrun altool --upload-package "${packages[0]}" --wait \
@@ -150,5 +125,4 @@ with open(sys.argv[1], 'w') as output:
                    channel=sys.argv[6], environment='production', action=sys.argv[5]), output, indent=2)
 PY
 printf '%s %s complete: %s\n' "$configuration" "$mode" "$archive"
-# The approval covered this one upload: spent.
 [[ "$mode" != upload ]] || python3 tools/release/approval.py consume upload "$platform:$build"

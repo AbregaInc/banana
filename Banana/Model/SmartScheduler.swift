@@ -1,26 +1,16 @@
 import Foundation
 
-/// Pure algorithm that turns the week's first-meeting times into a wake plan.
-///
-/// Policy (consistent weekly anchor):
-///  • Days whose required wake is ≥ the floor are "routine" and define one
-///    consistent anchor = the earliest of them, floored.
-///  • Days whose required wake is below the floor are one-off early events
-///    (e.g. a 4 AM flight): they wake you early *that day only*, bypassing the
-///    floor, and do not drag the anchor.
-///  • Meeting-free days follow the weekend mode (hold / sleep in / later).
 enum SmartScheduler {
     static func plan(settings: SmartScheduleSettings,
                      firstMeetings: [Date: Date],
                      travelMinutes: [Date: Int] = [:],
-                     healthWakeShift: Int = 0,       // minutes later on FREE days only (≤45)
-                     healthBedtimeEarlier: Int = 0,  // minutes earlier to bed, to catch up
+                     healthWakeShift: Int = 0,
+                     healthBedtimeEarlier: Int = 0,
                      days: Int = 7,
                      now: Date = Date()) -> WakePlan {
         let cal = Calendar.current
         let startOfToday = cal.startOfDay(for: now)
 
-        // The look-ahead days with their first meeting (required wake includes travel).
         struct Raw { let date: Date; let weekday: Int; let meeting: Date?; let required: Int? }
         var raws: [Raw] = []
         for offset in 0..<days {
@@ -32,7 +22,7 @@ enum SmartScheduler {
         }
 
         let floor = settings.earliestWakeMinutes
-        let wakeShift = max(0, min(45, healthWakeShift))   // regularity guard: never move more than 45m
+        let wakeShift = max(0, min(45, healthWakeShift))
         let bedEarlier = max(0, min(45, healthBedtimeEarlier))
         let meetingDays = raws.compactMap { $0.required }
         let routine = meetingDays.filter { $0 >= floor }
@@ -41,9 +31,9 @@ enum SmartScheduler {
         if let earliestRoutine = routine.min() {
             anchor = max(floor, earliestRoutine)
         } else if let earliestAny = meetingDays.min() {
-            anchor = earliestAny                    // whole routine is genuinely pre-floor
+            anchor = earliestAny
         } else {
-            anchor = nil                            // no meetings at all
+            anchor = nil
         }
         let effectiveAnchor = anchor ?? settings.defaultWakeMinutes
 
@@ -52,13 +42,11 @@ enum SmartScheduler {
             let wakeMinutes: Int?
             if let required = raw.required {
                 if required < floor && !routine.isEmpty {
-                    wakeMinutes = required          // one-off early exception, floor bypassed
+                    wakeMinutes = required
                 } else {
-                    wakeMinutes = effectiveAnchor   // routine meeting day → anchor
+                    wakeMinutes = effectiveAnchor
                 }
             } else {
-                // No meeting this day → weekend mode. Health-adaptive shift applies here
-                // (free days only), never on meeting/anchor days — keeps the rhythm.
                 switch settings.weekendMode {
                 case .hold:    wakeMinutes = clampToDay(effectiveAnchor + wakeShift)
                 case .sleepIn: wakeMinutes = nil
@@ -84,8 +72,6 @@ enum SmartScheduler {
 
         return WakePlan(anchorMinutes: anchor, days: planDays, explanation: explanation)
     }
-
-    // MARK: - Helpers
 
     private static func minutes(_ date: Date) -> Int {
         let c = Calendar.current.dateComponents([.hour, .minute], from: date)
@@ -116,7 +102,6 @@ enum SmartScheduler {
         guard anchor != nil else {
             return "No meetings in the next 7 days — waking at your default \(label(minutesOfDay: settings.defaultWakeMinutes)). Bed by \(bedStr) for \(sleepStr)."
         }
-        // Find the routine day that set the anchor.
         let routine = raws.compactMap { entry -> (Date, Int, Date)? in
             guard let r = entry.1, let meeting = entry.2, r >= floor else { return nil }
             return (entry.0, r, meeting)

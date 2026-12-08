@@ -65,7 +65,7 @@ test("the job deletes web sessions past their 30 days and handoffs never redeeme
   await row("web-new", "web", 29 * DAY);
   await row("handoff-old", "web-handoff", 61_000);
   await row("handoff-new", "web-handoff", 10_000);
-  await row("person-old", "person", 40 * DAY);   // a person session's end is its own rule, not age
+  await row("person-old", "person", 40 * DAY);
   await runJob(s.deps);
   const left = (await s.db.all("SELECT token_hash FROM sessions WHERE token_hash IN ('web-old', 'web-new', 'handoff-old', 'handoff-new', 'person-old') ORDER BY token_hash")).map((r) => r.token_hash);
   assert.deepEqual(left, ["handoff-new", "person-old", "web-new"]);

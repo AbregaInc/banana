@@ -2,9 +2,6 @@
 import SwiftUI
 import Foundation
 
-/// A single podcast: artwork, the play-direction picker, wake-source toggle,
-/// and the episode list in play order.
-/// Download(s) the person asked for while on cellular — held until they confirm.
 struct CellularDownload: Identifiable {
     let id = UUID()
     let episodes: [Episode]
@@ -21,8 +18,6 @@ struct PodcastDetailView: View {
     @EnvironmentObject var downloads: DownloadManager
     @EnvironmentObject var skipPlans: SkipPlanService
     @EnvironmentObject var settings: AppSettings
-    /// Voice verdicts, so a narrator row can show what was decided and let it be corrected.
-    /// Observed rather than read once: correcting one narrator has to redraw the list.
     @ObservedObject private var voices = NarratorVoiceStore.shared
 
     @StateObject private var browser = PodcastEpisodeBrowser()
@@ -30,7 +25,6 @@ struct PodcastDetailView: View {
     @State private var retryPage = 0
     private var podcast: Podcast? { library.podcast(podcastID) }
 
-    /// Invalidates a page when feed identity, direction, or episode snapshot changes.
     private static func orderKey(_ p: Podcast) -> String {
         "\(p.id)|\(p.direction.rawValue)|\(p.episodeRevision)"
     }
@@ -66,17 +60,12 @@ struct PodcastDetailView: View {
                             Button("Show listened episodes") { includingListened = true }
                         }
                     }
-                    // One row per position lets native List reuse rows lazily. Bodies stay on
-                    // disk and pages load ahead of scrolling; listened prefixes cost no taps.
                     ForEach(0..<browser.count, id: \.self) { index in
                         PodcastBrowserRow(browser: browser, index: index) { episode in
                             episodeListRow(episode, in: podcast)
                         }
                     }
                     #if DEBUG
-                    // Only for the screenshot run that scrolls here. Always present, this invisible
-                    // last row took the card's rounded bottom and left a stray separator above it
-                    // in every debug build — which is what the phone runs.
                     if ProcessInfo.processInfo.arguments.contains("--scroll-bottom") {
                         Color.clear.frame(height: 1)
                             .listRowBackground(Color.clear)
@@ -91,18 +80,14 @@ struct PodcastDetailView: View {
             .listStyle(.insetGrouped)
             .contentMargins(.top, DS.Space.s, for: .scrollContent)
             .transaction(value: browser.count) { transaction in
-                // Integer positions shift on filtering. Do not animate every surviving
-                // row into its neighbour's position when one episode is marked played.
                 transaction.animation = nil
                 transaction.disablesAnimations = true
             }
-            // Pull to refresh, as the Library does; there's no Refresh button in the bar.
             .refreshable {
                 await library.refresh(podcastID)
                 if let updated = library.podcast(podcastID) { downloads.reconcile(updated) }
             }
             #if DEBUG
-            // Screenshot automation (--scroll-bottom): land the sim shot on the episode list.
             .onAppear {
                 guard ProcessInfo.processInfo.arguments.contains("--scroll-bottom") else { return }
                 for delay in [1.5, 4.0, 7.0] {
@@ -120,10 +105,6 @@ struct PodcastDetailView: View {
                 Task { await browser.configure(podcast: podcast, includingListened: includingListened, voiceOf: voices.lookup()) }
             }
             .task(id: podcast.id) {
-                // Fetch the ad-server headers for the episode most likely to be played next, so a
-                // streamed episode is not still waiting on a HEAD request while its first ad plays.
-                // Only for episodes with no local file: a downloaded one already captured its
-                // headers from the download itself, on the very bytes it will play.
                 let upcoming = await Task.detached(priority: .utility) { podcast.nextUnplayed(2) }.value
                 guard !Task.isCancelled else { return }
                 for episode in upcoming
@@ -138,14 +119,12 @@ struct PodcastDetailView: View {
                     cellularPrompt = nil
                 }
                 Button("Wait for Wi-Fi", role: .cancel) {
-                    // Not cancelled — parked. They start themselves when Wi-Fi is back.
                     downloads.downloadAll(pending.episodes, podcast: pending.podcast, allowCellular: false)
                     cellularPrompt = nil
                 }
             } message: { pending in
                 Text(cellularMessage(pending))
             }
-            // The header names the show; the bar doesn't say it a second time.
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $episodeInfo) { episode in
@@ -154,15 +133,12 @@ struct PodcastDetailView: View {
             .sheet(isPresented: $showConfiguration) {
                 configurationSheet(podcast)
             }
-            }   // end ScrollViewReader
+            }
         } else {
             ContentUnavailableView("Podcast unavailable", systemImage: "waveform.slash")
         }
     }
 
-    /// Bulk downloads take the same route: free on Wi-Fi, confirmed on cellular.
-    /// Consecutive listened stretches (≥ 2, never including the loaded episode) plus the
-    /// open stretches between them, as ranges into the ordered list.
     static func listenedRuns(
         _ ordered: [Episode],
         completed: Set<String>,
@@ -186,11 +162,9 @@ struct PodcastDetailView: View {
                 guard listened == isListened else { break }
                 index += 1
             }
-            // Folding a single listened episode saves nothing — keep it inline.
             let fold = isListened && (index - runStart) >= 2
             flush(!fold ? false : true, upTo: index)
         }
-        // Merge adjacent open runs created by unfolded singletons.
         var merged: [(listened: Bool, range: Range<Int>)] = []
         for run in runs {
             if let last = merged.last, !last.listened, !run.listened {
@@ -202,7 +176,6 @@ struct PodcastDetailView: View {
         return merged
     }
 
-    /// One row per episode — extracted so open lists and expanded folds share it.
     @ViewBuilder private func episodeListRow(_ episode: Episode, in podcast: Podcast) -> some View {
         HStack(spacing: 8) {
             EpisodeRow(
@@ -215,8 +188,6 @@ struct PodcastDetailView: View {
             )
             .contentShape(Rectangle())
             .onTapGesture {
-                // Already loaded and paused — resume it rather than rebuilding
-                // the player item from the stored position.
                 if player.currentEpisode?.id == episode.id, !player.isPlaying {
                     player.setPlaying(true)
                 } else {
@@ -224,7 +195,6 @@ struct PodcastDetailView: View {
                 }
             }
 
-            // One quiet trailing control per row; "Episode info" lives in it.
             episodeMenu(episode, podcast: podcast)
         }
     }
@@ -238,7 +208,6 @@ struct PodcastDetailView: View {
         }
     }
 
-    /// Make the cost concrete. Podcast audio runs ~1 MB/minute at 128 kbps.
     private func cellularMessage(_ pending: CellularDownload) -> String {
         let minutes = pending.episodes.reduce(0.0) { $0 + ($1.duration ?? 0) } / 60
         let megabytes = Int(minutes.rounded())
@@ -249,8 +218,6 @@ struct PodcastDetailView: View {
             + "Waiting will download them automatically when you're back on Wi-Fi."
     }
 
-    /// The show at a glance, compact so its episodes start high on a phone: the cover at the
-    /// left, its name and who makes it beside it, then Play and its settings.
     private func header(_ podcast: Podcast) -> some View {
         let current = player.currentPodcastID == podcast.id && player.currentEpisode != nil
         let action = current ? (player.isPlaying ? "Pause" : "Resume") : "Play next"
@@ -268,7 +235,12 @@ struct PodcastDetailView: View {
                         if current { player.togglePlayPause() }
                         else { player.playNext(in: podcast) }
                     } label: {
-                        Label(action, systemImage: current && player.isPlaying ? "pause.fill" : "play.fill")
+                        ZStack {
+                            Label("Play next", systemImage: "play.fill").opacity(current ? 0 : 1)
+                            Label("Pause", systemImage: "pause.fill").opacity(current && player.isPlaying ? 1 : 0)
+                            Label("Resume", systemImage: "play.fill").opacity(current && !player.isPlaying ? 1 : 0)
+                        }
+                        .accessibilityHidden(true)
                     }
                     .buttonStyle(.primary)
                     .accessibilityLabel(current ? action + " episode" : "Play next episode")
@@ -281,7 +253,7 @@ struct PodcastDetailView: View {
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.circle)
-                    .tint(.secondary)   // a setting, not the main action — the accent stays on Play
+                    .tint(.secondary)
                     .accessibilityLabel("Podcast settings")
                     .accessibilityIdentifier("podcast.settings.button")
                 }
@@ -334,7 +306,6 @@ struct PodcastDetailView: View {
                             Text(rule.label).tag(rule)
                         }
                     }
-                    // On every device, like every setting: the phone does the sending.
                     Toggle(isOn: syncBinding(podcast)) {
                         Label("Sync to Apple Watch", systemImage: "applewatch")
                     }
@@ -366,16 +337,6 @@ struct PodcastDetailView: View {
         #endif
     }
 
-    /// This show's ad-skipping choice, and what skipping has stopped doing here.
-    ///
-    /// The choice is always shown, because a show whose ads you want to hear is a decision only
-    /// you can make and there is nowhere else to make it. The retired-detector rows below it are
-    /// still conditional: an empty "nothing has been retired" list would be a permanent fixture
-    /// explaining a mechanism most shows never trigger.
-    /// Which narrators this show uses, and which to stop being offered.
-    ///
-    /// Only drawn for shows that actually credit more than one person. A single-narrator show has
-    /// nothing to choose between, and the section would be noise on every other podcast.
     @ViewBuilder
     private func narratorsSection(_ podcast: Podcast) -> some View {
         let roster = NarratorCredit.roster(for: podcast.episodes.map(\.summary))
@@ -391,10 +352,6 @@ struct PodcastDetailView: View {
                         }
                     }
                     .accessibilityIdentifier("podcast.narrator.\(entry.name)")
-                    // Only while a gender is actually being filtered. A verdict is invisible
-                    // machinery right up until it hides something you wanted; this is where you
-                    // find out it exists and say it is wrong. The classifier gets roughly one
-                    // narrator in ten wrong and sounds equally certain when it does.
                     if !podcast.mutedVoiceGenders.isEmpty {
                         Picker("Voice", selection: voiceOverrideBinding(entry.name)) {
                             Text("Not judged").tag(VoiceGender?.none)
@@ -415,12 +372,6 @@ struct PodcastDetailView: View {
         }
     }
 
-    /// Filtering by how the narrator sounds, for shows that never credit one.
-    ///
-    /// Separate from the narrator list above because it answers a different question. That list is
-    /// exact and needs a switch per person; this one decides for itself, including for a narrator
-    /// the show has not used before — which is the point, since a show that adds someone every few
-    /// weeks would otherwise mean a new switch every few weeks.
     @ViewBuilder
     private func voiceFilterSection(_ podcast: Podcast) -> some View {
         Section {
@@ -438,8 +389,6 @@ struct PodcastDetailView: View {
         }
     }
 
-    /// Episode count, plus the voice verdict once one exists — and whether it was decided by hand,
-    /// so a correction reads as yours rather than something the app might quietly overwrite.
     private func narratorDetail(name: String, episodes: Int) -> String {
         let count = "\(episodes) episode\(episodes == 1 ? "" : "s")"
         if let corrected = voices.override(forNarrator: name) {
@@ -479,13 +428,10 @@ struct PodcastDetailView: View {
         )
     }
 
-    /// A filter change applies at once: the download rule swaps skipped episodes for the next
-    /// ones it keeps (it used to wait for the next refresh).
     private func applyFilter(_ podcastID: UUID) {
         if let updated = library.podcast(podcastID) { downloads.reconcile(updated) }
     }
 
-    /// Changes when the feed, what's muted, or a voice verdict does.
     private func skipKey(_ podcast: Podcast) -> String {
         "\(Self.orderKey(podcast))|\(podcast.mutedNarrators.sorted().joined(separator: ","))|"
             + "\(podcast.mutedVoiceGenders.map(\.rawValue).sorted().joined(separator: ","))|\(voices.revision)"
@@ -495,9 +441,6 @@ struct PodcastDetailView: View {
     private func adSkippingSection(_ podcast: Podcast) -> some View {
         let retired = skipPlans.retiredDetectors(forShow: podcast.id)
         Section("Ad skipping") {
-            // Three states, not a switch: a show that has made no choice should follow the global
-            // setting, so turning ad skipping off everywhere still turns it off here. Only an
-            // explicit "Always"/"Never" pins this show against that.
             Picker("Skip ads", selection: adSkipBinding(podcast)) {
                 Text("Use default").tag(Bool?.none)
                 Text("Always").tag(Bool?.some(true))
@@ -532,8 +475,6 @@ struct PodcastDetailView: View {
         )
     }
 
-    /// Says what the current choice actually means, including what "Use default" resolves to right
-    /// now — otherwise the row reads the same whether the global switch is on or off.
     private static func adSkipDetail(_ choice: Bool?, globalDefault: Bool) -> String {
         switch choice {
         case .some(true):
@@ -633,20 +574,15 @@ struct PodcastDetailView: View {
             get: { podcast.syncToWatch },
             set: { on in
                 library.setSyncToWatch(on, for: podcast.id)
-                if on { downloads.backfillWatch() }   // push already-downloaded episodes
+                if on { downloads.backfillWatch() }
             }
         )
     }
 
-
-    /// The "…" menu for an episode: download (single / all-before / all-after / cancel /
-    /// remove) and played (this / all-before / all-after).
     @ViewBuilder private func episodeMenu(_ episode: Episode, podcast: Podcast) -> some View {
         let state = downloads.state(episode.id)
         Group {
             if state == DownloadManager.State.none || state == .failed {
-                // Not on the device: the down-arrow downloads on a tap; everything else is a
-                // press-and-hold away, in the same menu.
                 Menu {
                     episodeMenuItems(episode, podcast: podcast, state: state)
                 } label: {
@@ -664,13 +600,10 @@ struct PodcastDetailView: View {
                 .accessibilityLabel(state == .downloaded ? "Downloaded episode actions" : "Episode actions")
             }
         }
-        // The app's accent would otherwise tint this orange whatever the label asks for.
         .tint(.secondary)
         .menuIndicator(.hidden)
     }
 
-    /// Automatic downloads are Wi-Fi only. A download you asked for can use cellular — but not
-    /// without telling you first.
     private func requestDownload(_ episode: Episode, podcast: Podcast) {
         if NetworkMonitor.shared.isCheap {
             downloads.download(episode, podcast: podcast)
@@ -690,8 +623,6 @@ struct PodcastDetailView: View {
         case .downloaded:
             Button("Remove Download", systemImage: "trash", role: .destructive) { downloads.delete(episode.id) }
         case .waitingForWiFi:
-            // The system is holding this until Wi-Fi. Showing that and offering no way out
-            // would just be a locked door: let it be overridden, with the cost stated.
             Button("Download Now", systemImage: "antenna.radiowaves.left.and.right") {
                 if NetworkMonitor.shared.isCheap {
                     downloads.download(episode, podcast: podcast, allowCellular: true)
@@ -729,7 +660,6 @@ struct PodcastDetailView: View {
         }
     }
 
-    /// A bulk operation may read history, after selection and away from the input lane.
     private func bulkEpisodes(relativeTo episode: Episode, podcast: Podcast, older: Bool,
                               perform: @escaping @MainActor ([Episode]) -> Void) {
         Task {
@@ -743,17 +673,12 @@ struct PodcastDetailView: View {
         }
     }
 
-    /// What happens to a played episode's download, in the words of the device it's on: only the
-    /// phone sends episodes to the Watch, so only it removes them there too.
     static func playedDownloadsRule(on device: DeviceRole) -> String {
         let from = device.isHub ? "this iPhone and your Watch" : "this \(device.name)"
         let watch = device.isHub ? "" : " Your iPhone sends a synced show\u{2019}s episodes to your Watch."
         return "When an episode is played \u{2014} finished, or marked played \u{2014} its download is removed from \(from), even one you downloaded yourself. Marking one played offers Undo for a few seconds, and the file stays until it closes.\(watch)"
     }
 
-    /// Marks episodes played and says what that does to their downloads — a played episode's
-    /// file is removed — with Undo. The file stays until the Undo closes (see
-    /// `DownloadManager.observeCompletions`), and undoing puts back where you'd got to.
     private func markPlayed(_ ids: [String], in podcast: Podcast) {
         let unplayed = ids.filter { !podcast.completed.contains($0) }
         guard !unplayed.isEmpty else { return }
@@ -781,16 +706,12 @@ struct PodcastDetailView: View {
     @ViewBuilder private func menuLabel(_ state: DownloadManager.State, episodeID: String) -> some View {
         switch state {
         case .downloading:
-            // The ring is its own view observing the progress ticker, so the per-percent tick
-            // re-renders THIS 20 pt circle — not the detail view and its whole episode list.
             DownloadRing(episodeID: episodeID, ticker: downloads.progressTicker)
         case .downloaded:
-            // The filled download state stays distinct from completion in Unplayed.
             labelIcon("arrow.down.circle.fill", Color.secondary)
         case .waitingForWiFi:
             labelIcon("wifi.exclamationmark", .secondary)
         default:
-            // Not on the device: the arrow is the action (a tap downloads).
             labelIcon("arrow.down.circle", .secondary)
         }
     }
@@ -806,13 +727,10 @@ struct PodcastDetailView: View {
     }
 }
 
-/// Episode descriptions and extracted credits used to be visible only after opening Transcript.
-/// Keeping them beside the episode list makes the publisher's context available before playback.
 private struct EpisodeInfoSheet: View {
     let episode: Episode
     @Environment(\.dismiss) private var dismiss
     @State private var credits: EpisodeCredits?
-    /// Built once, off the main thread, when the sheet opens — see `ShowNotes`.
     @State private var summary: AttributedString?
 
     var body: some View {
@@ -864,9 +782,6 @@ private struct EpisodeInfoSheet: View {
     }
 }
 
-/// The live download-progress ring. Deliberately a separate view: it observes the manager's
-/// ProgressTicker (up to 100 publishes per download), and being its own leaf means those ticks
-/// invalidate a 20 pt circle instead of every row in the episode list.
 private struct DownloadRing: View {
     let episodeID: String
     @ObservedObject var ticker: DownloadManager.ProgressTicker
@@ -884,17 +799,12 @@ private struct DownloadRing: View {
     }
 }
 
-/// One episode: a date line, the title, and a play capsule that carries the state — playing,
-/// how far in, how much is left (DESIGN-SYSTEM.md, "Rows"). Progress lives inside the capsule
-/// rather than as a loose bar under the text, and the row has one leading edge instead of an
-/// icon column.
 struct EpisodeRow: View {
     let episode: Episode
     let isCurrent: Bool
     let isPlaying: Bool
     let isCompleted: Bool
     let progress: Double?
-    /// The voice filter passes over it: dimmed and labelled, still playable with a tap.
     var isSkipped = false
 
     var body: some View {
@@ -922,7 +832,6 @@ struct EpisodeRow: View {
         .accessibilityIdentifier("podcast.episode.\(episode.id)")
     }
 
-    /// ▶ ━━ 20m left. Accent while it's the loaded episode; quiet otherwise.
     private var capsule: some View {
         let text = EpisodeRowText.capsule(duration: episode.duration, progress: progress, completed: isCompleted)
         let started = (progress ?? 0) > 0.01 && (progress ?? 0) < 0.99 && !isCompleted
@@ -951,9 +860,6 @@ struct EpisodeRow: View {
         .background(tint.opacity(isCurrent ? DS.Tint.soft : DS.Tint.subtle), in: Capsule())
     }
 
-    /// What a tap will do — or, while playing, that it's live. A loaded but paused episode shows
-    /// play; the accent is what marks it as "paused here" rather than "never started".
-    /// Played says so in words; the trailing download arrow is its separate local-file state.
     private var glyph: String? {
         if isPlaying { return "waveform" }
         if isCompleted { return nil }
@@ -961,7 +867,6 @@ struct EpisodeRow: View {
     }
 }
 
-/// A constant row shape keeps List's identity pass from materializing the retained feed.
 private struct PodcastBrowserRow<Content: View>: View {
     @ObservedObject var browser: PodcastEpisodeBrowser
     let index: Int

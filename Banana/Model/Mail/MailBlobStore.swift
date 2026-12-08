@@ -10,7 +10,19 @@ struct MailStoredContent: Sendable {
     var plain: String?
 }
 
-/// Original provider content. Preparation and index promotion happen only after this commit.
+actor MailDisplayCacheWriter {
+    private var busy = false
+
+    func submit(_ write: @escaping @Sendable () async throws -> Bool) -> Task<Bool, Error>? {
+        guard !busy else { return nil }
+        busy = true
+        return Task(priority: .utility) {
+            defer { busy = false }
+            return try await write()
+        }
+    }
+}
+
 struct MailBlobStore: Sendable {
     let stores: MailStores
     enum Failure: Error { case incomplete, invalidIdentity, corrupt, removed }
@@ -29,13 +41,6 @@ struct MailBlobStore: Sendable {
         let plain = try extraction.plain.map { try MailBlobCodec.encode(Data($0.utf8)) }
         let bytes = headerData.count + structureData.count + (html?.count ?? 0) + (plain?.count ?? 0)
         try await stores.blobs.write { db in
-            // Keep this check inside the serialized blob write. If index deletion
-            // happens after the check, its following cleanup waits for this write;
-            // if cleanup already ran, the retained tombstone rejects this late body.
-            // Use the existing serialized index connection for this tiny read.
-            // Acquiring a pooled reader here can block behind unrelated list
-            // snapshots while holding the blob writer. No extra connection/cache
-            // is needed. Index writers must never synchronously wait on blobs.
             let removed = try stores.index.writeWithoutTransaction { index in
                 try Bool.fetchOne(index, sql: "SELECT EXISTS(SELECT 1 FROM tombstone t JOIN account a ON a.account_pk=t.account_pk WHERE a.email=? AND t.gmail_id=?)",
                     arguments: [account, id]) == true
@@ -56,7 +61,6 @@ struct MailBlobStore: Sendable {
         }
     }
 
-    /// Recover a missing indexed identity from the original headers without decoding the body.
     func parsedSender(account: String, messageID: String) async throws -> (address: MailAddress, authenticated: Bool)? {
         try await stores.blobs.read { db in
             guard let data = try Data.fetchOne(db, sql: "SELECT headers FROM content WHERE account=? AND gmail_id=? AND level=2",
@@ -91,13 +95,35 @@ struct MailBlobStore: Sendable {
         }
     }
 
-    /// Nonisolated async work stays off the main actor. Reading never invokes HTML parsing.
     func prepare(account: String, messageID: String, at: Int64) async throws -> MailPreparedBody? {
         guard let content = try await content(account: account, messageID: messageID) else { return nil }
         try Task.checkCancellation()
         let value = try MailHTMLPreparer.prepare(plain: content.plain, html: content.html)
         try Task.checkCancellation()
         return try await savePrepared(value, sourceRevision: content.revision, account: account, messageID: messageID, at: at) ? value : nil
+    }
+
+    func forDisplay(account: String, messageID: String, at: Int64,
+                    onOpening: MailBodyOpening? = nil, onStoreReturn: (@Sendable () -> Void)? = nil) async throws
+        -> (value: MailPreparedBody, hit: Bool, write: Task<Bool, Error>?)? {
+        defer { onStoreReturn?() }
+        if let value = try await prepared(account: account, messageID: messageID, onOpening: onOpening) {
+            return (value, true, nil)
+        }
+        guard let original = try await content(account: account, messageID: messageID) else { return nil }
+        try Task.checkCancellation()
+        let value = try MailHTMLPreparer.prepare(plain: original.plain, html: original.html)
+        try Task.checkCancellation()
+        let revision = original.revision
+        let current = try await stores.blobs.read { db in
+            try Int64.fetchOne(db, sql: "SELECT content_rev FROM content WHERE account=? AND gmail_id=? AND level=2",
+                               arguments: [account.lowercased(), messageID])
+        }
+        guard current == revision else { return nil }
+        let write = await stores.displayCacheWriter.submit {
+            try await savePrepared(value, sourceRevision: revision, account: account, messageID: messageID, at: at)
+        }
+        return (value, false, write)
     }
 
     func savePrepared(_ value: MailPreparedBody, sourceRevision: Int64, account: String, messageID: String, at: Int64) async throws -> Bool {
@@ -116,16 +142,74 @@ struct MailBlobStore: Sendable {
         }
     }
 
-    func prepared(account: String, messageID: String) async throws -> MailPreparedBody? {
-        try await stores.blobs.read { db in
-            guard let data = try Data.fetchOne(db, sql: """
+    func prepared(account: String, messageID: String, onOpening: MailBodyOpening? = nil) async throws -> MailPreparedBody? {
+        let data = try await stores.blobs.read { db in
+            try Data.fetchOne(db, sql: """
                 SELECT p.body FROM prepared p JOIN content c ON c.account=p.account AND c.gmail_id=p.gmail_id
                 WHERE p.account=? AND p.gmail_id=? AND p.prep_version=? AND p.source_rev=c.content_rev
-                """, arguments: [account.lowercased(), messageID, MailHTMLPreparer.version]) else { return nil }
-            let value = try JSONDecoder().decode(MailPreparedBody.self, from: MailBlobCodec.decode(data))
-            guard value.version == MailHTMLPreparer.version else { return nil }
-            return value
+                """, arguments: [account.lowercased(), messageID, MailHTMLPreparer.version])
         }
+        guard let data else { return nil }
+        let raw = try MailBlobCodec.decode(data)
+        let value: MailPreparedBody
+        if let onOpening, raw.count > 128 * 1024 {
+            value = try await MailProgressiveDecode.read(raw) { await onOpening($0.body) }
+        } else {
+            value = try JSONDecoder().decode(MailPreparedBody.self, from: raw)
+        }
+        return value.version == MailHTMLPreparer.version ? value : nil
+    }
+}
+
+private struct MailProgressiveDecode: Decodable {
+    let body: MailPreparedBody
+    private enum Keys: String, CodingKey { case version, text, blocks, shownAsText, quoteStartsAt, prefersOriginal }
+    private static let callbackKey = CodingUserInfoKey(rawValue: "mailOpening")!
+    private typealias Callback = @Sendable (MailPreparedBody) -> Void
+
+    static func read(_ data: Data, onOpening: @escaping @Sendable (MailPreparedBody) async -> Void) async throws -> MailPreparedBody {
+        let (openings, continuation) = AsyncStream<MailPreparedBody>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let worker = Task.detached(priority: .userInitiated) {
+            defer { continuation.finish() }
+            try Task.checkCancellation()
+            let decoder = JSONDecoder()
+            let callback: Callback = { continuation.yield($0) }
+            decoder.userInfo[callbackKey] = callback
+            return try decoder.decode(Self.self, from: data).body
+        }
+        return try await withTaskCancellationHandler {
+            for await opening in openings where !Task.isCancelled { await onOpening(opening) }
+            return try await worker.value
+        } onCancel: {
+            worker.cancel()
+            continuation.finish()
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let root = try decoder.container(keyedBy: Keys.self)
+        let version = try root.decode(Int.self, forKey: .version)
+        let formatted = try root.decodeIfPresent(Bool.self, forKey: .prefersOriginal)
+        let text = try root.nestedContainer(keyedBy: Keys.self, forKey: .text)
+        var list = try text.nestedUnkeyedContainer(forKey: .blocks)
+        let limit = MailTuning.readerOpeningBlocks
+        guard version == MailHTMLPreparer.version, formatted != true, let count = list.count,
+              count > 2 * limit, let callback = decoder.userInfo[Self.callbackKey] as? Callback else {
+            body = try MailPreparedBody(from: decoder)
+            return
+        }
+        let asText = try root.decode(Bool.self, forKey: .shownAsText)
+        let quote = try root.decodeIfPresent(Int.self, forKey: .quoteStartsAt)
+        var value = MailPreparedBody(version: version, text: MailText(blocks: []), shownAsText: asText,
+                                     quoteStartsAt: quote, prefersOriginal: formatted)
+        for _ in 0..<limit { value.text.blocks.append(try list.decode(MailTextBlock.self)) }
+        try Task.checkCancellation()
+        callback(value)
+        while !list.isAtEnd {
+            if list.currentIndex.isMultiple(of: limit) { try Task.checkCancellation() }
+            value.text.blocks.append(try list.decode(MailTextBlock.self))
+        }
+        body = value
     }
 }
 

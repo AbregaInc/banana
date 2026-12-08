@@ -9,8 +9,6 @@ final class MailHistoryIndexTests: XCTestCase {
         return queue
     }
 
-    /// The engine's own on-disk index, opened and filled where the engine does that work: off
-    /// the main thread (invariant 10), which a Debug build enforces by stopping the process.
     private func diskDatabase(count: Int) async throws -> any DatabaseWriter {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-history-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }

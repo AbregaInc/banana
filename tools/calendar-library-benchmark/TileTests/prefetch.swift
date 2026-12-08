@@ -42,8 +42,6 @@ struct TilePrefetchChecks {
         let forwardKeys = stride(from: 0.0, through: 768.0, by: 256.0).map {
             RasterKey(dates:dates,width:800,scale:2,top:$0,height:256)
         }
-        // Native workers may finish out of order. Wait for the whole requested band,
-        // preserving the existing assertion that paging consumes every prepared tile.
         await waitFor { forwardKeys.allSatisfy { renderer.cache.get($0) != nil } }
         model.move(to:nextDate)
         let beforePage = renderer.builds
@@ -64,8 +62,6 @@ struct TilePrefetchChecks {
         try? await Task.sleep(nanoseconds:250_000_000)
         check(!renderer.contentsPresent && renderer.prefetchedBuilds == afterClear,"Retired generation published tiles")
         check(renderer.cache.bytes <= 64*1024*1024 && renderer.cache.count <= 24,"Prefetch exceeded cache bounds")
-        // Adversarial LRU order: two future-page hits precede two unrelated entries.
-        // Without lookahead the first new tile evicts the future hit before it is read.
         for lookahead in [false, true] {
             let tiny = RasterCache(byteLimit: 64*1024*1024, countLimit: 4)
             let candidate = TileRenderer(cache: tiny)
@@ -82,8 +78,6 @@ struct TilePrefetchChecks {
             check(candidate.contentsPresent && candidate.activeCount == 4 && tiny.count <= 4,
                   "Lookahead lost pixels or exceeded retention bound")
         }
-        // A wide view fits only two page bands in 64 MiB. The budgeted policy
-        // prepares the forward page completely without later evicting its first tiles.
         let wide = TileRenderer()
         let wideRect = CGRect(x:0,y:0,width:1376,height:1280)
         check(wide.install(days:model.layouts,width:1376,height:1920,gutter:48,scale:2,

@@ -22,12 +22,9 @@ def horizontal_drags(attachments, folder, recording_start, landscape):
 
         points = [(value(entry["offset"]), value(entry["coordinate.x"]), value(entry["coordinate.y"]))
                   for entry in archive if isinstance(entry, dict) and "coordinate.x" in entry]
-        # XCTest archives three points for a single continuous press / drag / lift.
         if len(points) != 3:
             continue
         start, end = points[0], points[-1]
-        # The archived touch stream uses the device's native portrait coordinates,
-        # independently of the orientation in which XCTest encoded the movie.
         horizontal, vertical = (2, 1) if landscape else (1, 2)
         distance = abs(start[horizontal] - end[horizontal])
         if distance <= 40 or distance <= 2 * abs(start[vertical] - end[vertical]) or end[0] <= 0.24:
@@ -44,7 +41,6 @@ def recording_frames(movie, rotation):
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
         "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", movie])
     times = [float(frame["best_effort_timestamp_time"]) for frame in json.loads(frame_info)["frames"]]
-    # Keep every native timestamp. A constant-rate conversion would invent intermediate frames.
     jpeg = subprocess.check_output([
         "ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "2", "-i", movie,
         "-vf", "scale=384:-2", "-fps_mode", "passthrough", "-enc_time_base", "filter", "-f", "image2pipe",
@@ -81,8 +77,6 @@ def examine(times, regions, start, end, distance, next_start=None):
             "changedSamples": {name: sum(delta >= 1 for delta in values[a:b]) for name, values in regions.items()},
             "maxMeanGrayChange": {name: round(max(values[a:b], default=0), 3) for name, values in regions.items()},
         }
-    # The native scroll may continue after the short release window. Truncate before
-    # the next input; identical images are routinely omitted from these recordings.
     stop = min(end + 1.5, next_start) if next_start is not None else end + 1.5
     start_index, stop_index = bisect_left(times, end), bisect_left(times, stop)
     last_changes = {}

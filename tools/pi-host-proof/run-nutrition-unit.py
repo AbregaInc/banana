@@ -19,7 +19,6 @@ try:
                     *sources, '-o', str(executable)], cwd=repo, check=True)
     subprocess.run([str(executable)], cwd=repo, check=True)
 finally:
-    # Keep the shared Mac app build (and installed symbols); remove only this check's files.
     (build / 'main.swift').unlink(missing_ok=True)
     (build / 'nutrition-tests').unlink(missing_ok=True)
     try: build.rmdir()

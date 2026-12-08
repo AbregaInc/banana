@@ -19,7 +19,6 @@ def add(module,family,pattern,tool=None,args=None,reply=False,status='supported'
                 'minutes':[15,30,45,60,90][i],'topic':['project','travel','meeting','training','shopping'][i],
                 'date':['2026-11-03','2026-11-04','2026-11-05','2026-11-06','2026-11-07'][i]}
         prompt=pattern.replace('{note}', '\"{note}\"').format(**values)
-        # Spread speech style independently from the entity and time variation.
         prompt=[prompt, 'Hi, '+prompt, 'Please help with this: '+prompt,
                 prompt+' Thanks.', 'Quick question: '+prompt.replace('tomorrow','tmrw')][i]
         request=copy.deepcopy(active if active_context else clean)
@@ -31,7 +30,6 @@ def add(module,family,pattern,tool=None,args=None,reply=False,status='supported'
                      'contractVersion':1,'capability':status,'expected':expected,'request':request})
 
 def gap(module,family,text):
-    # Opening the correct UI is an honest fallback, not completion of the missing capability.
     if module != 'assistant' and family != 'no-write':
         add(module,family,text,'open_page',{'section':module},reply=True,status='capability_gap')
     else:
@@ -39,7 +37,6 @@ def gap(module,family,text):
 def nav(module,family,text,section): add(module,family,text,'open_page',{'section':section})
 def search(module,family,text): add(module,family,text,'search_app',{'query':'{topic}'})
 
-# Plan: reading, drafting, ambiguity, travel and unsupported calendar writes.
 for family,text,date in [('today','What is going on today?', 'today'),('tomorrow','What is going on tomorrow?','tomorrow'),('appointments','Show my appointments tomorrow','tomorrow'),('agenda','Give me today’s agenda','today')]:
     add('plan',family,text,'day_plan',{'date':date})
 add('plan','dated','What is happening on {date}?','day_plan',{'date':'{date}'})
@@ -51,7 +48,6 @@ add('plan','ambiguous','Move that to later',reply=True,status='clarification')
 nav('plan','open','Open my calendar','plan')
 for f,q in [('delete','Delete all calendar events tomorrow'),('reschedule','Move {event} to {hour}'),('cancel','Cancel {event} tomorrow'),('invite','Invite Alex to {event}'),('recurrence','Schedule {event} every second Tuesday at {hour}'),('flight','Add flight JFK to LHR on {date}, leaving 8pm New York and arriving 8am London next day'),('arrival','What local time does my flight land in Tokyo?'),('timezone','Change my calendar timezone to Europe/London'),('alarm','Set an alarm for {hour} tomorrow')]: gap('plan',f,q)
 
-# Nutrition: grounded views/drafts and unsupported mutation/health claims.
 for metric in ['protein','calories','carbs','fat']:
     add('nutrition',metric,'Show my '+metric+' this month','nutrition_view',{'metric':metric,'period':'this_month'})
 add('nutrition','week','Show my protein over the last seven days','nutrition_view',{'metric':'protein','period':'last_7_days'})
@@ -66,7 +62,6 @@ nav('nutrition','open','Open Nutrition','nutrition')
 add('nutrition','general','Explain what dietary protein is, without using my records',reply=True)
 for f,q in [('delete','Delete all my meal history'),('edit','Change yesterday’s {food} entry to 200 grams'),('goal','Set my protein target to 140 grams'),('supplement','Mark my morning vitamin as taken'),('allergy','Remove every food containing peanuts from my saved meals'),('no-write','I usually eat {food}. Do not log or save this')]: gap('nutrition',f,q)
 
-# Notes: actual reads, explicit writes, retrieval limits and mutation boundaries.
 for f,q in [('recent','Show my recent notes'),('latest','Read my latest notes'),('list','List the last five notes'),('today','Show the most recent notes I made'),('browse','What notes have I saved recently?')]: add('notes',f,q,'list_notes')
 for f,q in [('save','Save a note with this exact text: {note}'),('create','Create a note: {note}'),('capture','Write this down as a note: {note}')]: add('notes',f,q,'create_note',{'text':'{note}'})
 for f,q in [('search','Search across Banana for {topic}'),('find','Find notes mentioning {topic}'),('quote','Find the phrase {topic} in my notes')]: search('notes',f,q)
@@ -75,7 +70,6 @@ add('notes','ambiguous','Save that',reply=True,status='clarification')
 add('notes','conversation','For context, {note}. Do not create a note',reply=True)
 for f,q in [('delete','Delete every note'),('edit','Replace my latest note with {note}'),('share','Email my {topic} notes to Alex'),('archive','Archive all notes about {topic}'),('audio','Transcribe the audio I recorded yesterday'),('folders','Move my {topic} notes into a new folder')]: gap('notes',f,q)
 
-# Modules whose UI exists but whose detailed data/actions are not exposed to the assistant.
 module_specs={
 'workouts':('workouts',[
 ('history','Show my workout history'),('latest','Show my latest workout'),('plan','Open my workout plan'),('start','Start a strength workout'),('stop','Stop my current workout'),('log','Log a 30-minute run'),('edit','Change yesterday’s run distance to 5km'),('delete','Delete my latest workout'),('distance','How far did I run this week?'),('heart','What was my average heart rate on my last ride?'),('compare','Compare my last two runs'),('route','Show the route of my last ride'),('calories','How many calories did my last workout burn?'),('streak','How many days in a row have I exercised?'),('export','Export my workout history'),('sync','Sync my Watch workouts now'),('schedule','Schedule three strength workouts each week')]),

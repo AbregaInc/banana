@@ -1,8 +1,5 @@
 import XCTest
 
-/// Deleting from the event screen is instant: it closes at once, the event is off the day, and an
-/// Undo toast is up — Google hears about it only when that window closes. It used to sit there,
-/// open, until Google answered. Undo here, so the preview never reaches the network.
 final class EventDeleteUITest: XCTestCase {
     func testDeletingClosesAtOnceWithUndo() {
         let app = XCUIApplication()
@@ -21,7 +18,7 @@ final class EventDeleteUITest: XCTestCase {
 
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: app.navigationBars["Edit event"])
-        waitForExpectations(timeout: 1.5)   // the sheet's own animation, no network
+        waitForExpectations(timeout: 1.5)
         let undo = app.buttons["Undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 1.5), "the toast offers Undo")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Deleted")).firstMatch.exists)

@@ -1,7 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Account-local accounting for positive deletion evidence, never listing absence.
 enum MailRemovalRules {
     struct Hour: Codable, Equatable, Sendable {
         var hour: Int64
@@ -22,8 +21,6 @@ enum MailRemovalRules {
         var hours: [Int64: Int] = [:]
         for entry in previous {
             guard entry.hour >= 0, entry.count >= 0 else { throw Failure.invalidCounts }
-            // Retain the boundary hour conservatively: part of it can still be less
-            // than 24 hours old. Future buckets survive a backwards wall-clock jump.
             guard entry.hour >= current - 24 else { continue }
             let (count, overflow) = hours[entry.hour, default: 0].addingReportingOverflow(entry.count)
             guard !overflow else { throw Failure.invalidCounts }

@@ -1,17 +1,14 @@
 #if BANANA_MODULE_PODCASTS
 import Foundation
 
-/// A search hit from the iTunes podcast directory.
 struct PodcastSearchResult: Identifiable, Hashable {
-    let id: Int          // iTunes collectionId
+    let id: Int
     let title: String
     let author: String
     let feedURL: URL
     let artworkURL: URL?
 }
 
-/// Searches Apple's public iTunes podcast directory. No auth required; each
-/// result includes the show's real RSS `feedUrl`, which we can subscribe to.
 enum PodcastSearch {
     private struct Response: Decodable { let results: [Item] }
     private struct Item: Decodable {

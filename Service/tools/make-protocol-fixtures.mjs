@@ -1,7 +1,3 @@
-// Builds Shared/SyncProtocolFixtures.json: each case's steps run through the service's own
-// space.js (node:sqlite), and its answers are written down (epoch left out: it is random). The app's
-// suite (BananaTests, MemorySyncServer) and test/protocol.test.js both replay the file.
-// Run `npm run fixtures` after a protocol change, and review the diff before committing it.
 import { DatabaseSync } from "node:sqlite";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

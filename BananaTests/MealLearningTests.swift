@@ -1,7 +1,5 @@
 import XCTest
 
-/// Estimates that learn (docs/design/MEAL-LEARNING.md): what the ledger reads off the meal log,
-/// and what the portions learned from it do.
 final class EstimateLedgerTests: XCTestCase {
     private let rice = FoodReference(id: "fndds:58163130", name: "Rice, white, cooked",
                                      per100g: .init(calories: 130, proteinGrams: 2.7, carbohydrateGrams: 28.2, fatGrams: 0.3))
@@ -150,7 +148,6 @@ final class LearnedPortionsTests: XCTestCase {
         XCTAssertEqual(test.errorAfter ?? 1, 0, accuracy: 0.001)
         XCTAssertTrue(test.keepsFactors)
 
-        // Three meals taught ×1.3, then the habit flipped: the old factor makes five of them worse.
         let flipped = [130.0, 130, 130, 70, 70, 70, 70, 70, 70]
         let noise = flipped.enumerated().map { row("Rice", guess: 100, logged: $1, day: $0) }
         XCTAssertFalse(LearnedPortions.backtest(noise, category: { _ in nil }).keepsFactors,
@@ -311,7 +308,6 @@ final class PortionQuestionTests: XCTestCase {
         XCTAssertEqual(labels, ["\u{00BE} miniature", "1 miniature", "1\u{00BD} miniature"])
         XCTAssertEqual(PortionQuestion.choices(grams: 400, portions: cucumber)?.map(\.label),
                        ["1\u{00BD} regular", "2 regular", "2\u{00BD} regular"])
-        // Rice has no sizes: still cups.
         XCTAssertEqual(PortionQuestion.choices(grams: 240, portions: portions)?.map(\.label).contains("1\u{00BD} cups"), true)
     }
 

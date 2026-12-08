@@ -27,7 +27,6 @@ def ranked_streams(index, body, text):
 
 
 def combine(streams, body_weight):
-    # Repeated matches in a long conversation must not accumulate unbounded evidence.
     scores, dates = {}, {}
     for rows, weight in zip(streams, (1, body_weight)):
         best = {}
@@ -59,7 +58,6 @@ def anchored_streams(index, body, text, anchor_limit=2):
             if not ordered:
                 streams.append([])
                 continue
-            # Only a rare term admits a candidate; all present terms still score it.
             words = [f'"{word}"' for word, _ in ordered]
             anchors = words[:anchor_limit]
             expression = " OR ".join(words)

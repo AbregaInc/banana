@@ -1,8 +1,6 @@
 #if BANANA_AI
 import Foundation
 
-/// Pure query parsing and aggregation helpers for `read_workouts` and `read_sleep_health`.
-/// Keeps zero dependencies on HealthKit/Fitness store singletons so unit tests run standalone.
 enum AssistantHealthQuery {
     enum Workouts {
         struct Record: Equatable, Sendable {

@@ -1,8 +1,5 @@
 import XCTest
 
-/// The phone's one navigation layer (docs/design/BOTTOM-BAR-SHELL.md): the page switcher, the
-/// "Search or ask" field and its results, the podcast player above the bar, and Mail's reader.
-/// Compact width only; an iPad full screen has the rail.
 final class BottomBarShellUITest: XCTestCase {
 
     override func setUp() {
@@ -26,6 +23,7 @@ final class BottomBarShellUITest: XCTestCase {
         let options = any(app, "page.add.list")
         XCTAssertTrue(options.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["shell.add"].tap()
         options.swipeUp()
         XCTAssertTrue(waitUntil(timeout: 5) { !app.keyboards.firstMatch.exists }, "Browsing options should make room by dismissing the keyboard")
         XCTAssertTrue(options.exists, "Scrolling must keep the add options open")
@@ -44,6 +42,7 @@ final class BottomBarShellUITest: XCTestCase {
         app.textFields["shell.field"].tap()
         let options = any(app, "page.add.list")
         XCTAssertTrue(options.waitForExistence(timeout: 5))
+        app.buttons["shell.add"].tap()
         options.swipeUp()
         XCTAssertTrue(waitUntil { !app.keyboards.firstMatch.exists })
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -52,7 +51,6 @@ final class BottomBarShellUITest: XCTestCase {
         add(picture)
         XCTAssertLessThanOrEqual(options.frame.minY, rowFrame.minY + 0.5,
                                  "The picker must cover content immediately below the real header")
-        // The picker covers page content from the first row, including its leading avatar.
         app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: rowFrame.minX + 24, dy: rowFrame.minY + 2)).tap()
         app.buttons["shell.field.clear"].tap()
@@ -93,7 +91,6 @@ final class BottomBarShellUITest: XCTestCase {
         picture.name = "calendar-under-floating-controls"; picture.lifetime = .keepAlways; add(picture)
     }
 
-    /// `TEST_RUNNER_SHELL_SHOTS=<folder>` keeps a picture for the compare page.
     private func shot(_ name: String) {
         guard let path = ProcessInfo.processInfo.environment["SHELL_SHOTS"] else { return }
         let folder = URL(fileURLWithPath: path)
@@ -101,10 +98,6 @@ final class BottomBarShellUITest: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
     }
 
-    // MARK: Details
-
-    /// "…" › Details and a tap on a sender open the conversation's Details as a sheet on a phone
-    /// (`MailArrangement.detailsPlacement`), half height, with Done.
     func testDetailsOpenAsASheetFromMoreAndFromTheSender() throws {
         let app = try launch(["--tab", "mail", "--mail-fresh"])
         let row = app.collectionViews.cells.firstMatch
@@ -131,11 +124,6 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 5), "a tap on the sender opens Details too")
     }
 
-    // MARK: Switcher
-
-    // MARK: Toasts
-
-    /// A toast stands above the bar, and above the player on it, never under the glass.
     func testAToastStandsAboveTheBarAndThePlayer() throws {
         for extra in [[String](), ["--sample-episode"]] {
             let app = try launch(["--tab", "plan", "--plan", "--toast-preview"] + extra)
@@ -204,11 +192,6 @@ final class BottomBarShellUITest: XCTestCase {
         shot("podcast-scrolled-bottom-edge")
     }
 
-    // MARK: Badges
-
-    /// Overdue reminders badge Plan and the sample Inbox badges Mail; the closed switcher carries
-    /// the pages' counts added up and
-    /// says so to VoiceOver; open, each page carries its own.
     func testTheSwitcherBadgeAddsUpThePagesCounts() throws {
         let app = try launch(["--tab", "plan", "--plan", "--outstanding-reminders", "--mail-fresh"])
         let switcher = app.buttons["shell.switcher"]
@@ -220,20 +203,13 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
         XCTAssertTrue((plan.value as? String)?.contains("need") == true, "Plan carries its own count: \(plan.value ?? "")")
         XCTAssertEqual(app.buttons["shell.page.settings"].value as? String ?? "", "", "a page with nothing waiting has no count")
-        // Mail: unread in the Inbox, not every conversation in it (the title's number).
         let mail = app.buttons["shell.page.mail"]
         let unread = Int((mail.value as? String ?? "").split(separator: " ").first ?? "") ?? 0
         XCTAssertGreaterThan(unread, 0, "Mail carries the Inbox's unread: \(mail.value ?? "")")
         shot("switcher-open")
-        // The sample Inbox holds 40 conversations (its title's number); the badge is fewer.
         XCTAssertLessThan(unread, 40, "the badge is unread (\(unread)), not every conversation")
     }
 
-    // MARK: Plan paging
-
-    /// The top row is the paging group every shell has: "‹", the period picker, "›", then Today
-    /// away from the current period (`PlanPaging.showsToday`), and "…" at the end. One of each;
-    /// "‹ ›" step a week in Week and a day in Day, and Today brings it back and goes.
     func testThePagingButtonsStepEachModeAndTodayReturns() throws {
         for (mode, name, unit) in [("week", "Week", "week"), ("day", "Day", "day")] {
             let app = try launch(["--tab", "plan", "--plan", "-planMode", mode])
@@ -252,9 +228,7 @@ final class BottomBarShellUITest: XCTestCase {
             XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Next \(unit)")).count, 1, "one \u{203A}")
             let todays = count("label == 'Today' OR label BEGINSWITH 'Return to'")
             XCTAssertEqual(todays, 0, "no Today on the current \(mode)")
-            // After "›": the forecast where there is one, then "…".
             let slot = weather.exists ? weather : more
-            // ‹ picker › (the forecast) … on one line, all in reach.
             XCTAssertLessThanOrEqual(previous.frame.maxX, period.frame.minX + 1)
             XCTAssertLessThanOrEqual(period.frame.maxX, next.frame.minX + 1)
             XCTAssertLessThanOrEqual(next.frame.maxX, slot.frame.minX + 1)
@@ -266,6 +240,20 @@ final class BottomBarShellUITest: XCTestCase {
                 XCTAssertGreaterThanOrEqual(control.frame.height, 43, "a full-size target")
             }
             XCTAssertTrue(more.isHittable)
+            let previousFrame = previous.frame, nextFrame = next.frame
+            XCTAssertTrue(weather.waitForExistence(timeout: 5) && weather.isHittable)
+            let weatherFrame = weather.frame
+            let moreFrame = more.frame
+            let nextPoint = app.pointAtCenter(of: next)
+            if mode == "week" {
+                XCTAssertGreaterThanOrEqual(weatherFrame.width, 44)
+                XCTAssertGreaterThanOrEqual(weatherFrame.height, 44)
+                weather.tap()
+                let forecast = app.navigationBars["New York"]
+                XCTAssertTrue(forecast.waitForExistence(timeout: 5))
+                app.buttons["sheet.close"].tap()
+                XCTAssertTrue(forecast.waitForNonExistence(timeout: 5))
+            }
             shot("plan-\(mode)")
 
             let start = period.value as? String
@@ -274,25 +262,62 @@ final class BottomBarShellUITest: XCTestCase {
                     .formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
             }
             if mode == "day" { XCTAssertEqual(start, dayText(0), "the picker names the day") }
-            next.tap()
+            nextPoint.tap()
             XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != start && today.exists && today.isEnabled },
                           "it stepped, and Today is back")
             if mode == "day" { XCTAssertEqual(period.value as? String, dayText(1), "\u{203A} steps one day") }
             XCTAssertEqual(count("label == 'Today' OR label BEGINSWITH 'Return to'"), 1, "still one Today")
             XCTAssertTrue(period.label.hasPrefix(name), "the period's name stays")
-            if mode == "week" { shot("plan-week-next") }
+            func checkFrames() {
+                XCTAssertEqual(today.frame, weatherFrame, "Today takes the exact Weather button frame")
+                XCTAssertEqual(previous.frame, previousFrame)
+                XCTAssertEqual(next.frame, nextFrame)
+                XCTAssertEqual(more.frame, moreFrame)
+            }
+            checkFrames()
+            shot("plan-" + mode + "-next")
+            let firstFuturePeriod = period.value as? String
+            nextPoint.tap()
+            XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != firstFuturePeriod })
+            if mode == "day" { XCTAssertEqual(period.value as? String, dayText(2)) }
+            checkFrames()
             today.tap()
             XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) == start && !today.exists },
                           "Today returns, and goes")
             previous.tap()
             XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String) != start && today.exists }, "back a \(mode)")
-            if mode == "day" { XCTAssertEqual(period.value as? String, dayText(-1)) }
+            if mode == "day" {
+                XCTAssertEqual(period.value as? String, dayText(-1))
+            }
+            checkFrames()
             app.terminate()
         }
     }
 
-    /// The week's day headings: no list icon beside the numbers; the letter and number open the
-    /// day's whole list.
+    func testPagingKeepsItsPositionsWithoutForecastData() throws {
+        for mode in ["day", "week"] {
+            try checkPagingWithoutForecast(mode: mode)
+        }
+    }
+
+    private func checkPagingWithoutForecast(mode: String) throws {
+        let app = try launch(["--tab", "plan", "-planMode", mode])
+        let previous = app.buttons["plan.previous"], next = app.buttons["plan.next"]
+        let more = app.buttons["mobile.week.more"], today = app.buttons["plan.today"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["plan.weather"].exists)
+        let currentFrames = [previous.frame, next.frame, more.frame]
+
+        next.tap()
+        XCTAssertTrue(today.waitForExistence(timeout: 5))
+        XCTAssertEqual([previous.frame, next.frame, more.frame], currentFrames)
+        XCTAssertGreaterThanOrEqual(today.frame.height, 44)
+        today.tap()
+        XCTAssertTrue(today.waitForNonExistence(timeout: 5))
+        XCTAssertEqual([previous.frame, next.frame, more.frame], currentFrames)
+        app.terminate()
+    }
+
     func testTheDayHeadingOpensTheDaysListWithoutAnIcon() throws {
         let app = try launch(["--tab", "plan", "--plan", "-planMode", "week"])
         XCTAssertTrue(any(app, "plan.mode").waitForExistence(timeout: 15))
@@ -314,23 +339,19 @@ final class BottomBarShellUITest: XCTestCase {
         switcher.tap()
         let notes = app.buttons["shell.page.notes"]
         XCTAssertTrue(notes.waitForExistence(timeout: 3))
-        // Rising from the button: each page sits above the switcher, Plan nearest.
         let plan = app.buttons["shell.page.plan"], settings = app.buttons["shell.page.settings"]
         XCTAssertLessThan(plan.frame.maxY, switcher.frame.minY + 1)
         XCTAssertLessThan(settings.frame.minY, plan.frame.minY, "Settings is the top of the column")
         XCTAssertTrue(plan.isSelected, "the page showing is marked")
 
-        // The same button (now an X) closes it.
         switcher.tap()
         XCTAssertTrue(notes.waitForNonExistence(timeout: 3))
 
-        // Tapping the dimmed page closes it too.
         switcher.tap()
         XCTAssertTrue(notes.waitForExistence(timeout: 3))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).tap()
         XCTAssertTrue(notes.waitForNonExistence(timeout: 3))
 
-        // A page opens, and its name is the top row.
         switcher.tap()
         notes.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { self.any(app, "page.title").label == "Notes" }, app.debugDescription)
@@ -338,7 +359,6 @@ final class BottomBarShellUITest: XCTestCase {
         app.buttons["shell.page.body"].tap()
         XCTAssertTrue(any(app, "body.title").waitForExistence(timeout: 5), app.debugDescription)
 
-        // Settings and Review open over the page, as they did from "…" and the chart button.
         switcher.tap()
         app.buttons["shell.page.settings"].tap()
         let done = app.buttons["sheet.close"].firstMatch
@@ -349,25 +369,21 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(app.buttons["sheet.close"].firstMatch.waitForExistence(timeout: 5), "Review didn't open")
     }
 
-    // MARK: Search or ask
-
-    func testTheFieldListsWhatCanBeAddedThenWhatItFindsWithAskFirst() throws {
+    func testTheFieldOffersAddThenSearchResultsAndAsk() throws {
         let app = try launch(["--tab", "plan"])
         let field = app.textFields["shell.field"]
         field.tap()
-        // Nothing typed: what can be added, this page's first.
         XCTAssertTrue(any(app, "page.add.list").waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Event"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
-        // The switcher and the assistant step aside so the field is as wide as the bar.
+        XCTAssertTrue(app.buttons["shell.add"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["mobile.week.add.event"].exists)
         XCTAssertFalse(app.buttons["shell.switcher"].exists)
         XCTAssertFalse(app.buttons["shell.ai"].exists)
 
         field.typeText("lunch")
         let ask = app.buttons["shell.ask"]
-        XCTAssertTrue(ask.waitForExistence(timeout: 3), "this Debug build has an assistant: Ask is the first row")
-        XCTAssertTrue(ask.label.contains("lunch"), ask.label)
+        XCTAssertTrue(ask.waitForExistence(timeout: 3))
+        XCTAssertTrue(ask.label.contains("Ask Banana"), ask.label)
 
-        // Clearing puts the field away and brings the bar's buttons back.
         app.buttons["shell.field.clear"].tap()
         if app.buttons["shell.field.clear"].exists { app.buttons["shell.field.clear"].tap() }
         XCTAssertTrue(app.buttons["shell.switcher"].waitForExistence(timeout: 3))
@@ -387,16 +403,14 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 5), "more than five conversations: the rest are one tap away")
         XCTAssertFalse(any(app, "shell.calendarSearch").exists)
         more.tap()
-        // Mail's own search on the same words: its list, past the five the field listed.
         XCTAssertTrue(any(app, "mail.search.close").waitForExistence(timeout: 5), app.debugDescription)
         let count = any(app, "mail.list.count")
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(Int(count.label) ?? 0, 5, count.label)
-        // The page names the words, and its menu puts them back in the field to change.
         let place = any(app, "mail.list.placeMenu")
         XCTAssertTrue(place.label.contains("“the”"), place.label)
         place.tap()
-        let edit = app.buttons["Edit search"].firstMatch  // a menu item keeps its label, not its identifier
+        let edit = app.buttons["Edit search"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 3), app.debugDescription)
         edit.tap()
         XCTAssertTrue(any(app, "shell.hit.mail").waitForExistence(timeout: 5), "the field opens on the same words")
@@ -417,6 +431,7 @@ final class BottomBarShellUITest: XCTestCase {
     func testAPickFromTheAddListOpensItOnItsPage() throws {
         let app = try launch(["--tab", "plan"])
         app.textFields["shell.field"].tap()
+        app.buttons["shell.add"].tap()
         let reminder = app.buttons["Reminder"].firstMatch
         XCTAssertTrue(reminder.waitForExistence(timeout: 3), app.debugDescription)
         reminder.tap()
@@ -425,20 +440,16 @@ final class BottomBarShellUITest: XCTestCase {
                       "the reminder sheet didn't open")
     }
 
-    // MARK: Player
-
     func testThePlayerHidesIntoTheFieldComesBackAndASwipeStopsIt() throws {
         let app = try launch(["--tab", "plan", "--sample-episode"])
         let capsule = any(app, "shell.player")
         XCTAssertTrue(capsule.waitForExistence(timeout: 10), app.debugDescription)
-        // Directly above the bar.
         XCTAssertLessThan(capsule.frame.maxY, app.buttons["shell.switcher"].frame.minY + 1)
 
         app.buttons["shell.player.hide"].tap()
         let chip = any(app, "shell.player.chip")
         XCTAssertTrue(chip.waitForExistence(timeout: 3))
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 3))
-        // In the left end of the field: past the switcher, before the field's words.
         XCTAssertGreaterThan(chip.frame.minX, app.buttons["shell.switcher"].frame.maxX)
         XCTAssertLessThan(chip.frame.midX, app.windows.firstMatch.frame.width * 0.4)
 
@@ -453,14 +464,11 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertFalse(capsule.exists)
     }
 
-    /// The playhead ticks once a second: only the capsule's progress line redraws, never the bar,
-    /// the shell or the plan (`RenderStats`, read through the probe).
     func testThePlaybackTickRedrawsOnlyTheProgressLine() throws {
         let app = try launch(["--tab", "plan", "--sample-episode", "--shell-tick", "--perf-trace"])
         XCTAssertTrue(any(app, "shell.player").waitForExistence(timeout: 10))
         func count(_ id: String) -> Int { Int(any(app, id).value as? String ?? "") ?? -1 }
         XCTAssertTrue(waitUntil(timeout: 10) { count("shell.performance.line") > 0 }, app.debugDescription)
-        // Settled after launch, then four ticks.
         _ = waitUntil(timeout: 3) { false }
         let bar = count("shell.performance.bar"), root = count("shell.performance.root")
         let plan = count("day.performance.renderCount"), line = count("shell.performance.line")
@@ -471,9 +479,6 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertEqual(count("day.performance.renderCount"), plan, "the plan redrew on a tick")
     }
 
-    /// Typing in the field and results arriving redraw the field and the results, not the bar:
-    /// the bar follows only the field's mode (empty, typed, closed). It redrew with every
-    /// keystroke and result, five times a second while typing on the owner's phone.
     func testTypingASearchRedrawsTheBarOnlyWhenTheFieldModeChanges() throws {
         let app = try launch(["--tab", "plan", "--mail-fresh", "--perf-trace"])
         func count(_ id: String) -> Int { Int(any(app, id).value as? String ?? "") ?? -1 }
@@ -481,18 +486,15 @@ final class BottomBarShellUITest: XCTestCase {
         let field = app.textFields["shell.field"]
         field.tap()
         XCTAssertTrue(waitUntil(timeout: 3) { app.keyboards.count > 0 })
-        _ = waitUntil(timeout: 1) { false }   // the open's redraw settles
+        _ = waitUntil(timeout: 1) { false }
         let bar = count("shell.performance.bar")
         field.typeText("meeting")
-        // The results for the typed words come in after typing settles.
         _ = waitUntil(timeout: 3) { false }
         let redrawn = count("shell.performance.bar") - bar
         print("bar redrawn \(redrawn) times for 7 keystrokes and their results")
         XCTAssertLessThanOrEqual(redrawn, 2, "the bar redrew \(redrawn) times while typing")
     }
 
-    /// The screen in front comes first: with Mail in front, timeline publications do not make
-    /// Plan, kept alive behind it, prepare its days; back in front it draws them once.
     func testPlanBehindMailWaitsToPrepareItsDays() throws {
         let app = try launch(["--tab", "plan", "-planMode", "day", "--mail-fresh", "--hidden-plan-recompute-regression"])
         func count(_ id: String) -> Int { Int(any(app, id).value as? String ?? "") ?? -1 }
@@ -503,7 +505,6 @@ final class BottomBarShellUITest: XCTestCase {
         mail.tap()
         XCTAssertTrue(app.collectionViews.cells.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         let prepared = count("calendar.performance.preparations")
-        // The publications run from six seconds after launch for three seconds.
         _ = waitUntil(timeout: 9) { false }
         XCTAssertEqual(count("calendar.performance.preparations"), prepared, "Plan prepared its days behind Mail")
         app.buttons["shell.switcher"].tap()
@@ -514,13 +515,10 @@ final class BottomBarShellUITest: XCTestCase {
                       "back in front, Plan drew what changed while it was behind")
     }
 
-    // MARK: Mail
-
     func testTheMailReaderHasBackMoreReplyAndArchive() throws {
         let app = try launch(["--tab", "mail", "--mail-fresh"])
         let row = app.collectionViews.cells.firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
-        // No search row of Mail's own: the field searches.
         XCTAssertFalse(app.textFields["Search"].exists && app.textFields["Search"].frame.minY < 200)
         row.tap()
         let more = app.buttons["mail.reader.more"]
@@ -538,9 +536,6 @@ final class BottomBarShellUITest: XCTestCase {
         app.buttons["shell.reply"].tap()
         XCTAssertTrue(any(app, "mail.composer.body").waitForExistence(timeout: 5)
                       || app.textViews.firstMatch.waitForExistence(timeout: 3), "Reply opened no composer")
-        // The composer is the bar grown into a box (direction A): pulling the thread down folds it
-        // into the field, and "…" › Discard draft puts it away; then the bar has Archive again.
-        // The thread is brought up to the newest message, which the reply answers: pull from its sender.
         let newest = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mail.sender.'")).firstMatch
         XCTAssertTrue(newest.waitForExistence(timeout: 5))
         let pull = newest.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -555,7 +550,6 @@ final class BottomBarShellUITest: XCTestCase {
         let title = any(app, "mail.conversation.title")
         let subject = title.label
         app.buttons["shell.archive"].tap()
-        // Archived: the reader goes on to the next conversation, or back to the list.
         XCTAssertTrue(waitUntil(timeout: 5) { !title.exists || title.label != subject },
                       "Archive didn't take \(subject) away")
     }

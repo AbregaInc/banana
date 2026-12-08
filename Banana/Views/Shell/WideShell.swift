@@ -1,12 +1,6 @@
 import Combine
 import SwiftUI
 
-// The regular-width shell (docs/design/BOTTOM-BAR-SHELL.md, Wide): a slim rail of round page
-// buttons at the left edge, and one top toolbar per page — its title menu at the left, "Search or
-// ask" in the middle, the assistant and "…" at the right. An iPad in either orientation and the
-// Mac. The field, its results and the assistant are the phone's (`ShellSearch`).
-
-/// The red capsule on a page's circle (`ShellBadge`): the system's badge colours, "99+" past 99.
 struct ShellBadgeMark: View {
     let count: Int
 
@@ -25,7 +19,6 @@ struct ShellBadgeMark: View {
     }
 }
 
-/// An account selection changes the calendar viewport, independent of sync and availability.
 @MainActor @Observable
 final class ShellCalendarScope {
     static let shared = ShellCalendarScope()
@@ -70,7 +63,6 @@ final class ShellCalendarScope {
     }
 }
 
-/// Labeled sidebar rows, with independent disclosures for a page's accounts and places.
 struct ShellSidebar: View {
     let pages: [ShellPage]
     let current: ShellPage?
@@ -297,9 +289,6 @@ private struct ShellSidebarMailPlaces: View {
 }
 #endif
 
-/// The iPad's way to hide and show the rail, as a system sidebar's button does: at the toolbar's
-/// leading edge, ⌃⌘S from a keyboard, kept across launches (`ShellRailVisibility`). The Mac's
-/// rail is a split view column driven by the same preference, with its button explicitly leading.
 struct ShellRailToggle: View {
     @AppStorage(ShellRailVisibility.key) private var shown = true
 
@@ -317,7 +306,6 @@ struct ShellRailToggle: View {
 }
 
 #if os(iOS)
-/// "Search or ask" in an iPad page's toolbar.
 struct ShellToolbarField: View {
     var body: some View {
         ShellWideField(search: .shared)
@@ -326,8 +314,6 @@ struct ShellToolbarField: View {
 }
 #endif
 
-/// The field itself, for a toolbar: focusing it shows what can be added under it, typing shows
-/// what is found (`ShellWideResults`, drawn by the shell under the toolbar).
 struct ShellWideField: View {
     static var prompt: String { ShellAssistant.isAvailable ? "Search or ask" : "Search" }
 
@@ -339,16 +325,11 @@ struct ShellWideField: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            // Editing is reported by the field itself: in a toolbar item `@FocusState` takes the
-            // keyboard but its change never arrives, and the add list never opened.
             TextField(Self.prompt, text: $search.text, onEditingChanged: { editing in
                 if search.focused != editing { search.focused = editing }
             })
                 .textFieldStyle(.plain)
                 .focused($focused)
-                .onSubmit {
-                    if ShellAssistant.isAvailable, ShellSearchRules.isDirectAsk(search.text) { search.ask() }
-                }
                 #if os(macOS)
                 .onExitCommand { search.clear() }
                 #endif
@@ -373,8 +354,6 @@ struct ShellWideField: View {
 }
 
 extension View {
-    /// The wide shell's field and assistant on a split view's detail column (Notes, Library on an
-    /// iPad), whose list column is too narrow for them. Nothing elsewhere.
     func shellDetailToolbar() -> some View {
         modifier(ShellDetailToolbar())
     }
@@ -398,14 +377,13 @@ private struct ShellDetailToolbar: ViewModifier {
     }
 }
 
-/// The round assistant button of a wide toolbar. Not there without an assistant in the build.
 struct ShellAIButton: View {
+    @ObservedObject private var field = ShellSearch.shared.fieldMode
+
     var body: some View {
         if ShellAssistant.isAvailable {
             Button { ShellAssistant.open() } label: {
-                Image(systemName: "sparkle")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(DS.Palette.accent)
+                BananaAIIcon(placement: field.mode == .idle ? .topTrailing : .trailing, size: 26)
             }
             .help("Ask Banana")
             .accessibilityLabel("Ask Banana")
@@ -414,7 +392,6 @@ struct ShellAIButton: View {
     }
 }
 
-/// What the field found, as a panel hanging under the toolbar's middle. Solid: it is content.
 struct ShellWideResults: View {
     let section: AppSection
     @ObservedObject private var field = ShellSearch.shared.fieldMode
@@ -422,7 +399,6 @@ struct ShellWideResults: View {
     var body: some View {
         if field.mode != .idle {
             ZStack(alignment: .top) {
-                // A click beside the panel puts it away.
                 Color.black.opacity(0.0001)
                     .onTapGesture { ShellSearch.shared.clear() }
                     .accessibilityHidden(true)

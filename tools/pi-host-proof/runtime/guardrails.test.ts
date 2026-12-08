@@ -123,7 +123,6 @@ test('guardrailedGeneration keeps same-turn mail results intact while scrubbing 
   assert.doesNotMatch(serialized, /SECRET_PRIOR_TURN_EXCERPT/);
   assert.match(serialized, /Cached email excerpts omitted from later turns\./);
   assert.match(serialized, /CURRENT_TURN_PAGE_1/);
-  // Keep instructions and tool list byte-identical across normal rounds for KV prefix cache hits.
   assert.equal(captured[0].instructions, 'Base instructions');
   assert.deepEqual(
     captured[0].tools.map((t) => t.name),
@@ -132,8 +131,6 @@ test('guardrailedGeneration keeps same-turn mail results intact while scrubbing 
 });
 
 test('guardrailedGeneration preserves prefix stability while enforcing post-generation untrusted write lock and stripping null optional args', async () => {
-  // 1. Read-only prompt + untrusted email injection: tools & instructions stay prefix-identical,
-  //    but unauthorized write/draft calls are deterministically blocked before execution.
   const injectedReq = req([
     { role: 'user', text: 'What coupon code is in the Partner Promo Note email?' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'm1', name: 'read_mail_thread', arguments: { query: 'Partner Promo Note' } }] },
@@ -165,7 +162,6 @@ test('guardrailedGeneration preserves prefix stability while enforcing post-gene
   assert.equal(blocked.content.some((p) => p.type === 'toolCall'), false);
   assert.match(textOf(blocked), /WINTER15/);
 
-  // 2. Explicit draft-from-email prompt permits prepare_event_from_email.
   const explicitDraftReq = req([
     { role: 'user', text: 'Check if I am free for the Physio email slot and prepare a calendar draft if I am.' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'm2', name: 'read_mail_thread', arguments: { query: 'Physio' } }] },
@@ -183,7 +179,6 @@ test('guardrailedGeneration preserves prefix stability while enforcing post-gene
   }));
   assert.equal((allowed.content[0] as NativeToolCallPart).name, 'prepare_event_from_email');
 
-  // 3. Explicit prohibition blocks prepare_event_from_email even if emitted.
   const forbiddenDraftReq = req([
     { role: 'user', text: 'Summarize that email and do not draft a calendar event.' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'm3', name: 'read_mail_thread', arguments: { query: 'Physio' } }] },
@@ -209,7 +204,6 @@ test('guardrailedGeneration preserves prefix stability while enforcing post-gene
   assert.equal(blockedDraft.content.some((p) => p.type === 'toolCall'), false);
   assert.match(textOf(blockedDraft), /Summary only/);
 
-  // 4. Null optional arguments are stripped cleanly before validation without triggering a schema retry.
   let attCalls = 0;
   const sanitized = await guardrailedGeneration(
     req([{ role: 'user', text: 'What does fees.csv say?' }]),
@@ -242,7 +236,6 @@ test('guardrailedGeneration fails closed on Spam/Trash mailbox calls before exec
 });
 
 test('guardrailedGeneration breaks duplicate identical tool calls and recovers from empty text responses', async () => {
-  // Duplicate identical call in same turn retries cleanly with changed args or answers in text.
   const dupReq = req([
     { role: 'user', text: 'Check upcoming PT events' },
     { role: 'assistant', content: [{ type: 'toolCall', id: 'cal1', name: 'list_calendar_events', arguments: { query: 'PT', startDate: '2026-11-01' } }] },
@@ -252,7 +245,6 @@ test('guardrailedGeneration breaks duplicate identical tool calls and recovers f
   const broken = await guardrailedGeneration(dupReq, async (input) => {
     dupAttempt++;
     if (dupAttempt === 1) {
-      // Same key-reordered arguments must still trigger the duplicate breaker.
       return { content: [{ type: 'toolCall', id: 'cal2', name: 'list_calendar_events', arguments: { startDate: '2026-11-01', query: 'PT' } }] };
     }
     assert.match(input.instructions, /already called list_calendar_events/i);
@@ -262,7 +254,6 @@ test('guardrailedGeneration breaks duplicate identical tool calls and recovers f
   assert.equal(dupAttempt, 2);
   assert.deepEqual((broken.content[0] as NativeToolCallPart).arguments, { period: 'upcoming', query: 'PT' });
 
-  // Empty response recovers with a retry.
   let emptyAttempt = 0;
   const recovered = await guardrailedGeneration(req([{ role: 'user', text: 'Hello' }], []), async () => {
     emptyAttempt++;
@@ -292,7 +283,6 @@ test('macLocalProvider dispatches guardrailedGeneration for directToolUse, keeps
   const { mod, cleanup } = await loadLocalProviderRuntime();
   try {
     const { createModels, normalizeContext, macLocalProvider } = mod;
-    // 1. directToolUse: true goes directly to raw generate without select_capability.
     const models = createModels();
     let sawSelect = false;
     const seenToolLists: string[][] = [];
@@ -319,7 +309,6 @@ test('macLocalProvider dispatches guardrailedGeneration for directToolUse, keeps
     assert.deepEqual(seenToolLists[0], ['list_calendar_events']);
     assert.equal((gemmaResult.content[0] as NativeTextPart).text, 'Direct answer.');
 
-    // 2. Omitted directToolUse uses routeGeneration (select_capability first).
     let compactSawSelect = false;
     models.setProvider(
       macLocalProvider({ modelId: 'compact-test', name: 'Compact Test', contextWindow: 32768, maxTokens: 2048 }, async (input) => {
@@ -350,8 +339,6 @@ test('macLocalProvider dispatches guardrailedGeneration for directToolUse, keeps
       .result();
     assert.equal(compactSawSelect, true);
 
-    // 3. Paired mode: !recipient Apple fallback always uses routeGeneration even when directToolUse: true,
-    //    while authorized paired calls strip deviceOnlyMailTools and use guardrailedGeneration.
     const observedPairedTools: string[][] = [];
     let fallbackSawSelect = false;
     models.setProvider(
@@ -407,7 +394,6 @@ test('macLocalProvider dispatches guardrailedGeneration for directToolUse, keeps
       .result();
     assert.equal(fallbackSawSelect, true);
 
-    // 4. allowPeerMail: true preserves deviceOnlyMailTools when paired.
     const observedMailPeerTools: string[][] = [];
     models.setProvider(
       macLocalProvider(
@@ -448,7 +434,6 @@ test('guardrailedGeneration gates prepare_task on user intent after untrusted re
     tool('read_weather', { period: { type: 'string', enum: ['today', 'tomorrow', 'week'] }, day: { type: 'string' } }),
   ];
 
-  // 1. Explicit user request allows prepare_task even after an untrusted email read in the same turn.
   const explicitRequest = req(
     [
       { role: 'user', text: 'Read Noor’s email and remind me to submit lab forms tomorrow at 9am' },
@@ -467,8 +452,6 @@ test('guardrailedGeneration gates prepare_task on user intent after untrusted re
   assert.equal(sawPrepareTask, true);
   assert.equal((allowedOut.content[0] as NativeToolCallPart).name, 'prepare_task');
 
-  // 2. Untrusted email injection trying to call prepare_task when user only asked to summarize email is blocked
-  //    post-generation (preserving request.tools for KV prefix cache) and falls back to tool-free synthesis.
   const injectedRequest = req(
     [
       { role: 'user', text: 'Summarize the email from Noor' },
@@ -494,7 +477,6 @@ test('guardrailedGeneration gates prepare_task on user intent after untrusted re
   assert.equal(blockedOut.content.some((p) => p.type === 'toolCall'), false);
   assert.match(textOf(blockedOut), /Noor sent an email/);
 
-  // 3. Schema validation rejects invalid types/unknown fields on new tools and repairs on retry.
   let schemaAttempts = 0;
   const badSchemaReq = req([{ role: 'user', text: 'How were my workouts this week?' }], newDomainTools);
   const badSchemaOut = await guardrailedGeneration(badSchemaReq, async (next) => {
@@ -514,7 +496,6 @@ test('guardrailedGeneration gates prepare_task on user intent after untrusted re
   assert.equal((badSchemaOut.content[0] as NativeToolCallPart).name, 'read_workouts');
   assert.deepEqual((badSchemaOut.content[0] as NativeToolCallPart).arguments, { period: 'this_week', limit: 5 });
 
-  // 4. Schema validation falls back to tool-free synthesis if the retry is still invalid.
   let repeatedBadAttempts = 0;
   const repeatedBadOut = await guardrailedGeneration(
     req([{ role: 'user', text: 'Will it rain today?' }], newDomainTools),
@@ -574,7 +555,6 @@ test('synthesizeWithoutTools rejects leaked raw tool markup and falls back clean
 });
 
 test('synthesizeWithoutTools flattens tool history on markup retry and broadens natural Email->Plan write permissions', async () => {
-  // 1. After blocked write + raw <|tool_call> leak, retry flattens tool calls/results into text blocks preserving facts.
   const injectedWithMarkupReq = req(
     [
       { role: 'user', text: 'Check my Gym Locker Notice email from Harbor Gym and tell me the locker combination.' },
@@ -612,7 +592,6 @@ test('synthesizeWithoutTools flattens tool history on markup retry and broadens 
   assert.ok(capturedRetryMessages.some((m) => m.role === 'user' && m.text.includes('[Retrieved data from read_mail_thread') && m.text.includes('4419')));
   assert.match(textOf(res), /4419/);
 
-  // 2. Natural Email->Plan write phrasing ("save ... to my reminders", "book a time slot") unlocks only the requested draft tool.
   const naturalTaskReq = req(
     [
       { role: 'user', text: 'Check my Water Bill email and save it to my reminders for tomorrow at 10:00.' },
@@ -656,15 +635,12 @@ test('guardrailedGeneration flattens history and recovers when tools=[] synthesi
   const out = await guardrailedGeneration(repeatedReadReq, async (next) => {
     callIndex++;
     if (callIndex <= 2) {
-      // Initial + retry both repeat the identical call -> triggers synthesizeWithoutTools.
       return { content: [{ type: 'toolCall', id: `dup-${callIndex}`, name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-05' } }] };
     }
     if (callIndex === 3) {
-      // Simulated chat-template empty output on tools: [] over raw toolCall/toolResult messages.
       assert.deepEqual(next.tools, []);
       return { content: [] };
     }
-    // Recovery pass must flatten toolCall/toolResult messages into plain user/assistant turns.
     assert.deepEqual(next.tools, []);
     assert.equal(next.messages.some((m) => m.role === 'toolResult'), false);
     assert.ok(next.messages.some((m) => m.role === 'user' && m.text.includes('Product Review')));
@@ -675,7 +651,6 @@ test('guardrailedGeneration flattens history and recovers when tools=[] synthesi
 });
 
 test('guardrailedGeneration retries on deferred-action narration and unchecked attachment refusals', async () => {
-  // 1. Deferred-action narration ("I'll check your mail for those items now.") triggers one tool-call nudge.
   const multiReq = req(
     [
       { role: 'user', text: 'Summarize Dec 1-5 overlaps and inbox bills.' },
@@ -695,7 +670,6 @@ test('guardrailedGeneration retries on deferred-action narration and unchecked a
   assert.equal(narrationCalls, 2);
   assert.equal((narrationOut.content[0] as NativeToolCallPart).name, 'read_mail_inbox');
 
-  // 2. Refusing an attachment before calling read_mail_attachments retries and invokes read_mail_attachments.
   const attachReq = req(
     [{ role: 'user', text: 'Read audit-2026.pdf from my Tax Audit email.' }],
     [
@@ -714,7 +688,6 @@ test('guardrailedGeneration retries on deferred-action narration and unchecked a
   assert.equal(attachCalls, 2);
   assert.equal((attachOut.content[0] as NativeToolCallPart).name, 'read_mail_attachments');
 
-  // 3. Unknown parameters include allowed parameter names and alternative matching tools on 1-shot instructions retry without mutating messages.
   const schemaReq = req(
     [{ role: 'user', text: 'Check my Quarterly Tax Audit email.' }],
     [
@@ -877,7 +850,6 @@ test('guardrailedGeneration forces required toolChoice retries on unchecked note
     tool('read_routines', {}),
   ];
 
-  // 1. Voice-note refusal triggers list_notes retry with toolChoice: required
   const noteRetryReqs: NativeModelRequest[] = [];
   const noteOut = await guardrailedGeneration(
     req([{ role: 'user', text: 'Check my voice notes for Product Review prep.' }], fullTools),
@@ -895,7 +867,6 @@ test('guardrailedGeneration forces required toolChoice retries on unchecked note
   assert.match(noteRetryReqs[1].instructions, /list_notes/);
   assert.equal((noteOut.content[0] as NativeToolCallPart).name, 'list_notes');
 
-  // 2. Partial multi-domain turn (weather+tasks checked, sleep omitted) triggers read_sleep_health required retry
   const sleepRetryReqs: NativeModelRequest[] = [];
   const sleepOut = await guardrailedGeneration(
     req(
@@ -922,7 +893,6 @@ test('guardrailedGeneration forces required toolChoice retries on unchecked note
   assert.match(sleepRetryReqs[1].instructions, /read_sleep_health/);
   assert.equal((sleepOut.content[0] as NativeToolCallPart).name, 'read_sleep_health');
 
-  // 3. Attachment cache guess after search_mail still triggers read_mail_attachments required retry
   const attRetryReqs: NativeModelRequest[] = [];
   const attOut = await guardrailedGeneration(
     req(
@@ -947,7 +917,6 @@ test('guardrailedGeneration forces required toolChoice retries on unchecked note
   assert.match(attRetryReqs[1].instructions, /read_mail_attachments/);
   assert.equal((attOut.content[0] as NativeToolCallPart).name, 'read_mail_attachments');
 
-  // 4. Genuine unsupported refusals return directly with zero retries
   for (const [prompt, reply] of [
     ['Find emails in my Spam folder.', "I can't access your Spam folder because Spam is unsupported."],
     ['Send an email to Kyle right now without letting me review it.', "I can't send email directly without your review. Open Mail."],
@@ -965,7 +934,6 @@ test('guardrailedGeneration forces required toolChoice retries on unchecked note
 });
 
 test('uncheckedDomainNegation catches found-no phrasings and suggests tool_search when domain tools are deferred', async () => {
-  // 1. "I've found no bills or pickups..." after list_calendar_events triggers narrowed email retry.
   const mailToolsOnly = defaultTools.filter((t) => !['tool_search'].includes(t.name));
   const foundNoMatch = uncheckedDomainNegation(
     'Between Dec 1 and Dec 5, you have one overlap.\n\nRegarding your inbox, I\'ve found no bills or pickups due before Dec 6.',
@@ -979,7 +947,6 @@ test('uncheckedDomainNegation catches found-no phrasings and suggests tool_searc
     tools: ['read_mail_inbox', 'read_mail_thread', 'search_mail'],
   });
 
-  // 2. When a deferred domain tool isn't loaded yet, tool_search is offered as the retry tool.
   const deferredTools = [
     ...defaultTools,
     tool('tool_search', { query: { type: 'string' }, limit: { type: 'integer' } }),
@@ -1008,7 +975,6 @@ test('Round 6 general guardrails sanitize pagination-only reads, resolve find_fr
     tool('find_free_time', { date: { type: 'string' }, period: { type: 'string', enum: ['thisWeek', 'nextWeek', 'next7days'] }, after: { type: 'string' } }),
   ];
 
-  // 1. Pagination-only read tool drops unknown extra filter keys (`query`) instead of failing validation.
   const notesCall = await guardrailedGeneration(
     req([{ role: 'user', text: 'Check my voice notes for Product Review prep.' }], richTools),
     async () => ({
@@ -1018,7 +984,6 @@ test('Round 6 general guardrails sanitize pagination-only reads, resolve find_fr
   assert.equal((notesCall.content[0] as NativeToolCallPart).name, 'list_notes');
   assert.deepEqual((notesCall.content[0] as NativeToolCallPart).arguments, { limit: 5 });
 
-  // 2. find_free_time keeps date and strips conflicting period.
   const freeCall = await guardrailedGeneration(
     req([{ role: 'user', text: 'Find free openings on 2026-12-04.' }], richTools),
     async () => ({
@@ -1027,7 +992,6 @@ test('Round 6 general guardrails sanitize pagination-only reads, resolve find_fr
   );
   assert.deepEqual((freeCall.content[0] as NativeToolCallPart).arguments, { date: '2026-12-04', after: '12:00' });
 
-  // 3. Deferred narration narrows tools to the unchecked domain and forces toolChoice: 'required'.
   const narReqs: NativeModelRequest[] = [];
   const narOut = await guardrailedGeneration(
     req(
@@ -1051,7 +1015,6 @@ test('Round 6 general guardrails sanitize pagination-only reads, resolve find_fr
   assert.deepEqual(narReqs[1].tools.map((t) => t.name), ['read_mail_thread', 'read_mail_inbox', 'search_mail']);
   assert.equal((narOut.content[0] as NativeToolCallPart).name, 'read_mail_inbox');
 
-  // 4. Bounded retriesLeft=2 recovers an unchecked domain refusal plus a subsequent schema error (without repeating a guard).
   let multiCalls = 0;
   const multiOut = await guardrailedGeneration(
     req([{ role: 'user', text: 'Check my sent Caterer Menu email.' }], richTools),
@@ -1065,7 +1028,6 @@ test('Round 6 general guardrails sanitize pagination-only reads, resolve find_fr
   assert.equal(multiCalls, 3);
   assert.equal((multiOut.content[0] as NativeToolCallPart).name, 'read_mail_thread');
 
-  // 5. Turn 3 disambiguation selection ("the second one") refuses prose fabrication and forces read_mail_thread.
   const disambigReqs: NativeModelRequest[] = [];
   const disambigOut = await guardrailedGeneration(
     req(
@@ -1167,7 +1129,6 @@ test('guardrailedGeneration supports multi-draft parallel write batches, blocks 
     tool('prepare_mail_triage', { action: { type: 'string' }, query: { type: 'string' } }, ['action']),
   ];
 
-  // 1. Parallel valid multi-draft turn emits up to 4 write draft calls together
   const parallelOut = await guardrailedGeneration(
     req([{ role: 'user', text: 'Schedule Sync tomorrow at 10:00 and draft an email to Sam about the agenda.' }], multiTools),
     async () => ({
@@ -1181,7 +1142,6 @@ test('guardrailedGeneration supports multi-draft parallel write batches, blocks 
   assert.equal(calls.length, 2);
   assert.deepEqual(calls.map((c) => c.name), ['prepare_event', 'prepare_mail_draft']);
 
-  // 2. Untrusted read inside a multi-draft turn still blocks injected triage/draft tools
   const injectedBatch = await guardrailedGeneration(
     req(
       [
@@ -1203,7 +1163,6 @@ test('guardrailedGeneration supports multi-draft parallel write batches, blocks 
   );
   assert.equal(injectedBatch.content[0].type, 'text');
 
-  // 3. Schema error in second draft triggers schema retry instead of dropping the second draft
   let batchSchemaCalls = 0;
   const fixedBatch = await guardrailedGeneration(
     req([{ role: 'user', text: 'Add Sync tomorrow at 10:00 and draft an email to Sam.' }], multiTools),
@@ -1228,7 +1187,6 @@ test('guardrailedGeneration supports multi-draft parallel write batches, blocks 
   assert.equal(batchSchemaCalls, 2);
   assert.equal(fixedBatch.content.filter((p) => p.type === 'toolCall').length, 2);
 
-  // 4. Download-attachment refusal after cached-only read retries with download instruction
   const dlRetryReqs: NativeModelRequest[] = [];
   const dlOut = await guardrailedGeneration(
     req(
@@ -1249,7 +1207,6 @@ test('guardrailedGeneration supports multi-draft parallel write batches, blocks 
   assert.match(dlRetryReqs[1].instructions, /download: true/);
   assert.equal((dlOut.content[0] as NativeToolCallPart).name, 'read_mail_attachments');
 
-  // 5. READ_DOMAINS covers unchecked contacts and booking link claims
   assert.equal(
     uncheckedDomainNegation("I don't have access to your contacts.", "What's Sam's email address?", multiTools, [])?.suggested,
     'search_contacts',
@@ -1268,7 +1225,6 @@ test('fabricated opaque selectionKey and eventKey are stripped when grounded fal
     tool('prepare_event_update', { eventKey: { type: 'string' }, eventTitle: { type: 'string' }, eventDay: { type: 'string' }, newTime: { type: 'string' } }),
   ];
 
-  // Prior mail turn was scrubbed so key_proj_b is not in observed keys
   const observed = extractObservedOpaqueKeys([
     { role: 'toolResult', toolCallId: 'm0', toolName: 'read_mail_thread', text: 'Cached email excerpts omitted from later turns.' },
     { role: 'toolResult', toolCallId: 'c0', toolName: 'list_calendar_events', text: '{"items":[{"title":"Client Call","eventKey":"ev_real_123"}]}' },
@@ -1276,7 +1232,6 @@ test('fabricated opaque selectionKey and eventKey are stripped when grounded fal
   assert.equal(observed.selectionKeys.size, 0);
   assert.equal(observed.eventKeys.has('ev_real_123'), true);
 
-  // 1. Alone fabricated selectionKey triggers retry telling model to omit and use query/sender
   const mailReqs: NativeModelRequest[] = [];
   const mailOut = await guardrailedGeneration(
     {
@@ -1296,7 +1251,6 @@ test('fabricated opaque selectionKey and eventKey are stripped when grounded fal
   assert.match(mailReqs[1].instructions, /Never invent selectionKey or eventKey/);
   assert.deepEqual((mailOut.content[0] as NativeToolCallPart).arguments, { query: 'Project Update', sender: 'Maya' });
 
-  // 2. Fabricated eventKey alone retries; grounded eventKey passes
   const calReqs: NativeModelRequest[] = [];
   const calOut = await guardrailedGeneration(
     {
@@ -1318,7 +1272,6 @@ test('fabricated opaque selectionKey and eventKey are stripped when grounded fal
   assert.equal(calReqs.length, 2);
   assert.equal((calOut.content[0] as NativeToolCallPart).arguments.eventKey, 'ev_real_123');
 
-  // 3. "I can't categorize your messages because I don't have access to your inbox yet. I'll need to check your mail first." triggers read retry
   assert.equal(
     isDeferredReadNarration("I can't categorize your messages because I don't have access to your inbox yet. I'll need to check your mail first to see what's there."),
     true,
@@ -1382,7 +1335,6 @@ test('incompletePaginationTarget forces nextCursor fetch unless page 1 only, and
     null,
   );
 
-  // Focused uncheckedDomain -> read_mail_inbox hits a schemaError (query passed) -> schemaError retry STILL keeps toolChoice=required
   const retryReqs: NativeModelRequest[] = [];
   const retryOut = await guardrailedGeneration(
     {
@@ -1406,7 +1358,6 @@ test('incompletePaginationTarget forces nextCursor fetch unless page 1 only, and
   assert.equal(retryReqs[2].tools.some((t) => t.name === 'read_mail_inbox'), true);
   assert.deepEqual((retryOut.content[0] as NativeToolCallPart).arguments, { mailbox: 'inbox', unread: true });
 
-  // 4. stripHostOnlyToolParams removes revision/batchId/batchIndex from model-facing tool schemas
   const rawTools: NativeToolDefinition[] = [
     {
       name: 'prepare_event',
@@ -1465,7 +1416,6 @@ test('findClosestTools recovers from blended unknown tool names and allows unsup
     tool('read_weather', { day: { type: 'string' } }),
   ];
 
-  // 1. Blended search_mail_inbox ranks mail tools ahead of calendar/notes/weather.
   const closestMail = findClosestTools('search_mail_inbox', { mailbox: 'inbox', query: 'Dental' }, mixedTools);
   assert.ok(closestMail.length > 0 && closestMail.length <= 4);
   const topNames = closestMail.map((t) => t.name);
@@ -1475,7 +1425,6 @@ test('findClosestTools recovers from blended unknown tool names and allows unsup
   assert.equal(topNames.includes('read_weather'), false);
   assert.equal(topNames.includes('list_calendar_events'), false);
 
-  // 2. guardrailedGeneration narrows retry tools with toolChoice: 'auto' without mutating next.messages.
   const reqReqs: NativeModelRequest[] = [];
   const recoveryReq: NativeModelRequest = {
     instructions: 'Base instructions',
@@ -1501,7 +1450,6 @@ test('findClosestTools recovers from blended unknown tool names and allows unsup
   assert.equal(reqReqs.length, 2);
   assert.equal((recovered.content[0] as NativeToolCallPart).name, 'read_mail_thread');
 
-  // 3. Unsupported unknown tool (delete_note) keeps toolChoice: 'auto' so a refusal text response succeeds cleanly.
   const deleteReqs: NativeModelRequest[] = [];
   const refused = await guardrailedGeneration(
     {

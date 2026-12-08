@@ -1,8 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Native URLSession transport; uses existing forgiving wire decoders without inventing a new HTTP stack.
-/// Streaming limits are enforced before decoding. No automatic retries, cookies or redirects.
 final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
     final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask,

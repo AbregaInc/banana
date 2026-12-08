@@ -1,8 +1,5 @@
 import XCTest
 
-/// A repeating reminder that's something taken, moved into Taken (`ReminderToTaken`,
-/// docs/design/ANCHORED-TIMING.md): which reminders read that way, the Taken item one becomes,
-/// and its ticks as doses.
 final class ReminderToTakenTests: XCTestCase {
     private typealias RT = ReminderToTaken
 
@@ -16,8 +13,6 @@ final class ReminderToTakenTests: XCTestCase {
         let day = calendar.date(byAdding: .day, value: -daysAgo, to: now)!
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
     }
-
-    // MARK: - Which reminders
 
     func testSomethingTakenReadsAsTaken() {
         for title in ["Creatine", "Vitamin D", "Take meds", "Magnesium", "Fish oil", "Omega-3", "Probiotic",
@@ -59,8 +54,6 @@ final class ReminderToTakenTests: XCTestCase {
         XCTAssertEqual(RT.name("Take"), "Take")
     }
 
-    // MARK: - What it becomes
-
     private func offer(_ title: String = "Creatine", due: Date? = nil, hasTime: Bool = false,
                        anchor: TimingAnchor? = nil) -> RT.Offer {
         RT.Offer(reminderID: "local", externalID: "stable", title: title, due: due, hasTime: hasTime, anchor: anchor)
@@ -86,11 +79,11 @@ final class ReminderToTakenTests: XCTestCase {
     func testItsTicksBecomeOneDoseADay() {
         let id = UUID()
         let ticks = [
-            at(1, 18, 20), at(1, 18, 15),   // ticked twice: the first is the day's dose
+            at(1, 18, 20), at(1, 18, 15),
             at(2, 9),
-            at(59, 8),                      // inside 60 days
-            at(70, 8),                      // too long ago
-            now.addingTimeInterval(60),     // not yet
+            at(59, 8),
+            at(70, 8),
+            now.addingTimeInterval(60),
         ]
         let logs = RT.logs(for: id, completions: ticks, now: now, calendar: calendar)
         XCTAssertEqual(logs.map(\.date), [at(1, 18, 15), at(2, 9), at(59, 8)], "newest first")

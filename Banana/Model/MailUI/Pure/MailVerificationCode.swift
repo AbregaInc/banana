@@ -1,13 +1,11 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// Local reading aid over prepared visible text, never an attestation of sender or validity.
-/// Bounded and run off the main actor; no HTML, remote fetch, model call or persisted code cache.
 struct MailVerificationCode: Equatable, Sendable {
     var message: MailMessageID
     var value: String
     static let maximumCharacters = 16_384
-    static let maximumBlocks = 256
+    static let maximumBlocks = MailTuning.readerOpeningBlocks
     static let maximumRuns = 2_048
 
     private struct Line { var text: String; var plain: Bool }
@@ -68,11 +66,9 @@ struct MailVerificationCode: Equatable, Sendable {
                 remaining -= 1
             }
         }
-        // Link-only actions (e.g. a VERIFY button) are not code payloads.
         let own = lines.map { $0.plain ? $0.text : "\u{FFFC}" }.joined(separator: "\n")
         let strongSubject = has(labelPattern, subject)
         let strongContext = strongSubject || has(labelPattern, own)
-        // Every candidate needs either a verification label or an authentication instruction.
         guard strongContext || has(action, subject) || has(action, own) else { return nil }
         let text = (allowSubjectCode ? subject + "\n" : "") + own
         if !strongContext && has(meeting, own) { return nil }
@@ -111,7 +107,6 @@ struct MailVerificationCode: Equatable, Sendable {
             }
         }
         guard candidates.count == 1, let values = candidates.values.first else { return nil }
-        // A plain numeric representation corroborates a prefixed form of that same code.
         if let numeric = values.first(where: { $0.allSatisfy(\.isNumber) }) { return numeric }
         return values.count == 1 ? values.first : nil
     }

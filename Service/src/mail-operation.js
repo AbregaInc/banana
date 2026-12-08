@@ -8,11 +8,9 @@ const uuid=x=>typeof x==='string'&&(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$
 const absent=x=>x===undefined||x===null;
 const id=x=>typeof x==='string'&&x.length>0&&x.length<=2048&&!['.','..'].includes(x)&&!/[\x00-\x1f]/.test(x);
 const labels=x=>Array.isArray(x)&&x.length<=100&&x.every(id)&&new Set(x).size===x.length;
-// Gmail no longer has the message: a final answer, not an unknown one.
 const gone=e=>e instanceof GoogleError&&(e.status===404||e.status===410);
 const goneAnswer={status:404,body:{error:{code:404,status:'NOT_FOUND',message:'The message is no longer in this mailbox.'}}};
 export function parseMailOperation(x) {
- // createLabel makes only Banana's hidden snooze/mute labels (MAIL-ENGINE §8), never a label of his.
  if(x?.action==='createLabel') {
   if(!id(x.email)||typeof x.name!=='string'||!BANANA_LABEL.test(x.name)||!parseBananaLabel(x.name)||!uuid(x.operationID)||!absent(x.id)||!absent(x.add)||!absent(x.remove))return null;
   return {email:x.email.toLowerCase(),action:'createLabel',name:x.name,operationID:x.operationID.toLowerCase()};
@@ -48,22 +46,15 @@ export async function mailOperation(deps,vault,account,request) {
    if(matches(before))return {status:200,body:before};
    return deps.google.mailMutation(token,request);
   },
-  // A label change sets labels, and the dispatch reads before it writes: when the message shows
-  // the change did not land, sending it again is the same request and cannot double anything.
-  // Answering "unknown" here left an operation refused on every retry, for days.
   reconcile:async()=>{
    let event;
    try{event=await read();}catch(e){if(gone(e))return goneAnswer;throw e;}
    return matches(event)?{status:200,body:event}:{retry:true};
   },
  });
- // The shared mailbox reads the message back, so every other device gets the result in order;
- // a label it added that the mailbox has no name for is read again.
  if(answer.status>=200&&answer.status<300)await noteMailAction(deps,link.sub,[request.id],request.add);
  return answer;
 }
-// A label is the same label whoever made it: an existing one of the name is the answer, and a
-// device that lost the race (409) gets the one the other made.
 async function createLabel(deps,vault,account,request,link,{enabled,prepare,token}) {
  const named=list=>list.find(l=>l?.name===request.name&&typeof l.id==='string')??null;
  const answer=await providerOperation(deps,vault,{account,operationID:request.operationID,googleSub:link.sub,
@@ -77,7 +68,6 @@ async function createLabel(deps,vault,account,request,link,{enabled,prepare,toke
    if(!raced)throw new Error('label conflict unresolved');
    return {status:200,body:raced};
   },
-  // The dispatch looks for the label before it makes one, so a label that is not there yet is safe to make again.
   reconcile:async()=>{const label=named(await deps.google.mailLabels(token()));return label?{status:200,body:label}:{retry:true};},
  });
  if(answer.status>=200&&answer.status<300)await noteMailLabel(deps,link.sub,{id:answer.body.id,name:answer.body.name});

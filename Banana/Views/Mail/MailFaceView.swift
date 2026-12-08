@@ -1,11 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// A person's face in Mail: the monogram at once, and their picture laid over it when Banana Cloud
-/// has one (MAIL-UX "Sender images"). The size never changes, so neither does the row.
-///
-/// The picture is asked for while the face is on screen (`task`, cancelled when it scrolls away),
-/// off the main thread; one already decoded is there on the first frame.
 struct MailFaceView: View {
     let face: MailFace
     let size: CGFloat
@@ -17,7 +12,6 @@ struct MailFaceView: View {
     private var px: Int { Int((size * scale).rounded(.up)) }
 
     var body: some View {
-        // A row reused for another person never shows the last one's picture.
         let ready = (shownFor == face.address ? picture : nil)
             ?? (face.address.isEmpty ? nil : MailSenderImages.cached(face.address, px: px))
         Monogram(initial: face.initial, hue: face.hue, size: size)

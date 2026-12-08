@@ -1,20 +1,6 @@
 import XCTest
 import UIKit
 
-/// The first run, tap by tap, as a new person meets it, and the rules it now keeps: nothing is
-/// asked for before it is explained, the way forward is a full-size button, the setup list is
-/// reachable with or without a calendar, and what was refused is not called connected.
-///
-/// `ONBOARDING_SHOTS=<folder>` (as `TEST_RUNNER_ONBOARDING_SHOTS` to xcodebuild) keeps each step
-/// there: a picture of the whole screen, system prompts included, and a text file with the words
-/// and the size of everything that can be tapped. Start from an erased simulator
-/// (`simctl erase <sim>`): a granted permission takes its screens away, the setup line stays
-/// hidden once a walk has hidden it, and a simulator that has had the app removed and put back a
-/// few times stops recording the answer to its location question.
-///
-/// Google's sign-in page is left alone. It is Banana's real sign-in, and a walk has no business
-/// opening it by itself; with `ONBOARDING_GOOGLE=1`, and only when asked to, the walk opens the
-/// page and closes it again without signing in.
 final class OnboardingWalkUITest: XCTestCase {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     private let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "phone"
@@ -33,9 +19,7 @@ final class OnboardingWalkUITest: XCTestCase {
     }
 
     override func setUp() {
-        continueAfterFailure = true   // a missing step is a finding; the rest is still wanted
-        // A prompt the walk before this one asked for, that the system showed late (this Mac is
-        // often compiling for other work): it would read here as one nobody asked for.
+        continueAfterFailure = true
         while springboard.alerts.firstMatch.exists {
             let buttons = springboard.alerts.firstMatch.buttons
             buttons.element(boundBy: buttons.count - 1).tap()
@@ -46,8 +30,6 @@ final class OnboardingWalkUITest: XCTestCase {
     private var folder: URL? {
         ProcessInfo.processInfo.environment["ONBOARDING_SHOTS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
-
-    // MARK: - Keeping what each step shows
 
     private func keep(_ app: XCUIApplication, _ name: String) {
         step += 1
@@ -71,10 +53,6 @@ final class OnboardingWalkUITest: XCTestCase {
         say(lines.joined(separator: "\n"))
     }
 
-    /// The calendar's pages, which a simulator can't reach by signing in (it has no Google
-    /// account): shown with `--onboarding-sample` (one made-up account, three calendars, a sample
-    /// plan from the copies planner's place). Connecting reads; shared calendars show but are not
-    /// busy; copies are counted before the yes; the receipt says what was chosen.
     func test3TheCalendarPages() {
         walk = "calendar"
         let app = XCUIApplication()
@@ -100,7 +78,6 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertEqual(app.switches["onboarding.busy.Work"].value as? String, "1", "your own calendar starts busy")
         pause(0.6)
         keep(app, "calendars")
-        // Hiding a calendar takes its busy with it.
         let workShown = app.switches["onboarding.show.Work"]
         workShown.switches.firstMatch.exists ? workShown.switches.firstMatch.tap() : workShown.tap()
         XCTAssertTrue(waitUntil { (app.switches["onboarding.busy.Work"].value as? String) == "0" }, "a hidden calendar still makes you busy")
@@ -132,7 +109,6 @@ final class OnboardingWalkUITest: XCTestCase {
                       || app.otherElements["plan"].waitForExistence(timeout: 1), "the receipt did not open the plan")
     }
 
-    /// "Keep viewing only" is an answer and a success: on to the receipt with copies off.
     func test4KeepingViewingOnly() {
         walk = "viewing"
         let app = XCUIApplication()
@@ -150,7 +126,6 @@ final class OnboardingWalkUITest: XCTestCase {
         keep(app, "receipt-off")
     }
 
-    /// An account not offered Email: the same one Google screen, then Email off, quietly.
     func test5AnAccountWithoutEmail() {
         walk = "no-email"
         let app = XCUIApplication()
@@ -172,7 +147,6 @@ final class OnboardingWalkUITest: XCTestCase {
         keep(app, "receipt-without-email")
     }
 
-    /// Stable has no Email: the page is the calendar's alone.
     func test6AStableBuildIsCalendarOnly() {
         walk = "stable"
         let app = XCUIApplication()
@@ -198,7 +172,6 @@ final class OnboardingWalkUITest: XCTestCase {
         }
     }
 
-    /// The words on screen and everything that takes a tap, with its size in points.
     private func collect(_ element: XCUIElementSnapshot, into lines: inout [String], indent: String) {
         let frame = element.frame
         let label = element.label.replacingOccurrences(of: "\n", with: " / ")
@@ -222,10 +195,8 @@ final class OnboardingWalkUITest: XCTestCase {
 
     private func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 
-    /// Apple's minimum for anything tapped. The way forward used to be 20 points tall.
     private func assertFullSize(_ element: XCUIElement, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
         guard element.exists else { return XCTFail("\(name) isn't there", file: file, line: line) }
-        // A layout lands a hair under now and then (43.99999…): half a point of grace.
         XCTAssertGreaterThanOrEqual(element.frame.height, 43.5, "\(name) is \(Int(element.frame.height)) points tall", file: file, line: line)
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is \(Int(element.frame.width)) points wide", file: file, line: line)
     }
@@ -234,15 +205,12 @@ final class OnboardingWalkUITest: XCTestCase {
         app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
-    /// The small day on the first run's question pages, found by what it reads out.
     private func day(saying words: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Your day:' AND label CONTAINS %@", words)).firstMatch
     }
 
-    /// Answer the system's prompt that a tap just asked for.
     @discardableResult
     private func answerPrompt(allow: Bool, _ app: XCUIApplication, at place: String) -> Bool {
-        // Up to half a minute: the prompt is another process's, and late when the Mac is busy.
         guard springboard.alerts.firstMatch.waitForExistence(timeout: 30) else { return false }
         keep(app, "\(place)-the-systems-question")
         let buttons = springboard.alerts.firstMatch.buttons
@@ -253,7 +221,6 @@ final class OnboardingWalkUITest: XCTestCase {
         return true
     }
 
-    /// The sign-in sheet's own way out: its identifier is "Close", its label "Cancel".
     private static let googleSheetClose = NSPredicate(format: "identifier == 'Close' OR label == 'Cancel'")
 
     private func cancelGoogleSheet(_ app: XCUIApplication) -> Bool {
@@ -265,7 +232,6 @@ final class OnboardingWalkUITest: XCTestCase {
         return false
     }
 
-    /// Open Google's page from a "Continue with Google" button, look, and close it.
     private func openAndCancelGoogle(_ app: XCUIApplication, at place: String) {
         let tapped = Date()
         let sheet = app.buttons.matching(Self.googleSheetClose).firstMatch
@@ -281,23 +247,16 @@ final class OnboardingWalkUITest: XCTestCase {
         say(String(format: "Google's page was there %.1f s after the tap; the system asked first: %@",
                    Date().timeIntervalSince(tapped), systemAsked ? "yes" : "no"))
         XCTAssertTrue(sheet.exists, "Google's page never came")
-        pause(2.5)   // the page itself loads over the network
+        pause(2.5)
         keep(app, "\(place)-googles-page")
         XCTAssertTrue(cancelGoogleSheet(app), "Google's sheet had no Cancel the test could find")
         pause(1.5)
     }
 
-    // MARK: - The walks
-
-    /// A fresh install: the welcome, the calendar step, into the app, then the setup list with
-    /// one permission refused, one allowed and Health declined.
     func test1TheFirstRunTapByTap() throws {
-        // The whole first run, tap by tap, then every tab: longer than an ordinary test.
         executionTimeAllowance = 300
         walk = "first"
         let app = XCUIApplication()
-        // Other UI tests may have stored an existing user's module choice. This walk
-        // starts with Plan alone; its taps can still change the choice in memory.
         app.launchArguments = ["--disable-icloud", "--no-space-sync", "--modules", "plan",
                                "-onboardingCompleted", "NO", "-onboardingStep", "welcome", "-finishSetupDismissed", "NO",
                                "-remindersAskedNotAllowed", "NO"]
@@ -312,11 +271,8 @@ final class OnboardingWalkUITest: XCTestCase {
         assertFullSize(go, "Build my day")
         XCTAssertFalse(app.buttons["demo.open"].exists, "Sample data is available only to dedicated tests")
         XCTAssertLessThanOrEqual(app.staticTexts.count, 10, "the welcome has grown more to read")
-        // On an iPad the phone's layout ran edge to edge: a button a thousand points wide.
         XCTAssertLessThanOrEqual(go.frame.width, 561, "the page isn't kept to a column")
 
-        // What Banana looks after (17 Oct 2026): Plan always, the rest ticked or not, and
-        // Everything for all of it. Its own page since 6 Nov 2026.
         go.tap()
         XCTAssertTrue(text(containing: "What should Banana look after?", in: app).waitForExistence(timeout: 6), "the modules page did not come")
         XCTAssertTrue(text(containing: "Plan your day", in: app).exists, "the plan isn't listed")
@@ -339,7 +295,6 @@ final class OnboardingWalkUITest: XCTestCase {
         keep(app, "modules-everything")
         assertFullSize(app.buttons["Back"], "Back")
 
-        // Two questions; each answer is the routine's time on the plan.
         go.tap()
         XCTAssertTrue(text(containing: "When do you wake up?", in: app).waitForExistence(timeout: 6), "the wake question did not come")
         let wake = app.descendants(matching: .any)["onboarding.wake.time"]
@@ -354,7 +309,6 @@ final class OnboardingWalkUITest: XCTestCase {
 
         go.tap()
         XCTAssertTrue(text(containing: "When do you wind down?", in: app).waitForExistence(timeout: 6), "the wind-down question did not come")
-        // An outer tick brings the strip round it: 9:30, then 10:00.
         app.buttons["onboarding.time.\(21 * 60 + 30)"].tap()
         let ten = app.buttons["onboarding.time.\(22 * 60)"]
         XCTAssertTrue(ten.waitForExistence(timeout: 4), "the strip didn't follow the choice")
@@ -363,12 +317,9 @@ final class OnboardingWalkUITest: XCTestCase {
         pause(0.6)
         keep(app, "wind-down-question")
 
-        // Then the calendar: connecting reads, and nothing else.
         go.tap()
         let google = app.buttons["google.continue"]
         XCTAssertTrue(google.waitForExistence(timeout: 6), "the calendar step did not come")
-        // A build with Email brings it in with the calendar: one Google screen, Email on unless
-        // turned off here. (Debug builds have Email; Stable's page is test6.)
         XCTAssertTrue(text(containing: "Bring in your calendar and email", in: app).exists)
         XCTAssertEqual(app.switches["onboarding.email"].value as? String, "1", "Email doesn't start on")
         pause(0.6)
@@ -382,8 +333,6 @@ final class OnboardingWalkUITest: XCTestCase {
         go.tap()
         XCTAssertTrue(google.waitForExistence(timeout: 6))
 
-        // Google's own page, only when asked for (see the note at the top). Closing it is not a
-        // failure, and the step says nothing about one.
         if ProcessInfo.processInfo.environment["ONBOARDING_GOOGLE"] == "1" {
             google.tap()
             pause(1)
@@ -393,7 +342,6 @@ final class OnboardingWalkUITest: XCTestCase {
             XCTAssertFalse(app.staticTexts["onboarding.calendar.problem"].exists, "closing the page was reported as a problem")
         }
 
-        // Into the app. Nothing has been asked for, so the system asks nothing.
         app.buttons["onboarding.notNow"].tap()
         XCTAssertTrue(app.buttons["plan.calendar.connect"].waitForExistence(timeout: 10), "the plan did not open")
         pause(1)
@@ -402,14 +350,12 @@ final class OnboardingWalkUITest: XCTestCase {
                        "the system asked for something nobody had asked Banana for")
         keep(app, "the-plan-once-settled")
         if device == "phone" {
-            // The answers are on the plan: the day winds down when the person said.
             let windDown = try revealCalendarButton("Wind down", in: app)
             let clock = windDown.label.lowercased().replacingOccurrences(of: ":00", with: "")
                 .filter { $0.isLetter || $0.isNumber }
             XCTAssertTrue(clock.contains("10pm"), "The visible wind-down must use the chosen 10 PM time: \(windDown.label)")
         }
 
-        // With no calendar, the rest of setup is still one tap away.
         let rest = app.buttons["plan.setup.rest"]
         XCTAssertTrue(rest.waitForExistence(timeout: 4), "no way to the rest of setup without a calendar")
         assertFullSize(rest, "Set up the rest")
@@ -425,8 +371,6 @@ final class OnboardingWalkUITest: XCTestCase {
         }
         XCTAssertTrue(text(containing: "0 of \(items.count) set up", in: app).exists, "a fresh install isn't 0 of \(items.count)")
 
-        // Notifications: the page explains first. It is left unanswered here, so the plan's own
-        // card can ask in the next walk; a no is shown on Reminders instead.
         app.buttons["setup.row.notifications"].tap()
         let allow = app.buttons["setup.primer.allow"]
         XCTAssertTrue(allow.waitForExistence(timeout: 4), "no explanation page for notifications")
@@ -437,7 +381,6 @@ final class OnboardingWalkUITest: XCTestCase {
         assertFullSize(app.buttons["setup.primer.notNow"], "Not now")
         app.buttons["setup.primer.notNow"].tap()
 
-        // Reminders, refused: the page then says how to change a no.
         XCTAssertTrue(app.buttons["setup.row.reminders"].waitForExistence(timeout: 4))
         app.buttons["setup.row.reminders"].tap()
         XCTAssertTrue(allow.waitForExistence(timeout: 4), "no explanation page for Reminders")
@@ -449,7 +392,6 @@ final class OnboardingWalkUITest: XCTestCase {
         keep(app, "reminders-refused")
         app.navigationBars.buttons.firstMatch.tap()
 
-        // Location, allowed: this is the first time the system is asked, and it was asked for.
         XCTAssertTrue(app.buttons["setup.row.location"].waitForExistence(timeout: 4))
         app.buttons["setup.row.location"].tap()
         XCTAssertTrue(allow.waitForExistence(timeout: 4), "no explanation page for location")
@@ -462,15 +404,12 @@ final class OnboardingWalkUITest: XCTestCase {
         keep(app, "setup-list-after-two")
         XCTAssertTrue(text(containing: "1 of \(items.count) set up", in: app).exists, "an allowed item didn't count, or a refused one did")
 
-        // Health, declined on Apple's sheet: asked, and not called connected.
         if device == "phone" {
             app.buttons["setup.row.health"].tap()
             XCTAssertTrue(allow.waitForExistence(timeout: 4), "no explanation page for Health")
             pause(0.6)
             keep(app, "health-explained")
             allow.tap()
-            // Health's sheet belongs to another process. On a simulator just erased it can take
-            // most of a minute to come the first time, and now and then longer than this waits.
             let hosts = [app, springboard, XCUIApplication(bundleIdentifier: "com.apple.Health")]
             let asked = Date()
             var sheet: XCUIElement?
@@ -478,8 +417,6 @@ final class OnboardingWalkUITest: XCTestCase {
                 sheet = hosts.flatMap { [$0.buttons["Don\u{2019}t Allow"].firstMatch, $0.staticTexts["Don\u{2019}t Allow"].firstMatch] }
                     .first { $0.exists && $0.isHittable }
                 if sheet == nil {
-                    // iOS 27 puts the action at the bottom of Health's data-type table, exposed
-                    // as text inside a cell. Scroll that actual sheet until its action is ready.
                     if let host = hosts.first(where: { $0.navigationBars["Health Access"].exists }),
                        host.tables.firstMatch.exists { host.tables.firstMatch.swipeUp() }
                     pause(0.5)
@@ -502,11 +439,6 @@ final class OnboardingWalkUITest: XCTestCase {
                 keep(app, "setup-list-after-health")
                 XCTAssertTrue(text(containing: "1 of \(items.count) set up", in: app).exists, "declining Health counted as setting it up")
             } else {
-                // The Simulator's Health never answered: nothing about Banana to judge. The rule
-                // itself is `HealthAccess`, covered by SetupChecklistTests.
-                // If its sheet comes late after all, it covers the app: decline it there.
-                // Health may complete without a sheet on Simulator and pop its primer. Only
-                // navigate back while that primer is still visible; a blind tap dismissed Setup.
                 if app.navigationBars["Apple Health"].exists { app.navigationBars.buttons.firstMatch.tap() }
                 let waited = Date()
                 while !app.buttons["setup.row.health"].exists, Date().timeIntervalSince(waited) < 60 {
@@ -525,7 +457,6 @@ final class OnboardingWalkUITest: XCTestCase {
             }
         }
 
-        // The calendar's row opens the same explanation the first run has.
         app.buttons["setup.row.calendar"].tap()
         XCTAssertTrue(app.buttons["google.continue"].waitForExistence(timeout: 4), "the calendar row has no explanation page")
         pause(0.5)
@@ -534,8 +465,6 @@ final class OnboardingWalkUITest: XCTestCase {
         app.buttons["sheet.close"].firstMatch.tap()
         pause(1)
 
-        // Each page, as it is the first time it is opened. None of them asks the system anything.
-        // (Review and Settings open over the page; they are not pages to walk.)
         for name in ["mail", "body", "notes", "library"] {
             let button = app.buttons["shell.page.\(name)"]
             if !(button.exists && button.isHittable) { app.buttons["shell.switcher"].firstMatch.tap(); pause(0.5) }
@@ -547,7 +476,6 @@ final class OnboardingWalkUITest: XCTestCase {
         }
         app.openPage("plan"); pause(1)
 
-        // The plan's menu keeps the setup list within reach.
         let more = app.buttons["mobile.week.more"].firstMatch
         guard more.waitForExistence(timeout: 4), more.isHittable else { keep(app, "no-more-menu"); return }
         more.tap()
@@ -556,10 +484,6 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertTrue(app.buttons["Finish setup"].firstMatch.waitForExistence(timeout: 3), "the plan's menu has no Finish setup")
     }
 
-    /// With a calendar connected (the sample day stands in for one), what the plan asks, one
-    /// card at a time, each from its own button: which calendars keep each other busy, then
-    /// alerts with a sample made from the next meeting. Then the one line of setup: it opens the
-    /// list, hiding it only hides the line, and the menu brings the list back.
     func test2WhatThePlanAsksAndTheSetupLine() {
         walk = "line"
         let app = XCUIApplication()
@@ -568,7 +492,6 @@ final class OnboardingWalkUITest: XCTestCase {
         app.withoutSpaceSync()
         app.launch()
 
-        // Which calendars keep each other busy: a card on the plan, not a sheet in the way.
         let choose = app.buttons["plan.busy.allow"]
         XCTAssertTrue(choose.waitForExistence(timeout: 25), "the plan doesn't ask about busy calendars")
         XCTAssertFalse(app.buttons["calendars.continue"].exists, "the question opened by itself")
@@ -589,10 +512,7 @@ final class OnboardingWalkUITest: XCTestCase {
         yes.tap()
         XCTAssertTrue(choose.waitForNonExistence(timeout: 6), "answered, and the plan still asks")
 
-        // Alerts, opened by the alert itself: the next meeting, in the words Banana would send.
         let turnOn = app.buttons["plan.notifications.allow"]
-        // The card shows while a meeting is still ahead today (`NextAlertSample`). Once the sample
-        // day's meetings have begun (by mid-morning), the plan goes straight on to the setup line.
         if !turnOn.waitForExistence(timeout: 8), app.buttons["plan.setup.open"].exists {
             XCTAssertTrue(app.buttons["plan.setup.open"].waitForExistence(timeout: 10),
                           "with no meeting ahead the plan goes on to the setup line\n\(app.debugDescription)")

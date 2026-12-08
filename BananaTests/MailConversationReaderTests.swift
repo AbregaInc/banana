@@ -158,7 +158,6 @@ final class MailConversationReaderTests: XCTestCase {
         let blobs = MailBlobStore(stores: stores)
         try await blobs.put(wire, account: "a@example.com", extraction: MIMEStructure.extract(wire.payload!), ftsRowID: 1, at: 1000)
         _ = try await blobs.prepare(account: "a@example.com", messageID: "m1", at: 1001)
-        // Deliberately corrupt only raw-body storage. Metadata projection must not decompress it.
         try await stores.blobs.write { db in try db.execute(sql: "UPDATE content SET plain=X'00',html=X'00'") }
         let value = try await MailConversationReader(stores: stores).conversation(MailConversationID(account: "a@example.com", thread: "t1"))
         XCTAssertEqual(value?.messages.first?.body, .text)

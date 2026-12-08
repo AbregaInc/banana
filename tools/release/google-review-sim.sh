@@ -1,5 +1,4 @@
 #!/bin/bash
-# One-off iPad Simulator build for the Google OAuth review: Beta app (Mail) on the PRODUCTION Google project + service.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . tools/config.sh require

@@ -133,22 +133,18 @@ test('createBananaToolSearchExtension defers secondary schemas, loads read_sleep
 
     const faux = mod.fauxProvider();
     faux.setResponses([
-      // 1. Initial turn: deferred tools hidden -> calls tool_search
       (ctx) => {
         const offered = mod.getCurrentTools(ctx.messages as any);
         seenToolNamesPerRequest.push(offered.map((t) => t.name));
         seenToolSchemaCharsPerRequest.push(JSON.stringify(offered).length);
         return mod.fauxAssistantMessage([mod.fauxToolCall(mod.TOOL_SEARCH_TOOL_NAME, { query: 'sleep HRV recovery' })], { stopReason: 'toolUse' });
       },
-      // 2. Next request: read_sleep_health now offered -> model calls it
       (ctx) => {
         const offered = mod.getCurrentTools(ctx.messages as any);
         seenToolNamesPerRequest.push(offered.map((t) => t.name));
         return mod.fauxAssistantMessage([mod.fauxToolCall('read_sleep_health', { period: 'last_night' })], { stopReason: 'toolUse' });
       },
-      // 3. Final reply for turn 1
       () => mod.fauxAssistantMessage('Sleep was 7.4 hours with 68 ms HRV.'),
-      // 4. Turn 2 after compaction: read_sleep_health stays offered!
       (ctx) => {
         const offered = mod.getCurrentTools(ctx.messages as any);
         seenToolNamesPerRequest.push(offered.map((t) => t.name));

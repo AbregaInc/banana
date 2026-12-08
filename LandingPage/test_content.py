@@ -18,6 +18,28 @@ draft = false
 A paragraph for the publishing fixture.
 '''
 
+REPO = Path(__file__).resolve().parents[1]
+
+class ScriptHeaderTests(unittest.TestCase):
+    def test_every_script_run_with_uv_keeps_its_dependency_header(self):
+        """A `# /// script` block is how `uv run` finds a script's packages; it is not a comment."""
+        scripts = []
+        for p in list((REPO/'LandingPage').glob('*.py')) + list((REPO/'tools').rglob('*.py')):
+            text = p.read_text(errors='ignore')
+            rel = p.relative_to(REPO).as_posix()
+            if text.startswith('#!/usr/bin/env -S uv run') or f'uv run {rel}' in text or f'uv run --locked {rel}' in text:
+                scripts.append(rel)
+                self.assertTrue('# /// script\n' in text, f'{rel} is run with uv run but has no dependency header')
+        self.assertIn('LandingPage/build_content.py', scripts)
+
+    def test_build_header_matches_its_lock(self):
+        header = (REPO/'LandingPage/build_content.py').read_text().split('# ///', 2)[1]
+        lock = (REPO/'LandingPage/build_content.py.lock').read_text()
+        for pin in ('markdown-it-py==4.0.0', 'markdownify==1.2.0'):
+            self.assertIn(pin, header)
+            name, version = pin.split('==')
+            self.assertIn(f'{{ name = "{name}", specifier = "=={version}" }}', lock)
+
 class PublishingTests(unittest.TestCase):
     def test_drafts_and_future_posts_are_not_in_html_rss_or_sitemap(self):
         with TemporaryDirectory() as temp:
@@ -47,6 +69,26 @@ class PublishingTests(unittest.TestCase):
             build(root/'site',content,TODAY,preview=True)
             page=(root/'site/blog/draft/index.html').read_text()
             self.assertIn('noindex,nofollow',page);self.assertIn('Local preview',page)
+    def test_a_listed_author_is_the_byline_and_the_schema_author(self):
+        with TemporaryDirectory() as temp:
+            root=Path(temp);content=root/'posts';content.mkdir()
+            (content/'authors.toml').write_text('["Noor Haddad"]\nid = "noor-haddad"\nurl = "https://plan.example/noor"\n')
+            (content/'post.md').write_text(SOURCE.replace('author = "Banana team"','author = "Noor Haddad"'))
+            build(root/'site',content,TODAY)
+            page=(root/'site/blog/post/index.html').read_text()
+            self.assertIn('By <a href="https://plan.example/noor">Noor Haddad</a>',page)
+            self.assertIn('"author": {"@id": "https://bananatheapp.com/about#noor-haddad"}',page)
+            self.assertNotIn('By <a href="/about#team">Banana team</a>',page)
+    def test_the_team_byline_still_links_to_the_about_page(self):
+        with TemporaryDirectory() as temp:
+            root=Path(temp);content=root/'posts';content.mkdir()
+            (content/'post.md').write_text(SOURCE)
+            build(root/'site',content,TODAY)
+            self.assertIn('By <a href="/about#team">Banana team</a>',(root/'site/blog/post/index.html').read_text())
+    def test_an_unlisted_author_fails(self):
+        with TemporaryDirectory() as temp:
+            p=Path(temp)/'post.md';p.write_text(SOURCE.replace('author = "Banana team"','author = "Someone Else"'))
+            with self.assertRaises(ValueError): read_post(p,TODAY)
     def test_missing_explicit_draft_state_and_bad_dates_fail(self):
         for text in [SOURCE.replace('draft = false',''), SOURCE.replace('updated = 2026-10-27','updated = 2026-10-26'), SOURCE.replace('updated = 2026-10-27','updated = 2026-10-28')]:
             with TemporaryDirectory() as temp:

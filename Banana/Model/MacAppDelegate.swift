@@ -1,13 +1,8 @@
 #if os(macOS)
 import AppKit
 
-/// The Mac's pushes: the Banana service says a Google calendar changed (`BananaAccount`). macOS
-/// delivers push registration and pushes only to an application delegate. Without push on the
-/// Mac's App ID registration fails quietly, and the calendar poll carries on as before.
 final class MacAppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
-    /// `--appearance light|dark`: this launch in that appearance whatever the system's, before
-    /// any window is up (the store captures are light, as the phone's are).
     func applicationWillFinishLaunching(_ notification: Notification) {
         let arguments = ProcessInfo.processInfo.arguments
         guard let flag = arguments.firstIndex(of: "--appearance"), arguments.indices.contains(flag + 1) else { return }
@@ -16,9 +11,8 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        PlatformAppIcon.restoreDockIcon()
         #if DEBUG
-        // Isolated fixtures must never update their own executable or start live services.
-        // In a direct Debug build the project version may be below the public feed's version.
         let arguments = ProcessInfo.processInfo.arguments
         if MailKeyDriver.requested || arguments.contains("--ui-audit") || arguments.contains("--snapshot-app-store") { return }
         #endif
@@ -32,11 +26,8 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         #endif
         guard BananaService.isAvailable else { return }
         NSApplication.shared.registerForRemoteNotifications()
-        // At launch too, not only when the Mac is switched to: a Mac opened in the background, or
-        // left running for days without a click, still joins the account and keeps its watches.
         MainActor.assumeIsolated {
             BananaAccount.shared.start()
-            // The data platform's engine, unless `--no-space-sync` (`SpaceSyncFlag`).
             SpaceSyncLaunch.startIfAsked()
         }
     }

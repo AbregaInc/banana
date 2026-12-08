@@ -143,7 +143,6 @@ private struct MailRemovalReviewView: View {
     }
 }
 
-/// Reuses the existing cached message cards without composing or triage actions.
 private struct MailRemovalPreview: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var reader: MailReaderModel

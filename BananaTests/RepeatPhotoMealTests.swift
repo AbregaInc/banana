@@ -2,8 +2,6 @@ import CoreGraphics
 import Vision
 import XCTest
 
-/// A meal you've had before, from its photo (docs/design/MEAL-LEARNING.md §4). The prints here
-/// are made up: short vectors whose straight-line distances are easy to read.
 final class RepeatPhotoMealTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
     private let day: TimeInterval = 86_400
@@ -15,8 +13,6 @@ final class RepeatPhotoMealTests: XCTestCase {
         return (entry, prints)
     }
 
-    // MARK: Distance
-
     func testDistanceIsStraightLine() {
         XCTAssertEqual(RepeatPhotoMeal.distance([0, 0], [0.3, 0.4]), 0.5, accuracy: 1e-6)
         XCTAssertEqual(RepeatPhotoMeal.distance([1, 2, 3], [1, 2, 3]), 0)
@@ -27,15 +23,11 @@ final class RepeatPhotoMealTests: XCTestCase {
 
     func testEveryPhotoOfEachMealNeedsACounterpart() {
         let stew: [Float] = [0, 0], salad: [Float] = [1, 0]
-        // The stew alone against a meal of the stew and a salad: the salad has nothing near it.
         XCTAssertEqual(RepeatPhotoMeal.mealDistance([stew], [stew, salad]), 1, accuracy: 1e-6)
         XCTAssertEqual(RepeatPhotoMeal.mealDistance([stew, salad], [salad, stew]), 0, accuracy: 1e-6)
         XCTAssertEqual(RepeatPhotoMeal.mealDistance([[0.1, 0]], [stew]), 0.1, accuracy: 1e-6)
     }
 
-    // MARK: The words offered
-
-    /// The same breakfast again: what was said for it last time fills "What was this?" in a tap.
     func testTheWordsOfferedAreWhatWasSaidThenItsName() {
         var oats = meal("Oats with berries", daysAgo: 1, prints: [[0, 0]]).meal
         oats.note = "  oatmeal, blueberries and a flat white\n"
@@ -46,9 +38,6 @@ final class RepeatPhotoMealTests: XCTestCase {
         XCTAssertNil(RepeatPhotoMeal.suggestedWords(oats), "nothing to offer")
     }
 
-    /// The replay of 14 Oct 2026: his yogurt breakfast four times under four names, 0.53–0.60
-    /// from itself and 0.73 from the nearest other meal. Copying numbers stays strict — the other
-    /// breakfasts count as different meals — but the words are offered.
     func testTheSameBreakfastUnderOtherNamesIsOfferedItsWords() {
         func said(_ name: String, _ note: String, daysAgo: Double, _ print: [Float]) -> (meal: MealEntry, prints: [[Float]]) {
             var entry = meal(name, daysAgo: daysAgo, prints: [print])
@@ -66,11 +55,9 @@ final class RepeatPhotoMealTests: XCTestCase {
         XCTAssertNil(RepeatPhotoMeal.match([[0, 0]], candidates: [monday, bowl, eggs], now: now),
                      "for its numbers the bowl is another meal, 0.603 against 0.528")
         XCTAssertEqual(RepeatPhotoMeal.suggestion([[0, 0]], candidates: candidates, now: now), "Yogurt, granola, and berries")
-        // Nothing near enough, nothing offered.
         XCTAssertNil(RepeatPhotoMeal.suggestion([[5, 5]], candidates: candidates, now: now))
     }
 
-    /// Said alike is about the foods, not the meal's word or a shared vegetable.
     func testMealsSaidAlike() {
         func said(_ name: String, _ note: String) -> MealEntry {
             var entry = meal(name, daysAgo: 1, prints: [[0, 0]]).meal
@@ -84,8 +71,6 @@ final class RepeatPhotoMealTests: XCTestCase {
         XCTAssertFalse(RepeatPhotoMeal.sameKind(said("Lunch", "tomato soup"), said("Dinner", "lentil curry")),
                        "a meal's word in common is nothing")
     }
-
-    // MARK: Matching
 
     func testAPhotoCloseToALoggedMealProposesIt() {
         let oats = meal("Oats", daysAgo: 3, prints: [[0.2, 0]])
@@ -105,20 +90,15 @@ final class RepeatPhotoMealTests: XCTestCase {
         let broccoliGnocchi = meal("Gnocchi", daysAgo: 4, prints: [[0, 0.32]])
         XCTAssertNil(RepeatPhotoMeal.match([[0, 0]], candidates: [broccoliChicken, broccoliGnocchi], now: now),
                      "0.30 isn't clearly closer than 0.32")
-        // Clearly closer, it is.
         let farther = meal("Gnocchi", daysAgo: 4, prints: [[0, 0.5]])
         XCTAssertEqual(RepeatPhotoMeal.match([[0, 0]], candidates: [broccoliChicken, farther], now: now)?.meal.id,
                        broccoliChicken.meal.id)
     }
 
-    /// The two measured cases the ratio sits between (see `RepeatPhotoMeal.ratio`).
     func testTheRealRepeatIsProposedAndTheLookAlikeDinnerIsNot() {
-        // The stew again at dinner: 0.574 from its lunch, the next different food 0.753 away.
         let stew = meal("Bean and seafood stew", daysAgo: 0.25, prints: [[0.574, 0]])
         let orangeChicken = meal("Orange chicken", daysAgo: 2, prints: [[0, 0.753]])
         XCTAssertEqual(RepeatPhotoMeal.match([[0, 0]], candidates: [stew, orangeChicken], now: now)?.meal.id, stew.meal.id)
-        // Chicken, broccolini and potatoes at lunch against chicken, broccoli and gnocchi that
-        // evening: 0.579, with the next different meal at 0.690. Alike, and not the same meal.
         let gnocchiDinner = meal("Chicken with broccoli and gnocchi", daysAgo: 0.25, prints: [[0.579, 0]])
         let riceDinner = meal("Chicken with broccoli and rice", daysAgo: 1, prints: [[0, 0.690]])
         XCTAssertNil(RepeatPhotoMeal.match([[0, 0]], candidates: [gnocchiDinner, riceDinner], now: now),
@@ -143,7 +123,7 @@ final class RepeatPhotoMealTests: XCTestCase {
         let empty = meal("Oats", daysAgo: 1, prints: [[0.05, 0]], items: 0)
         let old = meal("Oats", daysAgo: 121, prints: [[0.05, 0]])
         var missing = meal("Oats", daysAgo: 1, prints: [[0.05, 0]])
-        missing.meal.photoIDs.append(UUID())   // a second photo not on this device
+        missing.meal.photoIDs.append(UUID())
         let noPhotos = (meal: MealEntry(date: now, items: [MealItem(name: "Oats", serving: "", macros: .init(calories: 1))]),
                         prints: [[Float]]())
         XCTAssertNil(RepeatPhotoMeal.match([[0, 0]], candidates: [empty, old, missing, noPhotos], now: now))
@@ -165,8 +145,6 @@ final class RepeatPhotoMealTests: XCTestCase {
         b.name = "breakfast  bowl"
         XCTAssertTrue(RepeatPhotoMeal.sameMeal(a, b), "the same name")
     }
-
-    // MARK: The proposal
 
     func testTheProposalCopiesTheMealWithNewIDs() {
         var calendar = Calendar(identifier: .gregorian)
@@ -211,8 +189,6 @@ final class RepeatPhotoMealTests: XCTestCase {
         XCTAssertEqual(RepeatPhotoMeal.mealWord(at: at(23), calendar: calendar), "meal")
     }
 
-    // MARK: Not the same
-
     func testNotTheSameEstimatesItFresh() {
         let past = MealEntry(items: [MealItem(name: "Oats", serving: "", macros: .init(calories: 300))], photoIDs: [UUID()])
         let item = MealInboxItem(eatenAt: now, photos: [MealPhotoRef()], state: .proposed, origin: .scanned,
@@ -249,7 +225,6 @@ final class RepeatPhotoMealTests: XCTestCase {
     }
 }
 
-/// The prints' cache: one file per photo and revision, kept only on this device.
 final class MealPhotoPrintsTests: XCTestCase {
     private var directory: URL!
 
@@ -266,7 +241,6 @@ final class MealPhotoPrintsTests: XCTestCase {
         let id = UUID()
         await prints.store([0.25, -0.5, 1], id)
         XCTAssertTrue(prints.url(id).lastPathComponent.hasSuffix(".r\(MealPhotoPrints.revision).print"))
-        // A fresh cache reads it from disk, without the photo.
         let again = MealPhotoPrints(directory: directory)
         let read = await again.prints([id: directory.appendingPathComponent("no-such-photo.jpg")])
         XCTAssertEqual(read[id], [0.25, -0.5, 1])
@@ -292,8 +266,6 @@ final class MealPhotoPrintsTests: XCTestCase {
         XCTAssertNil(stillGone)
     }
 
-    /// Vision's print of a drawn plate, if this machine makes one (the Simulator may not): its
-    /// distance must be what Vision itself computes, since the threshold was measured with it.
     func testDistanceAgreesWithVision() throws {
         func plate(_ food: CGColor, _ shift: CGFloat) -> CGImage {
             let context = CGContext(data: nil, width: 400, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
@@ -324,7 +296,6 @@ final class MealPhotoPrintsTests: XCTestCase {
         XCTAssertEqual(MealPhotoPrints.make(images[0])?.count, a.count)
     }
 
-    /// Their words win over a look-alike photo.
     func testWordsThatDisagreeKeepThePhotoFromBeingCopied() {
         let pasta = MealEntry(items: [MealItem(name: "Penne arrabbiata", serving: "", macros: .init(calories: 600))],
                               name: "Pasta night")

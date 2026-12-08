@@ -1,6 +1,5 @@
 import { feedLink } from './feed-link.js';
 import { feedGuide, feedReference } from './feed-guide.js';
-// Connection credentials stay in this page's memory. Listings never return them again.
 
 const scopeName = policy => [
   ...Object.entries(policy.sections).filter(([, on]) => on).map(([key]) => ({ personalPlan: 'Routines & reminders', workouts: 'Workouts', health: 'Health trends', nutrition: 'Food', taken: 'Taken', notes: 'Notes', listening: 'Listening' })[key]),
@@ -45,7 +44,6 @@ export function shareFeedControls({ request, escape: esc, notice }) {
 
     function draw() {
       if (!alive()) return;
-      // Native disclosure state and keyboard position survive metadata/response refreshes.
       for(const panel of element.querySelectorAll('details[data-feed-panel]'))(state.panels??={})[panel.dataset.feedPanel]=panel.open;
       const active=element.contains(document.activeElement)?document.activeElement:null;
       const focus = ['[data-feed-url]', '[data-feed-images]', '[data-feed-export-cancel]', '[data-feed-response]']
@@ -202,7 +200,6 @@ export function shareFeedControls({ request, escape: esc, notice }) {
       try {
         const created = await json(base, 'POST', { name, ...(policy ? { policy: policy() } : {}) });
         if (epoch !== credentialEpoch) return;
-        // Preserve the one-time result even if navigation removes this view during the request.
         secrets.set(base, created);
         state.selectedTypes = null;
         await refreshManifest(created);

@@ -1,7 +1,5 @@
 import XCTest
 
-/// What you said a meal was can be changed after it's estimated: tap the words, change them, and
-/// it's estimated again — with Undo putting back the words and the estimate it had.
 final class MealWordsUITest: XCTestCase {
     func testChangingTheWordsEstimatesItAgainAndUndoPutsItBack() {
         let app = XCUIApplication()
@@ -23,7 +21,6 @@ final class MealWordsUITest: XCTestCase {
 
         let changed = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "lamb curry and rice")).firstMatch
         XCTAssertTrue(changed.waitForExistence(timeout: 5), "estimating again, with the new words\n\(app.debugDescription)")
-        // The toast shows in the sheet and in the app beneath it: the one that can be tapped.
         XCTAssertTrue(app.buttons["toast.undo"].firstMatch.waitForExistence(timeout: 2))
         let undo = app.buttons.matching(identifier: "toast.undo").allElementsBoundByIndex.first { $0.isHittable }
             ?? app.buttons["toast.undo"].firstMatch

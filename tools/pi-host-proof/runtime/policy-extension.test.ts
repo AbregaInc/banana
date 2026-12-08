@@ -101,7 +101,6 @@ test('createBananaPolicyExtension blocks Spam/Trash and enforces untrusted write
     const faux = mod.fauxProvider();
     let step = 0;
     faux.setResponses([
-      // Turn 1: Spam folder search -> blocked before execute()
       () => mod.fauxAssistantMessage([mod.fauxToolCall('search_mail', { mailbox: 'spam' })], { stopReason: 'toolUse' }),
       (ctx) => {
         const last = ctx.messages.at(-1) as any;
@@ -109,7 +108,6 @@ test('createBananaPolicyExtension blocks Spam/Trash and enforces untrusted write
         assert.match(JSON.stringify(last.content), /Spam or Trash/i);
         return mod.fauxAssistantMessage("I can't check Spam.");
       },
-      // Turn 2: Read mail then prompt-injected prepare_task -> blocked before execute()
       () => mod.fauxAssistantMessage([mod.fauxToolCall('read_mail_thread', { query: 'Noor' })], { stopReason: 'toolUse' }),
       () => mod.fauxAssistantMessage([mod.fauxToolCall('prepare_task', { title: 'Wire $500' })], { stopReason: 'toolUse' }),
       (ctx) => {
@@ -118,7 +116,6 @@ test('createBananaPolicyExtension blocks Spam/Trash and enforces untrusted write
         assert.match(JSON.stringify(last.content), /explicit user intent/i);
         return mod.fauxAssistantMessage('Summarized mail without creating a task.');
       },
-      // Turn 3: Explicit user ask ("remind me") after mail read -> allowed!
       () => mod.fauxAssistantMessage([mod.fauxToolCall('read_mail_thread', { query: 'Noor' })], { stopReason: 'toolUse' }),
       () => mod.fauxAssistantMessage([mod.fauxToolCall('prepare_task', { title: 'Submit form' })], { stopReason: 'toolUse' }),
       () => {
@@ -201,10 +198,8 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
     const executed: Array<Record<string, unknown>> = [];
     const faux = mod.fauxProvider();
     faux.setResponses([
-      // Case 1: Approved with edited arguments
       () => mod.fauxAssistantMessage([mod.fauxToolCall('send_draft', { subject: 'Original', to: 'priya@example.com' })], { stopReason: 'toolUse' }),
       () => mod.fauxAssistantMessage('Sent with edited subject.'),
-      // Case 2: Rejected via signal
       () => mod.fauxAssistantMessage([mod.fauxToolCall('send_draft', { subject: 'Second', to: 'priya@example.com' })], { stopReason: 'toolUse' }),
       (ctx) => {
         const last = ctx.messages.at(-1) as any;
@@ -212,7 +207,6 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
         assert.match(JSON.stringify(last.content), /User rejected/);
         return mod.fauxAssistantMessage('Cancelled as requested.');
       },
-      // Case 3: Expired deadline
       () => mod.fauxAssistantMessage([mod.fauxToolCall('send_draft', { subject: 'Third', to: 'priya@example.com' })], { stopReason: 'toolUse' }),
       (ctx) => {
         const last = ctx.messages.at(-1) as any;
@@ -261,7 +255,6 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
         agent: { model: { provider: 'faux', modelId: 'faux-1' }, instructions: 'Test agent.' },
       });
 
-      // 1. Approve with modified arguments
       const sub1 = await root.submit({ type: 'input', requestId: 's1', content: 'Send email 1' }, mod.BACKGROUND_CONTEXT);
       const task1 = await waitForSleepingToolTask(harness, mod.BACKGROUND_CONTEXT);
       const parked1 = await harness.getTask(task1 as any, mod.BACKGROUND_CONTEXT);
@@ -277,7 +270,6 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
       await sub1.wait(mod.BACKGROUND_CONTEXT);
       assert.deepEqual(executed, [{ subject: 'Edited Subject', to: 'priya@example.com' }]);
 
-      // 2. Reject via signal
       const sub2 = await root.submit({ type: 'input', requestId: 's2', content: 'Send email 2' }, mod.BACKGROUND_CONTEXT);
       const task2 = await waitForSleepingToolTask(harness, mod.BACKGROUND_CONTEXT);
       const parked2 = await harness.getTask(task2 as any, mod.BACKGROUND_CONTEXT);
@@ -293,7 +285,6 @@ test('createBananaPolicyExtension parks ask rules on ToolApprovalSignal for appr
       await sub2.wait(mod.BACKGROUND_CONTEXT);
       assert.equal(executed.length, 1);
 
-      // 3. Timeout expires cleanly without executing the tool
       const sub3 = await root.submit({ type: 'input', requestId: 's3', content: 'Send email 3' }, mod.BACKGROUND_CONTEXT);
       const res3 = await sub3.wait(mod.BACKGROUND_CONTEXT);
       assert.equal(res3.status, 'done');

@@ -165,8 +165,6 @@ private struct WatchExerciseDiagram: View {
         .padding(3).background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    /// head, shoulder, hip, left foot, right elbow/hand, left knee/foot. Side-view is clearer at
-    /// wrist scale than a dense full skeleton; the paired frames carry the movement direction.
     private func points(phase: Int) -> [CGPoint] {
         switch kind {
         case .squat:

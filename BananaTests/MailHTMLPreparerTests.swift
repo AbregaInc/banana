@@ -1,6 +1,37 @@
 import XCTest
 
 final class MailHTMLPreparerTests: XCTestCase {
+    #if canImport(libxml2)
+    func testFormattingMatchesTheHTMLParserAcrossLargeBodies() throws {
+        let parts = ["<p>  Text  across <strong>bold <em>and italic</em></strong> words  </p>",
+                     "<p><b>Separate</b><b>bold</b> and <a href='mailto:team@plan.example'> mail </a>.</p>",
+                     "<p>  </p><p>Tabs\t and\nnewlines and nonbreaking\u{00A0}spaces. 🌿</p>",
+                     "<p>1. First</p><p>2. Second</p><p>Details:</p><p>Here</p>",
+                     "<p>Go <a href='https://plan.example/path'> https://plan.example/a/really/long/path/for/the/link/to/be/shortened </a>.</p>",
+                     "<p>Mixed label <span>across</span> a span and <a href='https://plan.example/'>other link</a>.</p>"]
+        let body = String(repeating: parts.joined(), count: 180) + "<p>uNsUbScRiBe</p>"
+        func run(_ content: String) throws -> (MailPreparedBody, [String]) {
+            var phases: [String] = []
+            let value = try MailHTMLPreparer.prepare(plain: nil, html: "<html><body>" + content + "</body></html>") {
+                key, _ in phases.append(key)
+            }
+            return (value, phases)
+        }
+        let original = try run("<!-- use the HTML parser -->" + body)
+        let actual = try run(body)
+        XCTAssertTrue(actual.1.contains("paragraphParser"))
+        XCTAssertFalse(original.1.contains("paragraphParser"))
+        XCTAssertEqual(actual.0, original.0)
+        for trailing in ["<p><b/>continues</p>", "<p title='hidden'>label</p>", "<p>a &amp; b</p>",
+                         "<p>wrong nesting <strong><i>words</strong></i></p>", "<table><tr><td>cell</td></tr></table>",
+                         "<p><a href='javascript:void(0)'>label</a></p>"] {
+            let fallback = try run(body + trailing)
+            XCTAssertFalse(fallback.1.contains("paragraphParser"), trailing)
+            XCTAssertEqual(fallback.0, try run("<!-- ordinary -->" + body + trailing).0, trailing)
+        }
+    }
+    #endif
+
     private func text(_ prepared: MailPreparedBody) -> String { prepared.text.blocks.map { $0.runs.map(\.text).joined() }.joined(separator: "\n") }
     func testPlainTextIsLiteralAndKeepsLineBreaks() throws {
         let prepared = try MailHTMLPreparer.prepare(plain: "Hello\n<script>literal</script>", html: nil)
@@ -99,21 +130,17 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertNil(runs.first { $0.text == "Ctrl" }?.link)
     }
     func testDeepNestingIsReadFlat() throws {
-        // Deeper than the walk recurses: every word still shows, in order, its link kept (was tooComplex).
         let deep = String(repeating: "<div>", count: 300) + "<p>first <a href=\"https://example.com/a\">link</a></p><p>second<br>Third</p>"
             + String(repeating: "</div>", count: 300)
         let prepared = try MailHTMLPreparer.prepare(plain: nil, html: deep)
         XCTAssertEqual(text(prepared), "first link\nsecond\nThird")
         XCTAssertEqual(prepared.text.blocks.flatMap(\.runs).first { $0.text == "link" }?.link?.absoluteString, "https://example.com/a")
-        // Tables in tables, as newsletters nest them: twenty levels down.
         let nested = String(repeating: "<table><tr><td>", count: 20) + "Deep words" + String(repeating: "</td></tr></table>", count: 20)
         XCTAssertEqual(text(try MailHTMLPreparer.prepare(plain: nil, html: nested)), "Deep words")
-        // Depth alone never swaps the HTML for the plain part: the HTML is still read.
         XCTAssertEqual(text(try MailHTMLPreparer.prepare(plain: "Plain version", html: nested)), "Deep words")
     }
 
     func testManySmallTagsAreCountedBeforeParsing() throws {
-        // Under the byte limit but past the tag limit: the plain part, never a parse of it all.
         let many = String(repeating: "<b>", count: MailHTMLPreparer.maximumTags + 10)
         XCTAssertLessThan(many.utf8.count, MailHTMLPreparer.maximumBytes)
         XCTAssertNotNil(MailHTMLPreparer.cutAtTagLimit(many))
@@ -121,8 +148,6 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertEqual(text(try MailHTMLPreparer.prepare(plain: "Plain version", html: many)), "Plain version")
         XCTAssertThrowsError(try MailOriginalDocument.prepare(many))
     }
-
-    // MARK: Data tables, lists written as text, soft breaks (problem reports, Nov 2026)
 
     private func table(_ prepared: MailPreparedBody) -> MailTable? {
         prepared.text.blocks.lazy.compactMap { if case .table(let table) = $0.kind { return table }; return nil }.first
@@ -152,7 +177,6 @@ final class MailHTMLPreparerTests: XCTestCase {
                        [["Number", "This week", "Last week"], ["Net cash", "$3,261", "$8,169"], ["Purchases", "8", "6 (\u{25B2} 2)"]])
         XCTAssertEqual(grid.rows[0].map(\.header), [true, true, true])
         XCTAssertEqual(grid.rows[1][1].runs.first?.link?.absoluteString, "https://example.com/c")
-        // Its text (search, quoting) is a row to a line.
         XCTAssertTrue(text(prepared).contains("Net cash\u{2003}\u{2003}$3,261\u{2003}\u{2003}$8,169"))
         XCTAssertEqual(blockTexts(prepared).first, "Key numbers")
         XCTAssertEqual(blockTexts(prepared).last, "After")
@@ -185,7 +209,6 @@ final class MailHTMLPreparerTests: XCTestCase {
     }
 
     func testLayoutTablesStayText() throws {
-        // One row of links, a single column, cells holding layout, mostly empty cells.
         let row = "<table><tr><th><a href=\"https://example.com/a\">Preferences</a></th><th>Online version</th></tr></table>"
         let column = "<table><tr><td>Hello</td></tr><tr><td>World</td></tr></table>"
         let layout = "<table><tr><td><h2>Title</h2></td><td>x</td></tr><tr><td>a</td><td>b</td></tr></table>"
@@ -226,20 +249,16 @@ final class MailHTMLPreparerTests: XCTestCase {
     }
 
     func testListsWrittenAsTextBecomeLists() throws {
-        // A marker in one block, its words in the next.
         let split = try MailHTMLPreparer.prepare(plain: nil, html: "<div>1.</div><div>First thing</div><div>2.</div><div>Second thing</div>")
         XCTAssertEqual(split.text.blocks.map(\.kind), [.item(ordered: true, depth: 0, number: 1), .item(ordered: true, depth: 0, number: 2)])
         XCTAssertEqual(blockTexts(split), ["First thing", "Second thing"])
-        // Lines that start with markers, broken in one paragraph or in several.
         let lines = try MailHTMLPreparer.prepare(plain: nil, html: "<p>a. Apples<br>b. Pears</p><p>&bull; One</p><p>&bull; Two</p>")
         XCTAssertEqual(lines.text.blocks.map(\.kind), Array(repeating: .item(ordered: false, depth: 0, number: nil), count: 4))
         XCTAssertEqual(blockTexts(lines), ["Apples", "Pears", "One", "Two"])
-        // Short lines after a sentence ending in a colon, until a sentence.
         let leadIn = try MailHTMLPreparer.prepare(plain: nil, html: "<p>Pages are not indexed for these reasons:</p>"
             + "<div><p>Alternate page with proper canonical tag</p><p>Duplicate, Google chose a different canonical</p></div>"
             + "<p>If any of these are not intentional, fix them.</p>")
         XCTAssertEqual(leadIn.text.blocks.map(\.kind), [.paragraph, .item(ordered: false, depth: 0, number: nil), .item(ordered: false, depth: 0, number: nil), .paragraph])
-        // Not lists: one numbered sentence, a colon followed by sentences, a year.
         let prose = try MailHTMLPreparer.prepare(plain: nil, html: "<p>1. is the loneliest number.</p><p>Here it is:</p><p>A sentence.</p><p>Another one.</p><p>2026.</p>")
         XCTAssertFalse(prose.text.blocks.contains { if case .item = $0.kind { return true }; return false })
     }
@@ -266,7 +285,6 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertEqual(prepared.text.blocks.flatMap(\.runs).filter { $0.link != nil }.map(\.text), ["Next"])
     }
 
-    /// Past the bounds a message still gets a body, once: never a failure that every pull retries.
     func testInputAndNestingBoundsDegradeToTextInsteadOfFailing() throws {
         let max = MailHTMLPreparer.maximumBytes
         let long = try MailHTMLPreparer.prepare(plain: String(repeating: "é", count: max), html: nil)
@@ -389,8 +407,6 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertTrue(MailOriginalDocument.page(fragment, remoteImages: true, embedded: true)
             .contains("img-src banana-mail-image: https:;"))
     }
-    // MARK: Renderer climb fixtures (synthetic: each reproduces a pattern, none is a real message)
-
     private func blockTexts(_ prepared: MailPreparedBody) -> [String] { prepared.text.blocks.map { $0.runs.map(\.text).joined() } }
 
     func testPreviewLinePaddingAndHiddenTextAreNotShown() throws {
@@ -405,6 +421,15 @@ final class MailHTMLPreparerTests: XCTestCase {
         let html = "<table><tr><td>\n   <p>\u{00A0} One \n  two\u{00A0}\u{00A0}three  </p>\n</td></tr></table><div>   </div><p><br><br>Four<br><br><br>Five<br></p>"
         let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
         XCTAssertEqual(blockTexts(prepared), ["One two three", "Four", "Five"])
+    }
+
+    func testNormalizedPrefixesKeepTheirUnicodeScalarsAndSpaceBoundary() {
+        let prefix = "中文 e\u{0301} العربية"
+        for suffix in ["  next", " \u{200B} next", "\u{00A0}\t next", " \u{0000}\nnext"] {
+            XCTAssertEqual(Array(MailHTMLPreparer.collapse(prefix + suffix).unicodeScalars),
+                           Array((prefix + " next").unicodeScalars))
+        }
+        XCTAssertEqual(Array(MailHTMLPreparer.collapse(prefix).unicodeScalars), Array(prefix.unicodeScalars))
     }
 
     func testFloatedLabelAndValueShareALine() throws {
@@ -607,8 +632,6 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertNil(none.quoteStartsAt)
     }
 
-    /// Preparation parses a message as a document (one bulk pass) rather than a body fragment: what
-    /// a document puts in its head never reaches the text, and the body reads as it did.
     func testDocumentHeadNeverReachesTheText() throws {
         let document = "<!DOCTYPE html><html><head><title>Subject line</title><style>p{color:red}</style><meta charset=utf-8>"
             + "<base href='https://example.com'><link rel=stylesheet href=x.css></head><body><p>Hello <b>there</b></p><p>Bye</p></body></html>"
@@ -644,5 +667,72 @@ final class MailHTMLPreparerTests: XCTestCase {
             attachment.lifetime = .keepAlways; add(attachment)
         }
         try budget.finish()
+    }
+
+    func testWholeBlockTrackedCardProseUnlinksWhenShortTitleOnSameHostIsNearby() throws {
+        let html = """
+        <p><a href="https://track.plan.example/r/111?id=title"><b>Weekend Schedule Overview</b></a></p>
+        <p><a href="https://track.plan.example/r/222?id=sub"><i>Two hours across three sessions starting Friday</i></a></p>
+        <p><a href="https://track.plan.example/r/333?id=body">This long multi-sentence summary paragraph is wrapped completely inside its own per-block tracking link rather than sharing the title href, and should still read as normal plain prose rather than a wall of blue underlined text.</a></p>
+        <p>Inline <a href="https://track.plan.example/r/444?id=inline">phrase links that span twenty-four characters</a> stay underlined inside mixed prose.</p>
+        <p><a href="https://other.plan.example/standalone">This standalone long link has no nearby short title on its host so it remains clickable for the reader.</a></p>
+        <p><a href="https://track.plan.example/r/555?id=btn1"><b>Open Weekly Plan</b></a></p>
+        <p><a href="https://track.plan.example/r/666?id=btn2"><b>Review Pending Tasks</b></a></p>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let blocks = prepared.text.blocks
+        XCTAssertEqual(blocks.count, 7)
+        XCTAssertNotNil(blocks[0].runs.first?.link, "Title stays linked")
+        XCTAssertNil(blocks[1].runs.first?.link, "Tracked italic subtitle after bold title is unlinked")
+        XCTAssertNil(blocks[2].runs.first?.link, "Tracked long description near short title is unlinked")
+        XCTAssertEqual(blocks[3].runs.filter { $0.link != nil }.count, 1, "Inline mixed-prose link stays linked")
+        XCTAssertNotNil(blocks[4].runs.first?.link, "Standalone long link without nearby title stays linked")
+        XCTAssertNotNil(blocks[5].runs.first?.link)
+        XCTAssertNotNil(blocks[6].runs.first?.link, "Consecutive short action titles stay linked")
+    }
+
+    func testLinkedMetricCardSeriesCompactsIntoLabeledBulletItems() throws {
+        let html = """
+        <p>Weekly metrics</p>
+        <div><a href="https://metrics.plan.example/sessions">Total sessions</a></div>
+        <div><a href="https://metrics.plan.example/sessions">14</a></div>
+        <div><a href="https://metrics.plan.example/sessions">-12.5%</a></div>
+        <div><a href="https://metrics.plan.example/errors">Client errors</a></div>
+        <div><a href="https://metrics.plan.example/errors">0%</a><a href="https://metrics.plan.example/errors"> of sessions</a></div>
+        <div><a href="https://metrics.plan.example/errors">+0%</a></div>
+        <p>Notes</p>
+        <p><a href="https://metrics.plan.example/open">View full dashboard</a></p>
+        <p><a href="https://metrics.plan.example/open">2026</a></p>
+        <p>Click to unsubscribe</p>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let items = prepared.text.blocks.filter { if case .item = $0.kind { return true }; return false }
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].runs.map(\.text).joined(), "Total sessions\u{2003}\u{2003}14\u{2003}-12.5%")
+        XCTAssertEqual(items[0].runs.filter { $0.link != nil }.map(\.text), ["Total sessions"])
+        XCTAssertEqual(items[1].runs.map(\.text).joined(), "Client errors\u{2003}\u{2003}0% of sessions\u{2003}+0%")
+        XCTAssertEqual(items[1].runs.filter { $0.link != nil }.map(\.text), ["Client errors"])
+        XCTAssertTrue(prepared.text.blocks.contains { $0.runs.map(\.text).joined() == "View full dashboard" })
+    }
+
+    func testSmallUnlinkedRemoteIconsAndFooterBadgeStripAreOmittedWhileCidRemains() throws {
+        let html = """
+        <p><img src="https://img.example.com/small-logo.png" width="64" height="36" alt="Small Chrome Logo"></p>
+        <p>Main article summary paragraph for the reader.</p>
+        <p>Additional context paragraph for the reader.</p>
+        <p><img src="cid:content-photo@plan.example" width="50" height="34" alt="Inline CID Photo"></p>
+        <p><img src="https://img.example.com/banner.png" width="320" height="80" alt="Feature Banner"></p>
+        <p>Stay connected</p>
+        <p><a href="https://social.example/1"><img src="https://img.example.com/s1.png" width="120" height="38" alt="social"></a></p>
+        <p><a href="https://social.example/2"><img src="https://img.example.com/s2.png" width="120" height="38" alt="social"></a></p>
+        <p><a href="https://social.example/3"><img src="https://img.example.com/s3.png" width="120" height="38" alt="social"></a></p>
+        <p>You are subscribed to weekly updates. <a href="https://plan.example/unsub">Unsubscribe</a></p>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        let keptPictures = pictures(prepared)
+        XCTAssertEqual(keptPictures.map(\.alt), ["Inline CID Photo", "Feature Banner"])
+        XCTAssertFalse(blockTexts(prepared).contains("Small Chrome Logo"))
+        XCTAssertEqual(prepared.text.blocks.last?.kind, .fineprint)
+        XCTAssertEqual(prepared.text.blocks.dropLast().last?.kind, .fineprint, "Social prompt above stripped footer badges joins fineprint")
     }
 }

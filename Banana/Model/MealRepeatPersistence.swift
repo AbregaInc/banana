@@ -2,7 +2,6 @@
 import Foundation
 import Darwin
 
-/// Large encoding/writes happen before commit; the main actor only swaps one prepared file.
 enum MealRepeatPersistence {
     static func cleanAbandonedStages(beside url: URL, before cutoff: Date = Date()) {
         let parent = url.deletingLastPathComponent()

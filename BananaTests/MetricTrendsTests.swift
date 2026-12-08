@@ -1,23 +1,19 @@
 import XCTest
 
-/// Trends compare like with like: finished days against the same number of finished days
-/// before them, per day — never a week that's under way against a whole one.
 final class MetricTrendsTests: XCTestCase {
     private var calendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = TimeZone(identifier: "America/New_York")!
-        c.firstWeekday = 2   // Monday
+        c.firstWeekday = 2
         return c
     }()
 
-    /// Tuesday 29 September 2026, 3 pm.
     private var now: Date { day(29, hour: 15) }
 
     private func day(_ d: Int, month: Int = 9, hour: Int = 0) -> Date {
         calendar.date(from: DateComponents(year: 2026, month: month, day: d, hour: hour))!
     }
 
-    /// One value a day for `count` days ending the day before `end` (then `today` for today).
     private func daily(_ count: Int, endingBefore end: Date, today: Double? = nil, _ value: (Int) -> Double) -> [MetricPoint] {
         var points = (0..<count).map { i in
             MetricPoint(date: calendar.date(byAdding: .day, value: i - count, to: end)!, value: value(i))
@@ -34,8 +30,6 @@ final class MetricTrendsTests: XCTestCase {
         XCTAssertEqual(spans.previous.end, day(22))
     }
 
-    /// The bug this replaces: a week under way against finished days always read as a fall.
-    /// 1,000 steps a day the week before, 1,200 a day last week, and 300 so far today.
     func testTotalsCompareFinishedDaysPerDayAndLeaveTodayOut() {
         let steps = daily(14, endingBefore: day(29), today: 300) { $0 < 7 ? 1_000 : 1_200 }
         let spans = MetricTrends.spans(window: .week, calendar: calendar, now: now)
@@ -49,10 +43,7 @@ final class MetricTrendsTests: XCTestCase {
         XCTAssertEqual(trend.today, 300)
     }
 
-    /// A rest day has no exercise recorded — it counts as none done. Before the series starts
-    /// there's simply no data, which mustn't drag the average down.
     func testADayWithNothingCountsAsNothingButOnlyOnceDataStarts() {
-        // Exercise on 4 of the last 7 days, 60 min each; data started 3 days into the window before.
         var exercise = daily(4, endingBefore: day(29)) { _ in 60 }
         exercise += daily(4, endingBefore: day(22)) { _ in 30 }
         let spans = MetricTrends.spans(window: .week, calendar: calendar, now: now)
@@ -63,7 +54,6 @@ final class MetricTrendsTests: XCTestCase {
     }
 
     func testReadingsCompareAsTheirMean() {
-        // Resting heart rate, read on only some days.
         let rhr = [MetricPoint(date: day(16), value: 60), MetricPoint(date: day(20), value: 62),
                    MetricPoint(date: day(24), value: 57), MetricPoint(date: day(27), value: 57)]
         let spans = MetricTrends.spans(window: .week, calendar: calendar, now: now)
@@ -86,7 +76,6 @@ final class MetricTrendsTests: XCTestCase {
         XCTAssertNil(trend.isBetter)
     }
 
-    /// A month you've paged back to is finished: August against July, per day.
     func testAPastPeriodComparesWithTheOneBefore() {
         let august = RhythmPeriod(granularity: .month, offset: -1)
         let spans = MetricTrends.spans(for: august, calendar: calendar, now: now)
@@ -112,11 +101,8 @@ final class MetricTrendsTests: XCTestCase {
                                          bucketDays: TrendWindow.quarter.chartBucketDays, calendar: calendar)
         XCTAssertEqual(chart.current.map(\.day), Array(stride(from: 0, to: 90, by: 7)))
         XCTAssertEqual(chart.previous.count, chart.current.count, "the two windows line up point for point")
-        // Days 90…96 of the series (0-based) fall in the current window's first week.
         XCTAssertEqual(chart.current[0].value, 93, accuracy: 0.01)
     }
-
-    // MARK: - Workouts: this period so far against the same stretch of the last
 
     func testAWeekUnderWayIsSetAgainstLastWeekUpToNow() {
         let span = PeriodPace.comparison(for: RhythmPeriod(granularity: .week), calendar: calendar, now: now)
@@ -131,14 +117,11 @@ final class MetricTrendsTests: XCTestCase {
     }
 
     func testAMonthUnderWayStopsAtTheEndOfAShorterMonth() {
-        // 31 March 3 pm against February (28 days): all of February, no further.
         let march31 = calendar.date(from: DateComponents(year: 2026, month: 3, day: 31, hour: 15))!
         let span = PeriodPace.comparison(for: RhythmPeriod(granularity: .month), calendar: calendar, now: march31)
         XCTAssertEqual(span.start, calendar.date(from: DateComponents(year: 2026, month: 2, day: 1)))
         XCTAssertEqual(span.end, calendar.date(from: DateComponents(year: 2026, month: 3, day: 1)))
     }
-
-    // MARK: - The Health cache on its way to the Mac
 
     func testTheSnapshotCompressesAndStillReadsTheOldPlainForm() throws {
         var trends = HealthTrends()
@@ -150,8 +133,6 @@ final class MetricTrendsTests: XCTestCase {
         XCTAssertEqual(HealthSnapshotCoding.unpack(json), json, "an older build's plain JSON still reads")
     }
 
-    /// The snapshot rides in the record's asset, outside the record's 1 MB; the payload only
-    /// says so. A record from before that still carries it inline.
     func testTheSnapshotIsReadFromTheAssetWhenThePayloadSaysSo() {
         let packed = Data("packed snapshot".utf8)
         XCTAssertEqual(HealthSnapshotCoding.snapshot(payload: HealthSnapshotCoding.inAsset, asset: { packed }), packed)
@@ -163,7 +144,6 @@ final class MetricTrendsTests: XCTestCase {
     }
 }
 
-/// Sections that only have a sidebar row fall back to the tab they live under on a phone.
 final class AppSectionTests: XCTestCase {
     func testSidebarOnlySectionsHaveATabBarHome() {
         XCTAssertEqual(AppSection.trends.tabBarHome, .workouts)
@@ -175,9 +155,6 @@ final class AppSectionTests: XCTestCase {
         for section in AppSection.allCases { XCTAssertTrue(AppSection.iOSTabs.contains(section.tabBarHome)) }
     }
 
-    /// Mail is the second section everywhere: in the sidebar of the iPad and the Mac and in the
-    /// phone's tabs. Sleep and Trends are parts of Review, so they have no row of their own; the
-    /// Mac's sidebar is the shared one without Settings, which is its own window there.
     func testMailIsSecondInTheSidebarAndPhoneTabs() {
         XCTAssertEqual(AppSection.allCases.prefix(2).map(\.rawValue), ["plan", "mail"])
         XCTAssertEqual(AppSection.sidebar.prefix(2).map(\.rawValue), ["plan", "mail"])
@@ -195,9 +172,6 @@ final class AppSectionTests: XCTestCase {
         XCTAssertTrue(AppSection.iOSTabs.contains(.mail))
     }
 
-    /// The Mac numbers its sections ⌘1 to ⌘9 from their place in its sidebar. Mail is ⌘2, and
-    /// no section after the ninth has a number to take (a tenth used to trap in
-    /// `Character(String(index + 1))`).
     func testTheMacNumbersNineSectionsAndMailIsTheSecond() {
         XCTAssertEqual(AppSection.macShortcuts, Array(AppSection.macSidebar.prefix(9)))
         var expected = ["plan", "mail", "workouts", "nutrition", "notes", "routines", "library", "review"]
@@ -209,14 +183,12 @@ final class AppSectionTests: XCTestCase {
         XCTAssertFalse(AppSection.macShortcuts.contains(.settings), "Settings is ⌘, and has no number")
     }
 
-    /// A shell state saved before Tab became AppSection still restores.
     func testAnOldSavedTabStillDecodes() throws {
         let state = try JSONDecoder().decode(ShellState.self, from: Data(#"{"tab":"library"}"#.utf8))
         XCTAssertEqual(state.tab, .library)
     }
 }
 
-/// The phone is the hub; an iPad works from what the phone syncs, like the Mac.
 final class DeviceRoleTests: XCTestCase {
     func testOnlyThePhoneIsTheHub() {
         XCTAssertTrue(DeviceRole.phone.isHub)
@@ -224,13 +196,11 @@ final class DeviceRoleTests: XCTestCase {
         XCTAssertFalse(DeviceRole.mac.isHub)
     }
 
-    /// Tests run on an iPhone Simulator, which must read as the phone.
     func testThisSimulatorIsThePhone() {
         XCTAssertEqual(DeviceRole.current, .phone)
     }
 }
 
-/// The phone's status under a control on every device.
 final class HubStatusTests: XCTestCase {
     func testTripLearningCaptionsOnThePhoneAndElsewhere() {
         let running: HubStatus.TripLearning? = .running
@@ -244,7 +214,6 @@ final class HubStatusTests: XCTestCase {
         XCTAssertNil(blocked.caption(wanted: false, onHub: false), "off says nothing")
     }
 
-    /// A newer phone's status must still read on an older iPad or Mac.
     func testAnUnknownStatusStillDecodes() throws {
         let data = Data(#"{"updatedAt":0,"tripLearning":"somethingNew","futureField":{"a":1}}"#.utf8)
         let status = try JSONDecoder().decode(HubStatus.self, from: data)
@@ -253,7 +222,6 @@ final class HubStatusTests: XCTestCase {
     }
 }
 
-/// Busy blocks on/off and their calendar are synced settings; unset until a set-up device says.
 final class SyncedWriteBackSettingsTests: XCTestCase {
     func testOlderSettingsLeaveTheChoiceUnset() throws {
         let settings = try JSONDecoder().decode(SmartScheduleSettings.self, from: Data("{}".utf8))
@@ -271,10 +239,8 @@ final class SyncedWriteBackSettingsTests: XCTestCase {
     }
 }
 
-/// Today's "Up next" is the next thing with a real time — never an undated task that happens to
-/// be stamped a minute ahead.
 final class UpNextTests: XCTestCase {
-    private let now = Date(timeIntervalSinceReferenceDate: 812_416_620)   // 19:37 on 29 Sep 2026
+    private let now = Date(timeIntervalSinceReferenceDate: 812_416_620)
 
     func testOnlyTimedPendingFutureItemsQualify() {
         XCTAssertTrue(UpNext.isCandidate(time: now.addingTimeInterval(60 * 59), pending: true, now: now))
@@ -285,7 +251,6 @@ final class UpNextTests: XCTestCase {
     }
 }
 
-/// Requests from an iPad or the Mac for the phone to do one of its jobs: each done once.
 final class HubRequestsTests: XCTestCase {
     func testOnlyNewRequestsArePending() {
         let t = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -320,7 +285,6 @@ final class HubRequestsTests: XCTestCase {
     }
 }
 
-/// The phone's status as the iPad and Mac show it.
 final class PhoneStatusTextTests: XCTestCase {
     func testWordsForEachState() {
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -340,7 +304,6 @@ final class PhoneStatusTextTests: XCTestCase {
     }
 }
 
-/// Weight, height and speed follow the units in Settings on every device.
 final class MetricUnitsTests: XCTestCase {
     func testImperialAndMetric() {
         XCTAssertEqual(MetricKind.bodyMass.format(77.1, imperial: true), "170.0 lb")
@@ -354,7 +317,6 @@ final class MetricUnitsTests: XCTestCase {
     }
 }
 
-/// Progress CloudKit hasn't confirmed is sent again — but never a value of unknown age.
 final class ProgressReconcileTests: XCTestCase {
     func testWhatNeedsSendingAgain() {
         let t = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -367,7 +329,6 @@ final class ProgressReconcileTests: XCTestCase {
     }
 }
 
-/// Two copies stamped at the same moment settle the same way on every device.
 final class ProgressTieTests: XCTestCase {
     private let finished = ProgressTie.Copy(completed: true, position: nil)
     private let at41 = ProgressTie.Copy(completed: false, position: 2_497)
@@ -394,7 +355,6 @@ final class ProgressTieTests: XCTestCase {
         XCTAssertFalse(ProgressTie.isTie(t, t.addingTimeInterval(0.01)))
     }
 }
-
 
 final class ParkedProgressTests: XCTestCase {
     private let early = Date(timeIntervalSince1970: 1_000)

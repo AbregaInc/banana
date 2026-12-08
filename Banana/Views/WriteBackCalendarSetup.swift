@@ -1,9 +1,5 @@
 import SwiftUI
 
-/// Which calendars receive availability busy blocks — the toggle list shared by onboarding
-/// (iOS pages and the Mac gate) and Settings. Calendars you own default to ON. Calendars you can
-/// edit but someone else owns default to OFF: every block written to one notifies the people it
-/// is shared with, so writing there is a choice made per calendar.
 struct WriteBackCalendarPicker: View {
     @EnvironmentObject private var smart: SmartScheduleStore
     @ObservedObject private var writeBack = CalendarWriteBack.shared
@@ -12,7 +8,6 @@ struct WriteBackCalendarPicker: View {
         VStack(alignment: .leading, spacing: DS.Space.l) {
             let owned = writeBack.writableCalendars.filter(\.isOwner)
             let shared = writeBack.writableCalendars.filter { !$0.isOwner }
-            // Grouped by account, so two "Work" calendars on two accounts can't be confused.
             ForEach(Self.accounts(of: owned), id: \.self) { account in
                 group(account.isEmpty ? "Your calendars" : account) {
                     ForEach(owned.filter { $0.sourceTitle == account }) { calendar in
@@ -26,7 +21,6 @@ struct WriteBackCalendarPicker: View {
                         row(calendar, isOn: sharedBinding(for: calendar.id), tag: "Shared")
                     }
                 }
-                // Said only when there is a shared calendar to say it about.
                 Text("A busy block on a shared calendar notifies everyone it\u{2019}s shared with.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -52,7 +46,6 @@ struct WriteBackCalendarPicker: View {
         }
     }
 
-    /// The calendar's own colour is the checkbox: one mark says both "on" and "which one".
     private func row(_ calendar: CalendarWriteBack.WritableCalendar, isOn: Binding<Bool>, tag: String? = nil) -> some View {
         let tint = smart.calendarColorHex[calendar.id].map { calendarTint($0) } ?? Color.secondary
         return Button {
@@ -122,14 +115,6 @@ struct WriteBackCalendarPicker: View {
     }
 }
 
-/// Which calendars keep each other busy, with every calendar the person owns ticked. Asked
-/// from the plan once a Google account is connected (`PlanPrompt.busyCalendars`), or from the
-/// setup list. It stood between Google's sign-in and the plan; a step there is where people
-/// are lost, so the plan now comes first and nothing is written until this is answered.
-///
-/// It was a sheet headed "Where should Banana write availability?" about "privacy-safe busy
-/// blocks": the app's own words for it, put to someone who had not yet seen their day (review of
-/// 9 Oct 2026). The question is the same. It is now asked in plain words, with an example.
 struct WriteBackCalendarSetupSheet: View {
     let onDone: () -> Void
     @ObservedObject private var google = GoogleCalendarService.shared
@@ -172,7 +157,6 @@ struct WriteBackCalendarSetupSheet: View {
             Text("Calendars receiving copies").font(.headline)
             WriteBackCalendarPicker()
         } actions: {
-            // Continue is the yes: busy blocks start only now, on what is ticked above.
             Button("Enable busy copies") {
                 CalendarWriteBack.shared.answerQuestion()
                 onDone()
@@ -186,8 +170,6 @@ struct WriteBackCalendarSetupSheet: View {
             }
             .buttonStyle(.quiet)
             .accessibilityIdentifier("calendars.skipCopying")
-            // The first sign-in is one account; most people have more, and each account's
-            // calendars should be here before choosing.
             Button {
                 Task {
                     await GoogleCalendarService.shared.connect()
@@ -213,7 +195,6 @@ struct WriteBackCalendarSetupSheet: View {
     }
 }
 
-/// What "kept busy" looks like: a meeting on one calendar, the same time marked Busy on another.
 private struct BusyExample: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {

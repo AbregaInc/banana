@@ -5,9 +5,6 @@ import UIKit
 import AppKit
 #endif
 
-/// Google's screen came back with boxes unticked: say which, why Banana needs them, and show what
-/// to tick, then one tap opens Google's screen again. Shown by the sign-in itself, over whatever is
-/// in front (a sheet, Settings, onboarding), the way Google's own screen is.
 struct GoogleConsentRetryView: View {
     let missing: [GoogleScopes.Permission]
     let finish: (Bool) -> Void
@@ -52,8 +49,6 @@ struct GoogleConsentRetryView: View {
     }
 }
 
-/// A drawing of Google's permission list with every box ticked; the ones left unticked are
-/// marked, so the person knows what to look for.
 private struct GoogleConsentIllustration: View {
     let missing: Set<GoogleScopes.Permission>
 
@@ -92,11 +87,8 @@ private struct GoogleConsentIllustration: View {
     }
 }
 
-/// Presents `GoogleConsentRetryView` over the front-most window and answers once it has gone, so
-/// Google's screen can be shown straight after.
 @MainActor
 enum GoogleConsentRetry {
-    /// True: open Google's screen again. False: carry on with what was granted.
     static func ask(_ missing: [GoogleScopes.Permission]) async -> Bool {
         #if os(iOS)
         guard let presenter = frontViewController() else { return false }
@@ -152,7 +144,6 @@ enum GoogleConsentRetry {
 }
 
 #if DEBUG
-/// `--consent-retry-preview gmail,contacts`: the sheet over the app at launch, for screenshots.
 enum GoogleConsentRetryPreview {
     static var requested: [GoogleScopes.Permission]? {
         let args = ProcessInfo.processInfo.arguments

@@ -1,4 +1,3 @@
-// Native host functions and configuration injected into JavaScriptCore by Banana's AppleRuntimeHost.
 declare var nativeAgentConfiguration: string;
 declare var nativeDatabasePath: string;
 declare var nativeMode: string;

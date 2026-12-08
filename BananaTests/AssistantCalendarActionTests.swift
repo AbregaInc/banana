@@ -16,7 +16,7 @@ final class AssistantCalendarActionTests: XCTestCase {
     func testRecurrenceParsePresetsIntervalsUntilAndValidation() throws {
         let cal = nyCalendar
         let now = nyDate(2026, 12, 1, 8, 0)
-        let start = nyDate(2026, 12, 2, 7, 0) // Wednesday
+        let start = nyDate(2026, 12, 2, 7, 0)
 
         XCTAssertNil(try AssistantCalendarRecurrence.parse([:], start: start, isAllDay: false, now: now, calendar: cal))
         XCTAssertNil(try AssistantCalendarRecurrence.parse(["recurrence": "none"], start: start, isAllDay: false, now: now, calendar: cal))

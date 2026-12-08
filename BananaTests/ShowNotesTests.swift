@@ -1,7 +1,5 @@
 import XCTest
 
-/// Show notes arrive as HTML. The Episode info sheet used WebKit's importer, which froze the app;
-/// these pin the plain-string replacement's output.
 final class ShowNotesTests: XCTestCase {
     private func text(_ html: String) -> String? {
         ShowNotes.attributed(html).map { String($0.characters) }

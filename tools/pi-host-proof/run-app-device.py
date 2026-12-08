@@ -51,8 +51,6 @@ with tempfile.TemporaryDirectory(prefix='banana-pi-acceptance-') as temporary:
         values = plistlib.loads(prefs.read_bytes())
         return digests, {key: values.get(key) for key in ['assistant.selection', 'assistant.draft']}
 
-    # Installing stops the old app before capturing its normal store. No verification
-    # process or normal conversation is running while the baseline is captured.
     command(['device', 'install', 'app', '--device', args.device, str(args.app)])
     try:
         before = normal_state()

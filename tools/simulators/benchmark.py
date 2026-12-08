@@ -40,13 +40,10 @@ def main():
     for mode in args.order.split(','):
         folder = args.out/mode
         folder.mkdir()
-        # Both phases start a new boot with the same installed app/data. No app
-        # process may inflate one idle footprint while the other's reboot killed it.
         subprocess.run(['xcrun', 'simctl', 'shutdown', args.device], cwd=ROOT, capture_output=True, timeout=120)
         prepared = time.monotonic()
         run(['tools/simulator-run.sh', 'phone', mode, str(folder/'simulator')], env=env)
         preparation_seconds = time.monotonic()-prepared
-        # Footprint is measured after the same timed idle period on both boots.
         time.sleep(30)
         footprint = []
         for sample in range(3):

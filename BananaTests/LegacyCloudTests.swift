@@ -1,6 +1,5 @@
 import XCTest
 
-/// iCloud key-value data held in memory, as `NSUbiquitousKeyValueStore` would hold it.
 final class FakeKeyValueStore: LegacyKeyValueStore {
     var values: [String: Any] = [:]
     private(set) var writes: [String] = []
@@ -17,8 +16,6 @@ final class FakeKeyValueStore: LegacyKeyValueStore {
     func synchronize() -> Bool { true }
 }
 
-/// The legacy channels' modes (docs/design/DATA-PLATFORM.md §3, §8): what `readOnly` and `off`
-/// let through, where they are kept, and the inventory against the catalog.
 @MainActor
 final class LegacyCloudTests: XCTestCase {
     private var defaults: UserDefaults!
@@ -32,8 +29,6 @@ final class LegacyCloudTests: XCTestCase {
         var health = LegacyCloudMode.readWrite
         func mode(_ tier: LegacyTier) -> LegacyCloudMode { tier == .personal ? personal : health }
     }
-
-    // MARK: - The key-value gate
 
     func testReadWriteGoesToICloudAsToday() {
         let cloud = FakeKeyValueStore()
@@ -96,8 +91,6 @@ final class LegacyCloudTests: XCTestCase {
         XCTAssertEqual(kvs.mode(forKey: "some.unknown.key"), .readOnly, "and gated with it")
     }
 
-    // MARK: - The outbox (CloudWellnessSync queues every save and delete through it)
-
     func testTheOutboxDropsSavesAndDeletesOnceTheTierNoLongerWrites() {
         var mode = LegacyCloudMode.readWrite
         var queued: [String] = [], unqueued: [String] = []
@@ -136,8 +129,6 @@ final class LegacyCloudTests: XCTestCase {
     }
 
     func testAnItemMadeHereAndNeverSentIsNeverAbsent() {
-        // Read-only (or a drain again after a crash): a meal logged here has an edit time but
-        // iCloud never confirmed it, so its absence from the zone means nothing.
         let old = UUID(), madeHere = UUID()
         func name(_ id: UUID) -> String { WellnessCloudRecord.meal(id).name }
         let result = WellnessCloudRecord.drainResult(
@@ -158,8 +149,6 @@ final class LegacyCloudTests: XCTestCase {
         XCTAssertEqual(personal, DrainResult(dirty: ["plan.routine": ["r"]], pendingDeletes: [:], absent: ["podcast.listen": ["l"]]))
     }
 
-    // MARK: - Another device's key-value change
-
     private func externalChange(_ object: AnyObject, _ keys: [String]) {
         NotificationCenter.default.post(name: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: object,
                                         userInfo: [NSUbiquitousKeyValueStoreChangedKeysKey: keys])
@@ -177,8 +166,8 @@ final class LegacyCloudTests: XCTestCase {
         }
         defer { NotificationCenter.default.removeObserver(observer) }
 
-        kvs.set(Data([1]), forKey: "taskDurations.v1")   // this device's own write, kept here
-        cloud.values["taskDurations.v1"] = Data([2])     // an old build's, in iCloud
+        kvs.set(Data([1]), forKey: "taskDurations.v1")
+        cloud.values["taskDurations.v1"] = Data([2])
         externalChange(cloud, ["taskDurations.v1"])
         try await until { heard == 1 }
         XCTAssertEqual(kvs.data(forKey: "taskDurations.v1"), Data([2]), "the arrival is taken over the copy")
@@ -214,8 +203,8 @@ final class LegacyCloudTests: XCTestCase {
         XCTAssertEqual(HeldDeletes(key: key, defaults: defaults, tierOf: tierOf).all, ["workout-A", "note-B"], "kept across a relaunch")
         let relaunched = HeldDeletes(key: key, defaults: defaults, tierOf: tierOf)
         XCTAssertEqual(relaunched.handOver(), ["workout-A", "note-B"])
-        relaunched.add(["workout-C"])   // a delete made after the drain read them, before it was kept
-        relaunched.kept(tier: .health)   // the health tier's move kept its part
+        relaunched.add(["workout-C"])
+        relaunched.kept(tier: .health)
         XCTAssertEqual(relaunched.all, ["note-B", "workout-C"], "only what was handed over and kept goes")
         relaunched.add(["workout-D"])
         XCTAssertFalse(relaunched.all.contains("workout-D"), "a drained tier holds nothing more: the move has its deletes")
@@ -223,7 +212,7 @@ final class LegacyCloudTests: XCTestCase {
         XCTAssertTrue(relaunched.all.contains("note-E"), "the other tier hasn't drained")
         relaunched.kept(tier: .personal)
         XCTAssertEqual(relaunched.all, ["workout-C", "note-E"], "note-E came after the hand-over")
-        relaunched.remove(["workout-C", "note-E"])   // made again here
+        relaunched.remove(["workout-C", "note-E"])
         XCTAssertTrue(relaunched.all.isEmpty)
         let again = HeldDeletes(key: key, defaults: defaults, tierOf: tierOf)
         again.add(["workout-F", "note-G"])
@@ -241,8 +230,6 @@ final class LegacyCloudTests: XCTestCase {
         XCTAssertEqual(result.pendingDeletes, ["plan.alarm": ["a1"]], "a route's tombstone isn't a deleted listen")
         XCTAssertTrue(result.absent.isEmpty, "Controls deletes are tombstones: nothing is absent for being missing")
     }
-
-    // MARK: - Where the modes are kept
 
     func testModesAreKeptPerAccountAndOnlyWithSpaceSync() {
         let a = LegacyCloudModeStore(defaults: defaults, account: "acc-a", enabled: true)
@@ -309,11 +296,9 @@ final class LegacyCloudTests: XCTestCase {
                        "the floor is per tier")
         XCTAssertEqual(LegacyCloudModeStore(defaults: defaults, account: "acc-a", enabled: false).mode(.health), .readOnly,
                        "nor with the data platform off")
-        store.bind(account: nil)   // the account was deleted: its mirror is forgotten
+        store.bind(account: nil)
         XCTAssertEqual(store.mode(.health), .readOnly)
     }
-
-    // MARK: - The inventory
 
     func testTheInventoryCoversTheCatalogWithTheRightTiers() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DataCatalog", withExtension: "json"))
@@ -340,8 +325,6 @@ final class LegacyCloudTests: XCTestCase {
         }
         XCTAssertTrue(LegacyKVS.keptKeys.isDisjoint(with: LegacyInventory.keys.keys))
     }
-
-    // MARK: - What /v1/account says
 
     func testTheAccountSaysWhoHasSeededAndWhetherThereIsAnIPhone() throws {
         func decode(_ json: String) throws -> BananaService.Account {

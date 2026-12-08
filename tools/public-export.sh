@@ -1,12 +1,4 @@
 #!/bin/zsh
-# The public tree: the last commit's files without the private ones (tools/public-export.exclude).
-# Nothing is pushed.
-#
-#   tools/public-export.sh <empty or new folder>     a new repository with one commit
-#   tools/public-export.sh <clone of the public one> one more commit on top: this version
-#
-# It stops, and leaves the folder for reading, when the tree still holds something that must not
-# go out (tools/private-text-check.sh: the deny list in ~/.config/banana).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,8 +7,6 @@ OUT="${1:?usage: tools/public-export.sh <folder>}"
 mkdir -p "$OUT"
 UPDATE=""
 if [[ -e "$OUT/.git" ]]; then
-    # A clone of the public repository: its files are replaced by this commit's. Never the
-    # private repository itself, which is the only one that holds the private files.
     UPDATE=1
     grep -v '^#' tools/public-export.exclude | while read -r entry; do
         [[ -z "$entry" || ! -e "$OUT/$entry" ]] || { echo "$OUT holds $entry: it is not the public repository." >&2; exit 1; }
@@ -36,8 +26,6 @@ done
 
 tools/private-text-check.sh "$OUT" || { echo "Fix them or keep the file out of the tree, then export again." >&2; exit 1; }
 
-# The public commit's name and address are said outright: a new repository would otherwise take
-# whatever this Mac's global git identity is.
 [[ -f "$HOME/.config/banana/release.env" ]] && source "$HOME/.config/banana/release.env"
 SOURCE="$(git rev-parse --short HEAD)"
 VERSION="$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml | head -1) ($(sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\(.*\)"/\1/p' project.yml | head -1))"

@@ -57,7 +57,6 @@ for desktop in [false, true] {
         }
     }
 }
-// Semantic states must produce distinct pixels on an otherwise identical event.
 let states = try (0...4).map { state in
     bytes(try CalendarNativeEventRaster.render(request(width: 180, height: 100, desktop: false, rtl: false, state: state)))
 }

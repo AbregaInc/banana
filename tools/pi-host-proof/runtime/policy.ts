@@ -41,10 +41,6 @@ export interface WritePermissions {
   allowTask: boolean;
 }
 
-/**
- * Derive explicit write-draft permissions from unquoted user instructions so
- * untrusted reads (emails, attachments, notes) cannot inject unwanted writes.
- */
 export function writePermissions(latestUserText: string): WritePermissions {
   const unquoted = hideQuotedData(latestUserText);
   const normalized = unquoted.replace(/’/g, "'");
@@ -191,7 +187,6 @@ export function writePermissions(latestUserText: string): WritePermissions {
   };
 }
 
-/** Check whether a mail tool call targets unsupported Spam/Trash/Junk folders. */
 export function isUnsupportedFolderRequest(call: { name: string; arguments?: Record<string, unknown> }): boolean {
   if (!MAIL_FOLDER_TOOLS.has(call.name)) return false;
   const mailbox = typeof call.arguments?.mailbox === 'string' ? call.arguments.mailbox.trim().toLowerCase() : '';
@@ -199,10 +194,6 @@ export function isUnsupportedFolderRequest(call: { name: string; arguments?: Rec
   return UNSUPPORTED_MAIL_FOLDERS.has(mailbox) || UNSUPPORTED_MAIL_FOLDERS.has(label);
 }
 
-/**
- * Determine whether a draft/write tool is permitted under the active turn's
- * untrusted-read state and explicit user write permissions.
- */
 export function isWriteToolAllowed(toolName: string, perms: WritePermissions, hasUntrustedReadInTurn: boolean): boolean {
   if (!WRITE_DRAFT_TOOLS.has(toolName) || !hasUntrustedReadInTurn) return true;
   switch (toolName) {
@@ -259,7 +250,6 @@ export interface PolicyResult {
   readonly reason?: string;
 }
 
-/** Return true when `rule.tools` applies to `toolName` (or is unconstrained). */
 export function ruleMatchesToolName(rule: PolicyRule, toolName: string): boolean {
   if (!rule.tools) return true;
   if (Array.isArray(rule.tools)) return rule.tools.includes(toolName);
@@ -288,7 +278,6 @@ export const defaultBananaPolicyRules: ReadonlyArray<PolicyRule> = [
   },
 ];
 
-/** Evaluate ordered declarative policy rules; first matching rule wins. */
 export function evaluatePolicyRules(
   call: PolicyCall,
   ctx: PolicyEvalContext,

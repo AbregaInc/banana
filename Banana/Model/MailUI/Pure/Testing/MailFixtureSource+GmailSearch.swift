@@ -2,11 +2,6 @@
 #if DEBUG || MAIL_FIXTURES
 import Foundation
 
-/// The sample mailbox's Gmail (MAIL-ENGINE 9.4): a few older conversations this device does not
-/// hold, found only by asking. A search answers at once from the device and, after `gmailDelay`,
-/// adds what "Gmail" matched through the engine's own merge (`MailSearchMerge`). Off unless a
-/// delay is set (`--mail-gmail-delay <seconds>`), so every other picture of the sample stays the
-/// device's alone.
 extension MailFixtureSource {
     nonisolated static func gmailOnlySamples() -> [MailFixtureConversations.Sample] {
         typealias C = MailFixtureConversations
@@ -22,7 +17,6 @@ extension MailFixtureSource {
         ]
     }
 
-    /// What Gmail would add to this search: matches the device does not hold, as rows.
     func gmailMatches(_ scope: MailScope) -> [MailRow] {
         guard case .search(let text) = scope.place else { return [] }
         let words = (LiveFilter.fromSearchExpression(text, scope: "mail")?.text ?? text)
@@ -38,7 +32,6 @@ extension MailFixtureSource {
         }.map { var row = $0; row.isOnDevice = false; return row }
     }
 
-    /// The device's snapshot of a search, joined by what Gmail found once it has answered.
     func withGmail(_ local: MailListSnapshot, limit: Int) -> MailListSnapshot {
         guard gmailDelay != nil, case .search = local.scope.place else { return local }
         let key = GmailSearchKey(local.scope)
@@ -69,7 +62,6 @@ extension MailFixtureSource {
     }
 }
 
-/// One search, whatever window of it is read.
 struct GmailSearchKey: Hashable {
     var text: String
     var account: String?

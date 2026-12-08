@@ -3,10 +3,10 @@
   <channel>
     <title>Banana updates</title>
     <item>
-      <title>Banana 1.0.5 (187)</title>
-      <description>Calendar now shows one Busy block when multiple shared calendars contain verified copies of the same event.</description>
+      <title>Banana 1.0.8 (216)</title>
+      <description>Plan navigation stays in place as you move between dates.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-v1.0.5-187/Banana.dmg" length="268793275" type="application/octet-stream" sparkle:version="187" sparkle:shortVersionString="1.0.5" sparkle:edSignature="GW/YNXeAOoKlDN1CVDzKaFy7hNro3ZTWI/LkGMZlwb7c0skGknAW55FOG6m23rS8k1iIOIPOu7zDJigvQcKxDQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-v1.0.8-216/Banana.dmg" length="383988292" type="application/octet-stream" sparkle:version="216" sparkle:shortVersionString="1.0.8" sparkle:edSignature="mvi+bqJOWB8cjBJ2qcnftxFFpm3ovkFMs1FNJFgPsCQ5oKrytaX9UWCCxrnJvkKsmzXSpkVlFGyInz4OiRTvAg==" />
     </item>
   </channel>
 </rss>

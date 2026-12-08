@@ -7,7 +7,6 @@ private enum Method: String {
     case scan, reuse, floors
 }
 
-/// Each sample includes the neighbor plan the grid builds before placing travel bands.
 @inline(never)
 private func travelTops(_ events: [Event], travelers: [Int], clock: CalendarDayClockGeometry,
                         method: Method) -> [CGFloat] {
@@ -100,9 +99,8 @@ private struct TravelBenchmark {
                 guard row.lane < 3 else { return nil }
                 let span = CGFloat(row.lane)..<CGFloat(row.lane + 1)
                 #else
-                let width = max(24, (353 - 6 - CGFloat(row.laneCount - 1) * 2) / CGFloat(row.laneCount))
-                let x = 3 + CGFloat(row.lane) * (width + 2)
-                let span = x..<(x + width * CGFloat(row.laneSpan) + 2 * CGFloat(row.laneSpan - 1))
+                let span = CalendarLanePlan.horizontalSpan(width: 353, inset: 3, lane: row.lane,
+                                                           lanes: row.laneCount, span: row.laneSpan)
                 #endif
                 return Event(id: event.id, start: start, end: end, lane: row.lane, span: span, top: clock.y(start))
             }
@@ -126,8 +124,6 @@ private struct TravelBenchmark {
                 checks += 1
             }
         }
-        // Repeated identities and equal starts distinguish the greatest eligible bottom
-        // from a naive prefix maximum.
         for count in 0..<64 {
             let rows = (0..<count).map { index in
                 CalendarTravelBandFloors.Input(id: String((index * index + 3 * index) % 9), lane: index % 3,

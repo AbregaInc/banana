@@ -3,7 +3,6 @@
 import SwiftUI
 import Charts
 
-/// One stable workspace surface. Both agent patches and native controls edit the Pi document.
 struct AssistantNutritionView: View {
     let surface: AssistantNutritionSurface
     @ObservedObject private var assistant = AssistantStore.shared
@@ -22,7 +21,6 @@ struct AssistantNutritionView: View {
                     .accessibilityIdentifier("assistant.samples.badge")
             }
             #endif
-            // A meal being logged again leads: it's the task in hand, the chart is context.
             if let id = surface.draftMealID, let day = surface.draftDate, let raw = surface.draftID, let operation = UUID(uuidString: raw),
                let meal = wellness.meals.first(where: { $0.id.uuidString == id }) {
                 let saved = wellness.meals.first(where: { $0.id == operation })
@@ -47,7 +45,6 @@ struct AssistantNutritionView: View {
             if surface.draftMealID == nil {
             Group {
             VStack(alignment: .leading, spacing: 2) {
-                // The metric is the title, and the title is its menu: one control, not two.
                 Menu {
                     Picker("Nutrient", selection: Binding(get: { surface.metric }, set: { change(["metric": $0.rawValue]) })) {
                         ForEach(AssistantNutritionSurface.Metric.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -91,7 +88,6 @@ struct AssistantNutritionView: View {
                 }
             }
             .chartXScale(domain: chartDomain)
-            // Days, never hours: the bars are days.
             .chartXAxis {
                 AxisMarks(values: .stride(by: .day, count: max(1, days.count / 4))) {
                     AxisGridLine()
@@ -122,7 +118,6 @@ struct AssistantNutritionView: View {
                 Text(surface.selectedDay.flatMap { try? AssistantNutrition.date($0) }.map { "Meals on \(Self.day($0))" } ?? "Meals")
                     .font(.headline).accessibilityIdentifier("assistant.nutrition.selection")
                 Spacer()
-                // An accessible day picker complements chart scrubbing and works without precision gestures.
                 Picker("Day", selection: Binding(get: { surface.selectedDay ?? "" }, set: {
                     change(["selectedDay": $0.isEmpty ? NSNull() : $0 as Any])
                 })) {
@@ -143,7 +138,6 @@ struct AssistantNutritionView: View {
                         }
                         Spacer()
                         Button("Use again") {
-                            // Logged again today: copying what you ate is almost always for now.
                             change(["draftMealID": meal.id.uuidString, "draftDate": AssistantNutrition.key(Date())])
                         }
                         .accessibilityIdentifier("assistant.nutrition.copy.\(meal.id)")
@@ -175,7 +169,6 @@ struct AssistantNutritionView: View {
         }
     }
 
-    /// "74.9 g · 1 of 31 days logged · Oct 1–31": the answer first, then how much it rests on.
     private var summary: String {
         let logged = days.filter { $0.value != nil }
         let total = logged.compactMap(\.value).reduce(0, +)
@@ -187,8 +180,6 @@ struct AssistantNutritionView: View {
 
     static func day(_ date: Date) -> String { date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
 
-    /// At least a week wide: on the 1st, "this month" is one day, and a one-day domain drew an
-    /// hourly axis under a single bar.
     private var chartDomain: ClosedRange<Date> {
         let calendar = AssistantNutrition.calendar()
         let start = (try? AssistantNutrition.date(surface.start)) ?? Date()

@@ -1,6 +1,26 @@
 import XCTest
 
 final class MailReaderUITest: MailUITestCase {
+    func testThreadArrowsStayPutWhenTheMessageNumberGainsADigit() {
+        launch(open: "forty")
+        let position = element("mail.thread.position")
+        let previous = button("mail.thread.newer")
+        let next = button("mail.thread.older")
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil { position.label == "Message 1 of 40" })
+        let frames = [previous.frame, next.frame]
+
+        for message in 2...10 {
+            next.tap()
+            XCTAssertTrue(waitUntil { position.label == "Message \(message) of 40" })
+            XCTAssertEqual([previous.frame, next.frame], frames, "Message \(message)")
+        }
+
+        previous.tap()
+        XCTAssertTrue(waitUntil { position.label == "Message 9 of 40" })
+        XCTAssertEqual([previous.frame, next.frame], frames)
+    }
+
     func testMessageAddressMenuAndLocalTimeAnnotation() {
         launch(open: "newsletter", extra: ["--mail-reader-actions"])
         let time = app.textViews.containing(NSPredicate(format: "label CONTAINS %@", "Banana, your local time")).firstMatch
@@ -93,7 +113,6 @@ final class MailReaderUITest: MailUITestCase {
     }
 
     private func openDisposalMenu() {
-        // The standalone iPad fixture selects into its pane; disposal lives in the full reader.
         let expand = element("mail.pane.expand")
         if expand.exists { expand.tap() }
         let more = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "mail.pane.more", "mail.reader.more")).firstMatch
@@ -212,8 +231,6 @@ final class MailReaderUITest: MailUITestCase {
         snap("formatted-body-rotation")
     }
 
-    /// An open conversation reads newest first: the latest message at the top, older ones going
-    /// down, and it opens at the top (the subject in view).
     func testAConversationReadsNewestFirst() {
         launch(open: "q3")
         let newest = app.buttons["mail.sender.q3~3"], oldest = app.buttons["mail.sender.q3~1"]
@@ -227,14 +244,11 @@ final class MailReaderUITest: MailUITestCase {
         snap("newest-first")
     }
 
-    /// Tapping a received attachment that is not on the device asks for it, shows it is coming and then opens
-    /// it in the system viewer (Quick Look), with no "Couldn't download" on the chip.
     func testTappingAReceivedAttachmentFetchesItAndOpensTheSystemViewer() {
         launch(open: "q3")
         let chip = app.buttons["mail.conversation.attachment.Q3-revenue.xlsx"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
         chip.tap()
-        // Quick Look's own view, titled with the file's name (without its extension).
         let viewer = app.otherElements["QLPreviewControllerView"]
         XCTAssertTrue(viewer.waitForExistence(timeout: 15), "Quick Look came up for the file: " + app.debugDescription)
         XCTAssertTrue(viewer.navigationBars.firstMatch.waitForExistence(timeout: 5), "with its own bar")

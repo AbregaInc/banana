@@ -4,14 +4,6 @@ import Foundation
 import FoundationModels
 #endif
 
-/// `--estimate-probe`: the grounded estimate end to end on a real device — the on-device model
-/// (what's used while the cloud model is off, `CloudModelGuard`), then the cloud model itself, with
-/// the searchFoods tool and the bundled USDA data — written to playback.log ("🔬 probe"). Changes
-/// nothing.
-///
-/// One step at a time, each logged before it starts: if a step brings the app down, the next launch
-/// with the argument says so and goes on to the next step, so a few launches find exactly which
-/// call fails. The unit tests can't run on a device (they have no host app).
 @MainActor
 enum GroundedEstimateProbe {
     private static let startedKey = "estimateProbe.started"
@@ -46,7 +38,6 @@ enum GroundedEstimateProbe {
 
     private static var steps: [(String, () async -> Void)] {
         var steps: [(String, () async -> Void)] = []
-        // On-device first: what the app falls back to when the cloud model is off.
         steps.append(("device item", {
             let item = await GroundedFoodEstimate.item(name: "white rice", quantity: "1 cup",
                                                        availability: .init(deviceAvailable: true))
@@ -65,10 +56,7 @@ enum GroundedEstimateProbe {
             describe(await GroundedFoodEstimate.meal(images: [image], note: "", eatenAt: meal.eatenAt))
         }))
         #if canImport(FoundationModels)
-        // Only with `--estimate-probe-cloud`: on iOS 27.0.1 these take the app down.
         if #available(iOS 27, macOS 27, *), ProcessInfo.processInfo.arguments.contains("--estimate-probe-cloud") {
-            // The cloud model itself, bypassing the guard that keeps the app off it — so a later
-            // OS can be checked. Each step notes the call, so a crash still teaches the guard.
             steps.append(("cloud text", {
                 let answer = try? await Intelligence.guardingCloud(.cloud) {
                     try await LanguageModelSession(model: PrivateCloudComputeLanguageModel(),
@@ -93,7 +81,7 @@ enum GroundedEstimateProbe {
     }
 
     private static func run() async {
-        try? await Task.sleep(for: .seconds(8))   // after launch has settled
+        try? await Task.sleep(for: .seconds(8))
         log("availability \(Intelligence.current)")
         var finished = Set(UserDefaults.standard.stringArray(forKey: finishedKey) ?? [])
         if let crashed = UserDefaults.standard.string(forKey: startedKey), !finished.contains(crashed) {

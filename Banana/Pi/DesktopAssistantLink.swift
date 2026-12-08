@@ -43,7 +43,6 @@ final class DesktopAssistantLink: ObservableObject {
     private static let pairingKey = "desktopLink.hasPairing"
     private static let peerMailKey = "desktopLink.allowPeerMail"
 
-    /// Skip Keychain and network work at launch on devices that have never opted in.
     static var hasSavedPairing: Bool { UserDefaults.standard.bool(forKey: pairingKey) }
 
     @Published private(set) var isPaired = false
@@ -69,7 +68,6 @@ final class DesktopAssistantLink: ObservableObject {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
-    // The pairing is per installation. Never put the secret in synced preferences or logs.
     private static var keychain: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: "desktop-peer-v1",
          kSecAttrService as String: Bundle.main.bundleIdentifier ?? "banana.beta",
@@ -302,7 +300,6 @@ final class DesktopAssistantLink: ObservableObject {
                     try await DesktopPeerLink.read(DesktopPeerLink.Request.self, from: connection)
                 }
                 guard connections[id] != nil else { return }
-                // The client's only legal write was the request. A close cancels in-flight inference.
                 let task = Task {
                     try await answer(request) { chunk in
                         try await DesktopPeerLink.within(.seconds(8), connection: connection) {
@@ -326,7 +323,6 @@ final class DesktopAssistantLink: ObservableObject {
                     try await DesktopPeerLink.send(response, to: connection)
                 }
             } catch {
-                // Unauthenticated, malformed and interrupted connections are discarded.
             }
         }
     }
@@ -371,7 +367,6 @@ final class DesktopAssistantLink: ObservableObject {
             return try await MacLocalInference.shared.generate(raw)
         }
 
-        // Serialize throttled status and preview frames in order before returning the terminal response.
         let (stream, continuation) = AsyncStream<DesktopPeerLink.Response>.makeStream()
         let senderTask = Task {
             for await chunk in stream {
@@ -484,7 +479,6 @@ final class DesktopAssistantLink: ObservableObject {
         return route
     }
 
-    /// QR setup authenticates the Mac on the LAN before saving its optional away address.
     func pair(_ qr: DesktopPeerLink.PairingQR) async throws -> DesktopPeerLink.Route {
         let route = try await authenticate(qr.pairing, tailscaleAddress: nil, allowCloud: false)
         try savePairing(qr.pairing, address: qr.tailscaleAddress)
@@ -640,11 +634,9 @@ final class DesktopAssistantLink: ObservableObject {
 
 #if DEBUG && os(iOS)
 extension DesktopAssistantLink {
-    /// `--store-capture` with `--assistant-canned` or `--settings-desktop-link`: this device shows as
-    /// linked to a Mac. Nothing is stored and no connection is made.
     func injectStoreCapturePairing() {
         isPaired = true
-        tailscaleAddress = "100.101.102.103"   // a made-up Tailscale address, so "Use Tailscale" shows
+        tailscaleAddress = "100.101.102.103"
         allowTailscale = true
     }
 }

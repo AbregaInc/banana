@@ -120,7 +120,6 @@ export async function runWorkspaceConformance() {
     harness = await open();
     check(((await harness.snapshot(WorkspaceDoc, id, ctx))?.action as WorkspaceAction | null)?.sourceRequest === 'Find breakfast', 'Draft provenance survives cold reopen');
 
-    // Batched multi-draft update stores ordered actions and preserves action === actions[0]
     await updateWorkspace(harness, id, { revision: 3, kind: 'event', title: 'Sync', batchId: 'b1', batchIndex: 1 }, 'batch-1', native, ctx);
     await updateWorkspace(harness, id, { revision: 3, kind: 'mailDraft', title: 'Email Sam', batchId: 'b1', batchIndex: 0 }, 'batch-0', native, ctx);
     const batched = await harness.snapshot(WorkspaceDoc, id, ctx);
@@ -133,7 +132,6 @@ export async function runWorkspaceConformance() {
       'Batched multi-draft commits deterministically in batchIndex order regardless of arrival order',
     );
 
-    // Per-card dismiss removes only the matching card
     await updateWorkspace(harness, id, { revision: 5, kind: 'dismiss', actionId: 'batch-0' }, 'dismiss-one', native, ctx);
     const afterPartialDismiss = await harness.snapshot(WorkspaceDoc, id, ctx);
     check(
@@ -144,7 +142,6 @@ export async function runWorkspaceConformance() {
       'Per-card dismiss removes only that action and advances primary action',
     );
 
-    // Late batched call cannot resurrect after dismiss cleared batchId
     let lateBatchRejected = false;
     try {
       await updateWorkspace(harness, id, { revision: 3, kind: 'note', title: 'Stale', batchId: 'b1', batchIndex: 2 }, 'batch-stale', native, ctx);
@@ -153,7 +150,6 @@ export async function runWorkspaceConformance() {
     }
     check(lateBatchRejected, 'Stale batch call fails after dismiss clears the batch');
 
-    // Full dismiss clears all queued actions
     await updateWorkspace(harness, id, { revision: 6, kind: 'dismiss' }, 'dismiss-all', native, ctx);
     const cleared = await harness.snapshot(WorkspaceDoc, id, ctx);
     check(cleared?.revision === 7 && cleared.action === null && (cleared.actions?.length ?? 0) === 0, 'Full dismiss clears all queued actions');

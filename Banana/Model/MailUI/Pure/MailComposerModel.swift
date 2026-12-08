@@ -2,8 +2,6 @@
 import Foundation
 import Combine
 
-/// What a composer is started from: a new message, an answer to a conversation, or a draft he
-/// already has.
 enum MailComposeStart: Equatable, Sendable {
     case new
     case reply(MailConversationID)
@@ -12,100 +10,55 @@ enum MailComposeStart: Equatable, Sendable {
     case continuing(MailDraftID)
 }
 
-/// One open composer: the text of one draft, as he is writing it (MAIL-UX 6.3.9).
-///
-/// **It belongs to the session, never to a view.** Its text is here, written into the draft the
-/// source keeps 300 ms after the last edit, when it closes, when the app goes to the background and
-/// before a send; so a view tree thrown away behind a backgrounded phone loses nothing, and the
-/// composer is still open when the tree comes back.
-///
-/// **It is its own small observable.** The card observes it and nothing else does: a keystroke
-/// changes `body` and re-evaluates the card, and nothing the list or the reading pane reads.
-///
-/// **It is drawn before it is ready** (6.3.9): it exists in the frame after the key, and the draft —
-/// recipients, subject, quote — arrives from the source a moment later without disturbing what has
-/// been typed meanwhile. Keys typed before the caret is there are queued here and put into the
-/// field the caret lands in (K12), so a reply that begins "Each" is a reply that begins "Each".
 @MainActor
 final class MailComposerModel: ObservableObject {
-    /// A route's assistant outcome for a screenshot; the box shows it as if the assistant answered.
     @Published var aiPicture: MailAIPicture?
 
     enum Field: Hashable, Sendable { case to, cc, bcc, subject, body }
 
-    /// A request for the caret. The token makes a second request for the same field a change.
     struct FocusRequest: Equatable, Sendable {
         var field: Field
         var token: Int
     }
 
-    /// Why a message cannot be sent yet.
     enum SendProblem: Equatable, Sendable {
-        /// Something written and nobody to send it to.
         case nobody
-        /// Nothing written and nobody addressed.
         case nothing
-        /// Text in the To field that is not an address.
         case notAnAddress(String)
-        /// The files on it weigh more than Gmail takes.
         case attachmentsTooLarge
     }
 
-    /// What became of the draft when the composer was closed.
     enum Outcome: Equatable, Sendable {
-        /// There was something in it: it is kept.
         case kept(MailDraftID)
-        /// There was nothing in it, and nothing is left behind.
         case dropped
-        /// The draft had not arrived: whatever it turns out to be is dealt with when it does.
         case pending
     }
 
-    /// How long after the last edit the draft is handed to the source (6.3.9).
     static let saveAfter: TimeInterval = 0.3
-    /// How long keys are queued for a caret that has not come (K12).
     static let caretWithin: TimeInterval = 1
-    /// How many people are offered under the To field (6.3.3).
     static let suggestionLimit = 6
 
     let start: MailComposeStart
 
     @Published private(set) var title: String
-    /// True once the draft has arrived and its recipients, subject and quote are filled in.
     @Published private(set) var isReady = false
-    /// The conversation to answer was not there: there is no draft to write.
     @Published private(set) var failed = false
 
     @Published var to: [MailPerson] = []
     @Published var cc: [MailPerson] = []
     @Published var bcc: [MailPerson] = []
-    /// What is typed in the To, Cc and Bcc fields and is not a chip yet.
     @Published var toText = "" { didSet { typedChanged(.to, from: oldValue) } }
     @Published var ccText = "" { didSet { typedChanged(.cc, from: oldValue) } }
     @Published var bccText = "" { didSet { typedChanged(.bcc, from: oldValue) } }
-    /// The Cc and Bcc rows he has asked for. A row with someone in it, or text, is shown anyway.
     @Published private(set) var revealed: Set<MailRecipientField> = []
-    /// Which row the suggestions under the rows are for.
     @Published private(set) var suggestionField: MailRecipientField = .to
-    /// Who it is from; every address he can send as (shown only when there is a choice); what
-    /// signs it, nil when nothing does or he has taken it off this message; and the time he has
-    /// chosen to send it, when he has. Written by `MailComposerIdentity.swift` and
-    /// `MailComposerSchedule.swift`, and by nothing else.
     @Published var from: MailIdentity?
     @Published private(set) var identities: [MailIdentity] = []
     @Published var signature: MailDraftPart?
     @Published var schedule: Date?
-    /// The time picker while it is open, and the list of addresses to send as. Open or shut by
-    /// the model, so a launch route can show either.
     @Published var timePicker: MailTimePickerModel?
     @Published var isChoosingFrom = false
     @Published var subject = "" { didSet { edited() } }
-    /// What the editor holds: the text with its bold, italic, underline, links, lists and quotes
-    /// (`MailRichText`). **This is the draft's text**, kept as it is typed; the view's own state is
-    /// only where the caret is.
-    // NSTextView can call the rich-text binding while SwiftUI holds an exclusive storage
-    // mutation. Keep the draft current synchronously (including immediate Save/Send), but
-    // notify views after that callback unwinds. Publishing here re-enters the editor and crashes.
     var rich = AttributedString() {
         didSet {
             guard rich != oldValue else { return }
@@ -141,40 +94,28 @@ final class MailComposerModel: ObservableObject {
         return url.url
     }
     @Published var isResolving = false
-    /// A reply's kind, which the box's switch at the start of To changes (Reply all by default);
-    /// nil for a new message.
     @Published private(set) var replyStyle: MailReplyStyle?
-    /// Only one other person on the thread: Reply all would go to the same people as Reply.
     @Published private(set) var replyAllIsReply = false
     private var switching: Task<Void, Never>?
-    /// The assistant's last draft and the body before it: its one Undo (`MailAssistantUndo`).
     @Published private(set) var assistantUndo: MailAssistantUndo?
     private var richNotificationPending = false
-    /// The text without its formatting. Setting it puts plain text in.
     var body: String {
         get { String(rich.characters) }
         set { rich = AttributedString(newValue) }
     }
-    /// The files on the draft (`MailComposerFiles`): the chips, and the way in for a new one.
     let files: MailComposerFiles
-    /// What the body's keys and the format bar share (`MailComposerFormat`).
     let format = MailComposerFormat()
-    /// What the views behind the Mac's chords do (`MailComposerChord`), registered by them.
     let chords = MailComposerChords()
     @Published private(set) var quote: MailDraftPart?
     @Published private(set) var suggestions: [MailPerson] = []
     @Published var highlighted = 0
     @Published private(set) var focusRequest: FocusRequest?
-    /// Moves when the caret is to go to the end of what is in the field: after text is put in
-    /// for him.
     @Published private(set) var caretToEnd = 0
 
     private(set) var draftID: MailDraftID?
-    /// The conversation it is written in; nil for a new message.
     private(set) var host: MailConversationID?
     private(set) var replyToMessage: MailMessageID?
     @Published private var selectedHeader: MailDraftPrompt.Envelope.SelectedMessage?
-    /// The conversation it answers, known from the start before its draft has come.
     var answers: MailConversationID? {
         if let host { return host }
         switch start {
@@ -182,19 +123,14 @@ final class MailComposerModel: ObservableObject {
         case .new, .continuing: return nil
         }
     }
-    /// Whether the caret is asked for and has not come. While it is, the keys are this composer's.
     private(set) var awaitingFocus: Bool
     private var buffer = ""
-    /// The field whose text is not an address, after `sendProblem()` found one.
     private(set) var problemField: Field = .to
-    /// A change of From, and the signature's coming with it, in flight.
     var identityChange: Task<Void, Never>?
 
-    // Not `private`: the identity and schedule members are in files of their own.
     let source: MailSource
     private let timers: MailTimers
     let clock: () -> Date
-    /// How the screens name the device ("Mac"), for what a scheduled message says of who sends it.
     let device: String
     var draft: MailDraft?
     private var adoptedBody = AttributedString()
@@ -207,13 +143,9 @@ final class MailComposerModel: ObservableObject {
     private var cancelSave: (() -> Void)?
     private var cancelCaretWait: (() -> Void)?
     private var focusTokens = 0
-    /// The newest request's token at the moment a caret last landed in any field. A request newer
-    /// than this has not had its caret.
     private var landedAt = 0
     private var lastField: Field?
 
-    /// What the draft was made as, so that "nothing was typed into it" can be told from "he
-    /// changed the recipients" without the screen knowing a rule.
     private struct Baseline: Equatable {
         var to: [String]
         var cc: [String]
@@ -257,15 +189,11 @@ final class MailComposerModel: ObservableObject {
         if requestFocus { askForFocus(initialField) }
     }
 
-    /// Reply, forward and a draft he is coming back to start in the body; a new message in To.
     private var initialField: Field {
         if case .new = start { return .to }
         return .body
     }
 
-    // MARK: Getting the draft
-
-    /// Asks the source for the draft. The card is on screen already; this fills it in.
     func load() {
         loading = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -276,14 +204,12 @@ final class MailComposerModel: ObservableObject {
             }
             let typedWhileLoading = !self.rich.characters.isEmpty
             self.adopt(fetched.draft, fresh: fetched.fresh)
-            // Text typed while it was coming is his, and is kept like any other.
             if typedWhileLoading { self.edited() }
             await self.refreshReplyChoices()
             if self.isClosed { _ = self.finishClosing() }
         }
     }
 
-    /// Finishes when the draft has arrived. For tests.
     func waitForDraft() async {
         await loading?.value
     }
@@ -317,8 +243,6 @@ final class MailComposerModel: ObservableObject {
             default: kind = .reply(to: original.id)
             }
             var draft = await source.newDraft(kind)
-            // The provider can reopen an older draft via its RFC In-Reply-To. The selected
-            // message is known for this request even when the draft predates local anchors.
             if draft.replyToMessage == nil, draft.isReply || draft.isForward,
                draft.conversation == conversation.id, draft.account == original.id.account {
                 draft.replyToMessage = original.id
@@ -334,8 +258,6 @@ final class MailComposerModel: ObservableObject {
         return MailReplyRules.original(in: conversation)
     }
 
-    /// What the source made, in place of what was drawn while it was being made: whatever was
-    /// typed meanwhile stays, after the text the draft already has.
     private func adopt(_ draft: MailDraft, fresh: Bool) {
         isSettingText = true
         defer { isSettingText = false }
@@ -362,12 +284,10 @@ final class MailComposerModel: ObservableObject {
         bcc = draft.bcc
         from = draft.from
         signature = draft.signature
-        // A time that has gone by while the draft waited is not one to send at.
         schedule = draft.schedule.flatMap { $0.at > clock() ? $0.at : nil }
         subject = draft.subject
         adoptedBody = MailRichText.attributed(draft.body)
         rich = adoptedBody + typed
-        // The draft's text arrived under a caret already in the body: the caret goes after it.
         if lastField == .body, !rich.characters.isEmpty { caretToEnd += 1 }
         files.adopt(draft.attachments)
         quote = draft.quote
@@ -375,7 +295,6 @@ final class MailComposerModel: ObservableObject {
                                     bcc: draft.bcc.map(Self.key), subject: draft.subject) : .blank
         if !fresh {
             if draft.isForward { title = "Forward" } else if draft.isReply { title = "Reply" } else { title = "New message" }
-            // A reply he comes back to: to everyone if it goes to more than one person.
             if draft.isForward { replyStyle = .forward }
             else if draft.isReply { replyStyle = draft.cc.isEmpty && draft.to.count <= 1 ? .reply : .replyAll }
             else { replyStyle = nil }
@@ -383,10 +302,6 @@ final class MailComposerModel: ObservableObject {
         isReady = true
     }
 
-    // MARK: Keys typed before the caret
-
-    /// A key arrived that is his typing and not Mail's: it is kept, in order, for the field the
-    /// caret lands in.
     func typeAhead(_ text: String) {
         buffer += text
     }
@@ -395,11 +310,8 @@ final class MailComposerModel: ObservableObject {
         if !buffer.isEmpty { buffer.removeLast() }
     }
 
-    /// What is waiting for the caret.
     var typedAhead: String { buffer }
 
-    /// Asks for the caret, and until it comes the keys are queued. The queue is thrown away if
-    /// the caret has not come in a second: a fault, and the keys go on being his (K12).
     func askForFocus(_ field: Field? = nil) {
         awaitingFocus = true
         focusTokens += 1
@@ -413,19 +325,10 @@ final class MailComposerModel: ObservableObject {
         }
     }
 
-    /// Whether the screen still has to put the caret where `request` asks: it is the newest
-    /// request, the composer is open, and no caret has landed anywhere since it was made (a tap
-    /// into another field is a landing, and is his). Says nothing of the one-second wait: the wait
-    /// is for the keys typed meanwhile, and a caret that comes after it still belongs in its field.
     func isAsking(for request: FocusRequest) -> Bool {
         !isClosed && focusRequest == request && landedAt < request.token
     }
 
-    /// The caret is in a field. What was typed on the way there goes into it, and the caret goes
-    /// after it. The caret the composer asked for, landing for the first time in a body that
-    /// already has text — a draft he is coming back to, a send he took back — goes after that
-    /// text, where he left off (6.3.7); the editor would put it in front. A caret he put there
-    /// himself, by a tap, stays where he put it.
     func focusLanded(on field: Field) {
         let asked = awaitingFocus, first = lastField == nil
         awaitingFocus = false
@@ -449,10 +352,6 @@ final class MailComposerModel: ObservableObject {
         caretToEnd += 1
     }
 
-    // MARK: Recipients
-
-    /// Whatever is typed in a row that is an address becomes a chip; what is not stays as typed. An
-    /// address that matches nobody he knows is a chip all the same, shown by its address.
     func commitTyped(_ field: MailRecipientField = .to) {
         let typed = text(of: field)
         let text = typed.trimmingCharacters(in: CharacterSet(charactersIn: " ,;\n"))
@@ -477,7 +376,6 @@ final class MailComposerModel: ObservableObject {
         suggestions = []
     }
 
-    /// A suggestion taken: the person, as the source knows them, into the row they were offered for.
     func accept(_ person: MailPerson, into field: MailRecipientField? = nil) {
         let field = field ?? suggestionField
         add(person, to: field)
@@ -491,8 +389,6 @@ final class MailComposerModel: ObservableObject {
         highlighted = min(max(highlighted + step, 0), suggestions.count - 1)
     }
 
-    /// Return or Tab in a row: the highlighted suggestion if there is a list for it, otherwise what
-    /// is typed.
     func acceptHighlightedOrCommit(_ field: MailRecipientField = .to) {
         if suggestionField == field, suggestions.indices.contains(highlighted) {
             accept(suggestions[highlighted], into: field)
@@ -509,13 +405,11 @@ final class MailComposerModel: ObservableObject {
         edited()
     }
 
-    /// Backspace in an empty row takes its last chip off.
     func removeLastRecipient(from field: MailRecipientField = .to) {
         guard text(of: field).isEmpty, let last = people(in: field).last else { return }
         remove(last)
     }
 
-    /// A chip, put back into the text of its row to be changed.
     func edit(_ person: MailPerson) {
         guard let field = self.field(of: person) else { return }
         remove(person)
@@ -525,7 +419,6 @@ final class MailComposerModel: ObservableObject {
         caretToEnd += 1
     }
 
-    /// A chip, taken from the row it is in and put in another.
     func move(_ person: MailPerson, to field: MailRecipientField) {
         guard self.field(of: person) != nil else { return }
         let key = person.address.lowercased()
@@ -536,19 +429,15 @@ final class MailComposerModel: ObservableObject {
         revealed.insert(field)
     }
 
-    /// The Cc or Bcc row, asked for: it appears with the caret in it.
     func reveal(_ field: MailRecipientField) {
         revealed.insert(field)
         askForFocus(field.field)
     }
 
-    /// The box's one "Cc" (direction A): Cc and Bcc both, the caret in Cc.
     func revealCopies() {
         revealed.insert(.bcc)
         reveal(.cc)
     }
-
-    // MARK: The assistant's draft
 
     struct AssistantDraftContext: Equatable {
         let draftID: MailDraftID?
@@ -593,7 +482,6 @@ final class MailComposerModel: ObservableObject {
         if selectedHeader != header { selectedHeader = header }
     }
 
-    /// What the assistant wrote goes into the body, ready to edit; what was there is kept for one Undo.
     func writeAssistantDraft(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -603,7 +491,6 @@ final class MailComposerModel: ObservableObject {
         askForFocus(.body)
     }
 
-    /// Whether Undo still means "put back what was there": not once he has changed the draft.
     var canUndoAssistantDraft: Bool { assistantUndo?.isCurrent(rich) == true }
 
     func undoAssistantDraft() {
@@ -633,7 +520,6 @@ final class MailComposerModel: ObservableObject {
         refreshSuggestions(for: field)
     }
 
-    /// Asks per keystroke, and drops an answer that is not for what is typed now (6.3.9).
     private func refreshSuggestions(for field: MailRecipientField) {
         suggesting?.cancel()
         let typed = text(of: field).trimmingCharacters(in: .whitespaces)
@@ -653,15 +539,10 @@ final class MailComposerModel: ObservableObject {
         }
     }
 
-    /// Finishes when the suggestions asked for have arrived. For tests.
     func waitForSuggestions() async {
         await suggesting?.value
     }
 
-    // MARK: What is in it
-
-    /// Anything typed into it: text, or a change to who it goes to or what it is called. A reply
-    /// that is only as the rules made it has nothing in it.
     var hasContent: Bool {
         if !MailPlainText.isBlank(body) { return true }
         if files.isChanged { return true }
@@ -672,11 +553,8 @@ final class MailComposerModel: ObservableObject {
                         subject: subject) != baseline
     }
 
-    /// Whether Send and Done means anything here: a conversation it is written in to be done.
     var canSendAndDone: Bool { host != nil }
 
-    /// Why it cannot be sent, if it cannot (6.3.3). A typed address that is complete becomes a chip
-    /// first.
     func sendProblem() -> SendProblem? {
         problemField = .to
         for field in MailRecipientField.all {
@@ -695,8 +573,6 @@ final class MailComposerModel: ObservableObject {
         return nil
     }
 
-    // MARK: Keeping it
-
     func edited() {
         guard !isSettingText else { return }
         lastSave = nil
@@ -707,7 +583,6 @@ final class MailComposerModel: ObservableObject {
         }
     }
 
-    /// The draft as he has it now, to hand to the source.
     func currentDraft() -> MailDraft? {
         guard var draft else { return nil }
         if draft.format == .foreign { return draft }
@@ -726,7 +601,6 @@ final class MailComposerModel: ObservableObject {
         return draft
     }
 
-    /// Hands what is written to the source, if there is any.
     private func save() {
         guard isReady, !isForeign, hasContent || draft?.syncState != nil,
               lastSave == nil || syncState != .gmail, let current = currentDraft() else { return }
@@ -748,38 +622,30 @@ final class MailComposerModel: ObservableObject {
         adopt(latest, fresh: false)
     }
 
-    /// Writes it down now: when the app goes to the background, and before a send.
     func flush() {
         cancelSave?()
         cancelSave = nil
         save()
     }
 
-    /// The composer is closed. A draft with something in it is kept; one nothing was typed into
-    /// is discarded, with no undo and no toast (6.3.8).
     func close() -> Outcome {
         stop()
         guard isReady else { return .pending }
         return finishClosing()
     }
 
-    /// The composer is closed to be sent: the draft as it is now, for the source to send. Nothing
-    /// is saved or discarded here.
     func handOver() -> MailDraft? {
         stop()
         wantsDiscard = false
         return currentDraft()
     }
 
-    /// The composer is closed and the draft is to go, whatever is in it. Nil when the draft has not
-    /// arrived: it is discarded when it does.
     func discardNow() -> MailDraftID? {
         stop()
         wantsDiscard = true
         return draftID
     }
 
-    /// No more saves, no more waiting for a caret, no more suggestions.
     private func stop() {
         isClosed = true
         cancelSave?()
@@ -807,20 +673,13 @@ final class MailComposerModel: ObservableObject {
         return .dropped
     }
 
-    /// The address as two of them are compared.
-    // MARK: Reply all, Reply, Forward
-
-    /// His own addresses: what no reply is ever sent to (`MailReplyRules`).
     private var myAddresses: Set<String> {
         Set(source.accounts.map { $0.id.lowercased() } + identities.map { $0.address.lowercased() })
     }
 
-    /// Whether Reply all and Reply would go to the same people, worked out by the same rules the
-    /// draft is made by: the switch then offers Reply and Forward only.
     func refreshReplyChoices() async {
         guard let host, replyStyle != nil, let conversation = await source.conversation(host),
               self.host == host, let original = original(in: conversation) else { return }
-        // A restored draft without a provider message ID cannot establish which message it answered.
         rememberHeader(original, in: conversation.id)
         let all = MailReplyRules.recipients(for: .replyAll(to: original.id), original: original, myAddresses: myAddresses)
         let one = MailReplyRules.recipients(for: .reply(to: original.id), original: original, myAddresses: myAddresses)
@@ -828,11 +687,6 @@ final class MailComposerModel: ObservableObject {
         if replyAllIsReply != same { replyAllIsReply = same }
     }
 
-    /// The switch at the start of To. Between Reply all and Reply the same draft is readdressed by
-    /// `MailReplyRules`, the rules it was made by. To or from Forward the draft is a different kind of
-    /// message (its quote, the original's files, its threading), so the source makes it again: the
-    /// old one goes first, so that a source which returns a conversation's open draft makes a fresh
-    /// one. Either way the text he typed is kept, and anyone he added by hand stays where he put them.
     func switchReply(to style: MailReplyStyle) {
         guard let host, let current = replyStyle, current != style, isReady else { return }
         switching?.cancel()
@@ -863,7 +717,6 @@ final class MailComposerModel: ObservableObject {
                 if let old = self.draftID { _ = self.source.discard(old) }
                 let fresh = await self.source.newDraft(kind)
                 guard !Task.isCancelled, !self.isClosed else { _ = self.source.discard(fresh.id); return }
-                // What the source made comes in under the text he typed, which `adopt` keeps.
                 self.adopt(fresh, fresh: true)
             }
             for (field, person) in byHand where self.field(of: person) == nil { self.add(person, to: field) }
@@ -877,7 +730,6 @@ final class MailComposerModel: ObservableObject {
         }
     }
 
-    /// Finishes when a switch has been made. For tests.
     func waitForSwitch() async { await switching?.value }
 
     private static func key(_ person: MailPerson) -> String {
@@ -886,16 +738,12 @@ final class MailComposerModel: ObservableObject {
 }
 
 extension MailPerson {
-    /// A chip says their name when he has written to them before, and their address when he has
-    /// not (MAIL-UX 6.3.3), so a look-alike cannot pass for someone he knows.
     var chipLabel: String {
         isKnown ? (name ?? address) : address
     }
 }
 
 extension MailDraftPart {
-    /// "On Mon 5 Oct, 9:12 AM, Sam Lee wrote:": the quote's first line, which is what it says when it
-    /// is folded.
     var attribution: String {
         guard let first = text?.blocks.first else { return "" }
         return MailAttributedText.plain(first.runs)

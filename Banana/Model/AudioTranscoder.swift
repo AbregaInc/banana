@@ -2,13 +2,7 @@
 import Foundation
 @preconcurrency import AVFoundation
 
-/// Re-encodes a podcast episode to low-bitrate mono AAC for the Apple Watch copy,
-/// shrinking the phone→watch transfer and watch storage. Speech is fine at 32–48 kbps.
 enum AudioTranscoder {
-    /// AVFoundation's reader/writer pipeline is deliberately confined to one serial queue, but
-    /// the framework types have not adopted `Sendable`. Keeping the whole pipeline in one
-    /// unchecked box documents that confinement and prevents individual non-Sendable objects
-    /// from escaping into the callback closure.
     private final class Transfer: @unchecked Sendable {
         let reader: AVAssetReader
         let writer: AVAssetWriter
@@ -28,7 +22,6 @@ enum AudioTranscoder {
         }
     }
 
-    /// Transcode `input` to `output` (.m4a, mono AAC at `bitrate`). Returns true on success.
     static func transcode(_ input: URL, to output: URL, bitrate: Int, sampleRate: Double) async -> Bool {
         let asset = AVURLAsset(url: input)
         guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return false }
@@ -49,7 +42,7 @@ enum AudioTranscoder {
 
         let writerInput = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVNumberOfChannelsKey: 1,           // mono
+            AVNumberOfChannelsKey: 1,
             AVSampleRateKey: sampleRate,
             AVEncoderBitRateKey: bitrate,
         ])

@@ -1,15 +1,9 @@
 #if DEBUG || MAIL_FIXTURES
 import XCTest
 
-/// Send later (MAIL-UX 6.3.6, 6.5.5, 7.7), on the sample source: a time chosen in the composer, a
-/// message that waits in its conversation and in the Scheduled place, one that is "sent" when its
-/// time comes while the app runs, and one whose time passed while it did not — late, with Send now
-/// and Keep as a draft, and never sent silently. Time is the mail code's own `ManualMailClock`; no
-/// test sleeps and none reads the wall clock.
 @MainActor
 final class MailScheduleTests: XCTestCase {
 
-    /// A reply to q3, written and scheduled for `after` seconds from now. Returns the draft and when.
     private func schedule(_ h: MailWriteHarness, in after: TimeInterval = 3_600,
                           body: String = "Will look tonight.") async throws -> (draft: MailDraftID, at: Date) {
         let composer = await h.reply(to: "q3")
@@ -24,8 +18,6 @@ final class MailScheduleTests: XCTestCase {
     private func lastMessage(_ h: MailWriteHarness, _ key: String = "q3") async throws -> MailMessage {
         try await h.lastMessage(key)
     }
-
-    // MARK: The composer
 
     func testChoosingATimeIsTheComposersAndTheDrafts() async throws {
         let h = MailWriteHarness()
@@ -60,7 +52,6 @@ final class MailScheduleTests: XCTestCase {
         let back = await h.reply(to: "q3")
         XCTAssertEqual(back.schedule, at, "he comes back to what he chose")
 
-        // A time that has gone by while the draft waited is not one to send at.
         h.session.closeComposer()
         h.manual.advance(by: 7_300)
         let later = await h.reply(to: "q3")
@@ -81,8 +72,6 @@ final class MailScheduleTests: XCTestCase {
         XCTAssertEqual(conversation.messages.count, 3)
     }
 
-    // MARK: Scheduling
-
     func testAScheduledMessageLeavesTheComposerAndIsInItsConversationAndTheScheduledPlace() async throws {
         let h = MailWriteHarness()
         let (draft, at) = try await schedule(h)
@@ -95,7 +84,6 @@ final class MailScheduleTests: XCTestCase {
         XCTAssertEqual(message.draft, draft, "it can be reopened")
         XCTAssertNil(conversation.draft, "it is not a draft in the conversation any more")
 
-        // What its card says.
         let display = MailMessageDisplay(message, now: h.now)
         XCTAssertEqual(display.scheduled?.draft, draft)
         XCTAssertEqual(display.scheduled?.isLate, false)
@@ -104,7 +92,6 @@ final class MailScheduleTests: XCTestCase {
         XCTAssertEqual(MailScheduleCopy.marker(when: when, holder: .thisDevice(name: "Mac")),
                        "Scheduled \u{00B7} \(when) \u{00B7} from this Mac")
 
-        // The Scheduled place, with its count; Drafts no longer has it.
         XCTAssertEqual(h.count(.outbox), 1)
         XCTAssertEqual(h.count(.drafts), 0)
         let row = try XCTUnwrap(h.rows(.outbox).first)
@@ -172,15 +159,12 @@ final class MailScheduleTests: XCTestCase {
         XCTAssertTrue(h.rows(.done).contains { $0.id == local }, "once sent it is like any sent sample message")
     }
 
-    // MARK: The time arrives
-
     func testTheSampleSourceSendsAtTheTimeAndItThenLooksLikeAnyOtherSentMessage() async throws {
         let h = MailWriteHarness()
         let (draft, _) = try await schedule(h)
         await h.manual.untilSleeping(atLeast: 1)
         XCTAssertEqual(h.count(.outbox), 1)
 
-        // A second early the sleeper is still asleep, so there is nothing to wait for.
         XCTAssertTrue(h.manual.advance(by: 3_599).isEmpty)
         let early = try await lastMessage(h)
         XCTAssertNotNil(early.draft, "a second early, it still waits")
@@ -205,7 +189,6 @@ final class MailScheduleTests: XCTestCase {
         let h = MailWriteHarness()
         let (draft, at) = try await schedule(h)
         await h.manual.untilSleeping(atLeast: 1)
-        // The machine slept through it: the sleeper wakes an hour after its time.
         h.manual.advance(by: 3_600 + 3_600)
         await h.source.settleWake(of: draft)
 
@@ -222,14 +205,11 @@ final class MailScheduleTests: XCTestCase {
         XCTAssertNotNil(stillThere, "it was not sent")
     }
 
-    // MARK: A relaunch
-
     func testARelaunchAfterTheTimeShowsItLateAndNeverSendsItUnasked() async throws {
         let defaults = MailWriteHarness.ephemeralDefaults()
         let first = MailWriteHarness(defaults: defaults)
         let (draft, at) = try await schedule(first)
 
-        // The app is closed. An hour and a bit later it is opened again.
         let manual = ManualMailClock(start: at.addingTimeInterval(600))
         let second = MailWriteHarness(manual: manual, defaults: defaults)
         let message = try await lastMessage(second)
@@ -251,7 +231,6 @@ final class MailScheduleTests: XCTestCase {
         let still = try await lastMessage(second)
         XCTAssertNotNil(still.draft, "a day on, it is still waiting for him")
 
-        // The reply's conversation is as it was.
         let conversation = try await second.thread("q3")
         XCTAssertEqual(conversation.messages.count, 4)
     }
@@ -289,7 +268,6 @@ final class MailScheduleTests: XCTestCase {
         XCTAssertEqual(row.subject, "Lunch")
         XCTAssertEqual(row.people.map(\.address), ["pat@quinn.example"])
         XCTAssertEqual(row.reason, .scheduled(at, onThisDevice: true, isLate: true))
-        // A draft made after the relaunch does not take the number the kept one has.
         let fresh = await second.newMessage()
         XCTAssertNotEqual(fresh.draftID, draft)
     }
@@ -312,8 +290,6 @@ final class MailScheduleTests: XCTestCase {
         let fourth = MailWriteHarness(defaults: defaults)
         XCTAssertEqual(fourth.count(.outbox), 0)
     }
-
-    // MARK: What can be done to it
 
     func testCancelReturnsItToADraftWithUndoThatSchedulesItAgain() async throws {
         let h = MailWriteHarness()
@@ -415,8 +391,6 @@ final class MailScheduleTests: XCTestCase {
         XCTAssertNil(h.composer)
     }
 
-    // MARK: Late
-
     private func lateMessage(_ h: MailWriteHarness) async throws -> (draft: MailDraftID, at: Date) {
         let (draft, at) = try await schedule(h)
         await h.manual.untilSleeping(atLeast: 1)
@@ -446,15 +420,12 @@ final class MailScheduleTests: XCTestCase {
         let conversation = try await h.thread("q3")
         XCTAssertEqual(conversation.messages.count, 3)
         XCTAssertEqual(conversation.draft, draft)
-        // Opened again, the time it had is past and is not one to send at.
         h.session.begin(.continuing(draft), requestFocus: false)
         let composer = try XCTUnwrap(h.composer)
         await composer.waitForDraft()
         XCTAssertNil(composer.schedule)
         XCTAssertEqual(composer.body, "Will look tonight.")
     }
-
-    // MARK: Leaving the app
 
     func testLeavingTheAppDoesNotSendAScheduledMessage() async throws {
         let h = MailWriteHarness()

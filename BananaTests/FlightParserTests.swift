@@ -1,8 +1,5 @@
 import XCTest
 
-/// Which calendar events are flights, and from where to where (`FlightParser`). With every
-/// airport in the table, three capital letters are an airport more often than not, so the
-/// look-alikes matter as much as the flights.
 final class FlightParserTests: XCTestCase {
     private func parse(_ title: String, location: String? = nil, notes: String? = nil) -> FlightParser.Result? {
         FlightParser.parse(title: title, location: location, notes: notes)
@@ -12,8 +9,6 @@ final class FlightParserTests: XCTestCase {
         parse(title, location: location, notes: notes).map { "\($0.origin?.code ?? "?")-\($0.destination.code)" }
     }
 
-    // MARK: Flights
-
     func testAnAirlinesOrATripPlannersEvent() {
         XCTAssertEqual(route("UA857 EWR to MIA"), "EWR-MIA")
         XCTAssertEqual(route("United Airlines flight UA 857", notes: "Newark (EWR) to Miami (MIA)\nConfirmation ABC123"), "EWR-MIA")
@@ -21,7 +16,6 @@ final class FlightParserTests: XCTestCase {
     }
 
     func testGooglesOwnFlightEvent() {
-        // The city in the title, the airport you leave from in the location.
         XCTAssertEqual(route("Flight to Miami (UA 1234)", location: "Newark EWR"), "EWR-MIA")
         XCTAssertEqual(route("Flight to London (BA 178)", location: "New York JFK"), "JFK-LHR")
     }
@@ -34,7 +28,6 @@ final class FlightParserTests: XCTestCase {
     }
 
     func testAnAirlineWhoseCodeHasADigit() {
-        // "B6", "U2", "W6": a pattern of two letters never saw these as flight numbers.
         XCTAssertEqual(route("B6 623 to Boston", location: "JFK"), "JFK-BOS")
         XCTAssertEqual(route("W6 2314 CLJ → LTN"), "CLJ-LTN")
         XCTAssertNotNil(parse("U2 8123 to Nice", location: "LGW"))
@@ -47,12 +40,10 @@ final class FlightParserTests: XCTestCase {
     }
 
     func testAFlightFromJacksonStillCounts() {
-        // JAN reads as a month, so the route alone isn't enough; the flight number makes it one.
         XCTAssertEqual(route("DL 1234 JAN → ATL"), "JAN-ATL")
     }
 
     func testACityIsTheSameAirportEveryTime() {
-        // It was whichever airport the dictionary happened to list first for the city.
         for _ in 0..<5 {
             XCTAssertEqual(parse("Flight to London (BA 178)")?.destination.code, "LHR")
             XCTAssertEqual(parse("Flight to New York (DL 44)")?.destination.code, "JFK")
@@ -72,8 +63,6 @@ final class FlightParserTests: XCTestCase {
         XCTAssertEqual(flight?.destination.country, "GB")
         XCTAssertEqual(flight?.destination.timeZone.identifier, "Europe/London")
     }
-
-    // MARK: Not flights
 
     func testMonthsAndWeekdaysAreNotRoutes() {
         XCTAssertNil(parse("JAN-MAR budget review"))
@@ -117,8 +106,6 @@ final class FlightParserTests: XCTestCase {
             XCTAssertNil(parse(title), title)
         }
     }
-
-    // MARK: How much a route says
 
     func testHowMuchARouteSaysByItself() throws {
         func airport(_ code: String) throws -> Airport { try XCTUnwrap(AirportTable.lookup(code), code) }

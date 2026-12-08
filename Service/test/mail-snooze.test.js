@@ -1,6 +1,3 @@
-// Snooze by hidden Gmail labels (MAIL-ENGINE §8): the rules, the createLabel operation, and the
-// shared mailbox waking a conversation on time with every device asleep.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, pushToken, DAY, HOUR } from "./helpers.js";
@@ -10,12 +7,9 @@ import { runJob } from "../src/job.js";
 
 const EMAIL = "noor@plan.example", SUB = "sub-noor";
 const MINUTE = 60_000;
-/** A time a snooze label can name exactly (the device rounds up to five minutes). */
 const five = (ms) => Math.ceil(ms / (5 * MINUTE)) * 5 * MINUTE;
 let ops = 0;
 const opID = () => `00000000-0000-4000-8000-${String(++ops).padStart(12, "0")}`;
-
-// ---- the rules ----
 
 test("snoozedName rounds up to five minutes in UTC; parse is strict", () => {
   assert.equal(snoozedName(Date.UTC(2026, 10, 7, 9, 5)), "Banana/Snoozed/20261107T0905Z");
@@ -40,40 +34,29 @@ test("wake: INBOX, UNREAD on the last message that is not a draft, first; Return
   const due = snoozeAssertions(thread, NAMES, T);
   assert.equal(due.rule, "wake");
   assert.deepEqual(due.changes, [{ id: "b", add: ["INBOX", "UNREAD", "L_R"], remove: [] }, { id: "a", add: ["L_R"], remove: [] }]);
-  // A newer message without the snooze label (his reply sent from Gmail) takes INBOX but not Returned.
   const replied = [...thread, msg("sent", ["SENT"], 4)];
   assert.deepEqual(snoozeAssertions(replied, NAMES, T).changes,
     [{ id: "sent", add: ["INBOX", "UNREAD"], remove: [] }, { id: "a", add: ["L_R"], remove: [] }, { id: "b", add: ["L_R"], remove: [] }]);
-  // Equal dates: the id decides, the same on every reader.
   assert.equal(snoozeAssertions([msg("x", ["L_S"], 5), msg("y", ["L_S"], 5)], NAMES, T).changes[0].id, "y");
-  // The latest Snoozed time on the conversation is its time.
   assert.deepEqual(snoozeAssertions([msg("a", ["L_S"], 1), msg("b", ["L_S2"], 2)], NAMES, T + HOUR).changes, []);
-  // No Returned label yet: the wake says so instead of half-happening.
   const unnamed = new Map([["L_S", NAMES.get("L_S")]]);
   assert.deepEqual(snoozeAssertions(thread, unnamed, T), { rule: "wake", changes: [], missing: "Banana/Returned" });
-  // Already woken (by a device): nothing.
   assert.deepEqual(snoozeAssertions([msg("a", ["L_S", "L_R", "INBOX"], 1)], NAMES, T).changes, []);
 });
 
 test("came back early, left the inbox, and the bin end a snooze instead of waking it", () => {
-  // A reply arrived before the time: every Snoozed label goes, nothing is woken.
   const early = snoozeAssertions([msg("a", ["L_S", "L_S2"], 1), msg("reply", ["INBOX", "UNREAD"], 2)], NAMES, T - DAY);
   assert.equal(early.rule, "early");
   assert.deepEqual(early.changes, [{ id: "a", add: [], remove: ["L_S", "L_S2"] }]);
-  // Archived in Gmail after it came back: Returned and Snoozed go.
   const left = snoozeAssertions([msg("a", ["L_S", "L_R"], 1), msg("b", ["L_S", "L_R"], 2)], NAMES, T + DAY);
   assert.equal(left.rule, "left");
   assert.deepEqual(left.changes, [{ id: "a", add: [], remove: ["L_S", "L_R"] }, { id: "b", add: [], remove: ["L_S", "L_R"] }]);
-  // Every snoozed message is in the bin: its labels go, it is not woken into the Inbox.
   const binned = snoozeAssertions([msg("a", ["L_S", "TRASH"], 1), msg("b", ["SENT"], 2)], NAMES, T);
   assert.equal(binned.rule, "binned");
   assert.deepEqual(binned.changes, [{ id: "a", add: [], remove: ["L_S"] }]);
-  // One snoozed message in the bin, one not: the bin is ignored and the other wakes.
   assert.deepEqual(snoozeAssertions([msg("a", ["L_S", "SPAM"], 3), msg("b", ["L_S"], 2)], NAMES, T).changes,
     [{ id: "b", add: ["INBOX", "UNREAD", "L_R"], remove: [] }]);
 });
-
-// ---- the service ----
 
 async function mailbox() {
   const s = setup();
@@ -101,7 +84,6 @@ async function mailbox() {
     }
     assert.fail("the mailbox did not settle");
   }
-  /** Runs every alarm up to `at` (not past it), then moves the clock to `at`. */
   async function until(at) {
     for (;;) {
       await s.mailboxes.due();
@@ -110,7 +92,6 @@ async function mailbox() {
       s.advance(Math.max(0, w - s.now()));
     }
   }
-  /** What a device sends to snooze a conversation until `until`: the label, then each message. */
   async function snooze(ids, at, who = phone) {
     const made = await operation({ action: "createLabel", name: snoozedName(at) }, who);
     assert.equal(made.status, 200, made.text);
@@ -147,10 +128,9 @@ test("createLabel makes Banana's label once, hidden; a second operation gets the
   assert.equal(again.status, 200);
   assert.equal(again.json.id, first.json.id);
   assert.equal(t.gmail.created.length, 1);
-  // A device that lost the race (Gmail's 409) gets the label the other made.
   t.gmail.label("Banana/Returned");
   const raced = t.s.google.mailLabels;
-  let lists = 0;   // the first listing doesn't show it yet; the create answers 409
+  let lists = 0;
   t.s.google.mailLabels = async (token) => { const all = await raced(token); return lists++ ? all : all.filter((l) => l.name !== "Banana/Returned"); };
   const returned = await t.operation({ action: "createLabel", name: "Banana/Returned" });
   assert.equal(returned.status, 200, returned.text);
@@ -169,7 +149,6 @@ test("a snooze made through the operation route wakes at its time with no device
   await t.drain();
   assert.deepEqual(t.labels("a1"), [snoozed, "UNREAD"].sort());
   const writes = t.gmail.writes.length;
-  // Days pass with nobody reading: the mailbox idles, and its alarm is never later than the wake.
   await t.until(at - MINUTE);
   assert.ok(t.wake() <= at, "the alarm is set for the snooze");
   assert.equal(t.gmail.writes.length, writes, "nothing before the time");
@@ -183,7 +162,6 @@ test("a snooze made through the operation route wakes at its time with no device
   assert.deepEqual(t.labels("a2"), ["INBOX", "UNREAD", returned, snoozed].sort());
   assert.deepEqual(t.labels("a1"), ["UNREAD", returned, snoozed].sort());
   assert.deepEqual(t.gmail.writes.slice(writes).map((w) => w.id), ["a2", "a1"], "the INBOX change first");
-  // One silent push, to each device.
   assert.equal(t.mailPushes().length, 2);
   for (const p of t.mailPushes()) assert.deepEqual(p.payload, { aps: { "content-available": 1 }, b: { k: "mail" } });
   await t.drain();
@@ -211,7 +189,7 @@ test("two snoozes: the earlier wakes first, and the alarm is set for it", async 
   await t.until(later);
   await t.s.mailboxes.due();
   assert.ok(t.labels("a2").includes("INBOX"));
-  assert.equal(t.mailPushes().length, 4);   // one push per wake, two devices each
+  assert.equal(t.mailPushes().length, 4);
 });
 
 test("a conversation a device already woke is not changed again, and a wake runs once per message", async () => {
@@ -221,7 +199,6 @@ test("a conversation a device already woke is not changed again, and a wake runs
   const returned = (await t.operation({ action: "createLabel", name: "Banana/Returned" })).json.id;
   await t.snooze(["b1"], at);
   await t.drain();
-  // At the time, the Mac wakes a, in Gmail, before the mailbox's alarm runs.
   await t.until(at - MINUTE);
   t.s.advance(MINUTE);
   t.gmail.modify("a2", ["INBOX", "UNREAD", returned], []);
@@ -230,7 +207,6 @@ test("a conversation a device already woke is not changed again, and a wake runs
   await t.s.mailboxes.due();
   assert.equal(t.writesTo(["a1", "a2"]), before, "already woken: no change");
   assert.equal(t.writesTo(["b1"]), 2, "b woken by the mailbox (the device's snooze + the wake)");
-  // Running again, and again later: nothing more.
   await t.s.mailboxes.get(SUB).arm();
   await t.drain();
   t.s.advance(HOUR);
@@ -239,7 +215,7 @@ test("a conversation a device already woke is not changed again, and a wake runs
   assert.equal(t.writesTo(["a1", "a2"]), before);
   assert.equal(t.writesTo(["b1"]), 2);
   assert.deepEqual(t.labels("a1"), ["UNREAD", returned, snoozed].sort());
-  assert.equal(t.mailPushes().length, 2);   // b's wake only
+  assert.equal(t.mailPushes().length, 2);
 });
 
 test("a snooze survives a restart: the job sets the alarm again from what is stored", async () => {
@@ -247,7 +223,7 @@ test("a snooze survives a restart: the job sets the alarm again from what is sto
   const at = five(t.s.now() + 8 * DAY);
   await t.snooze(["c1"], at);
   await t.drain();
-  t.s.mailboxes.close();   // the alarm is lost with the process
+  t.s.mailboxes.close();
   t.s.advance(8 * DAY - HOUR);
   assert.equal(t.wake(), null);
   const job = await runJob(t.s.deps);
@@ -288,8 +264,6 @@ test("a reply during the snooze ends it: the Snoozed labels go and nothing wakes
   assert.deepEqual(t.labels("a1"), ["UNREAD"]);
   assert.deepEqual(t.labels("a2"), ["UNREAD"]);
   const writes = t.gmail.writes.length;
-  // The reply itself is new mail, which pushes once (the coalesced "mail changed" push); nothing
-  // wakes at the time, so nothing more is pushed.
   const pushes = t.mailPushes().length;
   await t.until(at + HOUR);
   assert.equal(t.gmail.writes.length, writes);
@@ -307,7 +281,6 @@ test("archived after it came back: Returned and Snoozed go", async () => {
   await t.s.mailboxes.due();
   const returned = t.gmail.labelID("Banana/Returned");
   assert.ok(t.labels("a2").includes(returned));
-  // Archived in Gmail's own app.
   t.s.advance(HOUR);
   t.gmail.modify("a2", [], ["INBOX"]);
   await t.drain(async () => [snoozed, returned].every((l) => !t.labels("a1").includes(l) && !t.labels("a2").includes(l)));
@@ -329,12 +302,11 @@ test("a conversation whose change keeps failing waits longer each time instead o
   t.s.google.mailMutation = async (token, request) => (request.id === "a2" ? (t.gmail.writes.push({ id: "a2" }), { status: 500, body: { error: { code: 500 } } }) : mutate(token, request));
   const reads = t.gmail.reads("thread", "t-a");
   await t.until(at + 2 * HOUR);
-  const tries = t.writesTo(["a2"]) - 1;   // the device's snooze was one
+  const tries = t.writesTo(["a2"]) - 1;
   assert.ok(tries >= 3 && tries <= 9, `tries ${tries}`);
   assert.ok(t.gmail.reads("thread", "t-a") - reads <= tries + 1);
   assert.ok(t.labels("b1").includes("INBOX"), "the other conversation is not held back");
   assert.ok(!t.labels("a2").includes("INBOX"));
-  // Gmail answers again: it wakes on the next try.
   t.s.google.mailMutation = mutate;
   await t.until(at + 4 * HOUR);
   assert.ok(t.labels("a2").includes("INBOX"));
@@ -345,7 +317,6 @@ test("a snooze a device is still delivering, one message at a time, is not taken
   const at = five(t.s.now() + DAY);
   const made = await t.operation({ action: "createLabel", name: snoozedName(at) });
   assert.equal(made.status, 200, made.text);
-  // a1 is snoozed and out of the Inbox; a2, the next request, has not gone yet.
   assert.equal((await t.operation({ id: "a1", action: "modify", add: [made.json.id], remove: ["INBOX"] })).status, 200);
   await t.until(t.s.now() + 30_000);
   assert.ok(t.labels("a1").includes(made.json.id), "half a snooze is left alone while the device finishes");

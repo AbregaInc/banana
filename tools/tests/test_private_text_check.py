@@ -75,6 +75,27 @@ class FolderTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn('mixed.md:1:', result.stdout)
 
+    def test_a_scoped_allowed_literal_passes_only_under_its_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); src = make_repo(root)
+            (root / 'allow').write_text('support@example.com\nnoor@example.com\tsite/blog/\n')
+            (src / 'site' / 'blog').mkdir(parents=True)
+            (src / 'site' / 'blog' / 'post.md').write_text('By noor@example.com\n')
+            self.assertEqual(check(src, root, str(src)).returncode, 0)
+            (src / 'notes.md').write_text('By noor@example.com\n')
+            result = check(src, root, str(src))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('notes.md:1:', result.stdout)
+            self.assertNotIn('site/blog/post.md', result.stdout)
+
+    def test_a_scope_is_a_folder_prefix_not_a_substring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); src = make_repo(root)
+            (root / 'allow').write_text('noor@example.com\tsite/blog/\n')
+            (src / 'docs' / 'site' / 'blog').mkdir(parents=True)
+            (src / 'docs' / 'site' / 'blog' / 'copy.md').write_text('noor@example.com\n')
+            self.assertEqual(check(src, root, str(src)).returncode, 1)
+
     def test_missing_deny_list_is_not_clean(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); src = make_repo(root)
@@ -171,6 +192,30 @@ class PrePushTests(unittest.TestCase):
             commit(src, 'a.md', 'clean\n', 'clean')
             result = push(src, root, [('(delete)', Z40, 'refs/heads/old', 'f' * 40)], deny=False)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class PrivateMatcherErrors(unittest.TestCase):
+    def test_scan_distinguishes_a_match_an_empty_result_and_a_failed_matcher(self):
+        tool = Path(__file__).resolve().parents[1] / "private-text-check.sh"
+        with tempfile.TemporaryDirectory() as path:
+            base = Path(path)
+            tree = base / "tree"
+            tree.mkdir()
+            deny, allow = base / "rules", base / "allowed"
+            deny.write_text("fixture-private\n")
+            allow.write_text("fixture-private-public\n")
+            for engine in ("rg", "grep"):
+                env = dict(os.environ, BANANA_EXPORT_DENY=str(deny), BANANA_EXPORT_ALLOW=str(allow),
+                           BANANA_CHECK_ENGINE=engine)
+                def scan():
+                    return subprocess.run([tool, tree], env=env, capture_output=True).returncode
+                (tree / "sample").write_text("fixture-private-public\n")
+                self.assertEqual(scan(), 0)
+                (tree / "sample").write_text("fixture-private-public fixture-private\n")
+                self.assertEqual(scan(), 1)
+                deny.write_text("[\n")
+                self.assertEqual(scan(), 2)
+                deny.write_text("fixture-private\n")
 
 
 if __name__ == '__main__':

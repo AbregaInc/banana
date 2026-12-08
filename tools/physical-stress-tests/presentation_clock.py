@@ -1,6 +1,7 @@
 """Calibrate a physical XCTest movie to native touch uptime using the fixture's colored squares."""
 import json
 import subprocess
+from bisect import bisect_left
 from statistics import median
 
 
@@ -9,9 +10,6 @@ def capture(command, **kwargs):
 
 
 def current_sequence(observed):
-    # XCTest may start with the previous process's last screen, still displaying code seven.
-    # A genuine calibration increases from zero to seven. Multiple credible sequences in
-    # the same movie would leave its launch ambiguous.
     runs = []
     current = {}
     for code, timestamp in observed:
@@ -55,20 +53,47 @@ def decode_clock(movie, audit, times, orientation):
     return current_sequence(observed)
 
 
-def align(movie, audit):
+def timeline(movie):
     info = json.loads(capture(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
                                "-show_entries", "stream=width,height:frame=best_effort_timestamp_time", "-of", "json", movie]))
     times = [float(frame["best_effort_timestamp_time"]) for frame in info["frames"]]
     stream = info["streams"][0]
-    same_axis = (stream["width"] > stream["height"]) == (audit["window"][0] > audit["window"][1])
-    rotations = ["", "hflip,vflip"] if same_axis else ["transpose=clock", "transpose=cclock"]
-    choices = [(decode_clock(movie, audit, times, rotation), rotation) for rotation in rotations]
-    pulses, rotation = max(choices, key=lambda item: len(item[0]))
-    if len(pulses) < 4 or list(pulses) != sorted(pulses):
-        raise ValueError(f"Fewer than four ordered calibration states recorded: {pulses}")
+    return times, (stream["width"], stream["height"])
+
+
+def transition_bounds(times, observed, pulses):
+    intervals = []
+    for code, target, _ in pulses:
+        if code in observed and code - 1 in observed:
+            index = bisect_left(times, observed[code])
+            if index > 0:
+                intervals.append((times[index - 1] - target, times[index] - target))
+    if len(intervals) < 3:
+        raise ValueError("Insufficient independent clock transitions")
+    low, high = zip(*intervals)
+    common = (max(low), min(high))
+    return (min(low), max(high)), common if common[0] <= common[1] else None
+
+
+def align(movie, audit, recording=None):
+    times, (width, height) = recording if recording is not None else timeline(movie)
+    same_axis = (width > height) == (audit["window"][0] > audit["window"][1])
+    upright = ["", "hflip,vflip"]
+    sideways = ["transpose=clock", "transpose=cclock"]
+    for rotations in ([upright, sideways] if same_axis else [sideways, upright]):
+        matches = []
+        for rotation in rotations:
+            pulses = decode_clock(movie, audit, times, rotation)
+            if len(pulses) >= 4 and list(pulses) == sorted(pulses):
+                matches.append((pulses, rotation))
+        if len(matches) > 1:
+            raise ValueError("Multiple orientations contain an ordered calibration sequence")
+        if matches:
+            pulses, rotation = matches[0]
+            break
+    else:
+        raise ValueError("Fewer than four ordered calibration states recorded in any orientation")
     all_offsets = {int(code): pulses[int(code)] - target for code, target, _ in audit["pulses"] if int(code) in pulses}
-    # The first code may arrive while XCTest is still recording the launch transition.
-    # A color change between two recorded codes identifies a transition on an existing layer.
     offsets = [value for code, value in all_offsets.items() if code - 1 in pulses]
     if len(offsets) < 3:
         raise ValueError("Fewer than three transitions between observed calibration codes")

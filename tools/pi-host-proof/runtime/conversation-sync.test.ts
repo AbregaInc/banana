@@ -57,6 +57,9 @@ export {
   pinConversationOnDevice,
   upgradeConversationPeer,
 } from ${JSON.stringify(resolve(directory, 'peer-inference.ts'))};
+export { branchReply } from ${JSON.stringify(resolve(directory, 'reply-branch.ts'))};
+export { WorkspaceDoc } from ${JSON.stringify(resolve(directory, 'workspace.ts'))};
+export { NutritionDoc } from ${JSON.stringify(resolve(directory, 'nutrition.ts'))};
 `,
   );
   await build({
@@ -92,6 +95,9 @@ export {
       keepEvidenceOnDevice: typeof import('./peer-inference.ts').keepEvidenceOnDevice;
       pinConversationOnDevice: typeof import('./peer-inference.ts').pinConversationOnDevice;
       upgradeConversationPeer: typeof import('./peer-inference.ts').upgradeConversationPeer;
+      branchReply: typeof import('./reply-branch.ts').branchReply;
+      WorkspaceDoc: typeof import('./workspace.ts').WorkspaceDoc;
+      NutritionDoc: typeof import('./nutrition.ts').NutritionDoc;
     },
   };
 }
@@ -119,6 +125,53 @@ function assistantModelMsg(text: string, timestamp: number, thinking?: string) {
   };
 }
 
+test('branching uses the completed answer boundary, preserves both histories and retires live action state', async () => {
+  const { runtime, cleanup } = await loadSyncRuntime();
+  const ctx = runtime.BACKGROUND_CONTEXT;
+  const harness = await runtime.Harness.open(new runtime.MemoryStorage(), { models: runtime.createModels(), registry: runtime.createRegistry() }, ctx);
+  try {
+    const original = await harness.root(ctx, { agent: agentConfig });
+    const sibling = await harness.createConversation({ ownership: { kind: 'ownerless' }, agent: agentConfig }, ctx);
+    const answer = (text: string, timestamp: number) => ({ ...assistantModelMsg(text, timestamp), content: [{ type: 'text', text }] });
+    const [first, chosen, later, intermediate, foreign] = await harness.commit(async (tx: any) => {
+      const first = await tx.appendEntry(original.id, { kind: runtime.UserEntry.kind, model: [{ role: 'user', content: 'When is my appointment?', timestamp: 1 }] });
+      const chosen = await tx.appendEntry(original.id, { kind: runtime.AssistantEntry.kind, model: [answer('Tomorrow at 3.', 2)] });
+      const later = await tx.appendEntry(original.id, { kind: runtime.AssistantEntry.kind, model: [answer('It was moved to 4.', 3)] });
+      const intermediate = await tx.appendEntry(original.id, { kind: runtime.AssistantEntry.kind, model: [assistantModelMsg('Checking…', 4)] });
+      const foreign = await tx.appendEntry(sibling.id, { kind: runtime.AssistantEntry.kind, model: [answer('A different chat', 5)] });
+      (await tx.doc(runtime.WorkspaceDoc, original.id)).action = { id: 'pending' };
+      (await tx.doc(runtime.NutritionDoc, original.id)).surface = { id: 'current' };
+      return [first, chosen, later, intermediate, foreign];
+    }, ctx);
+    await runtime.grantFreshConversation(harness, original.id, 'desktop', ctx);
+    const grantedBranch = await runtime.branchReply(harness, original, `${chosen.id}:0`, ctx);
+    assert.equal(await runtime.conversationPeerAllowed(harness, grantedBranch.id, 'desktop', ctx), true);
+    await runtime.pinConversationOnDevice(harness, original.id, ctx);
+    const branch = await runtime.branchReply(harness, original, `${chosen.id}:0`, ctx);
+    assert.equal(await runtime.isConversationLockedLocal(harness, branch.id, ctx), true);
+    assert.equal(await runtime.conversationPeerAllowed(harness, branch.id, 'desktop', ctx), false);
+    assert.deepEqual((await branch.entries({ order: 'ascending' }, 10, undefined, ctx)).items.map((entry: any) => entry.id), [first.id, chosen.id]);
+    assert.deepEqual((await original.entries({ order: 'ascending' }, 10, undefined, ctx)).items.map((entry: any) => entry.id), [first.id, chosen.id, later.id, intermediate.id]);
+    assert.equal((await harness.snapshot(runtime.WorkspaceDoc, original.id, ctx))?.action?.id, 'pending');
+    assert.equal((await harness.snapshot(runtime.NutritionDoc, original.id, ctx))?.surface?.id, 'current');
+    assert.ok(!(await harness.snapshot(runtime.WorkspaceDoc, branch.id, ctx))?.action);
+    assert.ok(!(await harness.snapshot(runtime.NutritionDoc, branch.id, ctx))?.surface);
+
+    const nested = await runtime.branchReply(harness, branch, `${chosen.id}:0`, ctx);
+    assert.notEqual(nested.id, branch.id);
+    for (const invalid of [`${first.id}:0`, `${intermediate.id}:0`, `${foreign.id}:0`, `${chosen.id}:1`]) {
+      await assert.rejects(runtime.branchReply(harness, original, invalid, ctx));
+    }
+    const exported = await runtime.exportSyncedConversations(harness, 'device', ctx);
+    assert.ok(exported.some((item) => item.messages.some((message) => message.text === 'It was moved to 4.')));
+    assert.ok(exported.some((item) => item.messages.map((message) => message.text).join('|') === 'When is my appointment?|Tomorrow at 3.'));
+    assert.equal(new Set(exported.map((item) => item.syncId)).size, exported.length);
+  } finally {
+    await harness.close(ctx);
+    cleanup();
+  }
+});
+
 test('conversation sync exports text-only turns, round-trips idempotently, merges concurrent turns, and respects tombstones', async () => {
   const { runtime, cleanup } = await loadSyncRuntime();
   try {
@@ -126,11 +179,9 @@ test('conversation sync exports text-only turns, round-trips idempotently, merge
     const phone = await runtime.Harness.open(new runtime.MemoryStorage(), { models: runtime.createModels(), registry: runtime.createRegistry() }, ctx);
     const mac = await runtime.Harness.open(new runtime.MemoryStorage(), { models: runtime.createModels(), registry: runtime.createRegistry() }, ctx);
     try {
-      // Empty root conversation on phone is not exported.
       const phoneRoot = await phone.root(ctx, { agent: agentConfig });
       assert.deepEqual(await runtime.exportSyncedConversations(phone, 'phone-1', ctx), []);
 
-      // Add a conversation on phone with private thinking + tool calls (must be stripped).
       const conv = await phone.createConversation({ ownership: { kind: 'ownerless' }, agent: agentConfig }, ctx);
       await phone.commit(async (tx: any) => {
         await tx.appendEntry(conv.id, { kind: runtime.UserEntry.kind, model: [{ role: 'user', content: 'Plan tomorrow', timestamp: 100 }] });
@@ -146,20 +197,16 @@ test('conversation sync exports text-only turns, round-trips idempotently, merge
       assert.equal(exportedFromPhone[0]!.messages[1]!.text, 'You have 2 meetings tomorrow.');
       assert.equal(JSON.stringify(exportedFromPhone).includes('PRIVATE_THINKING'), false);
 
-      // Import onto Mac with peer set; idempotent second import adds 0.
       const macImport1 = await runtime.importSyncedConversations(mac, exportedFromPhone, 'mac-1', 'mac-peer', agentConfig, ctx);
       assert.equal(macImport1.importedCount, 2);
       const macImport2 = await runtime.importSyncedConversations(mac, exportedFromPhone, 'mac-1', 'mac-peer', agentConfig, ctx);
       assert.equal(macImport2.importedCount, 0);
 
-      // Concurrent new turn added on both Mac and Phone without syncing yet.
       const exportedOnMac = await runtime.exportSyncedConversations(mac, 'mac-1', ctx);
       assert.equal(exportedOnMac.length, 1);
-      // Exporting Mac back to Phone duplicates nothing.
       const phoneRoundTrip = await runtime.importSyncedConversations(phone, exportedOnMac, 'phone-1', null, agentConfig, ctx);
       assert.equal(phoneRoundTrip.importedCount, 0);
 
-      // Add message on Mac and another on Phone.
       const macCat = await mac.commit((tx: any) => tx.scanConversations({ order: 'descending' }, 20), ctx);
       const macConvId = macCat.items.find((c: any) => !c.owner)!.id;
       await mac.commit(async (tx: any) => {
@@ -183,7 +230,6 @@ test('conversation sync exports text-only turns, round-trips idempotently, merge
         ['Plan tomorrow', 'You have 2 meetings tomorrow.', 'Mac follow-up', 'Phone offline question'],
       );
 
-      // Tombstone on Mac prevents resurrection from older phone snapshot.
       const stalePhoneSnapshot = await runtime.exportSyncedConversations(phone, 'phone-1', ctx);
       await runtime.tombstoneConversation(mac, macConvId, 1000, ctx);
       const macTombstoneExport = await runtime.exportSyncedConversations(mac, 'mac-1', ctx);
@@ -193,7 +239,6 @@ test('conversation sync exports text-only turns, round-trips idempotently, merge
       assert.equal(tryResurrect.importedCount, 0);
       assert.equal(await runtime.isConversationTombstoned(mac, macConvId, ctx), true);
 
-      // Syncing tombstone to phone tombstones phone conversation cleanly.
       const phoneDel = await runtime.importSyncedConversations(phone, macTombstoneExport, 'phone-1', null, agentConfig, ctx);
       assert.equal(phoneDel.tombstonedCount, 1);
       assert.equal(await runtime.isConversationTombstoned(phone, conv.id, ctx), true);
@@ -225,7 +270,6 @@ test('exportSyncedConversations bounds message count and byte size, and import s
       assert.equal(bounded[0]!.messages.length, 3);
       assert.ok(bounded[0]!.messages[0]!.text.startsWith('msg-8-'));
 
-      // Busy deferral check: submit a queued/pending input on h2 so h2's conversation is busy.
       await runtime.importSyncedConversations(h2, bounded, 'd2', null, agentConfig, ctx);
       const h2Cat = await h2.commit((tx: any) => tx.scanConversations({ order: 'descending' }, 10), ctx);
       const h2ConvId = h2Cat.items[0]!.id;
@@ -260,11 +304,9 @@ test('peer-inference upgrade respects explicit pinConversationOnDevice and force
       const root = await h.root(ctx, { agent: agentConfig });
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), false);
 
-      // Legacy / offline conversation auto-upgrades cleanly.
       assert.equal(await runtime.upgradeConversationPeer(h, root.id, 'mac-1', ctx), true);
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), true);
 
-      // Explicit pin on device prevents automatic upgrade.
       await runtime.pinConversationOnDevice(h, root.id, ctx);
       assert.equal(await runtime.isConversationLockedLocal(h, root.id, ctx), true);
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), false);
@@ -272,7 +314,6 @@ test('peer-inference upgrade respects explicit pinConversationOnDevice and force
       await runtime.grantFreshConversation(h, root.id, 'mac-1', ctx);
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), false);
 
-      // User force upgrade clears local pin.
       assert.equal(await runtime.upgradeConversationPeer(h, root.id, 'mac-1', ctx, { force: true }), true);
       assert.equal(await runtime.isConversationLockedLocal(h, root.id, ctx), false);
       assert.equal(await runtime.conversationPeerAllowed(h, root.id, 'mac-1', ctx), true);

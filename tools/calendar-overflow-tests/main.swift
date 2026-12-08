@@ -9,8 +9,6 @@ let anchor = Date(timeIntervalSince1970: 0)
 func item(_ id: String, _ start: Double, _ end: Double) -> CalendarOverflowRules.Item {
     .init(id:id,start:anchor.addingTimeInterval(start*60),end:anchor.addingTimeInterval(end*60),title:"Event \(id)")
 }
-// Four overlapping events with distinct starts occupy four lanes. The fourth
-// used to disappear: there was no same-start group larger than three.
 let staggered = [item("a",0,60),item("b",5,65),item("c",10,70),item("d",15,75)]
 let groups = CalendarOverflowRules.groups(staggered,hiddenIDs:["d"])
 check(groups.count == 1, "Staggered fourth overlap has no overflow control")
@@ -26,13 +24,10 @@ check(connected.count == 1 && Set(connected[0].itemIDs) == Set(chain.map(\.id)),
 let simultaneous = (0..<9).map { item("\($0)",0,60) }
 let simultaneousGroups = CalendarOverflowRules.groups(simultaneous,hiddenIDs:Set((3..<9).map(String.init)))
 check(simultaneousGroups.count == 1 && simultaneousGroups[0].hidden == 6 && simultaneousGroups[0].itemIDs.count == 9, "Simultaneous overflow count changed")
-// Boundary rule matches the lane allocator: less than a minute of overlap
-// belongs to separate displayed clusters; exactly a minute remains connected.
 check(CalendarOverflowRules.groups([item("a",0,60),item("b",59.5,90)],hiddenIDs:["a","b"]).count == 2,
       "Sub-minute overlap did not follow displayed-minute boundary")
 check(CalendarOverflowRules.groups([item("a",0,60),item("b",59,90)],hiddenIDs:["a","b"]).count == 1,
       "One-minute overlap was split")
-// Deterministic permutations must not alter row order or hidden counts.
 for shift in 0..<staggered.count {
     let permuted = Array(staggered[shift...]) + Array(staggered[..<shift])
     let result = CalendarOverflowRules.groups(permuted,hiddenIDs:["b","d"])

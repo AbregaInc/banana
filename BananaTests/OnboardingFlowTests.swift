@@ -1,14 +1,11 @@
 import XCTest
 
-/// The route through the first run (`OnboardingFlow`), its calendar choices and receipt, the two
-/// answers it asks for (`DayAnchors`) and the rule about location (`LocationUse`).
 final class OnboardingFlowTests: XCTestCase {
     private typealias Situation = OnboardingFlow.Situation
     private let nothing = Situation()
     private let connected = Situation(accounts: 1, copiesSettled: false, ownsWritableCalendar: true)
 
     func testThereIsOnePath() {
-        // One path for everyone, led by Banana: welcome, what to look after, the day, the calendar.
         XCTAssertEqual(OnboardingStep.allCases, [.welcome, .modules, .wake, .windDown, .connect, .calendars, .copies, .done])
         XCTAssertEqual(OnboardingFlow.next(after: .welcome, in: nothing), .modules)
         XCTAssertEqual(OnboardingFlow.next(after: .modules, in: nothing), .wake)
@@ -17,7 +14,6 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testABuildWithNoModuleToChooseSkipsTheModulesPage() {
-        // The App Store's calendar-only app carries no module: nothing to ask, so no page.
         var calendarOnly = nothing
         calendarOnly.offersModules = false
         XCTAssertEqual(OnboardingFlow.next(after: .welcome, in: calendarOnly), .wake)
@@ -28,7 +24,6 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testWithoutACalendarTheAppOpensWithNoReceipt() {
-        // Nothing to show, count or copy: a receipt would only say so.
         XCTAssertNil(OnboardingFlow.next(after: .connect, in: nothing))
     }
 
@@ -40,11 +35,9 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testCopiesAreAskedOnlyWithACalendarOfYourOwnAndNoAnswerYet() {
-        // Answered here before, or on another device: not asked again.
         var settled = connected
         settled.copiesSettled = true
         XCTAssertEqual(OnboardingFlow.next(after: .calendars, in: settled), .done)
-        // Only someone else's calendars: nowhere a copy could go.
         var shared = connected
         shared.ownsWritableCalendar = false
         XCTAssertEqual(OnboardingFlow.next(after: .calendars, in: shared), .done)
@@ -74,23 +67,18 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(OnboardingFlow.resume(nil, in: nothing), .welcome)
         XCTAssertEqual(OnboardingFlow.resume(.windDown, in: nothing), .windDown)
         XCTAssertEqual(OnboardingFlow.resume(.copies, in: connected), .copies)
-        // The account went (signed out on another device): back to connecting one.
         XCTAssertEqual(OnboardingFlow.resume(.calendars, in: nothing), .connect)
         XCTAssertEqual(OnboardingFlow.resume(.copies, in: nothing), .connect)
         XCTAssertEqual(OnboardingFlow.resume(.done, in: nothing), .connect)
-        // Copies answered elsewhere meanwhile: straight to the receipt.
         var settled = connected
         settled.copiesSettled = true
         XCTAssertEqual(OnboardingFlow.resume(.copies, in: settled), .done)
     }
 
     func testOnceTheFirstRunIsDoneTheAppIsOpenWhateverIsConnected() {
-        // The Mac needed a connected Google calendar as well, and had no way past its screen.
         XCTAssertFalse(OnboardingFlow.showsFirstRun(completed: true))
         XCTAssertTrue(OnboardingFlow.showsFirstRun(completed: false))
     }
-
-    // MARK: - Show and busy
 
     private func calendar(_ id: String, _ title: String, role: String, owner: String? = nil) -> GoogleCalendar {
         GoogleCalendar(accountEmail: "noor@plan.example", id: id, summary: title, summaryOverride: nil,
@@ -123,7 +111,6 @@ final class OnboardingFlowTests: XCTestCase {
         rows = CalendarChoices.rows(three, settings: settings)
         XCTAssertFalse(rows.first { $0.title == "Work" }!.busy, "a hidden calendar blocks nothing")
         XCTAssertTrue(rows.first { $0.title == "Family" }!.busy)
-        // Busy on a hidden calendar shows it again.
         CalendarChoices.setBusy(true, for: rows.first { $0.title == "Work" }!, in: &settings)
         XCTAssertFalse(settings.excludedCalendarIDs.contains(GoogleCalendarIDs.calendarInfoID(work.id)))
     }
@@ -141,13 +128,10 @@ final class OnboardingFlowTests: XCTestCase {
 
     func testTheTimeStripStaysInsideTheQuestion() {
         XCTAssertEqual(TimeTicks.around(6 * 60 + 30, in: DayAnchors.wakeRange), [360, 375, 390, 405, 420])
-        // At the ends the strip stops at the range, five ticks still.
         XCTAssertEqual(TimeTicks.around(3 * 60, in: DayAnchors.wakeRange), [180, 195, 210, 225, 240])
         XCTAssertEqual(TimeTicks.around(23 * 60 + 59, in: DayAnchors.windDownRange), [1365, 1380, 1395, 1410, 1425])
         XCTAssertTrue(TimeTicks.around(21 * 60, in: DayAnchors.windDownRange).contains(21 * 60))
     }
-
-    // MARK: - Calendar and email, one consent
 
     func testBothGrantedAndEligibleTurnsEmailOn() {
         XCTAssertEqual(EmailSetup.outcome(inBuild: true, gmailGranted: true, eligible: true), .on)
@@ -184,15 +168,11 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(OnboardingReceipt(choices: [], copies: .off, accounts: [], email: false).emailLine, "Off")
     }
 
-    // MARK: - Nothing over Banana
-
     func testNothingIsDrawnOverBananaOnAnyPage() {
         XCTAssertEqual(FirstRunArt.all.count, OnboardingStep.allCases.count)
         for (page, scene) in FirstRunArt.all {
             XCTAssertEqual(scene.coveredArea, 0, "\(page): something is drawn over Banana")
             XCTAssertTrue(scene.drawnAbove.isEmpty, "\(page): Banana is not drawn last")
-            // Inside the picture, so the words and controls above and below it never reach him,
-            // whatever the width or text size.
             XCTAssertTrue(scene.mascotInsideCanvas, "\(page): Banana leaves the picture")
         }
     }
@@ -210,10 +190,7 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(scene.coveredArea, 65 * 80, accuracy: 0.001, "a card over Banana's edge is counted")
     }
 
-    // MARK: - The two answers
-
     func testTheAnswersStartWhereTheStarterRoutinesAre() {
-        // Left alone, the questions change nothing: 6:30 and 9:00 pm are the routines' own times.
         XCTAssertEqual(DayAnchors().wakeMinutes, 6 * 60 + 30)
         XCTAssertEqual(DayAnchors().windDownMinutes, 21 * 60)
     }
@@ -228,7 +205,6 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testADayIsNeverDrawnUpsideDown() {
-        // A wake time in the evening or a wind-down at breakfast.
         let odd = DayAnchors(wakeMinutes: 20 * 60, windDownMinutes: 8 * 60).clamped
         XCTAssertEqual(odd.wakeMinutes, DayAnchors.wakeRange.upperBound)
         XCTAssertEqual(odd.windDownMinutes, DayAnchors.windDownRange.lowerBound)
@@ -236,10 +212,7 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(DayAnchors().clamped, DayAnchors())
     }
 
-    // MARK: - Location
-
     func testBananaNeverAsksForLocationByItself() {
-        // iOS asked for it one second after a new person first saw the plan.
         XCTAssertEqual(LocationUse.unprompted(.notAsked), .nothing)
         XCTAssertEqual(LocationUse.unprompted(.unknown), .nothing)
         XCTAssertEqual(LocationUse.unprompted(.refused), .nothing)

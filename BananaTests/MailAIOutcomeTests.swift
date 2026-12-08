@@ -2,8 +2,6 @@
 import XCTest
 import GRDB
 
-/// The composer's view of an assistant outcome: the picker's answers, what is shown, the overnight
-/// record and the 👍 / 👎 report.
 final class MailAIOutcomeTests: XCTestCase {
     private let picker = MailReplyPicker.Picker(reply: .needed, questions: [
         .init(question: "Cancel the pickup too?", control: .yesNo, options: [], quote: "Do you want me to cancel?"),
@@ -18,9 +16,9 @@ final class MailAIOutcomeTests: XCTestCase {
         form.choose("Plums", at: 2)
         form.choose("Apples", at: 2)
         XCTAssertEqual(form.instruction(), "Write my reply. My answers: Cancel the pickup too? → Yes; Which crates? → Apples, Plums")
-        form.choose("Yes", at: 0) // tapping the chosen one clears it
+        form.choose("Yes", at: 0)
         form.choose("Tuesday", at: 1)
-        form.choose("Thursday", at: 1) // pick one replaces
+        form.choose("Thursday", at: 1)
         form.other = "  Ask about the invoice  "
         XCTAssertEqual(form.instruction(),
                        "Write my reply. My answers: Which day for the swap? → Thursday; Which crates? → Apples, Plums; Ask about the invoice")
@@ -78,7 +76,6 @@ final class MailAIOutcomeTests: XCTestCase {
         let thread = MailConversationID(account: "a@example.com", thread: "t1")
         let run = MailAIRun(outcome: .questions(picker), model: "m", thinking: .low, tools: ["check_reply": 1])
         let payload = try XCTUnwrap(MailAIStoredOutcome(run, anchor: "m2").data)
-        // The gated insert holds: no such inbound message in the index, nothing is kept.
         let gated = try await store.insertOvernightOutcome(payload, scope: "s", conversation: thread,
             anchor: MailMessageID(account: thread.account, message: "m2"), rfcID: "<m2@plan.example>", stores: stores, isEnabled: { true })
         XCTAssertFalse(gated)

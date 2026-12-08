@@ -1,4 +1,3 @@
-// End-to-end local preview test. Uses only the explicitly labeled fictional fixture.
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const origin=process.env.PREVIEW_URL||'http://localhost:18999';

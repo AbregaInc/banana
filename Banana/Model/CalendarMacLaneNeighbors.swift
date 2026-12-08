@@ -1,8 +1,5 @@
 import Foundation
 
-/// The Mac grid joins an event to the next original start in its lane, but leaves enough room
-/// for the earliest *displayed* start of any later event. An optimistic move can reorder those
-/// displayed starts. Results follow placement order, including repeated occurrence IDs.
 enum CalendarMacLaneNeighbors {
     struct Input {
         let lane: Int

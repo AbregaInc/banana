@@ -75,6 +75,27 @@ This generates the Xcode project, builds Release with DEBUG audit fixtures enabl
 - Absolute component latency limits, baseline median and tail latency, peak RSS, workload checksums,
   complete metric coverage and redraw comparisons.
 
+To investigate a peak-RSS failure on the same build, run
+`python3 tools/scale-stress.py --days 1 --memory-stages --out private/notes-memory-stages`.
+Each checkpoint records the process lifetime peak RSS and its current physical footprint in MiB.
+The first sample is inside app initialization, after stored properties initialize. Later samples bracket
+fixture preparation and the component operations. A rise between checkpoints locates a new high-water
+mark. It does not measure all allocations in that interval. The regular gate uses its original sampler.
+
+The playback clock and the podcast library publish independently. To check that
+a library refresh leaves the Notes list alone, run the following supplementary
+workload with the same stress build. The receipt counts library publications
+received during the measurement as well as Notes renders.
+
+```sh
+python3 tools/scale-stress.py --route notes --days 1 --idle-seconds 5 --library-publications --out .build/notes-library-redraw
+```
+
+The Notes list previously redrew 7.27 and 7.52 times per second during two library
+refresh replays. With the unused subscriptions removed, both replays recorded zero
+Notes redraws. The deterministic run delivered all 50 library publications over
+five seconds and also recorded zero Notes redraws.
+
 The runner only installs on the selected Simulator. Use a dedicated fixture Simulator: installation
 replaces its Banana binary. Fixture data is isolated; the normal service graph stays disabled.
 Prerequisites: Xcode, xcodegen, Python 3 and the runtime specified in

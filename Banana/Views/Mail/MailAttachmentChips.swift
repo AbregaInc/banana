@@ -1,12 +1,6 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
-/// The files on a message he is writing: a chip for each, with its name, its size and a way to
-/// take it off, and under them how many and how big, or why the last one was not added
-/// (MAIL-UX 6.3.5). Tapping a chip opens the file for a look with the system's Quick Look.
-///
-/// It observes the composer's files and nothing else, so a file added re-evaluates this row and
-/// not the composer, the list or the reading pane.
 struct MailAttachmentChips: View {
     let session: MailSession
     let model: MailComposerModel
@@ -24,7 +18,6 @@ struct MailAttachmentChips: View {
                                 remove: { session.removeAttachment(attachment.id, from: model) })
                         }
                         ForEach(files.pending) { waiting in
-                            // The name at once, before the file has been read.
                             Text(waiting.name)
                                 .font(.callout).lineLimit(1).truncationMode(.middle)
                                 .foregroundStyle(.secondary)
@@ -33,7 +26,6 @@ struct MailAttachmentChips: View {
                                 .background(Color.primary.opacity(DS.Tint.subtle), in: Capsule())
                         }
                     }
-                    // So that each chip keeps its own identifier under this one.
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(MailID.attachments)
                 }
@@ -54,8 +46,6 @@ struct MailAttachmentChips: View {
     }
 }
 
-/// One file: a symbol for what it is, its name (cut in the middle, where a name's end is its
-/// extension), its size, and ×.
 private struct MailAttachmentChip: View {
     let attachment: MailDraftAttachmentDisplay
     let look: () -> Void

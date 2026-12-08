@@ -24,7 +24,6 @@ private func installProofHooks(host: AppleRuntimeHost, mode: String, databasePat
                 return true
             }
         }
-        // A proof-only native tool; production tools will be supplied through a Pi extension.
         let probe: @convention(block) (Double) -> Double = { value in
             if mode == "crash-first" || mode == "foundation-crash-first" {
                 do { try Data("native tool effect happened\n".utf8).write(to: URL(fileURLWithPath: databasePath + ".effect")) }

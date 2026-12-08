@@ -1,7 +1,5 @@
 import XCTest
 
-/// A trimmed workout across devices (`WorkoutEdits`): which device keeps the original, when the
-/// phone rewrites Apple Health, and a Revert asked for where the original isn't.
 final class WorkoutEditsTests: XCTestCase {
     private let id = UUID()
     private let t0 = Date(timeIntervalSince1970: 1_780_000_000)
@@ -23,8 +21,6 @@ final class WorkoutEditsTests: XCTestCase {
         summary(start: 300, end: 3000, samples: 700, edit: SessionEdit(original: original, at: editedAt))
     }
 
-    // MARK: The mark
-
     func testTheMarkSurvivesTheSummarysOwnCoding() throws {
         let data = try JSONEncoder().encode(trimmed)
         let decoded = try JSONDecoder().decode(FitnessSessionSummary.self, from: data)
@@ -40,16 +36,12 @@ final class WorkoutEditsTests: XCTestCase {
         XCTAssertFalse(edit.describes(summary(samples: 999)), "the same span with other samples isn't it")
     }
 
-    // MARK: Keeping the original
-
     func testADeviceHoldingTheOriginalKeepsItWhenATrimArrives() {
         XCTAssertEqual(WorkoutEdits.keeping(local: original, incoming: trimmed, original: nil, replacesRecording: true),
                        .keepOriginal)
     }
 
     func testADeviceThatOnlyEverHadTheTrimmedCopyKeepsNothing() {
-        // The mark arriving for a workout this device already has trimmed (a trim from before
-        // the mark existed): its recording is not the original, and must not be kept as one.
         var unmarked = trimmed
         unmarked.edit = nil
         XCTAssertEqual(WorkoutEdits.keeping(local: unmarked, incoming: trimmed, original: nil, replacesRecording: true),
@@ -75,7 +67,6 @@ final class WorkoutEditsTests: XCTestCase {
     }
 
     func testACopyThatLostItsMarkIsMarkedAgainWhereTheOriginalIsHeld() {
-        // From a build that doesn't know the mark: still the trimmed recording, mark gone.
         var stripped = trimmed
         stripped.edit = nil
         XCTAssertEqual(WorkoutEdits.keeping(local: trimmed, incoming: stripped, original: original, replacesRecording: true),
@@ -89,8 +80,6 @@ final class WorkoutEditsTests: XCTestCase {
                        .keepOriginal)
         XCTAssertFalse(WorkoutEdits.sameRecording(fifty, corrected))
     }
-
-    // MARK: Apple Health follows
 
     func testHealthFollowsATrimOrARevertThatArrives() {
         XCTAssertTrue(WorkoutEdits.healthMustFollow(local: original, incoming: trimmed, recordingArrived: true))
@@ -112,13 +101,11 @@ final class WorkoutEditsTests: XCTestCase {
         let first = WorkoutEdits.Span(start: t0, end: t0.addingTimeInterval(3600))
         let second = WorkoutEdits.Span(start: t0.addingTimeInterval(300), end: t0.addingTimeInterval(3000))
         var pending = WorkoutEdits.noting(first, for: id, in: [:])
-        pending = WorkoutEdits.noting(second, for: id, in: pending)   // trimmed, then reverted, before Health was written
+        pending = WorkoutEdits.noting(second, for: id, in: pending)
         XCTAssertEqual(pending, [id.uuidString: first])
         let other = UUID()
         XCTAssertEqual(WorkoutEdits.noting(second, for: other, in: pending).count, 2)
     }
-
-    // MARK: Revert asked for elsewhere
 
     func testARevertIsCarriedOutWhereTheOriginalIsHeld() {
         let request = WorkoutRevertRequest(sessionID: id, editedAt: editedAt, askedAt: editedAt.addingTimeInterval(10))

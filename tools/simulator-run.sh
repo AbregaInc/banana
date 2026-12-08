@@ -1,6 +1,4 @@
 #!/bin/zsh
-# Prepare only the selected Simulator, under its existing lock, then run an optional command.
-# tools/simulator-run.sh phone slim private/run -- xcodebuild test-without-building ...
 set -eu
 cd "${0:A:h}/.."
 . tools/config.sh
@@ -11,7 +9,6 @@ case "$family" in
   *) echo 'Expected phone or pad' >&2; exit 2 ;;
 esac
 case "$mode" in slim|stock) ;; *) echo 'Expected slim or stock' >&2; exit 2 ;; esac
-# Re-enter under the same named locks as UI tests. Never change another run's simulator.
 if [[ ":${BANANA_LOCKS_HELD:-}:" != *":sim-$family:"* ]]; then
   exec tools/agents/xcode-lock.sh -l "sim-$family" -d .build/sim "$0" "$family" "$mode" "$evidence" "$@"
 fi
@@ -24,8 +21,6 @@ profile="tools/simulators/$mode.json"
 cp "$profile" "$evidence/profile.json"
 print -r -- "$version" > "$evidence/version.txt"
 print -r -- "$mode" > "$evidence/mode.txt"
-# A matching booted device avoids a reboot. An offline device is configured before boot.
-# Exact verification also repairs services disabled beyond this conservative profile.
 if ! simslim verify "$udid" --profile "$profile" --json > "$evidence/before.json" 2> "$evidence/before.log"; then
   simslim on "$udid" --profile "$profile" > "$evidence/apply.log" 2>&1
 fi

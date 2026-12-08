@@ -1,8 +1,6 @@
 import { readText, TOO_LARGE } from "../body.js";
 import { readCalendarWindow, validCalendarWindow } from '../calendar-window.js';
 import { WEB_TYPES as TYPES, WEB_STATUS_TYPES } from "../web-types.js";
-// The cloud app is a read-only view of the same personal space the native apps sync.
-// Browser sessions are host-only HttpOnly cookies, isolated from person/guest API sessions.
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { CATALOG } from "../catalog.js";
 import { base64url, createVault, newSecret, newSessionToken, sha256Hex } from "../crypto.js";
@@ -47,10 +45,11 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
     const hash = await sha256Hex(token);
     const row = await deps.db.first(
-      "SELECT s.account_id, s.created_at, s.profile, a.kind FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND s.kind = 'web'", hash);
+      "SELECT s.account_id, s.created_at, s.profile, coalesce(s.google_sub,l.sub) google_sub, a.kind FROM sessions s LEFT JOIN legacy_web_subjects l USING(token_hash) JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND s.kind = 'web'", hash);
     if (!row || Number(row.created_at) < deps.now() - WEB_SESSION_LIFE) return null;
     let identity = {};
-    try { identity = JSON.parse(row.profile ?? '{}'); } catch { /* old session */ }
+    try { identity = JSON.parse(row.profile ?? '{}'); } catch {  }
+    if (!row.google_sub || row.google_sub !== identity.sub) return null;
     if (row.kind === 'guest') {
       if (typeof identity.sub !== 'string' || typeof identity.email !== 'string') return null;
       const guest = await deps.db.first('SELECT email, name FROM guests WHERE account_id = ? AND verified_at IS NOT NULL', row.account_id);
@@ -58,13 +57,11 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
       deps.defer(deps.db.run('UPDATE guests SET last_seen_at = ? WHERE account_id = ?', deps.now(), row.account_id));
       return { account: row.account_id, hash, kind: 'guest', sub: identity.sub, authEmail: identity.email, ...guest };
     }
-    // An account's last link may have been removed on another device.
     const who = await deps.db.first(`SELECT g.email, g.name, g.sub FROM google_links g JOIN accounts a ON a.id = g.account_id
-      WHERE g.account_id = ? AND a.kind = 'person' AND g.status <> 'unlinked' ORDER BY g.created_at LIMIT 1`, row.account_id);
+      WHERE g.account_id = ? AND g.sub = ? AND a.kind = 'person' AND g.status <> 'unlinked'`, row.account_id, row.google_sub);
     if (!who) return null;
-    return { account: row.account_id, hash, kind: 'person', ...who, sub: identity.sub ?? who.sub, authEmail: identity.email ?? who.email };
+    return { account: row.account_id, hash, kind: 'person', ...who, authEmail: who.email };
   }
-  /** The hash of the web session cookie this browser sent, valid or not: a new sign-in ends it. */
   const heldSession = async (c) => {
     const token = getCookie(c, SESSION);
     return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? sha256Hex(token) : null;
@@ -102,8 +99,6 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
       browser = flow.n;
       share = shareID(flow.share);
     }
-    // PKCE (RFC 7636): the verifier stays in this browser's HttpOnly cookie beside the nonce, never
-    // in the state, which travels in URLs.
     const nonce = newSecret(deps.random), verifier = newSecret(deps.random);
     setCookie(c, NONCE, `${nonce}.${verifier}`, { ...options, maxAge: 600 });
     const state = await signer.seal("web-login", { n: nonce, p: 1, ...(browser ? { browser } : {}), ...(share ? { share } : {}) }, deps.now() + 600_000);
@@ -114,7 +109,6 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`, 302);
   });
   app.get("/v1/google/callback", async (c) => {
-    // `<nonce>.<verifier>`; a sign-in started before PKCE carries the nonce alone and no `p`.
     const [nonce, verifier] = (getCookie(c, NONCE) ?? "").split(".");
     deleteCookie(c, NONCE, options);
     const state = await signer.unseal("web-login", c.req.query("state"), deps.now());
@@ -125,7 +119,6 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     let who;
     try { who = await deps.google.exchangeCode(code, { redirectUri: callback, ...(state.p ? { codeVerifier: verifier } : {}) }); }
     catch (e) { return fail(c, e instanceof GoogleRefused ? "refused" : "unavailable"); }
-    // Viewing an existing account never creates a fresh account or changes Google's stored grants.
     const link = await deps.db.first(`SELECT g.account_id FROM google_links g JOIN accounts a ON a.id = g.account_id
       WHERE g.sub = ? AND g.status <> 'unlinked' AND a.kind = 'person'`, who.sub);
     let accountID = link?.account_id;
@@ -137,23 +130,23 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     }
     const identity = { sub: who.sub, email: who.email, name: who.name ?? null };
     if (deps.config.webUrl) {
-      // An API-host nonce stays host-only. The app redeems this single-use, 60-second handoff
-      // for its own host-only session; a long-lived session never travels in a URL.
       const handoff = newSessionToken(deps.random);
-      await deps.db.batch([
+      const issued = await deps.db.batch([
         { sql: "DELETE FROM sessions WHERE kind = 'web-handoff' AND created_at <= ?", params: [deps.now() - WEB_HANDOFF_LIFE] },
-        { sql: "INSERT INTO sessions (token_hash, account_id, kind, created_at, last_used_at, profile) VALUES (?, ?, 'web-handoff', ?, ?, ?)",
-          params: [await sha256Hex(handoff), accountID, deps.now(), deps.now(), JSON.stringify({ n: state.browser, identity, share: shareID(state.share) })] },
+        { sql: "INSERT INTO sessions (token_hash, account_id, kind, created_at, last_used_at, profile, google_sub) SELECT ?, ?, 'web-handoff', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.id=? AND (a.kind='guest' OR EXISTS (SELECT 1 FROM google_links g WHERE g.account_id=a.id AND g.sub=? AND g.status<>'unlinked')))",
+          params: [await sha256Hex(handoff), accountID, deps.now(), deps.now(), JSON.stringify({ n: state.browser, identity, share: shareID(state.share) }), who.sub,accountID,who.sub] },
       ]);
+      if (!issued[1].changes) return fail(c, "expired");
       return c.redirect(`${webOrigin}/app/auth/complete?code=${handoff}`, 303);
     }
     const previous = await heldSession(c);
     const token = newSessionToken(deps.random);
     const hash = await sha256Hex(token);
-    const statements = [{ sql: "INSERT INTO sessions (token_hash, account_id, kind, created_at, last_used_at, profile) VALUES (?, ?, 'web', ?, ?, ?)",
-      params: [hash, accountID, deps.now(), deps.now(), JSON.stringify(identity)] }];
+    const statements = [{ sql: "INSERT INTO sessions (token_hash, account_id, kind, created_at, last_used_at, profile, google_sub) SELECT ?, ?, 'web', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.id=? AND (a.kind='guest' OR EXISTS (SELECT 1 FROM google_links g WHERE g.account_id=a.id AND g.sub=? AND g.status<>'unlinked')))",
+      params: [hash, accountID, deps.now(), deps.now(), JSON.stringify(identity), who.sub,accountID,who.sub] }];
     if (previous) statements.push({ sql: "DELETE FROM sessions WHERE token_hash = ? AND kind = 'web'", params: [previous] });
-    await deps.db.batch(statements);
+    const issued = await deps.db.batch(statements);
+    if (!issued[0].changes) return fail(c, "expired");
     setCookie(c, SESSION, token, { ...options, maxAge: WEB_SESSION_LIFE / 1000 });
     return c.redirect(destination(shareID(state.share)), 303);
   });
@@ -162,22 +155,24 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     const code = c.req.query("code");
     const browser = getCookie(c, NONCE);
     if (!code || !/^[A-Za-z0-9_-]{43}$/.test(code) || !browser) return fail(c, "expired");
-    const ticket = await deps.db.first("SELECT profile FROM sessions WHERE token_hash = ? AND kind = 'web-handoff' AND created_at > ?",
+    const ticket = await deps.db.first("SELECT s.profile,coalesce(s.google_sub,l.sub) sub FROM sessions s LEFT JOIN legacy_web_subjects l USING(token_hash) WHERE s.token_hash = ? AND s.kind = 'web-handoff' AND created_at > ?",
       await sha256Hex(code), deps.now() - WEB_HANDOFF_LIFE);
     let profile;
     try { profile = JSON.parse(ticket?.profile ?? '{}'); } catch { return fail(c, 'expired'); }
-    if (profile.n !== browser) return fail(c, 'expired');
+    if (profile.n !== browser || !ticket.sub || ticket.sub !== profile.identity?.sub) return fail(c, 'expired');
     const row = await deps.db.first("DELETE FROM sessions WHERE token_hash = ? AND kind = 'web-handoff' AND created_at > ? AND profile = ? RETURNING account_id",
       await sha256Hex(code), deps.now() - WEB_HANDOFF_LIFE, ticket.profile);
     if (!row) return fail(c, "expired");
     deleteCookie(c, NONCE, options);
-    // The session this browser held before (another account, or the same one again) ends here.
     const previous = await heldSession(c);
     const token = newSessionToken(deps.random);
-    const statements = [{ sql: "INSERT INTO sessions (token_hash, account_id, kind, created_at, last_used_at, profile) VALUES (?, ?, 'web', ?, ?, ?)",
-      params: [await sha256Hex(token), row.account_id, deps.now(), deps.now(), JSON.stringify(profile.identity ?? {})] }];
-    if (previous) statements.push({ sql: "DELETE FROM sessions WHERE token_hash = ? AND kind = 'web'", params: [previous] });
-    await deps.db.batch(statements);
+    const statements = [{ sql: `INSERT INTO sessions (token_hash, account_id, kind, created_at, last_used_at, profile, google_sub)
+      SELECT ?, a.id, 'web', ?, ?, ?, ? FROM accounts a WHERE a.id = ? AND
+        (a.kind = 'guest' OR EXISTS (SELECT 1 FROM google_links g WHERE g.account_id = a.id AND g.sub = ? AND g.status <> 'unlinked'))`,
+      params: [await sha256Hex(token), deps.now(), deps.now(), JSON.stringify(profile.identity ?? {}), ticket.sub, row.account_id, ticket.sub] }];
+    if (previous) statements.push({sql: "DELETE FROM sessions WHERE token_hash = ? AND kind = 'web'", params: [previous]});
+    const issued = await deps.db.batch(statements);
+    if (!issued[0].changes) return fail(c, "expired");
     setCookie(c, SESSION, token, { ...options, maxAge: WEB_SESSION_LIFE / 1000 });
     return c.redirect(destination(shareID(profile.share)), 303);
   });
@@ -185,7 +180,6 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     if (c.req.header("origin") !== webOrigin) return c.json({ error: "origin" }, 403);
     await deps.db.run("DELETE FROM sessions WHERE token_hash = ? AND kind = 'web'", c.get("web").hash);
     deleteCookie(c, SESSION, options);
-    // Saved views and filters in this origin's storage go too (app.js removes them where this is ignored).
     c.header("Clear-Site-Data", '"cache", "storage"');
     return c.body(null, 204);
   });
@@ -204,8 +198,6 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
       stub.read("core.smartSettings", "smart-settings"), stub.read("core.appSettings", "appSettings"),
       deps.db.first("SELECT bundle FROM devices WHERE account_id = ? AND platform = 'iphone' ORDER BY last_sync_at DESC, updated_at DESC, id LIMIT 1", who.account)]);
     const consents=statusState.consents,status=await updateStatus(c,statusState);
-    // ?usage=1: what the owner's space holds (sizes only), for sizing a storage limit. It reads
-    // the whole space, so it is paced.
     let usage;
     if (c.req.query("usage") === "1") {
       if (!(await deps.limit("reconcile", `usage:${who.account}`))) return c.json({ error: "rate" }, 429);
@@ -259,7 +251,6 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     onCalendarSettingsChanged(c.get("web").account);
     return c.json({ updatedAt: result.updatedAt });
   });
-  // Calendar titles are fetched for this browser request, never retained on the server.
   app.get("/app/api/calendar", signedIn, async (c) => {
     const from = Number(c.req.query("from")), to = Number(c.req.query("to"));
     if (!validCalendarWindow(from, to, deps.now())) return c.json({ error: "bad_request" }, 400);

@@ -1,7 +1,6 @@
 import Foundation
 import GRDB
 
-// Runs on a copied fixture database. Measures SQL fetches only, not decoding/UI.
 @main struct StatementCacheProbe {
     static func main() throws {
         let args = CommandLine.arguments

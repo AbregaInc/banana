@@ -1,8 +1,5 @@
 import XCTest
 
-/// Every line of the table in MAIL-UX 7.9, held against the words that were written there, so a
-/// slip in the wording is a failing test and not something he reads. Where the document gives
-/// one example, the others are the same sentence with the same shape, and the test says so.
 final class MailToastTextTests: XCTestCase {
 
     private let open = "\u{201C}"
@@ -16,8 +13,6 @@ final class MailToastTextTests: XCTestCase {
                        time: String? = nil) -> MailToast? {
         MailToastText.toast(for: action, change: change, subjects: subjects, count: count, time: time)
     }
-
-    // MARK: After an action
 
     func testDoneNamesTheConversationOrCountsThem() {
         XCTAssertEqual(toast(.done, .done, ["Q3 numbers"], 1),
@@ -69,7 +64,6 @@ final class MailToastTextTests: XCTestCase {
                        "12 removed from Invoices")
         XCTAssertEqual(MailToastText.description(for: take, change: .label(account: account, add: [], remove: ["L1"]),
                                                  count: 1), "Removed from Invoices")
-        // A label put on, with several names, takes them with commas.
         let both = MailLabelRef(id: "L2", name: "Hiring", colorHex: nil)
         let put = MailAction.label(account: account, add: [invoices, both], remove: [])
         XCTAssertEqual(toast(put, .label(account: account, add: ["L1", "L2"], remove: []), ["Q3 numbers"], 1)?.text,
@@ -114,8 +108,6 @@ final class MailToastTextTests: XCTestCase {
         }
     }
 
-    // MARK: Numbers and long subjects
-
     func testANumberIsGroupedAsEverywhereElse() {
         XCTAssertEqual(MailToastText.number(1_204, locale: Locale(identifier: "en_US")), "1,204")
         XCTAssertEqual(MailToastText.number(12, locale: Locale(identifier: "en_US")), "12")
@@ -157,8 +149,6 @@ final class MailToastTextTests: XCTestCase {
         XCTAssertEqual(MailToastText.quoted("Re: Q3 numbers"), q("Q3 numbers"))
     }
 
-    // MARK: Sending and discarding
-
     func testSend() {
         XCTAssertEqual(MailToastText.sending(thenDone: false), MailToast(text: "Sending", action: .undo))
         XCTAssertEqual(MailToastText.sending(thenDone: true),
@@ -171,8 +161,6 @@ final class MailToastTextTests: XCTestCase {
     func testDiscard() {
         XCTAssertEqual(MailToastText.draftDiscarded, MailToast(text: "Draft discarded", action: .undo))
     }
-
-    // MARK: Undo
 
     func testUndoSaysUndoneAndOffersTheEntryBeforeIt() {
         XCTAssertEqual(MailToastText.undone(previous: nil), MailToast(text: "Undone", action: nil))
@@ -193,8 +181,6 @@ final class MailToastTextTests: XCTestCase {
         XCTAssertEqual(MailToast.Action.retry.title, "Retry")
         XCTAssertEqual(MailToast.duration, 6)
     }
-
-    // MARK: A change that cannot stand (T36)
 
     func testARefusedChangeSaysWhatAndWhyWithRetry() {
         let move = MailAction.move(account: account, to: invoices)
@@ -236,7 +222,6 @@ final class MailToastTextTests: XCTestCase {
                                              failure: .limitReached),
                        MailToast(text: "Couldn't move \(q("Q3 numbers")): Gmail's limit for today was reached.",
                                  action: nil))
-        // Every other refusal can be tried again.
         for failure in [MailFailure.tooLarge, .addressRejected, .signedOut, .accessMissing, .notAllowedByAdmin,
                         .labelMissing, .internalError, .other] {
             XCTAssertEqual(MailToastText.refused(move, change: change, subjects: [], count: 2,
@@ -283,8 +268,6 @@ final class MailToastTextTests: XCTestCase {
         XCTAssertEqual(unread.text, "Couldn't mark \(q("Q3")) unread: Gmail refused it.")
     }
 
-    // MARK: Could not be saved
-
     func testACouldNotBeSavedToastNamesTheDeviceAndHasNoButton() {
         XCTAssertEqual(MailToastText.notSaved(on: "iPhone", problem: .diskFull),
                        MailToast(text: "Couldn't save that: this iPhone is full.", action: nil))
@@ -303,8 +286,6 @@ final class MailToastTextTests: XCTestCase {
         XCTAssertEqual(MailToastText.notSaved(on: "iPad", problem: .unavailable),
                        MailToast(text: "Couldn't save that: Mail's data can't be opened right now.", action: nil))
     }
-
-    // MARK: What the stack calls an entry
 
     func testADescriptionIsTheToastWithoutTheName() {
         XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 1), "Marked Done")

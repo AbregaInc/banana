@@ -1,14 +1,4 @@
 #!/bin/sh
-# Build and install the prod or beta Mac app into /Applications. They coexist:
-# different bundle ids, display names, icons, and local data roots (see
-# Banana/Model/AppSupport.swift and the BananaMacBeta target in project.yml).
-#
-#   tools/mac-install.sh beta   # test build  -> /Applications/Banana Beta.app
-#   tools/mac-install.sh prod   # daily build -> /Applications/Banana.app
-#
-# Prod Release keeps the iCloud entitlements, so signing may need the developer
-# portal; pass the App Store Connect API key via AUTH_ARGS if Xcode has no
-# account (the key ids are in ~/.config/banana/release.env).
 set -e
 variant="${1:-beta}"
 config=Release
@@ -20,20 +10,14 @@ case "$variant" in
 esac
 
 cd "$(dirname "$0")/.."
-# Your own team and bundle id, or stop: never the stand-in app over one you use.
 . tools/config.sh require
 [ "$variant" != dev ] || banana_require_dev
 xcodegen generate
-# NO_ICLOUD=1 signs prod locally with empty entitlements (no portal round-trip; matches
-# what Debug builds run with). Full-iCloud prod needs a Mac provisioning profile, which
-# the current API key cannot create — sign into Xcode once, then run without NO_ICLOUD.
 extra=""
 if [ "${NO_ICLOUD:-}" = "1" ] && [ "$variant" != dev ]; then
   extra="CODE_SIGN_ENTITLEMENTS=BananaMac/BananaMacDebug.entitlements"
 fi
-# Mac builds support Apple silicon only, including local installs and archives.
 # shellcheck disable=SC2086
-# Dev uses its configured Email build gate; live access still requires account eligibility.
 banana_xcodebuild -project Banana.xcodeproj -scheme "$scheme" -configuration "$config" \
   ARCHS=arm64 ONLY_ACTIVE_ARCH=YES BANANA_UNRELEASED="$unreleased" \
   BANANA_SOURCE_COMMIT="$(banana_source_revision)" \
@@ -49,9 +33,6 @@ made=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$product/Contents
 
 target="/Applications/$installed"
 
-# Quit it first. Replacing the bundle under a RUNNING app changes nothing you can see: macOS
-# keeps executing the image it already loaded, so the old build carries on and every fix looks
-# like it did not land. This cost an afternoon of testing a binary from before the changes.
 if pgrep -f "$target/Contents/MacOS/" >/dev/null 2>&1; then
   echo "Quitting the running $installed…"
   pkill -f "$target/Contents/MacOS/" || true

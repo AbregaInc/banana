@@ -5,32 +5,16 @@ import AVFoundation
 import Accelerate
 import os
 
-/// Works out what an episode's narrator sounds like, for shows that never credit one.
-///
-/// Three things have to be right and each was measured rather than assumed:
-///
-/// WHERE to listen. At 1, 3 and 5 minutes into a sleep story you get the intro, the ads, or the
-/// show's own host — accuracy 3/6, 3/6, 4/6. At 10, 15 and 20 minutes you get the narrator.
-///
-/// WHETHER it is speech at all. Past roughly 45 minutes the narration stops and the rest of a
-/// multi-hour episode is soundscape. The classifier has no way to say "that is not a voice": fed
-/// rain it answers confidently anyway. So every window is checked for speech first.
-///
-/// WHETHER the windows agree. One sample near the boundary can flip — the same narrator came back
-/// female at 0.62 on one clip and male at 0.90 on another. Unanimity is required, and a split
-/// means no answer rather than a coin toss.
 @MainActor
 enum NarratorVoiceDetector {
     private static let log = Logger(subsystem: "com.boris.banana", category: "voice")
 
     struct Reading: Codable, Sendable {
         var gender: VoiceGender
-        /// Lowest confidence among the agreeing windows — the honest figure, not the best one.
         var confidence: Double
         var windowsUsed: Int
     }
 
-    /// Listen to an episode and decide, or return nil when it cannot be decided honestly.
     static func read(fileURL: URL) async -> Reading? {
         var verdicts: [(VoiceGender, Double)] = []
         for offset in VoiceGenderClassifier.sampleOffsets {
@@ -52,17 +36,6 @@ enum NarratorVoiceDetector {
                        windowsUsed: verdicts.count)
     }
 
-    // MARK: - Is this actually someone talking?
-
-    /// Speech starts and stops; a soundscape does not.
-    ///
-    /// Frame-energy variation alone, measured on real episodes: narration sits at 0.80–1.22 and
-    /// the ambience after the story ends at 0.28–0.57. 0.70 sits in that gap. It also rejects the
-    /// one-minute mark (0.49–0.63), which is music and titles rather than anyone reading.
-    ///
-    /// Spectral flatness was tried alongside it and dropped: across the same clips narration
-    /// ranged 0.08–0.66 against ambience at 0.01–0.08, so the two overlap and adding it only threw
-    /// away good windows. A second test that does not discriminate is not caution, it is noise.
     static let minimumEnergyVariation: Float = 0.70
 
     static func containsSpeech(_ samples: [Float]) -> Bool {
@@ -70,7 +43,6 @@ enum NarratorVoiceDetector {
         return energyVariation(samples) >= minimumEnergyVariation
     }
 
-    /// Standard deviation of frame energy over its mean.
     static func energyVariation(_ samples: [Float], frame: Int = 800) -> Float {
         let frames = samples.count / frame
         guard frames > 4 else { return 0 }
@@ -87,7 +59,6 @@ enum NarratorVoiceDetector {
         return mean > 0 ? deviation / mean : 0
     }
 
-    /// Geometric mean of the spectrum over its arithmetic mean.
     static func spectralFlatness(_ samples: [Float]) -> Float {
         let count = 4096
         guard samples.count >= count else { return 0 }
@@ -108,8 +79,6 @@ enum NarratorVoiceDetector {
                 vDSP_zvmags(&split, 1, &magnitudes, 1, vDSP_Length(count / 2))
             }
         }
-        // `vDSP_zvmags` gives magnitude SQUARED; flatness is defined over magnitudes, and the
-        // squaring pushes the geometric mean far enough down that everything reads as tonal.
         var count32 = Int32(magnitudes.count)
         var rooted = [Float](repeating: 0, count: magnitudes.count)
         vvsqrtf(&rooted, &magnitudes, &count32)
@@ -125,9 +94,6 @@ enum NarratorVoiceDetector {
         return exp(meanLog) / arithmetic
     }
 
-    // MARK: - Audio
-
-    /// 20 s of 16 kHz mono from `offset` into the file, or nil if the file is shorter than that.
     static func pcm(from url: URL, at offset: TimeInterval) async -> [Float]? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let source = file.processingFormat

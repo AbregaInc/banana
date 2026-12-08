@@ -1,7 +1,5 @@
 name: Performance contract
 on:
-  # Paused at the owner's request: not ready for GitHub execution yet.
-  # The workflow is also disabled in GitHub Actions. Re-enable explicitly when ready.
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,6 +62,7 @@ jobs:
             .build/mail-index/search-benchmark.json
             .build/mail-index/mime-benchmark.json
             .build/mail-index/html-benchmark.json
+            .build/mail-index/body-replay.json
             .build/mail-index/host.json
   mail-auth:
     runs-on: macos-latest

@@ -12,7 +12,6 @@ export interface LocalModelConfiguration {
   directToolUse?: boolean;
 }
 
-// Inference only. Application capabilities continue to run as Pi extension tasks.
 export function macLocalProvider(
   configuration: LocalModelConfiguration,
   generate?: NativeGenerateFn,
@@ -41,8 +40,6 @@ export function macLocalProvider(
       const { sessionId, ...input } = request;
       const recipient = await pairedRecipient(sessionId);
       if (!recipient) {
-        // A pre-migration queued generation may still name the old Mac model. Resume the same
-        // inference locally; its durable tool tasks and their effect IDs are unchanged.
         const { backend, modelId, reasoning, ...device } = input;
         void backend;
         void modelId;
@@ -62,7 +59,6 @@ export function macLocalProvider(
       return runGeneration(
         input,
         async (step: NativeModelRequest, abort?: AbortSignal) => {
-          // Check again at the actual transport boundary, including compaction and resumed tasks.
           if ((await pairedRecipient(sessionId)) !== recipient) throw new Error('This conversation can only use the on-device model.');
           return (generate ?? requestNativeGeneration)({ ...step, pairedRecipient: recipient }, abort);
         },

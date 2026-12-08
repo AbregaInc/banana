@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 650 330" role="img" aria-label="Two main-thread CPU flame graphs from one Mail open"><rect width="650" height="330" fill="#fffaf1"/>
+<text x="16" y="25" font-family="system-ui,sans-serif" font-size="21" fill="#271d16">Selecting the message  ·  47 samples</text>
+<g><title>SwiftUI · 47 of 47 samples</title><rect x="16.00" y="130" width="618.00" height="27" fill="#ffcc85" stroke="#fffaf1"/></g>
+<text x="19" y="149" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">SwiftUI</text>
+<g><title>AttributeGraph · 34 of 47 samples</title><rect x="16.00" y="102" width="447.06" height="27" fill="#f3aa70" stroke="#fffaf1"/></g>
+<text x="19" y="121" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">AttributeGraph</text>
+<g><title>CoreText · 2 of 47 samples</title><rect x="16.00" y="74" width="26.30" height="27" fill="#ed8a65" stroke="#fffaf1"/></g>
+<text x="19" y="93" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">2</text>
+<g><title>MailReaderModel.received · 3 of 47 samples</title><rect x="463.06" y="102" width="39.45" height="27" fill="#d99684" stroke="#fffaf1"/></g>
+<text x="466.06382978723406" y="121" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">3</text>
+<text x="16" y="180" font-family="system-ui,sans-serif" font-size="21" fill="#271d16">Showing the body  ·  15 samples</text>
+<g><title>SwiftUI · 15 of 15 samples</title><rect x="16.00" y="285" width="618.00" height="27" fill="#ffcc85" stroke="#fffaf1"/></g>
+<text x="19" y="304" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">SwiftUI</text>
+<g><title>AttributeGraph · 10 of 15 samples</title><rect x="16.00" y="257" width="412.00" height="27" fill="#f3aa70" stroke="#fffaf1"/></g>
+<text x="19" y="276" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">AttributeGraph</text>
+<g><title>CoreText · 3 of 15 samples</title><rect x="16.00" y="229" width="123.60" height="27" fill="#ed8a65" stroke="#fffaf1"/></g>
+<text x="19" y="248" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">CoreText</text>
+<g><title>CoreText · 2 of 15 samples</title><rect x="428.00" y="257" width="82.40" height="27" fill="#ed8a65" stroke="#fffaf1"/></g>
+<text x="431.0" y="276" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">CoreText</text>
+</svg>

@@ -1,8 +1,5 @@
 import Foundation
 
-/// A JSON value as the data platform moves it (docs/design/DATA-PLATFORM.md §3): a record's fields
-/// are a JSON object of these. Numbers keep whether they were whole, so an `Int` field comes back
-/// an `Int`; `1` and `1.0` are the same value (as in JavaScript, where the service merges).
 enum JSONValue: Sendable, Hashable {
     case null
     case bool(Bool)
@@ -12,11 +9,9 @@ enum JSONValue: Sendable, Hashable {
     case array([JSONValue])
     case object([String: JSONValue])
 
-    /// Integers JavaScript holds exactly (|n| ≤ 2^53): the service parses every number as a double.
     static let exactIntegers: Double = 9_007_199_254_740_992
     static let exactIntegerMagnitude: UInt64 = 1 << 53
 
-    /// A whole double JavaScript holds exactly is the same number as that integer.
     fileprivate var normalized: JSONValue {
         if case .double(let d) = self, d.rounded() == d, abs(d) <= Self.exactIntegers { return .int(Int64(d)) }
         return self
@@ -52,7 +47,6 @@ enum JSONValue: Sendable, Hashable {
     var objectValue: [String: JSONValue]? { if case .object(let o) = self { o } else { nil } }
     var stringValue: String? { if case .string(let s) = self { s } else { nil } }
 
-    /// A blob reference `{"$blob": "<sha256>", "size": n, "ext": "jpg"}` (§3, "Blobs").
     var blobReference: BlobReference? {
         guard let object = objectValue, let sha = object["$blob"]?.stringValue else { return nil }
         let size: Int64? = switch object["size"]?.normalized { case .int(let n): n; default: nil }
@@ -60,7 +54,6 @@ enum JSONValue: Sendable, Hashable {
     }
 }
 
-/// A file a field names, by its content hash.
 struct BlobReference: Sendable, Hashable {
     var sha256: String
     var size: Int64
@@ -100,37 +93,24 @@ extension JSONValue: Codable {
     }
 }
 
-/// The one encoder every adapter goes through (§3, "Canonical encoding"): keys sorted at every
-/// level, a `Set` as a sorted array, dates as integer milliseconds, no whitespace. The bytes are
-/// what `JSON.stringify` makes of the same value with its object keys sorted (the service's
-/// canonical form), so a diff or a tie compares the same text on both sides, and encoding the same
-/// value twice never looks like a change.
 enum CanonicalJSON {
     struct NotAnObject: Error {}
 
-    // MARK: - Swift values to JSONValue
-
-    /// Any `Encodable` as a JSON value, through the canonical rules.
     static func value<T: Encodable>(of item: T) throws -> JSONValue {
         try CanonicalBox.box(item, path: [])
     }
 
-    /// An item's top-level keys: the record's fields.
     static func fields<T: Encodable>(of item: T) throws -> [String: JSONValue] {
         guard case .object(let object) = try value(of: item) else { throw NotAnObject() }
         return object
     }
 
-    /// The fields, and the paths of any number that wasn't finite (NaN, infinity): those are
-    /// written as `null`, as JSON.stringify does, and the caller logs them with the record's type
-    /// and id.
     static func fieldsReporting<T: Encodable>(of item: T) throws -> (fields: [String: JSONValue], nonFinite: [String]) {
         let notes = EncodingNotes()
         let fields = try $notes.withValue(notes) { try self.fields(of: item) }
         return (fields, notes.nonFinite)
     }
 
-    /// Where the encoder notes what it wrote as `null` for want of a finite number.
     @TaskLocal static var notes: EncodingNotes?
 
     final class EncodingNotes: @unchecked Sendable {
@@ -138,7 +118,6 @@ enum CanonicalJSON {
         func note(_ path: String) { nonFinite.append(path) }
     }
 
-    /// The fields as a store's type, the way the canonical encoding wrote them (`null` reads as nil).
     static func decode<T: Decodable>(_ type: T.Type, from fields: [String: JSONValue]) throws -> T {
         try decode(type, from: .object(fields))
     }
@@ -149,7 +128,6 @@ enum CanonicalJSON {
         return try decoder.decode(type, from: data(value))
     }
 
-    /// Parses JSON text.
     static func parse(_ data: Data) throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: data)
     }
@@ -157,8 +135,6 @@ enum CanonicalJSON {
     static func parseFields(_ text: String) -> [String: JSONValue] {
         (try? parse(Data(text.utf8)))?.objectValue ?? [:]
     }
-
-    // MARK: - JSONValue to canonical text
 
     static func data(_ value: JSONValue) -> Data { Data(string(value).utf8) }
 
@@ -170,8 +146,6 @@ enum CanonicalJSON {
 
     static func string(_ fields: [String: JSONValue]) -> String { string(.object(fields)) }
 
-    /// The tie order of §3: canonical text compared as UTF-8 bytes, `null` lowest. Negative when
-    /// `a` sorts first.
     static func compare(_ a: JSONValue, _ b: JSONValue) -> Int {
         switch (a.isNull, b.isNull) {
         case (true, true): return 0
@@ -184,8 +158,6 @@ enum CanonicalJSON {
         return x.count == y.count ? 0 : (x.count < y.count ? -1 : 1)
     }
 
-    /// Object keys in UTF-8 byte order (code point order), as the service sorts them
-    /// (`compareText` in Service/src/space.js).
     static func sortedKeys<S: Sequence>(_ keys: S) -> [String] where S.Element == String {
         keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
     }
@@ -195,8 +167,6 @@ enum CanonicalJSON {
         case .null: out += "null"
         case .bool(let b): out += b ? "true" : "false"
         case .int(let i):
-            // Beyond 2^53 the service holds the nearest double, and writes that. Compared as
-            // integers: Double(2^53 + 1) rounds down to 2^53.
             out += i.magnitude <= JSONValue.exactIntegerMagnitude ? String(i) : number(Double(i))
         case .double(let d): out += number(d)
         case .string(let s): quote(s, to: &out)
@@ -219,8 +189,6 @@ enum CanonicalJSON {
         }
     }
 
-    /// JSON.stringify's string escaping: `"` and `\`, the short escapes, other controls as \u00xx,
-    /// everything else as itself.
     private static func quote(_ s: String, to out: inout String) {
         out += "\""
         for scalar in s.unicodeScalars {
@@ -243,11 +211,6 @@ enum CanonicalJSON {
         out += "\""
     }
 
-    /// A double as JavaScript's `Number.prototype.toString` writes it (ECMA-262 Number::toString):
-    /// the shortest digits that round-trip (Swift's `description` finds the same ones), laid out
-    /// by JavaScript's rules: plain up to 21 integer digits, `0.000001` down to six leading zeros,
-    /// otherwise `1.5e+21` / `1e-7`. Not-finite numbers are `null`, and -0 is `0`, as in
-    /// JSON.stringify.
     static func number(_ d: Double) -> String {
         guard d.isFinite else { return "null" }
         if d == 0 { return "0" }
@@ -260,14 +223,13 @@ enum CanonicalJSON {
             exponent = Int(text[text.index(after: e)...]) ?? 0
             text = String(text[..<e])
         }
-        // text is now "123.456" or "123": digits, and where the point is.
         var integerPart = text, fraction = ""
         if let dot = text.firstIndex(of: ".") {
             integerPart = String(text[..<dot])
             fraction = String(text[text.index(after: dot)...])
         }
         var digits = integerPart + fraction
-        var pointAt = integerPart.count + exponent   // n: the point sits after this many digits
+        var pointAt = integerPart.count + exponent
         while digits.hasPrefix("0"), digits.count > 1 { digits.removeFirst(); pointAt -= 1 }
         while digits.hasSuffix("0"), digits.count > 1 { digits.removeLast() }
         let k = digits.count, n = pointAt
@@ -288,9 +250,6 @@ enum CanonicalJSON {
     }
 }
 
-// MARK: - The encoder behind CanonicalJSON.value(of:)
-
-/// Sets encode in no fixed order; this marks them so the encoder sorts their elements.
 private protocol CanonicalUnordered {
     func canonicalElements(path: [CodingKey]) throws -> [JSONValue]
 }
@@ -301,7 +260,6 @@ extension Set: CanonicalUnordered where Element: Encodable {
     }
 }
 
-/// One node of the tree an `Encodable` writes; resolved to a JSONValue at the end.
 private class EncodedNode {
     func resolve() -> JSONValue { .null }
 }
@@ -322,7 +280,6 @@ private final class ArrayNode: EncodedNode {
     override func resolve() -> JSONValue { .array(children.map { $0.resolve() }) }
 }
 
-/// Whatever the value's `encode(to:)` chose to make: one value, an object or an array.
 private final class SlotNode: EncodedNode {
     var inner: EncodedNode?
     override func resolve() -> JSONValue { inner?.resolve() ?? .object([:]) }
@@ -358,7 +315,6 @@ private enum CanonicalBox {
         }
     }
 
-    /// A JSON value handed over as it is, its non-finite numbers made `null` and noted.
     static func finite(_ value: JSONValue, path: [String]) -> JSONValue {
         switch value {
         case .double(let d) where !d.isFinite:
@@ -372,7 +328,6 @@ private enum CanonicalBox {
 
     static func finite(_ value: JSONValue, path: [CodingKey]) -> JSONValue { finite(value, path: path.map(\.stringValue)) }
 
-    /// A number that isn't finite is written as `null`, as JSON.stringify writes it, and noted.
     static func double(_ d: Double, _ path: [CodingKey]) throws -> JSONValue {
         guard d.isFinite else {
             CanonicalJSON.notes?.note(path.map(\.stringValue).joined(separator: "."))

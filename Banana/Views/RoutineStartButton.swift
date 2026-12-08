@@ -1,12 +1,8 @@
 #if BANANA_MODULE_PODCASTS
 import SwiftUI
 
-/// Start a routine now: play what it plays. The same button wherever a routine is shown — its
-/// row in Routines, and its sheet on the plan — on the phone, the iPad and the Mac. (The only
-/// one was on the retired Today screen, so nothing could be started by hand.)
 struct RoutineStartButton: View {
     let routine: Routine
-    /// The ▶ on a row. Otherwise a labelled row saying what it plays.
     var compact = false
     var onStart: (() -> Void)? = nil
     @EnvironmentObject private var library: PodcastLibrary
@@ -16,7 +12,6 @@ struct RoutineStartButton: View {
     var body: some View {
         let summary = RoutineStart.summary(of: routine, library: library)
         if compact {
-            // A routine with nothing to play has no button (its row shows no source line).
             if summary != nil {
                 Button(action: start) {
                     Image(systemName: "play.circle.fill").font(.title2)

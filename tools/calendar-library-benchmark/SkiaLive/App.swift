@@ -188,8 +188,6 @@ final class MetalCanvas: UIView {
         let drawableChanged = canvas.metal.drawableSize != drawableSize
         canvas.metal.drawableSize = drawableSize
         model.configure(width: width, scale: scale)
-        // Status labels can change only the viewport height after the first page
-        // publishes. Repaint that size change even when cached page geometry is valid.
         if drawableChanged, !model.nativeSurfaces, let page = presenter.current,
            page.width == width, page.scale == scale {
             presenter.inputKind = "resize"; presenter.inputTimestamp = CACurrentMediaTime(); presenter.request()

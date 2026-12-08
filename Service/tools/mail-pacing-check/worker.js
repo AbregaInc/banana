@@ -1,4 +1,3 @@
-// Local workerd/D1 acceptance only; no Google requests or user data.
 import {d1} from '../../src/adapters/d1.js';
 import {reserveMailRead} from '../../src/mail-read-pacing.js';
 import migration from '../../migrations/0021_mail_read_pacing.sql';

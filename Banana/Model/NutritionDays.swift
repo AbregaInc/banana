@@ -1,7 +1,6 @@
 #if BANANA_MODULE_FOOD
 import Foundation
 
-/// Which days the Mac's Nutrition page shows and what each one adds up to. Pure, for tests.
 enum NutritionDays {
     struct Index {
         let calendar: Calendar
@@ -22,9 +21,6 @@ enum NutritionDays {
         func meals(on day: Date) -> [MealEntry] { rows[calendar.startOfDay(for: day)] ?? [] }
         func total(on day: Date) -> NutritionMacros { totals[calendar.startOfDay(for: day)] ?? .init() }
     }
-    /// Seven days, oldest first, around `day`: the last week up to today while `day` is in it,
-    /// else the week ending on `day`. Never a calendar week — on a Sunday that was today and six
-    /// empty days still to come.
     static func window(for day: Date, today: Date = Date(), calendar: Calendar = .current) -> [Date] {
         let today = calendar.startOfDay(for: today)
         let day = min(calendar.startOfDay(for: day), today)
@@ -33,7 +29,6 @@ enum NutritionDays {
         return (0..<7).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: end) }
     }
 
-    /// "Today", "Yesterday", or "Thursday, September 25".
     static func title(for day: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(day, inSameDayAs: now) { return "Today" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
@@ -41,7 +36,6 @@ enum NutritionDays {
         return day.formatted(.dateTime.weekday(.wide).month(.wide).day())
     }
 
-    /// The day `by` days from `day`, never past today.
     static func step(_ day: Date, by days: Int, now: Date = Date(), calendar: Calendar = .current) -> Date {
         let today = calendar.startOfDay(for: now)
         guard let next = calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: day)) else { return today }
@@ -56,8 +50,6 @@ enum NutritionDays {
         meals.reduce(.init()) { $0 + $1.totals }
     }
 
-    /// When a dose marked on `day` counts as taken: now, for today; the scheduled time, for a
-    /// day already past (ticking off yesterday's vitamin D at 11 pm shouldn't file it at 11 pm).
     static func doseDate(for supplement: SupplementSchedule, on day: Date, now: Date = Date(),
                          calendar: Calendar = .current) -> Date {
         if calendar.isDate(day, inSameDayAs: now) { return now }
@@ -66,8 +58,6 @@ enum NutritionDays {
     }
 }
 
-
-/// Reuse checked portions without treating yesterday's photo or estimate as today's evidence.
 enum RecentMeals {
     private static let blankID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
 

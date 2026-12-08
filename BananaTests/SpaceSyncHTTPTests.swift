@@ -1,14 +1,6 @@
 import CryptoKit
 import XCTest
 
-/// `SpaceSync` end to end: real engines, the real `HTTPSyncTransport`, and the real service on
-/// Node over plain HTTP on this Mac (docs/design/DATA-PLATFORM.md §4, §7, §12). Stores are the
-/// engine tests' fakes (`TestStore`). Run by `tools/e2e-sync.sh`, which starts a fresh service,
-/// seeds one account with an iPhone, an iPad and a Mac (`Service/tools/e2e-seed.mjs`) and passes
-/// the seed's path as `TEST_RUNNER_BANANA_E2E`; without it every test here is skipped.
-///
-/// The space is shared by every test of a run, so each test makes its own record ids and looks
-/// only at those.
 @MainActor
 final class SpaceSyncHTTPTests: XCTestCase {
     struct Seed: Decodable {
@@ -23,7 +15,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
     private var logs: SpaceSyncTests.LogBox!
     private var engines: [SpaceSync] = []
     private let extra = "plan.extra"
-    /// This test's own ids.
     private var run = ""
 
     override func setUp() async throws {
@@ -45,14 +36,11 @@ final class SpaceSyncHTTPTests: XCTestCase {
         }
     }
 
-    // MARK: - Engines on the real transport
-
-    /// One device's engine: `who` is phone (the hub), mac or ipad.
     private func engine(_ who: String, store: TestStore, skew: TimeInterval = 0, wire: Wire? = nil) async throws -> SpaceSync {
         let device = try XCTUnwrap(seed.devices[who])
         var config = SpaceSync.Configuration(device: device, isHub: who == "phone", catalog: catalog)
         if skew != 0 { config.now = { Date().addingTimeInterval(skew) } }
-        config.debounce = .seconds(3_600)   // the tests run passes themselves
+        config.debounce = .seconds(3_600)
         config.blobRetryBase = 0.05
         let logs = self.logs!
         config.log = { logs.add("\(who): \($0)") }
@@ -65,7 +53,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
         return engine
     }
 
-    /// A spoke that may seed these types (the phone has).
     private func spoke(_ who: String, store: TestStore, wire: Wire? = nil) async throws -> SpaceSync {
         let engine = try await engine(who, store: store, wire: wire)
         await engine.setHubPresence(.seeded(Set(store.types)))
@@ -73,14 +60,12 @@ final class SpaceSyncHTTPTests: XCTestCase {
         return engine
     }
 
-    /// An app call to the service (`BananaService`), as `BananaAccount` sends it.
     private func call(_ call: BananaService.Call, as who: String) async throws -> (Data, Int) {
         let request = BananaService.request(call, host: seed.host, session: seed.sessions[who])
         let (data, response) = try await URLSession.shared.data(for: request)
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
-    /// A file for a blob field, named by its real SHA-256 (the service checks it).
     private func attach(_ store: TestStore, _ type: String, _ id: String, field: String, data: Data) throws -> BlobReference {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("e2e-blob-\(UUID().uuidString)")
         try data.write(to: url)
@@ -88,8 +73,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         return BlobReference(sha256: sha, size: Int64(data.count), ext: "bin")
     }
-
-    // MARK: - (a) a record, (b) per-field merge, (c) a delete
 
     func testARecordMadeOnThePhoneAppearsOnTheMac() async throws {
         let id = "a-\(run)"
@@ -116,7 +99,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
         let mac = try await spoke("mac", store: macStore)
         XCTAssertEqual(macStore.items[extra]?[id]?["title"], .string("Run"))
 
-        // Both edit before either hears of the other's edit.
         phoneStore.set(extra, id, ["title": .string("Long run"), "note": .string("easy")])
         macStore.set(extra, id, ["title": .string("Run"), "note": .string("hilly")])
         await phone.syncNow(reason: "test")
@@ -146,8 +128,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
         XCTAssertNil(padStore.items[extra]?[id], "a device that never had it doesn't get it")
     }
 
-    // MARK: - (d) blobs
-
     func testBlobsGoUpAndComeDownEagerAndLazy() async throws {
         let listen = "podcast.listen", transcript = "podcast.transcript"
         let lid = "l-\(run)", tid = "t-\(run)"
@@ -167,7 +147,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
         XCTAssertEqual(left, 0, "both blobs went up, then their records")
         XCTAssertFalse(logs.all.contains { $0.contains("blob_missing") })
 
-        // Straight off the service: the blob is there, by its hash.
         let head = try await call(.blob(method: "HEAD", sha256: route.sha256), as: "mac")
         XCTAssertEqual(head.1, 200)
 
@@ -181,8 +160,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
         XCTAssertTrue(fetched)
         XCTAssertEqual(macStore.storedBlobs["\(transcript)/\(tid)/body"], bodyData, "lazy: on first use")
     }
-
-    // MARK: - (e) the Health consent
 
     func testHealthWaitsForTheConsentThenSyncsAndAWithdrawalDropsIt() async throws {
         let meal = "food.meal", id = "m-\(run)"
@@ -227,10 +204,7 @@ final class SpaceSyncHTTPTests: XCTestCase {
         XCTAssertNil(padStore.items[meal]?[id], "the service has no T2 left")
     }
 
-    // MARK: - (f) paging over HTTP
-
     func testThousandsOfRecordsArriveCompletePagedByCountAndBytes() async throws {
-        // 1,000 tiny records fill a page by count; 1,500 of about 5 KB pass 4 MB first.
         let phoneStore = TestStore(types: [extra])
         let phone = try await engine("phone", store: phoneStore)
         let filler = String(repeating: "x", count: 5_000)
@@ -261,15 +235,13 @@ final class SpaceSyncHTTPTests: XCTestCase {
         XCTAssertEqual(cursor, pages.last?.head, "the cursor reached the head")
     }
 
-    // MARK: - (g) a fast clock
-
     func testAnHourFastDeviceIsRefusedLearnsTheOffsetAndDoesntOverwriteALaterEdit() async throws {
         let id = "g-\(run)"
         let wire = Wire()
         let phoneStore = TestStore(types: [extra])
         let phone = try await engine("phone", store: phoneStore, skew: 3_600, wire: wire)
         wire.offline = true
-        await phone.seed(types: [extra])          // no answer yet: nothing has told it its clock is fast
+        await phone.seed(types: [extra])
         phoneStore.set(extra, id, ["title": .string("From the fast phone")])
         wire.offline = false
         await phone.syncNow(reason: "test")
@@ -292,8 +264,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
         _ = try await spoke("ipad", store: padStore)
         XCTAssertEqual(padStore.items[extra]?[id], ["title": .string("Later, on the Mac")])
     }
-
-    // MARK: - (h) the move's state on /v1/account
 
     func testTheAccountReportsWhatThePhoneSeededAndWhenEveryDeviceFlipped() async throws {
         let phoneStore = TestStore(types: [extra])
@@ -329,7 +299,6 @@ final class SpaceSyncHTTPTests: XCTestCase {
     }
 }
 
-/// What the tests see of the wire: the pages that came back, and a switch to go offline.
 final class Wire: @unchecked Sendable {
     struct Page: Equatable, CustomStringConvertible {
         var records: Int, more: Bool, next: Int64?, head: Int64?
@@ -353,7 +322,6 @@ final class Wire: @unchecked Sendable {
     }
 }
 
-/// The real transport, with a `Wire` in front of it.
 struct WireTransport: SyncTransport {
     let inner: HTTPSyncTransport
     let wire: Wire

@@ -1,11 +1,5 @@
 import Foundation
 
-/// `plan.bookingType` (docs/design/BOOKING.md §4): one record per booking type, its fields the
-/// `BookingType`'s keys, which are the names the service reads (`Service/src/booking/types.js`).
-/// Merged field by field; seeded at each type's own `editedAt`. The default type a device shows
-/// before it has pulled is never sent as it is, and a change to it waits for the pull
-/// (`BookingTypeStore.pullCompleted`). No legacy channel ever carried
-/// it (`LegacyInventory.withoutLegacy`): `SpaceSyncLaunch` seeds it when the adapter joins.
 enum BookingTypeAdapter {
     static let type = BookingTypeStore.syncType
 
@@ -31,7 +25,6 @@ enum BookingTypeAdapter {
                 var results: [String: SyncApplied] = [:]
                 for record in records {
                     results[record.id] = .taken
-                    // A record that can't be a type (no slug) is left out, as the service leaves it out.
                     guard let incoming = try? SyncShape.fields.decode(BookingType.self, from: record.fields),
                           record.fields["slug"]?.stringValue != nil else { continue }
                     if weakSource?.applySynced(record.id, incoming) == true { results[record.id] = .keptOwn }

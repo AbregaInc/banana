@@ -6,7 +6,6 @@ import ImageIO
 import UIKit
 #endif
 
-/// Running the bench on a device (`EstimatorBench`, `--estimator-bench`).
 extension EstimatorBench {
     struct Dish: Decodable {
         var id: String
@@ -16,8 +15,6 @@ extension EstimatorBench {
     }
 
     private struct Manifest: Decodable { var dishes: [Dish] }
-
-    // MARK: - Running it
 
     private static let startedKey = "estimatorBench.started"
 
@@ -35,18 +32,14 @@ extension EstimatorBench {
 
     @MainActor
     private static func run(wellness: WellnessStore) async {
-        try? await Task.sleep(for: .seconds(8))   // after launch has settled
+        try? await Task.sleep(for: .seconds(8))
         #if os(iOS)
-        // The model runs only while Banana is in front, and a locked screen sends it to the
-        // background: keep the screen on until the bench is done. Locking it by hand still stops
-        // it — the next launch with the argument carries on from the last finished case.
         UIApplication.shared.isIdleTimerDisabled = true
         defer { UIApplication.shared.isIdleTimerDisabled = false }
         #endif
         log("availability \(Intelligence.current)")
         reportLearning(wellness.meals)
 
-        // A case that took the app down last time is skipped, not tried at every launch.
         var results = loadResults()
         if let crashed = UserDefaults.standard.string(forKey: startedKey), results[crashed] == nil {
             log("\(crashed) never finished last time (the app went down in it); skipping it")
@@ -70,7 +63,6 @@ extension EstimatorBench {
             save(results)
         }
 
-        // Your own meals you corrected: the truth is what you logged.
         let corrected = wellness.meals
             .filter { meal in !meal.photoIDs.isEmpty && EstimateLedger.rows([meal]).contains(where: \.teaches) }
             .sorted { $0.date > $1.date }.prefix(30)
@@ -116,8 +108,6 @@ extension EstimatorBench {
         return nil
     }
 
-    /// What the meal log has taught so far: how estimates were changed, whether the learned
-    /// portions help, and what they are.
     static func reportLearning(_ meals: [MealEntry]) {
         let rows = EstimateLedger.rows(meals)
         log("ledger: \(rows.count) foods in \(Set(rows.map(\.mealID)).count) estimated meals, "
@@ -147,8 +137,6 @@ extension EstimatorBench {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
-
-    // MARK: - Results, kept per estimator version so a crash or a relaunch picks up where it was
 
     private static var resultsName: String { "results-v\(GroundedFoodEstimate.version).json" }
 

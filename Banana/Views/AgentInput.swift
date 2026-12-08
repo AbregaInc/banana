@@ -1,53 +1,102 @@
 #if BANANA_AI
 import SwiftUI
 
-/// One input line: words in, Send; Stop in the same place while Pi works.
 struct AgentInputField: View {
+    enum Context: Equatable {
+        case conversation, review
+
+        var prompt: String { self == .conversation ? "Message Banana" : "Ask Banana" }
+        var identifier: String { self == .conversation ? "assistant" : "agent" }
+        var lineLimit: Int { self == .conversation ? 6 : 4 }
+    }
+
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
+    var context: Context = .conversation
     let send: () -> Void
     @ObservedObject private var assistant = AssistantStore.shared
 
+    #if os(macOS)
+    private let buttonSize: CGFloat = 32
+    private let iconSize: CGFloat = 24
+    private let radius: CGFloat = 16
+    #else
+    private let buttonSize: CGFloat = 44
+    private let iconSize: CGFloat = 32
+    private let radius: CGFloat = 26
+    #endif
+
+    private var canSend: Bool {
+        assistant.available && !assistant.sending && !assistant.changingConversation && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Ask Banana", text: $text,
-                      prompt: Text("Ask: protein this month, find yogurt…"), axis: .vertical)
+        HStack(alignment: .bottom, spacing: DS.Space.xs) {
+            TextField(context.prompt, text: $text,
+                      prompt: Text(context.prompt).foregroundColor(DS.Palette.quietText), axis: .vertical)
+                .font(.body)
+                .textFieldStyle(.plain)
                 .labelsHidden()
-                .lineLimit(1...4)
+                .lineLimit(1...context.lineLimit)
                 .focused(focused)
                 .submitLabel(.send)
                 .onSubmit(send)
-                // A field that grows to several lines takes Return as a new line and never
-                // submits: here Return sends, as its key says.
                 .onChange(of: text) { _, value in
                     guard value.hasSuffix("\n") else { return }
                     text = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
                     send()
                 }
-                // Read-only while Pi works on what's in it.
-                .disabled(assistant.busy)
-                .accessibilityIdentifier("agent.input")
+                .disabled(context == .review && assistant.busy)
+                .padding(.vertical, DS.Space.s)
+                .frame(minHeight: buttonSize)
+                .accessibilityIdentifier("\(context.identifier).input")
+
             if assistant.busy {
                 Button { Task { await assistant.stop() } } label: {
-                    Image(systemName: "stop.circle.fill").font(.title2)
+                    actionIcon("stop.fill", enabled: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Stop")
-                .accessibilityIdentifier("agent.stop")
+                .accessibilityIdentifier("\(context.identifier).stop")
             } else {
-                // The sparkle is the button: it says what sending does, and the line keeps the room.
-                Button(action: send) { AgentSendGlyph() }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Ask")
-                    .accessibilityIdentifier("agent.send")
-                    .disabled(!assistant.available || assistant.sending
-                              || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(action: send) {
+                    actionIcon("arrow.up", enabled: canSend)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(context == .conversation ? "Send message" : "Ask Banana")
+                .accessibilityIdentifier("\(context.identifier).send")
+                .disabled(!canSend)
             }
         }
+        .padding(.leading, DS.Space.l)
+        .padding(.trailing, DS.Space.xs)
+        .padding(.vertical, DS.Space.xs)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            shape.fill(.regularMaterial)
+                .overlay { shape.strokeBorder(borderColor) }
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var borderColor: Color {
+        #if os(macOS)
+        if focused.wrappedValue { return DS.Palette.accent.opacity(0.65) }
+        #endif
+        return DS.Palette.separator
+    }
+
+    private func actionIcon(_ symbol: String, enabled: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(enabled ? DS.Palette.onAccent : DS.Palette.quietText)
+            .frame(width: iconSize, height: iconSize)
+            .background(enabled ? DS.Palette.accent : DS.Palette.selection, in: .circle)
+            .frame(width: buttonSize, height: buttonSize)
+            .contentShape(Rectangle())
     }
 }
 
-/// Review's question line opens the shared Assistant conversation.
 struct AgentAskRow: View {
     let asked: () -> Void
     @ObservedObject private var assistant = AssistantStore.shared
@@ -55,7 +104,7 @@ struct AgentAskRow: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        AgentInputField(text: $text, focused: $focused, send: send)
+        AgentInputField(text: $text, focused: $focused, context: .review, send: send)
             .task { assistant.activate() }
     }
 
@@ -63,7 +112,7 @@ struct AgentAskRow: View {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         Task {
-            await assistant.newConversation()
+            guard await assistant.newConversation() else { return }
             if await assistant.send(words) {
                 text = ""
                 focused = false
@@ -73,13 +122,11 @@ struct AgentAskRow: View {
     }
 }
 
-/// Questions asked before, under Review's ask line: each reopens its answer.
 struct AgentRecentQuestions: View {
     let open: () -> Void
     @ObservedObject private var assistant = AssistantStore.shared
 
     var body: some View {
-        // Only conversations that asked something; a fresh one is titled "New conversation".
         ForEach(assistant.conversations.filter { !$0.title.isEmpty && $0.title != "New conversation" }.prefix(3)) { conversation in
             Button {
                 Task { await assistant.select(conversation.id); open() }
@@ -92,20 +139,6 @@ struct AgentRecentQuestions: View {
             .tint(.primary)
             .accessibilityIdentifier("agent.recent.\(conversation.id)")
         }
-    }
-}
-
-/// The agent's send button: a sparkle on the accent, the size of a send arrow.
-struct AgentSendGlyph: View {
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        Image(systemName: "sparkles")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(Circle().fill(enabled ? DS.Palette.accent : Color.secondary.opacity(0.4)))
-            .accessibilityHidden(true)
     }
 }
 

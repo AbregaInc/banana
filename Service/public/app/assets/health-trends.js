@@ -8,7 +8,6 @@ function span(start,end){
   const count=dayDistance(start,end);
   return {start:midnight(start),end:midnight(end),startDay:start,endDay:end,days:Array.from({length:count},(_,i)=>stepDay(start,i))};
 }
-// Native MetricTrends: equal windows of finished days; today's partial totals are separate.
 export function trendSpans(through,count,today=localDay(Date.now())){
   count=[7,30,90,365].includes(Number(count))?Number(count):90;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(through)||through>=today)through=stepDay(today,-1);

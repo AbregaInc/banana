@@ -1,7 +1,5 @@
 import Foundation
 
-/// The key-value store's keys (`LegacyKVS`, which reads the mode on every call). A drain is one
-/// exchange with the system; the stores apply what changed as they always do.
 @MainActor
 final class KeyValueLegacyChannel: LegacyChannel {
     let name: String
@@ -22,8 +20,6 @@ final class KeyValueLegacyChannel: LegacyChannel {
     }
 }
 
-/// iCloud Drive: transcripts and voice notes. Writes ask `LegacyCloud` each time; a drain reads
-/// the voice notes once more.
 #if BANANA_MODULE_PODCASTS && BANANA_MODULE_NOTES
 @MainActor
 final class DriveLegacyChannel: LegacyChannel {
@@ -41,7 +37,6 @@ final class DriveLegacyChannel: LegacyChannel {
 #endif
 
 extension LegacyCloud {
-    /// Every legacy channel this process runs, for `MoveOver`. Once, after the syncs have started.
     @MainActor static func registerChannels() {
         guard channels.isEmpty else { return }
         #if BANANA_MODULE_PODCASTS && BANANA_MODULE_NOTES
@@ -58,13 +53,9 @@ extension LegacyCloud {
         for channel in all { register(channel) }
     }
 
-    /// `register` holds channels weakly; these are the process's own.
     @MainActor private static var kept: [any LegacyChannel] = []
 }
 
-/// The channel of a module this build doesn't carry (BANANA_MODULES): its types, and no way to
-/// drain them. `MoveOver` counts a tier's types from its channels, so the tier stays uncovered and
-/// its iCloud data stays where it is until a build with the module moves it.
 @MainActor
 final class UncarriedLegacyChannel: LegacyChannel {
     struct NotCarried: Error {}

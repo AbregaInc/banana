@@ -2,7 +2,6 @@
 import Foundation
 import GRDB
 
-/// Durable user intent. Its queue is private and this type never resets or deletes the file.
 final class MailIntentStore: MailWriterLog, @unchecked Sendable {
     enum Failure: Error { case invalidGroup, newerSchema, corruptSequence }
     private let queue: DatabaseQueue
@@ -96,8 +95,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             }
         }
         migrations.registerMigration("v11-overnight-outcomes") { db in
-            // What the overnight pass left for the morning besides a draft: the owner's questions,
-            // a note or a no-reply reason (and a draft's facts). One per conversation, for one anchor.
             try db.execute(sql: """
                 CREATE TABLE overnight_outcome(scope TEXT NOT NULL,account TEXT NOT NULL,conversation TEXT NOT NULL,
                     anchor TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(scope,account,conversation)) WITHOUT ROWID
@@ -118,8 +115,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                 arguments: [account.lowercased(), sender.lowercased()]).map { try JSONDecoder().decode(MailSenderPolicyRecord.self, from: $0) }
         }
     }
-    /// Read-only snapshots and durable user intents share one canonical state. A stale read
-    /// cannot replace a new intent or a newer provider revision, including after relaunch.
     func observeSenderPolicy(account: String, sender: String, remote: MailSenderPolicyRemote, expectedOperation: String?) async throws {
         try await queue.write { db in
             let current = try Data.fetchOne(db, sql: "SELECT record FROM sender_policy_intent WHERE account=? AND sender=?", arguments: [account,sender])
@@ -185,7 +180,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             arguments: [value.account,value.sender,try JSONEncoder().encode(value),value.pending,value.retryAt.timeIntervalSince1970])
     }
 
-    /// Import once, only for connected identities. Keep original rows and attachment files intact.
     func importLegacyDrafts(scope: String, accounts: Set<String>) async throws {
         guard !accounts.isEmpty else { return }
         let directory = attachmentDirectory
@@ -242,9 +236,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             try Data.fetchAll(db, sql: "SELECT payload FROM draft_outbox WHERE scope=? AND account=? AND remote_id IS NOT NULL AND (last_seen_scan IS NULL OR last_seen_scan<>?) AND local_id>? AND state NOT IN ('sent','deleted') ORDER BY local_id LIMIT 50", arguments: [scope, account, scan, after]).map { try JSONDecoder().decode(MailDraftRecord.self, from: $0) }
         }
     }
-    /// Whether anything here is still to be sent to Gmail: a send, an edited draft, a queued
-    /// action or a sender-policy change. Read after each delivery pass for the launch mirror
-    /// (`MailOutgoingMirror`).
     func hasOutgoingWork() async throws -> Bool {
         try await queue.read { db in
             try Bool.fetchOne(db, sql: """
@@ -347,7 +338,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             var sql = "SELECT d.payload FROM draft_outbox d WHERE d.scope=? AND d.state IN " + states
             var arguments: [DatabaseValueConvertible] = [scope]
             if let account { sql += " AND d.account=?"; arguments.append(account) }
-            // The outbox still represents a conversation; Drafts lists the actual drafts.
             if outbox {
                 sql += " AND d.local_id=(SELECT other.local_id FROM draft_outbox other WHERE other.scope=d.scope AND other.account=d.account AND other.conversation=d.conversation AND other.state IN " + states + " ORDER BY other.sort_key DESC,other.local_id DESC LIMIT 1)"
             }
@@ -356,8 +346,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             return try Data.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)).map { try JSONDecoder().decode(MailDraftRecord.self, from: $0) }
         }
     }
-    /// CAS covers both the editor snapshot and exact network request; a stale callback cannot
-    /// erase edits committed while it was waiting for Gmail. GRDB's existing FULL fsync policy applies.
     func putDraftRecord(_ record: MailDraftRecord, expectedGeneration: Int?) async throws -> Bool {
         var updated = record
         updated.generation = (expectedGeneration ?? -1) + 1
@@ -367,8 +355,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                 try db.execute(sql: "UPDATE draft_outbox SET remote_id=?,generation=?,payload=?,state=?,dirty=?,conversation=?,sort_key=?,tie=? WHERE scope=? AND local_id=? AND generation=?",
                     arguments: [next.remote?.id, next.generation, try JSONEncoder().encode(next), next.state.rawValue, next.needsDelivery, next.snapshot.conversation.thread, Int64(next.snapshot.editedAt.timeIntervalSince1970 * 1000), MailMessageImporter.tie(account: next.snapshot.account, thread: next.snapshot.id.raw), next.scope, next.snapshot.id.raw, expectedGeneration])
             } else {
-                // A manual reply may have started opening while an overnight reply was
-                // committing. Let the native caller reopen that same editable draft.
                 if next.awaitingFirstEdit == true, let anchor = next.snapshot.replyToMessage,
                    next.snapshot.isReply, try Bool.fetchOne(db, sql: """
                     SELECT EXISTS(SELECT 1 FROM draft_outbox WHERE scope=? AND local_id=? AND state='editing')
@@ -403,10 +389,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             """, arguments: [scope, conversation.account, conversation.thread, anchor]) == true
     }
 
-    /// Lock order is index writer, then intent writer. No network or model work inside either.
-    /// The index writer holds its transaction while the intent record commits, so a newer message
-    /// cannot slip between the final native anchor check and insertion. Competing editors use
-    /// the same intent writer; insertion never modifies an existing draft.
     func insertOvernightDraft(_ value: MailDraftRecord, anchor: MailMessageID, stores: MailStores,
                               isEnabled: @escaping @Sendable () -> Bool) async throws -> Bool {
         let conversation = value.snapshot.conversation
@@ -426,8 +408,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// The same gates as an overnight draft: the anchor is still the latest inbound message under
-    /// the index writer, and no draft of the owner's is open on the conversation.
     func insertOvernightOutcome(_ payload: Data, scope: String, conversation: MailConversationID, anchor: MailMessageID,
                                 rfcID: String, stores: MailStores, isEnabled: @escaping @Sendable () -> Bool) async throws -> Bool {
         guard anchor.account == conversation.account, !payload.isEmpty else { return false }
@@ -443,7 +423,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// A saved overnight draft's facts, for its 👍 / 👎. The draft itself was gated on insertion.
     func recordOvernightOutcome(_ payload: Data, scope: String, conversation: MailConversationID, anchor: String) async throws {
         try await queue.write { try Self.putOvernightOutcome(payload, scope: scope, conversation: conversation, anchor: anchor, in: $0) }
     }
@@ -477,8 +456,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         checkpointer.truncate(on: queue)
     }
 
-    /// Seed one source's synchronous receipt allocator at startup. A proposed sequence is
-    /// checked again in the transaction, so another writer cannot silently reuse it.
     func nextSequence() async throws -> Int64 {
         try await queue.read { try Self.nextSequence(in: $0) }
     }
@@ -488,7 +465,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         return value
     }
 
-    /// One fsync commit owns both the receipt and all its desired label states.
     func record(_ change: MailChange, account: String, assertions: [Assertion], conversations: Int, at: Int64, sequence: Int64? = nil) async throws -> Int64 {
         guard !account.isEmpty, account == account.lowercased(),
               assertions.allSatisfy({ $0.account == account }) else { throw Failure.invalidGroup }
@@ -496,8 +472,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                                 conversations: conversations, at: at, sequence: sequence)
     }
 
-    /// A unified-list action may touch several accounts, but still has one atomic receipt.
-    /// Empty groupAccount means mixed ownership; each assertion always retains its account.
     func record(_ change: MailChange, assertions: [Assertion], conversations: Int, at: Int64, sequence: Int64? = nil) async throws -> Int64 {
         let accounts = Set(assertions.map(\.account))
         return try await commit(change, groupAccount: accounts.count == 1 ? accounts.first! : "",
@@ -521,7 +495,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             try db.execute(sql: "UPDATE meta SET value=? WHERE key='next_seq'", arguments: [String(seq + 1)])
             try db.execute(sql: "INSERT INTO change_group(group_seq,account,change,conversations,created_at,is_undo) VALUES(?,?,?,?,?,?)", arguments: [seq, groupAccount, encoded, conversations, at, isUndo])
             var replaced = Set<Int64>()
-            // Prepared once per connection, not once per assertion: preparing was most of the cost.
             let previous = try db.cachedStatement(sql: "SELECT group_seq FROM label_intent WHERE account=? AND gmail_msg_id=? AND label_ref=?")
             let upsert = try db.cachedStatement(sql: """
                 INSERT INTO label_intent(account,gmail_msg_id,label_ref,want,seq,group_seq,origin,created_at)
@@ -545,7 +518,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         let previous: Bool
     }
 
-    /// Staged rows cannot be delivered. Only the final atomic commit acknowledges intent.
     func appendStage(_ stage: String, values: [StagedAssertion]) async throws {
         guard !stage.isEmpty, !values.isEmpty, values.count <= 500,
               values.allSatisfy({ !$0.thread.isEmpty && !$0.assertion.account.isEmpty &&
@@ -563,7 +535,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// Startup only, before the source accepts actions. These rows were never acknowledged.
     func discardUncommittedStages() async throws {
         try await queue.write { db in
             try db.execute(sql: "DELETE FROM action_stage")
@@ -576,8 +547,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         try await queue.write { try $0.execute(sql: "DELETE FROM action_stage WHERE stage=?", arguments: [stage]) }
     }
 
-    /// One full-fsync transaction imports the staged action and its inverse without materializing
-    /// either history in Swift. Incomplete preparation never becomes pending provider work.
     func commitStage(_ stage: String, change: MailChange, sequence: Int64, at: Int64) async throws -> Int {
         let encoded = String(decoding: try JSONEncoder().encode(change), as: UTF8.self)
         return try await queue.write { db in
@@ -613,7 +582,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// Restoring an inverse is another atomic action. Keep it available if the save fails.
     func commitStoredInverse(_ group: Int64, change: MailChange, sequence: Int64, at: Int64) async throws -> Int {
         let encoded = String(decoding: try JSONEncoder().encode(change), as: UTF8.self)
         return try await queue.write { db in
@@ -652,7 +620,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// Full tuple paging preserves groups larger than a page without loading all intent.
     func assertions(after cursor: Cursor? = nil, limit: Int = 500) async throws -> [StoredAssertion] {
         guard (1...500).contains(limit) else { throw Failure.invalidGroup }
         return try await queue.read { db in
@@ -690,7 +657,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// Bounded, durable failure pages; no in-memory event history is needed after restart.
     func refused(after sequence: Int64 = 0, limit: Int = 51) async throws -> [MailRefusedChange] {
         guard sequence >= 0, (1...100).contains(limit) else { throw Failure.invalidGroup }
         return try await queue.read { db in
@@ -715,7 +681,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// Claim one message atomically. At most 100 labels keeps one modify request bounded.
     func claim(account: String, at: Int64) async throws -> [StoredAssertion] {
         try await queue.write { db in
             guard let message = try String.fetchOne(db, sql: """
@@ -756,7 +721,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// Call only after a provider read confirms the requested labels, not merely a 2xx write.
     func confirmed(_ keys: [SentKey]) async throws {
         try await queue.write { db in
             for key in keys {
@@ -768,9 +732,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// Only for an index tombstone backed by positive provider deletion evidence.
-    /// A deleted Gmail message cannot receive a label change; all its assertions
-    /// are moot, including retries. Other messages in a mixed group stay durable.
     func discardForVerifiedRemoval(account: String, messages: [String]) async throws {
         guard MailAddressRules.isValid(account), account == account.lowercased(),
               (1...100).contains(messages.count), messages.allSatisfy({ !$0.isEmpty }) else {
@@ -802,18 +763,12 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    // MARK: Labels named before Gmail has them (MAIL-ENGINE 6.5 step 2)
-
-    /// The `name:` references still waiting to be delivered for an account.
     func namedLabelRefs(account: String) async throws -> [String] {
         try await queue.read { db in
             try String.fetchAll(db, sql: "SELECT DISTINCT label_ref FROM label_intent WHERE account=? AND state=0 AND label_ref LIKE 'name:%' ORDER BY label_ref", arguments: [account])
         }
     }
 
-    /// Every row naming `from` is rewritten to Gmail's id, in one transaction, with the inverses that
-    /// undo it. Where a row for the id already exists the newer intent (higher seq) is kept: one key,
-    /// one desired state. Returns the messages whose intent changed, for the overlay.
     func rewriteLabelRef(account: String, from: String, to: String) async throws -> [String] {
         guard from.hasPrefix("name:"), !to.isEmpty, !to.hasPrefix("name:") else { throw Failure.invalidGroup }
         return try await queue.write { db in
@@ -828,7 +783,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                         try db.execute(sql: "DELETE FROM label_intent WHERE account=? AND gmail_msg_id=? AND label_ref=?", arguments: [account, message, from])
                         groups.insert(namedGroup); continue
                     }
-                    // A row in flight for the id is the delivery's; the named one waits behind it.
                     if try Bool.fetchOne(db, sql: "SELECT state<>0 FROM label_intent WHERE account=? AND gmail_msg_id=? AND label_ref=?", arguments: [account, message, to]) == true { continue }
                     try db.execute(sql: "DELETE FROM label_intent WHERE account=? AND gmail_msg_id=? AND label_ref=?", arguments: [account, message, to])
                     groups.insert(existingGroup)
@@ -844,9 +798,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// A label Gmail does not have is on no message: an assertion that it be absent is already true.
-    /// Those rows go, rather than a label being made only to take it off (an undo before delivery).
-    /// Returns the messages, and whether any row still names the label.
     func discardNamedRemovals(account: String, ref: String) async throws -> (messages: [String], remaining: Bool) {
         try await queue.write { db in
             let messages = try String.fetchAll(db, sql: "SELECT gmail_msg_id FROM label_intent WHERE account=? AND label_ref=? AND want=0 AND state=0 ORDER BY gmail_msg_id", arguments: [account, ref])
@@ -858,8 +809,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    /// A label that can never be made (a name Banana does not own, Gmail's label limit): its rows
-    /// fail like any refused change (6.9) and stop overlaying.
     func refuseNamed(account: String, ref: String, failure: MailFailure) async throws {
         try await queue.write { db in
             try db.execute(sql: "UPDATE label_intent SET state=3,failure=?,sent_seq=seq WHERE account=? AND label_ref=? AND state=0",
@@ -867,10 +816,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         }
     }
 
-    // MARK: What a rule made (MAIL-ENGINE 8.3)
-
-    /// Every undelivered assertion a rule made for the account goes before the rules run again on
-    /// fresh state: what they no longer produce is never sent (invariant 24). Returns the messages.
     func discardUndeliveredRuleAssertions(account: String) async throws -> [String] {
         try await queue.write { db in
             let messages = try String.fetchAll(db, sql: "SELECT DISTINCT gmail_msg_id FROM label_intent WHERE account=? AND origin=1 AND state=0 ORDER BY gmail_msg_id", arguments: [account])
@@ -938,7 +883,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             let state: Int = row[0], existing: String? = row[1]
             if state == 1 {
                 guard existing == choice.rawValue else { throw Failure.invalidGroup }
-                return // Retry a committed answer without replacing it.
+                return
             }
             let count = try Int.fetchOne(db, sql: "SELECT count(*) FROM removal_review_item WHERE review=?", arguments: [id])!
             guard count > 0 else { throw Failure.invalidGroup }

@@ -6,20 +6,12 @@ import os
 
 private let syncLog = Logger(subsystem: "com.boris.banana", category: "sync")
 
-/// The single watch-side WatchConnectivity delegate: sends recorded workout
-/// files to the phone (deleting them locally once transferred) and receives
-/// downloaded podcast episode files from the phone.
 final class WatchSyncManager: NSObject, WCSessionDelegate {
     static let shared = WatchSyncManager()
 
     private let diagnosticLock = NSLock()
     private var pendingDiagnosticSnapshots: [(url: URL, id: String, reason: String)] = []
 
-    /// Last calendar snapshot actually persisted to the Keychain, so a context push that carries
-    /// the same events we already hold — every unrelated push (play/pause, settings, plan)
-    /// rides the same merged dict — skips the SecItemUpdate + widget-extension relaunch. Lazily
-    /// seeded from the store on first use rather than at init, since WatchCalendarSnapshotStore
-    /// touches the Keychain and `apply(context:)` already runs on the MainActor.
     @MainActor private var lastCalendarItems: [WatchCalendarItem]?
 
     func activate() {
@@ -42,17 +34,12 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
             .appendingPathComponent("session-\(id).lz")
     }
 
-    /// Re-send any recorded workouts whose sample file is still present (i.e. the
-    /// phone never acked receipt). Called on launch and on activation.
     func resendPending(_ summaries: [WorkoutSummary]) {
         toResend = summaries
         flushResend()
     }
     private func flushResend() {
         guard WCSession.default.activationState == .activated else { return }
-        // WC file transfers persist in the daemon's queue across our relaunches. Re-queuing
-        // without checking stacked a duplicate multi-MB upload per launch until the ack arrived —
-        // radio spend on both devices for bytes already in flight.
         let inFlight = Set(WCSession.default.outstandingFileTransfers.compactMap {
             $0.file.metadata?["id"] as? String
         })
@@ -67,8 +54,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Incident-only transfer. The normal journal stays local; a snapshot crosses the radio only
-    /// after an unfinished operation is recovered or a critical workflow fails validation.
     func queueDiagnosticSnapshot(reason: String) {
         guard let temporaryURL = DiagnosticJournal.shared.exportSnapshot() else { return }
         let id = UUID().uuidString.lowercased()
@@ -129,7 +114,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Queue for an offline phone as well as delivering immediately when it can be reached.
     func announceWorkoutStarted(id: UUID, start: Date) {
         guard WCSession.isSupported() else { return }
         let payload: [String: Any] = ["type": "workoutStarted", "cmd": "workoutStarted",
@@ -140,10 +124,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Tell the phone a workout just ended. A message wakes the phone app in the background;
-    /// the workout's file transfer waits for it to be opened. So what's due after a workout
-    /// (Creatine "after your workout") rings when the workout ends, not when Banana next runs.
-    /// Only when the phone is in reach — the file still follows either way.
     func announceWorkoutEnded(_ summary: WorkoutSummary) {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated,
               WCSession.default.isReachable else { return }
@@ -155,8 +135,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         ], replyHandler: nil, errorHandler: nil)
     }
 
-    /// Transfer a finished workout's sample file to the phone. Summary travels in
-    /// metadata; the raw samples are the file. The local file is deleted on success.
     func sendWorkout(fileURL: URL, summary: WorkoutSummary) {
         guard WCSession.isSupported() else { return }
         var meta: [String: Any] = [
@@ -180,11 +158,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         WCSession.default.transferFile(fileURL, metadata: meta)
     }
 
-    /// Tell the phone a skip it planned was wrong — the wearer rewound back into it.
-    ///
-    /// The Watch keeps no correction book: it has no detector to demote, and two books either
-    /// side of an intermittent link would need merging for no gain over this one message. The
-    /// phone owns the learning; the Watch just reports what happened on the wrist.
     static func sendSkipCorrection(episodeID: String, spanID: String) {
         guard WCSession.default.activationState == .activated else { return }
         WCSession.default.transferUserInfo([
@@ -192,7 +165,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         ])
     }
 
-    /// Send Watch playback position / completion to the phone (queued delivery).
     static func sendListenProgress(episodeID: String, position: Double, duration: Double, completed: Bool) {
         guard WCSession.default.activationState == .activated else { return }
         WCSession.default.transferUserInfo([
@@ -205,28 +177,19 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         ])
     }
 
-    // MARK: - WCSessionDelegate
-
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         syncLog.notice("watch: activation completed state=\(activationState.rawValue) error=\(error?.localizedDescription ?? "none")")
         flushResend()
         flushDiagnosticSnapshots()
-        // Apply whatever context the phone sent while this app wasn't running.
         let ctx = session.receivedApplicationContext
         if !ctx.isEmpty { apply(context: ctx) }
-        // Say what we actually hold. On a freshly installed Watch app this is empty, which is
-        // exactly the case the phone could never otherwise detect.
         reportInventory()
     }
 
-    /// The phone tells us which podcast is its Workout source (title match) so we can
-    /// auto-play a downloaded episode of it when a workout starts.
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         apply(context: applicationContext)
     }
 
-    /// A show's speed chosen on the Watch, for the phone to keep: at once when it's in reach,
-    /// queued otherwise.
     static func sendShowSpeed(_ speed: Double, podcast: String) {
         guard WCSession.isSupported() else { return }
         if WCSession.default.isReachable {
@@ -286,15 +249,12 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
                         start: Date(timeIntervalSince1970: start),
                         end: Date(timeIntervalSince1970: end),
                         location: location?.isEmpty == false ? location : nil)
-                }.sorted { $0.start < $1.start }   // match WatchCalendarSnapshotStore.load()'s order
+                }.sorted { $0.start < $1.start }
                 if lastCalendarItems == nil {
                     lastCalendarItems = WatchCalendarSnapshotStore.load()
                 }
                 if items != lastCalendarItems {
                     if WatchCalendarSnapshotStore.save(items) {
-                        // Only remember this as applied once the write actually lands — a
-                        // transient Keychain failure (e.g. before first unlock) must keep
-                        // retrying on the next identical push, exactly as it does today.
                         lastCalendarItems = items
                         WidgetCenter.shared.reloadTimelines(ofKind: WatchCalendarSnapshotStore.widgetKind)
                     } else {
@@ -302,17 +262,8 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
                     }
                 }
             }
-            // The phone handing us its current episode — the mirror of the Watch report the phone
-            // weighs in `PhoneConnectivity`, and it applies the same two-part rule.
-            //
-            // It rides applicationContext rather than transferUserInfo deliberately: context is
-            // latest-state-wins and coalesces, which is what "what is current" wants. The
-            // userInfo queue would let a stale claim arrive after a fresh one. Progress reports
-            // stay on the queue, because there every single one matters.
             if let at = context["currentEpisodeAt"] as? TimeInterval {
                 let claimed = context["currentEpisodeID"] as? String
-                // Never move current out from under a Watch that is actively playing something
-                // else — pressing play here has to mean more than a context push from a pocket.
                 let player = WatchAudioPlayer.shared
                 let busyElsewhere = player.isPlaying && player.currentID != nil
                     && player.currentID != claimed
@@ -327,32 +278,16 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         }
     }
 
-    /// The phone pruned/deleted an episode — remove our downloaded copy.
-    /// Tell the phone an episode is now on the Watch (direct download succeeded).
     func confirmEpisodeOnWatch(_ episodeID: String) {
         guard WCSession.isSupported() else { return }
         WCSession.default.transferUserInfo(["type": "episodeOnWatch", "episodeID": episodeID])
     }
 
-    /// Tell the phone exactly which episodes this Watch actually holds.
-    ///
-    /// The phone tracks what it believes it delivered (`DownloadManager.transferred`) and skips
-    /// those on backfill. Nothing ever contradicted that belief, so anything that empties the
-    /// Watch — a reinstall, or the app being removed with its container — left the phone certain
-    /// it had already sent episodes the Watch no longer has, and backfill skipped every one of
-    /// them forever. Only the Watch knows the truth, so the Watch has to say it.
-    ///
-    /// Sent after the store has loaded, so an empty list means genuinely empty rather than
-    /// not-read-yet — the phone treats it as "re-send everything".
     func reportInventory() {
         guard WCSession.isSupported() else { return }
-        // The store is main-actor isolated and this is called from the WC delegate, which is not.
         Task { @MainActor in
             guard WCSession.default.activationState == .activated else { return }
             let ids = WatchEpisodeStore.shared.episodes.map(\.id)
-            // Ride the version along with the inventory: same trigger (activation), and it means
-            // the phone can always answer "what is the Watch actually running?" — which nothing
-            // could, so a mismatched pair looked like a bug in whatever you tried next.
             let info = Bundle.main.infoDictionary
             WCSession.default.transferUserInfo([
                 "type": "watchInventory",
@@ -363,20 +298,16 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Ask the phone to transfer an episode file (direct download failed / no network).
     func requestFileFallback(_ episodeID: String) {
         guard WCSession.isSupported() else { return }
         WCSession.default.transferUserInfo(["type": "fileFallback", "episodeID": episodeID])
     }
 
-    /// Immediate commands from the phone. Right now: "the phone started playing, stop yours."
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         guard message["cmd"] as? String == "stopPlayback" else { return }
         stopLocalPlayback()
     }
 
-    /// Same, but the phone wants our playhead back so it can resume exactly where we were —
-    /// we only sync progress on pause, so its stored position is stale mid-listen.
     func session(_ session: WCSession, didReceiveMessage message: [String: Any],
                  replyHandler: @escaping ([String: Any]) -> Void) {
         guard message["cmd"] as? String == "stopPlayback" else { replyHandler([:]); return }
@@ -392,8 +323,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Queued fallback for `stopPlayback` (the Watch app wasn't reachable). Ignore a stale one
-    /// so it can't silence a session the user started long after the phone's handoff.
     private func stopLocalPlayback(sentAt: Date? = nil) {
         if let sentAt, Date().timeIntervalSince(sentAt) > 120 {
             syncLog.notice("watch: ignoring stale stopPlayback")
@@ -423,8 +352,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
                 }
             }
         case "skipPlan":
-            // The phone learned something after this episode was already delivered — a transcript
-            // finished overnight, or a correction retired a detector. Latest send wins.
             if let id = userInfo["episodeID"] as? String, let plan = userInfo["skipPlan"] as? Data {
                 Task { @MainActor in WatchSkipPlanStore.shared.adopt(plan, for: id) }
             }
@@ -461,9 +388,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
         if (fileTransfer.file.metadata?["type"] as? String) == "fitness" {
-            // Keep the file until the PHONE acks receipt (a completed WC transfer
-            // doesn't guarantee the phone actually ingested it). Deletion happens in
-            // the workoutAck handler below.
             syncLog.notice("watch: workout transfer finished error=\(error?.localizedDescription ?? "none") (awaiting phone ack)")
             let parent = (fileTransfer.file.metadata?["traceparent"] as? String)
                 .flatMap(DiagnosticTraceContext.init(traceparent:))
@@ -499,7 +423,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         }
     }
 
-    /// Receive an episode audio file pushed from the phone.
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
         syncLog.notice("watch: didReceive file type=\(file.metadata?["type"] as? String ?? "nil")")
         guard (file.metadata?["type"] as? String) == "episode",
@@ -510,13 +433,10 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         let skipPlan = file.metadata?["skipPlan"] as? Data
         let ext = file.fileURL.pathExtension.isEmpty ? "mp3" : file.fileURL.pathExtension
 
-        // fileURL is only valid during this call — stage it now, then hand to the store.
         let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         do { try FileManager.default.moveItem(at: file.fileURL, to: staged) } catch { return }
 
         Task { @MainActor in
-            // The plan first: an episode must never exist here with its markers still in flight,
-            // or the first play of it is the one that keeps the ads.
             if let skipPlan { WatchSkipPlanStore.shared.adopt(skipPlan, for: episodeID) }
             WatchEpisodeStore.shared.add(episodeID: episodeID, title: title, podcast: podcast,
                                          from: staged, ext: ext)
@@ -524,15 +444,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     }
 }
 
-// MARK: - Night motion
-
-/// Reads the night's steps minute by minute from Core Motion and sends them to the phone, which
-/// uses them to time night wake-ups (`NightMotionReport`). Health keeps the Watch's steps only as
-/// chunks of several minutes; Core Motion answers for any range, and keeps a week of history —
-/// so opening the app any time in the week catches up.
-///
-/// Half-hour blocks first, then minute by minute only inside blocks with steps: a night is
-/// mostly still, so that's a few dozen queries rather than hundreds.
 @MainActor final class NightMotionHarvester {
     static let shared = NightMotionHarvester()
 
@@ -540,7 +451,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     private let activity = CMMotionActivityManager()
     private var running = false
     private static let lastRunKey = "nightMotionLastRun"
-    /// Windows ending by this were sent whole.
     private static let sentThroughKey = "nightMotionSentThrough"
     private static let log = Logger(subsystem: "com.boris.banana", category: "nightmotion")
 
@@ -556,7 +466,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         }
     }
 
-    /// 8 pm to 11 am, for each of the last seven nights.
     static func windows(now: Date, calendar: Calendar = .current) -> [(start: Date, end: Date)] {
         let today = calendar.startOfDay(for: now)
         return (0..<7).reversed().compactMap { daysAgo -> (Date, Date)? in
@@ -586,7 +495,6 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         Self.log.notice("sent \(report.windows.count) night window(s), probe \(report.probe?.minutes.count ?? 0) min with steps")
     }
 
-    /// Nil when Core Motion won't answer (no permission, or older than its week of history).
     private func read(_ start: Date, _ end: Date) async -> NightMotionReport.Window? {
         var minutes: [NightMotionReport.Minute] = []
         var blockStart = start

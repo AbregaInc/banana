@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 
 @MainActor final class MailReaderModelTests: XCTestCase {
     func testReaderConvertsOnlyDatedTimesWithExplicitZones() throws {
@@ -10,6 +11,13 @@ import XCTest
         XCTAssertEqual(phrase.prefix(note.end), "I could do a call after 3pm CT on Mon, Dec 21")
         let dated = "Dec 21, 2026 at 11:30pm UTC+05:30"
         XCTAssertEqual(MailReaderTime.notes(in: dated, sent: sent).first?.date, iso.date(from: "2026-12-21T18:00:00Z"))
+        let localized = "Réunion — " + dated
+        let localizedNote = try XCTUnwrap(MailReaderTime.notes(in: localized, sent: sent).first)
+        XCTAssertEqual(localizedNote.date, iso.date(from: "2026-12-21T18:00:00Z"))
+        XCTAssertEqual(localizedNote.end, localized.count)
+        for ordinary in ["The team reviewed the calendar.", "Section 1200.", "Order 123456 arrived."] {
+            XCTAssertTrue(MailReaderTime.notes(in: ordinary, sent: sent).isEmpty, ordinary)
+        }
         for ambiguous in ["3pm on Mon, Dec 21", "3pm CT", "3pm CST on Mon, Dec 21",
                           "3pm CT on Fri, Dec 21", "Every week after 3pm CT on Mon, Dec 21",
                           "2:30am ET on March 8, 2026", "1:30am ET on November 1, 2026"] {
@@ -57,6 +65,11 @@ import XCTest
         var fetched: [MailMessageID] = []
         func fetchBody(_ id: MailMessageID) { fetched.append(id) }
         var values: [MailMessageID: MailBody] = [:]
+        var prefix: MailBody?
+        func body(_ id: MailMessageID, onOpening: @escaping MailBodyOpening) async -> MailBody {
+            if let prefix { await onOpening(prefix) }
+            return await body(id)
+        }
         var suspendMessage: MailMessageID?
         var suspendFirst = false
         var waiting: CheckedContinuation<MailBody, Never>?
@@ -144,7 +157,6 @@ import XCTest
 
     func testDownloadedBodyReplacesCachedPlaceholderWithoutReopening() async {
         let source = Source()
-        // Keep one observed source for both notifications.
         let observed = MailReaderModel(id: id, source: source)
         source.onChange?(conversation(body: .notOnDevice))
         await observed.waitForBodies()
@@ -196,7 +208,6 @@ import XCTest
         XCTAssertEqual(reader.messages.map(\.id), [messageID])
         XCTAssertEqual(reader.conversation?.draft, draftID, "Closing the composer still offers Continue")
         XCTAssertNil(reader.bodies[draftMessage]); XCTAssertEqual(source.reads, 1)
-        // Gmail may sync the remote copy before its local editable id is attached.
         draft.draft = nil; draft.isUnsentDraft = true; value.messages[1] = draft
         source.onChange?(value); await reader.waitForBodies()
         XCTAssertEqual(reader.messages.map(\.id), [messageID])
@@ -235,7 +246,6 @@ import XCTest
             date: Date(timeIntervalSince1970: 1), isUnread: false, isMine: true,
             firstLine: "Reply", body: .text, attachments: [], delivery: nil,
             draft: .init(raw: "draft"))
-        // Provider draft status must win even before alias recognition or local linking.
         draft.draft = nil; draft.isUnsentDraft = true; draft.isMine = false
         value.messages.append(draft)
         source.onChange?(value); await reader.waitForBodies()
@@ -288,6 +298,12 @@ import XCTest
         let old = value.messages[0]
         value.messages.append(MailMessage(id: oldID, from: old.from, to: [], cc: [], bcc: [], replyTo: [], deliveredTo: nil, listName: nil, date: old.date.addingTimeInterval(-1), isUnread: false, isMine: false, firstLine: "Older", body: .text, attachments: [], delivery: nil, draft: nil))
         let reader = MailReaderModel(id: id, source: source)
+        let firstPublication = reader.$bodies.sink { bodies in
+            if bodies[self.messageID] == codeBody {
+                XCTAssertEqual(reader.verificationCode?.value, "042819", "The code above the opening paragraph must be ready with the text")
+            }
+        }
+        defer { firstPublication.cancel() }
         source.onChange?(value)
         await fulfillment(of: [started], timeout: 2)
         XCTAssertEqual(reader.verificationCode?.value, "042819", "Reading old history must not delay the top code")
@@ -298,6 +314,75 @@ import XCTest
         await reader.waitForBodies()
         XCTAssertEqual(reader.bodies[oldID], text)
         XCTAssertEqual(source.reads, 2)
+    }
+
+    func testReadableOpeningKeepsItsCodeAndLinksUntilTheCompleteReadReturns() async throws {
+        let source = Source()
+        let link = try XCTUnwrap(URL(string: "https://plan.example/details"))
+        let paragraph = MailTextBlock(kind: .paragraph, runs: [.init(text: "Details", style: .bold, link: link)])
+        var blocks = Array(repeating: paragraph, count: MailTuning.readerOpeningBlocks)
+        blocks[0] = .init(kind: .paragraph, runs: [.init(text: "Verification code: 042819")])
+        let prefix = MailBody.text(.init(blocks: blocks), quoteStartsAt: nil, notices: [])
+        let full = MailBody.text(.init(blocks: blocks + [paragraph]), quoteStartsAt: nil, notices: [])
+        source.prefix = prefix
+        source.suspendFirst = true
+        let began = expectation(description: "Waiting for the tail")
+        source.began = { began.fulfill() }
+        let reader = MailReaderModel(id: id, source: source)
+        source.onChange?(conversation(body: .text))
+        await fulfillment(of: [began], timeout: 2)
+        XCTAssertNil(reader.bodies[messageID])
+        XCTAssertEqual(reader.displayedBody(messageID), prefix)
+        XCTAssertEqual(reader.verificationCode?.value, "042819")
+        let firstStyles = try XCTUnwrap(reader.styled[messageID]?[1] ?? nil)
+        XCTAssertEqual(firstStyles.runs.first?.link, link)
+        source.waiting?.resume(returning: full)
+        await reader.waitForBodies()
+        XCTAssertNil(reader.opening)
+        XCTAssertEqual(reader.bodies[messageID], full)
+        XCTAssertEqual(reader.styled[messageID]?[1], firstStyles)
+        XCTAssertEqual(reader.verificationCode?.value, "042819")
+    }
+
+    func testHeaderRefreshKeepsReadableTextUntilItsOwnReadFinishes() async throws {
+        let source = Source()
+        func body(_ line: String) -> MailBody {
+            .text(.init(blocks: [.init(kind: .paragraph, runs: [.init(text: line)])]), quoteStartsAt: nil, notices: [])
+        }
+        let old = body("Earlier paragraph"), new = body("Updated paragraph")
+        source.prefix = old
+        source.suspendMessage = messageID
+        let first = expectation(description: "First tail pending"), second = expectation(description: "Next read pending")
+        source.began = { first.fulfill() }
+        let reader = MailReaderModel(id: id, source: source)
+        var value = conversation(body: .text)
+        source.onChange?(value)
+        await fulfillment(of: [first], timeout: 2)
+        let firstTail = try XCTUnwrap(source.waiting)
+        source.prefix = nil
+        source.began = { second.fulfill() }
+        value.messages[0].isUnread.toggle()
+        source.onChange?(value)
+        await fulfillment(of: [second], timeout: 2)
+        XCTAssertEqual(reader.displayedBody(messageID), old)
+        XCTAssertNil(reader.bodies[messageID])
+        firstTail.resume(returning: old)
+        source.waiting?.resume(returning: new)
+        await reader.waitForBodies()
+        XCTAssertEqual(reader.displayedBody(messageID), new)
+        let styled = try XCTUnwrap(reader.styled[messageID]?.first ?? nil)
+        XCTAssertEqual(String(styled.characters), "Updated paragraph")
+    }
+
+    func testIncompleteOpeningIsRemovedWhenItsFullReadFails() async {
+        let source = Source()
+        source.prefix = text
+        let reader = MailReaderModel(id: id, source: source)
+        source.onChange?(conversation(body: .text))
+        await reader.waitForBodies()
+        XCTAssertNil(reader.opening)
+        XCTAssertNil(reader.styled[messageID])
+        XCTAssertEqual(reader.displayedBody(messageID), .notOnDevice)
     }
 
     func testOpeningAndExpensiveBlocksAreStyledBeforePublishingTheBody() async throws {
@@ -416,8 +501,6 @@ import XCTest
         XCTAssertEqual(source.fetched, [messageID])
     }
 
-
-    /// Newest first, by date; two at the same moment keep the later-arrived one above.
     func testAConversationIsReadNewestFirst() {
         let person = MailPerson(name: "Sender", address: "sender@example.com", isMe: false, isKnown: false, fromTheirMail: false)
         func at(_ name: String, _ seconds: TimeInterval) -> MailMessage {

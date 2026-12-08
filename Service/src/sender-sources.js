@@ -1,26 +1,13 @@
-// Where a sender's image comes from, fetched by the service and never by a device
-// (docs/design/MAIL-UX.md, "Sender images"): a brand's BIMI logo, Gravatar, and a site's own icon.
-// Every fetch is https to a public host name, bounded in time and size, and what comes back is
-// kept only when its bytes are an image (PNG, JPEG, GIF or WebP). An SVG (BIMI's format) is checked
-// and drawn here, to a PNG, so devices only ever decode bitmaps.
-//
-// Each source answers {image: {bytes, type}}, {none: true} (asked, and there is nothing), or
-// {failed: true} (could not tell: kept for a short time only).
-
 import { getDomain } from "tldts";
 
-export const IMAGE_PX = 128;              // what is asked of each source: a 32 pt face at 3x and some room
+export const IMAGE_PX = 128;
 const TIMEOUT = 3_000;
 const MOST_IMAGE_BYTES = 256 * 1024;
-const MOST_SVG_BYTES = 32 * 1024;         // BIMI's own limit for a logo
-const MOST_PAGE_BYTES = 256 * 1024;       // a home page read for its icon links; the head comes first
+const MOST_SVG_BYTES = 32 * 1024;
+const MOST_PAGE_BYTES = 256 * 1024;
 const SMALLEST_ICON = 64;
 const AGENT = "BananaSenderImages/1 (+https://bananatheapp.com)";
 
-/**
- * Mail providers: everyone at these domains is a person with the provider's address, so the domain's
- * brand (its BIMI logo or site icon) never stands for them.
- */
 const PROVIDERS = [
   "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "passport.com",
   "yahoo.com", "ymail.com", "rocketmail.com", "aol.com", "aim.com", "icloud.com", "me.com", "mac.com",
@@ -30,11 +17,9 @@ const PROVIDERS = [
   "comcast.net", "verizon.net", "att.net", "sbcglobal.net", "btinternet.com", "orange.fr", "free.fr",
   "laposte.net", "libero.it", "t-online.de", "seznam.cz", "wp.pl", "o2.pl", "interia.pl", "rediffmail.com",
 ];
-/** Providers with a country's own domain (hotmail.co.uk, yahoo.fr, outlook.de…): by their name. */
 const PROVIDER_NAMES = new Set(["hotmail", "outlook", "live", "yahoo", "gmx", "yandex", "aol"]);
 const PROVIDER_SET = new Set(PROVIDERS);
 
-/** The address in the one form every key is made from, its parts, and its organisational domain. */
 export function addressParts(input) {
   if (typeof input !== "string") return null;
   const address = input.trim().toLowerCase();
@@ -53,10 +38,6 @@ export function isProvider(parts) {
   return PROVIDER_NAMES.has(parts.organisation.split(".")[0]);
 }
 
-/**
- * An address a program sends from, not a person: a site's icon may stand for these only.
- * The local part's words, the way clients that show brand icons for automated mail tell them apart.
- */
 const AUTOMATED = /^(no-?reply|do-?not-?reply|donotreply|notifications?|notify|alerts?|news(letters?)?|info|hello|hi|support|help|team|updates?|mailer|mail|marketing|billing|receipts?|orders?|accounts?|account-?security|security|service|services|contact|admin|bounce|feedback|digest|community|events?|invoices?|payments?|shipping|store|shop|sales|welcome|reply|automated|system|calendar|reminders?)([+._-].*)?$/;
 export function isAutomated(parts) {
   return AUTOMATED.test(parts.local);
@@ -68,9 +49,6 @@ export async function sha256Hex(text) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// ---- bytes ----
-
-/** The image type the bytes are, by their first bytes: never what a server said. */
 export function sniff(bytes) {
   const b = bytes;
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
@@ -80,7 +58,6 @@ export function sniff(bytes) {
   return null;
 }
 
-/** Width and height of a PNG or GIF, or null when the format does not say it in its header. */
 export function dimensions(bytes, type) {
   if (type === "image/png" && bytes.length >= 24) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -90,19 +67,11 @@ export function dimensions(bytes, type) {
   return null;
 }
 
-/**
- * Why an SVG may not be drawn, or null. SVG Tiny PS (BIMI's profile) has no scripts, no external
- * references and no foreign content; anything else is refused before it is drawn. The renderer
- * (resvg) runs no script and loads nothing itself either: this is the first wall, not the only one.
- */
 export function svgProblem(text) {
   if (typeof text !== "string" || !text.trim()) return "empty";
   if (/<!ENTITY/i.test(text)) return "entity";
   if (/url\(\s*["']?(?!#)/i.test(text)) return "external url";
   if (/@import/i.test(text)) return "import";
-  // Every tag, read in one pass with quotes respected (a '>' inside a quoted value doesn't end a
-  // tag), against the elements of the SVG Tiny drawings BIMI logos are: no images, no <use> (a
-  // chain of them multiplies the drawing), no filters, no scripts, no foreign content.
   let elements = 0, first = null;
   for (const tag of markupTags(text, MOST_TAG)) {
     if (tag === null) return "unclosed tag";
@@ -125,18 +94,11 @@ export function svgProblem(text) {
   return null;
 }
 
-/** The elements of a BIMI logo (SVG Tiny Portable/Secure), lower-cased. */
 const SVG_ELEMENTS = new Set(["svg", "g", "defs", "title", "desc", "metadata", "path", "rect", "circle", "ellipse", "line",
   "polyline", "polygon", "lineargradient", "radialgradient", "stop", "solidcolor", "style", "text", "tspan"]);
 const MOST_SVG_ELEMENTS = 4000;
-/** A tag longer than this is malformed: the scan gives up rather than read on. */
 const MOST_TAG = 4096;
 
-/**
- * The tags of a markup text, each as the text between its '<' and '>', in one pass: a quoted value
- * may hold '>'; a comment runs to '-->'. Yields null and stops at a tag that doesn't end within
- * `most` characters, so a page of unclosed tags costs one pass, not one pass per tag.
- */
 export function* markupTags(text, most = MOST_TAG) {
   let i = 0;
   while ((i = text.indexOf("<", i)) !== -1) {
@@ -161,16 +123,12 @@ export function* markupTags(text, most = MOST_TAG) {
   }
 }
 
-/** A tag's attributes (the text after its name, at most MOST_TAG long): [[name, value]]. */
 function attributes(rest) {
   const out = [];
   for (const m of rest.matchAll(/([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) out.push([m[1], m[2] ?? m[3] ?? m[4] ?? ""]);
   return out;
 }
 
-// ---- fetching ----
-
-/** A host the service may fetch from: a public name over https, never an address, a local name, or a port. */
 export function fetchable(url) {
   let u;
   try { u = new URL(url); } catch { return false; }
@@ -181,11 +139,6 @@ export function fetchable(url) {
   return true;
 }
 
-/**
- * GET with redirects followed by hand (each checked like the first), a time limit for the whole
- * fetch, and the body cut off at `most` bytes. null for a refused URL; {status} for anything but a
- * whole 200; {status: 200, bytes, contentType}.
- */
 export async function boundedGet(fetch, url, { most = MOST_IMAGE_BYTES, accept = "image/*" } = {}) {
   const signal = AbortSignal.timeout(TIMEOUT);
   let at = url;
@@ -227,7 +180,6 @@ async function readAtMost(response, most) {
   return out;
 }
 
-/** An answer that is an image of the kinds devices decode, or what to say about it. */
 function imageAnswer(got, { smallest = 0 } = {}) {
   if (got === null) return { none: true };
   if (got.status === 404 || got.status === 410 || got.status === 403 || got.status === 413) return { none: true };
@@ -239,9 +191,6 @@ function imageAnswer(got, { smallest = 0 } = {}) {
   return { image: { bytes: got.bytes, type } };
 }
 
-// ---- DNS, over HTTPS (Workers has no resolver of its own) ----
-
-/** A name's TXT records, each one string; [] when there are none; null when DNS could not be asked. */
 export async function txt(fetch, name) {
   const url = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(name)}&type=TXT`;
   let response;
@@ -250,13 +199,12 @@ export async function txt(fetch, name) {
   if (!response.ok) return null;
   let body;
   try { body = await response.json(); } catch { return null; }
-  if (body.Status === 3) return [];          // NXDOMAIN
+  if (body.Status === 3) return [];
   if (body.Status !== 0) return null;
   return (body.Answer ?? []).filter((a) => a.type === 16).map((a) => String(a.data ?? "")
     .split(/"\s*"/).join("").replace(/^"|"$/g, ""));
 }
 
-/** The tags of a DMARC or BIMI record ("v=BIMI1; l=https://…"), lower-cased names. */
 export function tags(record) {
   const out = {};
   for (const part of record.split(";")) {
@@ -267,11 +215,6 @@ export function tags(record) {
   return out;
 }
 
-/**
- * Whether the domain's mail is at DMARC enforcement (quarantine or reject, for all of it): BIMI's own
- * condition for a logo, and what makes a From line at that domain hard to forge into the inbox.
- * The record of the domain itself, else the organisational domain's, whose `sp` covers subdomains.
- */
 export async function dmarcEnforced(fetch, parts) {
   const own = await txt(fetch, `_dmarc.${parts.domain}`);
   if (own === null) return null;
@@ -289,10 +232,6 @@ export async function dmarcEnforced(fetch, parts) {
   return t.pct === undefined || Number(t.pct) === 100;
 }
 
-/**
- * The brand logo from BIMI: `default._bimi.<domain>`, else the organisational domain's record; its
- * `l=` is an https SVG, which is checked and drawn to a PNG. Only for a domain at DMARC enforcement.
- */
 export async function bimiLogo({ fetch, rasterSvg }, parts) {
   const enforced = await dmarcEnforced(fetch, parts);
   if (enforced === null) return { failed: true };
@@ -307,7 +246,7 @@ export async function bimiLogo({ fetch, rasterSvg }, parts) {
   }
   if (!record) return { none: true };
   const location = tags(record).l;
-  if (!location) return { none: true };       // "l=" empty: the domain declines a logo
+  if (!location) return { none: true };
   if (!rasterSvg) return { none: true };
   let got;
   try { got = await boundedGet(fetch, location, { most: MOST_SVG_BYTES, accept: "image/svg+xml" }); }
@@ -322,17 +261,11 @@ export async function bimiLogo({ fetch, rasterSvg }, parts) {
   return { image: { bytes: png, type: "image/png" } };
 }
 
-/** Gravatar, by the address's SHA-256: `d=404` makes "no Gravatar" a 404 rather than a stock picture. */
 export async function gravatar({ fetch }, addressHash) {
   try { return imageAnswer(await boundedGet(fetch, `https://gravatar.com/avatar/${addressHash}?d=404&s=${IMAGE_PX}`)); }
   catch { return { failed: true }; }
 }
 
-/**
- * The site's own icon, as the site publishes it for home screens: `/apple-touch-icon.png` at the
- * organisational domain, else the largest `apple-touch-icon` or sized `icon` its home page links.
- * Never smaller than 64 px, never a favicon.ico.
- */
 export async function siteIcon({ fetch }, parts) {
   const base = `https://${parts.organisation}/`;
   try {
@@ -346,10 +279,8 @@ export async function siteIcon({ fetch }, parts) {
   } catch { return { failed: true }; }
 }
 
-/** The largest home-screen icon a page's head links: apple-touch-icon first, then icons with a size. */
 export function bestIconLink(html, pageUrl) {
   const links = [];
-  // One pass over the tags (markupTags): a page of unclosed tags is read once, not once per tag.
   for (const tag of markupTags(html, MOST_TAG)) {
     if (tag === null || /^\/head[\s>]?/i.test(tag) || /^body[\s>/]?/i.test(tag)) break;
     if (!/^link[\s/]/i.test(tag)) continue;
@@ -364,12 +295,11 @@ export function bestIconLink(html, pageUrl) {
   }
   links.sort((a, b) => b.rank - a.rank || b.size - a.size);
   for (const link of links) {
-    try { const url = new URL(link.href, pageUrl).toString(); if (fetchable(url)) return url; } catch { /* next */ }
+    try { const url = new URL(link.href, pageUrl).toString(); if (fetchable(url)) return url; } catch { }
   }
   return null;
 }
 
-/** A Google photo's address, asked at our size; only Google's own photo host. */
 export function googlePhotoUrl(url) {
   let u;
   try { u = new URL(url); } catch { return null; }

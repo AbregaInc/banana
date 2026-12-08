@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The view owns presentation only; leaving Plan or dismissing an alert cannot drop a move.
 struct CalendarMoveRecoveryModifier: ViewModifier {
     let smart: SmartScheduleStore
     @ObservedObject private var recovery = CalendarMoveRecoveryStore.shared

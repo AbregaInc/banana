@@ -1,6 +1,5 @@
 import XCTest
 
-/// Which reminders read as something taken, by the bundled names (`TakenVocabulary`).
 final class TakenVocabularyTests: XCTestCase {
     private let lists = TakenVocabulary.Lists(
         medications: ["levothyroxine", "synthroid", "sertraline", "fish oil"],
@@ -30,7 +29,6 @@ final class TakenVocabularyTests: XCTestCase {
         XCTAssertFalse(ReminderToTaken.readsAsTaken("Buy LMNT", vocabulary: lists), "about it, not taking it")
     }
 
-    /// The bundled file, as built: real names in, household chores out.
     func testTheBundledVocabulary() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "TakenVocabulary", withExtension: "json"))
         let real = TakenVocabulary.load(url)

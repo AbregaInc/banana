@@ -1,11 +1,6 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-/// The one place a message's meaning (`MailText`) becomes text with styles (MAIL-UX: "the UI
-/// maps it to attributed text with its own type styles, in one place"). No HTML is parsed here
-/// or anywhere in a screen; the engine has already said what the message means.
-///
-/// Safe links use the system URL action on iOS, iPadOS and macOS.
 enum MailAttributedText {
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     static let maxLinkDetectionBytes = 65_536
@@ -18,7 +13,6 @@ enum MailAttributedText {
         return parts.path
     }
 
-    /// One block's runs, with their styles.
     static func make(_ runs: [MailTextRun], detectLinks: Bool = true) -> AttributedString {
         guard let first = runs.first else { return AttributedString() }
         var out = styled(first, detectLinks: detectLinks)
@@ -26,13 +20,10 @@ enum MailAttributedText {
         return out
     }
 
-    /// Compatibility entry point for callers passing `detectAddresses:`.
     static func make(_ runs: [MailTextRun], detectAddresses: Bool) -> AttributedString {
         make(runs, detectLinks: detectAddresses)
     }
 
-    /// Returns validated `(range, url)` link matches inside plain text, chunking long runs so
-    /// multi-kilobyte plain-text emails remain bounded and clickable.
     static func detectedLinkMatches(in text: String) -> [(range: Range<String.Index>, url: URL)] {
         guard let linkDetector, !text.isEmpty, mightContainLink(text) else { return [] }
         let scanEnd: String.Index
@@ -64,7 +55,6 @@ enum MailAttributedText {
         return matches
     }
 
-    /// Fast O(n) byte filter avoiding `NSDataDetector` on prose without `@`, `://`, or `<alnum>.<alpha>`.
     private static func mightContainLink<S: StringProtocol>(_ text: S) -> Bool {
         var prev2: UInt8 = 0
         var prev1: UInt8 = 0
@@ -96,7 +86,6 @@ enum MailAttributedText {
         while candidate > start, candidate.samePosition(in: text) == nil {
             candidate = utf8.index(before: candidate)
         }
-        // Prefer breaking at whitespace/newline near the boundary so a URL is never split across chunks.
         var scan = candidate
         var steps = 0
         while scan > start && steps < 512 {
@@ -159,28 +148,31 @@ enum MailAttributedText {
         return piece
     }
 
-    /// Every block of a message, styled, with safe links detected. Its fonts are applied by the
-    /// view, so the result does not depend on the pane's width or text size.
     static func blocks(_ text: MailText) -> [AttributedString] { text.blocks.map { make($0.runs, detectLinks: true) } }
 
-    /// The body's text as the reader draws it: `.text`'s text, or `.designed`'s plain text.
     static func blocks(_ body: MailBody) -> [AttributedString]? {
         displayText(in: body).map { blocks($0) }
     }
 
-    /// Prepare the beginning and expensive paragraphs off the main thread. A lazy row
-    /// can style a short later paragraph when the reader actually scrolls to it.
-    static func openingBlocks(_ body: MailBody) -> [AttributedString?]? {
+    static func openingBlocks(_ body: MailBody, reusing prefix: [AttributedString?] = []) -> [AttributedString?]? {
         guard let text = displayText(in: body) else { return nil }
-        return text.blocks.enumerated().map { index, block in
-            if index < 64 || block.runs.count > 8 { return make(block.runs, detectLinks: true) }
-            var bytes = 0
-            for run in block.runs {
-                bytes += run.text.utf8.count + (run.link?.absoluteString.utf8.count ?? 0)
-                if bytes > 1024 { return make(block.runs, detectLinks: true) }
-            }
-            return nil
+        var result = prefix
+        result.reserveCapacity(text.blocks.count)
+        for index in text.blocks.indices.dropFirst(prefix.count) {
+            let block = text.blocks[index]
+            result.append(prepareBlock(block, at: index))
         }
+        return result
+    }
+
+    private static func prepareBlock(_ block: MailTextBlock, at index: Int) -> AttributedString? {
+        if index < 64 || block.runs.count > 8 { return make(block.runs, detectLinks: true) }
+        var bytes = 0
+        for run in block.runs {
+            bytes += run.text.utf8.count + (run.link?.absoluteString.utf8.count ?? 0)
+            if bytes > 1024 { return make(block.runs, detectLinks: true) }
+        }
+        return nil
     }
 
     private static func displayText(in body: MailBody) -> MailText? {
@@ -191,7 +183,6 @@ enum MailAttributedText {
         }
     }
 
-    /// The block's text without styles: for a snippet, a test, or VoiceOver.
     static func plain(_ runs: [MailTextRun]) -> String {
         runs.map(\.text).joined()
     }

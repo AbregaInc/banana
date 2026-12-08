@@ -1,7 +1,6 @@
 #if BANANA_MODULE_PODCASTS
 import Foundation
 
-/// The parsed result of a podcast RSS feed.
 struct ParsedFeed {
     var title: String
     var author: String?
@@ -23,19 +22,15 @@ enum FeedError: LocalizedError {
     }
 }
 
-/// Fetches and parses a podcast RSS feed using Foundation's `XMLParser`.
 enum FeedParser {
+    static let maximumBytes = 16 * 1024 * 1024
+    static let maximumItems = 20_000
 
-    /// A conditional fetch's outcome. `unchanged` = the server said 304: nothing was transferred
-    /// beyond headers, nothing needs re-parsing, and the caller should NOT rewrite its catalogue.
     enum FeedResult {
         case unchanged
         case fresh(ParsedFeed, etag: String?, lastModified: String?)
     }
 
-    /// Download + parse a feed URL off the main thread. Pass the validators from the last fetch
-    /// and unchanged feeds cost one request/response pair instead of a full RSS download, a full
-    /// XML parse, a wholesale episode-array replace, and a multi-MB catalogue rewrite.
     static func load(_ url: URL, etag: String? = nil, lastModified: String? = nil,
                      session: URLSession = .shared) async throws -> FeedResult {
         let data: Data
@@ -43,10 +38,11 @@ enum FeedParser {
         do {
             var request = URLRequest(url: url)
             request.setValue("Banana/1.0", forHTTPHeaderField: "User-Agent")
-            request.cachePolicy = .reloadIgnoringLocalCacheData   // WE do the validation, explicitly
+            request.cachePolicy = .reloadIgnoringLocalCacheData
             if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
             if let lastModified { request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since") }
-            (data, response) = try await session.data(for: request)
+            request.timeoutInterval = 30
+            (data, response) = try await PublisherDownload.read(request, session: session, limit: maximumBytes)
         } catch {
             throw FeedError.network(error.localizedDescription)
         }
@@ -63,12 +59,16 @@ enum FeedParser {
                       lastModified: http?.value(forHTTPHeaderField: "Last-Modified"))
     }
 
-    /// Synchronous parse — run off-main via `Task.detached`.
     static func parse(_ data: Data) throws -> ParsedFeed {
+        guard data.count <= maximumBytes else { throw URLError(.dataLengthExceedsMaximum) }
         let delegate = RSSDelegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
-        guard parser.parse() else { throw FeedError.notXML }
+        parser.shouldResolveExternalEntities = false
+        parser.externalEntityResolvingPolicy = .never
+        let parsed = parser.parse()
+        if delegate.overBudget { throw URLError(.dataLengthExceedsMaximum) }
+        guard parsed else { throw FeedError.notXML }
         guard !delegate.episodes.isEmpty else { throw FeedError.noEpisodes }
         return ParsedFeed(
             title: delegate.channelTitle.trimmed.isEmpty ? "Untitled Podcast" : delegate.channelTitle.trimmed,
@@ -79,22 +79,27 @@ enum FeedParser {
     }
 }
 
-/// XMLParser delegate that accumulates channel + item data.
 private final class RSSDelegate: NSObject, XMLParserDelegate {
-    // Channel-level
+    fileprivate var overBudget = false
+    private var remaining = FeedParser.maximumBytes
+    private var items = 0
+    private func admit(_ count: Int, _ parser: XMLParser) -> Bool {
+        guard count <= remaining else { overBudget = true; parser.abortParsing(); return false }
+        remaining -= count
+        return true
+    }
+
     var channelTitle = ""
     var channelAuthor = ""
     var channelImageURL: String?
 
     var episodes: [Episode] = []
 
-    // Parsing state
     private var element = ""
     private var text = ""
     private var insideItem = false
-    private var insideImage = false   // channel <image> block
+    private var insideImage = false
 
-    // Current item
     private var itemTitle = ""
     private var itemAudioURL: String?
     private var itemGUID: String?
@@ -109,14 +114,12 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didStartElement elementName: String,
                 namespaceURI: String?, qualifiedName qName: String?,
                 attributes attributeDict: [String: String] = [:]) {
+        guard admit(elementName.utf8.count + attributeDict.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count }, parser) else { return }
         element = elementName
         text = ""
 
-        // The namespace spec explicitly permits prefixes other than `podcast`. XMLParser keeps
-        // the feed's literal prefix unless namespace processing is enabled, so matching only
-        // `podcast:transcript` silently missed otherwise-valid publisher transcripts.
         if elementName == "transcript" || elementName.hasSuffix(":transcript") {
-            if let rawURL = attributeDict["url"], let url = URL(string: rawURL) {
+            if itemTranscripts.count < 64, let rawURL = attributeDict["url"], let url = URL(string: rawURL) {
                 let source = EpisodeTranscriptSource(
                     url: url,
                     type: attributeDict["type"],
@@ -132,6 +135,8 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
 
         switch elementName {
         case "item":
+            items += 1
+            guard items <= FeedParser.maximumItems else { overBudget = true; parser.abortParsing(); return }
             insideItem = true
             itemTitle = ""; itemAudioURL = nil; itemGUID = nil
             itemPubDate = nil; itemDuration = nil; itemSeason = nil
@@ -154,11 +159,11 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
-        text += string
+        if admit(string.utf8.count, parser) { text += string }
     }
 
     func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-        if let s = String(data: CDATABlock, encoding: .utf8) { text += s }
+        if admit(CDATABlock.count, parser), let s = String(data: CDATABlock, encoding: .utf8) { text += s }
     }
 
     func parser(_ parser: XMLParser, didEndElement elementName: String,
@@ -214,20 +219,15 @@ private final class RSSDelegate: NSObject, XMLParserDelegate {
         episodes.append(episode)
     }
 
-    /// Preference among timestamped Podcasting 2.0 formats. JSON can preserve structured speaker
-    /// and segment timing, while VTT/SRT are still retained as fallbacks if a publisher's JSON URL
-    /// is stale or malformed.
     static func transcriptRank(_ type: String?, url: String) -> Int {
         let t = (type ?? "").lowercased()
         let u = url.lowercased()
         if t.contains("json") || u.hasSuffix(".json") { return 0 }
         if t.contains("vtt") || u.hasSuffix(".vtt") { return 1 }
         if t.contains("srt") || t.contains("subrip") || u.hasSuffix(".srt") { return 2 }
-        return Int.max   // untimed HTML/plain text cannot drive word-following playback honestly
+        return Int.max
     }
 }
-
-// MARK: - Parsing helpers
 
 private enum DateParsing {
     static let formatters: [DateFormatter] = {
@@ -253,7 +253,6 @@ private enum DateParsing {
         return nil
     }
 
-    /// itunes:duration may be seconds ("3600") or "HH:MM:SS" / "MM:SS".
     static func duration(_ string: String) -> Double? {
         let trimmed = string.trimmed
         if trimmed.contains(":") {

@@ -3,19 +3,11 @@ import Foundation
 import SwiftUI
 import os
 
-/// Owns the cross-device Notes workflow.
-///
-/// The phone remains the capture and transcription hub because it owns the microphone route,
-/// Reminders write-back, and the Watch connection. Notes and their small AAC recordings are then
-/// mirrored as individual files in the user's iCloud container so the Mac can be a first-class
-/// review surface. There is no polling timer: writes happen after capture/transcription/deletion,
-/// and reads happen at launch, foreground, or when Notes is opened.
 @MainActor
 final class VoiceNoteStore: ObservableObject {
     static let shared = VoiceNoteStore()
 
     private static let log = Logger(subsystem: "com.boris.banana", category: "voiceNotes")
-    /// Block writes after an opening or migration failure; preserve the original files.
     private var saveIsUnsafe = false
 
     enum SyncState: Equatable {
@@ -34,7 +26,6 @@ final class VoiceNoteStore: ObservableObject {
     private var previewNotes: [VoiceNote]?
     private var noteCache: [UUID: VoiceNote] = [:]
     private let queryCache = NoteQueryCache()
-    /// Compatibility for explicit cloud export only. Views use pages and identity lookups.
     var notes: [VoiceNote] { previewNotes ?? ((try? repository?.all()) ?? []) }
 
     func note(_ id: UUID) -> VoiceNote? {
@@ -66,16 +57,11 @@ final class VoiceNoteStore: ObservableObject {
     private var reminderWriteTask: Task<Void, Never>?
     weak var connectivity: PhoneConnectivity?
 
-    /// Held while a Watch recording interrupts playback on the phone.
     private var remoteNoteContext: VoiceNote.Context?
     private var pendingFilename: String?
     private var pendingKind: VoiceNote.Kind = .general
     private var resumeAfter = false
     private var captureTrace: DiagnosticSpan?
-    /// The transcript excerpt for the in-progress capture, fetched off the main actor so
-    /// `beginCapture` doesn't block the record button on a full transcript decode. Awaited by
-    /// `finishCapture` right before the note (and its Reminders entry, which quotes the excerpt)
-    /// is built.
     private var pendingExcerpt: Task<String?, Never>?
     #endif
 
@@ -118,19 +104,23 @@ final class VoiceNoteStore: ObservableObject {
 
     #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
     func injectStress(_ values: [VoiceNote]) {
+        let wasPreview = previewNotes != nil
+        let previousRevision = revision
         previewNotes = nil
         _ = storeBatch(values)
+        if wasPreview && revision == previousRevision {
+            noteCache.removeAll()
+            queryCache.invalidate()
+            refreshCounts()
+            revision &+= 1
+        }
     }
     #endif
 
     var isRecording: Bool { capturing != nil }
 
     #if os(iOS)
-    /// A note an interruption ended still owes the podcast its resume; the player takes it when
-    /// the interruption ends.
     private var resumeWhenInterruptionEnds = false
-    /// When an interruption last ended a note. Siri's "stop" arrives after Siri has already taken
-    /// the audio — and so after the note already ended — and used to start a new note instead.
     private(set) var lastInterruptedFinish: Date?
 
     func takeResumeWhenInterruptionEnds() -> Bool {
@@ -138,20 +128,14 @@ final class VoiceNoteStore: ObservableObject {
         return resumeWhenInterruptionEnds
     }
 
-    /// The podcast should come back when the current note ends.
     func resumePlaybackWhenDone() { resumeAfter = true }
 
-    /// Whether a start/stop toggle arriving now is the "stop" for a note an interruption already
-    /// ended, rather than a request for a new one.
     var justEndedByInterruption: Bool {
         lastInterruptedFinish.map { Date().timeIntervalSince($0) < 8 } ?? false
     }
     #endif
 
-    // MARK: - Capture hub (iPhone)
-
     #if os(iOS)
-    /// Snapshot podcast context before pausing, then use one button as start/stop.
     func beginCapture(
         kind: VoiceNote.Kind = .podcastCapture,
         parent: DiagnosticTraceContext? = nil
@@ -178,9 +162,6 @@ final class VoiceNoteStore: ObservableObject {
             resumeAfter = true
             player.setPlaying(false, reason: "voice note")
         } else {
-            // Started during an interruption (Siri's "Record a note"): the podcast was playing a
-            // moment ago and the interruption paused it. Take over its resume, so it comes back
-            // when this note ends — not under the note when the interruption ends.
             resumeAfter = player?.takePendingInterruptionResume() ?? false
         }
 
@@ -200,18 +181,6 @@ final class VoiceNoteStore: ObservableObject {
         capturing = kind
     }
 
-    /// Kept fully synchronous — `VoiceMemoRecorder`'s AVAudioSession-interruption handler calls
-    /// this from inside `MainActor.assumeIsolated` specifically so `recorder.stop()` reads
-    /// `recorder.currentTime` before it zeroes (a documented prior bug: deferring that read let
-    /// an interrupted note's duration read back as 0 and get silently deleted), AND so the note
-    /// itself is inserted/saved/uploaded before this call returns — the same interruption (e.g. an
-    /// incoming call) that triggered this can background or kill the app immediately after. Only
-    /// the transcript-excerpt *patch* — which `pendingExcerpt` may not have resolved yet — is
-    /// deferred, via the same backfill-after-the-fact pattern `backfillContext(using:)` already
-    /// uses for a transcript that arrives from another device later.
-    /// - Parameter interrupted: the audio session was taken (a call, Siri). The podcast then
-    ///   resumes when the interruption ends, not now — resuming mid-interruption made the player
-    ///   note itself as "was playing" and come back under whatever followed.
     func finishCapture(interrupted: Bool = false) {
         guard capturing != nil, let filename = pendingFilename else { return }
         let result = recorder.stop()
@@ -310,10 +279,6 @@ final class VoiceNoteStore: ObservableObject {
         applyExcerptWhenReady(excerptTask, toNoteID: noteID)
     }
 
-    /// Patches in the transcript excerpt once `excerptTask` resolves, mirroring
-    /// `backfillContext(using:)` — the note itself is already durably saved by the time this
-    /// runs, so losing this step (background/terminate before it completes) only means the
-    /// Reminders body misses the quoted excerpt, never that the note or reminder is lost.
     private func applyExcerptWhenReady(_ excerptTask: Task<String?, Never>?, toNoteID noteID: UUID) {
         guard let excerptTask else { return }
         Task { @MainActor [weak self] in
@@ -326,9 +291,6 @@ final class VoiceNoteStore: ObservableObject {
         }
     }
 
-    /// Synchronous — used by the Watch-note "noteStart" handoff path
-    /// (`snapshotContextForRemoteNote()`), which isn't the record-button gesture and doesn't
-    /// need the latency shortcut below.
     private func snapshotPodcastContext() -> VoiceNote.Context? {
         guard let player, let episode = player.currentEpisode else { return nil }
         let timestamp = player.preciseTime()
@@ -341,10 +303,6 @@ final class VoiceNoteStore: ObservableObject {
             transcriptExcerpt: excerpt?.isEmpty == false ? excerpt : nil)
     }
 
-    /// Same fields as `snapshotPodcastContext()`, but returns immediately with
-    /// `transcriptExcerpt: nil` and kicks off `pendingExcerpt` to fetch it off the main actor —
-    /// so `beginCapture` doesn't block the record button on a full transcript decode.
-    /// `finishCapture` awaits `pendingExcerpt` before the note (and its Reminders entry) is built.
     private func snapshotPodcastContextFast() -> VoiceNote.Context? {
         guard let player, let episode = player.currentEpisode else { return nil }
         let timestamp = player.preciseTime()
@@ -442,10 +400,6 @@ final class VoiceNoteStore: ObservableObject {
         for id in pending { await transcribe(id) }
     }
 
-    // MARK: - Written notes and edits
-
-    /// A Pi tool operation has a durable ID before it reaches this boundary. Replaying the same
-    /// operation returns the existing note; the atomic local save precedes publishing or upload.
     @discardableResult
     func addAssistantNote(id: UUID, text: String) throws -> UUID {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -468,8 +422,6 @@ final class VoiceNoteStore: ObservableObject {
         return id
     }
 
-    /// Where a podcast is playing, so a written note is anchored the same way a spoken one is.
-    /// Nothing is paused: typing doesn't need the audio.
     func currentPodcastContext() -> VoiceNote.Context? {
         #if os(iOS)
         return snapshotPodcastContext()
@@ -478,8 +430,6 @@ final class VoiceNoteStore: ObservableObject {
         #endif
     }
 
-    /// A note typed instead of spoken. It has no recording, so it's finished the moment it's
-    /// saved — no transcription — and goes to Reminders the way a transcribed voice note does.
     @discardableResult
     func addWrittenNote(_ text: String, context: VoiceNote.Context?) -> UUID? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -502,8 +452,6 @@ final class VoiceNoteStore: ObservableObject {
         return persist(note) ? note.id : nil
     }
 
-    /// Change a note's text — a written note, or a voice note whose transcription got words
-    /// wrong. The recording, if any, stays as it was.
     @discardableResult func updateText(_ id: UUID, to text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, var edited = note(id) else { return false }
@@ -544,7 +492,6 @@ final class VoiceNoteStore: ObservableObject {
             guard let self else { return }
             defer { self.reminderWriteTask = nil }
             do {
-                // Bounded batches; yield between side effects. No polling or full-history scan.
                 while let batch = try self.repository?.pendingReminders(), !batch.isEmpty {
                     var progressed = false
                     for note in batch {
@@ -562,7 +509,7 @@ final class VoiceNoteStore: ObservableObject {
                         }
                         await Task.yield()
                     }
-                    guard progressed else { break } // Offline/denied: retry at the next save/foreground.
+                    guard progressed else { break }
                 }
                 if try self.repository?.pendingReminders(limit: 1).isEmpty == true { self.reminderWriteError = nil }
             } catch {
@@ -589,8 +536,6 @@ final class VoiceNoteStore: ObservableObject {
         lines.append("— captured with Banana")
         return lines.joined(separator: "\n\n")
     }
-
-    // MARK: Watch ingest
 
     func snapshotContextForRemoteNote() {
         guard let player, let episode = player.currentEpisode else {
@@ -624,14 +569,6 @@ final class VoiceNoteStore: ObservableObject {
             return
         }
 
-        // The synchronous `TranscriptStore.transcript(for:)` decode used to run right here, on the
-        // main actor, in a process that may have just been launched in the background solely to
-        // receive this file. Kept `ingestWatchNote` itself synchronous (its only caller,
-        // PhoneConnectivity.swift, already fire-and-forgets it inside `Task { @MainActor in ... }`
-        // with no `await`, so changing this function's signature would require editing that file
-        // too) by moving the note construction — the only part that actually needs the transcript
-        // excerpt — into an async continuation below, using the off-main-actor
-        // `localTranscriptAsync` instead.
         var context: VoiceNote.Context?
         var excerptTask: Task<String?, Never>?
         if let episodeID = meta["episodeID"] as? String, !episodeID.isEmpty {
@@ -658,12 +595,6 @@ final class VoiceNoteStore: ObservableObject {
         let playable = inspection.containsPlayableAudio
         let diagnosticAttributes = inspection.diagnosticAttributes
 
-        // Persisted synchronously, right here (transcriptExcerpt possibly nil, same as other
-        // callers tolerate) — this can be running in a process launched in the background solely
-        // to receive this file, the tightest execution-time budget in the app before iOS suspends
-        // it, so the note must be durably saved before any further suspension point rather than
-        // behind an extra deferred Task. Only the excerpt patch is deferred, via
-        // `applyExcerptWhenReady`, mirroring `finishCapture()`'s phone-capture path.
         let note = VoiceNote(
             createdAt: createdAt,
             updatedAt: Date(),
@@ -693,13 +624,9 @@ final class VoiceNoteStore: ObservableObject {
     }
     #endif
 
-    // MARK: - Local and iCloud persistence
-
     func delete(_ id: UUID) {
         guard let note = note(id), storeBatch([], removing: [id]) else { return }
         removeAudio(of: note)
-        // A linked reminder may have been completed independently in Apple Reminders.
-        // Removing its note must not turn that completed task back into outstanding work.
         SyncReport.deleted(VoiceNoteAdapter.type, [id.uuidString])
         let deletedAt = Date()
         Task.detached(priority: .utility) {
@@ -707,16 +634,12 @@ final class VoiceNoteStore: ObservableObject {
         }
     }
 
-    /// nil for a written note, which has no recording. An empty (or path-like) filename would
-    /// resolve to the notes folder itself, and deleting the note would delete every recording.
     func audioURL(for note: VoiceNote) -> URL? {
         let name = note.audioFilename
         guard !name.isEmpty, (name as NSString).lastPathComponent == name, name != "..", name != "." else { return nil }
         return Self.audioDirectory.appendingPathComponent(name)
     }
 
-    /// The note's recording, fetched from the data platform first when it isn't here yet (its
-    /// audio comes down on first use; with the data platform on, `SpaceSyncFlag`). Nil when there's none.
     func ensureAudio(for note: VoiceNote) async -> URL? {
         guard let url = audioURL(for: note) else { return nil }
         if FileManager.default.fileExists(atPath: url.path) { return url }
@@ -735,8 +658,6 @@ final class VoiceNoteStore: ObservableObject {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Fetch only at meaningful interaction points. This keeps Notes current without a radio- or
-    /// filesystem-waking timer running while someone listens with the screen off.
     func refreshFromCloud(force: Bool = false) async {
         #if os(iOS)
         scheduleReminderWrites()
@@ -766,9 +687,6 @@ final class VoiceNoteStore: ObservableObject {
             }
             LegacyCloud.applyingFromCloud { self.apply(snapshot) }
             await self.resumePendingTranscriptions()
-            // A note captured on the Watch/phone may beat the Mac-generated episode transcript to
-            // iCloud. Revisit only the episode IDs whose context is incomplete; TranscriptStore's
-            // on-demand cloud read supplies the excerpt and calls `backfillContext` below.
             let missingEpisodeIDs = (try? self.repository?.missingEpisodeIDs()) ?? []
             for episodeID in missingEpisodeIDs {
                 _ = await TranscriptStore.shared.transcriptAsync(for: episodeID)
@@ -776,8 +694,6 @@ final class VoiceNoteStore: ObservableObject {
             self.syncState = .synced(Date())
 
             #if os(iOS)
-            // Retry uploads that were captured offline. A tombstone wins over an older local copy.
-            // Not once notes have moved off iCloud.
             let remoteIDs = Set(snapshot.notes.map(\.id))
             for id in self.allNoteIDs() where !remoteIDs.contains(id) && LegacyCloud.mayWrite(.personal) {
                 guard let note = self.note(id) else { continue }
@@ -816,9 +732,6 @@ final class VoiceNoteStore: ObservableObject {
         return true
     }
 
-    /// Add the surrounding spoken passage after a transcript arrives on this or another device.
-    /// This is the important Mac-first product path: a Watch note can be captured instantly with an
-    /// episode timestamp, then become fully contextual once the Mac finishes better ASR later.
     func backfillContext(using transcript: Transcript) {
         let ids = previewNotes?.filter { $0.context?.episodeID == transcript.episodeID }.map(\.id)
             ?? ((try? repository?.ids(missingExcerptFor: transcript.episodeID)) ?? [])
@@ -835,14 +748,8 @@ final class VoiceNoteStore: ObservableObject {
     }
 
     private func upload(_ note: VoiceNote) {
-        // Metadata and deletion state travel through the live CloudKit engine. iCloud Drive is
-        // attachment-only, so a missing/parked recording can never hide or resurrect a note.
-        // The data platform (docs/design/DATA-PLATFORM.md): the legacy paths' modes decide whether
-        // iCloud still gets it.
         SyncReport.changed(VoiceNoteAdapter.type, [note.id.uuidString])
         let audio = audioURL(for: note)
-        // A note's state must be usable everywhere, but its recording is an optional attachment:
-        // never spend cellular or Low Data Mode bandwidth moving AAC automatically.
         let mayTransferAudio = NetworkMonitor.shared.isCheap
         Task.detached(priority: .utility) {
             VoiceNoteCloudFiles.write(note: note, localAudioURL: audio,
@@ -850,7 +757,6 @@ final class VoiceNoteStore: ObservableObject {
         }
     }
 
-    /// Import legacy JSON transactionally once. A malformed record rolls back the import.
     private func load() {
         do {
             repository = try NoteRepository(url: Self.audioDirectory.appendingPathComponent("notes.sqlite"), legacyURL: storeURL)
@@ -901,7 +807,6 @@ final class VoiceNoteStore: ObservableObject {
         }
     }
 
-    /// Explicit legacy cloud seed contract. Screens never materialize this export.
     func cloudNotesSnapshot() -> [VoiceNote] { notes }
 
     func adoptCloudNote(_ remote: VoiceNote) {
@@ -929,7 +834,6 @@ final class VoiceNoteStore: ObservableObject {
     }
 
     #if DEBUG
-    /// Stable content for phone/Mac visual verification. It never touches disk or iCloud.
     func injectSampleForPreview() {
         let now = Date()
         previewNotes = [
@@ -982,15 +886,12 @@ final class VoiceNoteStore: ObservableObject {
     #endif
 }
 
-/// File-per-note iCloud transport. Individual records avoid rewriting one large archive and make a
-/// phone capture cheap: one small AAC file, followed by tiny metadata updates after transcription.
 private enum VoiceNoteCloudFiles {
     struct Snapshot {
         var notes: [VoiceNote]
         var tombstones: [UUID: Date]
     }
 
-    /// Nil once notes no longer come from iCloud (`LegacyCloud`, off).
     private static var root: URL? {
         #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
         guard !ProcessInfo.processInfo.arguments.contains("--stress-days") else { return nil }
@@ -1089,8 +990,6 @@ private enum VoiceNoteCloudFiles {
     }
 }
 
-// The data platform (docs/design/DATA-PLATFORM.md): `VoiceNoteAdapter`. Like the CloudKit paths
-// above, these persist only; nothing they do goes back out through the legacy transports.
 extension VoiceNoteStore: VoiceNoteSyncSource {
     var syncNotes: [VoiceNote] { notes }
 

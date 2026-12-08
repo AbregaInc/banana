@@ -46,7 +46,6 @@ try:
     state = 'pi-app-lifecycle-state.json'
     running = wait_file(state, lambda s: s['active'] and s['busy'] and s['fixtureNotes'] == 1,
                         reports / f'{args.label}-app-lifecycle-running.json')
-    # A real UIKit background transition; no system setting is changed.
     command(['device', 'process', 'launch', '--device', args.device, 'com.apple.Preferences'])
     paused = wait_file(state, lambda s: not s['active'] and s['backgrounds'] > 0,
                        reports / f'{args.label}-app-lifecycle-paused.json')

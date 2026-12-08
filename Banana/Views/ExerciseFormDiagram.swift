@@ -1,8 +1,6 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
 
-/// A deliberately deterministic two-frame form guide. It never claims to assess the person;
-/// it shows the catalog's reviewed start/end positions without a network or generation delay.
 struct ExerciseFormDiagram: View {
     let exercise: ExerciseDefinition
 
@@ -15,8 +13,6 @@ struct ExerciseFormDiagram: View {
                 .accessibilityHidden(true)
             frame(phase: 1, label: exercise.defaultDurationSeconds == nil ? "FINISH" : "HOLD")
         }
-        // A phone's width at most: on the Mac's and the iPad's wide pages two frames stretched
-        // across the whole window.
         .frame(maxWidth: 560, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Form guide for \(exercise.name), start and \(exercise.defaultDurationSeconds == nil ? "finish" : "hold") positions")

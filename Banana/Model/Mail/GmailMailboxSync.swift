@@ -2,14 +2,11 @@
 import Foundation
 import GRDB
 
-/// One bounded account pass. History gets a turn between backfill batches, so
-/// a large first sync cannot starve new arrivals or age its checkpoint out.
 actor GmailMailboxSync {
     enum Failure: Error { case busy }
     struct Progress: Equatable, Sendable {
         var hasMore: Bool
         var checkpoint: UInt64?
-        /// Nil on the direct Gmail path; false while the cloud mailbox is still discovering mail.
         var enumerationComplete: Bool? = nil
     }
     private let stores: MailStores
@@ -20,8 +17,6 @@ actor GmailMailboxSync {
     private let sourceSelected: @Sendable (String, Bool) async -> Void
     private var running = Set<String>()
 
-    /// With `feed`, an account whose service offers Banana Cloud's shared mailbox syncs from it and
-    /// nothing else (MAIL-CLOUD-SYNC §8); the Gmail path below stays for a service without one.
     init(stores: MailStores, writer: MailWriter, api: any GmailAPI,
          token: @escaping GmailPageLoader.Token, recovery: MailRemovalRecovery,
          feed source: (any MailCloudFeedSource)? = nil,
@@ -49,8 +44,6 @@ actor GmailMailboxSync {
             try Task.checkCancellation()
             return progress
         }
-        // Publish routing before direct history/reconciliation: their failure must not prevent
-        // the list from using the supported direct paging path.
         await sourceSelected(account, false)
         try Task.checkCancellation()
         let result = try await history.poll(account: account, nowMS: nowMS, maximumPages: 2)

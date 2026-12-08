@@ -15,7 +15,6 @@ struct DesktopLinkSettings: View {
     @State private var address = ""
     @State private var waiting = false
     #if DEBUG
-    // `--settings-desktop-link` (a marketing capture): the page as it reads with a Mac linked.
     @State private var checkResult: DesktopAssistantLink.ConnectionCheckResult? =
         ProcessInfo.processInfo.arguments.contains("--settings-desktop-link")
         ? .init(route: .local, model: nil, modelIssue: nil)

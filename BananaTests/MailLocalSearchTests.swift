@@ -123,7 +123,6 @@ final class MailLocalSearchTests: XCTestCase {
         try await stores.blobs.write { db in
             try db.execute(sql: "UPDATE prepared SET text=?", arguments: [try MailBlobCodec.encode(Data("replacementpassage".utf8))])
         }
-        // Fail after the Tantivy commit but before SQLite acknowledges the replacement.
         try await stores.index.write { try $0.execute(sql: """
             CREATE TRIGGER fail_hint BEFORE INSERT ON ranked_hint BEGIN SELECT RAISE(ABORT,'fixture failure'); END
             """) }

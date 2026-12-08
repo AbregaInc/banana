@@ -21,19 +21,19 @@ if [ -n "$dirty" ]; then
   exit 1
 fi
 
-branch=$(git rev-parse --abbrev-ref HEAD)
-if [ "$branch" != "main" ]; then
-  printf 'FAILED: publish.sh deploys only from main (currently on %s); merge to main first.\n' "$branch" >&2
+branch=$(git symbolic-ref -q --short HEAD || true)
+if [ -n "$branch" ] && [ "$branch" != main ]; then
+  printf 'FAILED: publish.sh deploys from main or a detached origin/main, not from branch %s.\n' "$branch" >&2
   exit 1
 fi
-
 git fetch -q origin main
 rev=$(git rev-parse HEAD)
 origin_main=$(git rev-parse origin/main)
 if [ "$rev" != "$origin_main" ]; then
-  printf 'FAILED: HEAD (%s) does not match origin/main (%s); pull or push main first.\n' "${rev:0:8}" "${origin_main:0:8}" >&2
+  printf 'FAILED: HEAD (%s) does not match origin/main (%s); merge to main and pull, or push HEAD to main, first.\n' "${rev:0:8}" "${origin_main:0:8}" >&2
   exit 1
 fi
+branch=main
 
 uv run --locked LandingPage/build_content.py
 python3 LandingPage/check_site.py

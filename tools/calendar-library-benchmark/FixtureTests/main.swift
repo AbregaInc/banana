@@ -30,8 +30,6 @@ struct FixtureChecks {
         check(varied.fixtureSummary["distinctDailyPatterns"] as? Int == 35, "Days repeat their geometry")
         check(varied.fixtureSummary["distinctWeeklyPatterns"] as? Int == 5, "Weeks repeat their geometry")
         check(varied.fixtureSummary["distinctDurations"] as? Int == 12, "Duration diversity missing")
-        // The app uses the same generator anchored to today, without the prototype's
-        // fifteen-day lookback. Defaults above must remain the frozen prototype workload.
         let appAnchor = varied.calendar.date(from: DateComponents(year: 2026, month: 10, day: 10))!
         for density in [1, 10, 100, 300] {
             let app = FixtureStore(CalendarFixtureConfiguration(args: ["--fixture", "varied-v1", "--days", "30",
