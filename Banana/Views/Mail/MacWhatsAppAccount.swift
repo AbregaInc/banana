@@ -101,6 +101,11 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         inboxRouting = updated
     }
 
+    struct SearchDestination: Equatable {
+        let account, chat, message: String
+    }
+    @Published var searchDestination: SearchDestination?
+
     @Published var listLimit = 50
     let activity = MacWhatsAppActivity()
     @Published var selected: WhatsAppChat? {
@@ -277,7 +282,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 }
                 let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]])
                 return repair.withMessageDetails(repair.applying(to: page, owner: owner), names: directory)
-            case .history, .earlier, .recentTexts: return repair.withMessageDetails(repair.applying(to: data, owner: owner), names: directory)
+            case .history, .earlier, .recentTexts, .search: return repair.withMessageDetails(repair.applying(to: data, owner: owner), names: directory)
             default: return data
             }
         }.value

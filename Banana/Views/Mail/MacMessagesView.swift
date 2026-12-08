@@ -663,6 +663,14 @@ private struct WhatsAppConversationView: View {
             }
             Button("Cancel",role: .cancel) {}
         }
+        .onChange(of: account.searchDestination, initial: true) { _, destination in
+            guard let destination, destination.account == accountID, destination.chat == chat.id else { return }
+            originalID = destination.message
+            target = nil
+            originalError = false
+            sheet = .original
+            account.searchDestination = nil
+        }
         .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage)) { await load(page: earlierPage) }
     }
 

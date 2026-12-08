@@ -305,7 +305,7 @@ struct WhatsAppHistoryRepair {
                 } else if row["PayloadKind"] as? String == nil, let payload = kinds["payload"] {
                     let controls: Set<String> = ["senderKeyDistributionMessage","protocolMessage:APP_STATE_SYNC_KEY_SHARE","protocolMessage:HISTORY_SYNC_NOTIFICATION"]
                     if controls.contains(payload) { changed = true; return nil }
-                    result["BananaArchiveNotice"] = "Unsupported WhatsApp message"
+                    result["PayloadKind"] = payload
                 } else { return row }
                 changed = true
                 return result

@@ -143,6 +143,7 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         case "invoiceMessage": return "Shared invoice"
         case "encEventResponseMessage": return "Event response received"
         case "newsletterAdminInviteMessage": return "Channel admin invitation"
+        case "protocolMessage:GROUP_MEMBER_LABEL_CHANGE": return "Group member tag updated"
         case "protocolMessage:EPHEMERAL_SETTING": return "Disappearing-message timer changed"
         default: return "Unsupported WhatsApp message"
         }

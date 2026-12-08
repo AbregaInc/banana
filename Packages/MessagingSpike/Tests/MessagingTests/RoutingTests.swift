@@ -182,3 +182,10 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
         }
     }
 }
+
+@Test func archivedTextSearchUsesBoundedReadOnlyPagesAndLiteralArguments() throws {
+    #expect(try command(.search("--chat", limit: 5, cursor: nil)) == ["--read-only","--json","messages","search","--limit","5","--","--chat"])
+    #expect(try command(.search("design review", limit: 5, cursor: "next")).suffix(4) == ["--cursor","next","--","design review"])
+    #expect(throws: WhatsAppFailure.self) { try command(.search("", limit: 5, cursor: nil)) }
+    #expect(throws: WhatsAppFailure.self) { try command(.search("words", limit: 101, cursor: nil)) }
+}
