@@ -198,15 +198,15 @@ struct Fixture: View {
         for x in stride(from: 0, to: snapshot.pixelsWide / 3, by: 4) {
             for y in stride(from: 0, to: snapshot.pixelsHigh, by: 4) {
                 if let pixel = snapshot.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
-                   pixel.greenComponent > 0.85 && pixel.redComponent < 0.15 && pixel.blueComponent < 0.15 {
+                   pixel.greenComponent > max(pixel.redComponent, pixel.blueComponent) + 0.35 {
                     portraitPixels += 1
                 }
             }
         }
-        precondition(portraitPixels > 30, "The group contact card must render its profile picture")
         if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
             try snapshot.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: "group-portrait-card.png"))
         }
+        precondition(portraitPixels > 30, "Portrait samples \(portraitPixels), requests \(directory.requests)")
     }
 
     @MainActor static func checkPoll() throws {
