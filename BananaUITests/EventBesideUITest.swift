@@ -27,7 +27,24 @@ final class EventBesideUITest: XCTestCase {
         let window = app.windows.firstMatch.frame
         XCTAssertGreaterThan(title.frame.minX, window.width * 0.6, "the event isn't in a panel on the right")
         XCTAssertTrue(app.buttons["Day"].firstMatch.isHittable, "the day isn't still there beside it")
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let time = app.descendants(matching: .any)["eventDetail.time"].firstMatch
+        let location = app.descendants(matching: .any)["eventDetail.location"].firstMatch
+        let join = app.descendants(matching: .any)["eventDetail.join"].firstMatch
+        let edit = app.descendants(matching: .any)["eventDetail.edit"].firstMatch
+        let close = app.descendants(matching: .any)["sheet.close"].firstMatch
+        XCTAssertTrue([time, location, join, edit, close].allSatisfy(\.isHittable))
+        XCTAssertLessThan(title.frame.midY, time.frame.midY)
+        XCTAssertLessThan(location.frame.midY, join.frame.midY)
+        XCTAssertLessThan(join.frame.width, window.width * 0.2, "Join should stay fitted to its label")
+        XCTAssertLessThan(edit.frame.midX, close.frame.midX)
+        XCTAssertGreaterThanOrEqual(close.frame.width, 44)
+        let replies = ["Yes", "No", "Maybe"].map { app.buttons[$0].firstMatch }
+        XCTAssertTrue(replies.allSatisfy(\.isHittable))
+        XCTAssertEqual(replies[0].frame.height, replies[2].frame.height, accuracy: 2)
+        XCTAssertEqual(replies[1].frame.height, replies[2].frame.height, accuracy: 2)
+        let alertPrompt = app.buttons["plan.notifications.later"]
+        if alertPrompt.isHittable { alertPrompt.tap() }
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "event beside the day"
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -41,5 +58,13 @@ final class EventBesideUITest: XCTestCase {
         let (app, title) = open(.portrait)
         let window = app.windows.firstMatch.frame
         XCTAssertLessThan(title.frame.minX, window.width * 0.5, "upright, the event should be a sheet, not a side panel")
+        let join = app.descendants(matching: .any)["eventDetail.join"].firstMatch
+        let location = app.descendants(matching: .any)["eventDetail.location"].firstMatch
+        XCTAssertTrue(join.isHittable && location.isHittable)
+        XCTAssertLessThan(join.frame.maxY, location.frame.minY)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "iPad compact Details"
+        image.lifetime = .keepAlways
+        add(image)
     }
 }

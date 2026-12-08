@@ -351,7 +351,7 @@ struct AssistantView: View {
                 .defaultScrollAnchor(hasObject ? nil : .bottom, for: .initialOffset)
                 .accessibilityIdentifier("assistant.messages")
                 .scrollDismissesKeyboard(.interactively)
-                .background(DS.Palette.page)
+                .background(conversationBackground)
                 .onChange(of: assistant.messages.last?.id) { _, id in
                     if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
                 }
@@ -370,8 +370,28 @@ struct AssistantView: View {
             #if os(iOS)
             .toastHost()
             #endif
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    #if os(iOS)
+                    if panelClose != nil { Divider() }
+                    #endif
+                    composer
+                }
+            }
         }
+        .background {
+            #if os(iOS)
+            if panelClose != nil { conversationBackground }
+            #endif
+        }
+    }
+
+    private var conversationBackground: Color {
+        #if os(iOS)
+        panelClose != nil ? Color(.secondarySystemGroupedBackground) : DS.Palette.page
+        #else
+        DS.Palette.page
+        #endif
     }
 
     private var composer: some View {
@@ -417,7 +437,7 @@ struct AssistantView: View {
         .padding(.vertical, DS.Space.s)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
-        .background(DS.Palette.page)
+        .background(conversationBackground)
     }
 
     static func settled(_ activity: String) -> String {
@@ -473,7 +493,7 @@ struct AssistantView: View {
         VStack(alignment: .leading, spacing: 20) { workspaceContent }
             .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         #else
-        if hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
+        if panelClose == nil && hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 20) { objectContent(showsRequest: false) }
                     .frame(maxWidth: 640, alignment: .leading)

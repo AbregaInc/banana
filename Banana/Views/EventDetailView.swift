@@ -5,6 +5,8 @@ struct EventDetailView: View {
     let meeting: MeetingInfo
     var onChange: (() -> Void)? = nil
     var close: (() -> Void)? = nil
+    var inspector = false
+    @ScaledMetric(relativeTo: .subheadline) private var inspectorIconWidth: CGFloat = 18
 
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var smart: SmartScheduleStore
@@ -37,9 +39,9 @@ struct EventDetailView: View {
                 VStack(spacing: 0) {
                     panelBar
                     Divider()
-                    page
+                    if inspector { inspectorPage } else { page }
                 }
-                .background(Color(.systemGroupedBackground))
+                .background(inspector ? Color(.secondarySystemGroupedBackground) : DS.Palette.page)
             } else {
                 NavigationStack {
                     page
@@ -92,12 +94,7 @@ struct EventDetailView: View {
             facts
             #if BANANA_AI
             if !meeting.isAvailabilityOnly {
-                Section {
-                    Button { asking = true } label: {
-                        Label("Ask about this event", systemImage: "sparkle")
-                    }
-                    .accessibilityIdentifier("eventDetail.ask")
-                }
+                Section { askAction }
             }
             #endif
             if meeting.myResponse != nil || reply != nil { rsvp }
@@ -116,24 +113,116 @@ struct EventDetailView: View {
         .listSectionSpacing(.compact)
     }
 
-    private var panelBar: some View {
-        HStack {
-            Button(role: .close) { finish() } label: {
-                Label("Close", systemImage: "xmark").labelStyle(.iconOnly)
+    private var inspectorPage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.Space.l) {
+                Text(meeting.title)
+                    .font(.title3.weight(.semibold))
+                    .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    inspectorRow("clock") { eventTime }
+                    if let calendar = details?.calendarTitle {
+                        inspectorRow("calendar") { Text(calendar) }
+                    }
+                    factRows
+                }
+                .font(.subheadline)
+
+                if meeting.joinURL != nil || meeting.hasPhysicalLocation || showsAskAction {
+                    VStack(alignment: .leading, spacing: 0) {
+                        primaryAction
+                        #if BANANA_AI
+                        if showsAskAction { askAction.buttonStyle(.inline) }
+                        #endif
+                    }
+                    .font(.subheadline)
+                }
+
+                if meeting.myResponse != nil || reply != nil {
+                    Divider()
+                    rsvpRow
+                    rsvpError
+                }
+
+                GettingThereView(meeting: meeting)
+                    .font(.subheadline)
+                guests
+                notes
+                if let link = details?.htmlLink {
+                    Link(destination: link) {
+                        Label("Open in Google Calendar", systemImage: "arrow.up.forward")
+                    }
+                    .font(.subheadline)
+                }
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .accessibilityIdentifier("sheet.close")
-            Text("Details").font(.headline)
-            Spacer()
-            if canEdit {
-                Button("Edit") { editing = true }
-                    .buttonStyle(.inline)
-                    .accessibilityIdentifier("eventDetail.edit")
-            }
+            .padding(DS.Space.l)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, DS.Space.l)
-        .padding(.vertical, DS.Space.m)
+    }
+
+    private var showsAskAction: Bool {
+        #if BANANA_AI
+        !meeting.isAvailabilityOnly
+        #else
+        false
+        #endif
+    }
+
+    #if BANANA_AI
+    private var askAction: some View {
+        Button { asking = true } label: {
+            Label("Ask about this event", systemImage: "sparkle")
+                .frame(minHeight: inspector ? DS.Row.minHeight : nil)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("eventDetail.ask")
+    }
+    #endif
+
+    @ViewBuilder private var panelBar: some View {
+        if inspector {
+            HStack(spacing: DS.Space.xs) {
+                Text("Details").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if canEdit { editAction.padding(.horizontal, DS.Space.s) }
+                Button(role: .close) { finish() } label: {
+                    Label("Close", systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("sheet.close")
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.s)
+        } else {
+            HStack {
+                Button(role: .close) { finish() } label: {
+                    Label("Close", systemImage: "xmark").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityIdentifier("sheet.close")
+                Text("Details").font(.headline)
+                Spacer()
+                if canEdit { editAction }
+            }
+            .padding(.horizontal, DS.Space.l)
+            .padding(.vertical, DS.Space.m)
+        }
+    }
+
+    private var editAction: some View {
+        Button { editing = true } label: {
+            Text("Edit")
+                .frame(minHeight: inspector ? DS.Row.minHeight : nil)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.inline)
+        .accessibilityIdentifier("eventDetail.edit")
     }
 
     private var header: some View {
@@ -150,16 +239,21 @@ struct EventDetailView: View {
             Text(meeting.title)
                 .font(.title2.bold())
                 .textSelection(.enabled)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(meeting.start.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                Text(meeting.isAllDay
-                     ? AllDayEvents.timeText(from: meeting.start, to: meeting.end)
-                     : Self.timeText(meeting.start, meeting.end ?? meeting.start))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            .font(.body)
+            eventTime.font(.body)
         }
+    }
+
+    private var eventTime: some View {
+        VStack(alignment: .leading, spacing: DS.Space.hair) {
+            Text(meeting.start.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+            Text(meeting.isAllDay
+                 ? AllDayEvents.timeText(from: meeting.start, to: meeting.end)
+                 : Self.timeText(meeting.start, meeting.end ?? meeting.start))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("eventDetail.time")
     }
 
     static func timeText(_ start: Date, _ end: Date, zone: TimeZone = .current) -> String {
@@ -176,51 +270,55 @@ struct EventDetailView: View {
         if let url = meeting.joinURL {
             Button { openURL(url) } label: {
                 Label(meeting.platform.map { "Join \($0.label)" } ?? "Join meeting", systemImage: "video.fill")
+                    .frame(minHeight: inspector ? DS.Row.minHeight : nil)
             }
-            .buttonStyle(.primaryPage)
+            .buttonStyle(inspector ? .primary : .primaryPage)
             .contextMenu {
                 Button { UIPasteboard.general.url = url } label: {
                     Label("Copy link", systemImage: "doc.on.doc")
                 }
             }
             .accessibilityIdentifier("eventDetail.join")
-        } else if meeting.hasPhysicalLocation {
+        } else if meeting.hasPhysicalLocation, !inspector || Self.place(meeting.address) == nil {
             Button { directions() } label: {
                 Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                    .frame(minHeight: inspector ? DS.Row.minHeight : nil)
             }
-            .buttonStyle(.primaryPage)
+            .buttonStyle(inspector ? .primary : .primaryPage)
             .accessibilityIdentifier("eventDetail.directions")
         }
     }
 
     @ViewBuilder private var facts: some View {
-        let place = Self.place(meeting.address)
-        let busyOn = GoogleCalendarService.shared.busyOnLine(meeting)
-        if place != nil || details?.recurrence.detailLine(start: meeting.start) != nil || meeting.showsAsFree || busyOn != nil {
-            Section {
-                if let place {
-                    Button { directions() } label: {
-                        row("mappin", title: place.name, detail: place.rest, opens: true)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button { UIPasteboard.general.string = meeting.address } label: {
-                            Label("Copy address", systemImage: "doc.on.doc")
-                        }
-                    }
-                }
-                if let repeats = details?.recurrence.detailLine(start: meeting.start) {
-                    row("repeat", title: repeats)
-                        .accessibilityIdentifier("eventDetail.repeats")
-                }
-                if meeting.showsAsFree {
-                    row("circle.dashed", title: "Shown as free")
-                }
-                if let busyOn {
-                    row("calendar.badge.clock", title: busyOn)
-                        .accessibilityIdentifier("eventDetail.busyOn")
+        if Self.place(meeting.address) != nil || details?.recurrence.detailLine(start: meeting.start) != nil
+            || meeting.showsAsFree || GoogleCalendarService.shared.busyOnLine(meeting) != nil {
+            Section { factRows }
+        }
+    }
+
+    @ViewBuilder private var factRows: some View {
+        if let place = Self.place(meeting.address) {
+            Button { directions() } label: {
+                row("mappin", title: place.name, detail: place.rest, opens: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("eventDetail.location")
+            .contextMenu {
+                Button { UIPasteboard.general.string = meeting.address } label: {
+                    Label("Copy address", systemImage: "doc.on.doc")
                 }
             }
+        }
+        if let repeats = details?.recurrence.detailLine(start: meeting.start) {
+            row("repeat", title: repeats)
+                .accessibilityIdentifier("eventDetail.repeats")
+        }
+        if meeting.showsAsFree {
+            row("circle.dashed", title: "Shown as free")
+        }
+        if let busyOn = GoogleCalendarService.shared.busyOnLine(meeting) {
+            row("calendar.badge.clock", title: busyOn)
+                .accessibilityIdentifier("eventDetail.busyOn")
         }
     }
 
@@ -232,22 +330,37 @@ struct EventDetailView: View {
     }
 
     private var rsvp: some View {
+        Section { rsvpRow } footer: { rsvpError }
+    }
+
+    private var rsvpRow: some View {
         let current = reply ?? meeting.myResponse
-        return Section {
+        return ViewThatFits(in: .horizontal) {
             HStack {
                 Text("Going?")
-                Spacer()
-                HStack(spacing: DS.Space.s) {
-                    rsvpButton("Yes", .accepted, response: .accepted, current: current)
-                    declineButton
-                    rsvpButton("Maybe", .tentative, response: .tentative, current: current)
-                }
-                .buttonStyle(.borderless)
+                Spacer(minLength: DS.Space.s)
+                rsvpActions(current)
             }
-        } footer: {
-            if let replyError {
-                Text(replyError).foregroundStyle(DS.Palette.danger)
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text("Going?")
+                rsvpActions(current)
             }
+        }
+        .font(inspector ? .subheadline : .body)
+    }
+
+    private func rsvpActions(_ current: MeetingResponse?) -> some View {
+        HStack(spacing: DS.Space.s) {
+            rsvpButton("Yes", .accepted, response: .accepted, current: current)
+            declineButton
+            rsvpButton("Maybe", .tentative, response: .tentative, current: current)
+        }
+        .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder private var rsvpError: some View {
+        if let replyError {
+            Text(replyError).foregroundStyle(DS.Palette.danger)
         }
     }
 
@@ -262,9 +375,9 @@ struct EventDetailView: View {
                 finish()
             }
         } label: {
-            Text("No")
+            rsvpLabel("No", selected: declined)
         }
-        .buttonStyle(.secondarySmall)
+        .buttonStyle(inspector ? .inline : .secondarySmall)
         .tint(declined ? DS.Palette.accent : .primary)
         .disabled(declined)
         .accessibilityIdentifier("event.rsvp.no")
@@ -278,15 +391,32 @@ struct EventDetailView: View {
             if let response { reply = response }
             Task { await respond(rsvp) }
         } label: {
+            rsvpLabel(title, selected: selected)
+        }
+        .buttonStyle(inspector ? .inline : .secondarySmall)
+        .tint(selected ? DS.Palette.accent : .primary)
+    }
+
+    @ViewBuilder private func rsvpLabel(_ title: String, selected: Bool) -> some View {
+        if inspector {
+            Text(title)
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? DS.Palette.accent : Color.primary)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, DS.Space.s)
+                .padding(.vertical, DS.Space.xs)
+                .background((selected ? DS.Palette.accent : Color.primary)
+                    .opacity(selected ? DS.Tint.soft : DS.Tint.wash), in: Capsule())
+                .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                .contentShape(Rectangle())
+        } else {
             Text(title)
         }
-        .buttonStyle(.secondarySmall)
-        .tint(selected ? DS.Palette.accent : .primary)
     }
 
     @ViewBuilder private var guests: some View {
         if let attendees = details?.attendees, !attendees.isEmpty {
-            Section("Guests \u{00B7} \(attendees.count)") {
+            detailSection("Guests \u{00B7} \(attendees.count)") {
                 ForEach(attendees) { attendee in
                     HStack(spacing: DS.Space.s) {
                         statusIcon(attendee.responseStatus)
@@ -307,7 +437,7 @@ struct EventDetailView: View {
 
     @ViewBuilder private var notes: some View {
         if let notesText {
-            Section("Notes") {
+            detailSection("Notes") {
                 Text(notesText)
                     .font(.subheadline)
                     .textSelection(.enabled)
@@ -315,19 +445,54 @@ struct EventDetailView: View {
         }
     }
 
-    private func row(_ symbol: String, title: String, detail: String? = nil, opens: Bool = false) -> some View {
-        HStack(spacing: DS.Space.m) {
-            IconTile(systemImage: symbol, tint: DS.Palette.accent, style: .soft)
-            VStack(alignment: .leading, spacing: DS.Space.hair) {
-                Text(title).foregroundStyle(.primary).lineLimit(2)
-                if let detail {
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+    @ViewBuilder private func detailSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        if inspector {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                content()
+            }
+        } else {
+            Section(title, content: content)
+        }
+    }
+
+    @ViewBuilder private func row(_ symbol: String, title: String, detail: String? = nil, opens: Bool = false) -> some View {
+        if inspector {
+            inspectorRow(symbol) {
+                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                    Text(title).foregroundStyle(opens ? DS.Palette.accent : .primary)
+                    if let detail { Text(detail).foregroundStyle(.secondary) }
                 }
             }
-            Spacer(minLength: DS.Space.s)
-            if opens { RowChevron() }
+            .frame(minHeight: opens ? DS.Row.minHeight : nil, alignment: .topLeading)
+            .contentShape(Rectangle())
+        } else {
+            HStack(spacing: DS.Space.m) {
+                IconTile(systemImage: symbol, tint: DS.Palette.accent, style: .soft)
+                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                    Text(title).foregroundStyle(.primary).lineLimit(2)
+                    if let detail {
+                        Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer(minLength: DS.Space.s)
+                if opens { RowChevron() }
+            }
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
+    }
+
+    private func inspectorRow<Content: View>(_ symbol: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: inspectorIconWidth)
+                .accessibilityHidden(true)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func statusIcon(_ status: String?) -> some View {

@@ -95,6 +95,39 @@ final class WideShellUITest: XCTestCase {
         capture("iPad-wide-body")
     }
 
+    func testWorkspaceChatRendersAnEventDraftInOneColumn() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["--tab", "plan", "--plan", "--assistant-test-navigation", "--assistant-reset",
+                              "--design-capture"])
+        app.buttons["shell.ai"].tap()
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText("Create Pi UI Lunch tomorrow at 13:00 for 30 minutes")
+        app.buttons["assistant.send"].tap()
+        let title = app.textFields["event.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(title.value as? String, "Pi UI Lunch")
+        XCTAssertFalse(app.descendants(matching: .any)["assistant.conversation.column"].exists)
+        let pane = app.descendants(matching: .any)["assistant.panel"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(title.frame.minX, pane.minX)
+        XCTAssertLessThanOrEqual(title.frame.maxX, pane.maxX)
+        XCTAssertTrue(app.buttons["assistant.panel.close"].isHittable)
+        capture("iPad inspector Chat event draft")
+    }
+
+    func testWorkspaceChatShowsSampleConversationBesideMail() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["--tab", "mail", "--mail", "--mail-fresh", "--assistant-canned", "--design-capture"])
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        if !input.waitForExistence(timeout: 5) { app.buttons["shell.ai"].tap() }
+        let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Tomorrow you're free")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["shell.page.mail"].isSelected)
+        XCTAssertTrue(input.isHittable)
+        capture("iPad inspector Chat conversation")
+    }
+
     func testCompactWorkspaceShowsEventDetailsAndSidebarSeparately() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch(["--tab", "plan", "--plan", "--open-event", "--mail", "--mail-fresh"])
