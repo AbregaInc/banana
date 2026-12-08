@@ -182,6 +182,31 @@ struct Fixture: View {
         host.layoutSubtreeIfNeeded()
         for _ in 0..<80 where !directory.requestedFullSize { try await Task.sleep(for: .milliseconds(25)) }
         precondition(directory.requestedFullSize)
+        let group = EntityReference.whatsAppChat("123@g.us", name: "Design group")!
+        let card = NSHostingView(rootView: EntityCard(reference: group)
+            .environment(\.whatsAppDirectory, directory)
+            .environment(\.whatsAppPhotoSession, "linked")
+            .background(Color(nsColor: .windowBackgroundColor)))
+        let cardWindow = NSWindow(contentRect: CGRect(origin: .zero, size: card.fittingSize),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+        cardWindow.contentView = card
+        cardWindow.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        let snapshot = card.bitmapImageRepForCachingDisplay(in: card.bounds)!
+        card.cacheDisplay(in: card.bounds, to: snapshot)
+        var portraitPixels = 0
+        for x in stride(from: 0, to: snapshot.pixelsWide / 3, by: 4) {
+            for y in stride(from: 0, to: snapshot.pixelsHigh, by: 4) {
+                if let pixel = snapshot.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                   pixel.greenComponent > 0.85 && pixel.redComponent < 0.15 && pixel.blueComponent < 0.15 {
+                    portraitPixels += 1
+                }
+            }
+        }
+        precondition(portraitPixels > 30, "The group contact card must render its profile picture")
+        if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
+            try snapshot.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: "group-portrait-card.png"))
+        }
     }
 
     @MainActor static func checkPoll() throws {
