@@ -13,8 +13,11 @@ import (
 )
 
 type bananaHistoryProgress struct {
-	Next   time.Time
-	Result string
+	Next             time.Time
+	Result           string
+	GapNext          time.Time
+	GapStamp, GapRow int64
+	GapResult        string
 }
 
 func bananaHistoryDelay(received, older, complete bool) bananaHistoryProgress {
@@ -27,7 +30,7 @@ func bananaHistoryDelay(received, older, complete bool) bananaHistoryProgress {
 	case received:
 		delay, result = 7*24*time.Hour, "unchanged"
 	}
-	return bananaHistoryProgress{time.Now().Add(delay), result}
+	return bananaHistoryProgress{Next: time.Now().Add(delay), Result: result}
 }
 
 func bananaWait(ctx context.Context, duration time.Duration) bool {
@@ -66,7 +69,10 @@ func (a *App) bananaHistory(ctx context.Context, responses <-chan *events.Histor
 			if ctx.Err() != nil {
 				return
 			}
-			if (chat.Kind != "dm" && chat.Kind != "group") || time.Now().Before(state[chat.JID].Next) {
+			prior := state[chat.JID]
+			oldestDue := !time.Now().Before(prior.Next)
+			gapDue := !time.Now().Before(prior.GapNext)
+			if (chat.Kind != "dm" && chat.Kind != "group") || (!oldestDue && !gapDue) {
 				continue
 			}
 			if !a.wa.IsConnected() {
@@ -79,6 +85,22 @@ func (a *App) bananaHistory(ctx context.Context, responses <-chan *events.Histor
 			anchor, err := a.db.GetOldestMessageInfo(chat.JID)
 			if err != nil {
 				continue
+			}
+			gap := false
+			var stamp, row int64
+			if !oldestDue && gapDue {
+				var message string
+				stamp, row, message, err = a.db.BananaGapAfter(chat.JID, prior.GapStamp, prior.GapRow)
+				if err == nil {
+					anchor, err = a.db.GetNextMessageInfo(chat.JID, message)
+				}
+				if err != nil {
+					prior.GapNext = time.Now().Add(24 * time.Hour)
+					prior.GapStamp, prior.GapRow = 0, 0
+					state[chat.JID] = prior
+					continue
+				}
+				gap = true
 			}
 			tried = true
 			identities := []types.JID{a.wa.ResolvePNToLID(ctx, jid)}
@@ -121,7 +143,21 @@ func (a *App) bananaHistory(ctx context.Context, responses <-chan *events.Histor
 			}
 			oldest, err := a.db.GetOldestMessageInfo(chat.JID)
 			advanced := err == nil && oldest.MsgID != anchor.MsgID && !oldest.Timestamp.After(anchor.Timestamp)
-			state[chat.JID] = bananaHistoryDelay(received, advanced, complete)
+			if gap {
+				advanced = false
+				if received {
+					prior.GapNext = time.Now().Add(time.Minute)
+					prior.GapResult = "response"
+					prior.GapStamp, prior.GapRow = stamp, row
+				} else {
+					prior.GapNext = time.Now().Add(12 * time.Hour)
+					prior.GapResult = "unanswered"
+				}
+			} else {
+				next := bananaHistoryDelay(received, advanced, complete)
+				prior.Next, prior.Result = next.Next, next.Result
+			}
+			state[chat.JID] = prior
 			b, err := json.Marshal(state)
 			if err != nil || os.WriteFile(file+".tmp", b, 0600) != nil || os.Rename(file+".tmp", file) != nil {
 				return

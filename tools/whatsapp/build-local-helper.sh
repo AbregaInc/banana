@@ -15,7 +15,7 @@ profilepatch="$SRCROOT/tools/whatsapp/profile-preview.patch"
 pollpatch="$SRCROOT/tools/whatsapp/polls.patch"
 actionpatch="$SRCROOT/tools/whatsapp/message-actions.patch"
 auto="$SRCROOT/tools/whatsapp"
-key=$(cat "$auto/automatic-history.patch" "$auto"/connector/*.go "$patchfile" "$profilepatch" "$pollpatch" "$actionpatch" | shasum -a 256 | cut -d' ' -f1)
+key=$(cat "$auto/automatic-history.patch" "$auto"/connector/*.go "$auto"/connector/store/*.go "$patchfile" "$profilepatch" "$pollpatch" "$actionpatch" | shasum -a 256 | cut -d' ' -f1)
 binary="$DERIVED_FILE_DIR/wacli-$version-$arch-$key"
 if [ ! -x "$binary" ]; then
     if [ ! -f "$archive" ] || [ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" != "$digest" ]; then
@@ -33,7 +33,8 @@ if [ ! -x "$binary" ]; then
     patch -s -p1 < "$actionpatch"
     patch -s -p1 < "$auto/automatic-history.patch"
     cp "$auto"/connector/*.go internal/app/
-    go test -mod=readonly -tags sqlite_fts5 ./internal/app -run "^TestBananaHistory"
+    cp "$auto"/connector/store/*.go internal/store/
+    go test -mod=readonly -tags sqlite_fts5 ./internal/app ./internal/store -run "^TestBananaHistory"
     GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 go build -mod=readonly -trimpath -tags sqlite_fts5 -ldflags "-s -w -X main.version=$version-banana" -o "$binary.part" ./cmd/wacli
     mv "$binary.part" "$binary"
 fi
