@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setup, device, pushToken, START, DAY } from "./helpers.js";
-import { sha256Hex } from "../src/crypto.js";
+import { createHash } from "node:crypto";
+const hashBytes = bytes => createHash("sha256").update(bytes).digest("hex");
+const voiceFile = label => Buffer.concat([Buffer.from("00000018667479704d34412000000000", "hex"), Buffer.from(label)]);
 
 const clock = (ms, device = "phone") => `${String(ms).padStart(13, "0")}.0000.${device}`;
 
@@ -19,7 +21,7 @@ async function ann() {
 }
 
 async function putBlob(s, session, bytes, { sha, length = bytes.length, query = "", type = "notes.voiceNote" } = {}) {
-  const hash = sha ?? await sha256Hex(new TextDecoder().decode(bytes));
+  const hash = sha ?? hashBytes(bytes);
   const headers = { authorization: `Bearer ${session}`, "content-type": "application/octet-stream" };
   if (type !== null) headers["x-banana-type"] = type;
   if (length !== null) headers["content-length"] = String(length);
@@ -50,7 +52,7 @@ test("an upload that finishes after permanent space deletion removes its late by
   const started=Promise.withResolvers(), finish=Promise.withResolvers();
   const put=s.deps.blobs.put;
   s.deps.blobs.put=async(...args)=>{started.resolve(); await finish.promise; return put(...args);};
-  const uploading=putBlob(s,phone.session,new TextEncoder().encode("pending file"));
+  const uploading=putBlob(s,phone.session,voiceFile("pending file"));
   await started.promise;
   try { await s.deps.spaces.get(space).wipe(); await s.deps.spaces.idle(); }
   finally { finish.resolve(); }
@@ -156,7 +158,7 @@ test("change stream: T1 with a keyed hash of the space and its day; T2 only type
 
 test("blobs: put streams with its hash checked, always indexes, get and head stream it back", async () => {
   const { s, phone, space, sync } = await ann();
-  const bytes = new TextEncoder().encode("a voice note");
+  const bytes = voiceFile("a voice note");
   const wrong = await putBlob(s, phone.session, bytes, { sha: "0".repeat(64) });
   assert.deepEqual([wrong.status, wrong.json], [400, { error: "sha_mismatch" }]);
   assert.equal((await putBlob(s, phone.session, bytes, { length: null })).status, 411);
@@ -166,20 +168,22 @@ test("blobs: put streams with its hash checked, always indexes, get and head str
     assert.equal((await putBlob(s, phone.session, bytes, { type })).status, 400, `type ${type}: unknown, or one without blobs`);
   }
 
+  assert.equal((await putBlob(s, phone.session, Buffer.from("unrelated content"))).status, 415);
   const ok = await putBlob(s, phone.session, bytes);
   assert.equal(ok.status, 204);
   assert.ok(existsSync(join(s.dir, "blobs", "s", space, ok.sha)));
+  assert.equal((await putBlob(s, phone.session, bytes, { type: "podcast.transcript" })).status, 415);
   const note = { type: "notes.voiceNote", id: "n1", set: { audio: { $blob: ok.sha, size: bytes.length, ext: "m4a" } }, clocks: { audio: clock(START) } };
   assert.deepEqual((await sync(phone, { device: "phone-0001", changes: [note] })).json.rejected, []);
 
   const got = await s.app.request(`/v2/blobs/${ok.sha}`, { headers: { authorization: `Bearer ${phone.session}` } });
-  assert.deepEqual([got.status, got.headers.get("content-length"), await got.text()], [200, String(bytes.length), "a voice note"]);
+  assert.deepEqual([got.status, got.headers.get("content-length"), Buffer.from(await got.arrayBuffer())], [200, String(bytes.length), bytes]);
   const head = await s.app.request(`/v2/blobs/${ok.sha}`, { method: "HEAD", headers: { authorization: `Bearer ${phone.session}` } });
   assert.deepEqual([head.status, head.headers.get("content-length"), await head.text()], [200, String(bytes.length), ""]);
   assert.equal((await s.call("GET", `/v2/blobs/${"1".repeat(64)}`, { session: phone.session })).status, 404);
 
-  const other = new TextEncoder().encode("a photo");
-  const otherSha = await sha256Hex("a photo");
+  const other = Buffer.alloc(24);
+  const otherSha = hashBytes(other);
   await s.deps.blobs.put(`s/${space}/${otherSha}`, [other], { sha256: otherSha });
   const photo = { type: "podcast.listen", id: "l1", set: { route: { $blob: otherSha } }, clocks: { route: clock(START) } };
   assert.deepEqual((await sync(phone, { device: "phone-0001", changes: [photo] })).json.rejected.map((r) => r.reason), ["blob_missing"]);
@@ -200,9 +204,9 @@ test("consent: written to the space, then the log, both safe to retry; withdrawi
   assert.deepEqual(await s.db.all("SELECT account_id, kind, version, granted_at, withdrawn_at, device, via FROM consents_log"),
     [{ account_id: phone.account.id, kind: "health", version: "1", granted_at: START, withdrawn_at: null, device: "phone-0001", via: "app" }]);
 
-  const photo = await putBlob(s, mac.session, new TextEncoder().encode("oats.jpg"), { type: "food.mealPhoto" });
-  const samples = await putBlob(s, mac.session, new TextEncoder().encode("samples"), { type: "health.workout" });
-  const voice = await putBlob(s, mac.session, new TextEncoder().encode("voice"));
+  const photo = await putBlob(s, mac.session, Buffer.from([255,216,255,224]), { type: "food.mealPhoto" });
+  const samples = await putBlob(s, mac.session, Buffer.alloc(33), { type: "health.workout" });
+  const voice = await putBlob(s, mac.session, voiceFile("voice"));
   assert.deepEqual([photo.status, samples.status, voice.status], [204, 204, 204]);
   const withPhoto = { type: "food.mealPhoto", id: "p1", set: { v: { $blob: photo.sha, ext: "jpg" } }, clocks: { v: clock(START, "mac") } };
   const taken = await sync(mac, { device: "mac-00000001", changes: [meal("Oats"), withPhoto, extra("Swim")] });
@@ -225,7 +229,7 @@ test("consent: written to the space, then the log, both safe to retry; withdrawi
 
 test("export: every record with its history, the blob list and the consent, as NDJSON", async () => {
   const { s, phone, sync } = await ann();
-  const blob = await putBlob(s, phone.session, new TextEncoder().encode("x"));
+  const blob = await putBlob(s, phone.session, voiceFile("x"));
   await s.call("PUT", "/v2/consents/health", { body: { version: "1" }, session: phone.session });
   await sync(phone, { device: "phone-0001", changes: [extra("Swim"), meal("Oats")] });
   await sync(phone, { device: "phone-0001", changes: [extra("Run", START + 1)] });
@@ -240,7 +244,7 @@ test("export: every record with its history, the blob list and the consent, as N
 
 test("account delete: the space is wiped, its blobs go to the trash, the space rows go", async () => {
   const { s, phone, space, sync } = await ann();
-  const blob = await putBlob(s, phone.session, new TextEncoder().encode("route"));
+  const blob = await putBlob(s, phone.session, voiceFile("route"));
   await s.call("PUT", "/v2/consents/health", { body: { version: "1" }, session: phone.session });
   await sync(phone, { device: "phone-0001", changes: [extra("Swim")] });
   s.google.person("fresh", "sub-1", "ann@example.com");
@@ -292,12 +296,12 @@ test("blob put races: a withdrawal during the upload removes what it put; a tras
   await s.call("PUT", "/v2/consents/health", { body: { version: "1" }, session: phone.session });
 
   s.deps.blobs = { ...blobs, async head(key) { await s.deps.spaces.get(space).withdrawConsent("health"); return blobs.head(key); } };
-  const raced = await putBlob(s, phone.session, new TextEncoder().encode("late samples"), { type: "health.workout" });
+  const raced = await putBlob(s, phone.session, Buffer.alloc(33), { type: "health.workout" });
   assert.deepEqual([raced.status, raced.json, exists("s", raced.sha)], [403, { error: "consent" }, false]);
   s.deps.blobs = blobs;
 
   await s.call("PUT", "/v2/consents/health", { body: { version: "1" }, session: phone.session });
-  const bytes = new TextEncoder().encode("shared bytes");
+  const bytes = Buffer.alloc(264);
   const first = await putBlob(s, phone.session, bytes, { type: "health.workout" });
   assert.equal(first.status, 204);
   s.deps.blobs = { ...blobs, async head(key) {
@@ -306,7 +310,7 @@ test("blob put races: a withdrawal during the upload removes what it put; a tras
     await s.settle();
     return found;
   } };
-  const again = await putBlob(s, phone.session, bytes, { type: "notes.voiceNote" });
+  const again = await putBlob(s, phone.session, bytes, { type: "podcast.listen" });
   s.deps.blobs = blobs;
   assert.equal(again.status, 204);
   assert.deepEqual([exists("s", first.sha), exists("trash", first.sha)], [true, false]);
@@ -317,7 +321,7 @@ test('keep "latest": publishing a new Health snapshot moves the previous one to 
   await s.call("PUT", "/v2/consents/health", { body: { version: "1" }, session: phone.session });
   const shas = [];
   for (const [i, text] of ["snapshot one", "snapshot two"].entries()) {
-    const blob = await putBlob(s, phone.session, new TextEncoder().encode(text), { type: "health.snapshot" });
+    const blob = await putBlob(s, phone.session, Buffer.from(JSON.stringify({ text })), { type: "health.snapshot" });
     shas.push(blob.sha);
     const r = await sync(phone, { device: "phone-0001", changes: [{ type: "health.snapshot", id: "hub", set: { v: { $blob: blob.sha } }, clocks: { v: clock(START + i) } }] });
     assert.deepEqual(r.json.rejected, []);
@@ -341,7 +345,7 @@ test("the consent log names a handful of consent texts, not one row per made-up 
 test("Health file reads follow the consent index while physical cleanup is pending", async () => {
   const {s,phone,space} = await ann();
   await s.call("PUT","/v2/consents/health",{session:phone.session,body:{version:"1"}});
-  const blob = await putBlob(s,phone.session,new TextEncoder().encode("consented fixture"),{type:"health.workout"});
+  const blob = await putBlob(s,phone.session,Buffer.alloc(33),{type:"health.workout"});
   const stored = s.deps.blobs, move = stored.move;
   let resume;
   const pause = new Promise(resolve => {resume=resolve;});

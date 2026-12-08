@@ -5,6 +5,17 @@ const address=x=>typeof x==='string'&&x.length<=320&&/^[A-Za-z0-9.!#$%&'*+/=?^_`
 const text=(x,max)=>typeof x==='string'&&x.length<=max;
 const header=x=>text(x,998)&&!/[\r\n\0]/.test(x);
 const people=x=>Array.isArray(x)&&x.length<=100&&x.every(p=>p&&address(p.address)&&(p.name==null||header(p.name)));
+const blockedExtensions = new Set(`
+ ade adp apk appx appxbundle bat cab chm cmd com cpl diagcab diagcfg diagpkg dll dmg ex ex_ exe
+ hta img ins iso isp jar jnlp js jse lib lnk mde mjs msc msi msix msixbundle msp mst nsh pif
+ ps1 scr sct shb sys vb vbe vbs vhd vxd wsc wsf wsh xll
+`.trim().split(/\s+/));
+
+function blockedAttachmentName(name) {
+ const match = /\.([a-z0-9_]+)[ .]*$/i.exec(name);
+ return match != null && blockedExtensions.has(match[1].toLowerCase());
+}
+
 export function parseMailComposition(x,email) {
  if(!x||!address(email)||!people(x.to)||!people(x.cc)||!people(x.bcc)||!header(x.subject)
   ||!text(x.plain,262144)||!text(x.html,524288)||!Array.isArray(x.attachments)||x.attachments.length>100)return null;
@@ -16,6 +27,7 @@ export function parseMailComposition(x,email) {
  for(const a of x.attachments) {
   if(!a||!header(a.name)||!a.name||(!text(a.mimeType,200)||!/^[-\w.+]+\/[-\w.+]+$/.test(a.mimeType))||!Number.isSafeInteger(a.bytes)||a.bytes<0
    ||!Array.isArray(a.chunks)||a.chunks.length>100||a.chunks.some(h=>typeof h!=='string'||!(/^[a-f0-9]{64}$/).test(h)))return null;
+  if(blockedAttachmentName(a.name))return null;
   bytes+=a.bytes;
  }
  if(bytes>25*1024*1024||new TextEncoder().encode(JSON.stringify(x)).length>512*1024)return null;

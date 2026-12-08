@@ -155,8 +155,14 @@ export function createGoogle(config, fetchImpl, now = Date.now) {
       const cached = cache.get(refreshToken);
       if (cached && cached.expiresAt - 60_000 > now()) return { ...cached };
       cache.delete(refreshToken);
-      const body = await token({ refresh_token: refreshToken, grant_type: "refresh_token" });
-      return remember(refreshToken, body);
+      try {
+        const body = await token({ refresh_token: refreshToken, grant_type: "refresh_token" });
+        config.secretAccess?.("google_refresh_token", "token_exchange", "ok");
+        return remember(refreshToken, body);
+      } catch (error) {
+        config.secretAccess?.("google_refresh_token", "token_exchange", "failed");
+        throw error;
+      }
     },
 
     ...mailGoogle(fetch),
