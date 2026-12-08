@@ -100,6 +100,18 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
         case _ where kind.hasPrefix("stub:GROUP_"): return "Group update"
         case "stub:REVOKE": return "Message deleted"
         case "stub:CIPHERTEXT": return "Message could not be decrypted"
+        case "scheduledCallCreationMessage": return "Scheduled WhatsApp call"
+        case "scheduledCallEditMessage": return "Scheduled call updated"
+        case "keepInChatMessage": return "Disappearing message retention updated"
+        case "statusMentionMessage": return "Mentioned in a WhatsApp status"
+        case "requestPhoneNumberMessage": return "Phone number requested"
+        case "stickerPackMessage": return "Shared sticker pack"
+        case "pollResultSnapshotMessage": return "Poll results"
+        case "orderMessage": return "Shared order"
+        case "invoiceMessage": return "Shared invoice"
+        case "encEventResponseMessage": return "Event response received"
+        case "newsletterAdminInviteMessage": return "Channel admin invitation"
+        case "protocolMessage:EPHEMERAL_SETTING": return "Disappearing-message timer changed"
         default: return "Unsupported WhatsApp message"
         }
     }

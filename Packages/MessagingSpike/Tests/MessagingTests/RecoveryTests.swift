@@ -45,6 +45,14 @@ import Testing
         let message = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row("event","stub:" + kind)))
         #expect(message.BananaNotice == label)
     }
+    for (kind, label) in [("invoiceMessage","Shared invoice"),("pollResultSnapshotMessage","Poll results"),
+                          ("scheduledCallEditMessage","Scheduled call updated"),("requestPhoneNumberMessage","Phone number requested"),
+                          ("protocolMessage:EPHEMERAL_SETTING","Disappearing-message timer changed")] {
+        let raw = try JSONSerialization.data(withJSONObject: row("event",kind))
+        let notice = try JSONDecoder().decode(WhatsAppText.self, from: raw)
+        #expect(notice.BananaNotice == label)
+        #expect(!notice.canInteract)
+    }
     let history = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row("event","messageHistoryNotice")))
     #expect(history.BananaNotice == "Chat history update")
     let rows = [row("control","senderKeyDistributionMessage"),row("member","stub:GROUP_PARTICIPANT_LEAVE"),

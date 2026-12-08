@@ -91,6 +91,16 @@ A checked item has a local implementation. Network delivery, microphone capture,
 - [x] Handle missing decryption keys
 - [x] Respect profile-photo visibility
 
+### Additional message families found during the source comparison
+
+| Family | Local behavior and remaining limits |
+| --- | --- |
+| Poll result snapshot | Shows the supplied question, choices and counts. A snapshot has no voting controls. |
+| Orders, invoices and payments | Shows the supplied order title, invoice note or request amount. Checkout, invoice attachments, transfers and refunds remain in WhatsApp. |
+| Scheduled calls and sticker packs | Shows call title and local time, or the shared pack name, publisher and caption. Pack installation stays in WhatsApp. |
+| Phone-number requests, status mentions, keep-in-chat changes and channel invitations | Identifies the event. Sharing a number, opening a status, changing retention and administering channels remain in WhatsApp. |
+| Business templates and interactive Flows | Stored quick replies and list rows with explicit IDs are actionable. WhatsApp lists Flows among unsupported linked-device features. |
+
 ### Verification limits
 
 Card actions for vCards, product details, invitations, poll additions, pins and events depend on structured fields. Older rows from a connector that discarded those fields gain actions when the original payload is received again. Plain text alone never authorizes a message mutation. A missing target, message secret, chat permission, or visible portrait remains unavailable.

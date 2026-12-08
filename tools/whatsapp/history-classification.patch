@@ -2,14 +2,12 @@
 +++ b/internal/wa/messages.go
 @@ -101,0 +102 @@
 +	PayloadKind      string
-@@ -123,0 +125,5 @@
-+	extractBananaCards(evt.Message, &msg)
+@@ -123,0 +125,4 @@
 +	msg.PayloadKind = msg.bananaPayloadKind()
 +	if evt.IsViewOnce {
 +		msg.PayloadKind = "viewOnce"
 +	}
-@@ -166,0 +172,8 @@
-+		extractBananaCards(evt.Message, &pm)
+@@ -166,0 +172,7 @@
 +		pm.PayloadKind = pm.bananaPayloadKind()
 +		if evt.IsViewOnce {
 +			pm.PayloadKind = "viewOnce"
@@ -17,6 +15,8 @@
 +	}
 +	if pm.PayloadKind != "viewOnce" && !pm.HasContent() && hist.GetMessageStubType() != 0 {
 +		pm.PayloadKind = "stub:" + hist.GetMessageStubType().String()
+@@ -277,0 +289 @@
++	extractBananaCards(m, pm)
 --- a/internal/app/sync.go
 +++ b/internal/app/sync.go
 @@ -451,0 +452,3 @@
@@ -232,7 +232,7 @@
 +}
 --- /dev/null
 +++ b/internal/wa/banana_cards.go
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,128 @@
 +package wa
 +
 +import (
@@ -288,6 +288,26 @@
 +			pm.Buttons = append(pm.Buttons, Button{Type: "contact_card", DisplayText: c.GetDisplayName(), ID: raw})
 +		}
 +	}
++	if p := m.GetPollResultSnapshotMessage(); p != nil {
++		pm.Text = appendDetails("Poll results", p.GetName())
++		for _, item := range p.GetPollVotes() {
++			if item.OptionName != nil && item.OptionVoteCount != nil { pm.Text = appendDetails(pm.Text, fmt.Sprintf("%s · %d",item.GetOptionName(),item.GetOptionVoteCount())) }
++		}
++	}
++	if p := m.GetStickerPackMessage(); p != nil {
++		pm.Text = appendDetails("Sticker pack",p.GetName(),p.GetPublisher(),p.GetCaption())
++	}
++	if p := m.GetOrderMessage(); p != nil {
++		price := ""
++		if p.TotalAmount1000 != nil { price = amountText(big.NewInt(p.GetTotalAmount1000()),3,p.GetTotalCurrencyCode()) }
++		pm.Text = appendDetails("Order",p.GetOrderTitle(),price,p.GetMessage())
++	}
++	if p := m.GetInvoiceMessage(); p != nil { pm.Text = appendDetails("Invoice",p.GetNote()) }
++	if p := m.GetScheduledCallCreationMessage(); p != nil {
++		pm.Text = appendDetails("Scheduled call",p.GetTitle())
++		if p.GetScheduledTimestampMS()>0 { pm.Buttons=append(pm.Buttons,Button{Type:"event_time",DisplayText:time.UnixMilli(p.GetScheduledTimestampMS()).UTC().Format(time.RFC3339)}) }
++	}
++	if p := m.GetRequestPhoneNumberMessage(); p != nil { pm.Text = "Phone number requested" }
 +	if product := m.GetProductMessage().GetProduct(); product != nil {
 +		price := ""
 +		if product.PriceAmount1000 != nil {
