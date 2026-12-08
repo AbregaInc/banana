@@ -73,3 +73,10 @@
 +			return nil, err
 +		}
  	}
+--- a/internal/app/sync_events.go
++++ b/internal/app/sync_events.go
+@@ -765,1 +765,3 @@
+-		a.storeHistoryUnreadCount(ctx, chatID, conv)
++		if v.Data.GetSyncType() != waHistorySync.HistorySync_ON_DEMAND {
++			a.storeHistoryUnreadCount(ctx, chatID, conv)
++		}
