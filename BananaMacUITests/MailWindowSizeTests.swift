@@ -57,6 +57,22 @@ final class MailWindowSizeTests: MacMailTestCase {
         shot("back to narrow")
     }
 
+    func testSyncStatusStaysBesideTheMailboxTitleAsTheReadingPaneChanges() {
+        launchMail(extra: ["--mail-sync-progress-fixture", "checking"], size: CGSize(width: 960, height: 780))
+        for width in [CGFloat(960), 840, 1120] {
+            resizeWindow(to: CGSize(width: width, height: 780))
+            let status = el(MailID.syncProgress)
+            let title = el(MailID.placeMenu)
+            XCTAssertTrue(status.waitForExistence(timeout: 5))
+            XCTAssertTrue(title.exists)
+            XCTAssertEqual(status.label, "Checking for new mail…")
+            XCTAssertGreaterThanOrEqual(status.frame.minX, title.frame.maxX)
+            XCTAssertLessThanOrEqual(abs(status.frame.midY - title.frame.midY), 4)
+            XCTAssertTrue(el(MailID.compose).isHittable)
+        }
+        shot("mail-sync-status")
+    }
+
     func testANewMessageWhereThereIsNoPaneIsASheet() {
         launchMail(size: CGSize(width: 840, height: 780))
         press("c")

@@ -3,31 +3,89 @@ import SwiftUI
 
 struct MailPlaceTitleMenu: View {
     let session: MailSession
+    let font: Font?
     @ObservedObject var navigation: MailNavigation
+    @State private var accounts: [MailAccount] = []
+    @State private var observation: MailObservation?
 
-    init(session: MailSession) {
+    init(session: MailSession, font: Font? = nil) {
         self.session = session
+        self.font = font
         _navigation = ObservedObject(wrappedValue: session.navigation)
     }
 
     var body: some View {
-        PageTitleMenu(title: MailPlacesModel.title(of: navigation.scope), identifier: MailID.placeMenu) {
-            if case .search(let expression) = navigation.scope.place {
-                MailEditSearchButton(expression: expression)
-            }
-            ForEach(MailPlacesModel.all) { place in
-                Button { session.show(place.mailbox) } label: {
-                    Label(place.title, systemImage: place.mailbox == navigation.scope.mailbox ? "checkmark" : place.symbol)
+        let title = MailPlacesModel.title(of: navigation.scope)
+        Group {
+            if let font {
+                Menu { items } label: {
+                    HStack(spacing: DS.Space.xs) {
+                        Text(title).font(font).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MailID.placeMenu)
+            } else {
+                PageTitleMenu(title: title, identifier: MailID.placeMenu) { items }
             }
-            if let source = session.source as? MailLiveSource {
-                Menu {
-                    MailAccountsMenuItems(source: source, accounts: source.accounts)
-                } label: {
-                    Label("Accounts", systemImage: "person.crop.circle")
-                }
-                .accessibilityIdentifier("mail.accounts")
+        }
+        .onAppear {
+            if observation == nil, showsAccounts {
+                observation = session.source.observeAccounts { if $0 != accounts { accounts = $0 } }
             }
+        }
+        .onDisappear { observation?.cancel(); observation = nil }
+    }
+
+    private var showsAccounts: Bool {
+        if session.source is MailLiveSource { return true }
+        #if DEBUG
+        return (session.source as? MailFixtureSource)?.syncFixture != nil
+        #else
+        return false
+        #endif
+    }
+
+    @ViewBuilder private var items: some View {
+        if case .search(let expression) = navigation.scope.place {
+            MailEditSearchButton(expression: expression)
+        }
+        ForEach(MailPlacesModel.all) { place in
+            Button { session.show(place.mailbox) } label: {
+                Label(place.title, systemImage: place.mailbox == navigation.scope.mailbox ? "checkmark" : place.symbol)
+            }
+        }
+        if showsAccounts {
+            Menu {
+                MailAccountsMenuItems(source: session.source, accounts: accounts)
+            } label: {
+                Label("Accounts", systemImage: "person.crop.circle")
+            }
+            .accessibilityIdentifier("mail.accounts")
+        }
+    }
+}
+
+struct MailShellHeaderStatus: View {
+    let session: MailSession
+    @ObservedObject var navigation: MailNavigation
+    var alignment: Alignment
+    var showsSearchCount: Bool
+
+    init(session: MailSession, alignment: Alignment = .leading, showsSearchCount: Bool = false) {
+        self.session = session
+        self.alignment = alignment
+        self.showsSearchCount = showsSearchCount
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+    }
+
+    var body: some View {
+        if showsSearchCount, case .search = navigation.scope.place {
+            MailSearchResultCount(feed: session.feed)
+            Spacer(minLength: DS.Space.m)
+        } else {
+            MailHeaderSyncStatus(source: session.source, scope: navigation.scope, alignment: alignment)
         }
     }
 }
@@ -81,9 +139,7 @@ struct MailShellTopRow: View {
     var body: some View {
         HStack(spacing: DS.Space.s) {
             MailPlaceTitleMenu(session: session)
-            MailFeedCount(feed: session.feed)
-            if let progress = session.source.syncProgress { MailHeaderSyncProgress(progress: progress) }
-            Spacer(minLength: DS.Space.m)
+            MailShellHeaderStatus(session: session, alignment: .trailing, showsSearchCount: true)
             MailActionsMenu(session: session)
                 .font(.title3)
                 .frame(width: 44, height: 44)
@@ -98,18 +154,6 @@ struct MailShellTopRow: View {
     }
 }
 
-private struct MailFeedCount: View {
-    @ObservedObject var feed: MailListFeed
-
-    var body: some View {
-        if feed.shown.hasDelivered {
-            Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
-                .font(.title3).monospacedDigit().foregroundStyle(.secondary)
-                .accessibilityIdentifier(MailID.listCount)
-        }
-    }
-}
-
 struct MailWideTopRow: View {
     let session: MailSession
 
@@ -119,7 +163,7 @@ struct MailWideTopRow: View {
                 .padding(.horizontal, DS.Space.s)
                 .frame(minHeight: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
-            Spacer(minLength: DS.Space.m)
+            MailShellHeaderStatus(session: session)
             ShellToolbarField()
             if ShellAssistant.isAvailable {
                 ShellAIButton()

@@ -465,12 +465,11 @@ final class MailContractShapeTests: XCTestCase {
         XCTAssertEqual(MailNotYet.reachedNames, MailSourceProbe.everyMember)
     }
 
-    func testOptionalDefaultsNeedNoProgressAndUseTheSourcesSanitizedHTML() async throws {
+    func testOptionalHTMLDefaultUsesTheSourcesSanitizedHTML() async throws {
         final class SafeHTMLSource: MailSource {
             func originalHTML(_ id: MailMessageID) async throws -> String? { "<p>Safe body</p>" }
         }
         let source: MailSource = SafeHTMLSource()
-        XCTAssertNil(source.syncProgress)
         let html = try await source.reportHTML(.init(account: "noor@plan.example", message: "message"))
         XCTAssertEqual(html, "<p>Safe body</p>")
         XCTAssertTrue(MailNotYet.reachedNames.isEmpty)

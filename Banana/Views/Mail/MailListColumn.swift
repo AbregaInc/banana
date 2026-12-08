@@ -13,7 +13,7 @@ struct MailListColumn: View {
             if !bottomBarShell && !wideShell {
                 MailSearchField(session: session, scope: scope)
             }
-            MailListHeader(session: session, feed: session.feed, arrangement: arrangement, scope: scope)
+            MailListHeader(session: session, arrangement: arrangement, scope: scope)
             MailListHost(session: session, style: MailRowStyle(arrangement),
                          opensOnTap: arrangement.tapOpens)
                 .id(scope)
@@ -30,7 +30,6 @@ struct MailListColumn: View {
 
 private struct MailListHeader: View {
     let session: MailSession
-    @ObservedObject var feed: MailListFeed
     let arrangement: MailArrangement
     let scope: MailScope
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -54,15 +53,14 @@ private struct MailListHeader: View {
                 .accessibilityLabel("Close search")
                 .accessibilityIdentifier("mail.search.close")
             }
-            if feed.shown.hasDelivered {
-                Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
-                    .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                    .accessibilityIdentifier(MailID.listCount)
+            if case .search = scope.place {
+                MailSearchResultCount(feed: session.feed)
             }
-            #if os(iOS)
-            if let progress = session.source.syncProgress { MailHeaderSyncProgress(progress: progress) }
-            #endif
-            Spacer(minLength: 0)
+            if wideShell {
+                Spacer(minLength: 0)
+            } else {
+                MailHeaderSyncStatus(source: session.source, scope: scope)
+            }
             Button { session.compose() } label: {
                 Image(systemName: "square.and.pencil")
                     #if os(iOS)
@@ -109,38 +107,10 @@ private struct MailListHeader: View {
     }
 
     @ViewBuilder private var title: some View {
-        let name = Text(MailPlacesModel.title(of: scope))
-            .font(titleFont).lineLimit(1)
         if arrangement.showsControl {
-            name
+            Text(MailPlacesModel.title(of: scope)).font(titleFont).lineLimit(1)
         } else {
-            Menu {
-                if bottomBarShell, case .search(let expression) = scope.place {
-                    MailEditSearchButton(expression: expression)
-                }
-                ForEach(MailPlacesModel.all) { place in
-                    Button {
-                        session.show(place.mailbox)
-                    } label: {
-                        Label(place.title, systemImage: place.mailbox == scope.mailbox ? "checkmark" : place.symbol)
-                    }
-                }
-                if bottomBarShell, let source = session.source as? MailLiveSource {
-                    Menu {
-                        MailAccountsMenuItems(source: source, accounts: source.accounts)
-                    } label: {
-                        Label("Accounts", systemImage: "person.crop.circle")
-                    }
-                    .accessibilityIdentifier("mail.accounts")
-                }
-            } label: {
-                HStack(spacing: DS.Space.xs) {
-                    name
-                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(MailID.placeMenu)
+            MailPlaceTitleMenu(session: session, font: titleFont)
         }
     }
 
@@ -149,6 +119,18 @@ private struct MailListHeader: View {
         if textSize.isAccessibilitySize { return .headline.weight(.bold) }
         #endif
         return bottomBarShell ? .title.weight(.bold) : .title3.weight(.semibold)
+    }
+}
+
+struct MailSearchResultCount: View {
+    @ObservedObject var feed: MailListFeed
+
+    var body: some View {
+        if feed.shown.hasDelivered {
+            Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
+                .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                .accessibilityIdentifier(MailID.listCount)
+        }
     }
 }
 

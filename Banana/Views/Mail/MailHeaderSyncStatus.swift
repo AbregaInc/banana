@@ -1,0 +1,63 @@
+#if !BANANA_PUBLIC
+import Combine
+import SwiftUI
+
+struct MailHeaderSyncStatus: View {
+    let source: any MailSource
+    let scope: MailScope
+    var alignment: Alignment = .trailing
+    @State private var status: MailHeaderStatus?
+    @State private var observation: MailObservation?
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        Color.clear
+            .frame(minWidth: 22, maxWidth: .infinity)
+            .frame(height: 22)
+            .accessibilityHidden(true)
+            .overlay(alignment: alignment) {
+                if let status {
+                    ViewThatFits(in: .horizontal) {
+                        if !textSize.isAccessibilitySize {
+                            Text(status.title).lineLimit(1)
+                        }
+                        Image(systemName: symbol(for: status))
+                    }
+                    .font(.caption)
+                    .foregroundStyle(DS.Palette.quietText)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(status.title)
+                    .accessibilityIdentifier(MailID.syncProgress)
+                    .help(status.title)
+                }
+            }
+            .task(id: scope) {
+                observation?.cancel()
+                observation = source.observeAccounts { accounts in
+                    update(accounts: accounts, isOnline: isOnline)
+                }
+            }
+            .onDisappear { observation?.cancel(); observation = nil }
+            .onReceive(NetworkMonitor.shared.$isOnline.removeDuplicates()) { online in
+                if source is MailLiveSource { update(accounts: source.accounts, isOnline: online) }
+            }
+    }
+
+    private var isOnline: Bool {
+        source is MailLiveSource ? NetworkMonitor.shared.isOnline : source.status.value.isOnline
+    }
+
+    private func update(accounts: [MailAccount], isOnline: Bool) {
+        let next = MailHeaderStatus(accounts: accounts, scope: scope, isOnline: isOnline)
+        if status != next { status = next }
+    }
+
+    private func symbol(for status: MailHeaderStatus) -> String {
+        switch status {
+        case .checking: "arrow.clockwise"
+        case .offline: "wifi.slash"
+        case .unavailable: "exclamationmark.circle"
+        }
+    }
+}
+#endif

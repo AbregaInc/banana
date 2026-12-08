@@ -450,6 +450,37 @@ struct MailAccount: Identifiable, Equatable, Sendable {
     var lastSyncAt: Date?
     var identities: [MailIdentity]
     var keptAfterRemoval: Int
+    var checkingForNewMail = false
+    var downloadingOlderMail = false
+}
+
+enum MailHeaderStatus: Equatable {
+    case checking, offline, unavailable
+
+    init?(accounts: [MailAccount], scope: MailScope, isOnline: Bool) {
+        let accountID: String?
+        switch scope.place {
+        case .search: return nil
+        case .label(let account, _): accountID = account
+        default: accountID = scope.account
+        }
+        let connected = accounts.filter {
+            $0.state == .connected && (accountID.map($0.id.caseInsensitiveCompare) ?? .orderedSame) == .orderedSame
+        }
+        guard !connected.isEmpty else { return nil }
+        if !isOnline { self = .offline }
+        else if connected.contains(where: \.checkingForNewMail) { self = .checking }
+        else if connected.allSatisfy({ $0.health == .offline }) { self = .unavailable }
+        else { return nil }
+    }
+
+    var title: String {
+        switch self {
+        case .checking: "Checking for new mail…"
+        case .offline: "Offline"
+        case .unavailable: "Couldn’t check mail"
+        }
+    }
 }
 
 struct MailSplit: Identifiable, Equatable, Codable, Sendable {
@@ -577,44 +608,6 @@ final class MailObservation: @unchecked Sendable {
     }
 
     deinit { onCancel?() }
-}
-
-@MainActor final class MailSyncProgress: ObservableObject {
-    struct Value: Equatable {
-        var completed = 0
-        var pending = 0
-        var totalKnown = false
-        var pendingIsAtLeast = false
-        var checking = false
-        var paused = false
-        var unavailable = false
-        var isVisible: Bool { checking || pending > 0 || paused || unavailable }
-        var fraction: Double? {
-            guard totalKnown, !pendingIsAtLeast, !unavailable, completed >= 0, pending >= 0,
-                  completed > 0 || pending > 0 else { return nil }
-            return Double(completed) / (Double(completed) + Double(pending))
-        }
-    }
-    @Published private(set) var value = Value()
-    private(set) var observers = 0
-    private let observationChanged: @MainActor () -> Void
-    init(observationChanged: @escaping @MainActor () -> Void = {}) {
-        self.observationChanged = observationChanged
-    }
-    func update(_ value: Value) {
-        if self.value != value { self.value = value }
-    }
-    func observe() -> MailObservation {
-        observers += 1
-        if observers == 1 { observationChanged() }
-        return MailObservation { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.observers = max(0, self.observers - 1)
-                if self.observers == 0 { self.observationChanged() }
-            }
-        }
-    }
 }
 
 @MainActor final class MailStatus: ObservableObject {
@@ -786,7 +779,6 @@ enum MailLinkRules {}
 typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
 
 @MainActor protocol MailSource: AnyObject {
-    var syncProgress: MailSyncProgress? { get }
 
     func activate()
     func setVisible(_ visible: Bool)
