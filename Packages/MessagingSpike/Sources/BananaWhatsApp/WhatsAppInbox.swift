@@ -55,7 +55,7 @@ public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     public let kind: String
     public let last_message_ts: Date
     public let archived: Bool
-    public let unread: Bool
+    public var unread: Bool
     public var id: String { jid }
     public var title: String { WhatsAppNames().title(self) }
     public static func nativeChatURL(jid: String) -> URL? {

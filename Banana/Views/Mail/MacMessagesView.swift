@@ -146,6 +146,7 @@ private struct MacMessagesInbox: View {
     @State private var rows: [MailRow] = []
     @State private var moreMail = false
     @State private var selectedEmail: MailConversationID?
+    @State private var selectedMailRow: MailRow?
     private struct MailSubscription: Equatable { let session: ObjectIdentifier?; let drafts: Bool; let limit: Int; let unread: Bool }
 
     private enum Entry: Identifiable {
@@ -169,11 +170,27 @@ private struct MacMessagesInbox: View {
 
     private var entries: [Entry] {
         let chats = account.draftsOnly ? Array(account.draftChats.values) : (unreadWhatsApp ? account.unreadChats : account.chats)
-        return ((mail == nil ? [] : rows.map(Entry.email)) + chats.map(Entry.chat)).filter { entry in
+        var visible = ((mail == nil ? [] : rows.map(Entry.email)) + chats.map(Entry.chat)).filter { entry in
             if account.draftsOnly { return true }
             guard let key = entry.key(account: account.accountID) else { return false }
             return (!key.requiresUnread(mail: unreadMail, whatsApp: unreadWhatsApp) || entry.unread) && account.inboxRouting.includes(key, in: lane)
-        }.sorted {
+        }
+        if !account.draftsOnly {
+            var kept: Entry?
+            if unreadWhatsApp, var chat = account.selected, !chats.contains(where: { $0.id == chat.id && $0.unread }) {
+                chat = account.chats.first(where: { $0.id == chat.id }) ?? chat
+                chat.unread = false
+                kept = .chat(chat)
+            } else if unreadMail, mail != nil, var row = selectedMailRow, row.id == selectedEmail,
+                      !rows.contains(where: { $0.id == row.id && $0.isUnread }) {
+                row.isUnread = false
+                kept = .email(row)
+            }
+            if let kept, let key = kept.key(account: account.accountID), account.inboxRouting.includes(key, in: lane) {
+                visible.append(kept)
+            }
+        }
+        return visible.sorted {
             $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
         }
     }
@@ -249,6 +266,7 @@ private struct MacMessagesInbox: View {
                         List(selection: Binding(get: {
                             account.selected.map { "wa:" + $0.id } ?? selectedEmail.map { "mail:" + $0.text }
                         }, set: { id in
+                            guard let id else { clearSelection(); return }
                             guard let entry = displayedEntries.first(where: { $0.id == id }) else { return }
                             switch entry {
                             case let .chat(chat):
@@ -260,6 +278,7 @@ private struct MacMessagesInbox: View {
                                     ShellMailOpener.open(row.id, scope: MailScope(place: .mailbox(.drafts)))
                                 } else if let mail {
                                     account.selected = nil
+                                    selectedMailRow = row
                                     selectedEmail = row.id
                                     mail.openFromPush(row.id)
                                 }
