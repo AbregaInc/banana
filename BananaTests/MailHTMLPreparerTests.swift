@@ -102,6 +102,18 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertEqual(prepared.text.blocks.dropLast().last?.kind, .rule)
     }
 
+    func testSingleColumnSectionAndTextOverSpacerArtworkUseNativeLayout() throws {
+        let alert = "<table><tr><th colspan='2'>Issue</th></tr><tr><td><h3><a href='https://example.com/issue'>New alert</a></h3></td></tr></table>"
+        let artwork = "<table><tr><td style='background-image:url(https://example.com/art.png)'><table><tr><td><img width='1' height='50' src='https://example.com/spacer'></td><td>Customer feedback</td></tr></table></td></tr></table>"
+        for html in [alert, artwork] {
+            let body = try MailHTMLPreparer.prepare(plain: nil, html: html)
+            XCTAssertEqual(body.prefersOriginal, false)
+        }
+        XCTAssertTrue(text(try MailHTMLPreparer.prepare(plain: nil, html: artwork)).contains("Customer feedback"))
+        XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: alert).text.blocks.flatMap(\.runs).compactMap(\.link).first?.path, "/issue")
+        XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: artwork.replacingOccurrences(of: "Customer feedback", with: "")).prefersOriginal, true)
+    }
+
     func testDuplicateBackgroundDoesNotForceOriginalLayout() throws {
         let duplicate = """
         <table role="presentation"><tr><td style="display:block; background-image:url('https://img.example/art.png')">
@@ -747,5 +759,68 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertFalse(blockTexts(prepared).contains("Small Chrome Logo"))
         XCTAssertEqual(prepared.text.blocks.last?.kind, .fineprint)
         XCTAssertEqual(prepared.text.blocks.dropLast().last?.kind, .fineprint, "Social prompt above stripped footer badges joins fineprint")
+    }
+
+    func testBackgroundImageCellsWithVisibleForegroundTextStayNativeWhileImageOnlyCellsStayDesigned() throws {
+        let plainTextCell = """
+        <table><tr><td style="background-image:url('https://cdn.plan.example/backdrop.png')">
+        <h2>Quarterly update from Noor Haddad</h2>
+        <p>Write to noor@plan.example for notes.</p>
+        </td></tr></table>
+        """
+        let spacerGridCell = """
+        <table><tr><td style="background-image:url('https://cdn.plan.example/grid.png')">
+        <img src="https://cdn.plan.example/s.gif" width="1" height="1" alt="">
+        <p>Schedule confirmed for Thursday afternoon.</p>
+        </td></tr></table>
+        """
+        let nativePictureCell = """
+        <table><tr><td style="background-image:url('https://cdn.plan.example/wrap.png')">
+        <img src="https://cdn.plan.example/hero.jpg" width="420" height="200" alt="Schedule cover">
+        <p>Session summary from Noor Haddad.</p>
+        </td></tr></table>
+        """
+        for html in [plainTextCell, spacerGridCell, nativePictureCell] {
+            let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+            XCTAssertFalse(prepared.prefersOriginal == true, html)
+        }
+
+        let imageOnlyCell = """
+        <table><tr><td style="background-image:url('https://cdn.plan.example/banner.png')">
+        <span style="display:none">Hidden preheader</span>
+        <p>&nbsp;</p>
+        </td></tr></table>
+        """
+        XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: imageOnlyCell).prefersOriginal, true)
+    }
+
+    func testStackedSectionTableWithColgroupAndUnitRowspanStaysNativeWhileMultiColumnOrSpanningDoesNot() throws {
+        let stacked = """
+        <table style="border:1px solid #d0d7de">
+        <colgroup><col style="width:100%"></colgroup>
+        <thead><tr><th rowspan="1">Weekly brief</th></tr></thead>
+        <tbody><tr><td rowspan="1"><p>Noor Haddad shared the agenda at noor@plan.example.</p></td></tr></tbody>
+        </table>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: stacked)
+        XCTAssertFalse(prepared.prefersOriginal == true)
+        XCTAssertTrue(text(prepared).contains("Weekly brief"))
+        XCTAssertTrue(text(prepared).contains("Noor Haddad shared the agenda"))
+
+        let spanning = """
+        <table style="border:1px solid #d0d7de">
+        <tr><th>Summary</th></tr>
+        <tr><td rowspan="2"><p>Spans multiple rows</p></td></tr>
+        </table>
+        """
+        XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: spanning).prefersOriginal, true)
+
+        let irregularMultiColumn = """
+        <table style="border:1px solid #d0d7de">
+        <tr><th>Summary</th></tr>
+        <tr><td>Area</td><td>Noor Haddad</td></tr>
+        </table>
+        """
+        XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: irregularMultiColumn).prefersOriginal, true)
     }
 }

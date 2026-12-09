@@ -79,7 +79,7 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
 }
 
 enum MailHTMLPreparer {
-    static let version = 16
+    static let version = 17
     static let maximumBytes = 2 * 1024 * 1024
     static let maximumNodes = 50_000
     static let maximumTags = 100_000
@@ -217,7 +217,7 @@ enum MailHTMLPreparer {
             let tag = element.tagNameNormal()
             let traits = look(of: element, tag: tag, needs: needs)
             if traits.contains(.hidden) || traits.contains(.quoteHeader) || traits.contains(.outlookReply) || tag == "blockquote" { continue }
-            if tag == "td", traits.contains(.backgroundImage) {
+            if tag == "td", traits.contains(.backgroundImage), !hasReadableForegroundText(element, needs: needs, native: native) {
                 guard let alternate = backgroundAlternate(in: element), let url = URL(string: alternate.source),
                       native.blocks.contains(where: {
                           if case .picture(let image) = $0.kind { return image.source == .remote(url) }
@@ -237,11 +237,87 @@ enum MailHTMLPreparer {
                            image.alt.isEmpty { return true }
                     }
                 }
-                if elements(element).contains(where: { $0.tagNameNormal() == "caption" }) || tableShape(element, needs: needs) == nil { return true }
+                if elements(element).contains(where: { $0.tagNameNormal() == "caption" }) || (!isStackedSection(element) && tableShape(element, needs: needs) == nil) { return true }
             }
             stack.append(contentsOf: elements(element))
         }
         return false
+    }
+
+    private static func hasReadableForegroundText(_ cell: Element, needs: DocNeeds, native: MailText) -> Bool {
+        guard hasVisibleForegroundText(cell, needs: needs),
+              let images = try? cell.select("img") else { return false }
+        let nativePictures = Set(native.blocks.compactMap { block -> MailPicture.Source? in
+            if case .picture(let image) = block.kind { return image.source }
+            return nil
+        })
+        return images.allSatisfy { image in
+            let width = (try? image.attr("width")).flatMap(pixels)
+            let height = (try? image.attr("height")).flatMap(pixels)
+            let style = (try? image.attr(Bytes.k_style)).map { declaredSize($0) }
+            let resolvedWidth = width ?? style?.width
+            let resolvedHeight = height ?? style?.height
+            let alt = ((try? image.attr("alt")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if (resolvedWidth == 1 || resolvedHeight == 1) && alt.isEmpty { return true }
+            if let raw = (try? image.attr("src"))?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !raw.isEmpty, let source = pictureSource(of: raw), nativePictures.contains(source) { return true }
+            return false
+        }
+    }
+
+    private static func pictureSource(of raw: String) -> MailPicture.Source? {
+        let lower = raw.lowercased()
+        if lower.hasPrefix("cid:") {
+            let id = String(raw.dropFirst(4)).trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
+            return id.isEmpty ? nil : .cid(id)
+        }
+        guard (lower.hasPrefix("http://") || lower.hasPrefix("https://")), let url = URL(string: raw),
+              url.host != nil, !raw.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
+            return nil
+        }
+        return .remote(url)
+    }
+
+    private static func hasVisibleForegroundText(_ root: Element, needs: DocNeeds) -> Bool {
+        var stack: [Node] = root.getChildNodes()
+        while let node = stack.popLast() {
+            if let text = node as? TextNode {
+                if text.getWholeText().unicodeScalars.contains(where: {
+                    !CharacterSet.whitespacesAndNewlines.contains($0)
+                        && $0.value != 0x00A0 && $0.value != 0x200B && $0.value != 0xFEFF
+                }) {
+                    return true
+                }
+            } else if let element = node as? Element {
+                let tag = element.tagNameNormal()
+                if tag == "style" || tag == "script" { continue }
+                if look(of: element, tag: tag, needs: needs).contains(.hidden) { continue }
+                stack.append(contentsOf: element.getChildNodes())
+            }
+        }
+        return false
+    }
+
+    private static func isStackedSection(_ table: Element) -> Bool {
+        var cells: [Element] = []
+        for child in elements(table) {
+            let rows: [Element]
+            switch child.tagNameNormal() {
+            case "tr": rows = [child]
+            case "tbody", "thead", "tfoot": rows = elements(child)
+            case "colgroup": continue
+            default: return false
+            }
+            for row in rows {
+                let columns = elements(row)
+                guard row.tagNameNormal() == "tr", columns.count == 1, let cell = columns.first else { return false }
+                let rowspan = ((try? cell.attr("rowspan")) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard rowspan.isEmpty || rowspan == "1" else { return false }
+                cells.append(cell)
+            }
+        }
+        return cells.count > 1 && cells.first?.tagNameNormal() == "th"
+            && cells.dropFirst().allSatisfy { $0.tagNameNormal() == "td" }
     }
 
     private static func backgroundAlternate(in cell: Element) -> (image: Element, source: String)? {
@@ -595,7 +671,7 @@ enum MailHTMLPreparer {
                 while i < n {
                     var c = b[i]; if c >= 65 && c <= 90 { c += 32 }
                     switch c {
-                    case UInt8(ascii: "b"): if match(i, "border-bottom-width") { style = true }
+                    case UInt8(ascii: "b"): if match(i, "border-bottom-width") || match(i, "background-image") { style = true }
                     case UInt8(ascii: "d"):
                         if match(i, "display") { style = true }
                         else if match(i, "divrplyfwdmsg") { outlook = true }
@@ -814,22 +890,10 @@ enum MailHTMLPreparer {
         }
         if let width, width <= 3 { counts.tracker += 1; return nil }
         if let height, height <= 3 { counts.tracker += 1; return nil }
-        let source: MailPicture.Source
-        let lower = raw.lowercased()
-        if lower.hasPrefix("cid:") {
-            let id = String(raw.dropFirst(4)).trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
-            guard !id.isEmpty else { counts.unsupported += 1; return nil }
-            source = .cid(id)
-        } else if lower.hasPrefix("http://") || lower.hasPrefix("https://"), let url = URL(string: raw), url.host != nil,
-                  !raw.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) {
-            if width == nil && height == nil {
-                let bytes = Array(lower.utf8)
-                for needle in trackerPaths where contains(bytes, needle) { counts.tracker += 1; return nil }
-            }
-            source = .remote(url)
-        } else {
-            counts.unsupported += 1
-            return nil
+        guard let source = pictureSource(of: raw) else { counts.unsupported += 1; return nil }
+        if case .remote = source, width == nil && height == nil {
+            let bytes = Array(raw.lowercased().utf8)
+            for needle in trackerPaths where contains(bytes, needle) { counts.tracker += 1; return nil }
         }
         if !preserveSmall, let side = width ?? height, let other = height ?? width, side <= 32, other <= 32 { counts.decorative += 1; return nil }
         if !preserveSmall, link == nil, case .remote = source, let width, let height,

@@ -45,7 +45,10 @@ final class MailRenderCorpusTests: XCTestCase {
         let baseline = folder.appendingPathComponent("baseline-native.json")
         if FileManager.default.fileExists(atPath: baseline.path) {
             let expected = try JSONDecoder().decode(MailPreparedBody.self, from: Data(contentsOf: baseline))
-            XCTAssertTrue(prepared == expected, "\(name): native content, styles, links, quote folding or renderer choice changed")
+            XCTAssertTrue(prepared.text == expected.text, "\(name): native content, styles or links changed")
+            XCTAssertEqual(prepared.quoteStartsAt, expected.quoteStartsAt, name)
+            XCTAssertEqual(prepared.shownAsText, expected.shownAsText, name)
+            XCTAssertEqual(prepared.prefersOriginal, expected.prefersOriginal, name)
         }
         let blocks = prepared.text.blocks.map { $0.runs.map(\.text).joined() }
         let shown = blocks.joined(separator: "\n")
