@@ -938,3 +938,97 @@ test("a content fetch that keeps failing goes behind the rest, and after three t
   box.fetchFailed(port, "bad", 12);
   assert.deepEqual(box.fetchNext(port, 3), ["m2", "m3"]);
 });
+
+test("fresh feed polls after 2s, honors wake, and coalesces concurrent fresh feeds", async () => {
+  const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  const { cursor } = await t.all(t.phone);
+  t.gmail.modify("m1", [], ["INBOX"]);
+  t.s.advance(2_000);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  const realRead = t.s.google.mailRead;
+  let heldHistory = 0;
+  t.s.google.mailRead = async (token, request) => {
+    if (request.resource === "history" && heldHistory++ === 0) {
+      startedResolve();
+      await gate;
+    }
+    return realRead(token, request);
+  };
+  const before = t.gmail.reads("history");
+  const phoneCall = t.feed(t.phone, { fresh: true });
+  await started;
+  const macCall = t.feed(t.mac, { fresh: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const [phoneRes, macRes] = await Promise.all([phoneCall, macCall]);
+  assert.equal(phoneRes.status, 200);
+  assert.equal(macRes.status, 200);
+  assert.equal(t.gmail.reads("history"), before + 1);
+  const entries = t.latest((await t.all(t.phone, cursor)).entries);
+  assert.deepEqual(entries.get("m1").labels, []);
+  t.gmail.modify("m2", [], ["INBOX"]);
+  await t.s.mailboxes.get("sub-noor").wake();
+  const afterWake = await t.feed(t.phone, { after: entries.get("m1") ? (await t.all(t.phone, cursor)).cursor : cursor, fresh: true });
+  assert.equal(afterWake.status, 200);
+  const afterWakeEntries = t.latest(afterWake.json.entries);
+  assert.deepEqual(afterWakeEntries.get("m2").labels, []);
+});
+
+test("fresh feed waits for an in-flight alarm poll and sees an external archive immediately", async () => {
+  const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  const { cursor } = await t.all(t.phone);
+  t.gmail.modify("m1", [], ["INBOX"]);
+  await t.s.mailboxes.get("sub-noor").wake();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  const realRead = t.s.google.mailRead;
+  let held = false;
+  t.s.google.mailRead = async (token, request) => {
+    if (request.resource === "history" && !held) {
+      held = true;
+      startedResolve();
+      await gate;
+    }
+    return realRead(token, request);
+  };
+  const runTask = t.s.mailboxes.due();
+  await started;
+  const freshTask = t.feed(t.phone, { after: cursor, fresh: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await runTask;
+  const answer = await freshTask;
+  assert.equal(answer.status, 200);
+  const changes = t.latest(answer.json.entries);
+  assert.deepEqual(changes.get("m1").labels, []);
+});
+
+test("external archive delivered via Gmail push wakes Mail devices with a silent push", async () => {
+  const t = await pushed({ count: 2, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  t.s.apns.sends.length = 0;
+  t.s.advance(16_000);
+  t.gmail.modify("m1", [], ["INBOX"]);
+  assert.equal((await t.post(notice(EMAIL))).status, 204);
+  await t.s.mailboxes.due();
+  const mailPushes = t.s.apns.sends.filter((p) => p.collapseId === "mail");
+  assert.equal(mailPushes.length, 2);
+  t.s.advance(5_000);
+  t.gmail.modify("m2", [], ["INBOX"]);
+  assert.equal((await t.post(notice(EMAIL))).status, 204);
+  await t.s.mailboxes.due();
+  assert.equal(t.s.apns.sends.filter((p) => p.collapseId === "mail").length, 2);
+  t.s.advance(11_000);
+  await t.s.mailboxes.due();
+  assert.equal(t.s.apns.sends.filter((p) => p.collapseId === "mail").length, 4);
+});

@@ -168,6 +168,7 @@ export function applyHistory(port, page, { start, now }) {
     if (checkpoint(port) !== start) throw new Error("checkpoint moved");
     const gen = generation(port);
     const dropContent = [];
+    let changed = 0;
     for (const record of records) {
       const h = num(record.id);
       for (const added of record.messagesAdded ?? []) {
@@ -194,6 +195,7 @@ export function applyHistory(port, page, { start, now }) {
           port.exec("DELETE FROM fetch WHERE id = ?", m.id);
           if (r.cached) dropContent.push(m.id);
           publish(port, m.id);
+          changed++;
         }
       }
       for (const [list, add] of [[record.labelsAdded, true], [record.labelsRemoved, false]]) {
@@ -214,14 +216,14 @@ export function applyHistory(port, page, { start, now }) {
           for (const l of ids) if (validID(l)) add ? labels.add(l) : labels.delete(l);
           port.exec("UPDATE msg SET labels = ?, hist = ? WHERE id = ?", json(labels), h, m.id);
           labelsWritten(port, r.thread, ids, labelsOf(r));
-          if (r.known) publish(port, m.id);
+          if (r.known) { publish(port, m.id); changed++; }
         }
       }
     }
     const next = page.nextPageToken ? num(records.at(-1).id) : end;
     setMeta(port, "checkpoint", next);
     setMeta(port, "polled_at", now);
-    return { checkpoint: next, dropContent };
+    return { checkpoint: next, dropContent, changed };
   });
 }
 
