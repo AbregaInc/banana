@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -62,9 +64,43 @@ func TestOfflineArchive(t *testing.T) {
 	if err != nil || len(filtered.([]store.Chat)) != 0 {
 		t.Fatal("read chat in unread results", filtered, err)
 	}
-	for _, op := range []string{"send", "read", "vote", "react", "mark-unread", "mark-read", "archive"} {
+	for _, op := range []string{"send", "read", "vote", "react", "mark-unread", "mark-read", "archive", "unarchive"} {
 		if _, err = call(request{Op: op, Chat: group, Text: "example", Message: "later"}); err == nil {
 			t.Fatal("accepted offline action", op)
 		}
+	}
+}
+
+func TestUnlinkClearsArchive(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		if client != nil {
+			client.Close()
+			client = nil
+		}
+	})
+	if _, err := call(request{Op: "open", Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+	linkedPath := filepath.Join(dir, "linked")
+	if err := os.WriteFile(linkedPath, []byte("123@s.whatsapp.net"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(request{Op: "unlink", Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if client != nil {
+		t.Fatal("expected client cleared after unlink")
+	}
+	if _, err := os.Stat(linkedPath); !os.IsNotExist(err) {
+		t.Fatalf("expected linked marker removed, got err=%v", err)
+	}
+	res, err := call(request{Op: "open", Directory: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := res.(status)
+	if st.Linked || st.Owner != "" {
+		t.Fatalf("expected unlinked clean state after reopen, got %+v", st)
 	}
 }

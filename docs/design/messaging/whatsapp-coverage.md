@@ -149,7 +149,7 @@ With Hide read WhatsApp chats enabled, Main and Secondary keep the selected row 
 
 ## Local iPhone and iPad edition
 
-Build the Debug configuration of the `BananaLocalBeta` scheme. The WhatsApp connector runs inside the app and stores its linked-device session and archive on that device. Each installation links separately from Settings → Accounts & calendars → WhatsApp. Linking by phone number is available when WhatsApp and Banana are on the same phone. Linking requests full history and the connector requests gaps from the primary phone. WhatsApp controls how much history it returns. The local archive is excluded from device backups.
+Build the Debug configuration of the `BananaLocalBeta` scheme. When built with `BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED`, Mail uses the unified classic inbox (`MessagesCompositeSource` wrapping `MailSource`, backed by `MessagesInboxController` for `Main`/`Secondary` lanes, account scopes, and local WhatsApp snoozes) across `MailSection`, `MailListColumn`, `MailReadingPane`, `ShellSearch`, and `WideShell`. The standalone greenfield inbox prototypes and the `-mobileMixedInboxEnabled` toggle have been retired, while WhatsApp linking and `Disconnect WhatsApp` (`unlink`) live under Settings → Accounts & calendars → WhatsApp (`MobileWhatsAppSettings`). Linking requests full history (`AutoHistory`) and the connector requests gaps from the primary phone. WhatsApp controls how much history it returns. The local archive is excluded from device backups.
 
 | Surface | Mobile behavior |
 | --- | --- |
@@ -172,7 +172,7 @@ Paired mobile devices exchange missing message records with the Mac over the enc
 
 Capture the intact application shell on both shared test simulators before editing, after each design iteration, and from the build selected for installation. Use the same Notes toolbar, mixed inbox, open group conversation, open newsletter with its body visible, empty Secondary inbox and shell search on each pass. Inspect the actual screenshots side by side. Check the reading column, sender and preview hierarchy, unread marks, last bubble, and composer clearance above the floating controls. The synthetic conversation includes an incoming message, an outgoing reply and a link.
 
-With the Local Beta simulator app built, run these commands for each stage. The capture copies the app to a disposable bundle, seeds its own archive, and removes that copy. Tesseract checks that each requested scene has appeared and checks that Main and Secondary appear side by side at the reference toolbar height, and that the composer is visible below the last message. Inspect the selected segment and its glass capsule beside the filter in both appearances.
+With the Local Beta simulator app built, run these commands for each stage. Add `--interactions` to run the default inbox, group sender card and send-and-archive UI tests against the seeded iPhone app. The capture copies the app to a disposable bundle, seeds its own archive, and removes that copy. Tesseract checks that each requested scene has appeared and checks that Main and Secondary appear side by side at the reference toolbar height, and that the composer is visible below the last message. Inspect the selected segment and its glass capsule beside the filter in both appearances.
 
 ```sh
 source tools/config.sh

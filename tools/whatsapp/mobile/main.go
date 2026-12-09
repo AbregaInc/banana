@@ -34,16 +34,32 @@ var lock sync.Mutex
 var state status
 var running bool
 var stopLink context.CancelFunc
+var stopSync context.CancelFunc
+var syncDone chan struct{}
+
+func clearStoreFiles(dir string) {
+	if dir == "" {
+		return
+	}
+	for _, name := range []string{"linked", "session.db", "session.db-wal", "session.db-shm", "wacli.db", "wacli.db-wal", "wacli.db-shm"} {
+		_ = os.Remove(filepath.Join(dir, name))
+	}
+}
 
 func call(r request) (any, error) {
 	lock.Lock()
-	control := r.Op == "open" || r.Op == "link" || r.Op == "resume" || r.Op == "status" || r.Op == "cancelLink"
+	control := r.Op == "open" || r.Op == "link" || r.Op == "resume" || r.Op == "status" || r.Op == "cancelLink" || r.Op == "unlink"
 	if control || client == nil {
 		defer lock.Unlock()
 	} else {
 		lock.Unlock()
 	}
 	if client == nil {
+		if r.Op == "unlink" {
+			clearStoreFiles(r.Directory)
+			state = status{}
+			return true, nil
+		}
 		if r.Op != "open" {
 			return nil, errors.New("WhatsApp is not open")
 		}
@@ -53,10 +69,6 @@ func call(r request) (any, error) {
 			return nil, err
 		}
 		if err = a.OpenWA(); err != nil {
-			a.Close()
-			return nil, err
-		}
-		if err := os.Setenv("BANANA_AUTO_HISTORY", "1"); err != nil {
 			a.Close()
 			return nil, err
 		}
@@ -83,6 +95,38 @@ func call(r request) (any, error) {
 			stopLink()
 		}
 		return true, nil
+	case "unlink":
+		dir := a.StoreDir()
+		if dir == "" {
+			dir = r.Directory
+		}
+		if stopSync != nil {
+			stopSync()
+		}
+		done := syncDone
+		if done != nil {
+			lock.Unlock()
+			<-done
+			lock.Lock()
+		}
+		if client != nil {
+			if client.WA().IsAuthed() && client.WA().IsConnected() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				_ = client.WA().Logout(ctx)
+				cancel()
+			} else {
+				client.WA().Disconnect()
+			}
+			client.Close()
+			client = nil
+		}
+		running = false
+		stopLink = nil
+		stopSync = nil
+		syncDone = nil
+		state = status{}
+		clearStoreFiles(dir)
+		return true, nil
 	case "link", "resume":
 		if running {
 			return state, nil
@@ -101,19 +145,25 @@ func call(r request) (any, error) {
 		state = status{Phase: "connecting"}
 		running = true
 		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		stopSync = cancel
+		syncDone = done
 		if r.Op == "link" {
 			stopLink = cancel
 		}
 		set := func(phase, code string) { lock.Lock(); state.Phase = phase; state.Code = code; lock.Unlock() }
 		go func() {
+			defer close(done)
 			defer cancel()
-			_, err := a.Sync(ctx, app.SyncOptions{Mode: app.SyncModeFollow, PresenceMode: app.SyncPresenceModeQuiet, AllowQR: r.Op == "link", PairPhoneNumber: r.Phone, OnQRCode: func(code string) { set("qr", code) }, OnPairCode: func(code string) { set("code", code) }, AfterConnect: func(context.Context) error {
+			_, err := a.Sync(ctx, app.SyncOptions{Mode: app.SyncModeFollow, PresenceMode: app.SyncPresenceModeQuiet, AutoHistory: true, AllowQR: r.Op == "link", PairPhoneNumber: r.Phone, OnQRCode: func(code string) { set("qr", code) }, OnPairCode: func(code string) { set("code", code) }, AfterConnect: func(context.Context) error {
 				return os.WriteFile(filepath.Join(a.StoreDir(), "linked"), []byte(a.WA().LinkedJID()), 0600)
 			}, RefreshContacts: true, RefreshGroups: true})
 			lock.Lock()
 			defer lock.Unlock()
 			running = false
 			stopLink = nil
+			stopSync = nil
+			syncDone = nil
 			state.Code = ""
 			state.Phase = "offline"
 			if err != nil && ctx.Err() == nil {
@@ -208,7 +258,7 @@ func call(r request) (any, error) {
 			return nil, err
 		}
 		return path, a.DB().MarkMediaDownloaded(r.Chat, r.Message, path, time.Now())
-	case "archive", "mark-read", "mark-unread", "read", "send", "vote", "react":
+	case "archive", "unarchive", "mark-read", "mark-unread", "read", "send", "vote", "react":
 		jid, err := types.ParseJID(r.Chat)
 		if err != nil || jid.IsEmpty() {
 			return nil, errors.New("Invalid chat")
@@ -218,8 +268,8 @@ func call(r request) (any, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if r.Op == "archive" {
-			return true, a.ArchiveChat(ctx, jid, true)
+		if r.Op == "archive" || r.Op == "unarchive" {
+			return true, a.ArchiveChat(ctx, jid, r.Op == "archive")
 		}
 		if r.Op == "mark-read" || r.Op == "mark-unread" {
 			return true, a.MarkChatRead(ctx, jid, r.Op == "mark-read")

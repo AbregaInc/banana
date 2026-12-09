@@ -1,6 +1,7 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
+#if SWIFT_PACKAGE
 enum MessagesInboxLane: String, CaseIterable {
     case main, secondary
 
@@ -64,6 +65,7 @@ public enum MessagesAccountScope: Equatable {
         }
     }
 }
+#endif
 
 public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     public let jid: String
