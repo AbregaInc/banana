@@ -149,7 +149,7 @@ With Hide read WhatsApp chats enabled, Main and Secondary keep the selected row 
 
 ## Local iPhone and iPad edition
 
-Build the Debug configuration of the `BananaLocalBeta` scheme. The WhatsApp connector runs inside the app and stores its linked-device session and archive on that device. Each installation links separately from Settings → Accounts → WhatsApp. Linking by phone number is available when WhatsApp and Banana are on the same phone. Linking requests full history and the connector requests gaps from the primary phone. WhatsApp controls how much history it returns. The local archive is excluded from device backups.
+Build the Debug configuration of the `BananaLocalBeta` scheme. The WhatsApp connector runs inside the app and stores its linked-device session and archive on that device. Each installation links separately from Settings → Accounts & calendars → WhatsApp. Linking by phone number is available when WhatsApp and Banana are on the same phone. Linking requests full history and the connector requests gaps from the primary phone. WhatsApp controls how much history it returns. The local archive is excluded from device backups.
 
 | Surface | Mobile behavior |
 | --- | --- |
