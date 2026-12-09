@@ -1,5 +1,8 @@
 #if !BANANA_PUBLIC
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 struct MailSection: View {
     @ObservedObject private var application = MailApplication.shared
@@ -325,6 +328,9 @@ private struct MailScreen: View {
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
     @Environment(\.dynamicTypeSize) private var textSize
+    #if os(iOS)
+    @Environment(\.sectionInFront) private var sectionInFront
+    #endif
 
     @State private var detailsSheet: MailReaderModel?
     @State private var onScreen = false
@@ -410,14 +416,32 @@ private struct MailScreen: View {
         .modifier(MailSenderBlockHost(session: session, navigation: navigation))
         .onAppear {
             onScreen = true
+            #if os(iOS)
+            if sectionInFront && scenePhase != .background {
+                session.enter(screen: screenID)
+            }
+            #else
             session.enter(screen: screenID)
+            #endif
             session.finishLaunch()
         }
         .onDisappear { onScreen = false; session.leave(screen: screenID) }
         #if os(iOS)
+        .onChange(of: sectionInFront) { _, inFront in
+            guard onScreen else { return }
+            if inFront && scenePhase != .background {
+                if !session.enter(screen: screenID) { session.source.checkNow() }
+            } else if !inFront {
+                session.leave(screen: screenID)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             guard onScreen else { return }
-            if phase == .background { session.leave(screen: screenID) } else if phase == .active { session.enter(screen: screenID) }
+            if phase == .background {
+                session.leave(screen: screenID)
+            } else if phase == .active && sectionInFront {
+                if !session.enter(screen: screenID) { session.source.checkNow() }
+            }
         }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .task(id: mobileWhatsApp.destination) {
@@ -437,6 +461,11 @@ private struct MailScreen: View {
             mobileWhatsApp.destination = nil
         }
         #endif
+        #elseif os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard onScreen else { return }
+            if !session.enter(screen: screenID) { session.source.checkNow() }
+        }
         #endif
     }
 

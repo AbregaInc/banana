@@ -199,14 +199,16 @@ final class MailSession {
         return made
     }
 
-    func enter(screen: UUID? = nil) {
-        guard visibleScreens.insert(screen ?? defaultScreen).inserted, visibleScreens.count == 1 else { return }
+    @discardableResult
+    func enter(screen: UUID? = nil) -> Bool {
+        guard visibleScreens.insert(screen ?? defaultScreen).inserted, visibleScreens.count == 1 else { return false }
         if !hasActivated {
             hasActivated = true
             source.activate()
         }
         source.setVisible(true)
         begin()
+        return true
     }
 
     func leave(screen: UUID? = nil) {

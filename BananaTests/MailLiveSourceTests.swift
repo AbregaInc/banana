@@ -2483,4 +2483,31 @@ import CoreText
         XCTAssertEqual(conv.subject, "Targeted Alert")
         XCTAssertEqual(conv.messages.first?.body, .text)
     }
+
+    func testCheckNowWakesSleepingCloudSyncAndUsesTenSecondCloudCadence() async throws {
+        let feed = PushFeed()
+        let clock = ManualMailClock(start: Date())
+        let (_, _, source, _) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider(),
+                                                        feed: feed, clock: clock)
+        source.activate()
+        defer { source.setVisible(false) }
+
+        await clock.untilSleeping(atLeast: 1)
+        let firstCount = await feed.requests.count
+        XCTAssertEqual(firstCount, 1)
+
+        source.checkNow()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await feed.requests.count < 2 && ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        let afterWakeCount = await feed.requests.count
+        XCTAssertEqual(afterWakeCount, 2)
+        await clock.untilSleeping(atLeast: 1)
+
+        clock.advance(by: 10)
+        await clock.untilSleeping(atLeast: 1)
+        let afterTenSeconds = await feed.requests.count
+        XCTAssertEqual(afterTenSeconds, 3)
+    }
 }

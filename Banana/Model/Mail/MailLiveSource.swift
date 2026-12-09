@@ -128,6 +128,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var deliveryRuns: Bool { active || delivering }
     private var mailboxSync: GmailMailboxSync?
     private var syncTasks: [String: Task<Void, Never>] = [:]
+    private var syncSleeping = Set<String>()
+    private var syncRecheck = Set<String>()
     private var syncOwners: [String: UUID] = [:]
     private var syncRetryAt: [String: Date] = [:]
     private var syncHealth: [String: MailSyncHealth] = [:]
@@ -1736,6 +1738,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         refreshRefusals()
         kickDelivery()
         for account in accounts where account.state == .connected {
+            if active, (syncRetryAt[account.id] ?? .distantPast) <= clock.now {
+                if syncSleeping.contains(account.id) {
+                    stopSync(account: account.id)
+                } else if syncTasks[account.id] != nil {
+                    syncRecheck.insert(account.id)
+                }
+            }
             startSync(account.id)
             loadLabels(account.id)
             pageTasks[account.id]?.cancel(); pageTasks[account.id] = nil
@@ -2802,6 +2811,7 @@ extension MailLiveSource {
     private func stopSync(account: String? = nil) {
         for key in Array(syncTasks.keys) where account == nil || account == key {
             syncTasks[key]?.cancel(); syncTasks[key] = nil; syncOwners[key] = nil
+            syncSleeping.remove(key); syncRecheck.remove(key)
         }
     }
 
@@ -2834,6 +2844,7 @@ extension MailLiveSource {
             defer {
                 if self.syncOwners[account] == owner {
                     self.syncTasks[account] = nil; self.syncOwners[account] = nil
+                    self.syncSleeping.remove(account); self.syncRecheck.remove(account)
                 }
             }
             var attempts = 0
@@ -2864,7 +2875,17 @@ extension MailLiveSource {
                     self.syncHealth[account] = more ? .catchingUp : .live
                     try await self.loadRemovalStatus()
                     self.publishAccounts()
-                    try await self.clock.sleep(until: self.clock.now.addingTimeInterval(more ? 2 : 30))
+                    if self.syncRecheck.remove(account) != nil { continue }
+                    let idleDelay: TimeInterval = self.syncUsesCloud[account] == true ? 10 : 30
+                    let wakeAt = self.clock.now.addingTimeInterval(more ? 2 : idleDelay)
+                    self.syncSleeping.insert(account)
+                    do {
+                        try await self.clock.sleep(until: wakeAt)
+                        self.syncSleeping.remove(account)
+                    } catch {
+                        self.syncSleeping.remove(account)
+                        throw error
+                    }
                 } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
                     guard !Task.isCancelled else { return }
                     try? await Task.sleep(for: .seconds(2))
