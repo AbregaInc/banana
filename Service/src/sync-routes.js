@@ -1,3 +1,4 @@
+import { matchesBlobFormat } from "./blob-format.js";
 import { CATALOG } from "./catalog.js";
 import { fromBase64, hmacHex } from "./crypto.js";
 
@@ -167,9 +168,20 @@ export function syncRoutes(app, deps, { signedIn, readJson, TOO_LARGE, BAD, push
     try {
       const existing = await deps.blobs.head(key);
       if (!existing) {
+        if (!await matchesBlobFormat(type, c.req.raw.clone().body, size)) {
+          mayHaveBytes = false;
+          await c.req.raw.body?.cancel();
+          return c.json({ error: "unsupported_blob_type" }, 415);
+        }
         const ok = await deps.blobs.put(key, c.req.raw.body ?? new Blob([]).stream(), { sha256: sha, length: size });
         if (!ok) { mayHaveBytes = false; return c.json({ error: "sha_mismatch" }, 400); }
-      } else await c.req.raw.body?.cancel();
+      } else {
+        await c.req.raw.body?.cancel();
+        const stored = await deps.blobs.get(key) ?? await deps.blobs.get(`trash/${space}/${sha}`);
+        if (!stored || !await matchesBlobFormat(type, stored.body, stored.size)) {
+          return c.json({ error: "unsupported_blob_type" }, 415);
+        }
+      }
       const indexed = await stub.recordBlob(sha, existing?.size ?? size, now(), type, reserved.lease);
       if (!indexed.ok) return refused(indexed.reason);
       committed = true;

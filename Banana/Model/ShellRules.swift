@@ -85,6 +85,18 @@ enum ShellLayout: Equatable, Sendable {
 
 }
 
+enum WorkspacePanel: Equatable {
+    case details, chat, availability
+
+    static func afterSelectingEvent(current: Self?, explicitlyInspecting: Bool = false) -> Self {
+        current == .chat && !explicitlyInspecting ? .chat : .details
+    }
+
+    static func afterLeavingPlan(current: Self?) -> Self? {
+        current == .chat ? .chat : nil
+    }
+}
+
 enum ShellCalendarRules {
     static func includes(_ calendarID: String?, alsoOn: [String], in calendarIDs: Set<String>) -> Bool {
         guard let calendarID else { return true }

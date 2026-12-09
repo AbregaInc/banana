@@ -13,7 +13,7 @@ enum VisualAuditRoute {
         "--library", "--library-detail", "--notes", "--new-calendar-event", "--verify-flight-boarding",
         "--workout-review", "--workout-detail", "--wellness", "--widgets", "--availability", "--place-picker", "--settings", "--weather-detail", "--event-detail", "--event-editor", "--now-playing", "--sleep",
         "--trends", "--trend", "--scan-correct-preview", "--my-foods", "--energy-balance",
-        "--food-search", "--booking-preview", "--calendar-settings-preview", "--speech-lab", "--mail", "--assistant-test", "--assistant-real-test"
+        "--food-search", "--booking-preview", "--calendar-settings-preview", "--speech-lab", "--mail", "--assistant-test", "--assistant-real-test", "--assistant-card-alignment"
     ]
     static func matches(_ arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
         arguments.contains { flags.contains($0) }

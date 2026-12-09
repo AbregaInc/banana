@@ -8,7 +8,7 @@ enum MailSourceProbe {
         "accounts", "canCompose", "supportsScheduledSend", "supportsAccountSwitching", "observeAccounts(_:)", "observePlaces(_:)", "cachedFirstPage(_:)",
         "supportsSenderBlocking", "senderPolicyStatus(account:sender:)", "setSenderBlocked(_:account:sender:)",
         "syncLimit", "setSyncLimit(_:)", "conversationsBeyond(_:)",
-        "observeList(_:limit:_:)", "observeConversation(_:_:)", "conversation(_:)", "body(_:)", "originalHTML(_:)",
+        "observeList(_:limit:_:)", "observeConversation(_:_:)", "conversation(_:)", "cachedConversation(_:)", "body(_:)", "originalHTML(_:)",
         "resource(_:for:presentation:)", "suggestions(for:)", "people(matching:limit:)",
         "queryTokens(_:)", "decideLink(_:in:)", "draft(_:)", "status", "badges",
         "attachmentProgress(_:)", "storageUsed()",
@@ -28,7 +28,7 @@ enum MailSourceProbe {
     ]
 
     nonisolated static let fallbackMembers: Set<String> = [
-        "syncProgress", "reportHTML(_:)", "body(_:onOpening:)", "addAttachment(_:to:basedOn:)", "removeAttachment(_:from:basedOn:)"
+        "liveMailSource", "reportHTML(_:)", "body(_:onOpening:)", "addAttachment(_:to:basedOn:)", "removeAttachment(_:from:basedOn:)"
     ]
 
     static func defaultsReached(by source: MailSource) async -> Set<String> {
@@ -52,6 +52,7 @@ enum MailSourceProbe {
 
         source.activate()
         source.setVisible(false)
+        _ = source.liveMailSource
 
         _ = source.accounts
         _ = source.canCompose
@@ -69,6 +70,7 @@ enum MailSourceProbe {
         ]
         _ = source.cachedFirstPage(inbox)
         _ = await source.conversation(conversation)
+        _ = await source.cachedConversation(conversation)
         _ = await source.body(message)
         _ = await source.body(message, onOpening: { _ in })
         _ = try? await source.originalHTML(message)
@@ -79,7 +81,6 @@ enum MailSourceProbe {
         _ = source.queryTokens("probe")
         _ = await source.decideLink(picture, in: message)
         _ = await source.draft(draft)
-        _ = source.syncProgress
         _ = source.status
         _ = source.badges
         _ = source.attachmentProgress(attachment)

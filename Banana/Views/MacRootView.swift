@@ -11,6 +11,9 @@ final class MacNavigator: ObservableObject {
         didSet {
             if section == .workouts, bodyPage != .workouts { bodyPage = .workouts }
             if section == .nutrition, bodyPage != .food { bodyPage = .food }
+            if oldValue == .plan, section != .plan {
+                setPanel(WorkspacePanel.afterLeavingPlan(current: workspacePanel))
+            }
         }
     }
     @Published private(set) var bodyPage: BodyPage = .workouts
@@ -20,65 +23,45 @@ final class MacNavigator: ObservableObject {
         if bodyPage != page { bodyPage = page }
     }
     @Published var showFullPlayer = false
-    @Published var showsAssistant = false {
-        didSet {
-            if showsAssistant {
-                inspectedMeeting = nil
-                showsAvailability = false
-                rightPanelCollapsed = false
-            }
-        }
-    }
+    @Published private(set) var workspacePanel: WorkspacePanel?
+    @Published private(set) var inspectedMeeting: MeetingInfo?
     @Published var showMorningBriefing = false
-    @Published var inspectedMeeting: MeetingInfo? {
-        didSet {
-            if inspectedMeeting != nil {
-                showsAvailability = false
-                showsAssistant = false
-                rightPanelCollapsed = false
-            }
-        }
-    }
-    @Published var showsAvailability = false {
-        didSet {
-            if showsAvailability {
-                inspectedMeeting = nil
-                showsAssistant = false
-                rightPanelCollapsed = false
-            } else {
-                offeredSlots = []
-            }
-        }
-    }
     @Published var offeredSlots: [DateInterval] = []
-    @Published private(set) var rightPanelCollapsed = false
 
-    private var hasRightPanel: Bool {
-        showsAssistant || showsAvailability || inspectedMeeting != nil
+    var showsAssistant: Bool { workspacePanel == .chat }
+    var showsAvailability: Bool { workspacePanel == .availability }
+    var showsDetails: Bool { workspacePanel == .details }
+
+    func setPanel(_ panel: WorkspacePanel?) {
+        guard workspacePanel != panel else { return }
+        if showsAvailability { offeredSlots = [] }
+        workspacePanel = panel
     }
 
-    var rightPanelVisible: Bool { hasRightPanel && !rightPanelCollapsed }
+    func togglePanel(_ panel: WorkspacePanel) {
+        setPanel(workspacePanel == panel ? nil : panel)
+    }
 
     func toggleAvailability() {
-        showsAvailability = !(showsAvailability && rightPanelVisible)
+        togglePanel(.availability)
     }
 
-    func toggleRightPanel() {
-        if hasRightPanel {
-            rightPanelCollapsed.toggle()
-        } else {
-            #if BANANA_AI
-            showsAssistant = true
-            #else
-            showsAvailability = true
-            #endif
-        }
+    func inspect(_ meeting: MeetingInfo, explicitly: Bool = false) {
+        inspectedMeeting = meeting
+        setPanel(WorkspacePanel.afterSelectingEvent(current: workspacePanel, explicitlyInspecting: explicitly))
+    }
+
+    func closeDetails(clearSelection: Bool = false) {
+        if clearSelection { inspectedMeeting = nil }
+        if showsDetails { setPanel(nil) }
     }
 
     private init() {
         let args = ProcessInfo.processInfo.arguments
         #if DEBUG
-        if args.contains("--open-availability") { showsAvailability = true }
+        if args.contains("--open-availability") { setPanel(.availability) }
+        if args.contains("--open-event") { inspect(.detailPreview, explicitly: true) }
+        if args.contains("--open-chat") { setPanel(.chat) }
         #endif
         if let i = args.firstIndex(of: "--mac-section"), i + 1 < args.count {
             let raw = args[i + 1]
@@ -209,25 +192,48 @@ struct MacRootView: View {
     }
 
     @ViewBuilder private var rightPanel: some View {
-        #if BANANA_AI
-        if nav.showsAssistant {
+        switch nav.workspacePanel {
+        case .chat:
+            #if BANANA_AI
             Divider()
-            AssistantView(panelClose: { nav.showsAssistant = false })
-                .frame(width: 420)
+            AssistantView(panelClose: { nav.setPanel(nil) })
+                .frame(width: 376)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("assistant.panel")
-                .transition(.move(edge: .trailing))
-        }
-        #endif
-        if let meeting = nav.inspectedMeeting {
+            #endif
+        case .details:
             Divider()
-            MacEventInspectorView(meeting: meeting)
-                .frame(width: 350)
-                .transition(.move(edge: .trailing))
-        } else if nav.showsAvailability {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Details").font(.headline)
+                    Spacer()
+                    Button { nav.closeDetails() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Close details")
+                        .accessibilityIdentifier("shell.details.close")
+                }
+                .padding(.horizontal, DS.Space.l)
+                .padding(.vertical, DS.Space.m)
+                Divider()
+                if let meeting = nav.inspectedMeeting {
+                    MacEventInspectorView(meeting: meeting)
+                        .id(meeting.id)
+                } else {
+                    Text("Select an event to see its details.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(width: 350)
+            .background(.background)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("shell.details.panel")
+        case .availability:
             Divider()
             MacAvailabilityPanel()
                 .frame(width: 340)
-                .transition(.move(edge: .trailing))
+        case nil:
+            EmptyView()
         }
     }
 
@@ -301,9 +307,10 @@ struct MacRootView: View {
                     .environment(\.whatsAppPhotoSession, MacWhatsAppAccount.shared.portraitSessionID)
                     #endif
                     .environment(\.wideShell, true)
+                    .environment(\.showsWorkspaceChat, nav.showsAssistant)
                     .overlay(alignment: .top) { ShellWideResults(section: nav.section) }
                     .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
-                        nav.showsAssistant = true
+                        nav.setPanel(.chat)
                     }
                     .onChange(of: modules.effectiveChoice, initial: true) { _, choice in
                         if !nav.section.isShown(with: choice) { nav.section = .plan }
@@ -348,11 +355,10 @@ struct MacRootView: View {
                         }
                     }
                     #endif
-                    if nav.rightPanelVisible {
-                        rightPanel
-                    }
+                    rightPanel
+                        .transition(.move(edge: .trailing))
                 }
-                .animation(.snappy(duration: 0.2), value: nav.rightPanelVisible)
+                .animation(.snappy(duration: 0.2), value: nav.workspacePanel)
 
                 #if BANANA_MODULE_PODCASTS
                 if player.currentEpisode != nil {
@@ -365,7 +371,7 @@ struct MacRootView: View {
                 #endif
             }
             .modifier(MacSharedToolbar(section: nav.section, railShown: railShown,
-                                       rightPanelVisible: nav.rightPanelVisible, toggleRightPanel: nav.toggleRightPanel))
+                                       panel: nav.workspacePanel, togglePanel: nav.togglePanel))
             #if BANANA_MODULE_PODCASTS
             .sheet(isPresented: $nav.showFullPlayer) { NowPlayingView() }
             #endif
@@ -374,7 +380,7 @@ struct MacRootView: View {
         .onChange(of: chrome.showAdd) { _, requested in
             guard requested else { return }
             chrome.showAdd = false
-            nav.showsAssistant = true
+            nav.setPanel(.chat)
         }
         .onChange(of: chrome.review) { _, section in
             guard section != nil else { return }
@@ -619,8 +625,8 @@ struct MacCommands: Commands {
             Button(ShellAssistant.isAvailable ? "Search or Ask" : "Search") { ShellSearch.shared.focusRequests.send(true) }
                 .keyboardShortcut("f", modifiers: .command)
             #if BANANA_AI
-            Button(nav.showsAssistant && nav.rightPanelVisible ? "Hide Chat" : "Show Chat") {
-                nav.showsAssistant = !(nav.showsAssistant && nav.rightPanelVisible)
+            Button(nav.showsAssistant ? "Hide Chat" : "Show Chat") {
+                nav.togglePanel(.chat)
             }
             .keyboardShortcut("j", modifiers: .command)
             #endif

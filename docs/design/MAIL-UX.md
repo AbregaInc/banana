@@ -643,8 +643,15 @@ is T16; the next conversation appears under a bar that has not moved.
 
 **T42. Next and previous by touch.** The conversation's navigation bar has an older and a
 newer button at its trailing edge, disabled at the ends of the list (T12). They act on
-nothing. A swipe along the action bar for the same thing is added only if prototype P4 shows
-it does not fight the system's back swipe.
+nothing. On iPhone and iPad the full-width reader also shows the conversation as a page
+among its neighbours, as in Gmail (the owner's request, 10 Nov 2026): a swipe left shows the next older conversation, a
+swipe right the newer one, following the finger and settling like a page; at either end it
+rubber-bands and never wraps. The queue is the list it was opened from as shown (place,
+label, search, filters, and the rows that load as he goes). A swipe that settles is T12:
+the cursor follows, the read delay starts, the direction is set, so a disposing action then
+advances the way he was swiping (T16). The left edge is Back and never a page; a pan that
+starts on content that scrolls sideways (a wide table or picture) scrolls it first. Not
+while a composer is open. The Mac keeps `J`/`K` and the buttons; no trackpad page swipe.
 
 **T43.** Pulling the list down checks for mail now (7.2).
 
@@ -1773,12 +1780,10 @@ the fallback is the slot's contents as two floating controls with no strip. If i
 hidden in a conversation, the action bar sits above it. The author sees the pictures before the
 layout is fixed (MAIL-PLAN section 8).
 
-#### 6.1.4 The status line
+#### 6.1.4 Mailbox header status
 
-One line of `DS.Mail.statusLine` under the header, in both arrangements: `StatusDot` and
-`.footnote` secondary text. It is absent when the list is live. Its texts are in 7.2; it is
-drawn by `MailStatusLine`, which with the foot card is the only view that observes the
-source's status.
+The header includes a stable slot for mail freshness and network status. Account-specific
+details live under Accounts in the mailbox title menu. See 7.1.1 and 7.2.
 
 #### 6.1.5 Selecting
 
@@ -1924,7 +1929,7 @@ below, and the Mac's is accepted when its own run has passed.
   action, a reading he asked for, or one application when the list is at rest. No SwiftUI
   container stands between the model and the host to be re-evaluated: `mail.list.renderCount`
   counts the host wrapper's body and its update call, and a window change does not raise it.
-  The status line, the foot card and the badge are separate leaf observers.
+  Header status and the badge are separate leaf observers.
 - `listApply` — taking a snapshot into the model and the window into the host — is at most
   4 ms on the main thread at 400 rows on a phone, and at most 16 ms at 2,000.
 
@@ -1964,7 +1969,7 @@ below, and the Mac's is accepted when its own run has passed.
   changed, so clearing a run is tap, tap, tap in one spot.
 - **Older and newer** are buttons in the navigation bar (`chevron.down`, `chevron.up`),
   disabled at the ends of the list. They are how a conversation is skipped without acting on
-  it. A swipe along the action bar for the same thing is added only if P4 allows (T42).
+  it. A sideways swipe on the conversation does the same (T42).
 - **Reply** replies to everyone in the conversation (to the sender alone when there is no one
   else). More lists Reply to sender and Forward; so does a press and hold.
 - **More** opens the command sheet (6.7).
@@ -3111,110 +3116,49 @@ overnight on a charger. The inbox must not wait for any of that.
 
 | Moment | The list | Says |
 |---|---|---|
-| Nothing has arrived yet (the first seconds) | Skeleton rows (6.1.1) | Status line, working dot: "Getting your newest mail…" |
-| The newest mail is here; older mail is arriving | Real rows, fully usable: read, triage, reply, search | On iOS/iPadOS, compact progress beside the list count (7.1.1). The fuller foot-card design below remains the account-detail specification. |
-| Everything is here | — | The card is gone. Nothing announces it. |
+| Nothing has arrived yet (the first seconds) | Open saved mail immediately | The mailbox header shows “Checking for new mail…” during the first check. |
+| The newest mail is here and the archive is downloading | Real rows, fully usable | Inbox → Accounts shows “Downloading older mail…” under the account doing the work. |
+| Everything is here | Real rows | The mailbox header is quiet. Accounts shows the last successful check, when known. |
 
-The foot card, after the last row of any list that would be longer if everything were here:
+Account details show a retry time or reason if the provider has paused downloading.
+Search reports its own coverage and number of matches (7.3).
 
-```
-┌──────────────────────────────────────────────────────────┐
-│ ● Downloading older mail                                 │
-│   Everything since 12 Aug is here · about 73,600 older messages to go │
-│   It downloads while Banana is open, and overnight while charging.    │
-└──────────────────────────────────────────────────────────┘
-```
+#### 7.1.1 Mailbox header status
 
-- `dsCard()`; working dot; title `.subheadline`; the two lines `.footnote`, secondary. It
-  redraws at most every ten seconds, from its own observer.
-- **The third line tells the truth for the device.** On an iPhone or iPad: "It downloads
-  while Banana is open, and overnight while charging." — never an estimate in clock time. On
-  a Mac: "Google limits how fast mail can be fetched. About 2 days to go." when the engine
-  can estimate, and the first sentence alone when it cannot.
-- **When it is paused, it says why** (`MailDownload.heldBy`), in place of the third line:
+iPhone and narrow iPad put transient mail status in the existing mailbox header. Wide iPad
+and Mac use the slot next to the mailbox title in their top bar. “Checking for new mail…”
+appears during the first or an overdue check. “Offline” reflects the device’s network state.
+If the device is online and the mailbox’s connected accounts couldn’t be reached, show
+“Couldn’t check mail”. Brief, routine checks leave the header quiet. Offline mail stays usable.
 
-| Held by | Line |
-|---|---|
-| On battery | "Paused while on battery." |
-| The device is warm | "Paused while this iPhone is warm." |
-| Low Power Mode | "Paused in Low Power Mode." |
-| Nearly full | "Paused: this iPhone is nearly full." |
-| Waiting for Wi-Fi | "Carries on when you're on Wi-Fi." |
-| Google's daily allowance spent | "Carries on tomorrow: today's download allowance from Google is used. New mail isn't affected." |
-| Google asked for a pause | "Paused for a moment: Google asked Banana to slow down." |
-| Mail is not on screen | "Carries on when Mail is open." |
+The status has a stable slot, separate from the tap targets. It has an accessible label on
+all devices and uses a symbol when there’s insufficient room for text. Compose, More and the
+first row keep their position. The list footer still reports actual page requests and offers
+Retry on failure. Search keeps its matching count and its own feedback.
 
-- Offline: "Older mail downloads when you're online. Everything since 12 Aug is here."
-- Several accounts downloading: one second line each, led by the address.
-- It is at the foot because that is where the list is incomplete: the list ends here
-  *because* older mail has not arrived. It is never a banner, a sheet, a percentage on the
-  tab, or a notification.
-
-Meanwhile: counts that may be short end in "+" (7.4); search says how much it covered (7.3);
-Places shows the account as "Downloading"; a conversation whose body has not arrived shows
-its header and snippet (6.2.5).
-
-#### 7.1.1 Mobile header progress
-
-The iOS/iPadOS list header shows sync immediately to the right of its message count. This keeps
-the feedback beside the content it describes (Proximity) and uses the native linear progress
-control (Jakob). The inbox and Compose remain usable throughout. The existing last-row loading
-state describes paging, a separate operation. It spins only for a source-confirmed pending
-remote page request. More mail being available, a declined request during a cooldown, or a
-local index reading leaves it quiet; a real failure still offers Retry.
-
-Show a percentage only when every participating mailbox has finished discovery and the local
-pending-content count is exact. Otherwise show the actual number loaded, or the checking icon
-before any content arrives. Counts are session work, not a claim about all mail on the server.
-Large queues use a lower bound, never an invented denominator. Pauses and unavailable counts
-have distinct symbols; VoiceOver reads full counts and state. At accessibility text sizes,
-compact symbols/counts preserve room for the existing actions. Completion removes the element.
-
-`MailSyncProgress` is observed only by the header leaf; progress must not invalidate the list or
-reader. Reads coalesce committed batches off the main actor, stop when no header observes, and
-use the existing pending-content indexes. There is no new timer or network request. Correctness
-tests cover unknown/lower-bound totals, completion, observer lifetime and queue eligibility;
-mobile UI tests check placement, completion and large-text Compose reachability. These checks
-do not establish physical frame or input-to-visible latency.
+The header reads account and connectivity snapshots. It publishes only a changed status and
+doesn’t query the index or observe per-message download counters.
 
 ### 7.2 How fresh the list is
 
-There is no push from Gmail to a device. Banana checks once a minute while Mail is on screen,
-when it comes forward, when asked, and in the background when the system lets it. So the list
-says when it is not live, in the status line (6.1.4), and says nothing when it is.
+Banana checks automatically when Mail comes forward and continues polling while Mail is open.
+The service receives Gmail change notifications and can wake the device when push delivery
+is available. Polling still covers delayed or missed pushes. The mailbox header only surfaces
+freshness when it matters (7.1.1).
 
-`MailStatusText.line(_ status:, accounts:, now:)` is pure, over the contract's
-`MailStatusValue` and its accounts (row 9 reads an account's `health`). The first row that
-applies:
+Accounts shows the last successful check per connected account for the current session.
+Offline status reflects the device connection, and an online provider failure is described
+as a failed check. Provider rate limits and retry details appear under the account.
 
-| # | Condition | Dot | Text |
-|---|---|---|---|
-| 1 | The device is full (`store` cannot save) | attention | "This iPhone is full · changes can't be saved" |
-| 2 | No network; messages and changes waiting | off | "Offline · 1 message and 3 changes waiting" |
-| 3 | No network; changes waiting | off | "Offline · 3 changes waiting" |
-| 4 | No network; messages waiting | off | "Offline · 1 message waiting to send" |
-| 5 | No network; nothing waiting | off | "Offline · mail as of 9:12 AM" |
-| 6 | Online, but Gmail has not answered for a minute | attention | "Can't reach Gmail since 9:12 AM" |
-| 7 | Google has told Banana to slow down, for a minute or more | working | "Google asked Banana to slow down · 3 changes waiting" — or "· catching up" when none are |
-| 8 | The store is being rebuilt | working | "Rebuilding the mail index · your mail and unsent changes are safe" |
-| 9 | An account is being compared with Gmail | working | "Checking noor@plan.example against Gmail · nothing is removed meanwhile" |
-| 10 | A check he asked for is running | working | "Checking…" |
-| 11 | That check just finished (three seconds) | ok | "Checked just now · 3 new" — or "· nothing new" |
-| 12 | A message that had waited more than a minute has just gone (five seconds) | ok | "Sent “Q3 numbers” · 2:14 PM" — after a relaunch (`MailEvent.sentLate`): "Sent “Q3 numbers” · it had been waiting since 2:02 PM" |
-| 13 | Online, changes still waiting after five seconds | working | "Sending 3 changes to Gmail" |
-| 14 | The last check was more than two minutes ago | off | "Checked 14 min ago" |
-| 15 | Otherwise | — | *no line* |
+Storage and outgoing work have their own feedback.
 
-- "as of" another day reads "mail as of Mon 9:12 AM".
-- Row 14 is what is seen coming back to the app: the list is there at once, as it was, and
-  the line says how old it is. It does not say "checking": the status value reports only a
-  check he asked for. The check that coming forward starts replaces the line within seconds.
-- Row 12 is the one row not read from those values. `MailSession` holds it for five seconds
-  when `MailEvent.sent` arrives for a draft it had seen waiting for the network for over a
-  minute, and the status line shows it when the function's own answer is row 13 or lower.
-- Pull to refresh, ⌘R and "Check mail now" all mean rows 10 and 11.
-- Brief failures and brief slow-downs are retried in silence. Rows 6 and 7 need a minute.
-- The relative time changes once a minute, from a `TimelineView` inside the status line.
+| Condition | Feedback |
+|---|---|
+| The device is full and changes cannot be saved | “This device is full · changes can’t be saved” |
+| The index is rebuilding | “Rebuilding the mail index · your mail and unsent changes are safe” |
+| Offline with outgoing messages or changes waiting | Show the queued state where the person sent the message or made the change. |
+| Changes are still waiting after five seconds online | “Sending 3 changes to Gmail” |
+| A message that waited over a minute has just gone | Show “Sent ‘Q3 numbers’ · 2:14 PM” for five seconds. A late send confirmed after relaunch can include when it started waiting. |
 
 ### 7.3 Search's scope line
 

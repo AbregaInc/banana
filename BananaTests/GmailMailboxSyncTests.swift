@@ -59,6 +59,7 @@ final class GmailMailboxSyncTests: XCTestCase {
         var finished = false
         for tick in 1...10 {
             let result = try await worker.pass(account: "a@example.com", nowMS: Int64(tick))
+            if tick == 1 { XCTAssertTrue(result.downloadingOlderMail) }
             if !result.hasMore { finished = true; break }
         }
         XCTAssertTrue(finished)
@@ -69,6 +70,7 @@ final class GmailMailboxSyncTests: XCTestCase {
         XCTAssertNil(state)
         let settled = try await worker.pass(account: "a@example.com", nowMS: 11)
         XCTAssertFalse(settled.hasMore)
+        XCTAssertFalse(settled.downloadingOlderMail)
         XCTAssertEqual(settled.checkpoint, 10)
     }
 

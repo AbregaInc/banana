@@ -59,6 +59,10 @@ struct RootView: View {
                 #endif
             } else if ProcessInfo.processInfo.arguments.contains("--morning") {
                 MorningBriefingView()
+            } else if ProcessInfo.processInfo.arguments.contains("--assistant-card-alignment") {
+                #if BANANA_AI
+                AssistantCardAlignmentPreview()
+                #endif
             } else if ProcessInfo.processInfo.arguments.contains("--ui-preview") {
                 if visibility.rendersContent {
                     mainTabs
@@ -284,6 +288,7 @@ struct RootView: View {
             gatedContent
             #endif
         }
+        .background { AppSwitcherPreview(rendersContent: visibility.rendersContent) }
         #if DEBUG
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.arguments.contains("--library-publish-regression")
@@ -332,19 +337,7 @@ struct RootView: View {
             #endif
             #endif
         }
-        .onReceive(NotificationCenter.default.publisher(for: .assistantOpenSection)) { notice in
-            guard let raw = notice.object as? String, let section = AppSection(rawValue: raw) else { return }
-            if showsSidebarSections { shell.state.tab = section }
-            else {
-                switch section {
-                case .settings: PageChrome.shared.showSettings = true
-                case .routines: PageChrome.shared.showRoutines = true
-                case .review: PageChrome.shared.review = shell.state.tab
-                case .assistant: PageChrome.shared.showAssistant = true
-                default: shell.state.tab = section
-                }
-            }
-        }
+        .onReceive(NotificationCenter.default.publisher(for: .assistantOpenSection), perform: openAssistantSection)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             ImageCache.shared.clearMemory()
         }
@@ -487,6 +480,22 @@ struct RootView: View {
         #endif
     }
 
+    private func openAssistantSection(_ notice: Notification) {
+        guard let raw = notice.object as? String, let section = AppSection(rawValue: raw) else { return }
+        if section == .assistant {
+            ShellAssistant.open()
+        } else if showsSidebarSections {
+            shell.state.tab = section
+        } else {
+            switch section {
+            case .settings: PageChrome.shared.showSettings = true
+            case .routines: PageChrome.shared.showRoutines = true
+            case .review: PageChrome.shared.review = shell.state.tab
+            default: shell.state.tab = section
+            }
+        }
+    }
+
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var showsSidebarSections: Bool {
@@ -552,6 +561,18 @@ struct RootView: View {
         }
     }
 
+    private var sidebarBodyPages: [BodyPage] {
+        BodyPage.choices(wide: true, with: modules.effectiveChoice)
+    }
+
+    private var sidebarBodyCurrent: BodyPage? {
+        currentShellPage == .body ? BodyPage(section: shell.state.tab, nutritionSection: nil, wide: true) : nil
+    }
+
+    private func openSidebarBody(_ page: BodyPage) {
+        shell.state.tab = page.section
+    }
+
     private var tabSelection: Binding<ShellTab> {
         Binding(
             get: {
@@ -589,13 +610,15 @@ struct RootView: View {
     @ViewBuilder private var mainTabs: some View {
         HStack(spacing: 0) {
             if !bottomBarShell, railShown {
-                ShellSidebar(pages: shellPages, current: currentShellPage, open: openShellPage)
+                ShellSidebar(pages: shellPages, current: currentShellPage, open: openShellPage,
+                             bodyPages: sidebarBodyPages, bodyCurrent: sidebarBodyCurrent, openBody: openSidebarBody)
                     .background(.regularMaterial)
                     .overlay(alignment: .trailing) { Divider() }
                     .transition(.move(edge: .leading))
             }
             browseTabs
         }
+        .modifier(PageChromeHost(sidebar: showsSidebarSections, inspector: !bottomBarShell))
         .onGeometryChange(for: ShellLayout.self) { ShellLayout.of(width: Double($0.size.width)) } action: { layout in
             if rootShell != layout {
                 rootShell = layout
@@ -816,11 +839,11 @@ struct RootView: View {
         #if BANANA_MODULE_NOTES
         .modifier(VoiceCaptureHost(playerOpen: showNowPlaying))
         #endif
-        .modifier(PageChromeHost(sidebar: showsSidebarSections))
         .overlay {
             if bottomBarShell {
                 if UIDevice.current.userInterfaceIdiom == .pad {
-                    ShellSidebarDrawer(pages: shellPages, current: currentShellPage, open: openShellPage)
+                    ShellSidebarDrawer(pages: shellPages, current: currentShellPage, open: openShellPage,
+                                       bodyPages: sidebarBodyPages, bodyCurrent: sidebarBodyCurrent, openBody: openSidebarBody)
                 } else {
                     ShellSwitcherOverlay(pages: shellPages, current: currentShellPage, open: openShellPage)
                 }
@@ -1027,6 +1050,8 @@ private enum ShellTab: Hashable {
 
 private struct PageChromeHost: ViewModifier {
     let sidebar: Bool
+    var inspector = false
+    @Environment(\.weekSmartStore) private var smart
     @ObservedObject private var chrome = PageChrome.shared
     @ObservedObject private var shell = ShellNavigation.shared
     @ObservedObject private var modules = ModuleStore.shared
@@ -1041,14 +1066,20 @@ private struct PageChromeHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            #if BANANA_AI
-            .sheet(isPresented: Binding(get: { (Self.reviewIsASheet || !sidebar) && chrome.showAssistant }, set: { chrome.showAssistant = $0 }), onDismiss: {
-                if let destination = chrome.assistantDestination {
-                    chrome.assistantDestination = nil
-                    AssistantWorkspace.open(destination)
+            .environment(\.showsWorkspaceChat, inspector && chrome.showAssistant)
+            .inspector(isPresented: inspectorPresentation) {
+                HStack(spacing: 0) {
+                    Divider().accessibilityHidden(true)
+                    workspacePanel
                 }
-                startPicked()
-            }) {
+                .inspectorColumnWidth(min: 320, ideal: 340, max: 420)
+            }
+            .sheet(isPresented: planPanelSheet) {
+                workspacePanel
+            }
+            #if BANANA_AI
+            .sheet(isPresented: Binding(get: { !inspector && chrome.showAssistant }, set: { if !inspector { chrome.showAssistant = $0 } }),
+                   onDismiss: assistantDidClose) {
                 AssistantView(showsDoneButton: true)
             }
             #endif
@@ -1083,12 +1114,82 @@ private struct PageChromeHost: ViewModifier {
                 chrome.showRoutines = false
                 shell.state.tab = .routines
             }
+            #if BANANA_AI
             .onChange(of: chrome.showAssistant) { _, show in
-                guard show, sidebar, !Self.reviewIsASheet else { return }
-                chrome.showAssistant = false
-                shell.state.tab = .assistant
+                if !show && inspector { assistantDidClose() }
+            }
+            #endif
+            .onChange(of: shell.state.tab) { previous, current in
+                if previous == .plan, current != .plan {
+                    setWorkspacePanel(WorkspacePanel.afterLeavingPlan(current: chrome.workspacePanel))
+                }
             }
     }
+
+    private var inspectorPresentation: Binding<Bool> {
+        Binding(get: { inspector && chrome.workspacePanel != nil }, set: { visible in
+            if inspector && !visible { setWorkspacePanel(nil) }
+        })
+    }
+
+    private var planPanelSheet: Binding<Bool> {
+        Binding(get: { !inspector && chrome.workspacePanel != nil && !chrome.showAssistant }, set: { visible in
+            if !inspector && !visible && !chrome.showAssistant { setWorkspacePanel(nil) }
+        })
+    }
+
+    private func setWorkspacePanel(_ panel: WorkspacePanel?) {
+        if chrome.workspacePanel != panel { chrome.workspacePanel = panel }
+    }
+
+    @ViewBuilder private var workspacePanel: some View {
+        switch chrome.workspacePanel {
+        case .details:
+            if let event = chrome.inspectedPlanEvent {
+                CalendarEventSheetView(sheet: event, onComplete: {
+                    Task {
+                        await smart.store?.refreshAgenda()
+                        await OccurrenceStore.shared.recompute()
+                    }
+                }, close: { setWorkspacePanel(nil) })
+                .id(event.id)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("shell.details.panel")
+            } else {
+                NavigationStack {
+                    Text("Select an event to see its details.")
+                        .foregroundStyle(.secondary)
+                        .navigationTitle("Details")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { SheetClose { setWorkspacePanel(nil) } }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("shell.details.panel")
+            }
+        case .availability:
+            AvailabilitySheet(close: { setWorkspacePanel(nil) })
+        case .chat:
+            #if BANANA_AI
+            AssistantView(panelClose: { setWorkspacePanel(nil) })
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("assistant.panel")
+            #else
+            EmptyView()
+            #endif
+        case nil:
+            EmptyView()
+        }
+    }
+
+    #if BANANA_AI
+    private func assistantDidClose() {
+        if let destination = chrome.assistantDestination {
+            chrome.assistantDestination = nil
+            AssistantWorkspace.open(destination)
+        }
+        startPicked()
+    }
+    #endif
 
     private func startPicked() {
         guard let kind = chrome.pickedAdd else { return }
@@ -1189,21 +1290,8 @@ struct PreviewNewItemSheet: ViewModifier {
 }
 #endif
 
+
 #if DEBUG && os(iOS)
-extension MeetingInfo {
-    static var detailPreview: MeetingInfo {
-        let start = Date().addingTimeInterval(3_600)
-        var meeting = MeetingInfo(start: start, end: start.addingTimeInterval(45 * 60), coordinate: nil,
-                                  address: "Chelsea Piers Fitness, 62 Chelsea Piers, New York, NY 10011",
-                                  isVirtual: false, title: "Design review with Sam",
-                                  joinURL: URL(string: "https://meet.google.com/abc-defg-hij"), platform: .meet)
-        meeting.myResponse = .needsAction
-        return meeting
-    }
-}
-
-#if DEBUG
-
 enum LaunchTiming {
     static var file: String? {
         let args = ProcessInfo.processInfo.arguments
@@ -1234,8 +1322,6 @@ enum LaunchTiming {
         }
     }
 }
-#endif
-
 #endif
 
 #if os(iOS)

@@ -16,19 +16,10 @@ struct MacEventInspectorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.l) {
-                HStack(alignment: .top, spacing: DS.Space.s) {
-                    Text(meeting.title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("mac.eventInspector.title")
-                    Spacer(minLength: DS.Space.s)
-                    Button { nav.inspectedMeeting = nil } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .iconButton()
-                    .foregroundStyle(.secondary)
-                    .help("Close (Esc)")
-                }
+                Text(meeting.title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("mac.eventInspector.title")
 
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     infoRow("clock") {
@@ -148,7 +139,7 @@ struct MacEventInspectorView: View {
                 Task {
                     await smartRef.store?.refreshAgenda()
                     await OccurrenceStore.shared.recompute()
-                    nav.inspectedMeeting = nil
+                    nav.closeDetails(clearSelection: true)
                 }
             }
         }

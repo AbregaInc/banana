@@ -237,7 +237,6 @@ final class MessagesCompositeSource: MailSource {
     }
 
     var liveMailSource: MailLiveSource? { email.liveMailSource }
-    var syncProgress: MailSyncProgress? { email.syncProgress }
 
     func activate() { email.activate() }
     func setVisible(_ visible: Bool) { email.setVisible(visible) }
@@ -314,6 +313,11 @@ final class MessagesCompositeSource: MailSource {
     func conversation(_ id: MailConversationID) async -> MailConversation? {
         guard !id.isWhatsApp else { return nil }
         return await email.conversation(id)
+    }
+
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation? {
+        guard !id.isWhatsApp else { return nil }
+        return await email.cachedConversation(id)
     }
 
     func body(_ id: MailMessageID) async -> MailBody {

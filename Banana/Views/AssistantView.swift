@@ -57,7 +57,16 @@ struct AssistantView: View {
                         .navigationBarTitleDisplayMode(.inline)
                         #endif
                         .toolbar {
-                            ToolbarItem(placement: .automatic) { conversationControls }
+                            #if os(iOS)
+                            ToolbarItem(placement: .topBarTrailing) {
+                                conversationNavigation
+                            }
+                            .sharedBackgroundVisibility(.hidden)
+                            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                            ToolbarItem(placement: .topBarTrailing) { conversationOptions }
+                            #else
+                            ToolbarItem(placement: .primaryAction) { desktopConversationControls }
+                            #endif
                             if showsDoneButton {
                                 SheetClose { dismiss() }
                             }
@@ -78,6 +87,11 @@ struct AssistantView: View {
                             }
                         } label: {
                             HStack {
+                                if conversation.isBranch == true {
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel("Branched chat")
+                                }
                                 Text(conversation.title).lineLimit(2)
                                 Spacer()
                                 if conversation.id == assistant.selected { Image(systemName: "checkmark") }
@@ -131,7 +145,12 @@ struct AssistantView: View {
             assistant.activate()
             let opensDirectly = PageChrome.shared.agentPrefill == nil
             consumeShellPrompt()
-            if (opensDirectly && (showsDoneButton && assistant.messages.isEmpty || panelClose != nil)) || eventContext != nil {
+            #if os(macOS)
+            let focusesPanelComposer = panelClose != nil
+            #else
+            let focusesPanelComposer = false
+            #endif
+            if (opensDirectly && (showsDoneButton && assistant.messages.isEmpty || focusesPanelComposer)) || eventContext != nil {
                 composerFocused = true
             }
             #if DEBUG
@@ -139,11 +158,9 @@ struct AssistantView: View {
             await AssistantLifecycleVerification.runIfRequested(assistant)
             #endif
         }
-        #if os(macOS)
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
             if panelClose != nil { consumeShellPrompt() }
         }
-        #endif
         .onChange(of: assistant.historyOwner) { _, _ in resetComposer() }
         .onChange(of: assistant.selected) { old, _ in
             if old == nil {
@@ -175,24 +192,80 @@ struct AssistantView: View {
         restoreDraft()
     }
 
-    private var conversationControls: some View {
-        Menu {
-            if !assistant.messages.isEmpty || hasObject || !composerText.wrappedValue.isEmpty {
-                Button("New conversation", systemImage: "square.and.pencil") {
-                    Task {
-                        await assistant.newConversation()
-                        composerFocused = true
-                    }
-                }
-                .disabled(assistant.busy || assistant.sending)
-                .accessibilityIdentifier("assistant.new")
+    private var conversationActionsDisabled: Bool {
+        assistant.busy || assistant.sending || assistant.changingConversation
+    }
+
+    private var historyButton: some View {
+        Button { showingConversations = true } label: {
+            conversationLabel("History", icon: "clock.arrow.circlepath")
+        }
+        .disabled(conversationActionsDisabled)
+        .accessibilityIdentifier("assistant.conversations")
+    }
+
+    private var newButton: some View {
+        Button {
+            guard !assistant.messages.isEmpty || hasObject || eventContext != nil || !composerText.wrappedValue.isEmpty else {
+                composerFocused = true
+                return
             }
-            Button("Conversations", systemImage: "clock.arrow.circlepath") { showingConversations = true }
-                .disabled(assistant.busy || assistant.sending)
-                .accessibilityIdentifier("assistant.conversations")
-            Divider()
+            Task {
+                if await assistant.newConversation() { composerFocused = true }
+            }
+        } label: {
+            conversationLabel("New", icon: "square.and.pencil")
+        }
+        .disabled(conversationActionsDisabled)
+        .foregroundStyle(.primary)
+        .accessibilityLabel("New chat")
+        .accessibilityIdentifier("assistant.new")
+    }
+
+    private func conversationLabel(_ title: LocalizedStringKey, icon: String) -> some View {
+        HStack(spacing: DS.Space.xs) {
+            Image(systemName: icon)
+            Text(title)
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, DS.Space.s)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #else
+        .frame(minHeight: 36)
+        #endif
+        .contentShape(Rectangle())
+    }
+
+    private var conversationNavigation: some View {
+        HStack(spacing: 0) {
+            historyButton
+            newButton
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    #if os(macOS)
+    private var desktopConversationControls: some View {
+        HStack(spacing: DS.Space.s) {
+            conversationNavigation
+            conversationOptions
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+    }
+    #endif
+
+    private var conversationOptions: some View {
+        #if os(macOS)
+        let controlSize: CGFloat? = panelControlSize
+        #else
+        let controlSize: CGFloat? = panelClose != nil ? panelControlSize : nil
+        #endif
+        return Menu {
             Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
-                .disabled(assistant.busy || !assistant.available || assistant.messages.isEmpty)
+                .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             if !assistant.isDiagnostic && assistant.isDesktopPaired {
                 Menu("Answer on", systemImage: assistant.usesDesktopPeer ? "desktopcomputer" : "iphone") {
@@ -215,29 +288,59 @@ struct AssistantView: View {
                         }
                     }
                 }
-                .disabled(assistant.busy || assistant.sending)
+                .disabled(conversationActionsDisabled)
                 .accessibilityIdentifier("assistant.model.location")
             }
             #endif
             ReportProblemMenuItem()
-        } label: { Image(systemName: "ellipsis") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: controlSize, height: controlSize)
+                .contentShape(Rectangle())
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        #endif
         .accessibilityLabel("Conversation options")
         .accessibilityIdentifier("assistant.options")
+    }
+
+    private var panelControlSize: CGFloat {
+        #if os(macOS)
+        36
+        #else
+        44
+        #endif
     }
 
     private var assistantContent: some View {
         VStack(spacing: 0) {
             if let panelClose {
-                HStack(spacing: 12) {
-                    Text("Banana").font(.headline)
-                    Spacer()
-                    conversationControls
-                    Button(action: panelClose) { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close chat")
-                        .accessibilityIdentifier("assistant.panel.close")
+                HStack(spacing: DS.Space.xs) {
+                    Text("Chat")
+                        .font(.headline)
+                        .fixedSize()
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    #if os(macOS)
+                    desktopConversationControls
+                    #else
+                    conversationNavigation
+                    conversationOptions
+                    #endif
+                    Button(action: panelClose) {
+                        Image(systemName: "xmark")
+                            .frame(width: panelControlSize, height: panelControlSize)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Close chat")
+                    .accessibilityIdentifier("assistant.panel.close")
                 }
                 .buttonStyle(.borderless)
-                .padding(16)
+                .padding(.horizontal, DS.Space.m)
+                .padding(.vertical, DS.Space.s)
                 Divider()
             }
             ScrollViewReader { proxy in
@@ -248,7 +351,7 @@ struct AssistantView: View {
                 .defaultScrollAnchor(hasObject ? nil : .bottom, for: .initialOffset)
                 .accessibilityIdentifier("assistant.messages")
                 .scrollDismissesKeyboard(.interactively)
-                .background(DS.Palette.page)
+                .background(conversationBackground)
                 .onChange(of: assistant.messages.last?.id) { _, id in
                     if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
                 }
@@ -267,8 +370,28 @@ struct AssistantView: View {
             #if os(iOS)
             .toastHost()
             #endif
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    #if os(iOS)
+                    if panelClose != nil { Divider() }
+                    #endif
+                    composer
+                }
+            }
         }
+        .background {
+            #if os(iOS)
+            if panelClose != nil { conversationBackground }
+            #endif
+        }
+    }
+
+    private var conversationBackground: Color {
+        #if os(iOS)
+        panelClose != nil ? Color(.secondarySystemGroupedBackground) : DS.Palette.page
+        #else
+        DS.Palette.page
+        #endif
     }
 
     private var composer: some View {
@@ -314,7 +437,7 @@ struct AssistantView: View {
         .padding(.vertical, DS.Space.s)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
-        .background(DS.Palette.page)
+        .background(conversationBackground)
     }
 
     static func settled(_ activity: String) -> String {
@@ -370,7 +493,7 @@ struct AssistantView: View {
         VStack(alignment: .leading, spacing: 20) { workspaceContent }
             .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         #else
-        if hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
+        if panelClose == nil && hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 20) { objectContent(showsRequest: false) }
                     .frame(maxWidth: 640, alignment: .leading)
@@ -494,15 +617,23 @@ struct AssistantView: View {
                     Label("Couldn’t finish", systemImage: "exclamationmark.circle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(DS.Palette.danger)
+                        .accessibilityIdentifier("assistant.message.error")
                     Text(message.text)
                         .textSelection(.enabled)
                 } else {
                     AssistantReplyText(message.text)
-                    if message.role == "assistant" { AnswerRating(messageID: message.id) }
+                        .accessibilityIdentifier("assistant.message.\(message.role)")
+                    if message.role == "assistant" {
+                        AnswerRating(messageID: message.id, canBranch: message.canBranch == true,
+                                     branchDisabled: conversationActionsDisabled) {
+                            Task {
+                                if await assistant.branchConversation(from: message.id) { composerFocused = true }
+                            }
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("assistant.message.\(message.role)")
         }
     }
 
@@ -544,7 +675,7 @@ struct AssistantView: View {
     }
 
     private func submitPendingQuestion() {
-        guard let text = pendingQuestion, assistant.selected != nil, assistant.available, !assistant.busy, !assistant.sending else { return }
+        guard let text = pendingQuestion, assistant.selected != nil, assistant.available, !conversationActionsDisabled else { return }
         pendingQuestion = nil
         let owner = assistant.historyOwner, selection = assistant.selected
         Task {

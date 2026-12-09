@@ -6,6 +6,7 @@ import AppKit
 #endif
 
 struct AvailabilitySheet: View {
+    var close: (() -> Void)? = nil
     @ObservedObject private var store = OccurrenceStore.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -102,7 +103,9 @@ struct AvailabilitySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        if let close { close() } else { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     #if os(iOS)
@@ -180,7 +183,7 @@ struct MacAvailabilityPanel: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button { nav.showsAvailability = false } label: {
+                Button { nav.setPanel(nil) } label: {
                     Image(systemName: "xmark")
                 }
                 .iconButton()
@@ -254,7 +257,7 @@ struct MacAvailabilityPanel: View {
             Divider()
 
             HStack(spacing: DS.Space.s) {
-                Button("Close") { nav.showsAvailability = false }
+                Button("Close") { nav.setPanel(nil) }
                     .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                 Spacer()

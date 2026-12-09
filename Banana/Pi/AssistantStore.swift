@@ -14,6 +14,7 @@ struct AssistantMessage: Decodable, Identifiable, Equatable, ReportConversationM
     var text: String
     var agenda: AssistantAgenda? = nil
     var card: AssistantCard? = nil
+    var canBranch: Bool? = nil
 }
 
 struct AssistantAgenda: Decodable, Equatable {
@@ -71,6 +72,7 @@ struct AssistantAgenda: Decodable, Equatable {
 struct AssistantConversation: Decodable, Identifiable, Equatable {
     var id: String
     var title: String
+    var isBranch: Bool? = nil
 }
 struct AssistantAvailability: Decodable {
     var available: Bool
@@ -131,6 +133,7 @@ final class AssistantStore: ObservableObject {
     @Published private(set) var selected: String?
     @Published private(set) var busy = false
     @Published private(set) var sending = false
+    @Published private(set) var changingConversation = false
     @Published private(set) var available = false
     @Published private(set) var loadingLocalModel = false
     @Published private(set) var availabilityReason = "Checking Apple Intelligence…"
@@ -609,7 +612,7 @@ final class AssistantStore: ObservableObject {
     }
 
     private func refreshHostIfIdle() {
-        guard refreshHostPending, active, !busy, !sending, !retryingInput, host?.hasPendingRequests != true,
+        guard refreshHostPending, active, !busy, !sending, !changingConversation, !retryingInput, host?.hasPendingRequests != true,
               !FileManager.default.fileExists(atPath: pendingURL.path) else { return }
         refreshHostPending = false
         setActive(true)
@@ -803,7 +806,7 @@ final class AssistantStore: ObservableObject {
     }
 
     func send(_ text: String) async -> Bool {
-        guard active, available, !sending, !busy, let selected else { return false }
+        guard active, available, !sending, !busy, !changingConversation, let selected else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let generation = historyGeneration
@@ -880,8 +883,40 @@ final class AssistantStore: ObservableObject {
         return list[list.count - 1 - index]
     }
 
-    func newConversation() async { AssistantStreamingState.shared.clear(); await perform("new") }
-    func select(_ id: String) async { AssistantStreamingState.shared.clear(); await perform("select", ["id": id]) }
+    @discardableResult
+    func newConversation() async -> Bool { await changeConversation("new") }
+
+    func branchConversation(from messageID: String) async -> Bool {
+        guard let selected else { return false }
+        return await changeConversation("branchReply", ["conversationId": selected, "messageId": messageID])
+    }
+
+    private func changeConversation(_ operation: String, _ payload: [String: Any] = [:]) async -> Bool {
+        guard !changingConversation, !sending, !busy else { return false }
+        let generation = historyGeneration
+        changingConversation = true
+        error = nil
+        AssistantStreamingState.shared.clear()
+        defer {
+            if historyGeneration == generation {
+                changingConversation = false
+                refreshHostIfIdle()
+            }
+        }
+        do {
+            _ = try await call(operation, payload)
+            return historyGeneration == generation
+        } catch {
+            if historyGeneration == generation { self.error = Self.message(error) }
+            return false
+        }
+    }
+
+    func select(_ id: String) async {
+        guard !changingConversation else { return }
+        AssistantStreamingState.shared.clear()
+        await perform("select", ["id": id])
+    }
     func stop() async { AssistantStreamingState.shared.clear(); await perform("stop") }
     func loadEarlier() async { await perform("earlier") }
     func loadMoreConversations() async { await perform("moreConversations") }
@@ -923,6 +958,7 @@ final class AssistantStore: ObservableObject {
         active = false
         busy = false
         sending = false
+        changingConversation = false
         retryingInput = false
         selected = nil
         messages = []

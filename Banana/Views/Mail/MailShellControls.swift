@@ -3,6 +3,81 @@ import SwiftUI
 
 struct MailPlaceTitleMenu: View {
     let session: MailSession
+    let font: Font?
+    @ObservedObject var navigation: MailNavigation
+    @State private var accounts: [MailAccount] = []
+    @State private var observation: MailObservation?
+
+    init(session: MailSession, font: Font? = nil) {
+        self.session = session
+        self.font = font
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+    }
+
+    var body: some View {
+        let title = MailPlacesModel.title(of: navigation.scope)
+        Group {
+            if let font {
+                Menu { items } label: {
+                    HStack(spacing: DS.Space.xs) {
+                        Text(title).font(font).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MailID.placeMenu)
+            } else {
+                PageTitleMenu(title: title, identifier: MailID.placeMenu, fitLabel: isSearch) { items }
+            }
+        }
+        .onAppear {
+            if observation == nil, showsAccounts {
+                observation = session.source.observeAccounts { if $0 != accounts { accounts = $0 } }
+            }
+        }
+        .onDisappear { observation?.cancel(); observation = nil }
+    }
+
+    private var isSearch: Bool {
+        if case .search = navigation.scope.place { return true }
+        return false
+    }
+
+    private var showsAccounts: Bool {
+        if session.source.liveMailSource != nil { return true }
+        #if DEBUG
+        return (session.source as? MailFixtureSource)?.syncFixture != nil
+        #else
+        return false
+        #endif
+    }
+
+    @ViewBuilder private var items: some View {
+        if case .search(let expression) = navigation.scope.place {
+            MailEditSearchButton(expression: expression)
+        }
+        ForEach(MailPlacesModel.all) { place in
+            Button { session.show(place.mailbox) } label: {
+                Label(place.title, systemImage: place.mailbox == navigation.scope.mailbox ? "checkmark" : place.symbol)
+            }
+        }
+        if showsAccounts {
+            Menu {
+                MailAccountsMenuItems(source: session.source, accounts: accounts)
+            } label: {
+                Label("Accounts", systemImage: "person.crop.circle")
+            }
+            .accessibilityIdentifier("mail.accounts")
+        }
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        Divider()
+        MessagesFilterMenuItems(session: session, scope: navigation.scope)
+        #endif
+    }
+}
+
+struct MailShellHeaderStatus: View {
+    let session: MailSession
     @ObservedObject var navigation: MailNavigation
 
     init(session: MailSession) {
@@ -11,28 +86,7 @@ struct MailPlaceTitleMenu: View {
     }
 
     var body: some View {
-        PageTitleMenu(title: MailPlacesModel.title(of: navigation.scope), identifier: MailID.placeMenu) {
-            if case .search(let expression) = navigation.scope.place {
-                MailEditSearchButton(expression: expression)
-            }
-            ForEach(MailPlacesModel.all) { place in
-                Button { session.show(place.mailbox) } label: {
-                    Label(place.title, systemImage: place.mailbox == navigation.scope.mailbox ? "checkmark" : place.symbol)
-                }
-            }
-            if let source = session.source.liveMailSource {
-                Menu {
-                    MailAccountsMenuItems(source: source, accounts: source.accounts)
-                } label: {
-                    Label("Accounts", systemImage: "person.crop.circle")
-                }
-                .accessibilityIdentifier("mail.accounts")
-            }
-            #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            Divider()
-            MessagesFilterMenuItems(session: session, scope: navigation.scope)
-            #endif
-        }
+        MailHeaderSyncStatus(source: session.source, scope: navigation.scope, alignment: .leading)
     }
 }
 
@@ -161,16 +215,20 @@ private struct MessagesShellInboxControls: View {
 
 struct MailShellTopRow: View {
     let session: MailSession
+    let scope: MailScope
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            MailPlaceTitleMenu(session: session)
-            MailFeedCount(feed: session.feed)
-            if let progress = session.source.syncProgress { MailHeaderSyncProgress(progress: progress) }
-            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            MessagesShellInboxControls(navigation: session.navigation)
-            #endif
-            Spacer(minLength: DS.Space.m)
+            if case .search = scope.place {
+                MailSearchHeading(feed: session.feed) { MailPlaceTitleMenu(session: session) }
+                Spacer(minLength: DS.Space.m)
+            } else {
+                MailPlaceTitleMenu(session: session)
+                MailHeaderSyncStatus(source: session.source, scope: scope)
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                MessagesShellInboxControls(navigation: session.navigation)
+                #endif
+            }
             MailActionsMenu(session: session)
                 .font(.title3)
                 .frame(width: 44, height: 44)
@@ -185,23 +243,15 @@ struct MailShellTopRow: View {
     }
 }
 
-private struct MailFeedCount: View {
-    @ObservedObject var feed: MailListFeed
-
-    var body: some View {
-        if feed.shown.hasDelivered {
-            Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
-                .font(.title3).monospacedDigit().foregroundStyle(.secondary)
-                .accessibilityIdentifier(MailID.listCount)
-        }
-    }
-}
-
 struct MailWideTopRow: View {
     let session: MailSession
 
     var body: some View {
         HStack(spacing: DS.Space.m) {
+            ShellRailToggle()
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
             MailPlaceTitleMenu(session: session)
                 .padding(.horizontal, DS.Space.s)
                 .frame(minHeight: 44)
@@ -209,7 +259,7 @@ struct MailWideTopRow: View {
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             MessagesWideInboxControls(session: session, navigation: session.navigation)
             #endif
-            Spacer(minLength: DS.Space.m)
+            MailShellHeaderStatus(session: session)
             ShellToolbarField()
             if ShellAssistant.isAvailable {
                 ShellAIButton()

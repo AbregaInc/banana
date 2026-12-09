@@ -409,12 +409,40 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertGreaterThan(Int(count.label) ?? 0, 5, count.label)
         let place = any(app, "mail.list.placeMenu")
         XCTAssertTrue(place.label.contains("“the”"), place.label)
+        XCTAssertLessThanOrEqual(place.frame.maxX, count.frame.minX + 1)
+        XCTAssertGreaterThan(count.frame.midY, place.frame.midY)
+        XCTAssertLessThan(count.frame.midY, place.frame.maxY)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Mail query and result count"
+        capture.lifetime = .keepAlways
+        add(capture)
         place.tap()
         let edit = app.buttons["Edit search"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 3), app.debugDescription)
         edit.tap()
         XCTAssertTrue(any(app, "shell.hit.mail").waitForExistence(timeout: 5), "the field opens on the same words")
         XCTAssertEqual(field.value as? String, "the")
+    }
+
+    func testLongMailSearchKeepsItsCountAndActionsVisibleAtLargeText() throws {
+        let query = "Checking whether the September client review can move to next week"
+        let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-search", query,
+                              "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let place = any(app, MailID.placeMenu)
+        let count = any(app, MailID.listCount)
+        let close = app.buttons["mail.search.close"]
+        let compose = app.buttons[MailID.compose]
+        XCTAssertTrue(count.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(place.label.contains(query))
+        XCTAssertGreaterThanOrEqual(count.frame.minY, place.frame.maxY - 1)
+        XCTAssertLessThanOrEqual(count.frame.maxX, close.frame.minX)
+        XCTAssertTrue(close.isHittable && compose.isHittable)
+        XCTAssertGreaterThanOrEqual(close.frame.width, 44)
+        XCTAssertLessThanOrEqual(close.frame.maxX, compose.frame.minX)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Long Mail query at large text"
+        capture.lifetime = .keepAlways
+        add(capture)
     }
 
     func testAnEmailFoundByItsAttachmentSaysWhereTheWordsAre() throws {

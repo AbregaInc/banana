@@ -117,7 +117,6 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         let input = app.descendants(matching: .any)["assistant.input"].firstMatch
         let field = app.textFields["shell.field"]
         let entry = app.buttons["shell.ai"]
-        let options = app.buttons["assistant.options"]
         let close = app.buttons["sheet.close"].firstMatch
 
         XCTContext.runActivity(named: "Open Banana directly and send a question") { _ in
@@ -135,12 +134,10 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         XCTContext.runActivity(named: "Start a new chat and reopen its predecessor") { _ in
             input.tap()
             input.typeText("Unfinished question")
-            options.tap()
             app.buttons["assistant.new"].tap()
             let reply = app.staticTexts["Tomorrow’s sample calendar has Design sync, Dentist, and Board prep."]
             XCTAssertTrue(waitUntil(timeout: 10) { !reply.exists })
             XCTAssertNotEqual(input.value as? String, "Unfinished question")
-            options.tap()
             app.buttons["assistant.conversations"].tap()
             let original = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] %@", "What is on my calendar")).firstMatch
             XCTAssertTrue(original.waitForExistence(timeout: 10), app.debugDescription)
@@ -220,6 +217,31 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
             XCTAssertTrue(app.buttons["event.save"].exists)
             app.buttons["Cancel"].firstMatch.tap()
         }
+    }
+
+    func testResultCardPlacesSummaryBelowAWrappingTitle() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--assistant-card-alignment", "--disable-icloud"]
+        app.launch()
+        let title = app.staticTexts["Tasks"]
+        let summary = app.staticTexts["3 open"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(summary.exists)
+        XCTAssertGreaterThan(summary.frame.midY, title.frame.midY)
+        XCTAssertLessThan(summary.frame.midY, title.frame.maxY)
+
+        let wrapped = app.staticTexts["Tasks to finish before the end of the week"]
+        let wrappedSummary = app.staticTexts["6 · 2 overdue"]
+        XCTAssertTrue(wrapped.exists && wrappedSummary.exists, app.debugDescription)
+        XCTAssertGreaterThanOrEqual(wrappedSummary.frame.minY, wrapped.frame.maxY)
+        XCTAssertEqual(wrappedSummary.frame.minX, wrapped.frame.minX, accuracy: 1)
+        let actions = app.buttons.matching(NSPredicate(format: "label == %@", "Open Plan"))
+        XCTAssertEqual(actions.count, 2)
+        XCTAssertEqual(actions.element(boundBy: 0).frame.midX, actions.element(boundBy: 1).frame.midX, accuracy: 1)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Assistant card heading alignment"
+        capture.lifetime = .keepAlways
+        add(capture)
     }
 
     func testFreeTimeQuestionOpensAnEventDraft() {
@@ -379,16 +401,50 @@ final class AssistantUITest: XCTestCase {
         _ = launch(reset: false)
         XCTAssertTrue(app.staticTexts["Local reply: Hello Pi"].waitForExistence(timeout: 15))
         XCTAssertEqual(app.staticTexts.matching(identifier: "Local reply: Hello Pi").count, 1)
-        app.buttons["assistant.options"].tap()
         app.buttons["assistant.new"].tap()
         XCTAssertTrue(waitUntil { !app.staticTexts["Local reply: Hello Pi"].exists })
         send("Another conversation", in: app)
         XCTAssertTrue(app.staticTexts["Local reply: Another conversation"].waitForExistence(timeout: 15))
-        app.buttons["assistant.options"].tap()
         app.buttons["assistant.conversations"].tap()
         let original = app.buttons["assistant.conversation.1"]
         XCTAssertTrue(original.waitForExistence(timeout: 5)); original.tap()
         XCTAssertTrue(app.staticTexts["Local reply: Hello Pi"].waitForExistence(timeout: 10))
+    }
+    func testBranchFromAnEarlierReplyKeepsTheOriginalChat() {
+        let app = launch()
+        let first = app.staticTexts["Local reply: First question"]
+        let later = app.staticTexts["Local reply: Later question"]
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        let new = app.buttons["assistant.new"]
+        let history = app.buttons["assistant.conversations"]
+        let branches = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "assistant.branch."))
+        XCTAssertTrue(new.isHittable)
+        XCTAssertTrue(history.isHittable)
+        let newFrame = new.frame
+        XCTAssertGreaterThan(newFrame.width, 54)
+        XCTAssertGreaterThan(history.frame.width, 65)
+
+        send("First question", in: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        send("Later question", in: app)
+        XCTAssertTrue(later.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitUntil { branches.count == 2 && branches.firstMatch.isEnabled })
+        input.tap()
+        input.typeText("Draft in original")
+        branches.firstMatch.tap()
+        XCTAssertTrue(waitUntil { first.exists && !later.exists && input.value as? String != "Draft in original" })
+        XCTAssertEqual(new.frame, newFrame)
+        capture("Chat controls after starting a branch", in: app)
+
+        send("Branch follow-up", in: app)
+        XCTAssertTrue(app.staticTexts["Local reply: Branch follow-up"].waitForExistence(timeout: 15))
+        history.tap()
+        let original = app.buttons["assistant.conversation.1"]
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        original.tap()
+        XCTAssertTrue(later.waitForExistence(timeout: 10))
+        XCTAssertEqual(input.value as? String, "Draft in original")
+        XCTAssertFalse(app.staticTexts["Local reply: Branch follow-up"].exists)
     }
     func testAssistantOpensThroughTheAppShell() {
         let app = XCUIApplication()
@@ -502,7 +558,6 @@ final class AssistantUITest: XCTestCase {
         XCTAssertTrue(chart.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertEqual(app.switches["assistant.nutrition.weekdays"].value as? String, "1")
         XCTAssertEqual(app.switches["assistant.nutrition.compare"].value as? String, "1")
-        app.buttons["assistant.options"].tap()
         app.buttons["assistant.new"].tap()
         XCTAssertTrue(waitUntil { !chart.exists })
     }
@@ -523,7 +578,6 @@ final class AssistantUITest: XCTestCase {
         openSampleData(in: app)
         app.buttons["Load sample meal history"].tap()
         XCTAssertEqual(count.label, loaded)
-        app.buttons["assistant.options"].tap()
         app.buttons["assistant.new"].tap()
         let explore = app.buttons["assistant.samples.explore"]
         XCTAssertTrue(explore.waitForExistence(timeout: 10), app.debugDescription)

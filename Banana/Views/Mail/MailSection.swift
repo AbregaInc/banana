@@ -72,7 +72,10 @@ struct MailSection: View {
         #if os(macOS)
         .macToolbarLeading {
             if let session = application.session {
-                MailPlaceTitleMenu(session: session)
+                HStack(spacing: DS.Space.s) {
+                    MailPlaceTitleMenu(session: session)
+                    MailShellHeaderStatus(session: session)
+                }
             } else {
                 PageTitleText(title: AppSection.mail.title)
             }
@@ -109,29 +112,58 @@ final class MailAccountActions: ObservableObject {
 }
 
 struct MailAccountsMenuItems: View {
-    let source: MailLiveSource
+    let source: any MailSource
     let accounts: [MailAccount]
 
     var body: some View {
+        let live = source.liveMailSource
+        let isOnline = live != nil ? NetworkMonitor.shared.isOnline : source.status.value.isOnline
         ForEach(accounts, id: \.id) { account in
             Section(account.id) {
                 if account.state != .connected {
-                    Button("Connect") { MailAccountActions.shared.allow(account.id, source: source) }
+                    if let live {
+                        Button("Connect") { MailAccountActions.shared.allow(account.id, source: live) }
+                    }
                 } else {
-                    Text("Connected")
+                    if let lastSync = account.lastSyncAt {
+                        let date = lastSync.formatted(
+                            date: Calendar.current.isDateInToday(lastSync) ? .omitted : .abbreviated,
+                            time: .shortened)
+                        Text("Last checked " + date)
+                    } else {
+                        Text("Connected")
+                    }
+                    if let text = statusText(account, isOnline: isOnline) { Text(text) }
                     #if os(macOS) && BANANA_AI
-                    MailOvernightDraftToggle(account: account.id)
+                    if live != nil { MailOvernightDraftToggle(account: account.id) }
                     #endif
-                    if let text = MailConnectionBar.healthText(account.health) { Text(text) }
                 }
             }
         }
-        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        MessagesAddAccountMenu(source: source)
-        #else
-        Button("Add account") { MailAccountActions.shared.add(source: source) }
-        #endif
-        Button("Check mail") { source.checkNow() }
+        if let live {
+            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            MessagesAddAccountMenu(source: live)
+            #else
+            Button("Add account") { MailAccountActions.shared.add(source: live) }
+            #endif
+            Button("Check mail") { live.checkNow() }
+        }
+    }
+
+    private func statusText(_ account: MailAccount, isOnline: Bool) -> String? {
+        if !isOnline { return account.downloadingOlderMail ? "Older mail downloads when you’re online" : "Offline" }
+        switch account.health {
+        case .offline: return "Couldn’t check mail · retrying automatically"
+        case .limited(let date): return "Google limit · retry after " + date.formatted(date: .omitted, time: .shortened)
+        case .bytesSpent(let date): return "Download budget reached · resumes " + date.formatted(date: .abbreviated, time: .shortened)
+        case .apiDisabled: return "Gmail API is disabled for this Google project"
+        case .notAllowedByAdmin: return "Gmail access is blocked by your organization"
+        case .wrongAccount: return "Google returned a different account · reconnect required"
+        case .live, .firstSync, .catchingUp, .checking:
+            if account.checkingForNewMail { return MailHeaderStatus.checking.title }
+            if account.downloadingOlderMail { return "Downloading older mail…" }
+            return nil
+        }
     }
 }
 
@@ -183,20 +215,6 @@ private struct MailConnectionBar: View {
         .padding(.horizontal).padding(.vertical, bottomBarShell ? 0 : 8)
         .onAppear { observation = source.observeAccounts { accounts = $0 } }
         .onDisappear { observation?.cancel(); observation = nil }
-    }
-
-    static func healthText(_ health: MailSyncHealth) -> String? {
-        switch health {
-        case .live: return nil
-        case .firstSync, .catchingUp: return "Downloading and syncing mail…"
-        case .checking: return "Checking saved mail against Gmail…"
-        case .offline: return "Sync couldn’t finish · retrying automatically"
-        case .limited(let date): return "Google limit · retry after " + date.formatted(date: .omitted, time: .shortened)
-        case .bytesSpent(let date): return "Download budget reached · resumes " + date.formatted(date: .abbreviated, time: .shortened)
-        case .apiDisabled: return "Gmail API is disabled for this Google project"
-        case .notAllowedByAdmin: return "Gmail access is blocked by your organization"
-        case .wrongAccount: return "Google returned a different account · reconnect required"
-        }
     }
 }
 
@@ -328,6 +346,7 @@ private struct MailScreen: View {
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.showsWorkspaceChat) private var showsWorkspaceChat
     #if os(iOS)
     @Environment(\.sectionInFront) private var sectionInFront
     #endif
@@ -351,7 +370,7 @@ private struct MailScreen: View {
         GeometryReader { proxy in
             let arrangement = MailArrangement.choose(width: proxy.size.width,
                                                      wantsPane: navigation.showsPane,
-                                                     wantsDetails: navigation.showsDetails && !bottomBarShell,
+                                                     wantsDetails: navigation.showsDetails && !bottomBarShell && !showsWorkspaceChat,
                                                      controlColumn: !(bottomBarShell || wideShell),
                                                      accessibilityText: textSize.isAccessibilitySize)
             ZStack {
@@ -364,17 +383,31 @@ private struct MailScreen: View {
                         .id(whatsAppID)
                         .background(Color.mailBackground)
                 } else if let reader = navigation.reader {
+                    #if os(iOS)
+                    MailConversationScreen(session: session, reader: reader,
+                                           inlineComposer: !arrangement.isCompact)
+                        .background(Color.mailBackground)
+                        .modifier(MailEdgeBack(session: session))
+                    #else
                     MailConversationScreen(session: session, reader: reader,
                                            inlineComposer: !arrangement.isCompact)
                         .id(reader.id)
                         .background(Color.mailBackground)
+                    #endif
                 }
                 #else
                 if let reader = navigation.reader {
+                    #if os(iOS)
+                    MailConversationScreen(session: session, reader: reader,
+                                           inlineComposer: !arrangement.isCompact)
+                        .background(Color.mailBackground)
+                        .modifier(MailEdgeBack(session: session))
+                    #else
                     MailConversationScreen(session: session, reader: reader,
                                            inlineComposer: !arrangement.isCompact)
                         .id(reader.id)
                         .background(Color.mailBackground)
+                    #endif
                 }
                 #endif
             }
@@ -501,7 +534,7 @@ private struct MailColumns: View {
         VStack(spacing: 0) {
             if session.isSample && !bottomBarShell && !wideShell { MailSampleNote(); MailDivider(axis: .horizontal) }
             #if os(iOS)
-            if bottomBarShell && arrangement.showsPane { MailShellTopRow(session: session) }
+            if bottomBarShell && arrangement.showsPane { MailShellTopRow(session: session, scope: scope) }
             #endif
             HStack(spacing: 0) {
                 if arrangement.showsControl {

@@ -67,6 +67,8 @@ struct DateLine<Trailing: View>: View {
     let step: (Int) -> Void
     let toCurrent: () -> Void
     @ViewBuilder var trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .subheadline) private var accessibleHeight: CGFloat = 44
     #if os(macOS)
     @Environment(\.wideShell) private var wideShell
     #endif
@@ -120,14 +122,7 @@ struct DateLine<Trailing: View>: View {
             arrow("chevron.left", "Previous \(unit)") { step(-1) }
 
             HStack(spacing: 6) {
-                Text(words.name)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                if let dates = words.dates {
-                    Text(dates)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                periodLabel(name: words.name, dates: words.dates)
                 if loading {
                     ProgressView().controlSize(.mini)
                 }
@@ -152,7 +147,7 @@ struct DateLine<Trailing: View>: View {
                 .disabled(!canGoForward)
         }
         .padding(.horizontal, 8)
-        .frame(height: 44)
+        .frame(minHeight: textSize.isAccessibilitySize ? max(44, accessibleHeight) : 44)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 24).onEnded { value in
             let horizontal = value.translation.width
@@ -160,6 +155,30 @@ struct DateLine<Trailing: View>: View {
             let delta = DateLineWording.step(forSwipe: horizontal)
             if delta < 0 || canGoForward { step(delta) }
         })
+    }
+
+    @ViewBuilder
+    private func periodLabel(name: String, dates: String?) -> some View {
+        let title = Text(name)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+        if let dates {
+            let date = Text(dates).font(.caption).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                if !textSize.isAccessibilitySize {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        title
+                        date
+                    }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    title
+                    date
+                }
+            }
+        } else {
+            title
+        }
     }
 
     private var homeButton: some View {
@@ -425,7 +444,24 @@ final class PageChrome: ObservableObject {
     }
     var pickedAdd: AddKind?
     @Published var showRoutines = false
-    @Published var showAssistant = false
+    @Published var workspacePanel: WorkspacePanel?
+    #if os(iOS)
+    @Published private(set) var inspectedPlanEvent: CalendarEventSheet?
+
+    func inspectPlanEvent(_ event: CalendarEventSheet) {
+        inspectedPlanEvent = event
+        workspacePanel = WorkspacePanel.afterSelectingEvent(current: workspacePanel)
+    }
+    #endif
+
+    var showAssistant: Bool {
+        get { workspacePanel == .chat }
+        set {
+            if newValue { workspacePanel = .chat }
+            else if workspacePanel == .chat { workspacePanel = nil }
+        }
+    }
+
     var assistantDestination: AppSection?
 }
 
@@ -464,6 +500,7 @@ struct ReviewToolbarItem: ToolbarContent {
 
 struct MoreMenu<Items: View>: View {
     var identifier = "page.more"
+    var accessibilityName: LocalizedStringKey = "More"
     @ViewBuilder var items: Items
     @Environment(\.addOpensList) private var tabBarShell
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -501,7 +538,7 @@ struct MoreMenu<Items: View>: View {
             Image(systemName: "ellipsis")
         }
         .menuIndicator(.hidden)
-        .accessibilityLabel("More")
+        .accessibilityLabel(Text(accessibilityName))
         .accessibilityIdentifier(identifier)
     }
 }
@@ -519,11 +556,12 @@ struct PageTitleMenu<Items: View>: View {
     var identifier = "page.title"
     var fills = false
     var labelWidth: CGFloat?
+    var fitLabel = false
     @ViewBuilder var items: Items
 
     var body: some View {
         Menu { items } label: {
-            PageTitleLabel(title: title, subtitle: subtitle, badge: badge, chevron: true, fitsWidth: fills)
+            PageTitleLabel(title: title, subtitle: subtitle, badge: badge, chevron: true, fitsWidth: fills || fitLabel)
                 .frame(maxWidth: fills ? .infinity : nil)
                 .frame(width: labelWidth)
                 .contentShape(Rectangle())
@@ -558,9 +596,16 @@ private struct PageTitleLabel: View {
     var body: some View {
         HStack(spacing: DS.Space.s) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(.primary)
+                HStack(spacing: DS.Space.s) {
+                    Text(title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                    if chevron {
+                        Image(systemName: "chevron.down")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if let subtitle, layoutClass == .compact {
                     Text(subtitle)
                         .font(.caption)
@@ -569,11 +614,6 @@ private struct PageTitleLabel: View {
                 }
             }
             .lineLimit(1)
-            if chevron {
-                Image(systemName: "chevron.down")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(.secondary)
-            }
             if let subtitle, layoutClass == .regular {
                 Text(subtitle).font(.title3).foregroundStyle(.secondary).lineLimit(1)
             }

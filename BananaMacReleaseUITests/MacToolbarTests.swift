@@ -92,9 +92,9 @@ final class MacToolbarTests: XCTestCase {
     func testBodySidebarOpensWorkoutsFoodAndTaken() {
         wait("Sidebar control is available") { self.toggle.isHittable }
         if toggle.label == "Show sidebar" { toggle.click() }
-        let expansion = app.buttons["shell.expand.body"]
-        wait("Body can expand") { expansion.isHittable }
-        if expansion.value as? String == "Collapsed" { expansion.click() }
+        let body = app.buttons["shell.page.body"]
+        wait("Body is a destination") { body.isHittable }
+        body.click()
 
         let toolbar = app.toolbars.firstMatch
         let previousWeek = toolbar.buttons["Previous week"]
@@ -111,21 +111,24 @@ final class MacToolbarTests: XCTestCase {
         }
     }
 
-    func testRightPanelToggleKeepsTheLeftSidebarAndSearch() {
-        let right = app.buttons["shell.rightPanel.toggle"]
+    func testDetailsAndChatKeepTheLeftSidebarAndSearch() {
+        let details = app.buttons["shell.details"]
+        let chat = app.buttons["shell.ai"]
         let search = app.textFields["shell.field"]
-        wait("Both sidebar controls and search are available") {
-            self.toggle.isHittable && right.isHittable && search.isHittable
+        wait("Sidebar, Details, Chat, and search are available") {
+            self.toggle.isHittable && details.isHittable && chat.isHittable && search.isHittable
         }
         let baseline = search.frame
         let sidebarLabel = toggle.label
-        XCTAssertGreaterThan(right.frame.minX, search.frame.maxX)
-        for label in ["Hide right panel", "Show right panel", "Hide right panel"] {
-            right.click()
-            wait("Right panel toggle now says \(label)") { right.label == label && right.isHittable }
-            XCTAssertEqual(toggle.label, sidebarLabel)
-            XCTAssertEqual(search.frame.minX, baseline.minX, accuracy: 1)
-        }
+        XCTAssertGreaterThanOrEqual(details.frame.minX, search.frame.maxX)
+        details.click()
+        wait("Details has a dedicated panel") { details.label == "Hide details" }
+        chat.click()
+        wait("Chat takes the side panel") { chat.label == "Hide chat" && details.label == "Show details" }
+        details.click()
+        wait("Details can be reopened directly") { details.label == "Hide details" && chat.label == "Show chat" }
+        XCTAssertEqual(toggle.label, sidebarLabel)
+        XCTAssertEqual(search.frame.minX, baseline.minX, accuracy: 1)
     }
 
     private func checkRailWidth() {
