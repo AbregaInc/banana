@@ -166,3 +166,17 @@ The shell’s Search or ask field searches mail and the local WhatsApp archive. 
 On iPhone, request a phone-number linking code in Banana and enter it in WhatsApp’s linked-device settings on the same phone. For Banana Desktop Link, Settings accepts either a live scan of the Mac pairing QR or a screenshot selected from Photos.
 
 Paired mobile devices exchange missing message records with the Mac over the encrypted direct Desktop Link. The sender and receiver compare the WhatsApp account identity from their local sessions. Cursors belong to both archive instances and advance after an acknowledged page. A replay keeps existing records and read positions. Imported messages retain available sender, quote, reaction and standard attachment metadata; media bytes, historical poll ballots, app credentials and device encryption sessions are outside this transfer. Chat routing and snooze preferences remain per installation.
+
+### Mobile screenshot review
+
+Capture the intact application shell on both shared test simulators before editing, after each design iteration, and from the build selected for installation. Use the same Notes toolbar, mixed inbox, open group conversation, empty Secondary inbox and shell search on each pass. Inspect the actual screenshots side by side. Check the reading column, sender and preview hierarchy, unread marks, last bubble, and composer clearance above the floating controls. The synthetic conversation includes an incoming message, an outgoing reply and a link.
+
+With the Local Beta simulator app built, run these commands for each stage. The capture copies the app to a disposable bundle, seeds its own archive, and removes that copy. Tesseract checks that each requested scene has appeared and compares the Messages header position and composer visibility to the reference.
+
+```sh
+source tools/config.sh
+tools/agents/xcode-lock.sh -l sim-phone -l sim-pad -- \
+  python3 tools/whatsapp/capture_mobile_panel.py "$SIMULATOR_APP" "$CAPTURE_DIRECTORY" \
+    --phone "$BANANA_SIM_PHONE" --pad "$BANANA_SIM_PAD" --accessibility
+python3 tools/whatsapp/test_panel_screenshots.py "$CAPTURE_DIRECTORY"
+```

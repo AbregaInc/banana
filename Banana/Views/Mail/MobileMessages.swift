@@ -284,7 +284,8 @@ private enum MobileConversation: Identifiable {
 struct MobileMessagesInbox: View {
     @ObservedObject private var account = MobileWhatsApp.shared
     @ObservedObject private var mail = MailApplication.shared
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.layoutClass) private var layoutClass
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.scenePhase) private var phase
     @State private var rows = [MailRow]()
     #if DEBUG && targetEnvironment(simulator)
@@ -341,11 +342,19 @@ struct MobileMessagesInbox: View {
 
     var body: some View {
         Group {
-            if width == .regular {
-                HStack(spacing: 0) { NavigationStack { inbox }.frame(idealWidth: 340,maxWidth: 400); Divider(); reader.frame(maxWidth: .infinity) }
+            if layoutClass == .regular && !textSize.isAccessibilitySize {
+                NavigationSplitView(columnVisibility: .constant(.all)) {
+                    inbox
+                        .environment(\.shellFieldInDetail, true)
+                        .navigationSplitViewColumnWidth(min: 360, ideal: 400, max: 460)
+                        .toolbar(removing: .sidebarToggle)
+                } detail: {
+                    NavigationStack { reader.shellDetailToolbar() }
+                }
+                .navigationSplitViewStyle(.balanced)
             } else {
                 NavigationStack {
-                    inbox.navigationDestination(isPresented: Binding(get: { selected != nil || externalEmail != nil }, set: { if !$0 { choose(nil) } })) { reader }
+                    inbox.navigationDestination(isPresented: Binding(get: { selected != nil || externalEmail != nil }, set: { if !$0 { choose(nil) } })) { reader.shellDetailToolbar() }
                 }
             }
         }
@@ -418,51 +427,53 @@ struct MobileMessagesInbox: View {
     }
 
     private var inbox: some View {
-        VStack {
-            HStack {
-                Picker("Inbox", selection: $lane) { ForEach(MessagesInboxLane.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
-                Menu {
-                    Picker("Accounts", selection: $scope) {
-                        Text("All accounts").tag(MessagesAccountScope.all)
-                        Text("All Mail").tag(MessagesAccountScope.email)
-                        Text("WhatsApp").tag(MessagesAccountScope.whatsApp)
-                    }
-                    Toggle("Hide read email", isOn: $unreadMail)
-                    Toggle("Hide read WhatsApp chats", isOn: $unreadChat)
-                    if !account.status.Linked { Button("Link WhatsApp") { account.setup = true } }
-                    Button("Mailboxes") { mailboxes = true }
-                    Button("Add Google account") { Task { await GoogleCalendarService.shared.connect() } }
-                } label: { Image(systemName: "line.3.horizontal.decrease.circle").frame(minWidth: 44,minHeight: 44) }.accessibilityLabel("Accounts and filters")
-            }.padding(.horizontal)
+        let dates = MailDateText.Rows(now: .now)
+        let visible = entries
+        return VStack(spacing: 0) {
             if let error = rowError ?? account.error { Text(error).font(.caption) }
             List {
-                ForEach(entries) { row in
+                ForEach(visible) { row in
                     Button { choose(row) } label: {
-                        HStack(alignment: .firstTextBaseline) {
-                            MailUnreadDot(isUnread: row.isUnread)
-                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + UIFont.preferredFont(forTextStyle: .body).capHeight / 2 }
-                                .accessibilityHidden(true)
-                            switch row {
-                            case let .mail(item):
-                                Image(systemName: "envelope")
-                                VStack(alignment: .leading) {
-                                    Text(MailRowDisplay.who(for: item)).fontWeight(row.isUnread ? .bold : .medium)
-                                    Text(item.subject).lineLimit(1)
-                                    Text(item.snippet).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            case let .chat(item):
-                                Image(systemName: "bubble.left")
-                                VStack(alignment: .leading) {
-                                    Text(account.names.title(item)).fontWeight(row.isUnread ? .bold : .medium)
-                                    Text(account.previews[account.names.key(item.id)] ?? "").foregroundStyle(.secondary).lineLimit(2)
-                                }
-                            }
-                            Spacer()
-                            Text(row.date, format: .dateTime.month().day()).font(.caption).foregroundStyle(.secondary)
-                        }.contentShape(Rectangle())
+                        switch row {
+                        case let .mail(item):
+                            MailThreeLineRow(display: MailRowDisplay(item, dates: dates))
+                        case let .chat(item):
+                            let name = account.names.title(item)
+                            HStack(alignment: .top, spacing: 0) {
+                                MailUnreadDot(isUnread: row.isUnread).frame(height: DS.Mail.face)
+                                Monogram(initial: MailFace.initial(name: name, address: ""), hue: MailFace.hue(item.id), size: DS.Mail.face)
+                                    .overlay(alignment: .bottomTrailing) {
+                                        Image(systemName: "bubble.left.fill")
+                                            .font(.system(size: DS.Mail.face / 3))
+                                            .foregroundStyle(.secondary)
+                                            .padding(2)
+                                            .background(.background, in: Circle())
+                                    }
+                                    .accessibilityHidden(true)
+                                    .padding(.trailing, DS.Space.m)
+                                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                                    let title = Text(name).font(.callout.weight(row.isUnread ? .semibold : .regular))
+                                    let date = Text(dates.string(for: row.date)).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                                    if textSize.isAccessibilitySize {
+                                        title.lineLimit(2)
+                                    } else {
+                                        HStack(alignment: .firstTextBaseline) {
+                                            title.lineLimit(1)
+                                            Spacer(minLength: DS.Space.s)
+                                            date.fixedSize()
+                                        }
+                                    }
+                                    Text(account.previews[account.names.key(item.id)] ?? "")
+                                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                    if textSize.isAccessibilitySize { date }
+                                }.padding(.trailing, DS.Space.l)
+                            }.padding(.top, DS.Space.s)
+                        }
                     }.buttonStyle(.plain)
+                        .accessibilityAddTraits(row.id == selected?.id ? .isSelected : [])
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: DS.Space.s, trailing: 0))
                         .accessibilityValue(Text(row.isUnread ? "Unread" : "Read"))
-                        .listRowBackground(row.id == selected?.id ? Color.accentColor.opacity(0.12) : nil)
+                        .listRowBackground(DS.Palette.card.overlay(row.id == selected?.id ? DS.Palette.selection : .clear))
                         .modifier(MessagesRowActions(unread: row.isUnread, lane: lane, enabled: true, mark: {
                             change(row, archive: false)
                         }, done: { change(row, archive: true) }, snooze: { date in
@@ -475,11 +486,45 @@ struct MobileMessagesInbox: View {
                         }))
                 }
                 if moreMail || account.chats.count >= limit { Button("Show more conversations") { limit += 50 } }
-            }.listStyle(.plain)
-            .overlay { if entries.isEmpty && !moreMail && account.chats.count < limit { ContentUnavailableView("No conversations", systemImage: "tray") } }
-        }.navigationTitle("Messages")
+            }.listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(DS.Palette.page)
+            .shellBottomBarClearance()
+            .contentMargins(.top, DS.Space.s, for: .scrollContent)
+            .overlay { if visible.isEmpty && !moreMail && account.chats.count < limit { ContentUnavailableView("No conversations", systemImage: "tray") } }
+        }
+            .pageNavigationTitle("Messages")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !search.isEmpty { Button("Clear search") { search = "" } }
+                ReviewToolbarItem(section: .mail)
+                ToolbarItem(placement: .topBarLeading) {
+                    PageTitleMenu(title: lane == .main ? "Messages" : lane.title, identifier: "messages.lane") {
+                        Picker("Inbox", selection: $lane) {
+                            ForEach(MessagesInboxLane.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Accounts", selection: $scope) {
+                            Text("All accounts").tag(MessagesAccountScope.all)
+                            Text("All Mail").tag(MessagesAccountScope.email)
+                            Text("WhatsApp").tag(MessagesAccountScope.whatsApp)
+                        }
+                        Toggle("Hide read email", isOn: $unreadMail)
+                        Toggle("Hide read WhatsApp chats", isOn: $unreadChat)
+                        if !account.status.Linked { Button("Link WhatsApp") { account.setup = true } }
+                        Button("Mailboxes") { mailboxes = true }
+                        Button("Add Google account") { Task { await GoogleCalendarService.shared.connect() } }
+                    } label: {
+                        Image(systemName: scope != .all || unreadMail || unreadChat
+                              ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                    }
+                    .accessibilityLabel("Accounts and filters")
+                }
+                if !search.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Clear search") { search = "" } }
+                }
             }
     }
 
@@ -518,7 +563,8 @@ private struct MobileMailReader: View {
 
 private struct MobileWhatsAppReader: View {
     let chat: WhatsAppChat
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.toastBottomInset) private var shellInset
     @ObservedObject private var account = MobileWhatsApp.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.sectionInFront) private var inFront
@@ -544,7 +590,6 @@ private struct MobileWhatsAppReader: View {
     }
     var body: some View {
         VStack {
-            if width == .regular { Text(account.names.title(chat)).font(.headline).padding(.vertical, 6) }
             if anchor != nil { Button("Jump to latest") { anchor = nil } }
             ScrollViewReader { proxy in
             ScrollView {
@@ -609,11 +654,26 @@ private struct MobileWhatsAppReader: View {
             }
             if let error { Text(error).font(.caption) }
             if uncertain && !sending { Button("Check conversation before retrying") { uncertain = false } }
-            HStack {
-                TextField(account.status.Online ? "Message via WhatsApp" : "WhatsApp offline", text: $draft, axis: .vertical).textFieldStyle(.roundedBorder)
-                Button { Task { await send() } } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
-                    .accessibilityLabel("Send").disabled(sending || uncertain || !account.status.Online || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(.horizontal)
+            HStack(alignment: .bottom, spacing: DS.Space.xs) {
+                let prompt = account.status.Online ? "Message via WhatsApp" : "WhatsApp offline"
+                TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...5)
+                    .padding(.leading, DS.Space.l)
+                    .padding(.vertical, DS.Space.s)
+                    .frame(minHeight: 44, alignment: .center)
+                Button { Task { await send() } } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title2)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Send")
+                .disabled(sending || uncertain || !account.status.Online || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .background(.background, in: RoundedRectangle(cornerRadius: 22))
+            .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary).allowsHitTesting(false) }
+            .padding(.horizontal, DS.Space.l)
+            .padding(.bottom, bottomBarShell ? shellInset + DS.Space.xs : DS.Space.xs)
         }
         .navigationTitle(account.names.title(chat))
         .navigationBarTitleDisplayMode(.inline)

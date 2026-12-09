@@ -107,7 +107,7 @@ private struct MailOneLineRow: View {
     }
 }
 
-private struct MailThreeLineRow: View {
+struct MailThreeLineRow: View {
     let display: MailRowDisplay
 
     var body: some View {

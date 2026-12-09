@@ -1,0 +1,60 @@
+import csv
+import io
+import pathlib
+import subprocess
+import sys
+import unittest
+
+
+class PanelScreenshots(unittest.TestCase):
+    folder = None
+
+    def setUp(self):
+        if self.folder is None:
+            self.skipTest("Pass the directory containing the simulator screenshots")
+
+    def words(self, device, scene):
+        path = self.folder / f"{device} {scene}.png"
+        result = subprocess.run(
+            ["tesseract", str(path), "stdout", "--psm", "11", "tsv"],
+            capture_output=True, check=True, text=True,
+        )
+        return list(csv.DictReader(io.StringIO(result.stdout), delimiter="\t"))
+
+    def first(self, words, label):
+        for word in words:
+            if word["text"].strip().lower() == label.lower():
+                return word
+        self.fail(f"Missing visible label {label!r}")
+
+    def test_panel_title_matches_notes_toolbar(self):
+        for device in ["iPhone", "iPad"]:
+            with self.subTest(device=device):
+                reference = self.first(self.words(device, "Reference"), "Notes")
+                title = self.first(self.words(device, "Inbox"), "Messages")
+                height = int(reference["height"])
+                self.assertLess(abs(int(title["top"]) - int(reference["top"])), height / 2)
+                self.assertLess(abs(int(title["height"]) - height), height / 2)
+
+    def test_large_type_inbox_has_space_for_the_group_name(self):
+        if not (self.folder / "iPad Large Inbox.png").exists():
+            self.skipTest("Capture accessibility sizes to check the enlarged layout")
+        for device in ["iPhone", "iPad"]:
+            with self.subTest(device=device):
+                words = self.words(device, "Large Inbox")
+                text = " ".join(word["text"] for word in words if word["text"]).lower()
+                self.assertIn("study group", text)
+                self.assertNotIn("select a conversation", text)
+
+    def test_offline_composer_visible_below_last_message(self):
+        for device in ["iPhone", "iPad"]:
+            with self.subTest(device=device):
+                words = self.words(device, "Conversation")
+                composer = self.first(words, "offline")
+                last_message = next(word for word in words if "example.org/reading" in word["text"].lower())
+                self.assertGreater(int(composer["top"]), int(last_message["top"]) + int(last_message["height"]))
+
+
+if __name__ == "__main__":
+    PanelScreenshots.folder = pathlib.Path(sys.argv.pop(1))
+    unittest.main()
