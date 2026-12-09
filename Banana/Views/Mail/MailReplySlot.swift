@@ -69,6 +69,12 @@ struct MailComposerSheet: View {
         #if os(macOS)
         .frame(width: DS.Mail.composerSheetWidth, height: DS.Mail.composerSheetHeight)
         #else
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            MailComposerFooter(session: session, model: model, showsTools: false)
+                .disabled(model.isResolving)
+                .padding(.horizontal, DS.Space.l)
+                .background(.bar)
+        }
         .presentationDetents([.large])
         #endif
     }

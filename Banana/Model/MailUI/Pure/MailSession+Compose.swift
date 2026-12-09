@@ -8,6 +8,7 @@ enum MailReplyStyle: Equatable, Sendable {
 
 struct PendingSend: Equatable, Sendable {
     var draft: MailDraftID
+    var host: MailConversationID
 }
 
 extension MailSession {
@@ -220,11 +221,16 @@ extension MailSession {
             return
         }
 
-        if thenDone, let host, model.rows.contains(where: { $0.id == host }) {
-            pendingSend = PendingSend(draft: draft.id)
-            send(.act(.sendAndDone, on: host))
-            guard pendingSend != nil else { return }
-            pendingSend = nil
+        if thenDone, let host {
+            pendingSend = PendingSend(draft: draft.id, host: host)
+            if model.rows.contains(where: { $0.id == host }) {
+                send(.act(.sendAndDone, on: host))
+                guard pendingSend != nil else { return }
+            }
+            finishSendAndDone(MailUndoEntry(kind: .change(.sendAndDone, .done),
+                receipt: .init(sequence: 0, count: nil), description: "Sent and marked Done",
+                subjects: [draft.subject], count: 1, scope: scope))
+            return
         }
         sendAlone(draft)
     }
@@ -253,6 +259,7 @@ extension MailSession {
         undoStack.push(entry, at: clock())
         trackDelivery(pending.draft, receipt: receipt)
         showToast(Self.sendingToast(thenDone: true))
+        sentAndDone.send(pending.host)
     }
 
     func trackDelivery(_ draft: MailDraftID, receipt: MailReceipt) {

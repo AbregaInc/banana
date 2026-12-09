@@ -241,3 +241,107 @@ private struct EntityContactPicker: NSViewRepresentable {
     func updateNSView(_ button: NSButton, context: Context) { context.coordinator.select = select }
 }
 #endif
+
+#if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+import ContactsUI
+import SwiftUI
+
+struct EntityNameButton<Title: View>: View {
+    let reference: EntityReference
+    var email: ((String) -> Void)? = nil
+    @ViewBuilder var title: () -> Title
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: { title().contentShape(Rectangle()) }
+            .buttonStyle(.borderless)
+            .tint(.primary)
+            .accessibilityLabel(reference.name)
+            .accessibilityHint("Shows contact card")
+            .sheet(isPresented: $showing) { MobileEntityCard(reference: reference, email: email) }
+    }
+}
+
+struct MobileEntityCard: View {
+    let reference: EntityReference
+    var email: ((String) -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+    @State private var entity: ContactEntity?
+    @State private var saved: CNContact?
+    @State private var revision = 0
+    @State private var permission = CNContactStore.authorizationStatus(for: .contacts)
+
+    var body: some View {
+        let profile = EntityProfile(reference: reference, contact: entity)
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        if let bytes = entity?.thumbnail, let image = UIImage(data: bytes) {
+                            Image(uiImage: image).resizable().scaledToFill().frame(width: 48, height: 48).clipShape(Circle())
+                        }
+                        VStack(alignment: .leading) {
+                            Text(profile.name).font(.title2.bold())
+                            if let entity, !entity.organization.isEmpty, entity.organization != profile.name { Text(entity.organization) }
+                            Text(reference.context).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                ForEach(profile.methods, id: \.endpoint.key) { method in
+                    VStack(alignment: .leading) {
+                        Text(method.label).font(.caption).foregroundStyle(.secondary)
+                        if case let .email(address) = method.endpoint, let email {
+                            Button(address) { dismiss(); email(address) }
+                        } else {
+                            Text(method.endpoint.value).textSelection(.enabled)
+                        }
+                    }
+                }
+                if let saved {
+                    NavigationLink("All contact details") { SavedContactView(contact: saved) }
+                } else if reference.allowsMatching && permission == .notDetermined {
+                    Button("Look up in Contacts") {
+                        Task {
+                            _ = try? await CNContactStore().requestAccess(for: .contacts)
+                            refresh()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Contact").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onReceive(NotificationCenter.default.publisher(for: .CNContactStoreDidChange)) { _ in refresh() }
+        .task(id: revision) {
+            let match = await EntityContacts.resolve(reference, override: UserDefaults.standard.string(forKey: EntityContacts.preference(reference.endpoint)))
+            let descriptor = CNContactViewController.descriptorForRequiredKeys()
+            let contact = await Task.detached {
+                guard let match else { return nil as CNContact? }
+                return try? CNContactStore().unifiedContact(withIdentifier: match.id, keysToFetch: [descriptor])
+            }.value
+            if !Task.isCancelled { entity = match; saved = contact }
+        }
+    }
+
+    private func refresh() {
+        permission = CNContactStore.authorizationStatus(for: .contacts)
+        entity = nil
+        saved = nil
+        revision += 1
+    }
+}
+
+private struct SavedContactView: UIViewControllerRepresentable {
+    let contact: CNContact
+
+    func makeUIViewController(context: Context) -> CNContactViewController {
+        let controller = CNContactViewController(for: contact)
+        controller.allowsEditing = false
+        return controller
+    }
+
+    func updateUIViewController(_ controller: CNContactViewController, context: Context) {}
+}
+#endif

@@ -1,4 +1,5 @@
 #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+import Combine
 import CoreImage.CIFilterBuiltins
 import MobileWhatsAppBridge
 import SwiftUI
@@ -358,9 +359,24 @@ struct MobileMessagesInbox: View {
                 }
             }
         }
+        .onReceive(mail.session?.sentAndDone.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { host in
+            let key = MessagesConversationKey.mail(account: host.account, thread: host.thread)
+            guard selected?.id == key || externalEmail == host else { return }
+            let ordered = entries
+            if let index = ordered.firstIndex(where: { $0.id == key }) {
+                choose(ordered.dropFirst(index + 1).first ?? ordered.prefix(index).last)
+            } else { choose(nil) }
+        }
         .sheet(isPresented: $account.setup) { MobileWhatsAppSetup() }
         .sheet(isPresented: $mailboxes) { NavigationStack { MailSection().toolbar { Button("Done") { mailboxes = false } } } }
         #if DEBUG && targetEnvironment(simulator)
+        .onChange(of: rows) {
+            let args = ProcessInfo.processInfo.arguments
+            guard !openedFixture, args.contains("--mail-fixtures"), let index = args.firstIndex(of: "--mail-open"),
+                  args.indices.contains(index + 1), let row = rows.first(where: { $0.id.thread == args[index + 1] }) else { return }
+            openedFixture = true
+            choose(.mail(row))
+        }
         .onChange(of: account.chats) {
             let args = ProcessInfo.processInfo.arguments
             if !openedFixture, args.contains("--mail-fixtures"), let index = args.firstIndex(of: "--messages-open-chat"), args.indices.contains(index + 1),
@@ -433,10 +449,10 @@ struct MobileMessagesInbox: View {
             if let error = rowError ?? account.error { Text(error).font(.caption) }
             List {
                 ForEach(visible) { row in
-                    Button { choose(row) } label: {
+                    Group {
                         switch row {
                         case let .mail(item):
-                            MailThreeLineRow(display: MailRowDisplay(item, dates: dates))
+                            MailThreeLineRow(display: MailRowDisplay(item, dates: dates), people: item.people)
                         case let .chat(item):
                             let name = account.names.title(item)
                             HStack(alignment: .top, spacing: 0) {
@@ -449,16 +465,16 @@ struct MobileMessagesInbox: View {
                                             .padding(2)
                                             .background(.background, in: Circle())
                                     }
-                                    .accessibilityHidden(true)
+                                    .modifier(MobileChatContact(reference: EntityReference.whatsAppChat(account.names.key(item.id), name: name)))
                                     .padding(.trailing, DS.Space.m)
                                 VStack(alignment: .leading, spacing: DS.Space.hair) {
                                     let title = Text(name).font(.callout.weight(row.isUnread ? .semibold : .regular))
                                     let date = Text(dates.string(for: row.date)).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                                     if textSize.isAccessibilitySize {
-                                        title.lineLimit(2)
+                                        title.lineLimit(2).modifier(MobileChatContact(reference: EntityReference.whatsAppChat(account.names.key(item.id), name: name)))
                                     } else {
                                         HStack(alignment: .firstTextBaseline) {
-                                            title.lineLimit(1)
+                                            title.lineLimit(1).modifier(MobileChatContact(reference: EntityReference.whatsAppChat(account.names.key(item.id), name: name)))
                                             Spacer(minLength: DS.Space.s)
                                             date.fixedSize()
                                         }
@@ -469,7 +485,9 @@ struct MobileMessagesInbox: View {
                                 }.padding(.trailing, DS.Space.l)
                             }.padding(.top, DS.Space.s)
                         }
-                    }.buttonStyle(.plain)
+                    }.contentShape(Rectangle())
+                        .onTapGesture { choose(row) }
+                        .accessibilityAction(named: "Open conversation") { choose(row) }
                         .accessibilityAddTraits(row.id == selected?.id ? .isSelected : [])
                         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: DS.Space.s, trailing: 0))
                         .accessibilityValue(Text(row.isUnread ? "Unread" : "Read"))
@@ -547,10 +565,17 @@ struct MobileMessagesInbox: View {
 private struct MobileMailReader: View {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
+    @State private var details: MailReaderModel?
     var readStateChanged: (MailConversationID, Bool) -> Void
     var body: some View {
         if let reader = navigation.reader { MailConversationScreen(session: session, reader: reader, inlineComposer: false)
             .id(reader.id)
+            .onChange(of: navigation.detailsAsks) { details = reader }
+            .sheet(isPresented: Binding(get: { details != nil }, set: { if !$0 { details = nil } })) {
+                if let details { MailDetailsSheet(reader: details) }
+            }
+            .modifier(MailSnoozeSheetHost(session: session, navigation: navigation))
+            .modifier(MailSenderBlockHost(session: session, navigation: navigation))
             .onReceive(reader.$conversation) { conversation in
                 if let conversation { readStateChanged(conversation.id, conversation.messages.contains(where: \.isUnread)) }
             }
@@ -602,7 +627,9 @@ private struct MobileWhatsAppReader: View {
                         if item.startsDay, let date = message.Timestamp { Text(date, style: .date).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.vertical, 5) }
                         VStack(alignment: .leading, spacing: 3) {
                             if item.startsSenderRun && chat.kind == "group" && !message.FromMe {
-                                Text(account.names.person(message.SenderJID, suggested: message.SenderName)).font(.caption).foregroundStyle(.secondary)
+                                let name = account.names.person(message.SenderJID, suggested: message.SenderName)
+                                Text(name).font(.caption).foregroundStyle(.secondary)
+                                    .modifier(MobileChatContact(reference: EntityReference.whatsAppParticipant(account.names.key(message.SenderJID), name: name)))
                             }
                             if let quote = quotes[message.id] {
                                 VStack(alignment: .leading) {
@@ -678,6 +705,12 @@ private struct MobileWhatsAppReader: View {
             .padding(.bottom, bottomBarShell ? shellInset + DS.Space.xs : DS.Space.xs)
         }
         .navigationTitle(account.names.title(chat))
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(account.names.title(chat)).font(.headline)
+                    .modifier(MobileChatContact(reference: EntityReference.whatsAppChat(account.names.key(chat.id), name: account.names.title(chat))))
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($preview)
         .task(id: "\(phase)-\(limit)-\(inFront)-\(anchor ?? "")") {
@@ -708,6 +741,14 @@ private struct MobileWhatsAppReader: View {
         catch { self.error = error.localizedDescription }
     }
 }
+private struct MobileChatContact: ViewModifier {
+    let reference: EntityReference?
+    func body(content: Content) -> some View {
+        if let reference { EntityNameButton(reference: reference) { content } }
+        else { content }
+    }
+}
+
 private struct MobileWhatsAppBody: View {
     let message: WhatsAppText
     @State private var formatted: AttributedString?
@@ -727,11 +768,7 @@ private struct MobileWhatsAppBody: View {
             })
             .sheet(isPresented: Binding(get: { contact != nil }, set: { if !$0 { contact = nil } })) {
                 if let contact {
-                    VStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle").font(.largeTitle)
-                        Text(contact.name).font(.title2.bold())
-                        if let phone = contact.phone { Text(phone).textSelection(.enabled) }
-                    }.presentationDetents([.height(200)]).presentationDragIndicator(.visible)
+                    MobileEntityCard(reference: EntityReference(endpoint: .whatsApp(contact.jid), name: contact.name, context: "WhatsApp", phone: contact.phone))
                 }
             }
     }

@@ -109,6 +109,7 @@ final class MailSession {
     let pane: MailPaneModel
     var onConversationNotificationClear: ((_ account: String, _ thread: String?, _ message: String?) -> Void)?
     var onRequestConversationLoad: ((_ id: MailConversationID, _ hintMessageID: String?, _ reader: MailReaderModel) -> Void)?
+    let sentAndDone = PassthroughSubject<MailConversationID, Never>()
     let hostCommands = PassthroughSubject<MailHostCommand, Never>()
 
     var undoStack = MailUndoStack()

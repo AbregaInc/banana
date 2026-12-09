@@ -110,19 +110,50 @@ private struct MailOneLineRow: View {
 struct MailThreeLineRow: View {
     let display: MailRowDisplay
 
+    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    var people: [MailPerson] = []
+    @ViewBuilder private func contactLabel<Title: View>(_ contacts: [MailPerson], @ViewBuilder label: @escaping () -> Title) -> some View {
+        if contacts.count > 1 {
+            Menu {
+                ForEach(Array(contacts.enumerated()), id: \.offset) { _, person in
+                    Button(person.name ?? person.address) { showing = reference(person) }
+                }
+            } label: { label() }.buttonStyle(.borderless).tint(.primary)
+        } else if let person = contacts.first {
+            EntityNameButton(reference: reference(person), title: label)
+        } else { label() }
+    }
+    private func reference(_ person: MailPerson) -> EntityReference {
+        .init(endpoint: .email(person.address), name: person.name ?? person.address, context: "Email")
+    }
+    @State private var showing: EntityReference?
+    #endif
+
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             MailUnreadDot(isUnread: display.isUnread)
                 .frame(height: DS.Mail.face)
             if let face = display.face {
-                MailFaceView(face: face, size: DS.Mail.face)
-                    .padding(.trailing, DS.Space.m)
+                Group {
+                    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                    contactLabel(MailFace.participant(in: people).map { [$0] } ?? []) {
+                        MailFaceView(face: face, size: DS.Mail.face)
+                    }
+                    #else
+                    MailFaceView(face: face, size: DS.Mail.face)
+                    #endif
+                }.padding(.trailing, DS.Space.m)
             }
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
-                    Text(display.who)
+                    let sender = Text(display.who)
                         .font(.callout.weight(display.isUnread ? .semibold : .regular))
                         .lineLimit(1)
+                    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                    contactLabel(people) { sender }
+                    #else
+                    sender
+                    #endif
                     if let count = display.count {
                         Text("\(count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     }
@@ -143,6 +174,9 @@ struct MailThreeLineRow: View {
             .padding(.trailing, DS.Space.l)
         }
         .padding(.top, DS.Space.s)
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .sheet(item: $showing) { MobileEntityCard(reference: $0) }
+        #endif
     }
 }
 

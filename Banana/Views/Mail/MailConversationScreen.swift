@@ -455,7 +455,7 @@ struct MailMessageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(alignment: .top, spacing: DS.Space.s) {
-                #if os(macOS) && BANANA_UNRELEASED
+                #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
                 EntityNameButton(reference: senderReference, email: composeContact) {
                     MailFaceView(face: message.face, size: DS.Mail.face).contentShape(Rectangle())
                 }
@@ -524,7 +524,7 @@ struct MailMessageCard: View {
         HStack(spacing: DS.Space.xs) {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline) {
-                    #if os(macOS) && BANANA_UNRELEASED
+                    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
                     EntityNameButton(reference: senderReference, email: composeContact) {
                         senderLabel
                     }
@@ -556,7 +556,7 @@ struct MailMessageCard: View {
                         .textSelection(.enabled)
                 }
                 HStack {
-                    #if os(macOS) && BANANA_UNRELEASED
+                    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: 4) {
                             recipientNames(message.to, role: "To")
@@ -595,7 +595,7 @@ struct MailMessageCard: View {
         }
     }
 
-    #if os(macOS) && BANANA_UNRELEASED
+    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
     private var senderReference: EntityReference {
         .init(endpoint: .email(message.senderAddress), name: message.sender,
               context: message.isSenderUnverified ? "Unverified sender" : "From", allowsMatching: !message.isSenderUnverified)

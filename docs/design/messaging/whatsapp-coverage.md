@@ -156,8 +156,9 @@ Build the Debug configuration of the `BananaLocalBeta` scheme. The WhatsApp conn
 | Inbox | Email threads and WhatsApp chats share chronological order. Account scopes, independent unread filters, search, and Main and Secondary lanes apply on both devices. Routing preferences are stored per installation. |
 | Reading | iPhone pushes a conversation. iPad keeps the list alongside the reader at regular widths. Reading through the newest incoming message preserves the selected chat in a filtered list until leaving it. |
 | Conversation | Incoming and outgoing text, replies to the chat, quotes, links, mention details, polls, reactions, photo albums, stickers and attachment previews use the local archive. The composer retains its draft when delivery is uncertain. |
+| Contact cards | Tap a sender name, portrait, or mention for their contact card. A verified phone number or email address can match a saved Contacts entry, including its photo and native details. |
 | Connectivity | A foreground session connects directly to WhatsApp. Suspended delivery and WhatsApp push notifications are outside this implementation. |
-| Desktop-specific actions | Mobile does not yet expose the desktop attachment and voice-note composer, poll creation, message editing and forwarding, or the full Contacts profile card. |
+| Desktop-specific actions | Mobile does not yet expose the desktop attachment and voice-note composer, poll creation, message editing and forwarding, or WhatsApp profile-photo fetching. |
 
 The connector build runs the mobile archive regression test on the host, covering an unlinked store, chronological history, continuation, unread filtering, search, and offline mutation handling. Simulator review can open a seeded conversation with `--mail --mail-fixtures --messages-open-chat <fixture-chat-jid>`. Live delivery requires a linked test account.
 
@@ -169,7 +170,7 @@ Paired mobile devices exchange missing message records with the Mac over the enc
 
 ### Mobile screenshot review
 
-Capture the intact application shell on both shared test simulators before editing, after each design iteration, and from the build selected for installation. Use the same Notes toolbar, mixed inbox, open group conversation, empty Secondary inbox and shell search on each pass. Inspect the actual screenshots side by side. Check the reading column, sender and preview hierarchy, unread marks, last bubble, and composer clearance above the floating controls. The synthetic conversation includes an incoming message, an outgoing reply and a link.
+Capture the intact application shell on both shared test simulators before editing, after each design iteration, and from the build selected for installation. Use the same Notes toolbar, mixed inbox, open group conversation, open newsletter with its body visible, empty Secondary inbox and shell search on each pass. Inspect the actual screenshots side by side. Check the reading column, sender and preview hierarchy, unread marks, last bubble, and composer clearance above the floating controls. The synthetic conversation includes an incoming message, an outgoing reply and a link.
 
 With the Local Beta simulator app built, run these commands for each stage. The capture copies the app to a disposable bundle, seeds its own archive, and removes that copy. Tesseract checks that each requested scene has appeared and checks that Main and Secondary appear side by side at the reference toolbar height, and that the composer is visible below the last message. Inspect the selected segment and its glass capsule beside the filter in both appearances.
 

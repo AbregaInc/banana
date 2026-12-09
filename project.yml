@@ -1163,7 +1163,7 @@ targetTemplates:
         NSSpeechRecognitionUsageDescription: "Banana Beta transcribes downloaded episodes on your device."
         NSMicrophoneUsageDescription: "Banana Beta records quick voice notes."
         NSCameraUsageDescription: "Banana Beta uses the camera when you choose to photograph meals or supplement labels, scan product barcodes, or pair with your Mac by QR code."
-        NSContactsUsageDescription: "Banana Beta looks up the people you type when adding guests to an event, so \u201CLunch with Sam\u201D can invite the Sam you mean."
+        NSContactsUsageDescription: "Banana Beta uses Contacts to suggest event guests and show saved contact details when you open a person."
         NSLocalNetworkUsageDescription: "Banana Beta uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
         NSBonjourServices:
           - _$(BANANA_PEER_SERVICE)._tcp

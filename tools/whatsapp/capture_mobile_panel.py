@@ -55,6 +55,7 @@ def capture(device, name, output, accessibility):
         ("Reference", "notes", [], "no notes yet"),
         ("Inbox", "mail", [], "study group"),
         ("Conversation", "mail", ["--messages-open-chat", GROUP], "will read them today"),
+        ("Newsletter", "mail", ["--mail-open", "newsletter"], "quiet return of plain text"),
         ("Secondary", "mail", ["-messagesInboxLane", "secondary"], "no conversations"),
         ("Search", "mail", ["--shell-query", "reading"], "weekly reading"),
     ]

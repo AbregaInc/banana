@@ -17,6 +17,21 @@ final class MailComposeUITest: MailUITestCase {
         snap("delivery-confirmed")
     }
 
+    func testSendAndDoneIsReachableWhileTypingAReply() throws {
+        try XCTSkipIf(isPad, "The compact reply sheet is used on iPhone")
+        launch()
+        beginReply(to: "q3")
+        typeIntoBody("Thanks.")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let action = button(MailID.sendAndDone)
+        XCTAssertTrue(action.isHittable)
+        XCTAssertLessThanOrEqual(action.frame.maxY, keyboard.frame.minY + 1)
+        snap("reply-keyboard-send-and-done")
+        action.tap()
+        XCTAssertTrue(waitGone(body, timeout: 5))
+    }
+
     private func beginReply(to key: String, _ style: String = "Reply") {
         if hasPane {
             row(key).tap()

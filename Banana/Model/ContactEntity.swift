@@ -1,4 +1,4 @@
-#if os(macOS) && BANANA_UNRELEASED
+#if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
 import Contacts
 import CryptoKit
 import Foundation
@@ -26,7 +26,8 @@ enum EntityEndpoint: Hashable, Sendable {
     }
 }
 
-struct EntityReference: Hashable, Sendable {
+struct EntityReference: Hashable, Sendable, Identifiable {
+    var id: Self { self }
     let endpoint: EntityEndpoint
     let name: String
     let context: String
@@ -145,7 +146,13 @@ enum EntityContacts {
     }
 
     static func resolve(_ reference: EntityReference, override: String?) async -> ContactEntity? {
-        guard reference.allowsMatching, override != "", CNContactStore.authorizationStatus(for: .contacts) == .authorized else { return nil }
+        let permission = CNContactStore.authorizationStatus(for: .contacts)
+        #if os(iOS)
+        let canRead = permission == .authorized || permission == .limited
+        #else
+        let canRead = permission == .authorized
+        #endif
+        guard reference.allowsMatching, override != "", canRead else { return nil }
         return await Task.detached(priority: .userInitiated) {
             let store = CNContactStore()
             if let override {

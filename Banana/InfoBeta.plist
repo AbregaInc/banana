@@ -83,7 +83,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Banana Beta uses the camera when you choose to photograph meals or supplement labels, scan product barcodes, or pair with your Mac by QR code.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Banana Beta looks up the people you type when adding guests to an event, so “Lunch with Sam” can invite the Sam you mean.</string>
+	<string>Banana Beta uses Contacts to suggest event guests and show saved contact details when you open a person.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Banana Beta reads your workouts and health metrics from Apple Health so it can show and analyze your fitness in one place.</string>
 	<key>NSHealthUpdateUsageDescription</key>

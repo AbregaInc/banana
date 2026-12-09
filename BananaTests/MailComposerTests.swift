@@ -1319,6 +1319,25 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(ran, ["bold", "attach"])
     }
 
+    func testSendAndDoneOutsideMailWindowArchivesTheReplyHostAndAnnouncesItOnce() async throws {
+        let h = Harness()
+        h.session.show(.drafts)
+        let target = id("invite")
+        XCTAssertFalse(h.session.model.rows.contains { $0.id == target })
+        h.session.begin(.replyAll(target))
+        let composer = try XCTUnwrap(h.composer)
+        await composer.waitForDraft()
+        composer.body = "Thanks."
+        var advanced: [MailConversationID] = []
+        let observation = h.session.sentAndDone.sink { advanced.append($0) }
+        h.session.sendComposer(thenDone: true)
+        let thread = await h.conversation("invite")
+        XCTAssertEqual(thread?.inInbox, false)
+        XCTAssertEqual(advanced, [target])
+        XCTAssertEqual(h.session.undoStack.count, 1)
+        observation.cancel()
+    }
+
     func testSendAndDoneSendsAndMarksDoneAsOneActionWithOneUndoEntry() async throws {
         let h = Harness()
         let composer = await h.reply()
