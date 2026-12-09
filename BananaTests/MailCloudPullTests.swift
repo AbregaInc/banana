@@ -22,8 +22,10 @@ final class MailCloudPullTests: XCTestCase {
         func configureFeed(complete: Bool = true, unavailable: Bool = false) { enumerationComplete = complete; feedUnavailable = unavailable }
         var accountEntries: [String: [Entry]] = [:]
         var held: [String: GmailMessage] = [:]
+        var goneIDs = Set<String>()
         var texts: [String: [MailCloudText.Part]] = [:]
         func holdText(_ id: String, _ parts: [MailCloudText.Part]) { texts[id] = parts }
+        func markGone(_ ids: [String]) { goneIDs.formUnion(ids) }
         func append(_ more: [Entry]) { entries += more }
         var asked: [[String]] = []
         var askedAccounts: [String] = []
@@ -52,7 +54,10 @@ final class MailCloudPullTests: XCTestCase {
             attempts += 1
             if let failure, failuresLeft > 0 { failuresLeft -= 1; throw failure }
             asked.append(ids); askedAccounts.append(account)
-            return ids.map { id in held[id].map { MailCloudContent.message($0, text: texts[id]) } ?? .missing(id) }
+            return ids.map { id in
+                if goneIDs.contains(id) { return .gone(id) }
+                return held[id].map { MailCloudContent.message($0, text: texts[id]) } ?? .missing(id)
+            }
         }
     }
 
@@ -488,6 +493,28 @@ final class MailCloudPullTests: XCTestCase {
         let owed = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message WHERE fetch_state<2") }
         XCTAssertEqual(owed, 0)
     }
+
+    func testFillClearsMissingAndGoneCloudTextFlagsAndStopsLoop() async throws {
+        let cloud = Cloud()
+        await cloud.set([entry("m-missing", date: 2_000, content: true, text: true),
+                         entry("m-gone", date: 1_000, content: true, text: true)])
+        await cloud.markGone(["m-gone"])
+        let (stores, pull) = try await setup(cloud)
+        let queued = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message WHERE cloud_text=1") }
+        XCTAssertEqual(queued, 2)
+
+        let first = try await pull.step(fill: true)
+        XCTAssertEqual(first.tier, .fill)
+        let remainingContent = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message WHERE cloud_content=1") }
+        let remainingText = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message WHERE cloud_text=1") }
+        XCTAssertEqual(remainingContent, 0)
+        XCTAssertEqual(remainingText, 0)
+
+        let second = try await pull.step(fill: true)
+        XCTAssertFalse(second.worked)
+        let attempts = await cloud.attempts
+        XCTAssertEqual(attempts, 1)
+    }
 }
 
 @MainActor final class MailCloudPullLiveTests: XCTestCase {
@@ -902,5 +929,134 @@ final class MailCloudPullTests: XCTestCase {
         let attachment = XCTAttachment(string: report); attachment.name = "open-prepared"; attachment.lifetime = .keepAlways; add(attachment)
         XCTAssertGreaterThanOrEqual(walkedDuring, 12, "the walk re-prepared the newest twelve first (and goes on to the rest)")
         XCTAssertLessThan(percentile(prepared, 0.5), percentile(stale, 0.5), report)
+    }
+
+    func testReprepareSinceStopsAtCutoffPacesCleanPagesAndUsesContentByDateIndex() async throws {
+        let (stores, loader, _) = try await stored((1...10).map { MailCloudPullTests.full("m\($0)", date: Int64($0) * 1_000) })
+        let plan = try await stores.blobs.read { db in
+            try Row.fetchAll(db, sql: """
+                EXPLAIN QUERY PLAN
+                SELECT c.internal_date, c.account, c.gmail_id,
+                       (p.gmail_id IS NULL OR p.prep_version != ? OR p.source_rev != c.content_rev) AS stale
+                FROM content c INDEXED BY content_by_date
+                LEFT JOIN prepared p ON p.account=c.account AND p.gmail_id=c.gmail_id
+                WHERE c.level=2 AND c.internal_date >= ?
+                ORDER BY c.internal_date DESC, c.account DESC, c.gmail_id DESC LIMIT ?
+                """, arguments: [MailHTMLPreparer.version, 6_000, 64]).map { $0["detail"] as String }.joined(separator: "\n")
+        }
+        XCTAssertFalse(plan.contains("TEMP B-TREE"), plan)
+        XCTAssertTrue(plan.contains("content_by_date"), plan)
+
+        try await bumpVersion(stores)
+        final class Recorded: @unchecked Sendable {
+            let lock = NSLock()
+            var delays: [TimeInterval] = []
+        }
+        let cleanRecorded = Recorded()
+        try await stores.blobs.write { try $0.execute(sql: "UPDATE prepared SET prep_version=?", arguments: [MailHTMLPreparer.version]) }
+        let cleanPass = MailReprepare(
+            stores: stores,
+            loader: loader,
+            pace: { .paced(share: 0.2) },
+            since: { 6_000 },
+            sleep: { delay in cleanRecorded.lock.withLock { cleanRecorded.delays.append(delay) } }
+        )
+        let cleanStep = try await cleanPass.step()
+        XCTAssertEqual(cleanStep.prepared, 0)
+        XCTAssertFalse(cleanStep.more)
+        XCTAssertEqual(cleanRecorded.lock.withLock { cleanRecorded.delays.count }, 1)
+
+        try await bumpVersion(stores)
+        let boundedPass = MailReprepare(
+            stores: stores,
+            loader: loader,
+            pace: { .full },
+            since: { 7_000 }
+        )
+        let bounded = try await boundedPass.step()
+        XCTAssertEqual(bounded.prepared, 4)
+        XCTAssertFalse(bounded.more)
+        let m7Fresh = try await current(stores, "m7")
+        let m6Fresh = try await current(stores, "m6")
+        XCTAssertTrue(m7Fresh)
+        XCTAssertFalse(m6Fresh)
+
+        let newestPlan = try await stores.blobs.read { db in
+            try Row.fetchAll(db, sql: """
+                EXPLAIN QUERY PLAN
+                SELECT internal_date FROM content INDEXED BY content_by_date
+                WHERE level=2 ORDER BY internal_date DESC LIMIT 1
+                """).map { $0["detail"] as String }.joined(separator: "\n")
+        }
+        XCTAssertFalse(newestPlan.contains("TEMP B-TREE"), newestPlan)
+        XCTAssertTrue(newestPlan.contains("COVERING INDEX content_by_date"), newestPlan)
+
+        try await bumpVersion(stores)
+        let anchoredPass = MailReprepare(
+            stores: stores,
+            loader: loader,
+            pace: { .full },
+            windowMS: 2_000,
+            now: { 500_000 }
+        )
+        let anchored = try await anchoredPass.step()
+        XCTAssertEqual(anchored.prepared, 3)
+        XCTAssertFalse(anchored.more)
+        let m8Anchored = try await current(stores, "m8")
+        let m7Anchored = try await current(stores, "m7")
+        XCTAssertTrue(m8Anchored)
+        XCTAssertFalse(m7Anchored)
+
+        try await bumpVersion(stores)
+        let skewedPass = MailReprepare(
+            stores: stores,
+            loader: loader,
+            pace: { .full },
+            windowMS: 2_000,
+            now: { 5_000 }
+        )
+        let skewed = try await skewedPass.step()
+        XCTAssertEqual(skewed.prepared, 8)
+        XCTAssertFalse(skewed.more)
+    }
+
+    func testReprepareResumeOrRecheckPreservesMidWalkAndDetectsStale() async throws {
+        let count = MailReprepare.piece + 2
+        let (stores, loader, _) = try await stored((1...count).map { MailCloudPullTests.full("m\($0)", date: Int64($0) * 1_000) })
+        try await bumpVersion(stores)
+        final class Recorded: @unchecked Sendable {
+            let lock = NSLock()
+            var delays: [TimeInterval] = []
+        }
+        let recorded = Recorded()
+        let pass = MailReprepare(
+            stores: stores,
+            loader: loader,
+            pace: { .paced(share: 0.2) },
+            since: { 1_000 },
+            sleep: { delay in recorded.lock.withLock { recorded.delays.append(delay) } }
+        )
+
+        let first = try await pass.step()
+        XCTAssertEqual(first.prepared, MailReprepare.piece)
+        XCTAssertTrue(first.more)
+
+        try await pass.resumeOrRecheck()
+        let second = try await pass.step()
+        XCTAssertEqual(second.prepared, 2)
+        XCTAssertFalse(second.more)
+        XCTAssertEqual(recorded.lock.withLock { recorded.delays.count }, count)
+
+        let delaysBeforeCleanRecheck = recorded.lock.withLock { recorded.delays.count }
+        try await pass.resumeOrRecheck()
+        let cleanAfterRecheck = try await pass.step()
+        XCTAssertEqual(cleanAfterRecheck, MailReprepare.Step())
+        XCTAssertEqual(recorded.lock.withLock { recorded.delays.count }, delaysBeforeCleanRecheck)
+
+        try await bumpVersion(stores)
+        try await pass.resumeOrRecheck()
+        let afterBump = try await pass.step()
+        XCTAssertEqual(afterBump.prepared, MailReprepare.piece)
+        XCTAssertTrue(afterBump.more)
     }
 }

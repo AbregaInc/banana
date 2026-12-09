@@ -1032,3 +1032,91 @@ test("external archive delivered via Gmail push wakes Mail devices with a silent
   await t.s.mailboxes.due();
   assert.equal(t.s.apns.sends.filter((p) => p.collapseId === "mail").length, 4);
 });
+
+test("parseRFC5322Date parses delivery timestamps and rejects invalid calendar dates", async () => {
+  const { parseRFC5322Date, effectiveMessageDate } = await import("../src/mail-date.js");
+  assert.equal(parseRFC5322Date("Wed, 9 Dec 2026 10:32:56 -0800 (PST)"), Date.UTC(2026, 11, 9, 18, 32, 56));
+  assert.equal(parseRFC5322Date("Mon, 7 Dec 2026 11:17:05 -0000"), Date.UTC(2026, 11, 7, 11, 17, 5));
+  assert.equal(parseRFC5322Date("9 Dec 26 18:32 GMT"), Date.UTC(2026, 11, 9, 18, 32, 0));
+  assert.equal(parseRFC5322Date("Thu, 09 Jan 2026 09:05:03 -05:00 (EST)"), Date.UTC(2026, 0, 9, 14, 5, 3));
+  assert.equal(parseRFC5322Date("Mon, 30 Feb 2026 12:00:00 +0000"), null);
+  assert.equal(parseRFC5322Date("not a timestamp"), null);
+
+  const mon = Date.UTC(2026, 11, 7, 11, 17, 5);
+  const wed = Date.UTC(2026, 11, 9, 18, 32, 56);
+  const delayed = {
+    internalDate: String(mon),
+    payload: {
+      headers: [
+        { name: "Received", value: "by 2002:a05:7022:1 with SMTP id x; Wed, 9 Dec 2026 10:32:56 -0800 (PST)" },
+        { name: "Received", value: "from relay.example.net; Mon, 7 Dec 2026 03:17:13 -0800 (PST)" },
+        { name: "Date", value: "Mon, 7 Dec 2026 11:17:05 -0000" },
+      ],
+    },
+  };
+  assert.equal(effectiveMessageDate(delayed, { now: wed + 60_000 }), wed);
+  const future = {
+    internalDate: String(mon),
+    payload: { headers: [{ name: "Received", value: "by mx; Thu, 10 Dec 2026 12:00:00 +0000" }] },
+  };
+  assert.equal(effectiveMessageDate(future, { now: wed }), mon);
+  const migrated = {
+    internalDate: String(mon),
+    payload: { headers: [{ name: "Received", value: "by mx; Sun, 6 Dec 2026 12:00:00 +0000" }] },
+  };
+  assert.equal(effectiveMessageDate(migrated, { now: wed }), mon);
+});
+
+test("delayed mail uses topmost Received delivery time and minimal reads never regress it", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { sqlitePort } = await import("../src/adapters/spaces-sqlite.js");
+  const port = sqlitePort(new DatabaseSync(":memory:"));
+  box.migrate(port);
+  const mon = Date.UTC(2026, 11, 7, 11, 17, 5);
+  const wed = Date.UTC(2026, 11, 9, 18, 32, 56);
+
+  box.applyRead(port, {
+    id: "m-delayed",
+    threadId: "t-delayed",
+    historyId: "100",
+    internalDate: String(mon),
+    labelIds: ["INBOX", "UNREAD"],
+    payload: {
+      headers: [
+        { name: "Received", value: "by mx.plan.example with SMTP; Wed, 9 Dec 2026 10:32:56 -0800 (PST)" },
+        { name: "Received", value: "from group.example; Mon, 7 Dec 2026 03:17:12 -0800 (PST)" },
+      ],
+    },
+  }, { floor: 100, now: wed + 1_000 });
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries[0].date, wed);
+
+  box.applyRead(port, {
+    id: "m-delayed",
+    threadId: "t-delayed",
+    historyId: "200",
+    internalDate: String(mon),
+    labelIds: ["INBOX"],
+  }, { floor: 200, now: wed + 2_000 });
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries[0].date, wed);
+
+  box.applyRead(port, {
+    id: "m-late-full",
+    threadId: "t-late-full",
+    historyId: "300",
+    internalDate: String(mon),
+    labelIds: ["INBOX", "UNREAD"],
+  }, { floor: 300, now: wed + 3_000 });
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries.find((e) => e.id === "m-late-full").date, mon);
+
+  box.applyRead(port, {
+    id: "m-late-full",
+    threadId: "t-late-full",
+    historyId: "250",
+    internalDate: String(mon),
+    labelIds: ["INBOX", "UNREAD"],
+    payload: {
+      headers: [{ name: "Received", value: "by mx.plan.example; Wed, 9 Dec 2026 10:32:56 -0800 (PST)" }],
+    },
+  }, { floor: 250, now: wed + 4_000 });
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries.find((e) => e.id === "m-late-full").date, wed);
+});

@@ -155,6 +155,129 @@ struct MessageHeaders: Equatable, Sendable {
     var bcc: MailAddressList { addresses("Bcc") }
     var deliveredTo: MailAddressList { addresses("Delivered-To") }
 
+    static let maxFutureReceivedSkewMS: Int64 = 5 * 60 * 1_000
+
+    private static let rfcMonths: [String: Int] = [
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+        "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+    ]
+    private static let rfcWeekdays: Set<String> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    private static let rfcZones: [String: Int] = [
+        "ut": 0, "utc": 0, "gmt": 0, "z": 0,
+        "edt": -240, "est": -300, "cdt": -300, "cst": -360,
+        "mdt": -360, "mst": -420, "pdt": -420, "pst": -480,
+    ]
+    private static let utcCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    var receivedDateMS: Int64? {
+        guard let raw = value("Received"), let semi = raw.lastIndex(of: ";") else { return nil }
+        return Self.parseRFC5322DateMS(String(raw[raw.index(after: semi)...]))
+    }
+
+    static func effectiveInternalDateMS(wireDate: Int64?, headers: MessageHeaders, nowMS: Int64? = nil) -> Int64? {
+        if let received = headers.receivedDateMS,
+           nowMS == nil || received <= nowMS! + maxFutureReceivedSkewMS {
+            return wireDate.map { max($0, received) } ?? received
+        }
+        return wireDate
+    }
+
+    static func parseRFC5322DateMS(_ raw: String) -> Int64? {
+        let stripped = stripRFCComments(raw)
+        let normalized = stripped.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        guard !normalized.isEmpty else { return nil }
+        var body = normalized
+        if let first = body.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true).first {
+            let head = first.trimmingCharacters(in: CharacterSet(charactersIn: ",")).lowercased()
+            if rfcWeekdays.contains(head) {
+                if first.hasSuffix(",") || body.contains(",") {
+                    if let comma = body.firstIndex(of: ",") {
+                        let after = body[body.index(after: comma)...].drop(while: \.isWhitespace)
+                        if head == body[..<comma].trimmingCharacters(in: .whitespaces).lowercased() {
+                            body = String(after)
+                        }
+                    }
+                } else {
+                    body = String(body.dropFirst(first.count).drop(while: \.isWhitespace))
+                }
+            }
+        }
+        let tokens = body.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        guard (4...5).contains(tokens.count) else { return nil }
+        guard tokens[0].allSatisfy(\.isASCII), tokens[0].allSatisfy(\.isNumber),
+              let day = Int(tokens[0]), (1...31).contains(day),
+              let month = rfcMonths[tokens[1].lowercased()],
+              tokens[2].allSatisfy(\.isASCII), tokens[2].allSatisfy(\.isNumber),
+              [2, 4].contains(tokens[2].count),
+              var year = Int(tokens[2]) else { return nil }
+        if tokens[2].count == 2 { year += year < 50 ? 2000 : 1900 }
+        guard year >= 1970 else { return nil }
+        let clockParts = tokens[3].split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard (2...3).contains(clockParts.count),
+              clockParts.allSatisfy({ (1...2).contains($0.count) && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }),
+              let hour = Int(clockParts[0]), (0...23).contains(hour),
+              let minute = Int(clockParts[1]), (0...59).contains(minute) else { return nil }
+        let rawSecond = clockParts.count == 3 ? (Int(clockParts[2]) ?? -1) : 0
+        guard (0...60).contains(rawSecond) else { return nil }
+        let second = rawSecond == 60 ? 59 : rawSecond
+        var offsetMinutes = 0
+        if tokens.count == 5 {
+            let zone = tokens[4]
+            if let first = zone.first, first == "+" || first == "-" {
+                let digits = String(zone.dropFirst()).replacingOccurrences(of: ":", with: "")
+                guard digits.count == 4, digits.allSatisfy(\.isASCII), digits.allSatisfy(\.isNumber),
+                      let zh = Int(digits.prefix(2)), (0...23).contains(zh),
+                      let zm = Int(digits.suffix(2)), (0...59).contains(zm) else { return nil }
+                offsetMinutes = (first == "-" ? -1 : 1) * (zh * 60 + zm)
+            } else if let named = rfcZones[zone.lowercased()] {
+                offsetMinutes = named
+            } else {
+                return nil
+            }
+        }
+        let target = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
+        guard let date = utcCalendar.date(from: target) else { return nil }
+        let check = utcCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        guard check.year == year, check.month == month, check.day == day,
+              check.hour == hour, check.minute == minute, check.second == second else { return nil }
+        let epochMS = Int64(date.timeIntervalSince1970.rounded()) * 1_000 - Int64(offsetMinutes) * 60_000
+        return epochMS >= 0 ? epochMS : nil
+    }
+
+    private static func stripRFCComments(_ input: String) -> String {
+        var out = ""
+        out.reserveCapacity(input.count)
+        var depth = 0
+        var escaped = false
+        for ch in input {
+            if escaped {
+                escaped = false
+                if depth == 0 { out.append(ch) }
+                continue
+            }
+            if ch == "\\" && depth > 0 {
+                escaped = true
+                continue
+            }
+            if ch == "(" {
+                if depth == 0 { out.append(" ") }
+                depth += 1
+                continue
+            }
+            if ch == ")" && depth > 0 {
+                depth -= 1
+                if depth == 0 { out.append(" ") }
+                continue
+            }
+            if depth == 0 { out.append(ch) }
+        }
+        return out
+    }
+
     func text(_ name: String) -> String? {
         value(name).map(MailHeaderText.unstructured)
     }

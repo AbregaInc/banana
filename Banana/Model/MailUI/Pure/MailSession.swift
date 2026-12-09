@@ -119,6 +119,7 @@ final class MailSession {
     let present: @MainActor (MailToast, @escaping @MainActor () -> Void) -> Void
     let timers: MailTimers
     let clock: () -> Date
+    var displayNow: Date { isSample ? now : clock() }
     let deviceName: String
     var pendingSend: PendingSend?
     var keptNewDraft: MailDraftID?

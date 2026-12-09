@@ -101,6 +101,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     private var retiredRows: [MailConversationID: UInt64] = [:]
     private var subscriptions: Set<AnyCancellable> = []
     private var shownWindow: MailOrderKey?
+    private var displayDay: Date?
     private var pendingViewport: MailViewport?
     private var viewportDeliveryScheduled = false
 
@@ -176,6 +177,16 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(textSizeChanged),
                                                name: UIContentSizeCategory.didChangeNotification, object: nil)
+        NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.refreshDatesIfNeeded() }
+            }.store(in: &subscriptions)
+    }
+
+    private func refreshDatesIfNeeded() {
+        let day = Calendar.current.startOfDay(for: session.displayNow)
+        guard displayDay != nil, displayDay != day else { return }
+        apply(session.feed.shown.rows, animated: false)
     }
 
     @objc private func textSizeChanged() {
@@ -209,7 +220,11 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     }
 
     private func apply(_ shown: [MailRow], animated: Bool) {
-        lazy var dates = MailDateText.Rows(now: self.session.now)
+        let now = session.displayNow
+        let day = Calendar.current.startOfDay(for: now)
+        let dayChanged = displayDay != nil && displayDay != day
+        displayDay = day
+        lazy var dates = MailDateText.Rows(now: now)
         snapshotGeneration &+= 1
         let generation = snapshotGeneration
         var seen = Set<MailConversationID>()
@@ -218,10 +233,17 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         for row in shown where seen.insert(row.id).inserted {
             retiredRows.removeValue(forKey: row.id)
             newOrder.append(row.id)
-            if rows[row.id] != row {
-                if rows[row.id] != nil { changed.append(row.id) }
+            let existing = rows[row.id]
+            if existing != row {
+                if existing != nil { changed.append(row.id) }
                 rows[row.id] = row
                 displays[row.id] = MailRowDisplay(row, dates: dates)
+            } else if dayChanged {
+                let updated = MailRowDisplay(row, dates: dates)
+                if displays[row.id] != updated {
+                    displays[row.id] = updated
+                    changed.append(row.id)
+                }
             }
         }
         let retiring = order.filter { !seen.contains($0) }

@@ -54,6 +54,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var displays: [MailConversationID: MailRowDisplay] = [:]
     private var subscriptions: Set<AnyCancellable> = []
     private var shownWindow: MailOrderKey?
+    private var displayDay: Date?
     private lazy var statusCell: NSView = {
         let session = self.session
         let view = NSHostingView(rootView: MailListStatusRow(feed: session.feed) { session.retryPaging() })
@@ -117,20 +118,42 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         if let cursor = session.model.cursor {
             DispatchQueue.main.async { [weak self] in self?.reveal(cursor, beyond: nil) }
         }
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.refreshDatesIfNeeded() }
+            }.store(in: &subscriptions)
+    }
+
+    private func refreshDatesIfNeeded() {
+        let day = Calendar.current.startOfDay(for: session.displayNow)
+        guard displayDay != nil, displayDay != day else { return }
+        apply(session.feed.shown.rows)
     }
 
     @discardableResult
     private func load(_ shown: [MailRow]) -> Set<MailConversationID> {
-        lazy var dates = MailDateText.Rows(now: self.session.now)
+        let now = session.displayNow
+        let day = Calendar.current.startOfDay(for: now)
+        let dayChanged = displayDay != nil && displayDay != day
+        displayDay = day
+        lazy var dates = MailDateText.Rows(now: now)
         var seen = Set<MailConversationID>()
         var newOrder: [MailConversationID] = []
         var changed = Set<MailConversationID>()
         for row in shown where seen.insert(row.id).inserted {
             newOrder.append(row.id)
-            if rows[row.id] != row {
-                if rows[row.id] != nil { changed.insert(row.id) }
+            let existing = rows[row.id]
+            if existing != row {
+                if existing != nil { changed.insert(row.id) }
                 rows[row.id] = row
                 displays[row.id] = MailRowDisplay(row, dates: dates)
+            } else if dayChanged {
+                let updated = MailRowDisplay(row, dates: dates)
+                if displays[row.id] != updated {
+                    displays[row.id] = updated
+                    changed.insert(row.id)
+                }
             }
         }
         for id in order where !seen.contains(id) {

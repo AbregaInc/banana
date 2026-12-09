@@ -301,4 +301,123 @@ final class MailLocalSearchTests: XCTestCase {
         XCTAssertEqual(MailLocalSearchQuery(text: "red OR blue*", account: nil).match, "\"red\"* AND \"OR\"* AND \"blue\"*")
         XCTAssertNil(MailLocalSearchQuery(text: "   ", account: nil).match)
     }
+
+    func testUnchangedPreparedAndAttachmentUpdatesDoNotDirtyRankedIndex() async throws {
+        let stores = try await makeReader(count: 4).stores
+        try await stores.index.write { db in
+            try db.execute(sql: "UPDATE message SET fts_state=2 WHERE msg_pk=2")
+        }
+        let bodyData = try MailBlobCodec.encode(Data("{}".utf8))
+        let textData = try MailBlobCodec.encode(Data("unchangedpassage".utf8))
+        let structData = try MailBlobCodec.encode(Data(#"{"attachments":[{"partID":"1","name":"invoice.pdf","isInline":false}]}"#.utf8))
+        try await stores.blobs.write { db in
+            try db.execute(sql: """
+                INSERT INTO prepared(account,gmail_id,prep_version,body,text,bytes,made_at,source_rev)
+                VALUES ('a@example.com','m2',16,?,?,10,1,1)
+                """, arguments: [bodyData, textData])
+            try db.execute(sql: """
+                INSERT INTO attachment(account,gmail_id,part_id,filename,inline)
+                VALUES ('a@example.com','m2','1','invoice.pdf',0)
+                """)
+            try db.execute(sql: """
+                INSERT INTO content(account,gmail_id,thread_id,internal_date,fts_rowid,headers,structure,level,bytes,stored_at,opened_at)
+                VALUES ('a@example.com','m2','t2',1,2,x'',?,2,0,1,1)
+                """, arguments: [structData])
+            try MailCloudText.store([("a@example.com", "m2", [.init(partId: "1", name: "invoice.pdf", text: "unchanged attachment")])], in: db)
+        }
+        let ranked = MailRankedIndex(stores)
+        try await ranked.synchronize()
+
+        try await stores.blobs.write { db in
+            try db.execute(sql: """
+                INSERT INTO prepared(account,gmail_id,prep_version,body,text,bytes,made_at,source_rev)
+                VALUES ('a@example.com','m2',17,?,?,10,2,1)
+                ON CONFLICT(account,gmail_id) DO UPDATE SET prep_version=excluded.prep_version,
+                    body=excluded.body,text=excluded.text,bytes=excluded.bytes,made_at=excluded.made_at,source_rev=excluded.source_rev
+                """, arguments: [bodyData, textData])
+            try db.execute(sql: "UPDATE attachment SET filename='invoice.pdf', inline=0 WHERE account='a@example.com' AND gmail_id='m2'")
+            try db.execute(sql: "UPDATE content SET structure=? WHERE account='a@example.com' AND gmail_id='m2'", arguments: [structData])
+            try MailCloudText.store([("a@example.com", "m2", [.init(partId: "1", name: "invoice.pdf", text: "unchanged attachment")])], in: db)
+        }
+        let dirtyAfterNoOp = try await stores.blobs.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM ranked_blob_dirty") }
+        XCTAssertEqual(dirtyAfterNoOp, 0)
+
+        let updatedText = try MailBlobCodec.encode(Data("updatedpassage".utf8))
+        try await stores.blobs.write { db in
+            try db.execute(sql: "UPDATE prepared SET text=? WHERE account='a@example.com' AND gmail_id='m2'", arguments: [updatedText])
+        }
+        let dirtyAfterChange = try await stores.blobs.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM ranked_blob_dirty") }
+        XCTAssertEqual(dirtyAfterChange, 1)
+        try await ranked.synchronize()
+        let found = try await ranked.top("updatedpassage", allowed: ["a@example.com"])
+        XCTAssertEqual(found?.map(\.threadPK), [2])
+    }
+
+    @MainActor func testStoppedRankedIndexPausesCleanlyWithoutSpinLoop() async throws {
+        let stores = try await makeReader(count: 4).stores
+        var changeCalls = 0
+        let ranked = MailRankedIndex(stores, pace: { .stopped })
+        let search = MailGmailSearch(
+            stores: stores,
+            ranked: ranked,
+            dependencies: .init(
+                api: MailGmailSearchTests.Gmail(),
+                token: { _ in throw GmailError.networkDisabled },
+                store: { _, _ in },
+                accounts: { ["a@example.com"] },
+                changed: { changeCalls += 1 }
+            )
+        )
+        let synced = try await ranked.synchronize()
+        XCTAssertFalse(synced)
+        let ready = await ranked.ready
+        XCTAssertFalse(ready)
+        let remainingDirty = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM ranked_dirty") }
+        XCTAssertEqual(remainingDirty, 4)
+
+        search.warm()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(changeCalls, 0)
+    }
+
+    func testRankedIndexPacesAndAmortizesBatchCommits() async throws {
+        let count = 300
+        let stores = try await makeReader(count: count).stores
+        final class RecordedSleeps: @unchecked Sendable {
+            let lock = NSLock()
+            var values: [TimeInterval] = []
+        }
+        let sleeps = RecordedSleeps()
+        let pace = MailWorkPace.paced(share: 0.2)
+        let ranked = MailRankedIndex(
+            stores,
+            pace: { pace },
+            sleep: { delay in sleeps.lock.withLock { sleeps.values.append(delay) } }
+        )
+        let buildStart = ContinuousClock.now
+        let synced = try await ranked.synchronize()
+        let buildDuration = buildStart.duration(to: .now).components
+        let buildMS = Double(buildDuration.seconds) * 1000 + Double(buildDuration.attoseconds) / 1e15
+        XCTAssertTrue(synced)
+        let buildSleeps = sleeps.lock.withLock {
+            let count = sleeps.values.count
+            sleeps.values.removeAll()
+            return count
+        }
+        XCTAssertEqual(buildSleeps, 2)
+
+        try await stores.index.write { db in
+            try db.execute(sql: "UPDATE message SET snippet='revised planning'")
+        }
+        let updateStart = ContinuousClock.now
+        let updated = try await ranked.synchronize()
+        let updateDuration = updateStart.duration(to: .now).components
+        let updateMS = Double(updateDuration.seconds) * 1000 + Double(updateDuration.attoseconds) / 1e15
+        XCTAssertTrue(updated)
+        let batchSleeps = sleeps.lock.withLock { sleeps.values }
+        XCTAssertEqual(batchSleeps.count, 1)
+        let remainingDirty = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM ranked_dirty") }
+        XCTAssertEqual(remainingDirty, 0)
+        print("RANKED_PACE_BENCHMARK docs=\(count) build_ms=\(String(format: "%.1f", buildMS)) update_ms=\(String(format: "%.1f", updateMS)) commit_cycles_before_128=3 commit_cycles_after_1024=\(batchSleeps.count)")
+    }
 }

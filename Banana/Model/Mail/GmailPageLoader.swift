@@ -85,10 +85,11 @@ actor GmailPageLoader {
             try Task.checkCancellation()
             let batch = Array(fetched[offset..<min(offset + 20, fetched.count)])
             let account = scope.account
+            let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
             let committed = try await writer.transact { db in
                 var change = MailStoreChange()
                 for message in batch {
-                    change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], in: db))
+                    change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], nowMS: nowMS, in: db))
                 }
                 return change
             }
