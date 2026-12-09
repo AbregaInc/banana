@@ -498,13 +498,15 @@ struct MobileMessagesInbox: View {
             .toolbar {
                 ReviewToolbarItem(section: .mail)
                 ToolbarItem(placement: .topBarLeading) {
-                    PageTitleMenu(title: lane == .main ? "Messages" : lane.title, identifier: "messages.lane") {
-                        Picker("Inbox", selection: $lane) {
-                            ForEach(MessagesInboxLane.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                    }
+                    PageSwitch(label: "Inbox", selection: $lane, choices: MessagesInboxLane.allCases, title: \.title, fills: true)
+                        .controlSize(.large)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .accessibilityIdentifier("messages.lane")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarSpacer(.fixed, placement: .topBarLeading)
+                ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Picker("Accounts", selection: $scope) {
                             Text("All accounts").tag(MessagesAccountScope.all)

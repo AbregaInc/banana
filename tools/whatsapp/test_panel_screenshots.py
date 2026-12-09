@@ -23,18 +23,23 @@ class PanelScreenshots(unittest.TestCase):
 
     def first(self, words, label):
         for word in words:
-            if word["text"].strip().lower() == label.lower():
+            if word["text"].strip(" ()|").lower() == label.lower():
                 return word
         self.fail(f"Missing visible label {label!r}")
 
-    def test_panel_title_matches_notes_toolbar(self):
+    def test_inbox_lanes_share_the_panel_toolbar(self):
         for device in ["iPhone", "iPad"]:
-            with self.subTest(device=device):
-                reference = self.first(self.words(device, "Reference"), "Notes")
-                title = self.first(self.words(device, "Inbox"), "Messages")
-                height = int(reference["height"])
-                self.assertLess(abs(int(title["top"]) - int(reference["top"])), height / 2)
-                self.assertLess(abs(int(title["height"]) - height), height / 2)
+            reference = self.first(self.words(device, "Reference"), "Notes")
+            center = int(reference["top"]) + int(reference["height"]) / 2
+            for scene in ["Inbox", "Secondary"]:
+                with self.subTest(device=device, scene=scene):
+                    words = self.words(device, scene)
+                    main = self.first(words, "Main")
+                    secondary = self.first(words, "Secondary")
+                    self.assertLess(int(main["left"]) + int(main["width"]), int(secondary["left"]))
+                    for segment in [main, secondary]:
+                        midpoint = int(segment["top"]) + int(segment["height"]) / 2
+                        self.assertLess(abs(midpoint - center), int(reference["height"]) / 2)
 
     def test_large_type_inbox_has_space_for_the_group_name(self):
         if not (self.folder / "iPad Large Inbox.png").exists():
