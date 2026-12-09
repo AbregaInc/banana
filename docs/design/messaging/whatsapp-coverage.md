@@ -156,7 +156,7 @@ Build the Debug configuration of the `BananaLocalBeta` scheme. When built with `
 | Inbox | Email threads and WhatsApp chats share chronological order. Account scopes, independent unread filters, search, and Main and Secondary lanes apply on both devices. Routing preferences are stored per installation. |
 | Reading | iPhone pushes a conversation. iPad keeps the list alongside the reader at regular widths. Reading through the newest incoming message preserves the selected chat in a filtered list until leaving it. |
 | Conversation | Incoming and outgoing text, replies to the chat, quotes, links, mention details, polls, reactions, photo albums, stickers and attachment previews use the local archive. The composer retains its draft when delivery is uncertain. |
-| Contact cards | Tap a sender name, portrait, or mention for their contact card. A verified phone number or email address can match a saved Contacts entry, including its photo and native details. |
+| Contact cards | Inside a conversation, tap a sender name, portrait, or mention for their contact card. A verified phone number or email address can match a saved Contacts entry, including its photo and native details. |
 | Connectivity | A foreground session connects directly to WhatsApp. Suspended delivery and WhatsApp push notifications are outside this implementation. |
 | Desktop-specific actions | Mobile does not yet expose the desktop attachment and voice-note composer, poll creation, message editing and forwarding, or WhatsApp profile-photo fetching. |
 

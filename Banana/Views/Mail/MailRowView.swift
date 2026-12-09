@@ -30,20 +30,19 @@ enum MailRowStyle: Equatable {
 struct MailRowView: View, Equatable {
     let id: MailConversationID
     let display: MailRowDisplay
-    var people: [MailPerson] = []
     let style: MailRowStyle
     let height: CGFloat
     let mark: MailRowMark
 
     static func == (a: MailRowView, b: MailRowView) -> Bool {
-        a.id == b.id && a.display == b.display && a.people == b.people && a.style == b.style && a.height == b.height && a.mark === b.mark
+        a.id == b.id && a.display == b.display && a.style == b.style && a.height == b.height && a.mark === b.mark
     }
 
     var body: some View {
         Group {
             switch style {
             case .oneLine: MailOneLineRow(display: display, isWhatsApp: id.isWhatsApp)
-            case .threeLine: MailThreeLineRow(display: display, conversationID: id, people: people)
+            case .threeLine: MailThreeLineRow(display: display, conversationID: id)
             }
         }
         .frame(height: height, alignment: .top)
@@ -123,34 +122,6 @@ private struct MailOneLineRow: View {
 struct MailThreeLineRow: View {
     let display: MailRowDisplay
     var conversationID: MailConversationID? = nil
-    var people: [MailPerson] = []
-
-    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-    @Environment(\.openEntityCard) private var openEntityCard
-
-    @ViewBuilder private func contactLabel<Title: View>(_ contacts: [MailPerson], @ViewBuilder label: @escaping () -> Title) -> some View {
-        if contacts.count > 1 {
-            Menu {
-                ForEach(Array(contacts.enumerated()), id: \.offset) { _, person in
-                    Button(person.name ?? person.address) {
-                        openEntityCard?(EntityCardRequest(reference: reference(person)))
-                    }
-                }
-            } label: { label() }.buttonStyle(.borderless).tint(.primary)
-        } else if let person = contacts.first {
-            EntityNameButton(reference: reference(person), title: label)
-        } else { label() }
-    }
-
-    private func reference(_ person: MailPerson) -> EntityReference {
-        if let conversationID, conversationID.isWhatsApp {
-            let jid = conversationID.whatsAppChatJID ?? person.address
-            return EntityReference.whatsAppChat(jid, name: person.name ?? display.who)
-                ?? EntityReference(endpoint: .whatsApp(jid), name: person.name ?? display.who, context: "WhatsApp", allowsMatching: false)
-        }
-        return .init(endpoint: .email(person.address), name: person.name ?? person.address, context: "Email")
-    }
-    #endif
 
     private var isWhatsApp: Bool { conversationID?.isWhatsApp == true }
 
@@ -159,26 +130,14 @@ struct MailThreeLineRow: View {
             MailUnreadDot(isUnread: display.isUnread)
                 .frame(height: DS.Mail.face)
             if let face = display.face {
-                Group {
-                    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                    contactLabel(MailFace.participant(in: people).map { [$0] } ?? []) {
-                        avatar(face)
-                    }
-                    #else
-                    avatar(face)
-                    #endif
-                }.padding(.trailing, DS.Space.m)
+                avatar(face)
+                    .padding(.trailing, DS.Space.m)
             }
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
-                    let sender = Text(display.who)
+                    Text(display.who)
                         .font(.callout.weight(display.isUnread ? .semibold : .regular))
                         .lineLimit(1)
-                    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                    contactLabel(people) { sender }
-                    #else
-                    sender
-                    #endif
                     if let count = display.count {
                         Text("\(count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     }

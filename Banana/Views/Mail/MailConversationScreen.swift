@@ -460,6 +460,7 @@ struct MailMessageCard: View {
                     MailFaceView(face: message.face, size: DS.Mail.face).contentShape(Rectangle())
                 }
                 .accessibilityLabel(message.sender)
+                .accessibilityIdentifier("mail.avatar." + message.id.message)
                 #else
                 MailFaceView(face: message.face, size: DS.Mail.face)
                 #endif

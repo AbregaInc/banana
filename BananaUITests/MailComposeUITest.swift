@@ -578,4 +578,24 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertFalse(app.buttons["mail.sender.q3~3"].exists)
     }
 
+    func testInboxRowAvatarOpensConversationAndConversationAvatarOpensContactCard() throws {
+        let app = try reviewApp()
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud"]
+        app.launch()
+        let emailRow = app.descendants(matching: .any)[MailID.row("q3")].firstMatch
+        XCTAssertTrue(emailRow.waitForExistence(timeout: 15))
+        emailRow.coordinate(withNormalizedOffset: CGVector(dx: 0.095, dy: 0.35)).tap()
+        XCTAssertTrue(app.buttons[MailID.back].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["Contact"].exists)
+        tap(app.buttons["mail.avatar.q3~3"])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
+        tap(app.buttons["Done"])
+        tap(app.buttons[MailID.back])
+        let whatsAppRow = app.descendants(matching: .any)[MailID.row("1@g.us")].firstMatch
+        XCTAssertTrue(whatsAppRow.waitForExistence(timeout: 10))
+        whatsAppRow.coordinate(withNormalizedOffset: CGVector(dx: 0.095, dy: 0.35)).tap()
+        XCTAssertTrue(app.buttons[MailID.back].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["Contact"].exists)
+    }
+
 }

@@ -194,7 +194,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
             return made
         }()
         let id = order[row]
-        cell.set(MailRowView(id: id, display: display, people: rows[id]?.people ?? [],
+        cell.set(MailRowView(id: id, display: display,
                              style: style, height: style.height,
                              mark: session.marks.mark(for: id)))
         return cell

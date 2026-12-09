@@ -137,7 +137,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             [unowned self] cell, _, id in
             cell.fixedHeight = self.rowHeight
             guard let display = self.displays[id] else { return }
-            let view = MailRowView(id: id, display: display, people: self.rows[id]?.people ?? [],
+            let view = MailRowView(id: id, display: display,
                                    style: self.style, height: self.rowHeight,
                                    mark: self.session.marks.mark(for: id))
             cell.contentConfiguration = UIHostingConfiguration { view.equatable() }.margins(.all, 0)
