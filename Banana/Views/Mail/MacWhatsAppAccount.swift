@@ -140,6 +140,22 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func moveConversation(_ key: MessagesConversationKey, to lane: MessagesInboxLane) {
         var updated = inboxRouting
         updated.move(key, to: lane)
+        saveRouting(updated)
+    }
+
+    func snooze(_ key: MessagesConversationKey, until: Date) {
+        var updated = inboxRouting
+        updated.snooze(key, until: until)
+        saveRouting(updated)
+    }
+
+    func wakeSnoozed() {
+        var updated = inboxRouting
+        updated.wake(at: Date())
+        saveRouting(updated)
+    }
+
+    private func saveRouting(_ updated: MessagesInboxRouting) {
         guard let data = try? JSONEncoder().encode(updated) else { return }
         UserDefaults.standard.set(data, forKey: Self.routingKey)
         inboxRouting = updated
@@ -509,6 +525,15 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             if updated != names { names = updated }
             if data != nil { checkedIdentities.formUnion(batch) }
         }
+    }
+
+    func changeChat(_ chat: String, action: WhatsAppAction.ChatChange, account: String) async throws {
+        let data = try await read(.changeChat(chat, action), account: account)
+        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              envelope["success"] as? Bool == true, let receipt = envelope["data"] as? [String: Any],
+              receipt["ok"] as? Bool == true, receipt["chat"] as? String == chat,
+              receipt["action"] as? String == action.rawValue, accountID == account else { throw WhatsAppInbox.Failure.invalidResponse }
+        readRevision += 1
     }
 
     func markRead(chat: String, through message: String, account: String) async -> Bool {

@@ -23,8 +23,24 @@ enum MessagesConversationKey: Codable, Hashable {
 struct MessagesInboxRouting: Codable, Equatable {
     private(set) var secondary = Set<MessagesConversationKey>()
 
-    func includes(_ key: MessagesConversationKey, in lane: MessagesInboxLane) -> Bool {
-        secondary.contains(key) == (lane == .secondary)
+    private(set) var snoozed: [MessagesConversationKey: Date]?
+
+    mutating func snooze(_ key: MessagesConversationKey, until: Date) {
+        var dates = snoozed ?? [:]
+        dates = dates.filter { $0.value > Date() }
+        dates[key] = until
+        snoozed = dates
+    }
+
+    var nextWake: Date? { snoozed?.values.min() }
+
+    mutating func wake(at date: Date) {
+        snoozed = snoozed?.filter { $0.value > date }
+    }
+
+    func includes(_ key: MessagesConversationKey, in lane: MessagesInboxLane, now: Date = Date()) -> Bool {
+        if let until = snoozed?[key], until > now { return false }
+        return secondary.contains(key) == (lane == .secondary)
     }
 
     mutating func move(_ key: MessagesConversationKey, to lane: MessagesInboxLane) {

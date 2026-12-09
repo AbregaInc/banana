@@ -394,6 +394,17 @@ final class TriageHarness {
 @MainActor
 final class MailListModelTests: XCTestCase {
 
+    func testMixedInboxMarkUnreadUsesTheDisplayedRowsStateAndBoundary() {
+        let h = TriageHarness()
+        var row = h.mailbox[0]
+        row.isUnread = false
+        row.actionBoundary = 41
+        let effects = h.model.handle(.actOnRow(.toggleRead, row))
+        guard case .perform(let request)? = effects.first else { return XCTFail("Missing read action") }
+        XCTAssertEqual(request.change, .read(false))
+        XCTAssertEqual(request.target, .asShown([row]))
+    }
+
     func testActionCarriesTheDisplayedRowsArrivalBoundary() {
         let h = TriageHarness()
         h.mailbox[0].actionBoundary = 41

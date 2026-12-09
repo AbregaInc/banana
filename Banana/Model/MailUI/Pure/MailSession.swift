@@ -447,6 +447,12 @@ final class MailSession {
                 present(MailToast(text: targetRestriction, action: nil, lasts: nil), {})
                 return
             }
+        case .actOnRow(let action, let row):
+            guard !scope.isWriting, allowsChanges, supportsAction(action) else { explainChangesUnavailable(); return }
+            guard allowsTarget(.asShown([row])) else {
+                present(MailToast(text: targetRestriction, action: nil, lasts: nil), {})
+                return
+            }
         case .actOnMessage(let action, let message, _, _):
             guard allowsChanges, supportsAction(action) else { explainChangesUnavailable(); return }
             guard allowsTarget(.message(message)) else {

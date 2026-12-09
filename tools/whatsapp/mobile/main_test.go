@@ -62,7 +62,7 @@ func TestOfflineArchive(t *testing.T) {
 	if err != nil || len(filtered.([]store.Chat)) != 0 {
 		t.Fatal("read chat in unread results", filtered, err)
 	}
-	for _, op := range []string{"send", "read", "vote", "react"} {
+	for _, op := range []string{"send", "read", "vote", "react", "mark-unread", "mark-read", "archive"} {
 		if _, err = call(request{Op: op, Chat: group, Text: "example", Message: "later"}); err == nil {
 			t.Fatal("accepted offline action", op)
 		}

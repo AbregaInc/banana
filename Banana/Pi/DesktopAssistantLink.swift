@@ -328,11 +328,29 @@ final class DesktopAssistantLink: ObservableObject {
     }
 
     private func answer(
-        _ request: DesktopPeerLink.Request,
+        _ request: DesktopPeerLink.Request, direct: Bool = false,
         emitChunk: (@MainActor @Sendable (DesktopPeerLink.Response) async throws -> Void)? = nil
     ) async throws -> String {
         guard request.version == 1 else { throw DesktopPeerLink.Failure.incompatible }
         if request.operation == Self.hello { return "ready" }
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if direct, request.operation == "whatsapp.identity.v1" || request.operation == "whatsapp.history.v1" {
+            guard let account = MacWhatsAppAccount.shared.accountID else { throw DesktopPeerLink.Failure.unavailable }
+            let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp").appending(path: account))
+            return try await Task.detached(priority: .utility) {
+                let identity = try archive.identity()
+                if request.operation == "whatsapp.identity.v1" {
+                    guard request.payload == identity.owner else { throw WhatsAppPeerArchive.Failure.wrongAccount }
+                    return String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
+                }
+                let packet = try JSONDecoder().decode(WhatsAppPeerArchive.Exchange.self, from: Data((request.payload ?? "").utf8))
+                guard packet.receiver == identity, packet.upload.source.owner == identity.owner else { throw WhatsAppPeerArchive.Failure.wrongAccount }
+                try archive.merge(packet.upload, into: identity)
+                let reply = try archive.page(after: packet.after, expected: identity)
+                return String(decoding: try JSONEncoder().encode(reply), as: UTF8.self)
+            }.value
+        }
+        #endif
         if request.operation == Self.sync {
             return try await AssistantStore.shared.exchangePeerSync(request.payload ?? "{}")
         }
@@ -580,6 +598,38 @@ final class DesktopAssistantLink: ObservableObject {
             throw error
         }
     }
+
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    func backfillWhatsApp() async throws -> Bool {
+        guard let pairing else { return false }
+        let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp"))
+        let local = try await Task.detached(priority: .utility) { try archive.identity() }.value
+        let peerReply = try await call(.init("whatsapp.identity.v1", payload: local.owner), pairing: pairing, tailscaleAddress: awayAddress, timeout: .seconds(15), allowCloud: false)
+        let peer = try JSONDecoder().decode(WhatsAppPeerArchive.Identity.self, from: Data(peerReply.payload.utf8))
+        guard peer.owner == local.owner, peer.store != local.store else { throw WhatsAppPeerArchive.Failure.wrongAccount }
+        let key = "whatsappHistory:" + local.store + ":" + peer.store
+        let offsets = UserDefaults.standard.dictionary(forKey: key) as? [String: Int64] ?? [:]
+        var sent = offsets["sent"] ?? 0
+        var received = offsets["received"] ?? 0
+        for _ in 0..<20 {
+            try Task.checkCancellation()
+            guard self.pairing == pairing else { throw CancellationError() }
+            let after = sent
+            let upload = try await Task.detached(priority: .utility) { try archive.page(after: after, expected: local) }.value
+            let packet = WhatsAppPeerArchive.Exchange(receiver: peer, after: received, upload: upload)
+            let payload = String(decoding: try JSONEncoder().encode(packet), as: UTF8.self)
+            let response = try await call(.init("whatsapp.history.v1", payload: payload), pairing: pairing, tailscaleAddress: awayAddress, timeout: .seconds(20), allowCloud: false)
+            let page = try JSONDecoder().decode(WhatsAppPeerArchive.Page.self, from: Data(response.payload.utf8))
+            guard page.source == peer, page.end >= received, self.pairing == pairing else { throw WhatsAppPeerArchive.Failure.wrongAccount }
+            try await Task.detached(priority: .utility) { try archive.merge(page, into: local) }.value
+            sent = upload.end
+            received = page.end
+            UserDefaults.standard.set(["sent":sent,"received":received], forKey: key)
+            if !upload.more && !page.more { return false }
+        }
+        return true
+    }
+    #endif
 
     func syncConversations(_ payload: String) async throws -> String {
         guard let pairing else { throw DesktopPeerLink.Failure.unavailable }

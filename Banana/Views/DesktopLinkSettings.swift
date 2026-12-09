@@ -5,6 +5,8 @@ import AppKit
 import ServiceManagement
 #else
 import Accessibility
+import PhotosUI
+import Vision
 #endif
 
 struct DesktopLinkSettings: View {
@@ -22,6 +24,7 @@ struct DesktopLinkSettings: View {
     #else
     @State private var checkResult: DesktopAssistantLink.ConnectionCheckResult?
     #endif
+    @State private var qrPhoto: PhotosPickerItem?
     @State private var showingScanner = false
     @State private var requestingCamera = false
     #else
@@ -122,6 +125,28 @@ struct DesktopLinkSettings: View {
                     Button("Scan Mac QR code", systemImage: "qrcode.viewfinder") { openScanner() }
                         .disabled(waiting || requestingCamera)
                 }
+                PhotosPicker(selection: $qrPhoto, matching: .images) {
+                    Label("Choose Mac QR screenshot", systemImage: "photo")
+                }
+                .disabled(waiting)
+                .task(id: qrPhoto) {
+                    guard let qrPhoto else { return }
+                    defer { self.qrPhoto = nil }
+                    do {
+                        guard let data = try await qrPhoto.loadTransferable(type: Data.self) else { throw DesktopPeerLink.Failure.invalidMessage }
+                        let payload = try await Task.detached(priority: .utility) {
+                            let request = VNDetectBarcodesRequest()
+                            request.symbologies = [.qr]
+                            try VNImageRequestHandler(data: data).perform([request])
+                            return request.results?.compactMap(\.payloadStringValue).first { DesktopPeerLink.PairingQR(payload: $0) != nil }
+                        }.value
+                        guard let payload, let pair = DesktopPeerLink.PairingQR(payload: payload) else {
+                            error = "No Banana Mac pairing code found in this photo."
+                            return
+                        }
+                        pairMac(pair)
+                    } catch { self.error = error.localizedDescription }
+                }
                 if link.isPaired {
                     Button("Check connection") { run { try await link.checkConnection() } }
                         .disabled(waiting)
@@ -221,19 +246,23 @@ struct DesktopLinkSettings: View {
     }
 
     #if os(iOS)
+    private func pairMac(_ pairing: DesktopPeerLink.PairingQR) {
+        run {
+            let route = try await link.pair(pairing)
+            address = link.tailscaleAddress
+            code = ""
+            let probe = try? await link.checkConnection()
+            return probe ?? .init(route: route, model: nil, modelIssue: nil)
+        }
+    }
+
     private var scanner: some View {
         NavigationStack {
             BarcodeScannerView(
                 onScan: { payload in
                     guard let pairing = DesktopPeerLink.PairingQR(payload: payload) else { return }
                     showingScanner = false
-                    run {
-                        let route = try await link.pair(pairing)
-                        address = link.tailscaleAddress
-                        code = ""
-                        let probe = try? await link.checkConnection()
-                        return probe ?? .init(route: route, model: nil, modelIssue: nil)
-                    }
+                    pairMac(pairing)
                 },
                 onError: { message in showingScanner = false; error = message },
                 symbologies: [.qr],

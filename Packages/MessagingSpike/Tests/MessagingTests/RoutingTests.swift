@@ -191,3 +191,21 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(throws: WhatsAppFailure.self) { try command(.search("", limit: 5, cursor: nil)) }
     #expect(throws: WhatsAppFailure.self) { try command(.search("words", limit: 101, cursor: nil)) }
 }
+
+@Test func chatRowMutationsUseExactChatAndSnoozeRestoresOriginalLane() throws {
+    for change in [WhatsAppAction.ChatChange.archive, .read, .unread] {
+        #expect(try command(.changeChat("1@g.us", change)) == ["--json","chats",change.rawValue,"--chat","1@g.us"])
+        #expect(throws: WhatsAppFailure.self) { try command(.changeChat("--help", change)) }
+    }
+    var routing = try JSONDecoder().decode(MessagesInboxRouting.self, from: Data(#"{"secondary":[]}"#.utf8))
+    let chat = MessagesConversationKey.whatsApp(account: "one", chat: "1@g.us")
+    let until = Date().addingTimeInterval(600)
+    routing.move(chat, to: .secondary)
+    routing.snooze(chat, until: until)
+    #expect(!routing.includes(chat, in: .secondary))
+    routing = try JSONDecoder().decode(MessagesInboxRouting.self, from: JSONEncoder().encode(routing))
+    #expect(routing.nextWake == until)
+    routing.wake(at: until)
+    #expect(routing.includes(chat, in: .secondary))
+    #expect(routing.nextWake == nil)
+}

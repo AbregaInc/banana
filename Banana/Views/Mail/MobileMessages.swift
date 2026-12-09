@@ -18,8 +18,8 @@ private actor MobileWhatsAppTransport {
         var options: [String] = []
     }
 
-    func timeline(_ chat: String, limit: Int, names: WhatsAppNames) throws -> WhatsAppInbox.Timeline {
-        let data = try Self.execute(.init(op: "history", chat: chat, limit: limit))
+    func timeline(_ chat: String, limit: Int, names: WhatsAppNames, anchor: String?) throws -> WhatsAppInbox.Timeline {
+        let data = try Self.execute(.init(op: anchor == nil ? "history" : "context", chat: chat, message: anchor ?? "", limit: limit))
         let store = URL.applicationSupportDirectory.appending(path: "WhatsApp")
         let repair = WhatsAppHistoryRepair(store: store)
         let records = try WhatsAppInbox.records(data)
@@ -52,7 +52,31 @@ private actor MobileWhatsAppTransport {
 
 @MainActor final class MobileWhatsApp: ObservableObject {
     static let shared = MobileWhatsApp()
+    enum Destination: Equatable {
+        case chat(WhatsAppChat, String), mail(MailConversationID), mailResults(String)
+    }
+    @Published var destination: Destination?
+    #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+    @Published private(set) var historyStatus = ""
+    func backfill() async -> Bool {
+        let link = DesktopAssistantLink.shared
+        guard link.isPaired else { historyStatus = "Pair a Mac in Desktop Link"; return false }
+        do {
+            let more = try await link.backfillWhatsApp()
+            historyStatus = more ? "Importing history" : "Up to date with paired Mac"
+            return more
+        } catch {
+            if error.localizedDescription == WhatsAppPeerArchive.Failure.wrongAccount.localizedDescription {
+                historyStatus = "WhatsApp accounts differ"
+            } else if error.localizedDescription == WhatsAppPeerArchive.Failure.unavailable.localizedDescription {
+                historyStatus = "Link WhatsApp on both devices"
+            } else { historyStatus = "Waiting for paired Mac" }
+            return false
+        }
+    }
+    #endif
     struct Status: Decodable, Equatable {
+        var linked_jid: String?
         var Phase = ""
         var Code = ""
         var Online = false
@@ -66,6 +90,11 @@ private actor MobileWhatsAppTransport {
     @Published var names = WhatsAppNames()
     private let transport = MobileWhatsAppTransport()
     private var opened = false
+    private var linkTime: UIBackgroundTaskIdentifier = .invalid
+
+    private func endLinkTime() {
+        if linkTime != .invalid { UIApplication.shared.endBackgroundTask(linkTime); linkTime = .invalid }
+    }
 
     func open() async throws {
         guard !opened else { return }
@@ -89,6 +118,7 @@ private actor MobileWhatsAppTransport {
         struct Response: Decodable { let data: Status }
         let statusData = try await transport.run(.init(op: "status"))
         let next = try JSONDecoder().decode(Response.self, from: statusData).data
+        if next.Linked || next.Phase == "failed" { endLinkTime() }
         if status != next { status = next }
         return statusData
     }
@@ -116,15 +146,22 @@ private actor MobileWhatsAppTransport {
     func link(_ phone: String) async {
         do {
             try await open()
+            if !phone.isEmpty && linkTime == .invalid {
+                linkTime = UIApplication.shared.beginBackgroundTask(withName: "WhatsApp pairing") { [weak self] in self?.endLinkTime() }
+            }
             _ = try await transport.run(.init(op: "link", phone: phone))
             error = nil
         } catch { self.error = error.localizedDescription }
     }
 
-    func cancelLink() async { _ = try? await transport.run(.init(op: "cancelLink")) }
+    func cancelLink() async { endLinkTime(); _ = try? await transport.run(.init(op: "cancelLink")) }
 
-    func history(_ chat: String, limit: Int) async throws -> WhatsAppInbox.Timeline {
-        try await transport.timeline(chat, limit: limit, names: names)
+    func search(_ query: String, limit: Int, cursor: String?) async throws -> Data {
+        try await transport.run(.init(op: "search", text: query, message: cursor ?? "", limit: limit))
+    }
+
+    func history(_ chat: String, limit: Int, anchor: String? = nil) async throws -> WhatsAppInbox.Timeline {
+        try await transport.timeline(chat, limit: limit, names: names, anchor: anchor)
     }
 
     func chat(_ id: String) async throws -> WhatsAppChat {
@@ -149,6 +186,10 @@ private actor MobileWhatsAppTransport {
         _ = try await transport.run(.init(op: "vote", chat: row.ChatJID, message: row.id, options: options))
     }
 
+    func changeChat(_ chat: String, action: String) async throws {
+        _ = try await transport.run(.init(op: action, chat: chat))
+    }
+
     func read(_ chat: String, through message: String) async throws {
         _ = try await transport.run(.init(op: "read", chat: chat, message: message))
     }
@@ -164,6 +205,9 @@ struct MobileWhatsAppSettings: View {
         Section("WhatsApp") {
             if account.status.Linked { LabeledContent("WhatsApp account", value: account.status.Online ? "Connected" : "Offline") }
             else { Button("Link WhatsApp") { account.setup = true } }
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if account.status.Linked && !account.historyStatus.isEmpty { LabeledContent("History backfill", value: account.historyStatus) }
+            #endif
         }
         .sheet(isPresented: $account.setup) { MobileWhatsAppSetup() }
         .task { try? await account.refreshStatus() }
@@ -179,9 +223,12 @@ private struct MobileWhatsAppSetup: View {
             Form {
                 if account.status.Linked { Label("WhatsApp linked", systemImage: "checkmark.circle") }
                 else if account.status.Phase == "qr" || account.status.Phase == "code" {
-                    Section("WhatsApp → Linked devices → Link a device") {
+                    Section(account.status.Phase == "code" ? "In WhatsApp, choose Link with phone number instead" : "WhatsApp → Linked devices → Link a device") {
                         if account.status.Phase == "code" {
                             Text(account.status.Code).font(.title.monospaced()).textSelection(.enabled)
+                            Button("Copy linking code", systemImage: "doc.on.doc") {
+                                UIPasteboard.general.setItems([["public.utf8-plain-text": account.status.Code]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                            }
                         } else {
                             let filter = CIFilter.qrCodeGenerator()
                             let image: CGImage? = {
@@ -245,6 +292,9 @@ struct MobileMessagesInbox: View {
     #endif
     @State private var limit = 50
     @State private var search = ""
+    @State private var searchAnchor: String?
+    @State private var externalEmail: MailConversationID?
+    @State private var rowError: String?
     @State private var moreMail = false
     @State private var mailboxes = false
     @State private var selected: MobileConversation?
@@ -261,8 +311,30 @@ struct MobileMessagesInbox: View {
         return values.filter { routes.includes($0.id, in: lane) }.sorted { $0.date > $1.date }
     }
 
+    private func save(_ next: MessagesInboxRouting) {
+        if let data = try? JSONEncoder().encode(next) { routingData = data }
+    }
+
+    private func change(_ row: MobileConversation, archive: Bool) {
+        if row.id == selected?.id && (archive || !row.isUnread) { choose(nil) }
+        switch row {
+        case let .mail(item):
+            mail.session?.send(.actOnRow(archive ? .done : .toggleRead, item))
+        case let .chat(item):
+            Task {
+                do {
+                    try await account.changeChat(item.id, action: archive ? "archive" : (item.unread ? "mark-read" : "mark-unread"))
+                    try await account.refresh(unread: unreadChat, limit: limit, search: search)
+                    rowError = nil
+                } catch { rowError = error.localizedDescription }
+            }
+        }
+    }
+
     private func choose(_ row: MobileConversation?) {
         if case .mail = selected { mail.session?.close() }
+        externalEmail = nil
+        searchAnchor = nil
         selected = row
         if case let .mail(item) = row { mail.session?.openFromPush(item.id) }
     }
@@ -273,7 +345,7 @@ struct MobileMessagesInbox: View {
                 HStack(spacing: 0) { NavigationStack { inbox }.frame(idealWidth: 340,maxWidth: 400); Divider(); reader.frame(maxWidth: .infinity) }
             } else {
                 NavigationStack {
-                    inbox.navigationDestination(isPresented: Binding(get: { selected != nil }, set: { if !$0 { choose(nil) } })) { reader }
+                    inbox.navigationDestination(isPresented: Binding(get: { selected != nil || externalEmail != nil }, set: { if !$0 { choose(nil) } })) { reader }
                 }
             }
         }
@@ -289,6 +361,29 @@ struct MobileMessagesInbox: View {
             }
         }
         #endif
+        .task(id: "\(String(describing: account.destination))-\(mail.session != nil)") {
+            guard let destination = account.destination else { return }
+            switch destination {
+            case let .chat(chat, message):
+                choose(.chat(chat))
+                searchAnchor = message
+            case let .mail(id):
+                guard let session = mail.session else { return }
+                choose(nil)
+                externalEmail = id
+                session.openFromPush(id)
+            case let .mailResults(words):
+                choose(nil)
+                search = LiveFilterParser.parse(words, scope: "mail").searchExpression
+                scope = .email
+            }
+            account.destination = nil
+        }
+        .task(id: routing.nextWake) {
+            guard let wake = routing.nextWake else { return }
+            do { try await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow))) } catch { return }
+            var next = routing; next.wake(at: Date()); save(next)
+        }
         .onChange(of: lane) { choose(nil) }
         .onChange(of: scope) { choose(nil) }
         .task { mail.start() }
@@ -339,7 +434,7 @@ struct MobileMessagesInbox: View {
                     Button("Add Google account") { Task { await GoogleCalendarService.shared.connect() } }
                 } label: { Image(systemName: "line.3.horizontal.decrease.circle").frame(minWidth: 44,minHeight: 44) }.accessibilityLabel("Accounts and filters")
             }.padding(.horizontal)
-            if let error = account.error { Text(error).font(.caption) }
+            if let error = rowError ?? account.error { Text(error).font(.caption) }
             List {
                 ForEach(entries) { row in
                     Button { choose(row) } label: {
@@ -368,22 +463,29 @@ struct MobileMessagesInbox: View {
                     }.buttonStyle(.plain)
                         .accessibilityValue(Text(row.isUnread ? "Unread" : "Read"))
                         .listRowBackground(row.id == selected?.id ? Color.accentColor.opacity(0.12) : nil)
-                        .contextMenu { Button("Move to " + lane.other.title) {
-                            var next = routing; next.move(row.id, to: lane.other)
-                            if let data = try? JSONEncoder().encode(next) { routingData = data }
+                        .modifier(MessagesRowActions(unread: row.isUnread, lane: lane, enabled: true, mark: {
+                            change(row, archive: false)
+                        }, done: { change(row, archive: true) }, snooze: { date in
+                            if case let .mail(item) = row { mail.session?.send(.actOnRow(.snooze(until: date, ifNoReply: false), item)) }
+                            else { var next = routing; next.snooze(row.id, until: date); save(next) }
                             if row.id == selected?.id { choose(nil) }
-                        } }
+                        }, move: {
+                            var next = routing; next.move(row.id, to: lane.other); save(next)
+                            if row.id == selected?.id { choose(nil) }
+                        }))
                 }
                 if moreMail || account.chats.count >= limit { Button("Show more conversations") { limit += 50 } }
             }.listStyle(.plain)
             .overlay { if entries.isEmpty && !moreMail && account.chats.count < limit { ContentUnavailableView("No conversations", systemImage: "tray") } }
         }.navigationTitle("Messages")
-            .searchable(text: $search, prompt: "Search messages")
+            .toolbar {
+                if !search.isEmpty { Button("Clear search") { search = "" } }
+            }
     }
 
     @ViewBuilder private var reader: some View {
-        if case let .chat(chat) = selected { MobileWhatsAppReader(chat: chat).id(chat.id) }
-        else if case .mail = selected, let session = mail.session {
+        if case let .chat(chat) = selected { MobileWhatsAppReader(chat: chat, anchor: $searchAnchor).id(chat.id) }
+        else if let session = mail.session, selected != nil || externalEmail != nil {
             MobileMailReader(session: session, navigation: session.navigation) { id, unread in
                 if case var .mail(row) = selected, row.id == id, row.isUnread != unread {
                     row.isUnread = unread
@@ -433,7 +535,9 @@ private struct MobileWhatsAppReader: View {
     @State private var preview: URL?
     @AppStorage private var draft: String
     @AppStorage private var uncertain: Bool
-    init(chat: WhatsAppChat) {
+    @Binding var anchor: String?
+    init(chat: WhatsAppChat, anchor: Binding<String?>) {
+        _anchor = anchor
         self.chat = chat
         _draft = AppStorage(wrappedValue: "", "whatsapp.mobile.draft." + chat.id)
         _uncertain = AppStorage(wrappedValue: false, "whatsapp.mobile.pending." + chat.id)
@@ -441,6 +545,8 @@ private struct MobileWhatsAppReader: View {
     var body: some View {
         VStack {
             if width == .regular { Text(account.names.title(chat)).font(.headline).padding(.vertical, 6) }
+            if anchor != nil { Button("Jump to latest") { anchor = nil } }
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 6) {
                     if hasEarlier { Button("Earlier messages") { limit += 75 } }
@@ -491,11 +597,16 @@ private struct MobileWhatsAppReader: View {
                                 }
                             }
                         }
+                        .id(item.id)
                         .frame(maxWidth: .infinity, alignment: message.FromMe ? .trailing : .leading)
                     }
                 }.padding(.horizontal)
             }.defaultScrollAnchor(.bottom)
             .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 1 } action: { _, value in atBottom = value }
+            .onChange(of: items, initial: true) {
+                if let anchor, let item = items.first(where: { $0.id == anchor || $0.photos.contains(where: { $0.id == anchor }) }) { proxy.scrollTo(item.id, anchor: .center) }
+            }
+            }
             if let error { Text(error).font(.caption) }
             if uncertain && !sending { Button("Check conversation before retrying") { uncertain = false } }
             HStack {
@@ -507,17 +618,17 @@ private struct MobileWhatsAppReader: View {
         .navigationTitle(account.names.title(chat))
         .navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($preview)
-        .task(id: "\(phase)-\(limit)-\(inFront)") {
+        .task(id: "\(phase)-\(limit)-\(inFront)-\(anchor ?? "")") {
             guard inFront && phase == .active else { return }
             while !Task.isCancelled {
                 do {
-                    let page = try await account.history(chat.id, limit: limit)
+                    let page = try await account.history(chat.id, limit: limit, anchor: anchor)
                     guard !Task.isCancelled else { return }
                     hasEarlier = page.cursor != nil
                     if messages != page.messages { messages = page.messages; items = WhatsAppInbox.chatItems(messages, names: account.names) }
                     if quotes != page.quotes { quotes = page.quotes }
                     if reactions != page.reactions { reactions = page.reactions }
-                    if atBottom, let id = messages.last(where: \.isInboundReadBoundary)?.id, acknowledged != id, account.status.Online {
+                    if anchor == nil, atBottom, let id = messages.last(where: \.isInboundReadBoundary)?.id, acknowledged != id, account.status.Online {
                         try await account.read(chat.id, through: id)
                         acknowledged = id
                     }

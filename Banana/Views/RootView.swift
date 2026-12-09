@@ -309,7 +309,14 @@ struct RootView: View {
         #endif
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .task(id: scenePhase) {
-            if scenePhase == .active { try? await MobileWhatsApp.shared.resume() }
+            guard scenePhase == .active else { return }
+            try? await MobileWhatsApp.shared.resume()
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            while !Task.isCancelled {
+                let more = await MobileWhatsApp.shared.backfill()
+                do { try await Task.sleep(for: .seconds(more ? 1 : 60)) } catch { return }
+            }
+            #endif
         }
         #endif
         .onChange(of: onboarding.completed) { _, done in

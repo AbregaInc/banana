@@ -145,6 +145,7 @@ private struct MacMessagesInbox: View {
     @AppStorage("messagesInboxLane") private var lane = MessagesInboxLane.main
     @State private var rows: [MailRow] = []
     @State private var moreMail = false
+    @State private var rowError: String?
     @State private var selectedEmail: MailConversationID?
     @State private var selectedMailRow: MailRow?
     private struct MailSubscription: Equatable { let session: ObjectIdentifier?; let drafts: Bool; let limit: Int; let unread: Bool }
@@ -217,6 +218,29 @@ private struct MacMessagesInbox: View {
         account.selected = nil
     }
 
+    private func closeIfSelected(_ entry: Entry) {
+        switch entry {
+        case let .email(row) where row.id == selectedEmail: clearSelection()
+        case let .chat(chat) where chat.id == account.selected?.id: clearSelection()
+        default: break
+        }
+    }
+
+    private func change(_ entry: Entry, archive: Bool) {
+        if archive || !entry.unread { closeIfSelected(entry) }
+        switch entry {
+        case let .email(row): mail?.send(.actOnRow(archive ? .done : .toggleRead, row))
+        case let .chat(chat):
+            guard let id = account.accountID else { return }
+            Task {
+                do {
+                    try await account.changeChat(chat.id, action: archive ? .archive : (chat.unread ? .read : .unread), account: id)
+                    rowError = nil
+                } catch { rowError = "WhatsApp could not update this conversation. Try again." }
+            }
+        }
+    }
+
     private func move(_ entry: Entry) {
         guard let key = entry.key(account: account.accountID) else { return }
         account.moveConversation(key, to: lane.other)
@@ -246,6 +270,7 @@ private struct MacMessagesInbox: View {
     var body: some View {
         let displayedEntries = entries
         VStack(spacing: 0) {
+            if let rowError { Text(rowError).font(.caption) }
             if account.connection == .failed || account.connection == .revoked {
                 HStack {
                     Text("WhatsApp is disconnected.")
@@ -304,11 +329,15 @@ private struct MacMessagesInbox: View {
                                     }
                                 }
                                 .tag(entry.id)
-                                .contextMenu {
-                                    if !account.draftsOnly {
-                                        Button("Move to " + lane.other.title + " Inbox") { move(entry) }
+                                .modifier(MessagesRowActions(unread: entry.unread, lane: lane, enabled: !account.draftsOnly,
+                                                            mark: { change(entry, archive: false) }, done: { change(entry, archive: true) },
+                                                            snooze: { date in
+                                    switch entry {
+                                    case let .email(row): mail?.send(.actOnRow(.snooze(until: date, ifNoReply: false), row))
+                                    case .chat: if let key = entry.key(account: account.accountID) { account.snooze(key, until: date) }
                                     }
-                                }
+                                    closeIfSelected(entry)
+                                }, move: { move(entry) }))
                             }
                             if hasMore {
                                 Button("Show more conversations") { account.listLimit += 50 }
@@ -336,6 +365,11 @@ private struct MacMessagesInbox: View {
                     }
                 }
             }
+        }
+        .task(id: account.inboxRouting.nextWake) {
+            guard let wake = account.inboxRouting.nextWake else { return }
+            do { try await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow))) } catch { return }
+            account.wakeSnoozed()
         }
         .onChange(of: lane) { clearSelection() }
         .onChange(of: account.draftsOnly) {

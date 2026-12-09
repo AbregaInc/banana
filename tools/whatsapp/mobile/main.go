@@ -68,6 +68,11 @@ func call(r request) (any, error) {
 		state.Online = a.WA().IsConnected() && a.WA().IsAuthed()
 		state.Linked = a.WA().IsAuthed()
 		state.Owner = a.WA().LinkedJID()
+		if state.Owner == "" {
+			if saved, err := os.ReadFile(filepath.Join(a.StoreDir(), "linked")); err == nil {
+				state.Owner = strings.TrimSpace(string(saved))
+			}
+		}
 		if state.Online {
 			state.Code = ""
 			state.Phase = "online"
@@ -129,6 +134,14 @@ func call(r request) (any, error) {
 			}
 		}
 		return pairs, nil
+	case "search":
+		return a.DB().SearchMessagesPage(store.SearchMessagesParams{Query: r.Text, Limit: r.Limit}, r.Message)
+	case "context":
+		rows, err := a.DB().MessageContext(r.Chat, r.Message, 16, 16)
+		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+			rows[i], rows[j] = rows[j], rows[i]
+		}
+		return map[string]any{"messages": rows}, err
 	case "chat":
 		return a.DB().GetChat(r.Chat)
 	case "chats":
@@ -195,7 +208,7 @@ func call(r request) (any, error) {
 			return nil, err
 		}
 		return path, a.DB().MarkMediaDownloaded(r.Chat, r.Message, path, time.Now())
-	case "read", "send", "vote", "react":
+	case "archive", "mark-read", "mark-unread", "read", "send", "vote", "react":
 		jid, err := types.ParseJID(r.Chat)
 		if err != nil || jid.IsEmpty() {
 			return nil, errors.New("Invalid chat")
@@ -205,6 +218,12 @@ func call(r request) (any, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		if r.Op == "archive" {
+			return true, a.ArchiveChat(ctx, jid, true)
+		}
+		if r.Op == "mark-read" || r.Op == "mark-unread" {
+			return true, a.MarkChatRead(ctx, jid, r.Op == "mark-read")
+		}
 		if r.Op == "read" {
 			return true, a.MarkChatReadThrough(ctx, jid, r.Message)
 		}

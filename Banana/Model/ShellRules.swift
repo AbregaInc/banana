@@ -8,7 +8,7 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .plan: "Plan"
         case .mail:
-            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             "Messages"
             #else
             "Mail"
@@ -120,14 +120,14 @@ enum ShellFieldMode: Equatable, Sendable {
 struct ShellSearchGroups<Item: Identifiable> {
     enum Group: String, CaseIterable, Sendable {
         case plan, mail, notes
-        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         case whatsApp
         #endif
     }
 
     var plan: [Item] = []
     var mail: [Item] = []
-    #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     var whatsApp: [Item] = []
     #endif
     var notes: [Item] = []
@@ -136,7 +136,7 @@ struct ShellSearchGroups<Item: Identifiable> {
 
     func items(_ group: Group) -> [Item] {
         switch group {
-        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         case .whatsApp: whatsApp
         #endif
         case .plan: plan

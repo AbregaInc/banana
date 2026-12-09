@@ -153,6 +153,7 @@ enum MailListInput {
     case clearSelection
     case back
     case act(MailAction, on: MailConversationID?)
+    case actOnRow(MailAction, MailRow)
     case actOnMessage(MailAction, message: MailMessageID, conversation: MailConversationID, advance: Bool)
     case chipUsed
     case restore(MailUndoEntry, through: UInt64)
@@ -381,6 +382,7 @@ final class MailListModel {
         case .clearSelection: clearSelection()
         case .back: back(&fx)
         case .act(let action, let id): act(action, on: id, &fx)
+        case .actOnRow(let action, let row): act(action, on: row.id, &fx, displayed: row)
         case .actOnMessage(let action, let message, let conversation, let advance):
             act(action, on: conversation, &fx, message: message, advance: advance)
         case .chipUsed: chipUsed(&fx)
@@ -1181,10 +1183,13 @@ final class MailListModel {
     }
 
     private func act(_ action: MailAction, on explicit: MailConversationID?,
-                     _ fx: inout [MailListEffect], message: MailMessageID? = nil, advance: Bool = true) {
+                     _ fx: inout [MailListEffect], message: MailMessageID? = nil, advance: Bool = true, displayed: MailRow? = nil) {
         guard action.isDecidedByTheModel,
               var resolved = resolveTarget(for: action, explicit: explicit)
         else { return }
+        if let displayed {
+            resolved = Resolved(target: .asShown([displayed]), ids: [displayed.id], rows: [displayed], count: 1, subjects: [displayed.subject])
+        }
         if let message {
             guard explicit?.account == message.account else { return }
             resolved.target = .message(message)

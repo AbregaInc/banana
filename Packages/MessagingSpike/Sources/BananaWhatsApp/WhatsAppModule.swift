@@ -12,6 +12,8 @@ public enum WhatsAppAction {
     case changes(checkpoint: String?)
     case context(chat: String, message: String)
     case search(String, limit: Int, cursor: String?)
+    public enum ChatChange: String { case archive, read = "mark-read", unread = "mark-unread" }
+    case changeChat(String, ChatChange)
     case markRead(chat: String, through: String)
     case history(String)
     case contacts, groups, linkedAccount
@@ -136,6 +138,9 @@ public struct WhatsAppModule {
             arguments += ["--read-only", "--json", "messages", "search", "--limit", String(limit)]
             if let cursor { arguments += ["--cursor", cursor] }
             arguments += ["--", query]
+        case let .changeChat(chat, change):
+            try validate(chat)
+            arguments += ["--json", "chats", change.rawValue, "--chat", chat]
         case let .markRead(chat, message):
             try validate(chat)
             guard !message.isEmpty, message == message.trimmingCharacters(in: .whitespacesAndNewlines) else { throw WhatsAppFailure.invalidConversation }
