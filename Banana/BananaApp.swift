@@ -689,9 +689,11 @@ struct BananaApp: App {
                 meetings: meetings,
                 denseDayEventCount: arguments.contains("--dense-day-regression") ? 60 : 0,
                 now: previewNow)
+            #if targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT
             if arguments.contains("--lane-expansion-preview") || arguments.contains("--shared-mirror-preview") {
                 OccurrenceStore.shared.injectStress(meetings)
             }
+            #endif
         }
         if week || arguments.contains("--day") || arguments.contains("--weather-detail") {
             WeatherStore.shared.injectSampleForPreview()

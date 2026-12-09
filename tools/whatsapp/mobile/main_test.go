@@ -1,0 +1,59 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/openclaw/wacli/internal/store"
+)
+
+func TestOfflineArchive(t *testing.T) {
+	if _, err := call(request{Op: "open", Directory: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close(); client = nil })
+	result, err := call(request{Op: "resume"})
+	if err != nil || result.(status).Linked || running {
+		t.Fatal("unlinked archive started a session", err)
+	}
+	now := time.Now().Truncate(time.Second)
+	const group = "1@g.us"
+	for _, chat := range []string{group, "2@g.us"} {
+		if err := client.DB().UpsertChat(chat, "group", "Study group", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := client.DB().SetChatUnread(group, true); err != nil {
+		t.Fatal(err)
+	}
+	result, err = call(request{Op: "chats", Unread: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chats := result.([]store.Chat)
+	if len(chats) != 1 || chats[0].JID != group {
+		t.Fatal(chats)
+	}
+	for index, id := range []string{"earlier", "later"} {
+		if err := client.DB().UpsertMessage(store.UpsertMessageParams{ChatJID: group, MsgID: id, SenderJID: "3@lid", Text: id, Timestamp: now.Add(time.Duration(index) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err = call(request{Op: "history", Chat: group, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := result.(store.MessagePage)
+	if len(page.Messages) != 1 || page.Messages[0].MsgID != "later" || !page.Page.HasMore {
+		t.Fatal(page)
+	}
+	found, err := call(request{Op: "chats", Text: "earlier", Limit: 10})
+	if err != nil || len(found.([]store.Chat)) != 1 {
+		t.Fatal("message search", found, err)
+	}
+	for _, op := range []string{"send", "read", "vote", "react"} {
+		if _, err = call(request{Op: op, Chat: group, Text: "example", Message: "later"}); err == nil {
+			t.Fatal("accepted offline action", op)
+		}
+	}
+}

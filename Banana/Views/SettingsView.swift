@@ -529,6 +529,8 @@ struct SettingsView: View {
                 googleCalendarSection
                 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
                 WhatsAppSettingsSection()
+                #elseif os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                MobileWhatsAppSettings()
                 #endif
                 bananaAccountSection
                 calendarCoverageSection

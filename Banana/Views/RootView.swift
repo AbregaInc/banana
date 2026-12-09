@@ -183,7 +183,7 @@ struct RootView: View {
             } else if ProcessInfo.processInfo.arguments.contains("--mail") {
                 if visibility.rendersContent {
                     #if !BANANA_PUBLIC
-                    MailSection()
+                    mobileMailSection
                         .measuresLayoutClass()
                         .toastHost()
                     #endif
@@ -305,6 +305,11 @@ struct RootView: View {
                 OccurrenceStore.shared.republishWithOffscreenChange(round: round)
                 try? await Task.sleep(for: .milliseconds(150))
             }
+        }
+        #endif
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .task(id: scenePhase) {
+            if scenePhase == .active { try? await MobileWhatsApp.shared.resume() }
         }
         #endif
         .onChange(of: onboarding.completed) { _, done in
@@ -592,6 +597,16 @@ struct RootView: View {
         }
     }
 
+    #if !BANANA_PUBLIC
+    @ViewBuilder private var mobileMailSection: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        MobileMessagesInbox()
+        #else
+        MailSection()
+        #endif
+    }
+    #endif
+
     private var tabs: some View {
         TabView(selection: tabSelection) {
             Tab(AppSection.plan.title, systemImage: AppSection.plan.symbol, value: ShellTab.section(.plan)) {
@@ -605,7 +620,7 @@ struct RootView: View {
             #if BANANA_UNRELEASED
             if modules.includes(.email) {
                 Tab(AppSection.mail.title, systemImage: AppSection.mail.symbol, value: ShellTab.section(.mail)) {
-                    MailSection().measuresLayoutClass().toastHost()
+                    mobileMailSection.environment(\.sectionInFront, tabSelection.wrappedValue == .section(.mail)).measuresLayoutClass().toastHost()
                         .shellPage(bottomBar: bottomBarShell).erasedTab()
                 }
             }

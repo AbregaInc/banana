@@ -1,4 +1,4 @@
-#if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 import SwiftUI
 
 enum MacWhatsAppText {
@@ -17,8 +17,12 @@ enum MacWhatsAppText {
         for (index, mention) in mentions.enumerated() {
             let range = mention.range
             guard range.location >= 0, range.length > 0, NSMaxRange(range) <= value.length else { continue }
+            #if os(iOS)
+            let ink = UIColor.systemTeal
+            #else
             let ink = dark ? NSColor(srgbRed: 0.42, green: 0.84, blue: 0.88, alpha: 1)
                            : NSColor(srgbRed: 0, green: 0.36, blue: 0.40, alpha: 1)
+            #endif
             value.addAttributes([.foregroundColor: ink, .link: URL(string: "banana-mention://contact/\(index)")!,
                                  .inlinePresentationIntent: NSNumber(value: InlinePresentationIntent.stronglyEmphasized.rawValue),
                                  verbatim: true], range: range)
@@ -65,6 +69,7 @@ enum MacWhatsAppText {
     }
 }
 
+#if os(macOS)
 struct MacWhatsAppRichText: View {
     let text: String
     var mentions: [WhatsAppMention] = []
@@ -177,4 +182,5 @@ private struct MacMentionPresenter: NSViewRepresentable {
 
     static func dismantleNSView(_ view: Anchor, coordinator: Void) { view.popover?.close() }
 }
+#endif
 #endif

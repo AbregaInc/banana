@@ -8,7 +8,7 @@ enum AppSection: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .plan: "Plan"
         case .mail:
-            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             "Messages"
             #else
             "Email"

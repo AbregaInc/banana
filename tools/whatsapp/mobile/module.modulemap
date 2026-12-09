@@ -1,0 +1,4 @@
+module MobileWhatsAppBridge {
+    header "connector.h"
+    export *
+}

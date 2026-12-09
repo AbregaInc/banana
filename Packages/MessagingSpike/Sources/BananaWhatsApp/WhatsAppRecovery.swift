@@ -74,8 +74,10 @@ struct WhatsAppRecovery: Equatable {
 
 struct WhatsAppHistoryRepair {
     let store: URL
+    #if os(macOS)
     var desktop = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Group Containers/group.net.whatsapp.WhatsApp.shared")
+    #endif
 
     private let schema = """
     CREATE TABLE IF NOT EXISTS history_classification
@@ -129,6 +131,7 @@ struct WhatsAppHistoryRepair {
     }
 
     private func desktopContent(id: String, chat: String, owner: String?, kind: String) -> [String: Any]? {
+        #if os(macOS)
         let preferences = desktop.appending(path: "Library/Preferences/group.net.whatsapp.WhatsApp.shared.plist")
         guard let owner, let values = NSDictionary(contentsOf: preferences),
               values["OwnJabberID"] as? String == owner else { return nil }
@@ -148,6 +151,9 @@ struct WhatsAppHistoryRepair {
             guard file.path.hasPrefix(media.path + "/"), (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
             return ["MediaType": type == 1 ? "image" : "sticker", "MediaCaption": caption, "BananaMediaFile": file.path]
         }
+        #else
+        return nil
+        #endif
     }
 
     static let participantLookup = "SELECT user_jid FROM group_participants WHERE group_jid=? ORDER BY user_jid"

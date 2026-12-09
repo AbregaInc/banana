@@ -146,3 +146,17 @@ WhatsApp saves fetched profile thumbnails and full-size pictures in the linked a
 An edit updates its original bubble in place. The linked archive keeps the earliest known position for an edited message across repeated deliveries. When an older archive places a message after its own edit, Banana uses the edit time as an upper bound until an earlier original is available. A verified WhatsApp Desktop record can supply the original sent time. Both repairs also update an affected inbox timestamp.
 
 With Hide read WhatsApp chats enabled, Main and Secondary keep the selected row visible when its read state changes. Leaving that row reapplies the unread filter. Opening the latest messages in the active reader marks through the displayed inbound message ID. Background windows and older history pages leave the read position alone. On-demand history pages preserve the live unread count.
+
+## Local iPhone and iPad edition
+
+Build the Debug configuration of the `BananaLocalBeta` scheme. The WhatsApp connector runs inside the app and stores its linked-device session and archive on that device. Each installation links separately from Settings → Accounts → WhatsApp. Linking by phone number is available when WhatsApp and Banana are on the same phone. Linking requests full history and the connector requests gaps from the primary phone. WhatsApp controls how much history it returns. The local archive is excluded from device backups.
+
+| Surface | Mobile behavior |
+| --- | --- |
+| Inbox | Email threads and WhatsApp chats share chronological order. Account scopes, independent unread filters, search, and Main and Secondary lanes apply on both devices. Routing preferences are stored per installation. |
+| Reading | iPhone pushes a conversation. iPad keeps the list alongside the reader at regular widths. Reading through the newest incoming message preserves the selected chat in a filtered list until leaving it. |
+| Conversation | Incoming and outgoing text, replies to the chat, quotes, links, mention details, polls, reactions, photo albums, stickers and attachment previews use the local archive. The composer retains its draft when delivery is uncertain. |
+| Connectivity | A foreground session connects directly to WhatsApp. Suspended delivery and WhatsApp push notifications are outside this implementation. |
+| Desktop-specific actions | Mobile does not yet expose the desktop attachment and voice-note composer, poll creation, message editing and forwarding, or the full Contacts profile card. |
+
+The connector build runs the mobile archive regression test on the host, covering an unlinked store, chronological history, continuation, unread filtering, search, and offline mutation handling. Simulator review can open a seeded conversation with `--mail --mail-fixtures --messages-open-chat <fixture-chat-jid>`. Live delivery requires a linked test account.

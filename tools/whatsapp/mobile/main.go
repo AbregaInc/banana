@@ -1,0 +1,280 @@
+package main
+
+import "C"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/openclaw/wacli/internal/app"
+	"github.com/openclaw/wacli/internal/store"
+	"github.com/openclaw/wacli/internal/wa"
+	"go.mau.fi/whatsmeow/types"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type request struct {
+	Op, Directory, Phone, Chat, Text, Message string
+	Limit                                     int
+	Unread                                    bool
+	Options                                   []string
+}
+type status struct {
+	Owner          string `json:"linked_jid"`
+	Phase          string
+	Code           string
+	Online, Linked bool
+}
+
+var client *app.App
+var lock sync.Mutex
+var state status
+var running bool
+var stopLink context.CancelFunc
+
+func call(r request) (any, error) {
+	lock.Lock()
+	control := r.Op == "open" || r.Op == "link" || r.Op == "resume" || r.Op == "status" || r.Op == "cancelLink"
+	if control || client == nil {
+		defer lock.Unlock()
+	} else {
+		lock.Unlock()
+	}
+	if client == nil {
+		if r.Op != "open" {
+			return nil, errors.New("WhatsApp is not open")
+		}
+		wa.SetHistorySyncLimits(wa.HistorySyncLimits{Full: true})
+		a, err := app.New(app.Options{StoreDir: r.Directory, AllowUnauthed: true, JSON: true})
+		if err != nil {
+			return nil, err
+		}
+		if err = a.OpenWA(); err != nil {
+			a.Close()
+			return nil, err
+		}
+		if err := os.Setenv("BANANA_AUTO_HISTORY", "1"); err != nil {
+			a.Close()
+			return nil, err
+		}
+		client = a
+	}
+	a := client
+	switch r.Op {
+	case "open", "status":
+		state.Online = a.WA().IsConnected() && a.WA().IsAuthed()
+		state.Linked = a.WA().IsAuthed()
+		state.Owner = a.WA().LinkedJID()
+		if state.Online {
+			state.Code = ""
+			state.Phase = "online"
+		}
+		return state, nil
+	case "cancelLink":
+		if stopLink != nil && !a.WA().IsAuthed() {
+			stopLink()
+		}
+		return true, nil
+	case "link", "resume":
+		if running {
+			return state, nil
+		}
+		if r.Op == "resume" && !a.WA().IsAuthed() {
+			return state, nil
+		}
+		if r.Op == "link" {
+			if _, err := os.Stat(filepath.Join(a.StoreDir(), "linked")); err == nil {
+				return nil, errors.New("This archive already belongs to a linked account")
+			}
+		}
+		if r.Op == "link" && a.WA().IsAuthed() {
+			return nil, errors.New("Account already linked")
+		}
+		state = status{Phase: "connecting"}
+		running = true
+		ctx, cancel := context.WithCancel(context.Background())
+		if r.Op == "link" {
+			stopLink = cancel
+		}
+		set := func(phase, code string) { lock.Lock(); state.Phase = phase; state.Code = code; lock.Unlock() }
+		go func() {
+			defer cancel()
+			_, err := a.Sync(ctx, app.SyncOptions{Mode: app.SyncModeFollow, PresenceMode: app.SyncPresenceModeQuiet, AllowQR: r.Op == "link", PairPhoneNumber: r.Phone, OnQRCode: func(code string) { set("qr", code) }, OnPairCode: func(code string) { set("code", code) }, AfterConnect: func(context.Context) error {
+				return os.WriteFile(filepath.Join(a.StoreDir(), "linked"), []byte(a.WA().LinkedJID()), 0600)
+			}, RefreshContacts: true, RefreshGroups: true})
+			lock.Lock()
+			defer lock.Unlock()
+			running = false
+			stopLink = nil
+			state.Code = ""
+			state.Phase = "offline"
+			if err != nil && ctx.Err() == nil {
+				state.Phase = "failed"
+			}
+		}()
+		return state, nil
+	case "identities":
+		pairs := make([]map[string]any, 0, len(r.Options))
+		for _, id := range r.Options {
+			jid, err := types.ParseJID(id)
+			if err != nil || jid.Server != types.HiddenUserServer {
+				continue
+			}
+			pn := a.WA().ResolveLIDToPN(context.Background(), jid)
+			if pn.Server == types.DefaultUserServer {
+				pairs = append(pairs, map[string]any{"resolved": true, "input": id, "jid": pn.ToNonAD().String(), "lid": jid.ToNonAD().String()})
+			}
+		}
+		return pairs, nil
+	case "chats":
+		archived := false
+		filter := store.ChatListFilter{Query: r.Text, Limit: r.Limit, Archived: &archived}
+		if r.Unread {
+			filter.Unread = &r.Unread
+		}
+		chats, err := a.DB().ListChatsFiltered(filter)
+		if err != nil || r.Text == "" {
+			return chats, err
+		}
+		matches, err := a.DB().SearchMessages(store.SearchMessagesParams{Query: r.Text, Limit: r.Limit})
+		if err != nil {
+			return nil, err
+		}
+		seen := make(map[string]bool)
+		for _, chat := range chats {
+			seen[chat.JID] = true
+		}
+		for _, msg := range matches {
+			if seen[msg.ChatJID] {
+				continue
+			}
+			seen[msg.ChatJID] = true
+			chat, err := a.DB().GetChat(msg.ChatJID)
+			if err == nil && !chat.Archived && (!r.Unread || chat.Unread) {
+				chats = append(chats, chat)
+			}
+		}
+		return chats, nil
+	case "history", "recent":
+		if r.Op == "history" && r.Chat == "" {
+			return nil, errors.New("Missing chat")
+		}
+		if r.Op == "history" {
+			return a.DB().ListMessagesPage("list", store.ListMessagesParams{ChatJID: r.Chat, Limit: r.Limit}, "")
+		}
+		rows, err := a.DB().ListMessages(store.ListMessagesParams{ChatJID: r.Chat, Limit: r.Limit})
+		return map[string]any{"messages": rows}, err
+	case "media":
+		msg, err := a.DB().GetMessage(r.Chat, r.Message)
+		if err != nil || msg.DeletedForMe || msg.Revoked || msg.PayloadKind == "viewOnce" {
+			return nil, errors.New("Media unavailable")
+		}
+		info, err := a.DB().GetMediaDownloadInfo(r.Chat, r.Message)
+		if err != nil {
+			return nil, err
+		}
+		path, err := a.ResolveMediaOutputPath(info, "")
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, hit, err := app.CopyVerifiedMediaCache(ctx, info, path); err != nil || hit {
+			return path, err
+		}
+		if info.DirectPath == "" || len(info.MediaKey) == 0 {
+			return nil, errors.New("Media unavailable")
+		}
+		_, err = wa.DownloadMediaDirectToFile(ctx, info.DirectPath, info.FileEncSHA256, info.FileSHA256, info.MediaKey, info.FileLength, info.MediaType, path)
+		if err != nil {
+			return nil, err
+		}
+		return path, a.DB().MarkMediaDownloaded(r.Chat, r.Message, path, time.Now())
+	case "read", "send", "vote", "react":
+		jid, err := types.ParseJID(r.Chat)
+		if err != nil || jid.IsEmpty() {
+			return nil, errors.New("Invalid chat")
+		}
+		if !a.WA().IsConnected() || !a.WA().IsAuthed() {
+			return nil, errors.New("WhatsApp is offline")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if r.Op == "read" {
+			return true, a.MarkChatReadThrough(ctx, jid, r.Message)
+		}
+		if r.Op == "vote" || r.Op == "react" {
+			msg, err := a.DB().GetMessage(r.Chat, r.Message)
+			if err != nil {
+				return nil, err
+			}
+			sender, err := types.ParseJID(msg.SenderJID)
+			if msg.FromMe {
+				sender, err = types.ParseJID(a.WA().LinkedJID())
+			}
+			if err != nil {
+				return nil, err
+			}
+			if msg.PayloadKind == "viewOnce" || msg.Revoked || msg.DeletedForMe {
+				return nil, errors.New("Message unavailable")
+			}
+			if r.Op == "react" {
+				id, err := a.WA().SendReaction(ctx, jid, sender, msg.MsgID, r.Text)
+				if err != nil {
+					return nil, err
+				}
+				return id, a.DB().UpsertMessage(store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: a.WA().LinkedJID(), ReactionToID: msg.MsgID, ReactionEmoji: r.Text})
+			}
+			info := types.MessageInfo{MessageSource: types.MessageSource{Chat: jid, Sender: sender, IsFromMe: msg.FromMe, IsGroup: jid.Server == types.GroupServer}, ID: msg.MsgID, Timestamp: msg.Timestamp}
+			id, err := a.WA().SendPollVote(ctx, &info, r.Options)
+			if err != nil {
+				return nil, err
+			}
+			return id, a.DB().UpsertPollVote(store.PollVote{ChatJID: r.Chat, PollMsgID: msg.MsgID, VoterJID: a.WA().LinkedJID(), VoteMsgID: id, Selected: r.Options, VotedAt: time.Now()})
+		}
+		if strings.TrimSpace(r.Text) == "" {
+			return nil, errors.New("Empty message")
+		}
+		id, err := a.WA().SendText(ctx, jid, r.Text)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now()
+		err = a.DB().UpsertMessage(store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: now, FromMe: true, SenderJID: a.WA().LinkedJID(), Text: r.Text, DisplayText: r.Text})
+		if err != nil {
+			return nil, errors.New("Message sent, but saving the local copy failed")
+		}
+		kind := "dm"
+		if jid.Server == types.GroupServer {
+			kind = "group"
+		}
+		if err = a.DB().UpsertChat(r.Chat, kind, "", now); err != nil {
+			return nil, err
+		}
+		return id, nil
+	}
+	return nil, errors.New("Unknown action")
+}
+
+//export BananaMobileWhatsApp
+func BananaMobileWhatsApp(input *C.char) *C.char {
+	var r request
+	err := json.Unmarshal([]byte(C.GoString(input)), &r)
+	var data any
+	if err == nil {
+		data, err = call(r)
+	}
+	result := map[string]any{"success": err == nil, "data": data}
+	if err != nil {
+		result["error"] = err.Error()
+	}
+	bytes, err := json.Marshal(result)
+	if err != nil {
+		return C.CString(`{"success":false}`)
+	}
+	return C.CString(string(bytes))
+}
+func main() {}
