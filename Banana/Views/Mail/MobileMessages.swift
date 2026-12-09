@@ -127,6 +127,14 @@ private actor MobileWhatsAppTransport {
         try await transport.timeline(chat, limit: limit, names: names)
     }
 
+    func chat(_ id: String) async throws -> WhatsAppChat {
+        struct Response: Decodable { let data: WhatsAppChat }
+        let data = try await transport.run(.init(op: "chat", chat: id))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(Response.self, from: data).data
+    }
+
     func media(_ row: WhatsAppText) async throws -> URL {
         struct Result: Decodable { let data: String }
         let data = try await transport.run(.init(op: "media", chat: row.ChatJID, message: row.id))
@@ -216,6 +224,13 @@ private enum MobileConversation: Identifiable {
         case let .chat(row): .whatsApp(account: "mobile", chat: row.id)
         }
     }
+    var isUnread: Bool {
+        switch self {
+        case let .mail(row): row.isUnread
+        case let .chat(row): row.unread
+        }
+    }
+
     var date: Date { switch self { case let .mail(row): row.date; case let .chat(row): row.last_message_ts } }
 }
 
@@ -280,7 +295,16 @@ struct MobileMessagesInbox: View {
         .task(id: "\(limit)-\(phase)-\(unreadChat)-\(search)") {
             guard phase == .active else { return }
             while !Task.isCancelled {
-                do { try await account.refresh(unread: unreadChat, limit: limit, search: search); account.error = nil }
+                do {
+                    try await account.refresh(unread: unreadChat, limit: limit, search: search)
+                    if case let .chat(current) = selected, !account.chats.contains(where: { $0.id == current.id }) {
+                        let updated = try await account.chat(current.id)
+                        if !Task.isCancelled, selected?.id == MobileConversation.chat(current).id, current != updated {
+                            selected = .chat(updated)
+                        }
+                    }
+                    account.error = nil
+                }
                 catch { account.error = error.localizedDescription }
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
@@ -319,19 +343,22 @@ struct MobileMessagesInbox: View {
             List {
                 ForEach(entries) { row in
                     Button { choose(row) } label: {
-                        HStack(alignment: .top) {
+                        HStack(alignment: .firstTextBaseline) {
+                            MailUnreadDot(isUnread: row.isUnread)
+                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + UIFont.preferredFont(forTextStyle: .body).capHeight / 2 }
+                                .accessibilityHidden(true)
                             switch row {
                             case let .mail(item):
                                 Image(systemName: "envelope")
                                 VStack(alignment: .leading) {
-                                    Text(MailRowDisplay.who(for: item)).fontWeight(item.isUnread ? .bold : .medium)
+                                    Text(MailRowDisplay.who(for: item)).fontWeight(row.isUnread ? .bold : .medium)
                                     Text(item.subject).lineLimit(1)
                                     Text(item.snippet).foregroundStyle(.secondary).lineLimit(1)
                                 }
                             case let .chat(item):
                                 Image(systemName: "bubble.left")
                                 VStack(alignment: .leading) {
-                                    Text(account.names.title(item)).fontWeight(item.unread ? .bold : .medium)
+                                    Text(account.names.title(item)).fontWeight(row.isUnread ? .bold : .medium)
                                     Text(account.previews[account.names.key(item.id)] ?? "").foregroundStyle(.secondary).lineLimit(2)
                                 }
                             }
@@ -339,6 +366,7 @@ struct MobileMessagesInbox: View {
                             Text(row.date, format: .dateTime.month().day()).font(.caption).foregroundStyle(.secondary)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                        .accessibilityValue(Text(row.isUnread ? "Unread" : "Read"))
                         .listRowBackground(row.id == selected?.id ? Color.accentColor.opacity(0.12) : nil)
                         .contextMenu { Button("Move to " + lane.other.title) {
                             var next = routing; next.move(row.id, to: lane.other)
@@ -355,7 +383,14 @@ struct MobileMessagesInbox: View {
 
     @ViewBuilder private var reader: some View {
         if case let .chat(chat) = selected { MobileWhatsAppReader(chat: chat).id(chat.id) }
-        else if case .mail = selected, let session = mail.session { MobileMailReader(session: session,navigation: session.navigation) }
+        else if case .mail = selected, let session = mail.session {
+            MobileMailReader(session: session, navigation: session.navigation) { id, unread in
+                if case var .mail(row) = selected, row.id == id, row.isUnread != unread {
+                    row.isUnread = unread
+                    selected = .mail(row)
+                }
+            }
+        }
         else { ContentUnavailableView("Select a conversation", systemImage: "bubble.left.and.bubble.right") }
     }
 }
@@ -363,9 +398,13 @@ struct MobileMessagesInbox: View {
 private struct MobileMailReader: View {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
+    var readStateChanged: (MailConversationID, Bool) -> Void
     var body: some View {
         if let reader = navigation.reader { MailConversationScreen(session: session, reader: reader, inlineComposer: false)
             .id(reader.id)
+            .onReceive(reader.$conversation) { conversation in
+                if let conversation { readStateChanged(conversation.id, conversation.messages.contains(where: \.isUnread)) }
+            }
             .environment(\.mailSession, session)
             .sheet(isPresented: Binding(get: { navigation.composer != nil }, set: { if !$0 { session.closeComposer() } })) {
                 if let composer = navigation.composer { MailComposerSheet(session: session, model: composer) }

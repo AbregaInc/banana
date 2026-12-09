@@ -129,6 +129,8 @@ func call(r request) (any, error) {
 			}
 		}
 		return pairs, nil
+	case "chat":
+		return a.DB().GetChat(r.Chat)
 	case "chats":
 		archived := false
 		filter := store.ChatListFilter{Query: r.Text, Limit: r.Limit, Archived: &archived}

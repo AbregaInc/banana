@@ -163,7 +163,7 @@ private enum MailRowSnippet {
     }
 }
 
-private struct MailUnreadDot: View {
+struct MailUnreadDot: View {
     let isUnread: Bool
 
     var body: some View {
